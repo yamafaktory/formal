@@ -118,6 +118,32 @@ pub struct SessionResponse {
     pub not_inductive: Vec<NotInductiveOut>,
     /// Invariants that are not inductive one by one, and are kept by every step together.
     pub inductive_together: Vec<String>,
+    /// The actions of the machine that change no state the walk reached.
+    pub idle: Vec<IdleOut>,
+    /// The reachability properties some run satisfies, with its actions.
+    pub reached: Vec<ReachedOut>,
+    /// The reachability properties the walk did not settle.
+    pub unreached: Vec<BoundOut>,
+}
+
+/// An action that changes no state the walk reached.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct IdleOut {
+    /// The action, as Lean prints it.
+    pub action: String,
+    /// How deep the check explored.
+    pub depth: u32,
+    /// How many distinct states it reached.
+    pub states: u32,
+}
+
+/// A reachability property, and the actions to a state that satisfies it.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ReachedOut {
+    /// The property, as `<namespace>.<name>`.
+    pub id: String,
+    /// The actions, as Lean prints them.
+    pub trace: String,
 }
 
 /// An invariant a step breaks from a state where it holds.

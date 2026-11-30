@@ -1,0 +1,6 @@
+✓ Lock.all_wait  verified by formal's own tactics
+  reached by [Lock.Action.request, Lock.Action.request, Lock.Action.request]
+✗ Lock.some_one_holds  refuted: all 4 reachable states
+  no run reaches a state where it holds
+· Lock.Action.acquire never changes a state up to depth 10 (4 states)
+1 of 2 properties hold, 1 refuted

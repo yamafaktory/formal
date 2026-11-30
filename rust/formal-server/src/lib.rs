@@ -27,7 +27,10 @@ use axum::{
 use formal_core::{
     guide,
     hints::Table,
-    lean_spec::LeanSpec,
+    lean_spec::{
+        Bound,
+        LeanSpec,
+    },
     property::PropertySpec,
     specs,
 };
@@ -63,9 +66,11 @@ pub use wire::{
     CompareResponse,
     DifferenceOut,
     FailureOut,
+    IdleOut,
     NotInductiveOut,
     ProofOut,
     PropertySpecIn,
+    ReachedOut,
     RefutationOut,
     SessionRequest,
     SessionResponse,
@@ -245,7 +250,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     info(title = "formal", version = env!("CARGO_PKG_VERSION")),
     paths(health, read_guide, read_guide_topic, open_session, read_session, check_session, compare_session, read_proof, close_session),
     components(schemas(
-        BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest, CompareResponse, Detail, DifferenceOut, FailureOut, NotInductiveOut, RefutationOut,
+        BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest, CompareResponse, Detail, DifferenceOut, FailureOut, IdleOut, NotInductiveOut, ReachedOut, RefutationOut,
         ProofOut, PropertySpecIn, SessionRequest, SessionResponse, Status, TopicOut,
     )),
 )]
@@ -308,6 +313,14 @@ async fn read_guide_topic(Path(topic): Path<String>) -> ApiResult<TopicOut> {
     }))
 }
 
+fn bound_out(bound: &Bound) -> BoundOut {
+    BoundOut {
+        id: bound.id.clone(),
+        depth: bound.depth,
+        states: bound.states,
+    }
+}
+
 fn describe(session: &Session) -> SessionResponse {
     SessionResponse {
         session_id: session.id.clone(),
@@ -338,15 +351,7 @@ fn describe(session: &Session) -> SessionResponse {
                 inputs: evaluated.inputs.clone(),
             })
             .collect(),
-        bounded: session
-            .bounded
-            .iter()
-            .map(|bound| BoundOut {
-                id: bound.id.clone(),
-                depth: bound.depth,
-                states: bound.states,
-            })
-            .collect(),
+        bounded: session.bounded.iter().map(bound_out).collect(),
         not_inductive: session
             .not_inductive
             .iter()
@@ -358,6 +363,24 @@ fn describe(session: &Session) -> SessionResponse {
             })
             .collect(),
         inductive_together: session.inductive_together.clone(),
+        idle: session
+            .idle
+            .iter()
+            .map(|idle| IdleOut {
+                action: idle.action.clone(),
+                depth: idle.depth,
+                states: idle.states,
+            })
+            .collect(),
+        reached: session
+            .reached
+            .iter()
+            .map(|reached| ReachedOut {
+                id: reached.id.clone(),
+                trace: reached.trace.clone(),
+            })
+            .collect(),
+        unreached: session.unreached.iter().map(bound_out).collect(),
         refuted: session
             .refuted
             .iter()

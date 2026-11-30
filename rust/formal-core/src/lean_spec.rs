@@ -286,6 +286,37 @@ def report {α : Type} [Repr α] (mark id : String) : Option (List α × List α
 
 end FormalLasso"#;
 
+const REACH_HELPERS: &str = r#"namespace FormalReach
+
+def graph {σ α : Type} [DecidableEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
+    (actions : List α) (depth budget : Nat) : FormalLasso.Graph σ α :=
+  @FormalLasso.build σ α instBEqOfDecidableEq _ init step actions depth budget
+
+def search {σ α : Type} {stated meant : Prop} [DecidableEq σ] [Hashable σ] (_ : stated = meant)
+    (init : σ) (step : σ → α → σ) (actions : List α) (every : Bool) (goal : σ → Bool)
+    (depth budget : Nat) : Option (List α) × Bool × Nat × Nat :=
+  let g := graph init step actions depth budget
+  let found := g.states.findIdx? goal
+  (found.map fun i => (FormalLasso.back (g.parent.map some) i).2, every && g.complete, g.layers,
+    g.states.size)
+
+def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Bool × Nat × Nat → String
+  | (some trace, _, _, _) => s!"{mark} {id} reached {reprStr trace}"
+  | (none, settled, layers, states) => s!"{mark} {id} unreached {settled} {layers} {states}"
+
+def idle {σ α : Type} [DecidableEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
+    (actions : List α) (depth budget : Nat) : List α × Nat × Nat :=
+  let g := graph init step actions depth budget
+  (actions.filter fun a => g.states.all fun s => decide (step s a = s), g.layers, g.states.size)
+
+def reportIdle {α : Type} [Repr α] (mark id : String) : List α × Nat × Nat → String
+  | (still, layers, states) =>
+    s!"{mark} {id} idle {layers} {states}" ++ String.join (still.map fun a => "\x1f" ++ reprStr a)
+
+end FormalReach"#;
+
+const IDLE: &str = "step";
+
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
 
@@ -344,8 +375,8 @@ pub struct LeanSpec {
     pub definitions: Vec<String>,
 }
 
-/// A state machine: an `init : <State>`, a `step`, and at least one invariant or liveness
-/// property.
+/// A state machine: an `init : <State>`, a `step`, and at least one invariant, liveness
+/// property or reachability property.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Machine {
     /// Each `def <name> : <State> → Prop` or `def <name> (<s> : <State>) : Prop`, in the
@@ -361,6 +392,9 @@ pub struct Machine {
     /// Each property written as `Temporal.leadsTo` or `Temporal.eventually` over the
     /// spec's `init` and `step`, under fairness alone, in the spec's order.
     pub liveness: Vec<Liveness>,
+    /// Each property written as `Temporal.reachable` over the spec's `init` and `step`, with
+    /// its goal, in the spec's order.
+    pub reachable: Vec<(String, Predicate)>,
 }
 
 /// A liveness property the lasso check can refute.
@@ -447,6 +481,26 @@ pub enum Explored {
     /// A liveness property the check did not refute on a walk that missed part of the
     /// machine: cut at its depth or its state budget, or without a fair action.
     Unsettled,
+    /// A shortest list of actions to a state the reachability property asks for.
+    Reached(String),
+    /// No state the walk reached satisfies the reachability property.
+    Unreached {
+        /// Whether the walk reached every state, with every action.
+        settled: bool,
+        /// How deep the check explored.
+        depth: u32,
+        /// How many distinct states it reached.
+        states: u32,
+    },
+    /// The actions that change no state the walk reached.
+    Idle {
+        /// The actions, as Lean prints them.
+        actions: Vec<String>,
+        /// How deep the check explored.
+        depth: u32,
+        /// How many distinct states it reached.
+        states: u32,
+    },
     /// The invariant holds in every state reached within `depth` actions, or the
     /// liveness property holds on every reachable state.
     Bounded {
@@ -820,7 +874,14 @@ fn machine(
         .iter()
         .filter_map(|(name, end)| liveness(name, declaration(code, *end), namespace))
         .collect();
-    if invariants.is_empty() && liveness.is_empty() {
+    let reachable: Vec<(String, Predicate)> = stated
+        .iter()
+        .filter_map(|(name, end)| {
+            let goal = reachable(declaration(code, *end), namespace)?;
+            Some(((*name).to_string(), goal))
+        })
+        .collect();
+    if invariants.is_empty() && liveness.is_empty() && reachable.is_empty() {
         return None;
     }
     Some(Machine {
@@ -829,6 +890,7 @@ fn machine(
         actions,
         depth,
         liveness,
+        reachable,
     })
 }
 
@@ -922,9 +984,21 @@ fn predicate(argument: &str, namespace: &str) -> Option<Predicate> {
         .then(|| Predicate::Named(named.to_string()))
 }
 
+fn own(word: &str, name: &str, namespace: &str) -> bool {
+    word == name || word == format!("{namespace}.{name}")
+}
+
+fn reachable(body: &str, namespace: &str) -> Option<Predicate> {
+    let words = arguments(body)?;
+    let ["Temporal.reachable", init, step, goal] = words.as_slice() else {
+        return None;
+    };
+    (own(init, "init", namespace) && own(step, "step", namespace))
+        .then(|| predicate(goal, namespace))?
+}
+
 fn liveness(name: &str, body: &str, namespace: &str) -> Option<Liveness> {
     let words = arguments(body)?;
-    let own = |word: &str, name: &str| word == name || word == format!("{namespace}.{name}");
     let (init, step, assumed, start, goal) = match words.as_slice() {
         ["Temporal.leadsTo", init, step, assumed, start, goal] => {
             (init, step, assumed, Some(start), goal)
@@ -932,7 +1006,7 @@ fn liveness(name: &str, body: &str, namespace: &str) -> Option<Liveness> {
         ["Temporal.eventually", init, step, assumed, goal] => (init, step, assumed, None, goal),
         _ => return None,
     };
-    if !own(init, "init") || !own(step, "step") {
+    if !own(init, "init", namespace) || !own(step, "step", namespace) {
         return None;
     }
     Some(Liveness {
@@ -1441,6 +1515,70 @@ impl LeanSpec {
         )
     }
 
+    fn decided(&self, predicate: &Predicate) -> (Option<String>, String) {
+        match predicate {
+            Predicate::Term(term) => (None, format!("(fun s => decide ({term} s))")),
+            Predicate::Named(name) => {
+                let (instance, decided) = self.decision(name);
+                (Some(instance), decided)
+            }
+        }
+    }
+
+    fn reach_of(&self, machine: &Machine, actions: &Actions, id: &str, goal: &Predicate) -> String {
+        let namespace = &self.namespace;
+        let (instance, decided) = self.decided(goal);
+        let meant = match goal {
+            Predicate::Term(term) => term.clone(),
+            Predicate::Named(name) => format!("{namespace}.{name}"),
+        };
+        let every = matches!(actions, Actions::Constructors(_));
+        format!(
+            "{}\nnamespace {namespace}\n#eval IO.println (FormalReach.report \"{EXPLORATION_MARK}\" \"{id}\" \
+             (FormalReach.search (rfl : _root_.{id} = Temporal.reachable _root_.{namespace}.init _root_.{namespace}.step {meant}) \
+             {namespace}.init {namespace}.step {} {every} {decided} {} {STATE_BUDGET}))\nend {namespace}",
+            instance.unwrap_or_default(),
+            actions.expression(),
+            machine.depth
+        )
+    }
+
+    fn idle_of(&self, machine: &Machine, actions: &Actions) -> String {
+        let namespace = &self.namespace;
+        format!(
+            "#eval IO.println (FormalReach.reportIdle \"{EXPLORATION_MARK}\" \"{namespace}.{IDLE}\" \
+             (FormalReach.idle {namespace}.init {namespace}.step {} {} {STATE_BUDGET}))",
+            actions.expression(),
+            machine.depth
+        )
+    }
+
+    fn named<'a>(&self, id: &'a str) -> Option<&'a str> {
+        id.strip_prefix(&format!("{}.", self.namespace))
+    }
+
+    fn reachable_of(&self, id: &str) -> Option<&Predicate> {
+        let name = self.named(id)?;
+        self.machine
+            .as_ref()?
+            .reachable
+            .iter()
+            .find(|(reachable, _)| reachable == name)
+            .map(|(_, goal)| goal)
+    }
+
+    /// The proof of the reachability property `id` from `trace`.
+    #[must_use]
+    pub fn witness(&self, id: &str, trace: &str) -> Option<String> {
+        self.reachable_of(id)?;
+        Some(format!(
+            "theorem _root_.{id}.holds : _root_.{id} := by\n  unfold _root_.{id} Temporal.reachable\n  refine ⟨{trace}, ?_⟩\n  \
+             first | rfl | decide | (({}first | rfl | decide | simp); done) | (simp [{}]; done)\n",
+            self.opening(),
+            self.definitions.join(", ")
+        ))
+    }
+
     fn decision(&self, name: &str) -> (String, String) {
         (
             self.decidable(name),
@@ -1461,23 +1599,24 @@ impl LeanSpec {
     }
 
     fn exploration_helpers(&self) -> Vec<String> {
-        [EXPLORATION_HELPERS, LASSO_HELPERS]
+        [EXPLORATION_HELPERS, LASSO_HELPERS, REACH_HELPERS]
             .into_iter()
             .map(ToString::to_string)
-            .chain(self.deriving(self.machine.as_ref(), &["Repr", "BEq", "Hashable"], ""))
+            .chain(self.deriving(
+                self.machine.as_ref(),
+                &["Repr", "BEq", "Hashable", "DecidableEq"],
+                "",
+            ))
             .collect()
     }
 
     fn lasso_of(&self, machine: &Machine, actions: &Actions, liveness: &Liveness) -> String {
         let namespace = &self.namespace;
         let mut lines = Vec::new();
-        let mut decision = |predicate: &Predicate| match predicate {
-            Predicate::Term(term) => format!("(fun s => decide ({term} s))"),
-            Predicate::Named(name) => {
-                let (instance, decided) = self.decision(name);
-                lines.push(instance);
-                decided
-            }
+        let mut decision = |predicate: &Predicate| {
+            let (instance, decided) = self.decided(predicate);
+            lines.extend(instance);
+            decided
         };
         let start = liveness.start.as_ref().map_or_else(
             || "none".to_string(),
@@ -1496,7 +1635,7 @@ impl LeanSpec {
     }
 
     fn liveness_of(&self, id: &str) -> Option<&Liveness> {
-        let name = id.strip_prefix(&format!("{}.", self.namespace))?;
+        let name = self.named(id)?;
         self.machine
             .as_ref()?
             .liveness
@@ -1508,6 +1647,12 @@ impl LeanSpec {
         let (machine, actions) = self.explored()?;
         if let Some(invariant) = self.invariant_of(id) {
             return Some(self.exploration_of(machine, actions, invariant));
+        }
+        if let Some(goal) = self.reachable_of(id) {
+            return Some(self.reach_of(machine, actions, id, goal));
+        }
+        if self.named(id) == Some(IDLE) {
+            return Some(self.idle_of(machine, actions));
         }
         Some(self.lasso_of(machine, actions, self.liveness_of(id)?))
     }
@@ -1531,7 +1676,8 @@ impl LeanSpec {
     }
 
     /// The properties the bounded check can explore, those of a machine whose actions
-    /// are known: each invariant, then each liveness property.
+    /// are known: each invariant, each liveness property, then each
+    /// reachability property.
     #[must_use]
     pub fn explorable(&self) -> Vec<String> {
         self.explored()
@@ -1547,9 +1693,23 @@ impl LeanSpec {
                             .iter()
                             .map(|liveness| format!("{namespace}.{}", liveness.name)),
                     )
+                    .chain(
+                        machine
+                            .reachable
+                            .iter()
+                            .map(|(name, _)| format!("{namespace}.{name}")),
+                    )
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// What the idle actions answer for: `<namespace>.step`, on a machine whose actions are
+    /// known.
+    #[must_use]
+    pub fn stepped(&self) -> Option<String> {
+        self.explored()
+            .map(|_| format!("{}.{IDLE}", self.namespace))
     }
 
     /// The file that explores the machine to its depth, once for each property in `ids`.
@@ -1780,6 +1940,23 @@ pub fn read_exploration(exploration: &Exploration, printed: &[&str]) -> Vec<(Str
                 }
             } else if line == "unsettled" {
                 Explored::Unsettled
+            } else if let Some(trace) = line.strip_prefix("reached ") {
+                Explored::Reached(trace.to_string())
+            } else if let Some(missed) = line.strip_prefix("unreached ") {
+                let mut words = missed.split(' ');
+                Explored::Unreached {
+                    settled: words.next()?.parse().ok()?,
+                    depth: words.next()?.parse().ok()?,
+                    states: words.next()?.parse().ok()?,
+                }
+            } else if let Some(idle) = line.strip_prefix("idle ") {
+                let mut parts = idle.split('\u{1f}');
+                let mut words = parts.next()?.split(' ');
+                Explored::Idle {
+                    depth: words.next()?.parse().ok()?,
+                    states: words.next()?.parse().ok()?,
+                    actions: parts.map(ToString::to_string).collect(),
+                }
             } else {
                 let mut words = line.strip_prefix("bounded ")?.split(' ');
                 Explored::Bounded {
@@ -2453,6 +2630,7 @@ mod tests {
                 )),
                 depth: "10".to_string(),
                 liveness: Vec::new(),
+                reachable: Vec::new(),
             })
         );
         assert_eq!(
@@ -2923,6 +3101,85 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    fn with_reachable() -> LeanSpec {
+        parse(&LIVE.replace(
+            "end Live",
+            "def two : Prop := Temporal.reachable init step (fun s => s.count = 2)\n\ndef named : Prop := Temporal.reachable Live.init Live.step positive\n\ndef elsewhere : Prop := Temporal.reachable (0 : Nat) (fun n (_ : Action) => n) (fun n => n = 1)\n\nend Live",
+        ))
+        .expect("it parses")
+    }
+
+    #[test]
+    fn a_reachability_property_over_the_machine_is_explored_and_any_other_is_left_to_its_proof() {
+        let spec = with_reachable();
+        let machine = spec.machine.as_ref().expect("a machine");
+        assert_eq!(
+            machine.reachable,
+            [
+                (
+                    "two".to_string(),
+                    Predicate::Term("(fun s => s.count = 2)".to_string())
+                ),
+                (
+                    "named".to_string(),
+                    Predicate::Named("positive".to_string())
+                ),
+            ]
+        );
+        let ids = ["Live.two", "Live.named", "Live.step"];
+        assert_eq!(spec.explorable()[4..], ids[..2]);
+        assert_eq!(spec.stepped().as_deref(), Some("Live.step"));
+        let exploration = spec.exploration(&ids);
+        assert_eq!(exploration.ids, ids);
+        assert!(exploration.lean_code.contains(
+            "(FormalReach.search (rfl : _root_.Live.two = Temporal.reachable _root_.Live.init _root_.Live.step (fun s => s.count = 2)) Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) true (fun s => decide ((fun s => s.count = 2) s)) 10 100000))"
+        ), "{}", exploration.lean_code);
+        let keys: Vec<String> = ids.iter().map(|id| spec.exploration_key(id)).collect();
+        assert!(keys[0] != keys[1] && keys[1] != keys[2]);
+        let read = read_exploration(
+            &exploration,
+            &[
+                "formal-bounded Live.two reached [Live.Action.inc,\n Live.Action.inc]\n",
+                "formal-bounded Live.named unreached false 2 5\n",
+                "formal-bounded Live.step idle 10 3\u{1f}Live.Action.reset\n",
+            ],
+        );
+        let found: Vec<Explored> = read.into_iter().map(|(_, explored)| explored).collect();
+        assert_eq!(
+            found,
+            [
+                Explored::Reached("[Live.Action.inc,\n Live.Action.inc]".to_string()),
+                Explored::Unreached {
+                    settled: false,
+                    depth: 2,
+                    states: 5
+                },
+                Explored::Idle {
+                    actions: vec!["Live.Action.reset".to_string()],
+                    depth: 10,
+                    states: 3
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_trace_becomes_the_proof_of_a_reachability_property_alone() {
+        let spec = with_reachable();
+        let proof = spec.witness("Live.two", "[]").expect("a reachability");
+        assert!(proof.starts_with("theorem _root_.Live.two.holds : _root_.Live.two := by\n  unfold _root_.Live.two Temporal.reachable\n  refine ⟨[], ?_⟩\n"), "{proof}");
+        assert_eq!(spec.witness("Live.two_comes", "[]"), None);
+    }
+
+    #[test]
+    fn a_reachability_property_alone_makes_a_machine() {
+        let spec = parse(
+            "import Formal.Temporal\nnamespace R\ninductive Action where\n  | up\ndef init : Nat := 0\ndef step (n : Nat) : Action → Nat\n  | .up => n + 1\ndef three : Prop := Temporal.reachable init step (fun n => n = 3)\nend R\n",
+        )
+        .expect("it parses");
+        assert_eq!(spec.explorable(), ["R.three"]);
     }
 
     #[test]
