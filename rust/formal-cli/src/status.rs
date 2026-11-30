@@ -51,7 +51,7 @@ pub(crate) fn unknown_env_keys(dotenv: &[(String, String)]) -> Vec<String> {
 pub(crate) struct Status {
     /// The name and value of each thing worth reporting.
     pub(crate) rows: Vec<(String, String)>,
-    /// Whether Lean is installed and Mathlib is built.
+    /// Whether Lean is installed and Plausible is built.
     pub(crate) ready: bool,
 }
 
@@ -66,8 +66,8 @@ impl Status {
 
         let lake = toolchain.which("lake");
         let toolchain_file = paths.lean_project_dir.join("lean-toolchain");
-        let mathlib = mathlib_lib(&paths);
-        let ready = lake.is_some() && mathlib.is_dir();
+        let plausible = paths.has_plausible();
+        let ready = lake.is_some() && plausible;
 
         let mut rows = vec![
             ("home".to_string(), paths.formal_home.display().to_string()),
@@ -92,11 +92,19 @@ impl Status {
                     .map_or_else(|_| "missing".to_string(), |text| text.trim().to_string()),
             ),
             (
-                "mathlib oleans".to_string(),
-                if mathlib.is_dir() {
+                "plausible".to_string(),
+                if plausible {
                     "built".to_string()
                 } else {
                     "missing — run: formal setup".to_string()
+                },
+            ),
+            (
+                "mathlib oleans".to_string(),
+                if paths.has_mathlib() {
+                    "built".to_string()
+                } else {
+                    "not installed — run: formal setup --mathlib".to_string()
                 },
             ),
             ("lean sandbox".to_string(), sandbox.describe()),
@@ -154,16 +162,8 @@ fn warm_lean(env: &Env, paths: &Paths) -> String {
             format!("on ({processes} processes)")
         }
     } else {
-        "REPL not built — run: formal setup".to_string()
+        "REPL not built — run: formal setup --mathlib".to_string()
     }
-}
-
-/// Where Mathlib's compiled oleans land once `formal setup` has run.
-#[must_use]
-pub(crate) fn mathlib_lib(paths: &Paths) -> std::path::PathBuf {
-    paths
-        .lean_project_dir
-        .join(".lake/packages/mathlib/.lake/build/lib")
 }
 
 #[cfg(test)]
@@ -211,6 +211,7 @@ mod tests {
                 "proof cache",
                 "lake",
                 "lean toolchain",
+                "plausible",
                 "mathlib oleans",
                 "lean sandbox",
                 "warm lean",
@@ -227,7 +228,10 @@ mod tests {
         };
         assert_eq!(by_name("home"), "/srv/formal");
         assert_eq!(by_name("lean sandbox"), "off (FORMAL_SANDBOX)");
-        assert_eq!(by_name("warm lean"), "REPL not built — run: formal setup");
+        assert_eq!(
+            by_name("warm lean"),
+            "REPL not built — run: formal setup --mathlib"
+        );
     }
 
     #[test]
@@ -248,6 +252,42 @@ mod tests {
         assert!(!status.ready);
         assert!(
             status.render().contains("missing — run: formal setup"),
+            "{}",
+            status.render()
+        );
+    }
+
+    #[test]
+    fn lean_and_plausible_are_ready_without_mathlib() {
+        use std::{
+            fs,
+            os::unix::fs::PermissionsExt,
+        };
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let bin = dir.path().join("elan/bin");
+        fs::create_dir_all(&bin).expect("writable");
+        fs::write(bin.join("lake"), "").expect("writable");
+        fs::set_permissions(bin.join("lake"), fs::Permissions::from_mode(0o755))
+            .expect("the mode is settable");
+        let home = dir.path().join("home");
+        let lib = Paths::under(home.clone()).package_lib("plausible");
+        fs::create_dir_all(&lib).expect("writable");
+        let elan = dir.path().join("elan");
+        let env = Env::from_pairs([
+            ("FORMAL_HOME", home.to_str().expect("utf-8")),
+            ("ELAN_HOME", elan.to_str().expect("utf-8")),
+        ]);
+        assert!(
+            !Status::read(&env, &[]).ready,
+            "a half built plausible is not ready"
+        );
+        fs::write(lib.join("Plausible.olean"), "").expect("writable");
+        let status = Status::read(&env, &[]);
+        assert!(status.ready);
+        assert!(
+            status
+                .render()
+                .contains("not installed — run: formal setup --mathlib"),
             "{}",
             status.render()
         );

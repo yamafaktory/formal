@@ -168,8 +168,9 @@ each answer. A new `code:` line needs a row in the `answer` table of
 ## Lean
 
 The tests that need Lean do nothing when there is none, so `cargo test` is safe
-without it and much slower with it. They are the only thing that says formal
-still checks proofs:
+without it and much slower with it. `formal setup --mathlib` installs what they need:
+plain `formal setup` installs Lean and Plausible only, and the tests that import Mathlib
+then fail. These tests are the only thing that says formal still checks proofs:
 
 ```sh
 cargo test -p formal-lean --test lean          # a true theorem, a false one, a hole, a batch
@@ -188,7 +189,9 @@ the REPL is missing, so none of them can pass by skipping.
 The same job then runs the GitHub Action in `action.yml` on `spec/`, with a formal
 built from the checkout. The `action` job runs it the way another repository would: it
 installs the latest release, sets up Lean through the action's cache, and checks
-`tests/fixtures/lean_spec/Demo.lean`, whose properties formal proves on its own. The action calls
+`tests/fixtures/lean_spec/Demo.lean`, whose properties formal proves on its own. The
+`setup` job runs the `formal setup` of the checkout on a fresh machine, then checks
+`Demo.lean` and a refuted spec without Mathlib. The action calls
 `scripts/check-specs.sh`, which `scripts/check-specs.test.sh` tests with a stub
 formal in the `installer` job. Its `answers` command is
 `rust/formal-lean/examples/answers.rs`, which shares the answer table with

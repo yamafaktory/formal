@@ -162,6 +162,17 @@ all = ["invalid binder annotation", "not a class instance"]
 hint = '''Square brackets `[h : T]` are reserved for typeclass arguments only — Lean rejected this because `T` is not a typeclass. Change every `[h : T]` in the theorem signature to `(h : T)` (round brackets). Example: `[h : op = PLUS]` → `(h : op = PLUS)`.'''
 
 [[rule]]
+id = "mathlib_not_installed"
+any = [
+  ["unknown module prefix 'Mathlib'"],
+  ["unknown module prefix 'Batteries'"],
+  ["unknown module prefix 'Aesop'"],
+  ["unknown module prefix 'Qq'"],
+  ["unknown module prefix 'ProofWidgets'"],
+]
+hint = '''Mathlib, or a package that comes with it, is not installed here. Run `formal setup --mathlib`, which downloads several GB, or remove the import when core Lean is enough: `omega`, `simp`, `decide` and `grind` need no import.'''
+
+[[rule]]
 id = "unknown_name"
 lower = true
 any = [["unknown identifier"], ["unknown tactic"], ["unknown constant"]]

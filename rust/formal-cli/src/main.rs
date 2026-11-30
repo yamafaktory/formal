@@ -60,8 +60,11 @@ enum Action {
         background: bool,
     },
 
-    /// Install the Lean toolchain and Mathlib.
-    Setup,
+    /// Install the Lean toolchain, and Mathlib if asked.
+    Setup {
+        #[arg(long, help = "Also download Mathlib, which takes several GB")]
+        mathlib: bool,
+    },
 
     /// Check a Lean spec in one run: search, compare and prove, then exit.
     Check {
@@ -170,11 +173,11 @@ fn cmd_serve(env: &Env, host: Option<String>, port: Option<u16>, background: boo
     }
 }
 
-fn cmd_setup(env: &Env) -> ExitCode {
+fn cmd_setup(env: &Env, mathlib: bool) -> ExitCode {
     let paths = Paths::resolve(env);
     let toolchain = Toolchain::resolve(env);
     let sandbox = Sandbox::resolve(env, &paths, &toolchain);
-    if setup::install(&paths, &toolchain, &sandbox, &setup::Console) {
+    if setup::install(&paths, &toolchain, &sandbox, mathlib, &setup::Console) {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(FAILED)
@@ -213,7 +216,7 @@ fn main() -> ExitCode {
             port,
             background,
         } => cmd_serve(&env, host, port, background),
-        Action::Setup => cmd_setup(&env),
+        Action::Setup { mathlib } => cmd_setup(&env, mathlib),
         Action::Check {
             spec,
             proofs,

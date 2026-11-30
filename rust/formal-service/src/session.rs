@@ -96,6 +96,9 @@ pub enum CompareError {
     /// Lean did not print the spec's answers.
     #[error("Lean could not evaluate the inputs of the spec: {0}")]
     Evaluation(String),
+    /// The spec imports a module that comes with Mathlib, which is not installed.
+    #[error("The spec imports {0}, and Mathlib is not installed. Run: formal setup --mathlib")]
+    NoMathlib(String),
     /// Lean gave no verdict on the spec, because formal could not run it.
     #[error("formal could not run Lean on the spec: {0}")]
     Unrun(String),
@@ -769,6 +772,9 @@ impl Sessions {
         cache: &ProofCache,
         spec: LeanSpec,
     ) -> Result<Arc<Mutex<Session>>, CompareError> {
+        if let Some(module) = verifier.missing_import(&spec.source) {
+            return Err(CompareError::NoMathlib(module));
+        }
         let evaluated = evaluate(verifier, cache, &spec)?;
         let (falsified, bounded) = explore(verifier, cache, &spec);
         let searched: Vec<Refutation> = search(verifier, cache, &spec)

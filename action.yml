@@ -17,9 +17,12 @@ inputs:
     default: ""
   version:
     description: >-
-      The formal release to install, such as v1.15.0. Empty means the release of the
+      The formal release to install, such as v2.0.0. Empty means the release of the
       action's own tag, or the latest release when the action is not used through a tag.
     default: ""
+  mathlib:
+    description: Whether to install Mathlib, for specs or proofs that import it. Needs formal v2 or later.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -45,10 +48,10 @@ runs:
         path: |
           ~/.elan
           ~/.local/share/formal/lean_project
-        key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.install.outputs.installed }}
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.install.outputs.installed }}${{ inputs.mathlib == 'true' && '-mathlib' || '' }}
     - if: inputs.formal == ''
       shell: bash
-      run: formal setup < /dev/null
+      run: formal setup ${{ inputs.mathlib == 'true' && '--mathlib' || '' }} < /dev/null
     - if: inputs.formal == '' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:

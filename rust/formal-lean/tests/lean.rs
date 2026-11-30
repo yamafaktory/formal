@@ -7,9 +7,15 @@
 //! They do nothing where Lean or the Lake project is not there — a machine that
 //! cannot run Lean has no verdict to give.
 
-use std::time::Duration;
+use std::{
+    fs,
+    path::Path,
+    time::Duration,
+};
 
+use formal_core::hints::Table;
 use formal_lean::{
+    env::Env,
     run::Runner,
     verifier::BatchEntry,
 };
@@ -112,4 +118,56 @@ fn a_run_that_will_not_finish_is_killed_rather_than_waited_on() {
         result.first_error().map(|e| e.data.as_str()),
         Some("timeout")
     );
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("writable");
+    for entry in fs::read_dir(from).expect("readable") {
+        let entry = entry.expect("an entry");
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).expect("writable");
+        }
+    }
+}
+
+#[test]
+fn a_project_without_mathlib_checks_core_lean_and_searches() {
+    let Some(full) = runner() else {
+        return;
+    };
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let here = std::env::vars().filter(|(key, _)| key != "LEAN_PROJECT_DIR");
+    let moved = ("FORMAL_HOME".to_string(), home.path().display().to_string());
+    let bare = Runner::resolve(&Env::from_pairs(here.chain([moved])));
+    let project = &bare.paths().lean_project_dir;
+    copy(
+        &full.paths().package_lib("plausible"),
+        &bare.paths().package_lib("plausible"),
+    );
+    fs::copy(
+        full.paths().lean_project_dir.join("lean-toolchain"),
+        project.join("lean-toolchain"),
+    )
+    .expect("writable");
+
+    let accepted = bare.verify("theorem t (a b : Nat) : a + b = b + a := by omega\n", None);
+    assert!(accepted.success, "{}", accepted.output);
+
+    let refuted = bare.verify(
+        "import Plausible\n\nexample (n : Nat) : n < 5 := by plausible\n",
+        None,
+    );
+    assert!(
+        refuted.output.contains("Found a counter-example"),
+        "{}",
+        refuted.output
+    );
+
+    let missing = bare.verify("import Mathlib\n\ntheorem t : True := trivial\n", None);
+    assert!(!missing.success);
+    let hint = missing.hint_for_error(Table::shipped().expect("the table parses"));
+    assert!(hint.contains("formal setup --mathlib"), "{hint}");
 }

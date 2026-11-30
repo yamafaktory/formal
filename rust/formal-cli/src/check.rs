@@ -522,6 +522,34 @@ mod tests {
     }
 
     #[test]
+    fn a_spec_that_imports_a_missing_mathlib_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let env = Env::from_pairs([("FORMAL_HOME", dir.path().display().to_string())]);
+        let lib = formal_lean::paths::Paths::resolve(&env).package_lib("plausible");
+        fs::create_dir_all(&lib).expect("writable");
+        fs::write(lib.join("Plausible.olean"), "").expect("writable");
+        for import in ["Mathlib", "Mathlib.Tactic.Ring", "Batteries"] {
+            let spec = dir.path().join("M.lean");
+            fs::write(
+                &spec,
+                format!("import {import}\n\nnamespace M\ndef p : Prop := (1 : Nat) = 1\nend M\n"),
+            )
+            .expect("the spec is written");
+            let refusal = check(
+                &env,
+                &super::Paths {
+                    spec: &spec,
+                    proofs: dir.path(),
+                    answers: None,
+                    inputs: None,
+                },
+            )
+            .expect_err("Mathlib is not there");
+            assert!(refusal.contains("formal setup --mathlib"), "{refusal}");
+        }
+    }
+
+    #[test]
     fn answers_are_read_by_function() {
         assert_eq!(
             parse_answers(r#"{"R.wrap": [1, -2]}"#),

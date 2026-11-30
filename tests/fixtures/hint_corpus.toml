@@ -425,3 +425,12 @@ error = '''
 simp_all made no progress'''
 hint = '''
 The `simp_all` tactic ran and failed to close the goal.'''
+
+[mathlib_not_installed]
+error = '''
+unknown module prefix 'Mathlib'
+
+No directory 'Mathlib' or file 'Mathlib.olean' in the search path entries:
+/srv/formal/lean_project/.lake/packages/plausible/.lake/build/lib/lean
+/srv/elan/toolchains/leanprover--lean4---v4.35.0/lib/lean'''
+hint = '''Mathlib, or a package that comes with it, is not installed here. Run `formal setup --mathlib`, which downloads several GB, or remove the import when core Lean is enough: `omega`, `simp`, `decide` and `grind` need no import.'''

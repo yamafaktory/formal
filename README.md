@@ -56,11 +56,21 @@ On another platform, or to build from source, you need a Rust toolchain:
 cargo install --git https://github.com/yamafaktory/formal formal-cli
 ```
 
-`formal setup` installs [elan](https://github.com/leanprover/elan) and the pinned Lean
-version. Then it downloads Mathlib's prebuilt oleans (compiled Lean modules, several GB
-the first time), and builds the [Lean REPL](https://github.com/leanprover-community/repl)
-that keeps Mathlib loaded. It asks before the large download. You can run it again
-safely: it skips every step that is already done.
+`formal setup` installs [elan](https://github.com/leanprover/elan), the pinned Lean
+version and [Plausible](https://github.com/leanprover-community/plausible), which
+searches for counterexamples. It needs `git`. That is enough for a spec and proofs in
+core Lean, like the [worked example](#a-worked-example).
+
+A spec or a proof that imports Mathlib needs one more step:
+
+```sh
+formal setup --mathlib
+```
+
+It downloads Mathlib's prebuilt oleans (compiled Lean modules, several GB), and builds
+the [Lean REPL](https://github.com/leanprover-community/repl) that keeps Mathlib loaded.
+Restart a running server afterwards, so that it uses the REPL. You can run both commands
+again safely: they skip the steps that are already done.
 
 The binary carries its own Lean project and creates it under `~/.local/share/formal`. You
 do not need to clone this repository. A binary built from a clone keeps its Lean project
@@ -335,9 +345,10 @@ runs it on `spec/` like this:
 Another repository uses `yamafaktory/formal@<tag>` in place of `./`, and leaves
 out `formal` so that the action installs a release.
 
-The action installs formal and Lean, then checks each spec. It caches Lean and
-Mathlib between runs, keyed on the formal version, so only the first run of a version
-downloads them. formal never runs your
+The action installs formal and Lean, then checks each spec. When your specs or proofs
+import Mathlib, set `mathlib: true` so that the action installs it too. The action caches
+what it installs between runs, keyed on the formal version, so only the first run of a
+version downloads it. formal never runs your
 code. For a spec that compares functions with the code, the action runs the
 `answers` command you give. That command reads the inputs formal writes to
 `$FORMAL_INPUTS`, runs your code on them, and writes the answers to
@@ -733,8 +744,8 @@ is not the property you meant.
 - **It does not replace tests.** formal establishes a property for all inputs that
   satisfy the stated assumptions. It does not replace integration or end-to-end tests.
 - **Complex proofs can time out.** Raise `LEAN_TIMEOUT` if they do.
-- **The first install is large.** Mathlib's prebuilt oleans take several GB and a few
-  minutes, once, during `formal setup`.
+- **Mathlib is large.** Its prebuilt oleans take several GB and a few minutes, once,
+  during `formal setup --mathlib`.
 
 ## API reference
 
@@ -820,7 +831,7 @@ Three processes kept all three warm (0.12 s or less).
   replaces it after 1,000 checks.
 
 `formal status` shows whether warm checking is on. Without the REPL, formal says so once
-and checks everything cold. `formal setup` builds the REPL. For a Lean project that an
+and checks everything cold. `formal setup --mathlib` builds the REPL. For a Lean project that an
 older formal created, setup first adds the REPL to `lakefile.toml`, at the tag that
 matches the project's `lean-toolchain`. It changes nothing else and downloads nothing from
 Mathlib.
@@ -890,7 +901,8 @@ cargo test                     # test
 ```
 
 The code uses Rust edition 2024. The tests that need Lean skip themselves when there is
-none, so `cargo test` is quick without Lean and thorough with it. Five suites need Lean:
+none, so `cargo test` is quick without Lean and thorough with it. They need Mathlib too, which
+`formal setup --mathlib` installs. Five suites need Lean:
 
 ```sh
 cargo test -p formal-lean --test lean          # a true theorem, a false one, a hole, a batch
@@ -916,8 +928,8 @@ See `CLAUDE.md` for how to change them.
 
 `lean_project/lake-manifest.json` pins the exact commit of Mathlib and of everything it
 pulls in. `lakefile.toml` names a revision only for the direct dependencies, so the
-manifest is what pins the rest. `formal setup` skips `lake update` whenever the manifest
-exists.
+manifest is what pins the rest. `formal setup --mathlib` skips `lake update` whenever the
+manifest exists.
 
 To move to a newer Mathlib:
 

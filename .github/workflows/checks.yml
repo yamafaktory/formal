@@ -73,6 +73,30 @@ jobs:
         with:
           specs: tests/fixtures/lean_spec/Demo.lean
 
+  setup:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    env:
+      FORMAL_HOME: ${{ github.workspace }}/../formal-home
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo +stable build --locked -p formal-cli --manifest-path rust/Cargo.toml
+      - run: rust/target/debug/formal setup < /dev/null
+      - run: rust/target/debug/formal status
+      - run: test ! -e "$FORMAL_HOME/lean_project/.lake/packages/mathlib"
+      - run: rust/target/debug/formal check tests/fixtures/lean_spec/Demo.lean
+      - run: |
+          "$GITHUB_WORKSPACE/rust/target/debug/formal" check Lists.lean > "$RUNNER_TEMP/report" || status=$?
+          test "${status:-0}" -eq 1
+          diff output.txt "$RUNNER_TEMP/report"
+        working-directory: tests/fixtures/check/lists_refuted
+
   lean:
     runs-on: ubuntu-latest
     env:

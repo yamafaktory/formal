@@ -21,8 +21,6 @@ use formal_lean::{
     warm::repl_bin,
 };
 
-use crate::status::mathlib_lib;
-
 /// Where elan's own installer lives.
 const ELAN_INSTALLER: &str =
     "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh";
@@ -266,7 +264,12 @@ pub(crate) fn ensure_toolchain(paths: &Paths, toolchain: &Toolchain, prompt: &dy
 }
 
 /// Get from nothing to a Lean that can check a proof.
-pub(crate) fn install_lean(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) -> bool {
+pub(crate) fn install_lean(
+    paths: &Paths,
+    toolchain: &Toolchain,
+    mathlib: bool,
+    prompt: &dyn Prompt,
+) -> bool {
     if !materialize_lean_project(paths, prompt) {
         return false;
     }
@@ -278,12 +281,93 @@ pub(crate) fn install_lean(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Pr
         return false;
     }
 
-    if mathlib_lib(paths).is_dir() {
-        prompt.say("Mathlib already built — skipping.");
-    } else if !fetch_mathlib(paths, toolchain, prompt) {
+    if mathlib {
+        if mathlib_warmed(paths) {
+            prompt.say("Mathlib already built — skipping.");
+        } else if !fetch_mathlib(paths, toolchain, prompt) {
+            return false;
+        }
+        build_repl(paths, toolchain, prompt);
+        return true;
+    }
+    paths.has_mathlib() || build_plausible(paths, toolchain, prompt)
+}
+
+fn has_warmup(paths: &Paths) -> bool {
+    paths.lean_project_dir.join("Warmup.lean").is_file()
+}
+
+#[must_use]
+pub(crate) fn mathlib_warmed(paths: &Paths) -> bool {
+    let warmed = paths
+        .lean_project_dir
+        .join(".lake/build/lib/lean/Warmup.olean");
+    paths.has_mathlib() && (warmed.is_file() || !has_warmup(paths))
+}
+
+#[must_use]
+pub(crate) fn pinned(manifest: &str, package: &str) -> Option<(String, String)> {
+    let manifest: serde_json::Value = serde_json::from_str(manifest).ok()?;
+    let found = manifest
+        .get("packages")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("name").and_then(|name| name.as_str()) == Some(package))?;
+    Some((
+        found.get("url")?.as_str()?.to_string(),
+        found.get("rev")?.as_str()?.to_string(),
+    ))
+}
+
+fn build_plausible(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) -> bool {
+    let project = &paths.lean_project_dir;
+    let manifest = fs::read_to_string(project.join("lake-manifest.json")).unwrap_or_default();
+    let Some((url, rev)) = pinned(&manifest, "plausible") else {
+        prompt.say("lake-manifest.json pins no plausible.");
+        return false;
+    };
+    let Some(git) = toolchain.which("git") else {
+        prompt.say("git is not installed — install it, then re-run.");
+        return false;
+    };
+    let Some(lake) = toolchain.which("lake") else {
+        prompt.say("lake is not on PATH.");
+        return false;
+    };
+
+    prompt.say("Building Plausible, which searches for counterexamples...");
+    let package = project.join(".lake/packages/plausible");
+    let destination = package.to_string_lossy();
+    if !package.join(".git").exists()
+        && !run(
+            &git,
+            &["clone", "--quiet", &url, &destination],
+            toolchain,
+            None,
+        )
+    {
+        prompt.say(&format!("  Failed: git clone {url}"));
         return false;
     }
-    build_repl(paths, toolchain, prompt);
+    let in_package = |args: &[&str]| run(&git, args, toolchain, Some(&package));
+    let checkout = || in_package(&["checkout", "--quiet", "--detach", &rev]);
+    if !(checkout() || in_package(&["fetch", "--quiet", "origin"]) && checkout()) {
+        prompt.say(&format!("  Failed: git checkout {rev}"));
+        return false;
+    }
+    let mut build = Command::new(lake);
+    build
+        .args(["build", "Plausible"])
+        .current_dir(&package)
+        .env_clear()
+        .envs(toolchain.env());
+    if let Some(version) = lean_version(paths) {
+        build.env("ELAN_TOOLCHAIN", version);
+    }
+    if !build.status().is_ok_and(|status| status.success()) {
+        prompt.say("  Failed: lake build Plausible");
+        return false;
+    }
     true
 }
 
@@ -367,26 +451,26 @@ fn build_repl(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) {
 fn fetch_mathlib(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) -> bool {
     prompt.say("Fetching Mathlib.");
     prompt.say("This downloads several GB of prebuilt oleans and takes a few minutes.");
-    if !prompt.confirm("Continue? [Y/n]: ") {
-        prompt.say("Skipped — no proofs can run until this completes.");
-        return false;
-    }
 
-    let mut steps: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut steps: Vec<(&str, Vec<&str>, usize)> = Vec::new();
     if paths.lean_project_dir.join("lake-manifest.json").is_file() {
         prompt.say("  Using the dependency revisions pinned in lake-manifest.json.");
     } else {
-        steps.push(("Resolving dependencies", vec!["update"]));
+        steps.push(("Resolving dependencies", vec!["update"], 1));
     }
     steps.push((
         "Fetching prebuilt Mathlib oleans",
         vec!["exe", "cache", "get"],
+        2,
     ));
-    steps.push(("Precompiling the warmup module", vec!["build", "Warmup"]));
+    if has_warmup(paths) {
+        steps.push(("Precompiling the warmup module", vec!["build", "Warmup"], 1));
+    }
 
-    for (description, args) in steps {
+    for (description, args, attempts) in steps {
         prompt.say(&format!("  {description}..."));
-        if !lake(paths, toolchain, &args) {
+        let done = (0..attempts).any(|_| lake(paths, toolchain, &args));
+        if !done {
             prompt.say(&format!("  Failed: lake {}", args.join(" ")));
             return false;
         }
@@ -399,9 +483,10 @@ pub(crate) fn install(
     paths: &Paths,
     toolchain: &Toolchain,
     sandbox: &Sandbox,
+    mathlib: bool,
     prompt: &dyn Prompt,
 ) -> bool {
-    if !install_lean(paths, toolchain, prompt) {
+    if !install_lean(paths, toolchain, mathlib, prompt) {
         return false;
     }
 
@@ -412,6 +497,9 @@ pub(crate) fn install(
     }
 
     prompt.say("");
+    if !paths.has_mathlib() {
+        prompt.say("Ready for specs and proofs in core Lean. Those that import Mathlib need:  formal setup --mathlib");
+    }
     prompt.say("Check the installation with:  formal status");
     true
 }
@@ -503,6 +591,27 @@ mod tests {
                 lean_version(&paths).as_deref(),
                 Some("leanprover/lean4:v4.29.0")
             );
+        }
+    }
+
+    mod the_plausible_pin {
+        use super::*;
+
+        #[test]
+        fn the_bundled_manifest_pins_it() {
+            let (_, manifest) = TEMPLATE
+                .iter()
+                .find(|(name, _)| *name == "lake-manifest.json")
+                .expect("the manifest is bundled");
+            let (url, rev) = pinned(manifest, "plausible").expect("plausible is pinned");
+            assert!(url.ends_with("/plausible"), "{url}");
+            assert_eq!(rev.len(), 40, "{rev}");
+        }
+
+        #[test]
+        fn a_manifest_without_it_pins_nothing() {
+            assert_eq!(pinned(r#"{"packages": []}"#, "plausible"), None);
+            assert_eq!(pinned("", "plausible"), None);
         }
     }
 
@@ -601,6 +710,98 @@ mod tests {
                 "{}",
                 prompt.transcript()
             );
+        }
+    }
+
+    mod installing {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+
+        struct Machine {
+            _dir: TempDir,
+            paths: Paths,
+            toolchain: Toolchain,
+            log: PathBuf,
+        }
+
+        impl Machine {
+            fn with_lake(lake: &str) -> Self {
+                let dir = TempDir::new().expect("a temporary directory");
+                let root = dir.path();
+                let log = root.join("log");
+                let bin = root.join("bin");
+                fs::create_dir(&bin).expect("writable");
+                let git = "[ \"$1\" != clone ] || /bin/mkdir -p \"$4/.git\"";
+                for (name, body) in [("lake", lake), ("git", git)] {
+                    let script = format!(
+                        "#!/bin/sh\necho \"{name} $1 $2 $3\" >> '{}'\n{body}\n",
+                        log.display()
+                    );
+                    fs::write(bin.join(name), script).expect("writable");
+                    fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755))
+                        .expect("the mode is settable");
+                }
+                Self {
+                    paths: Paths::under(root.join("home")),
+                    toolchain: Toolchain::new(root.join("no-elan"), &bin.into_os_string()),
+                    log,
+                    _dir: dir,
+                }
+            }
+
+            fn install(&self, mathlib: bool) -> bool {
+                install_lean(&self.paths, &self.toolchain, mathlib, &Scripted::refusing())
+            }
+
+            fn ran(&self) -> String {
+                fs::read_to_string(&self.log).unwrap_or_default()
+            }
+        }
+
+        #[test]
+        fn a_plain_setup_builds_plausible_and_nothing_else() {
+            let machine = Machine::with_lake("exit 0");
+            assert!(machine.install(false));
+            let ran = machine.ran();
+            let lake: Vec<&str> = ran.lines().filter(|l| l.starts_with("lake")).collect();
+            assert_eq!(lake.len(), 1, "{ran}");
+            assert!(lake[0].starts_with("lake build Plausible"), "{ran}");
+            assert!(ran.contains("git clone"), "{ran}");
+        }
+
+        #[test]
+        fn a_warmup_left_behind_by_a_deleted_mathlib_is_not_mathlib() {
+            let machine = Machine::with_lake("exit 0");
+            let lib = machine.paths.lean_project_dir.join(".lake/build/lib/lean");
+            fs::create_dir_all(&lib).expect("writable");
+            fs::write(lib.join("Warmup.olean"), "").expect("writable");
+            assert!(machine.install(true));
+            assert!(
+                machine.ran().contains("lake exe cache get"),
+                "{}",
+                machine.ran()
+            );
+        }
+
+        #[test]
+        fn a_plausible_that_does_not_build_fails_the_setup() {
+            assert!(!Machine::with_lake("exit 1").install(false));
+        }
+
+        #[test]
+        fn a_mathlib_download_that_fails_once_is_tried_again() {
+            let machine =
+                Machine::with_lake("[ \"$1\" != exe ] || [ -e tried ] || { : > tried; exit 1; }");
+            assert!(machine.install(true));
+            assert_eq!(machine.ran().matches("lake exe cache get").count(), 2);
+        }
+
+        #[test]
+        fn a_mathlib_download_that_fails_twice_fails_the_setup() {
+            let machine = Machine::with_lake("[ \"$1\" != exe ]");
+            assert!(!machine.install(true));
+            assert_eq!(machine.ran().matches("lake exe cache get").count(), 2);
         }
     }
 

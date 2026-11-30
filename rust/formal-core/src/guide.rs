@@ -182,7 +182,7 @@ const SUBMITTING: &str = "Point the check endpoint at your .lean files with `pro
 
 const BATCHING_IS_NOT_YOUR_PROBLEM: &str = "Your proofs are concatenated into one file to be checked together, but you do not have to defend against that. \
      Imports are hoisted and de-duplicated, and each proof is wrapped in its own namespace, so identical theorem or \
-     definition names across proofs cannot collide. Keep `import Mathlib` at the top of each proof and name things \
+     definition names across proofs cannot collide. Keep your imports at the top of each proof and name things \
      whatever you like. Reported line numbers are rebased onto the file you submitted, not the batch.";
 
 /// Substitute the placeholders, and unescape the doubled braces around them.
