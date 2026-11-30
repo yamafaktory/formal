@@ -574,6 +574,73 @@ mod induction {
         }
     }
 
+    fn says(text: &str) -> LeanResult {
+        let printed = serde_json::json!({
+            "severity": "information",
+            "data": text,
+            "pos": { "line": 1, "column": 0 },
+        });
+        LeanResult {
+            success: false,
+            output: printed.to_string(),
+            errors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_learned_invariant_counts_only_when_lean_keeps_it_with_the_property() {
+        for keeps in [true, false] {
+            let fake = scripted(|code| {
+                if code.contains("FormalLearn.choose all") {
+                    says("formal-learned s.n = 0\nformal-learned s.n = 1\n")
+                } else if code.contains("FormalLearn") {
+                    says("formal-learned [[(0, true)]]\n")
+                } else {
+                    broken_at(code, "formal_learned_1.formal_step")
+                        .or_else(|| (!keeps).then(|| broken_at(code, "b.formal_step"))?)
+                        .unwrap_or_else(ok)
+                }
+            });
+            let settled = Checker::new(&fake, table()).learned(&spec(), &["b"]);
+            let want: &[&str] = if keeps { &["s.n = 0"] } else { &[] };
+            assert_eq!(settled.found, want);
+        }
+    }
+
+    #[test]
+    fn steps_that_time_out_do_not_settle_that_nothing_can_be_learned() {
+        let fake = scripted(|code| {
+            if code.contains("FormalLearn.choose all") {
+                says("formal-learned s.n = 0\n")
+            } else if code.contains("FormalLearn") {
+                says("formal-learned [[(0, true)]]\n")
+            } else {
+                fail("timeout", 0, 0, "noise")
+            }
+        });
+        let settled = Checker::new(&fake, table()).learned(&spec(), &["b"]);
+        assert_eq!((settled.found, settled.by_lean), (Vec::new(), false));
+    }
+
+    #[test]
+    fn the_bound_takes_the_layers_when_they_reach_further_and_the_unrolling_otherwise() {
+        for (proves, want) in [(true, 4), (false, 3)] {
+            let fake = scripted(|code| {
+                if code.contains("FormalLearn.layers all") {
+                    says(&"formal-learned layer;s.n = 0\n".repeat(5))
+                } else if code.contains("FormalLearn") {
+                    says("formal-learned [[[(0, true)]]]\n")
+                } else if code.contains("formal_layer_run_0") && !proves {
+                    fail("unsolved goals", 40, 0, "noise")
+                } else {
+                    ok()
+                }
+            });
+            let survived = Checker::new(&fake, table()).symbolic(&spec(), "b");
+            assert_eq!((survived.found, survived.by_lean), (want, true));
+        }
+    }
+
     #[test]
     fn a_search_that_timed_out_settles_nothing() {
         let fake = scripted(|_| fail("timeout", 0, 0, "noise"));
@@ -625,11 +692,12 @@ mod induction {
             ok()
         });
         let spec = spec();
-        let proof = spec.inductive_proof(&["a", "b"]);
+        let proof = spec.inductive_proof(&["a", "b"], 2);
         let outcomes = Checker::new(&fake, table()).prove_together(
             &spec,
             &["M.a.always", "M.b.always"],
             &proof,
+            2,
         );
         assert!(outcomes.iter().all(Outcome::verified));
         assert_eq!(*fake.asked.borrow(), 1);

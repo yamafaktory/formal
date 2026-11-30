@@ -33,7 +33,29 @@ def slots (es : Array Expr) : MetaM Slots := do
           if old.contains a || old.size > 12 then m else m.insert (n, i) (old.push a)) e
   found.get
 
-def instances (ground : Slots) (h : Expr) : MetaM (Array Expr) := do
+abbrev Links := Std.HashMap (Name × Nat) (Name × Nat)
+
+partial def root (links : Links) (slot : Name × Nat) : Name × Nat :=
+  match links.get? slot with
+  | some next => if next == slot then slot else root links next
+  | none => slot
+
+def linked (links : Links) (h : Expr) : MetaM Links := do
+  let ty ← instantiateMVars (← inferType h)
+  forallTelescope ty fun xs body => do
+    let mut links := links
+    let parts := (← xs.mapM fun x => inferType x).push body
+    for x in xs do
+      let places ← IO.mkRef (#[] : Array (Name × Nat))
+      for part in parts do
+        visit (fun n i a => do if a == x then places.modify (·.push (n, i))) part
+      let places ← places.get
+      for place in places do
+        let (a, b) := (root links places[0]!, root links place)
+        if a != b then links := links.insert b a
+    return links
+
+def instances (links : Links) (ground : Slots) (h : Expr) : MetaM (Array Expr) := do
   let ty ← instantiateMVars (← inferType h)
   forallTelescope ty fun xs body => do
     let mut vars := #[]
@@ -48,14 +70,20 @@ def instances (ground : Slots) (h : Expr) : MetaM (Array Expr) := do
       let cands ← IO.mkRef (#[] : Array Expr)
       visit (fun n i a => do
         if a == x then
-          for t in ground.getD (n, i) #[] do
-            unless (← cands.get).contains t do
-              if ← isDefEq (← inferType t) xty then cands.modify (·.push t)) rest
+          let class_ := root links (n, i)
+          let own := ground.toList.filter fun (slot, _) => slot == (n, i)
+          let linked := ground.toList.filter fun (slot, _) => slot != (n, i)
+          for (slot, terms) in own ++ linked do
+            if root links slot == class_ then
+              for t in terms do
+                unless (← cands.get).contains t do
+                  if ← isDefEq (← inferType t) xty then cands.modify (·.push t)) rest
       let mut found ← cands.get
       if found.isEmpty then
         for d in ← getLCtx do
           unless d.isImplementationDetail || xs.contains d.toExpr do
             if ← isDefEq d.type xty then found := found.push d.toExpr
+      unless rest.containsFVar x.fvarId! do found := found.extract 0 1
       acc := acc.flatMap fun pre => found.map (pre.push ·)
       if acc.size > 600 then acc := acc.extract 0 600
     return acc.map fun args => mkAppN h args
@@ -75,9 +103,10 @@ elab "formal_ground" : tactic => do
         | some dom => if ← isProp dom then ground := ground.push ty else quantified := quantified.push d.toExpr
         | none => ground := ground.push ty
     let found ← slots ground
+    let links ← quantified.foldlM linked ({} : Links)
     let mut goal := g
     for h in quantified do
-      for e in ← instances found h do
+      for e in ← instances links found h do
         let (_, next) ← (← goal.assert `inst (← inferType e) e).intro1
         goal := next
     for h in quantified do

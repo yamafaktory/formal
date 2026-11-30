@@ -18,6 +18,7 @@ use formal_core::{
         Broken,
         LeanSpec,
         read_finite,
+        read_learned,
     },
     lean_text::imports,
     proof_cache::is_word_char,
@@ -44,6 +45,12 @@ use serde::Serialize;
 
 /// What the tactic chain gets before it is abandoned.
 const AUTO_TACTIC_TIMEOUT: Duration = Duration::from_secs(20);
+
+const LEARN_SIZE: u32 = 3;
+
+const CHOOSE_SIZES: [u32; 2] = [2, 3];
+
+const LEARN_TIMEOUT: Duration = Duration::from_secs(40);
 
 pub(crate) const FINITE_SIZES: [u32; 2] = [2, 4];
 
@@ -208,6 +215,20 @@ pub struct Settled<T> {
     pub by_lean: bool,
 }
 
+pub(crate) fn learned_names<'a>(
+    extended: &'a LeanSpec,
+    invariants: &[&'a str],
+    learned: &[String],
+) -> Vec<&'a str> {
+    let every = extended.invariants();
+    let from = every.len() - learned.len();
+    invariants
+        .iter()
+        .copied()
+        .chain(every.into_iter().skip(from))
+        .collect()
+}
+
 fn answered(result: &LeanResult) -> bool {
     result
         .first_error()
@@ -351,6 +372,18 @@ impl<'a, V: Verifier> Checker<'a, V> {
     /// How many actions, whatever their arguments, the invariant `name` provably survives.
     #[must_use]
     pub fn symbolic(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {
+        let layered = self.layered(spec, name);
+        if layered.found > SYMBOLIC_STEPS {
+            return layered;
+        }
+        let unrolled = self.unrolled(spec, name);
+        Settled {
+            found: layered.found.max(unrolled.found),
+            by_lean: layered.by_lean && unrolled.by_lean,
+        }
+    }
+
+    pub(crate) fn unrolled(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {
         let mut survived = 0;
         for steps in 0..=SYMBOLIC_STEPS {
             let result = self
@@ -444,13 +477,119 @@ impl<'a, V: Verifier> Checker<'a, V> {
         }
     }
 
+    fn ask(&self, file: Option<String>) -> Settled<Vec<String>> {
+        let Some(file) = file else {
+            return Settled {
+                found: Vec::new(),
+                by_lean: true,
+            };
+        };
+        let result = self.verifier.verify(&file, Some(LEARN_TIMEOUT));
+        let printed = result.printed();
+        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+        let found = read_learned(&printed);
+        let by_lean = !found.is_empty() || result.success || answered(&result);
+        Settled { found, by_lean }
+    }
+
+    fn layered(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {
+        let levels = self.ask(spec.levels(name, LEARN_SIZE));
+        let mut by_lean = levels.by_lean;
+        let mut deepest = 0;
+        for size in CHOOSE_SIZES {
+            let Some(clauses) = levels.found.first() else {
+                break;
+            };
+            let found = self.ask(spec.layering(name, clauses, size));
+            by_lean &= found.by_lean;
+            let layers: Vec<Vec<String>> = found
+                .found
+                .iter()
+                .map(|layer| layer.split(';').skip(1).map(str::to_string).collect())
+                .collect();
+            let steps = u32::try_from(layers.len())
+                .unwrap_or_default()
+                .saturating_sub(1);
+            if steps <= deepest {
+                continue;
+            }
+            let Some(proof) = spec.layered(name, &layers) else {
+                continue;
+            };
+            let result = self.verifier.verify(&proof, Some(LEARN_TIMEOUT));
+            if result.success {
+                deepest = steps;
+                break;
+            }
+            by_lean &= answered(&result);
+        }
+        Settled {
+            found: deepest,
+            by_lean,
+        }
+    }
+
+    /// The invariants formal learned that Lean proves together with `invariants`.
+    #[must_use]
+    pub fn learned(&self, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
+        let none = |by_lean| Settled {
+            found: Vec::new(),
+            by_lean,
+        };
+        let learned = self.ask(spec.candidates(invariants, LEARN_SIZE));
+        let Some(clauses) = learned.found.first() else {
+            return none(learned.by_lean);
+        };
+        let checked = self.ask(spec.surviving(invariants, clauses, LEARN_SIZE + 1));
+        let Some(clauses) = checked.found.first() else {
+            return none(checked.by_lean);
+        };
+        let mut by_lean = true;
+        for size in CHOOSE_SIZES {
+            let chosen = self.ask(spec.choosing(invariants, clauses, size));
+            by_lean &= chosen.by_lean;
+            let chosen = chosen.found;
+            if chosen.is_empty() {
+                continue;
+            }
+            let Some((extended, _)) = spec.with_learned(&chosen) else {
+                break;
+            };
+            let names = learned_names(&extended, invariants, &chosen);
+            let kept = self.kept(&extended, &names);
+            by_lean &= kept.by_lean;
+            let kept = kept.found;
+            let holds = |name: &&str| kept.iter().any(|known| known == name);
+            if invariants.iter().all(holds) {
+                let found = names
+                    .iter()
+                    .skip(invariants.len())
+                    .zip(&chosen)
+                    .filter(|(name, _)| holds(name))
+                    .map(|(_, clause)| clause.clone())
+                    .collect();
+                return Settled {
+                    found,
+                    by_lean: true,
+                };
+            }
+        }
+        none(by_lean)
+    }
+
     /// Check one proof that proves each property in `ids`.
     #[must_use]
-    pub fn prove_together(&self, spec: &LeanSpec, ids: &[&str], proof: &str) -> Vec<Outcome> {
+    pub fn prove_together(
+        &self,
+        spec: &LeanSpec,
+        ids: &[&str],
+        proof: &str,
+        from: usize,
+    ) -> Vec<Outcome> {
         let composed = spec.compose_all(ids, proof);
         let result = self
             .verifier
-            .verify(&composed.lean_code, Some(induction_timeout(ids.len())))
+            .verify(&composed.lean_code, Some(induction_timeout(from)))
             .map_lines(|line| composed.proof_line(line));
         ids.iter()
             .map(|id| self.to_outcome(id, proof, &result, true))

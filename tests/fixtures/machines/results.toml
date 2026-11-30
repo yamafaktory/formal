@@ -33,3 +33,21 @@ proved = ["agreement", "committed_all_yes", "aborted_flag", "manual_1", "manual_
 refuted = []
 open = []
 survives = []
+
+[DecentralizedLockSafety]
+proved = ["mutex"]
+refuted = []
+open = []
+survives = []
+
+[RicartAgrawalaSafety]
+proved = ["mutex"]
+refuted = []
+open = []
+survives = []
+
+[TwoPhaseCommitSafety]
+proved = ["agreement", "committed_all_yes"]
+refuted = []
+open = []
+survives = []

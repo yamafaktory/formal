@@ -180,7 +180,13 @@ For an invariant left unproved and unexplored, `LeanSpec::finite` searches a sof
 the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. `lean/Finite.lean` assumes
 those instances with an axiom, so the search is only a guess: `LeanSpec::refuted_by` states the
 negation over the real spec, and the trace counts only when Lean proves it. When none does,
-`LeanSpec::symbolic` states that it holds after a fixed number of actions, for every argument.
+formal learns invariants for it. `lean/Learn.lean` infers the sorts of the positions from `step`,
+and `LeanSpec::candidates`, `surviving` and `choosing` build the three files that learn clauses,
+check them on a larger instance and pick those that block bad steps. `Checker::learned` keeps the
+ones Lean proves together with the invariant, and `LeanSpec::with_learned` puts them in the proof
+and never in the spec. When that fails too, `LeanSpec::layered` proves the invariant for each list
+of at most 10 actions, one layer of clauses from the one before, and `LeanSpec::symbolic` unrolls
+a fixed number of actions as the fallback.
 `tests/fixtures/machines/results.toml` pins what `formal check` finds on each machine. A
 property moves from `open` to `proved` as the tactics improve, and never the other way without
 a reason.
