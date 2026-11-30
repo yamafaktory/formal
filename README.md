@@ -580,6 +580,19 @@ invariant.
 formal also names each action that changes no state the walk reached, such as a guard that no
 state satisfies. That line is advice, and fails nothing.
 
+### Invariants without a proof
+
+`formal check` proves the invariants of a machine on its own. It inducts on the list of
+actions, with all the invariants together, by case on the action. When Lean rejects the initial state
+or a step of one, formal drops it and tries the rest, until they hold together. A tactic in core
+Lean, `formal_ground`, instantiates the hypotheses that quantify, and then `grind` closes the
+case. There is no solver to install, and Lean's kernel checks each proof.
+
+A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
+that formal neither proves nor explores, it shows up to how many actions, at most 3, it could
+prove the invariant, whatever their arguments. The invariant may hold for longer. `tests/fixtures/machines/` holds protocols from other
+tools, with what formal finds on each one.
+
 The library is core Lean, in `rust/formal-core/lean/Temporal.lean`. To compile a spec
 without formal, paste the file in place of the import. formal refuses any other `Formal.`
 import, and leaves out a `Formal.` or `Spec.` import that a proof repeats.

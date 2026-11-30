@@ -1,0 +1,87 @@
+import Lean
+
+namespace FormalGround
+open Lean Meta Elab Tactic
+
+abbrev Slots := Std.HashMap (Name × Nat) (Array Expr)
+
+def ignored : List Name := [``Eq, ``Ne, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge, ``And, ``Or, ``Not, ``Iff,
+  ``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``ite, ``dite, ``Decidable.decide, ``OfNat.ofNat]
+
+partial def visit (f : Name → Nat → Expr → MetaM Unit) (e : Expr) : MetaM Unit := do
+  match e with
+  | .app .. =>
+    let args := e.getAppArgs
+    if let .const n _ := e.getAppFn then
+      unless ignored.contains n do
+        for h : i in [0:args.size] do f n i args[i]
+    visit f e.getAppFn
+    for a in args do visit f a
+  | .lam _ d b _ | .forallE _ d b _ => visit f d; visit f b
+  | .letE _ t v b _ => visit f t; visit f v; visit f b
+  | .mdata _ b => visit f b
+  | .proj _ _ b => visit f b
+  | _ => return
+
+def slots (es : Array Expr) : MetaM Slots := do
+  let found ← IO.mkRef ({} : Slots)
+  for e in es do
+    visit (fun n i a => do
+      unless a.hasLooseBVars || a.isType || a.isSort do
+        found.modify fun m =>
+          let old := m.getD (n, i) #[]
+          if old.contains a || old.size > 12 then m else m.insert (n, i) (old.push a)) e
+  found.get
+
+def instances (ground : Slots) (h : Expr) : MetaM (Array Expr) := do
+  let ty ← instantiateMVars (← inferType h)
+  forallTelescope ty fun xs body => do
+    let mut vars := #[]
+    for x in xs do
+      if ← isProp (← inferType x) then break
+      vars := vars.push x
+    if vars.isEmpty then return #[]
+    let rest ← mkForallFVars (xs.extract vars.size xs.size) body
+    let mut acc : Array (Array Expr) := #[#[]]
+    for x in vars do
+      let xty ← inferType x
+      let cands ← IO.mkRef (#[] : Array Expr)
+      visit (fun n i a => do
+        if a == x then
+          for t in ground.getD (n, i) #[] do
+            unless (← cands.get).contains t do
+              if ← isDefEq (← inferType t) xty then cands.modify (·.push t)) rest
+      let mut found ← cands.get
+      if found.isEmpty then
+        for d in ← getLCtx do
+          unless d.isImplementationDetail || xs.contains d.toExpr do
+            if ← isDefEq d.type xty then found := found.push d.toExpr
+      acc := acc.flatMap fun pre => found.map (pre.push ·)
+      if acc.size > 600 then acc := acc.extract 0 600
+    return acc.map fun args => mkAppN h args
+
+elab "formal_ground" : tactic => do
+  liftMetaTactic fun g => g.withContext do
+    let mut quantified : Array Expr := #[]
+    let mut ground : Array Expr := #[← instantiateMVars (← g.getType)]
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let ty ← instantiateMVars d.type
+      if ← isProp ty then
+        let first := match ty with
+          | .forallE _ dom _ _ => some dom
+          | _ => none
+        match first with
+        | some dom => if ← isProp dom then ground := ground.push ty else quantified := quantified.push d.toExpr
+        | none => ground := ground.push ty
+    let found ← slots ground
+    let mut goal := g
+    for h in quantified do
+      for e in ← instances found h do
+        let (_, next) ← (← goal.assert `inst (← inferType e) e).intro1
+        goal := next
+    for h in quantified do
+      goal ← goal.tryClear h.fvarId!
+    return [goal]
+
+end FormalGround

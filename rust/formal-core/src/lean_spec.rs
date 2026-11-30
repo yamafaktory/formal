@@ -317,6 +317,17 @@ end FormalReach"#;
 
 const IDLE: &str = "step";
 
+const STEP: &str = "formal_step";
+
+const START: &str = "formal_start";
+
+const GROUND: &str = "FormalGround";
+
+const CLOSE_START: &str = "first | (simp; done) | (decide; done) | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done)";
+
+const CLOSE: &str =
+    "first | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done)";
+
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
 
@@ -395,6 +406,8 @@ pub struct Machine {
     /// Each property written as `Temporal.reachable` over the spec's `init` and `step`, with
     /// its goal, in the spec's order.
     pub reachable: Vec<(String, Predicate)>,
+    /// Whether `step` is computable, so that Lean can run the machine.
+    pub computable: bool,
 }
 
 /// A liveness property the lasso check can refute.
@@ -538,8 +551,13 @@ impl Machine {
 
     /// What formal adds after the spec: `run`, and one property per invariant.
     fn definitions(&self, namespace: &str) -> String {
+        let noncomputable = if self.computable {
+            ""
+        } else {
+            "noncomputable "
+        };
         let mut lines = vec![format!(
-            "def _root_.{namespace}.run := List.foldl _root_.{namespace}.step _root_.{namespace}.init"
+            "{noncomputable}def _root_.{namespace}.run := List.foldl _root_.{namespace}.step _root_.{namespace}.init"
         )];
         lines.extend(self.invariants.iter().map(|invariant| {
             format!(
@@ -825,6 +843,19 @@ fn action_type(
     )
 }
 
+fn computable(code: &str, blocks: &[(String, usize, usize)]) -> bool {
+    let marked = definition_pattern().captures_iter(code).any(|found| {
+        let whole = found.get(0).map_or(0..0, |whole| whole.range());
+        ["init", "step"].contains(&&found[1])
+            && in_block(blocks, whole.start)
+            && found[0].contains("noncomputable")
+    });
+    !marked
+        && !code
+            .lines()
+            .any(|line| line.trim() == "noncomputable section")
+}
+
 fn depth_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
@@ -891,6 +922,7 @@ fn machine(
         depth,
         liveness,
         reachable,
+        computable: computable(code, blocks),
     })
 }
 
@@ -1882,6 +1914,214 @@ impl LeanSpec {
     }
 }
 
+impl LeanSpec {
+    fn opened(&self) -> [String; 2] {
+        let simp = |names: Vec<String>| {
+            format!(
+                "(try set_option linter.unusedSimpArgs false in simp only [{}] at *)",
+                names.join(", ")
+            )
+        };
+        let own = ["init", "step", "run"]
+            .into_iter()
+            .chain(self.invariants())
+            .map(|name| format!("_root_.{}.{name}", self.namespace))
+            .collect();
+        let every = self
+            .definitions
+            .iter()
+            .map(|name| format!("_root_.{name}"))
+            .collect();
+        [simp(own), simp(every)]
+    }
+
+    fn by_cases(&self, cases: &str, close: &str) -> String {
+        let tries: Vec<String> = self
+            .opened()
+            .iter()
+            .flat_map(|opened| {
+                let rest = format!("{opened} <;> (repeat' split) <;> {close}");
+                let split = (!cases.is_empty()).then(|| format!("({cases} <;> {rest})"));
+                split
+                    .into_iter()
+                    .chain(std::iter::once(format!("({rest})")))
+            })
+            .collect();
+        format!("first | {}", tries.join(" | "))
+    }
+
+    fn after_spec(&self, modules: &[&str]) -> Vec<String> {
+        let spec = self.source.trim_start_matches('\u{feff}');
+        let spec_imports = imports(spec);
+        let mut lines = import_lines(
+            modules
+                .iter()
+                .copied()
+                .chain(spec_imports.iter().map(|import| import.module.as_str())),
+        );
+        lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
+        lines
+    }
+
+    fn conjunction(&self, invariants: &[&str], state: &str) -> String {
+        invariants
+            .iter()
+            .map(|name| format!("_root_.{}.{name} {state}", self.namespace))
+            .collect::<Vec<_>>()
+            .join(" ∧ ")
+    }
+
+    fn kept_theorems(&self, invariants: &[&str], name: &str) -> String {
+        let namespace = &self.namespace;
+        let assumed = self.conjunction(invariants, "s");
+        let split = if invariants.len() == 1 {
+            String::new()
+        } else {
+            let names: Vec<String> = (0..invariants.len()).map(|at| format!("h{at}")).collect();
+            format!("obtain ⟨{}⟩ := h\n  ", names.join(", "))
+        };
+        format!(
+            "theorem _root_.{namespace}.{name}.{START} : _root_.{namespace}.{name} _root_.{namespace}.init := by\n  \
+             {}\n\
+             theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
+             {split}{}",
+            self.by_cases("", CLOSE_START),
+            self.by_cases("cases a", CLOSE)
+        )
+    }
+
+    /// The file that states, for each invariant, that `init` satisfies it and a step keeps it
+    /// when all of `invariants` hold, and the line of each.
+    #[must_use]
+    pub fn steps(&self, invariants: &[&str]) -> Search {
+        let mut lines = self.after_spec(&[GROUND]);
+        let mut starts = Vec::new();
+        for name in invariants {
+            starts.push((
+                (*name).to_string(),
+                u32::try_from(lines.len() + 1).unwrap_or(u32::MAX),
+            ));
+            let theorems = self.kept_theorems(invariants, name);
+            lines.extend(theorems.split('\n').map(str::to_string));
+        }
+        Search {
+            lean_code: format!("{}\n", lines.join("\n")),
+            lines: starts,
+        }
+    }
+
+    /// The proof of the `.always` of each of `invariants`, by induction on the actions.
+    #[must_use]
+    pub fn inductive_proof(&self, invariants: &[&str]) -> String {
+        let namespace = &self.namespace;
+        let count = invariants.len();
+        let theorems: Vec<String> = invariants
+            .iter()
+            .map(|name| self.kept_theorems(invariants, name))
+            .collect();
+        let each = |suffix: &str| {
+            let applied: Vec<String> = invariants
+                .iter()
+                .map(|name| format!("_root_.{namespace}.{name}.{suffix}"))
+                .collect();
+            if count == 1 {
+                format!("({})", applied[0])
+            } else {
+                format!("⟨{}⟩", applied.join(", "))
+            }
+        };
+        let holds = |state: &str| self.conjunction(invariants, state);
+        let results: Vec<String> = invariants
+            .iter()
+            .enumerate()
+            .map(|(at, name)| {
+                let id = self.always(name);
+                let mut pick = ".2".repeat(at);
+                if at + 1 < count {
+                    pick.push_str(".1");
+                }
+                format!(
+                    "theorem _root_.{id}.holds : _root_.{id} := by\n  \
+                     have key : ∀ (l : List _) (s : _), ({}) → ({}) := by\n    \
+                     intro l\n    induction l with\n    | nil => intro s h; exact h\n    | cons a l ih => intro s h; exact ih _ {}\n  \
+                     have start : {} := {}\n  \
+                     intro actions\n  exact (key actions _ start){pick}",
+                    holds("s"),
+                    holds(&format!("(List.foldl _root_.{namespace}.step s l)")),
+                    each(&format!("{STEP} s a h")),
+                    holds(&format!("_root_.{namespace}.init")),
+                    each(START),
+                )
+            })
+            .collect();
+        format!(
+            "import {GROUND}\n\n{}\n{}\n",
+            theorems.join("\n"),
+            results.join("\n")
+        )
+    }
+
+    /// The file that checks `proof` against each property in `ids`, as `compose` does for one.
+    #[must_use]
+    pub fn compose_all(&self, ids: &[&str], proof: &str) -> Composed {
+        let mut composed = self.compose(ids.first().copied().unwrap_or_default(), proof);
+        let rest = ids.iter().skip(1);
+        composed
+            .lean_code
+            .extend(rest.map(|id| format!("{HOLDS_COMMAND} \"{id}\"\n")));
+        composed
+    }
+
+    /// The file that states that the invariant `name` holds after `steps` actions, whatever
+    /// their arguments.
+    #[must_use]
+    pub fn symbolic(&self, name: &str, steps: u32) -> String {
+        let namespace = &self.namespace;
+        let id = format!("{namespace}.{name}.formal_symbolic");
+        let mut lines = self.after_spec(&[GROUND]);
+        let actions: Vec<String> = (0..steps).map(|at| format!("a{at}")).collect();
+        let state = actions
+            .iter()
+            .fold(format!("_root_.{namespace}.init"), |state, action| {
+                format!("(_root_.{namespace}.step {state} {action})")
+            });
+        let cases: Vec<String> = actions
+            .iter()
+            .map(|action| format!("cases {action}"))
+            .collect();
+        let bound = actions.join(" ");
+        let (every, introduced) = if steps == 0 {
+            (String::new(), String::new())
+        } else {
+            (format!("∀ {bound}, "), format!("intro {bound}\n  "))
+        };
+        let closed = self.by_cases(&cases.join(" <;> "), CLOSE_START);
+        lines.push(format!(
+            "def _root_.{id} : Prop := {every}_root_.{namespace}.{name} {state}\n\
+             theorem _root_.{id}.holds : _root_.{id} := by\n  \
+             unfold _root_.{id}\n  {introduced}{closed}\n\
+             {HOLDS_COMMAND} \"{id}\""
+        ));
+        format!("{}\n", lines.join("\n"))
+    }
+
+    /// The invariants of the machine, in the spec's order.
+    #[must_use]
+    pub fn invariants(&self) -> Vec<&str> {
+        self.machine
+            .iter()
+            .flat_map(|machine| &machine.invariants)
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The property formal states for an invariant, as `<namespace>.<name>.always`.
+    #[must_use]
+    pub fn always(&self, invariant: &str) -> String {
+        format!("{}.{invariant}.{ALWAYS}", self.namespace)
+    }
+}
+
 /// What the induction test printed for each group of `induction`, in order.
 ///
 /// A group is left out when Lean printed nothing for it, or when no drawn state
@@ -2631,6 +2871,7 @@ mod tests {
                 depth: "10".to_string(),
                 liveness: Vec::new(),
                 reachable: Vec::new(),
+                computable: true,
             })
         );
         assert_eq!(
@@ -3100,6 +3341,71 @@ mod tests {
                     }
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn each_invariant_is_two_theorems_from_its_own_line() {
+        let spec = parse(COUNTER).expect("it parses");
+        assert_eq!(spec.invariants(), ["count_below_three"]);
+        let steps = spec.steps(&["count_below_three"]);
+        let (name, line) = &steps.lines[0];
+        assert_eq!(name, "count_below_three");
+        let at = usize::try_from(*line).expect("a line") - 1;
+        assert!(
+            steps
+                .lean_code
+                .lines()
+                .nth(at)
+                .is_some_and(|line| line
+                    .starts_with("theorem _root_.Counter.count_below_three.formal_start")),
+            "{}",
+            steps.lean_code
+        );
+    }
+
+    #[test]
+    fn an_inductive_proof_proves_every_invariant_it_assumes() {
+        let spec = parse(COUNTER).expect("it parses");
+        let proof = spec.inductive_proof(&["count_below_three"]);
+        assert!(proof.starts_with("import FormalGround\n"), "{proof}");
+        assert!(
+            proof.contains("theorem _root_.Counter.count_below_three.always.holds"),
+            "{proof}"
+        );
+        let composed = spec.compose_all(&["A.x", "A.y"], &proof).lean_code;
+        assert!(
+            composed.ends_with("#formal_holds \"A.x\"\n#formal_holds \"A.y\"\n"),
+            "{composed}"
+        );
+    }
+
+    #[test]
+    fn the_symbolic_check_is_held_to_its_statement_and_starts_at_init() {
+        let spec = parse(COUNTER).expect("it parses");
+        let none = spec.symbolic("count_below_three", 0);
+        assert!(
+            none.contains(
+                "formal_symbolic : Prop := _root_.Counter.count_below_three _root_.Counter.init\n"
+            ),
+            "{none}"
+        );
+        let two = spec.symbolic("count_below_three", 2);
+        assert!(two.contains("formal_symbolic : Prop := ∀ a0 a1, _root_.Counter.count_below_three (_root_.Counter.step (_root_.Counter.step _root_.Counter.init a0) a1)\n"), "{two}");
+        assert!(
+            two.ends_with("#formal_holds \"Counter.count_below_three.formal_symbolic\"\n"),
+            "{two}"
+        );
+    }
+
+    #[test]
+    fn a_noncomputable_step_makes_run_noncomputable() {
+        let spec =
+            parse(&COUNTER.replace("def step", "noncomputable def step")).expect("it parses");
+        assert!(
+            spec.source.contains("noncomputable def _root_.Counter.run"),
+            "{}",
+            spec.source
         );
     }
 

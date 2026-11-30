@@ -1,0 +1,45 @@
+# Machines from other tools
+
+Each spec is written for formal from a machine in Veil v4.35.0
+(https://github.com/verse-lab/veil, Apache-2.0), with `Nat` for its abstract node and
+time types. The text of each model is formal's own. `results.toml` holds what
+`formal check` finds on each one, without a proof file.
+
+| Spec | Machine in Veil | Origin |
+|---|---|---|
+| `RicartAgrawala` | `Examples/Ivy/RicartAgrawala.lean` | ivybench, which states no licence |
+| `RicartAgrawalaEarly` | the same, and a node enters without the replies | formal's own change |
+| `DecentralizedLock` | `Examples/Ivy/DecentralizedLock.lean` | ivybench, which states no licence |
+| `TwoPhaseCommit` | `Examples/Ivy/TwoPhaseCommit.lean` | ivybench, which states no licence |
+| `DieHard` | `Examples/Puzzles/DieHard.lean` | tlaplus/Examples, MIT |
+| `BuggyCircularBuffer` | `Examples/TLA/BuggyCircularBuffer.lean` | konnov/cyclic-buffer-challenge, Apache-2.0 |
+
+What differs from Veil:
+
+- `DecentralizedLock` writes the total order on time as `<` on `Nat`. It drops the `max` time,
+  and the unused `x` of `take`.
+- `BuggyCircularBuffer` puts any `Nat`, where Veil picks from {0, 1}, into a buffer
+  `Nat → Nat`. `in_range` is formal's own.
+- `DieHard` states Veil's `not_solved` as the reachability property `solved`.
+- `TwoPhaseCommit` splits Veil's safety clause into three invariants.
+
+The MIT notice of tlaplus/Examples:
+
+> Copyright (c) 2016: The TLA+ project and other contributors:
+> https://github.com/tlaplus/Examples/graphs/contributors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this
+> software and associated documentation files (the "Software"), to deal in the Software
+> without restriction, including without limitation the rights to use, copy, modify, merge,
+> publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+> to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+> INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+> PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+> FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+> DEALINGS IN THE SOFTWARE.

@@ -169,6 +169,19 @@ property, by `rfl`, and states merge only when `DecidableEq` says they are equal
 every constructor as an action. The exploration also answers for `<Namespace>.step`: the
 actions that change no reached state, which are advice and fail nothing.
 
+`formal check` proves invariants by induction. `LeanSpec::steps` builds two theorems per
+invariant, for `init` and for a step. `Checker::kept` drops the invariants whose theorems Lean
+rejects until the rest hold together. `LeanSpec::inductive_proof` is one proof of all of them,
+checked in one run with a `#formal_holds` for each. `formal_ground`, in
+`formal-lean/lean/FormalGround.lean`, instantiates quantified hypotheses with terms that appear
+in the same argument position. That module is compiled beside `FormalAudit`, and only the proofs
+that use it import it, so an edit to the tactic drops no cached proof.
+For an invariant left unproved and unexplored,
+`LeanSpec::symbolic` states that it holds after a fixed number of actions, for every argument.
+`tests/fixtures/machines/results.toml` pins what `formal check` finds on each machine. A
+property moves from `open` to `proved` as the tactics improve, and never the other way without
+a reason.
+
 `LeanSpec::search` builds one file that searches each property for a counterexample
 with Plausible, one property per line, and reads Lean's answer on that line. The file
 defines a `Testable` instance for `∀ x ∈ l`, and draws half of the values of each type

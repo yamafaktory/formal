@@ -251,6 +251,69 @@ fn without_lean_the_check_names_the_setup_rather_than_a_missing_proof() {
     assert!(said.contains("formal setup"), "{said}");
 }
 
+#[test]
+fn every_machine_gets_the_recorded_result() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let machines = fixtures().join("../machines");
+    let results: toml::Table = fs::read_to_string(machines.join("results.toml"))
+        .expect("the results are readable")
+        .parse()
+        .expect("the results are TOML");
+    let mut written: Vec<String> = fs::read_dir(&machines)
+        .expect("the machines are readable")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "lean"))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_string()))
+        .collect();
+    written.sort();
+    assert_eq!(written, results.keys().cloned().collect::<Vec<_>>());
+    for (name, result) in &results {
+        let scratch = tempfile::tempdir().expect("a temporary directory");
+        let output = Command::new(env!("CARGO_BIN_EXE_formal"))
+            .current_dir(&machines)
+            .args(["check", &format!("{name}.lean")])
+            .env("PROOF_CACHE_DIR", scratch.path().join("cache"))
+            .env("FORMAL_RESULTS_DIR", scratch.path().join("results"))
+            .output()
+            .expect("formal runs");
+        let report = String::from_utf8_lossy(&output.stdout).into_owned();
+        let found = |start: &str, end: &str| -> Vec<String> {
+            report
+                .lines()
+                .filter_map(|line| line.strip_prefix(&format!("{start} {name}.")))
+                .filter_map(|line| line.split_once(end))
+                .map(|(id, _)| id.trim_end_matches(".always").to_string())
+                .collect()
+        };
+        for (kind, start, end) in [
+            ("proved", "✓", "  verified"),
+            ("refuted", "✗", "  refuted"),
+            ("open", "·", "  no proof"),
+        ] {
+            let want: Vec<String> = result[kind]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .map(|id| id.as_str().expect("an id").to_string())
+                .collect();
+            assert_eq!(found(start, end), want, "{name} {kind}\n{report}");
+        }
+        let survives: Vec<&str> = report
+            .lines()
+            .filter_map(|line| line.strip_prefix("  proved for any "))
+            .collect();
+        let want: Vec<String> = result["survives"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|steps| format!("{steps} actions or fewer, whatever their arguments"))
+            .collect();
+        assert_eq!(survives, want, "{name}\n{report}");
+    }
+}
+
 const SKILL: &str = include_str!("../../../skills/formal/SKILL.md");
 
 fn blocks(language: &str) -> Vec<&'static str> {
