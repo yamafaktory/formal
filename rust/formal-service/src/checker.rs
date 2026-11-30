@@ -15,6 +15,7 @@ use std::time::{
 use formal_core::{
     hints::Table,
     lean_spec::LeanSpec,
+    lean_text::imports,
     proof_cache::is_word_char,
 };
 use formal_lean::{
@@ -45,6 +46,8 @@ const AUTO_TACTIC_TIMEOUT: Duration = Duration::from_secs(20);
 /// `exact?` searches all of Mathlib. A hit costs about 8s; this caps what a miss
 /// can waste, since a miss is pure overhead on top of the retry that follows.
 const PREMISE_SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
+
+const COMES_WITH_MATHLIB: [&str; 5] = ["Mathlib", "Batteries", "Aesop", "Qq", "ProofWidgets"];
 
 /// What a caller is told when Lean gave up rather than disagreed.
 const NO_DIAGNOSTIC_HINT: &str = "Lean failed without reporting a position, which usually means it crashed or hit a \
@@ -198,6 +201,11 @@ pub trait Verifier {
         timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>>;
 
+    /// The first module `lean_code` imports that comes with Mathlib, when Mathlib is not installed.
+    fn missing_import(&self, _lean_code: &str) -> Option<String> {
+        None
+    }
+
     /// The proof with the tactic chain in place of its own, or nothing if that would mean guessing.
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
         as_auto_tactic_attempt(lean_code)
@@ -215,6 +223,19 @@ impl Verifier for formal_lean::run::Runner {
         timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>> {
         Self::verify_batch(self, entries, timeout)
+    }
+
+    fn missing_import(&self, lean_code: &str) -> Option<String> {
+        if !self.paths().core_only() {
+            return None;
+        }
+        imports(lean_code)
+            .into_iter()
+            .map(|import| import.module)
+            .find(|module| {
+                let root = module.split('.').next().unwrap_or_default();
+                COMES_WITH_MATHLIB.contains(&root)
+            })
     }
 }
 

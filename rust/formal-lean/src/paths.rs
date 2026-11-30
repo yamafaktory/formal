@@ -125,6 +125,35 @@ impl Paths {
     pub fn verify_dir(&self) -> PathBuf {
         self.lean_project_dir.join("Verify")
     }
+
+    /// Where a package's compiled oleans land once `formal setup` has run.
+    #[must_use]
+    pub fn package_lib(&self, package: &str) -> PathBuf {
+        self.lean_project_dir
+            .join(".lake/packages")
+            .join(package)
+            .join(".lake/build/lib/lean")
+    }
+
+    /// Whether Mathlib's compiled oleans are all there.
+    #[must_use]
+    pub fn has_mathlib(&self) -> bool {
+        self.package_lib("mathlib").join("Mathlib.olean").is_file()
+    }
+
+    /// Whether Plausible is built.
+    #[must_use]
+    pub fn has_plausible(&self) -> bool {
+        self.package_lib("plausible")
+            .join("Plausible.olean")
+            .is_file()
+    }
+
+    /// Whether `formal setup` ran here without Mathlib.
+    #[must_use]
+    pub fn core_only(&self) -> bool {
+        self.has_plausible() && !self.has_mathlib()
+    }
 }
 
 #[cfg(test)]

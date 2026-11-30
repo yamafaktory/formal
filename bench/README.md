@@ -52,7 +52,7 @@ Rust and fast-check for TypeScript.
 ## Running it
 
 The script needs `uv`, `cargo`, `node` and `npm`, `bwrap`, the `claude` CLI,
-and Lean with Mathlib in `lean_project/` (`formal setup` installs it). Install the
+and Lean with Mathlib in `lean_project/` (`formal setup --mathlib` installs it). Install the
 TypeScript test library once:
 
 ```sh

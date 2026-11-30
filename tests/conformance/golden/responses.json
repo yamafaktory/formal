@@ -54,8 +54,8 @@
  "guide_formalize": {
   "body": {
    "instructions": {
-    "chars": 12659,
-    "sha256": "2b96a315deff4a3052c2ed54427aa884366471254b1325840bfa8119fe906a63"
+    "chars": 12655,
+    "sha256": "3f74510c222a07080ffb1c27ea26e2578429636e4b466c35f55bda9823b9f59c"
    },
    "topic": "formalize"
   },

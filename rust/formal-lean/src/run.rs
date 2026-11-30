@@ -451,7 +451,7 @@ impl Runner {
         let repl = repl_bin(&self.paths.lean_project_dir);
         if !repl.is_file() {
             return Err(format!(
-                "{} is not built — run: formal setup",
+                "{} is not built — run: formal setup --mathlib",
                 repl.display()
             ));
         }
@@ -485,7 +485,15 @@ impl Runner {
         &self.sandbox
     }
 
-    fn lean_env(&self) -> Option<&BTreeMap<OsString, OsString>> {
+    fn lean_env(&self) -> Option<BTreeMap<OsString, OsString>> {
+        if self.paths.core_only() {
+            let mut env = self.toolchain.env();
+            env.insert(
+                "LEAN_PATH".into(),
+                self.paths.package_lib("plausible").into(),
+            );
+            return Some(env);
+        }
         self.lean_env
             .get_or_init(|| {
                 let lake = self.toolchain.which("lake")?;
@@ -508,7 +516,7 @@ impl Runner {
                 }
                 Some(env)
             })
-            .as_ref()
+            .clone()
     }
 
     fn audited_env(&self) -> Result<BTreeMap<OsString, OsString>, RunError> {
@@ -525,11 +533,11 @@ impl Runner {
         let dir = if let Some(dir) = &*compiled {
             dir.clone()
         } else {
-            let dir = self.compile_audit(env)?;
+            let dir = self.compile_audit(&env)?;
             *compiled = Some(dir.clone());
             dir
         };
-        Ok(with_audit_on_lean_path(env.clone(), &dir))
+        Ok(with_audit_on_lean_path(env, &dir))
     }
 
     fn compile_audit(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
@@ -993,6 +1001,42 @@ mod tests {
             );
             let sandbox = Sandbox::new(Mode::Off, None, &paths, &toolchain);
             Runner::new(paths, toolchain, sandbox, Duration::from_secs(5))
+        }
+
+        fn fake_olean(runner: &Runner, package: &str, name: &str) {
+            let lib = runner.paths().package_lib(package);
+            std::fs::create_dir_all(&lib).expect("writable");
+            std::fs::write(lib.join(name), "").expect("writable");
+        }
+
+        #[test]
+        fn without_mathlib_lean_gets_plausible_and_lake_is_not_asked() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let runner = runner(dir.path());
+            fake_olean(&runner, "plausible", "Plausible.olean");
+            let env = runner.lean_env().expect("no lake is needed");
+            assert_eq!(
+                env[&OsString::from("LEAN_PATH")],
+                runner.paths().package_lib("plausible").into_os_string()
+            );
+        }
+
+        #[test]
+        fn a_project_that_keeps_its_packages_elsewhere_asks_lake() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let runner = runner(dir.path());
+            assert!(runner.lean_env().is_none(), "this toolchain has no lake");
+        }
+
+        #[test]
+        fn a_half_fetched_mathlib_is_none_and_a_whole_one_asks_lake() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let runner = runner(dir.path());
+            fake_olean(&runner, "plausible", "Plausible.olean");
+            fake_olean(&runner, "mathlib", "Cache.olean");
+            assert!(runner.lean_env().is_some());
+            fake_olean(&runner, "mathlib", "Mathlib.olean");
+            assert!(runner.lean_env().is_none(), "this toolchain has no lake");
         }
 
         #[test]
