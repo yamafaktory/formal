@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use formal_core::hints::Table;
+use formal_core::{
+    hints::Table,
+    lean_spec::LeanSpec,
+};
 use formal_lean::verifier::{
     BatchEntry,
     LeanError,
@@ -429,5 +432,135 @@ mod caching {
             serde_json::to_string(&Status::Failed).expect("it serialises"),
             "\"failed\""
         );
+    }
+}
+
+mod induction {
+    use formal_service::checker::Settled;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const MACHINE: &str = "namespace M\n\ninductive Action where\n  | up\n\nstructure State where\n  n : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .up => ⟨s.n + 1⟩\n\ndef a (s : State) : Prop := 0 ≤ s.n\n\ndef b (s : State) : Prop := s.n < 5\n\ndef c (s : State) : Prop := s.n < 6\n\nend M\n";
+
+    struct Scripted<F: Fn(&str) -> LeanResult> {
+        answer: F,
+        asked: RefCell<usize>,
+    }
+
+    impl<F: Fn(&str) -> LeanResult> Verifier for Scripted<F> {
+        fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+            *self.asked.borrow_mut() += 1;
+            (self.answer)(lean_code)
+        }
+
+        fn verify_batch(
+            &self,
+            _entries: &mut [BatchEntry],
+            _timeout: Option<Duration>,
+        ) -> Option<Vec<(String, LeanResult)>> {
+            None
+        }
+    }
+
+    fn scripted<F: Fn(&str) -> LeanResult>(answer: F) -> Scripted<F> {
+        Scripted {
+            answer,
+            asked: RefCell::new(0),
+        }
+    }
+
+    fn spec() -> LeanSpec {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("M.lean");
+        std::fs::write(&path, MACHINE).expect("writable");
+        LeanSpec::load(&path.to_string_lossy()).expect("it loads")
+    }
+
+    fn broken_at(code: &str, theorem: &str) -> Option<LeanResult> {
+        let at = code
+            .lines()
+            .position(|line| line.starts_with(&format!("theorem _root_.M.{theorem}")))?;
+        Some(fail(
+            "unsolved goals",
+            u32::try_from(at + 1).expect("a line"),
+            0,
+            "noise",
+        ))
+    }
+
+    #[test]
+    fn an_invariant_lean_rejects_is_dropped_and_the_rest_are_tried_again() {
+        let fake = scripted(|code| {
+            broken_at(code, "c.formal_step")
+                .or_else(|| broken_at(code, "b.formal_start"))
+                .unwrap_or_else(ok)
+        });
+        let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b", "c"]);
+        assert_eq!(
+            kept,
+            Settled {
+                found: vec!["a".to_string()],
+                by_lean: true
+            }
+        );
+        assert_eq!(*fake.asked.borrow(), 3);
+    }
+
+    #[test]
+    fn dropping_every_invariant_is_an_answer_lean_gave() {
+        let fake = scripted(|code| broken_at(code, "a.formal_step").unwrap_or_else(ok));
+        let kept = Checker::new(&fake, table()).kept(&spec(), &["a"]);
+        assert_eq!((kept.found, kept.by_lean), (Vec::new(), true));
+    }
+
+    #[test]
+    fn an_error_in_the_spec_or_a_timeout_drops_nothing_one_by_one() {
+        for (result, by_lean) in [
+            (fail("bad spec", 2, 0, "noise"), true),
+            (fail("timeout", 0, 0, "noise"), false),
+            (LeanResult::default(), false),
+        ] {
+            let fake = scripted(|_| result.clone());
+            let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b"]);
+            assert_eq!((kept.found, kept.by_lean), (Vec::new(), by_lean));
+            assert_eq!(*fake.asked.borrow(), 1);
+        }
+    }
+
+    #[test]
+    fn the_symbolic_bound_stops_where_lean_does_and_a_timeout_settles_nothing() {
+        for (result, by_lean) in [
+            (fail("unsolved goals", 40, 0, "noise"), true),
+            (fail("timeout", 0, 0, "noise"), false),
+        ] {
+            let fake = scripted(|code| {
+                if code.contains("∀ a0 a1 a2,") {
+                    result.clone()
+                } else {
+                    ok()
+                }
+            });
+            let survived = Checker::new(&fake, table()).symbolic(&spec(), "b");
+            assert_eq!((survived.found, survived.by_lean), (2, by_lean));
+        }
+    }
+
+    #[test]
+    fn the_invariants_are_proved_in_one_run_that_states_each_of_them() {
+        let fake = scripted(|code| {
+            assert!(code.contains("#formal_holds \"M.a.always\""), "{code}");
+            assert!(code.contains("#formal_holds \"M.b.always\""), "{code}");
+            ok()
+        });
+        let spec = spec();
+        let proof = spec.inductive_proof(&["a", "b"]);
+        let outcomes = Checker::new(&fake, table()).prove_together(
+            &spec,
+            &["M.a.always", "M.b.always"],
+            &proof,
+        );
+        assert!(outcomes.iter().all(Outcome::verified));
+        assert_eq!(*fake.asked.borrow(), 1);
     }
 }

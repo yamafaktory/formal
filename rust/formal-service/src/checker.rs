@@ -41,6 +41,12 @@ use serde::Serialize;
 /// What the tactic chain gets before it is abandoned.
 const AUTO_TACTIC_TIMEOUT: Duration = Duration::from_secs(20);
 
+const INVARIANT_TIMEOUT: Duration = Duration::from_secs(3);
+
+pub(crate) const SYMBOLIC_STEPS: u32 = 3;
+
+const SYMBOLIC_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// What premise search gets.
 ///
 /// `exact?` searches all of Mathlib. A hit costs about 8s; this caps what a miss
@@ -185,6 +191,25 @@ pub fn fmt_elapsed(elapsed: Duration) -> String {
     format!("{}m {}s", whole / 60, whole % 60)
 }
 
+/// What the checks found, and whether Lean's answers settled it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Settled<T> {
+    /// What was found.
+    pub found: T,
+    /// Whether Lean answered, and did not time out or crash.
+    pub by_lean: bool,
+}
+
+fn answered(result: &LeanResult) -> bool {
+    result
+        .first_error()
+        .is_some_and(|error| error.position().0.is_some_and(|line| line > 0))
+}
+
+fn induction_timeout(invariants: usize) -> Duration {
+    AUTO_TACTIC_TIMEOUT + INVARIANT_TIMEOUT * u32::try_from(invariants).unwrap_or(u32::MAX)
+}
+
 /// What actually runs Lean.
 ///
 /// A trait so the policy above can be tested without one. Python reached for
@@ -313,6 +338,83 @@ impl<'a, V: Verifier> Checker<'a, V> {
             id,
         }
         .auto_tactic_attempt(&format!("theorem {id}.holds : {id} := by\n  sorry\n"))
+    }
+
+    /// How many actions, whatever their arguments, the invariant `name` provably survives.
+    #[must_use]
+    pub fn symbolic(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {
+        let mut survived = 0;
+        for steps in 0..=SYMBOLIC_STEPS {
+            let result = self
+                .verifier
+                .verify(&spec.symbolic(name, steps), Some(SYMBOLIC_TIMEOUT));
+            if !result.success {
+                return Settled {
+                    found: survived,
+                    by_lean: answered(&result),
+                };
+            }
+            survived = steps;
+        }
+        Settled {
+            found: survived,
+            by_lean: true,
+        }
+    }
+
+    /// The invariants that a step keeps together, after dropping those Lean rejects.
+    #[must_use]
+    pub fn kept(&self, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
+        let mut kept: Vec<String> = invariants.iter().map(ToString::to_string).collect();
+        while !kept.is_empty() {
+            let names: Vec<&str> = kept.iter().map(String::as_str).collect();
+            let steps = spec.steps(&names);
+            let result = self
+                .verifier
+                .verify(&steps.lean_code, Some(induction_timeout(names.len())));
+            if result.success {
+                break;
+            }
+            let broken: Vec<u32> = result
+                .errors
+                .iter()
+                .filter_map(|error| error.position().0)
+                .collect();
+            let next = |at: usize| steps.lines.get(at + 1).map_or(u32::MAX, |(_, line)| *line);
+            let still: Vec<String> = steps
+                .lines
+                .iter()
+                .enumerate()
+                .filter(|(at, (_, start))| {
+                    !broken.iter().any(|line| line >= start && *line < next(*at))
+                })
+                .map(|(_, (name, _))| name.clone())
+                .collect();
+            if still.len() == kept.len() {
+                return Settled {
+                    found: Vec::new(),
+                    by_lean: answered(&result),
+                };
+            }
+            kept = still;
+        }
+        Settled {
+            found: kept,
+            by_lean: true,
+        }
+    }
+
+    /// Check one proof that proves each property in `ids`.
+    #[must_use]
+    pub fn prove_together(&self, spec: &LeanSpec, ids: &[&str], proof: &str) -> Vec<Outcome> {
+        let composed = spec.compose_all(ids, proof);
+        let result = self
+            .verifier
+            .verify(&composed.lean_code, Some(induction_timeout(ids.len())))
+            .map_lines(|line| composed.proof_line(line));
+        ids.iter()
+            .map(|id| self.to_outcome(id, proof, &result, true))
+            .collect()
     }
 
     /// Check the proof [`Checker::attempt`] wrote for a property of `spec`.

@@ -197,6 +197,17 @@ pub struct Session {
     pub reached: Vec<Reached>,
     /// The reachability properties the walk did not settle.
     pub unreached: Vec<Bound>,
+    /// The invariants left unproved, and how many actions each survives.
+    pub symbolic: Vec<Symbolic>,
+}
+
+/// An invariant that holds after any few actions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbolic {
+    /// The property, as `<namespace>.<name>.always`.
+    pub id: String,
+    /// How many actions it survives.
+    pub steps: u32,
 }
 
 /// An action that changes no state the walk reached.
@@ -361,7 +372,28 @@ impl Session {
             return Vec::new();
         };
         let mut proved = Vec::new();
+        let candidates: Vec<&str> = spec
+            .invariants()
+            .into_iter()
+            .filter(|name| {
+                let id = spec.always(name);
+                self.refuted.iter().all(|refuted| refuted.id != id)
+            })
+            .collect();
+        let wanted = candidates
+            .iter()
+            .any(|name| ids.contains(&spec.always(name)));
+        if wanted {
+            proved.extend(
+                by_induction(checker, cache, spec, &candidates)
+                    .into_iter()
+                    .filter(|outcome| ids.contains(&outcome.id)),
+            );
+        }
         for id in ids {
+            if proved.iter().any(|outcome: &Outcome| outcome.id == *id) {
+                continue;
+            }
             let witness = self
                 .reached
                 .iter()
@@ -382,6 +414,33 @@ impl Session {
                 }
             }
         }
+        let symbolic: Vec<Symbolic> = candidates
+            .iter()
+            .map(|name| (spec.always(name), *name))
+            .filter(|(id, _)| ids.contains(id))
+            .filter(|(id, _)| proved.iter().all(|outcome| outcome.id != *id))
+            .filter(|(id, _)| self.bounded.iter().all(|bound| bound.id != *id))
+            .filter_map(|(id, name)| {
+                let key = versioned(
+                    spec,
+                    &id,
+                    &spec.symbolic(name, crate::checker::SYMBOLIC_STEPS),
+                );
+                let steps = cache.load::<Survived>(&key).map_or_else(
+                    || {
+                        let survived = checker.symbolic(spec, name);
+                        if survived.by_lean {
+                            let steps = survived.found;
+                            cache.save(&key, &Survived { steps });
+                        }
+                        survived.found
+                    },
+                    |survived| survived.steps,
+                );
+                (steps > 0).then_some(Symbolic { id, steps })
+            })
+            .collect();
+        self.symbolic = symbolic;
         self.accept(cache, &proved);
         proved
     }
@@ -649,6 +708,53 @@ pub fn induct<V: Verifier>(
         together.clear();
     }
     (not_inductive, together)
+}
+
+fn versioned(spec: &LeanSpec, what: &str, text: &str) -> String {
+    let text = format!("{}\n{text}", env!("CARGO_PKG_VERSION"));
+    spec.attempt_key(what, &text)
+}
+
+fn by_induction<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    candidates: &[&str],
+) -> Vec<Outcome> {
+    let key = versioned(spec, "inductive set", &spec.steps(candidates).lean_code);
+    let kept = cache.load::<Kept>(&key).map_or_else(
+        || {
+            let settled = checker.kept(spec, candidates);
+            if settled.by_lean {
+                let kept = settled.found.clone();
+                cache.save(&key, &Kept { kept });
+            }
+            settled.found
+        },
+        |known| known.kept,
+    );
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<&str> = kept.iter().map(String::as_str).collect();
+    let ids: Vec<String> = names.iter().map(|name| spec.always(name)).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let proof = spec.inductive_proof(&names);
+    checker
+        .prove_together(spec, &ids, &proof)
+        .into_iter()
+        .filter(Outcome::verified)
+        .collect()
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Survived {
+    steps: u32,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Kept {
+    kept: Vec<String>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -926,6 +1032,7 @@ impl Sessions {
             idle: walked.idle,
             reached: walked.reached,
             unreached: walked.unreached,
+            symbolic: Vec::new(),
         };
 
         for spec in session.specs.clone() {

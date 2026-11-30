@@ -266,6 +266,12 @@ fn render(
                 bound.depth, bound.states
             ));
         }
+        if let Some(symbolic) = session.symbolic.iter().find(|found| found.id == id) {
+            lines.push(format!(
+                "  proved for any {} actions or fewer, whatever their arguments",
+                symbolic.steps
+            ));
+        }
         if let Some(reached) = session.reached.iter().find(|reached| reached.id == id) {
             lines.push(format!("  reached by {}", shown(&reached.trace)));
         }
@@ -275,7 +281,11 @@ fn render(
                 missed.depth, missed.states
             ));
         }
-        if let Some(step) = session.not_inductive.iter().find(|step| step.id == id) {
+        if let Some(step) = session
+            .not_inductive
+            .iter()
+            .find(|step| step.id == id && !session.verified.contains_key(id))
+        {
             lines.push(format!(
                 "  not inductive: from {}, {} leads to {}",
                 step.state, step.action, step.next
@@ -288,7 +298,8 @@ fn render(
             idle.action, idle.depth, idle.states
         ));
     }
-    if !session.inductive_together.is_empty() {
+    let left = |id: &String| !session.verified.contains_key(id);
+    if session.inductive_together.iter().any(left) {
         lines.push(format!(
             "· inductive together, prove them in one induction: {}",
             session.inductive_together.join(", ")
@@ -473,6 +484,7 @@ mod tests {
             idle: Vec::new(),
             reached: Vec::new(),
             unreached: Vec::new(),
+            symbolic: Vec::new(),
         }
     }
 

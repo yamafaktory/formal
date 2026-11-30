@@ -342,7 +342,11 @@ pub enum RunError {
 }
 
 fn audit_dir(project: &Path, lean_version: &str) -> PathBuf {
-    let digest = sha256_hex(&format!("{lean_version}\n{}", audit::MODULE_SOURCE));
+    let digest = sha256_hex(&format!(
+        "{lean_version}\n{}\n{}",
+        audit::MODULE_SOURCE,
+        audit::GROUND.1
+    ));
     project.join(".formal_audit").join(&digest[..16])
 }
 
@@ -570,26 +574,25 @@ impl Runner {
             .prefix(".building-")
             .tempdir_in(root)
             .map_err(unwritable)?;
-        let source = building.path().join(format!("{}.lean", audit::MODULE));
-        std::fs::write(&source, audit::MODULE_SOURCE).map_err(unwritable)?;
-        let argv: Vec<OsString> = vec![
-            lean,
-            format!("--root={}", building.path().display()).into(),
-            "-o".into(),
-            olean(building.path()).into(),
-            "-i".into(),
-            building
-                .path()
-                .join(format!("{}.ilean", audit::MODULE))
-                .into(),
-            source.into(),
-        ];
-        let captured = run_command(&argv, project, env, AUDIT_BUILD_TIMEOUT)?;
-        if captured.code != Some(0) {
-            return Err(RunError::NoAudit(format!(
-                "Lean could not compile it: {}{}",
-                captured.stdout, captured.stderr
-            )));
+        for (module, text) in [(audit::MODULE, audit::MODULE_SOURCE), audit::GROUND] {
+            let source = building.path().join(format!("{module}.lean"));
+            std::fs::write(&source, text).map_err(unwritable)?;
+            let argv: Vec<OsString> = vec![
+                lean.clone(),
+                format!("--root={}", building.path().display()).into(),
+                "-o".into(),
+                building.path().join(format!("{module}.olean")).into(),
+                "-i".into(),
+                building.path().join(format!("{module}.ilean")).into(),
+                source.into(),
+            ];
+            let captured = run_command(&argv, project, env, AUDIT_BUILD_TIMEOUT)?;
+            if captured.code != Some(0) {
+                return Err(RunError::NoAudit(format!(
+                    "Lean could not compile it: {}{}",
+                    captured.stdout, captured.stderr
+                )));
+            }
         }
         if std::fs::rename(building.path(), &dir).is_err() && !olean(&dir).is_file() {
             return Err(RunError::NoAudit(format!(
