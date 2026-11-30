@@ -50,6 +50,8 @@ struct Proof {
 
 const INLINE_INPUTS: usize = 200;
 
+const LONGEST_TRACE: usize = 200;
+
 const LONGEST_REJECTION: usize = 300;
 
 pub(crate) struct Paths<'a> {
@@ -264,12 +266,27 @@ fn render(
                 bound.depth, bound.states
             ));
         }
+        if let Some(reached) = session.reached.iter().find(|reached| reached.id == id) {
+            lines.push(format!("  reached by {}", shown(&reached.trace)));
+        }
+        if let Some(missed) = session.unreached.iter().find(|missed| missed.id == id) {
+            lines.push(format!(
+                "  not reached up to depth {} ({} states)",
+                missed.depth, missed.states
+            ));
+        }
         if let Some(step) = session.not_inductive.iter().find(|step| step.id == id) {
             lines.push(format!(
                 "  not inductive: from {}, {} leads to {}",
                 step.state, step.action, step.next
             ));
         }
+    }
+    for idle in &session.idle {
+        lines.push(format!(
+            "· {} never changes a state up to depth {} ({} states)",
+            idle.action, idle.depth, idle.states
+        ));
     }
     if !session.inductive_together.is_empty() {
         lines.push(format!(
@@ -280,6 +297,15 @@ fn render(
     compared(session, comparison, inputs, &mut lines);
     lines.push(summary(session, comparison));
     lines.join("\n")
+}
+
+fn shown(trace: &str) -> String {
+    let line = trace.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= LONGEST_TRACE {
+        return line;
+    }
+    let cut: String = line.chars().take(LONGEST_TRACE).collect();
+    format!("{cut}…")
 }
 
 fn property<'a>(
@@ -414,6 +440,10 @@ mod tests {
         },
         property::PropertySpec,
     };
+    use formal_service::session::{
+        Idle,
+        Reached,
+    };
 
     use super::*;
 
@@ -440,6 +470,9 @@ mod tests {
             bounded: Vec::new(),
             not_inductive: Vec::new(),
             inductive_together: Vec::new(),
+            idle: Vec::new(),
+            reached: Vec::new(),
+            unreached: Vec::new(),
         }
     }
 
@@ -551,6 +584,36 @@ mod tests {
             report.contains("\n  held in every state up to depth 10 (42 states)"),
             "{report}"
         );
+    }
+
+    #[test]
+    fn a_machine_s_reach_and_its_idle_actions_are_shown() {
+        let mut session = session(&["R.seen", "R.missed"]);
+        session.reached.push(Reached {
+            id: "R.seen".to_string(),
+            trace: "[R.Action.up]".to_string(),
+        });
+        session.unreached.push(Bound {
+            id: "R.missed".to_string(),
+            depth: 2,
+            states: 3,
+        });
+        session.idle.push(Idle {
+            action: "R.Action.down".to_string(),
+            depth: 2,
+            states: 3,
+        });
+        let files = [file("R.seen", false), file("R.missed", false)];
+        let report = render(&session, &[], None, &files, None);
+        assert_eq!(shown("[a,\n b]"), "[a, b]");
+        assert_eq!(shown(&"x".repeat(600)).chars().count(), LONGEST_TRACE + 1);
+        for line in [
+            "\n  reached by [R.Action.up]\n",
+            "\n  not reached up to depth 2 (3 states)\n",
+            "\n· R.Action.down never changes a state up to depth 2 (3 states)\n",
+        ] {
+            assert!(report.contains(line), "{report}");
+        }
     }
 
     #[test]

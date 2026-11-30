@@ -122,8 +122,8 @@ formal runs it when the session opens and caches the answers per spec text. The 
 runs its code and sends the answers to `POST /session/{id}/compare`. The evaluation
 prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 
-A spec with `def init : <State>`, `def step`, and at least one invariant or liveness
-property in its namespace describes a state machine. When the machine has an invariant,
+A spec with `def init : <State>`, `def step`, and at least one invariant, liveness or
+reachability property in its namespace describes a state machine. When the machine has an invariant,
 `LeanSpec::source` ends with what formal defines for it: `run`, the fold of
 `step` from `init`, and `<name>.always : Prop := ∀ actions, <name> (run actions)` for each
 `def <name> : <State> → Prop` or `def <name> (s : <State>) : Prop`. Each
@@ -160,6 +160,14 @@ of the same walk: a reachable loop that takes every fair action and never reache
 becomes a refutation, with the actions to the loop and then the loop. A property that held
 becomes a bound only when the walk reached every state. On a walk cut at its depth, or with
 a fair action the actions leave out, it gets no answer. Any other shape is left to its proof.
+
+A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
+which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
+the graph of the walk. A trace it finds becomes the first proof `formal check` tries for the
+property (`LeanSpec::witness`). Lean must accept that the goal formal copied is the
+property, by `rfl`, and states merge only when `DecidableEq` says they are equal. It refutes the property only when the walk reached every state with
+every constructor as an action. The exploration also answers for `<Namespace>.step`: the
+actions that change no reached state, which are advice and fail nothing.
 
 `LeanSpec::search` builds one file that searches each property for a counterexample
 with Plausible, one property per line, and reads Lean's answer on that line. The file

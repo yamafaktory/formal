@@ -191,6 +191,32 @@ pub struct Session {
     pub not_inductive: Vec<NotInductive>,
     /// Invariants that are not inductive one by one, and are kept by every step together.
     pub inductive_together: Vec<String>,
+    /// The actions of the machine that change no state the walk reached.
+    pub idle: Vec<Idle>,
+    /// The reachability properties some run satisfies, with its actions.
+    pub reached: Vec<Reached>,
+    /// The reachability properties the walk did not settle.
+    pub unreached: Vec<Bound>,
+}
+
+/// An action that changes no state the walk reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Idle {
+    /// The action, as Lean prints it.
+    pub action: String,
+    /// How deep the check explored.
+    pub depth: u32,
+    /// How many distinct states it reached.
+    pub states: u32,
+}
+
+/// A reachability property, and the actions to a state that satisfies it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reached {
+    /// The property, as `<namespace>.<name>`.
+    pub id: String,
+    /// The actions, as Lean prints them.
+    pub trace: String,
 }
 
 /// An invariant a step breaks from a state where it holds, so its proof needs a stronger one.
@@ -210,9 +236,18 @@ pub struct NotInductive {
 struct Checked {
     evaluated: Vec<Evaluated>,
     refuted: Vec<Refutation>,
-    bounded: Vec<Bound>,
     not_inductive: Vec<NotInductive>,
     inductive_together: Vec<String>,
+    walked: Walked,
+}
+
+#[derive(Default)]
+struct Walked {
+    refuted: Vec<Refutation>,
+    bounded: Vec<Bound>,
+    idle: Vec<Idle>,
+    reached: Vec<Reached>,
+    unreached: Vec<Bound>,
 }
 
 impl Session {
@@ -327,18 +362,24 @@ impl Session {
         };
         let mut proved = Vec::new();
         for id in ids {
-            let Some(attempt) = checker.attempt(spec, id) else {
-                continue;
-            };
-            let key = spec.attempt_key(id, &attempt);
-            if cache.load::<Unproved>(&key).is_some() {
-                continue;
-            }
-            let outcome = checker.prove_against(spec, id, &attempt);
-            if outcome.verified() {
-                proved.push(outcome);
-            } else if outcome.line.is_some() {
-                cache.save(&key, &Unproved {});
+            let witness = self
+                .reached
+                .iter()
+                .find(|reached| reached.id == *id)
+                .and_then(|reached| spec.witness(id, &reached.trace));
+            for attempt in witness.into_iter().chain(checker.attempt(spec, id)) {
+                let key = spec.attempt_key(id, &attempt);
+                if cache.load::<Unproved>(&key).is_some() {
+                    continue;
+                }
+                let outcome = checker.prove_against(spec, id, &attempt);
+                if outcome.verified() {
+                    proved.push(outcome);
+                    break;
+                }
+                if outcome.line.is_some() {
+                    cache.save(&key, &Unproved {});
+                }
             }
         }
         self.accept(cache, &proved);
@@ -449,19 +490,16 @@ struct Searched {
     refutation: Option<Refutation>,
 }
 
-/// What the bounded check found for each invariant and liveness property of `spec`, from
-/// the cache or from Lean.
+/// What the bounded check found for each invariant, liveness property and reachability
+/// property of `spec`, and its idle actions, from the cache or from Lean.
 ///
 /// A falsified invariant comes back as a refutation with its shortest trace, and a broken
 /// liveness property with its lasso. A property that held comes back as a bound. A property
 /// Lean cannot decide, or a Lean that never ran, gives neither, and only an answer Lean gave
 /// is cached.
-pub fn explore<V: Verifier>(
-    verifier: &V,
-    cache: &ProofCache,
-    spec: &LeanSpec,
-) -> (Vec<Refutation>, Vec<Bound>) {
-    let ids = spec.explorable();
+fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Walked {
+    let mut ids = spec.explorable();
+    ids.extend(spec.stepped());
     let mut found: Vec<Option<Explored>> = ids
         .iter()
         .map(|id| {
@@ -492,16 +530,37 @@ pub fn explore<V: Verifier>(
             }
         }
     }
-    let mut refuted = Vec::new();
-    let mut bounded = Vec::new();
+    let mut walked = Walked::default();
     for (id, explored) in ids.into_iter().zip(found) {
         match explored {
-            Some(Explored::Falsified(trace)) => refuted.push(Refutation {
+            Some(Explored::Reached(trace)) => walked.reached.push(Reached { id, trace }),
+            Some(Explored::Unreached {
+                settled: true,
+                states,
+                ..
+            }) => walked.refuted.push(Refutation {
+                id,
+                counterexample: vec![format!("all {states} reachable states")],
+                issue: "no run reaches a state where it holds".to_string(),
+            }),
+            Some(Explored::Unreached { depth, states, .. }) => {
+                walked.unreached.push(Bound { id, depth, states });
+            }
+            Some(Explored::Idle {
+                actions,
+                depth,
+                states,
+            }) => walked.idle.extend(actions.into_iter().map(|action| Idle {
+                action,
+                depth,
+                states,
+            })),
+            Some(Explored::Falsified(trace)) => walked.refuted.push(Refutation {
                 counterexample: vec![format!("actions := {trace}")],
                 issue: "the invariant does not hold after these actions".to_string(),
                 id,
             }),
-            Some(Explored::Lasso { prefix, cycle }) => refuted.push(Refutation {
+            Some(Explored::Lasso { prefix, cycle }) => walked.refuted.push(Refutation {
                 counterexample: vec![
                     format!("actions := {prefix}"),
                     format!("then forever := {cycle}"),
@@ -509,11 +568,13 @@ pub fn explore<V: Verifier>(
                 issue: "on this fair run, what the property promises never comes".to_string(),
                 id,
             }),
-            Some(Explored::Bounded { depth, states }) => bounded.push(Bound { id, depth, states }),
+            Some(Explored::Bounded { depth, states }) => {
+                walked.bounded.push(Bound { id, depth, states });
+            }
             Some(Explored::Unsettled) | None => {}
         }
     }
-    (refuted, bounded)
+    walked
 }
 
 /// Which invariants of `spec` a step can break from a state where they hold, and
@@ -776,14 +837,15 @@ impl Sessions {
             return Err(CompareError::NoMathlib(module));
         }
         let evaluated = evaluate(verifier, cache, &spec)?;
-        let (falsified, bounded) = explore(verifier, cache, &spec);
+        let mut walked = explore(verifier, cache, &spec);
+        let falsified = std::mem::take(&mut walked.refuted);
         let searched: Vec<Refutation> = search(verifier, cache, &spec)
             .into_iter()
             .filter(|found| falsified.iter().all(|known| known.id != found.id))
             .collect();
         let refuted: Vec<Refutation> = falsified.into_iter().chain(searched).collect();
         let (not_inductive, inductive_together) =
-            induct(verifier, cache, &spec, &bounded, &refuted);
+            induct(verifier, cache, &spec, &walked.bounded, &refuted);
         let keys = spec
             .properties
             .iter()
@@ -800,9 +862,9 @@ impl Sessions {
                 Checked {
                     evaluated,
                     refuted,
-                    bounded,
                     not_inductive,
                     inductive_together,
+                    walked,
                 },
             )),
         ))
@@ -840,9 +902,9 @@ impl Sessions {
         let Checked {
             evaluated,
             refuted,
-            bounded,
             not_inductive,
             inductive_together,
+            walked,
         } = checked;
 
         let mut session = Session {
@@ -858,9 +920,12 @@ impl Sessions {
             lean_spec,
             evaluated,
             refuted,
-            bounded,
+            bounded: walked.bounded,
             not_inductive,
             inductive_together,
+            idle: walked.idle,
+            reached: walked.reached,
+            unreached: walked.unreached,
         };
 
         for spec in session.specs.clone() {

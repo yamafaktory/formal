@@ -104,7 +104,7 @@
    "topics": {
     "extract": "how to identify pure functions and the properties worth proving",
     "formalize": "Lean 4 conventions for stating and proving a property",
-    "machines": "Lean specs of state machines: invariants, the bounded walk, replayed traces and liveness",
+    "machines": "Lean specs of state machines: invariants, the bounded walk, replayed traces, reachability and liveness",
     "tactics": "tactic rules that prevent the common failures, and what to do when Lean rejects a proof"
    },
    "verified": {
@@ -128,8 +128,8 @@
  "guide_machines": {
   "body": {
    "instructions": {
-    "chars": 2887,
-    "sha256": "ae65ab5af709f0dbe1d6d67c0d31adc4034d14034f89599348f2b72ee194efa2"
+    "chars": 3639,
+    "sha256": "27f537a7a728aa45dac15499cd80fbdea99be6a053a5bbecbd3c13b059f658d3"
    },
    "topic": "machines"
   },
@@ -199,11 +199,14 @@
    "cached": [],
    "compare": [],
    "complete": false,
+   "idle": [],
    "inductive_together": [],
    "not_inductive": [],
+   "reached": [],
    "refuted": [],
    "session_id": "<session>",
    "stale": [],
+   "unreached": [],
    "work": [
     "reverse/involutive",
     "reverse/length"
@@ -229,11 +232,14 @@
    "cached": [],
    "compare": [],
    "complete": false,
+   "idle": [],
    "inductive_together": [],
    "not_inductive": [],
+   "reached": [],
    "refuted": [],
    "session_id": "<lean-spec-session>",
    "stale": [],
+   "unreached": [],
    "work": [
     "Demo.double_even",
     "Demo.double_mono"
@@ -247,11 +253,14 @@
    "cached": [],
    "compare": [],
    "complete": false,
+   "idle": [],
    "inductive_together": [],
    "not_inductive": [],
+   "reached": [],
    "refuted": [],
    "session_id": "<importing-session>",
    "stale": [],
+   "unreached": [],
    "work": [
     "Uses.twice_even"
    ]
@@ -264,11 +273,14 @@
    "cached": [],
    "compare": [],
    "complete": false,
+   "idle": [],
    "inductive_together": [],
    "not_inductive": [],
+   "reached": [],
    "refuted": [],
    "session_id": "<machine-session>",
    "stale": [],
+   "unreached": [],
    "work": [
     "Bounded.count_at_most_two.always"
    ]
@@ -281,13 +293,16 @@
    "cached": [],
    "compare": [],
    "complete": false,
+   "idle": [],
    "inductive_together": [],
    "not_inductive": [],
+   "reached": [],
    "refuted": [],
    "session_id": "<spec-session>",
    "stale": [
     "gone/stale"
    ],
+   "unreached": [],
    "work": [
     "identity/fixed"
    ]
@@ -360,11 +375,14 @@
    "cached": [],
    "compare": [],
    "complete": false,
+   "idle": [],
    "inductive_together": [],
    "not_inductive": [],
+   "reached": [],
    "refuted": [],
    "session_id": "<session>",
    "stale": [],
+   "unreached": [],
    "work": [
     "reverse/involutive",
     "reverse/length"

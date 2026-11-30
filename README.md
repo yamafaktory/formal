@@ -562,6 +562,24 @@ The library proves its own rules:
 - `Temporal.eventually_of_leadsTo` gives `eventually q` from `leadsTo p q` when `init`
   satisfies `p`.
 
+Reachability guards against a machine that is too strict to do anything, whose invariants
+then hold for nothing. `Temporal.reachable init step p` says that some run reaches a state
+where `p` holds:
+
+```lean
+def some_one_holds : Prop := Temporal.reachable init step (fun s => s.holder = some 1)
+```
+
+formal looks for such a state on the walk it already does. When it finds one, `formal check`
+shows the shortest trace and tries to prove the property from it. When the walk reached every state with
+every constructor as an action, and no state satisfies `p`, formal refutes the property.
+Otherwise it says how far it looked. It gives no answer when `p` is not decidable, or when the
+state has no `DecidableEq`. Write `p` as a `fun` in parentheses: a named one becomes an
+invariant.
+
+formal also names each action that changes no state the walk reached, such as a guard that no
+state satisfies. That line is advice, and fails nothing.
+
 The library is core Lean, in `rust/formal-core/lean/Temporal.lean`. To compile a spec
 without formal, paste the file in place of the import. formal refuses any other `Formal.`
 import, and leaves out a `Formal.` or `Spec.` import that a proof repeats.

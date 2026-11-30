@@ -88,7 +88,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "machines",
-        "Lean specs of state machines: invariants, the bounded walk, replayed traces and liveness",
+        "Lean specs of state machines: invariants, the bounded walk, replayed traces, reachability and liveness",
     ),
 ];
 

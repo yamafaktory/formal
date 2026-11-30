@@ -8,6 +8,9 @@ inductive Reachable {σ α : Type} (init : σ) (step : σ → α → σ) : σ �
   | start : Reachable init step init
   | next {s : σ} (a : α) : Reachable init step s → Reachable init step (step s a)
 
+def reachable {σ α : Type} (init : σ) (step : σ → α → σ) (p : σ → Prop) : Prop :=
+  ∃ actions : List α, p (actions.foldl step init)
+
 def fair {α : Type} (a : α) (run : Nat → α) : Prop :=
   ∀ n, ∃ m, n ≤ m ∧ run m = a
 
@@ -28,6 +31,27 @@ theorem reachable_states {σ α : Type} {init : σ} {step : σ → α → σ} (r
   induction n with
   | zero => exact .start
   | succ n ih => exact .next _ ih
+
+theorem reachable_iff {σ α : Type} {init : σ} {step : σ → α → σ} {p : σ → Prop} :
+    reachable init step p ↔ ∃ s, Reachable init step s ∧ p s := by
+  constructor
+  · intro ⟨actions, holds⟩
+    have walked : ∀ (l : List α) (s : σ), Reachable init step s → Reachable init step (l.foldl step s) := by
+      intro l
+      induction l with
+      | nil => exact fun _ h => h
+      | cons a l ih => exact fun _ h => ih _ (.next a h)
+    exact ⟨_, walked actions init .start, holds⟩
+  · intro ⟨s, reached, holds⟩
+    have : ∃ actions : List α, actions.foldl step init = s := by
+      clear holds
+      induction reached with
+      | start => exact ⟨[], rfl⟩
+      | next a _ ih =>
+        obtain ⟨l, hl⟩ := ih
+        exact ⟨l ++ [a], by rw [List.foldl_append, hl]; rfl⟩
+    obtain ⟨actions, rfl⟩ := this
+    exact ⟨actions, holds⟩
 
 theorem fair_constant {α : Type} (a : α) : fair a (fun _ => a) :=
   fun n => ⟨n, Nat.le_refl n, rfl⟩
