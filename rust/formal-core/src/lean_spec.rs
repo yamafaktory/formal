@@ -317,6 +317,14 @@ end FormalReach"#;
 
 const IDLE: &str = "step";
 
+const FINITE_HELPERS: &str = include_str!("../lean/Finite.lean");
+
+const FINITE_MARK: &str = "formal-finite";
+
+const FINITE_BUDGET: u32 = 30_000;
+
+const FINITE_DEPTH: u32 = 8;
+
 const STEP: &str = "formal_step";
 
 const START: &str = "formal_start";
@@ -408,6 +416,8 @@ pub struct Machine {
     pub reachable: Vec<(String, Predicate)>,
     /// Whether `step` is computable, so that Lean can run the machine.
     pub computable: bool,
+    /// The type of the actions, when the spec names it.
+    pub action: Option<String>,
 }
 
 /// A liveness property the lasso check can refute.
@@ -877,8 +887,9 @@ fn machine(
         .into_iter()
         .next()?;
     let state = regex::escape(&state);
-    let actions = action_type(code, blocks, &state, namespace).and_then(|action| {
-        constructors(code, &action)
+    let action = action_type(code, blocks, &state, namespace);
+    let actions = action.as_ref().and_then(|action| {
+        constructors(code, action)
             .map(|names| {
                 let names: Vec<String> = names
                     .iter()
@@ -923,6 +934,7 @@ fn machine(
         liveness,
         reachable,
         computable: computable(code, blocks),
+        action,
     })
 }
 
@@ -2061,6 +2073,77 @@ impl LeanSpec {
         )
     }
 
+    /// The file that searches an instance of the machine, where `Nat` has `size` values, for a
+    /// trace that breaks `invariant`.
+    #[must_use]
+    pub fn finite(&self, invariant: &str, size: u32) -> Option<String> {
+        let namespace = &self.namespace;
+        let machine = self.machine.as_ref()?;
+        let action = machine.action.as_ref()?;
+        let softened = softened(&self.source);
+        let soft_imports = imports(&softened);
+        let mut lines = import_lines(
+            ["Lean", EXPLORATION_IMPORT]
+                .into_iter()
+                .chain(soft_imports.iter().map(|import| import.module.as_str())),
+        );
+        lines.push(format!("def FormalFinite.size : Nat := {size}"));
+        lines.push(FINITE_HELPERS.to_string());
+        lines.push("open scoped FormalFinite".to_string());
+        lines.push(blanked(&softened, &soft_imports));
+        lines.extend(self.deriving(Some(machine), &["Repr"], ""));
+        let state = init_pattern()
+            .captures(&self.source)
+            .map(|found| found[1].to_string());
+        lines.extend(
+            machine
+                .types
+                .iter()
+                .filter(|declared| *declared != action && Some(*declared) != state.as_ref())
+                .map(|declared| {
+                    let samples = if self.sampled.contains(declared) {
+                        format!("{namespace}.{declared}.samples")
+                    } else {
+                        format!("formal_samples {namespace}.{declared}")
+                    };
+                    format!("instance : FormalFinite.Samples {namespace}.{declared} := ⟨{samples}⟩")
+                }),
+        );
+        lines.extend(self.deriving(Some(machine), &["BEq", "Hashable"], ""));
+        lines.push(format!(
+            "instance (s : _) : FormalFinite.Witness ({namespace}.{invariant} s) := by unfold {namespace}.{invariant}; infer_instance\n\
+             open {namespace} in #eval IO.println (FormalFinite.report \"{FINITE_MARK}\" \"{invariant}\" \
+             (FormalFinite.walk {namespace}.init {namespace}.step (formal_samples {action}) \
+             (fun s => FormalFinite.Witness.run ({namespace}.{invariant} s)) {FINITE_DEPTH} {FINITE_BUDGET}))"
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// The file that states that the invariant `name` breaks after the trace in `found`.
+    #[must_use]
+    pub fn refuted_by(&self, name: &str, found: &Broken) -> String {
+        let id = format!("{}.formal_refuted", self.always(name));
+        let every: Vec<String> = self
+            .definitions
+            .iter()
+            .map(|name| format!("_root_.{name}"))
+            .collect();
+        let every = every.join(", ");
+        let mut lines = self.after_spec(&[GROUND]);
+        lines.push(format!(
+            "def _root_.{id} : Prop := ¬ _root_.{}\n\
+             theorem _root_.{id}.holds : _root_.{id} := by\n  \
+             unfold _root_.{id}\n  intro h\n  have h := h {}\n  simp only [_root_.{}.{name}] at h\n  have h := h {}\n  \
+             first | (simp [{every}] at h; done) | (grind [{every}])\n\
+             {HOLDS_COMMAND} \"{id}\"",
+            self.always(name),
+            found.trace,
+            self.namespace,
+            found.witness
+        ));
+        format!("{}\n", lines.join("\n"))
+    }
+
     /// The file that checks `proof` against each property in `ids`, as `compose` does for one.
     #[must_use]
     pub fn compose_all(&self, ids: &[&str], proof: &str) -> Composed {
@@ -2153,6 +2236,40 @@ pub fn read_induction(induction: &Induction, printed: &[&str]) -> Vec<(Vec<Strin
             Some((group.clone(), found))
         })
         .collect()
+}
+
+/// A trace after which an invariant may not hold.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Broken {
+    /// The actions, as Lean prints them.
+    pub trace: String,
+    /// The values for which the invariant fails, separated by spaces.
+    pub witness: String,
+}
+
+/// What the search printed for the invariant `name`: nothing, no trace, or a trace.
+#[must_use]
+pub fn read_finite(name: &str, printed: &[&str]) -> Option<Option<Broken>> {
+    let mark = format!("{FINITE_MARK} {name} ");
+    let line = printed.iter().find_map(|line| line.strip_prefix(&mark))?;
+    let line = line.trim_end();
+    if line == "kept" {
+        return Some(None);
+    }
+    let (witness, trace) = line.strip_prefix("broken ")?.split_once('\u{1f}')?;
+    Some(Some(Broken {
+        trace: trace.split_whitespace().collect::<Vec<_>>().join(" "),
+        witness: witness.to_string(),
+    }))
+}
+
+fn softened(source: &str) -> String {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        r"\bnoncomputable\b|\bopen[ \t]+Classical[ \t]+in\b".to_string()
+    })
+    .replace_all(source.trim_start_matches('\u{feff}'), "")
+    .into_owned()
 }
 
 /// What the bounded check printed for each property of `exploration`, in order.
@@ -2872,6 +2989,7 @@ mod tests {
                 liveness: Vec::new(),
                 reachable: Vec::new(),
                 computable: true,
+                action: Some("Action".to_string()),
             })
         );
         assert_eq!(
@@ -3342,6 +3460,74 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn the_finite_search_runs_a_softened_copy_and_the_refutation_runs_the_spec() {
+        let spec = parse(&COUNTER.replace("def step", "open Classical in\nnoncomputable def step"))
+            .expect("it parses");
+        let search = spec
+            .finite("count_below_three", 4)
+            .expect("a named action type");
+        assert!(
+            search.contains("def FormalFinite.size : Nat := 4"),
+            "{search}"
+        );
+        assert!(!search.contains("noncomputable"), "{search}");
+        assert!(!search.contains("open Classical"), "{search}");
+        let broken = Broken {
+            trace: "[Counter.Action.inc]".to_string(),
+            witness: "0 1".to_string(),
+        };
+        let proof = spec.refuted_by("count_below_three", &broken);
+        assert!(proof.contains("noncomputable def step"), "{proof}");
+        assert!(!proof.contains("FormalFinite"), "{proof}");
+        assert!(
+            proof.contains("formal_refuted : Prop := ¬ _root_.Counter.count_below_three.always\n"),
+            "{proof}"
+        );
+        assert!(
+            proof.contains("have h := h [Counter.Action.inc]\n"),
+            "{proof}"
+        );
+        assert!(
+            proof.ends_with("#formal_holds \"Counter.count_below_three.always.formal_refuted\"\n"),
+            "{proof}"
+        );
+    }
+
+    #[test]
+    fn every_spelling_of_noncomputable_is_softened() {
+        for spelling in [
+            "noncomputable  def f := 1",
+            "noncomputable abbrev f := 1",
+            "noncomputable private def f := 1",
+            "open Classical in noncomputable def f := 1",
+            "noncomputable section",
+        ] {
+            let soft = softened(spelling);
+            assert!(
+                !soft.contains("noncomputable") && !soft.contains("Classical"),
+                "{soft}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_the_finite_search_printed_is_read_back() {
+        let printed = [
+            "formal-finite p broken 0 1\u{1f}[A.x 0,\n A.y]\n",
+            "formal-finite q kept\n",
+        ];
+        assert_eq!(
+            read_finite("p", &printed),
+            Some(Some(Broken {
+                trace: "[A.x 0, A.y]".to_string(),
+                witness: "0 1".to_string()
+            }))
+        );
+        assert_eq!(read_finite("q", &printed), Some(None));
+        assert_eq!(read_finite("r", &printed), None);
     }
 
     #[test]

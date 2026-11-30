@@ -25,6 +25,7 @@ use formal_core::{
     lean_spec::{
         Answer,
         Bound,
+        Broken,
         Compared,
         Difference,
         Evaluated,
@@ -414,12 +415,30 @@ impl Session {
                 }
             }
         }
-        let symbolic: Vec<Symbolic> = candidates
+        let open: Vec<&str> = candidates
+            .iter()
+            .copied()
+            .filter(|name| {
+                let id = spec.always(name);
+                ids.contains(&id)
+                    && proved.iter().all(|outcome| outcome.id != id)
+                    && self.bounded.iter().all(|bound| bound.id != id)
+            })
+            .collect();
+        let refuted: Vec<Refutation> = open
+            .iter()
+            .filter_map(|name| Some((*name, broken_by(checker, cache, spec, name)?)))
+            .map(|(name, found)| Refutation {
+                id: spec.always(name),
+                counterexample: vec![format!("actions := {}", found.trace)],
+                issue: "Lean proves that the invariant does not hold after these actions"
+                    .to_string(),
+            })
+            .collect();
+        let symbolic: Vec<Symbolic> = open
             .iter()
             .map(|name| (spec.always(name), *name))
-            .filter(|(id, _)| ids.contains(id))
-            .filter(|(id, _)| proved.iter().all(|outcome| outcome.id != *id))
-            .filter(|(id, _)| self.bounded.iter().all(|bound| bound.id != *id))
+            .filter(|(id, _)| refuted.iter().all(|found| found.id != *id))
             .filter_map(|(id, name)| {
                 let key = versioned(
                     spec,
@@ -429,7 +448,7 @@ impl Session {
                 let steps = cache.load::<Survived>(&key).map_or_else(
                     || {
                         let survived = checker.symbolic(spec, name);
-                        if survived.by_lean {
+                        if survived.by_lean || survived.found > 0 {
                             let steps = survived.found;
                             cache.save(&key, &Survived { steps });
                         }
@@ -441,6 +460,7 @@ impl Session {
             })
             .collect();
         self.symbolic = symbolic;
+        self.refuted.extend(refuted);
         self.accept(cache, &proved);
         proved
     }
@@ -708,6 +728,31 @@ pub fn induct<V: Verifier>(
         together.clear();
     }
     (not_inductive, together)
+}
+
+fn broken_by<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    name: &str,
+) -> Option<Broken> {
+    let text = spec.refuted_by(name, &Broken::default());
+    let what = format!("broken {name} {:?}", crate::checker::FINITE_SIZES);
+    let key = versioned(spec, &what, &text);
+    if let Some(known) = cache.load::<Finite>(&key) {
+        return known.found;
+    }
+    let settled = checker.broken(spec, name);
+    if settled.by_lean {
+        let found = settled.found.clone();
+        cache.save(&key, &Finite { found });
+    }
+    settled.found
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Finite {
+    found: Option<Broken>,
 }
 
 fn versioned(spec: &LeanSpec, what: &str, text: &str) -> String {

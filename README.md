@@ -589,7 +589,12 @@ Lean, `formal_ground`, instantiates the hypotheses that quantify, and then `grin
 case. There is no solver to install, and Lean's kernel checks each proof.
 
 A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
-that formal neither proves nor explores, it shows up to how many actions, at most 3, it could
+that formal neither proves nor explores, it searches a small instance of the machine, where
+`Nat` stands for a few values. It covers actions over `Nat`, `Int`, `Bool`, `Fin`, options,
+pairs and the types the spec defines. A type that a guard compares needs
+`deriving DecidableEq`. The search may be wrong about the real machine, so formal
+reports a trace only when Lean proves that the invariant breaks on it. When it finds none, it
+shows up to how many actions, at most 3, it could
 prove the invariant, whatever their arguments. The invariant may hold for longer. `tests/fixtures/machines/` holds protocols from other
 tools, with what formal finds on each one.
 

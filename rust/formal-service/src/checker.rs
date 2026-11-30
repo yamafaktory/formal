@@ -14,7 +14,11 @@ use std::time::{
 
 use formal_core::{
     hints::Table,
-    lean_spec::LeanSpec,
+    lean_spec::{
+        Broken,
+        LeanSpec,
+        read_finite,
+    },
     lean_text::imports,
     proof_cache::is_word_char,
 };
@@ -40,6 +44,10 @@ use serde::Serialize;
 
 /// What the tactic chain gets before it is abandoned.
 const AUTO_TACTIC_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub(crate) const FINITE_SIZES: [u32; 2] = [2, 4];
+
+const FINITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const INVARIANT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -401,6 +409,38 @@ impl<'a, V: Verifier> Checker<'a, V> {
         Settled {
             found: kept,
             by_lean: true,
+        }
+    }
+
+    /// The trace that Lean proves the invariant `name` breaks on.
+    #[must_use]
+    pub fn broken(&self, spec: &LeanSpec, name: &str) -> Settled<Option<Broken>> {
+        let mut by_lean = true;
+        for size in FINITE_SIZES {
+            let Some(search) = spec.finite(name, size) else {
+                break;
+            };
+            let result = self.verifier.verify(&search, Some(FINITE_TIMEOUT));
+            let printed = result.printed();
+            let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+            let read = read_finite(name, &printed);
+            by_lean &= read.is_some() || answered(&result);
+            let Some(Some(broken)) = read else {
+                continue;
+            };
+            let proof = spec.refuted_by(name, &broken);
+            let proved = self.verifier.verify(&proof, Some(FINITE_TIMEOUT));
+            if proved.success {
+                return Settled {
+                    found: Some(broken),
+                    by_lean: true,
+                };
+            }
+            by_lean &= answered(&proved);
+        }
+        Settled {
+            found: None,
+            by_lean,
         }
     }
 
