@@ -1,6 +1,6 @@
 [package]
 authors.workspace = true
-description = "Property checker for code, backed by Lean 4. Agents drive it over HTTP."
+description = "Property checker for code, backed by Lean 4. Agents start with `formal guide`."
 edition.workspace = true
 license.workspace = true
 name = "formal-cli"

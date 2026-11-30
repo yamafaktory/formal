@@ -235,29 +235,35 @@ input.
 
 ### Tell your agent about it
 
-For Claude Code, add this to `CLAUDE.md`. For other agents, use their equivalent file.
+formal ships an [agent skill](https://agentskills.io): `skills/formal/SKILL.md`, in the
+open format that many agents read. Install it in your project with the GitHub CLI:
 
-````markdown
+```sh
+gh skill install yamafaktory/formal formal --agent <agent>
+```
+
+It needs a recent GitHub CLI: version 2.106 works. `gh skill install --help` lists the
+agents. Codex, Cursor, Gemini CLI and others share
+`.agents/skills/`.
+
+For an agent that does not read skills, add this to its instructions file, such as
+`AGENTS.md`. `formal guide` prints the same skill:
+
+```markdown
 ## Formal verification
 
-After writing or changing non-trivial pure logic — calculations, transformations,
-validations, business rules — verify it with formal:
+After you write or change non-trivial pure logic, run `formal guide` and follow it.
+Skip it for I/O, wiring, configuration and tests.
+```
 
-1. `formal serve --background` (safe to run every time; no-op if already up)
-2. `curl -s localhost:1337/guide` and follow the workflow it returns
-
-Skip it for I/O, controller wiring, configuration and tests.
-
-Properties live in `formal.properties.json` and are committed. Read the preconditions
-and assumptions before trusting a result: if they do not match what you intended, the
-proof is not evidence about your code. A `stale` id means the function changed and its
-property needs rewriting.
-````
+`formal guide machines` explains how to specify a state machine.
 
 ### The loop
 
-formal serves its instructions in stages. An agent reads the Lean conventions only once it
-starts to write Lean.
+`formal serve` offers the checks over HTTP, for a long session. It also reads the JSON
+[spec file](#the-spec-file), where it reports a `stale` id when a function changed. Start it
+with `formal serve --background`. The server gives its instructions in stages. An agent
+reads the Lean conventions only once it starts to write Lean.
 
 ```
 GET  /guide                      the workflow and the spec file schema
