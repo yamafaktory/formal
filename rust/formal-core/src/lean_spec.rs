@@ -319,11 +319,37 @@ const IDLE: &str = "step";
 
 const FINITE_HELPERS: &str = include_str!("../lean/Finite.lean");
 
+const LEARN_HELPERS: &str = include_str!("../lean/Learn.lean");
+
+const LEARN_MARK: &str = "formal-learned";
+
+const LEARNED: &str = "formal_learned";
+
 const FINITE_MARK: &str = "formal-finite";
 
 const FINITE_BUDGET: u32 = 30_000;
 
 const FINITE_DEPTH: u32 = 8;
+
+const LEARN_VARS: u32 = 2;
+
+const LEARN_STATES: u32 = 3_000;
+
+const CHECK_STATES: u32 = 2_000;
+
+const CHOOSE_STATES: u32 = 4_000;
+
+const DRAWN_STATES: u32 = 120_000;
+
+const LEARN_LITERALS: u32 = 5;
+
+const LEARN_ROUNDS: u32 = 14;
+
+const LAYERS: u32 = 10;
+
+const LEVEL_STATES: u32 = 1_500;
+
+const LAYER_LITERALS: u32 = 4;
 
 const STEP: &str = "formal_step";
 
@@ -1986,12 +2012,7 @@ impl LeanSpec {
     fn kept_theorems(&self, invariants: &[&str], name: &str) -> String {
         let namespace = &self.namespace;
         let assumed = self.conjunction(invariants, "s");
-        let split = if invariants.len() == 1 {
-            String::new()
-        } else {
-            let names: Vec<String> = (0..invariants.len()).map(|at| format!("h{at}")).collect();
-            format!("obtain ⟨{}⟩ := h\n  ", names.join(", "))
-        };
+        let split = obtained(invariants.len());
         format!(
             "theorem _root_.{namespace}.{name}.{START} : _root_.{namespace}.{name} _root_.{namespace}.init := by\n  \
              {}\n\
@@ -2024,7 +2045,7 @@ impl LeanSpec {
 
     /// The proof of the `.always` of each of `invariants`, by induction on the actions.
     #[must_use]
-    pub fn inductive_proof(&self, invariants: &[&str]) -> String {
+    pub fn inductive_proof(&self, invariants: &[&str], proved: usize) -> String {
         let namespace = &self.namespace;
         let count = invariants.len();
         let theorems: Vec<String> = invariants
@@ -2036,16 +2057,13 @@ impl LeanSpec {
                 .iter()
                 .map(|name| format!("_root_.{namespace}.{name}.{suffix}"))
                 .collect();
-            if count == 1 {
-                format!("({})", applied[0])
-            } else {
-                format!("⟨{}⟩", applied.join(", "))
-            }
+            tuple(&applied)
         };
         let holds = |state: &str| self.conjunction(invariants, state);
         let results: Vec<String> = invariants
             .iter()
             .enumerate()
+            .take(proved)
             .map(|(at, name)| {
                 let id = self.always(name);
                 let mut pick = ".2".repeat(at);
@@ -2073,13 +2091,21 @@ impl LeanSpec {
         )
     }
 
-    /// The file that searches an instance of the machine, where `Nat` has `size` values, for a
-    /// trace that breaks `invariant`.
-    #[must_use]
-    pub fn finite(&self, invariant: &str, size: u32) -> Option<String> {
+    fn state(&self) -> Option<String> {
+        init_pattern()
+            .captures(&self.source)
+            .map(|found| found[1].to_string())
+    }
+
+    fn instance(&self, size: u32, helpers: &[&str]) -> Option<(Vec<String>, String)> {
         let namespace = &self.namespace;
         let machine = self.machine.as_ref()?;
-        let action = machine.action.as_ref()?;
+        let declared = machine.action.as_ref()?;
+        let action = if machine.types.contains(declared) {
+            format!("{namespace}.{declared}")
+        } else {
+            declared.clone()
+        };
         let softened = softened(&self.source);
         let soft_imports = imports(&softened);
         let mut lines = import_lines(
@@ -2089,17 +2115,16 @@ impl LeanSpec {
         );
         lines.push(format!("def FormalFinite.size : Nat := {size}"));
         lines.push(FINITE_HELPERS.to_string());
+        lines.extend(helpers.iter().map(ToString::to_string));
         lines.push("open scoped FormalFinite".to_string());
         lines.push(blanked(&softened, &soft_imports));
         lines.extend(self.deriving(Some(machine), &["Repr"], ""));
-        let state = init_pattern()
-            .captures(&self.source)
-            .map(|found| found[1].to_string());
+        let state = self.state();
         lines.extend(
             machine
                 .types
                 .iter()
-                .filter(|declared| *declared != action && Some(*declared) != state.as_ref())
+                .filter(|known| *known != declared && Some(*known) != state.as_ref())
                 .map(|declared| {
                     let samples = if self.sampled.contains(declared) {
                         format!("{namespace}.{declared}.samples")
@@ -2110,13 +2135,282 @@ impl LeanSpec {
                 }),
         );
         lines.extend(self.deriving(Some(machine), &["BEq", "Hashable"], ""));
+        Some((lines, action))
+    }
+
+    fn witnessed(&self, invariant: &str) -> String {
+        let name = format!("{}.{invariant}", self.namespace);
+        format!(
+            "instance (s : _) : FormalFinite.Witness ({name} s) := by unfold {name}; infer_instance"
+        )
+    }
+
+    /// The file that searches an instance of the machine, where `Nat` has `size` values, for a
+    /// trace that breaks `invariant`.
+    #[must_use]
+    pub fn finite(&self, invariant: &str, size: u32) -> Option<String> {
+        let namespace = &self.namespace;
+        let (mut lines, action) = self.instance(size, &[])?;
+        lines.push(self.witnessed(invariant));
         lines.push(format!(
-            "instance (s : _) : FormalFinite.Witness ({namespace}.{invariant} s) := by unfold {namespace}.{invariant}; infer_instance\n\
-             open {namespace} in #eval IO.println (FormalFinite.report \"{FINITE_MARK}\" \"{invariant}\" \
+            "open {namespace} in #eval IO.println (FormalFinite.report \"{FINITE_MARK}\" \"{invariant}\" \
              (FormalFinite.walk {namespace}.init {namespace}.step (formal_samples {action}) \
              (fun s => FormalFinite.Witness.run ({namespace}.{invariant} s)) {FINITE_DEPTH} {FINITE_BUDGET}))"
         ));
         Some(format!("{}\n", lines.join("\n")))
+    }
+
+    fn learner(&self, invariants: &[&str], size: u32, body: &str) -> Option<String> {
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let (mut lines, action) = self.instance(size, &[LEARN_HELPERS])?;
+        let types = &self.machine.as_ref()?.types;
+        lines.extend(
+            types
+                .iter()
+                .filter(|declared| **declared != state)
+                .chain(types.iter().filter(|declared| **declared == state))
+                .map(|declared| {
+                    format!(
+                        "open FormalLearn in\ninstance : FormalLearn.Draw {namespace}.{declared} := formal_draw {namespace}.{declared}"
+                    )
+                }),
+        );
+        lines.extend(invariants.iter().map(|name| self.witnessed(name)));
+        let sources: Vec<String> = std::iter::once("step")
+            .chain(invariants.iter().copied())
+            .map(|name| format!("{namespace}.{name}"))
+            .collect();
+        lines.push(format!(
+            "open {namespace} FormalLearn in\n\
+             def FormalLearn.lang : FormalLearn.Lang {namespace}.{state} := formal_lang {namespace}.{state} {LEARN_VARS} from {}\n\
+             open {namespace} in\n\
+             def FormalLearn.actions := (formal_samples {action})\n\
+             {body}",
+            sources.join(" ")
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// The file that learns the clauses true in every state an instance of the machine reaches.
+    #[must_use]
+    pub fn candidates(&self, invariants: &[&str], size: u32) -> Option<String> {
+        let namespace = &self.namespace;
+        self.learner(
+            invariants,
+            size,
+            &format!(
+                "#eval IO.println s!\"{LEARN_MARK} {{repr (FormalLearn.clauses FormalFinite.size FormalLearn.lang.vars FormalLearn.lang.atoms \
+                 (FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES} {LEARN_STATES}).back! {LEARN_LITERALS}).toList}}\""
+            ),
+        )
+    }
+
+    /// The file that keeps the clauses that a larger instance does not break.
+    #[must_use]
+    pub fn surviving(&self, invariants: &[&str], clauses: &str, size: u32) -> Option<String> {
+        let namespace = &self.namespace;
+        self.learner(
+            invariants,
+            size,
+            &format!(
+                "#eval do\n  \
+                 let atoms := FormalLearn.lang.atoms.toArray\n  \
+                 let cs : List (List (Nat × Bool)) := {clauses}\n  \
+                 let reached := (FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {CHECK_STATES} {CHECK_STATES}).back!\n  \
+                 let ts := (FormalLearn.tuples FormalFinite.size FormalLearn.lang.vars).toArray\n  \
+                 let full := 2 ^ reached.size - 1\n  \
+                 let tab := FormalLearn.table reached atoms ts\n  \
+                 IO.println s!\"{LEARN_MARK} {{repr (cs.filter fun c => FormalLearn.truth full tab ts.size c == full)}}\""
+            ),
+        )
+    }
+
+    /// The file that picks the clauses that block the states from which a step breaks
+    /// `invariants`.
+    #[must_use]
+    pub fn choosing(&self, invariants: &[&str], clauses: &str, size: u32) -> Option<String> {
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let target: Vec<String> = invariants
+            .iter()
+            .map(|name| format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone"))
+            .collect();
+        self.learner(
+            invariants,
+            size,
+            &format!(
+                "#eval do\n  \
+                 let atoms := FormalLearn.lang.atoms.toArray\n  \
+                 let cs : Array (List (Nat × Bool)) := ({clauses} : List (List (Nat × Bool))).toArray\n  \
+                 let ts := (FormalLearn.tuples FormalFinite.size FormalLearn.lang.vars).toArray\n  \
+                 let all := FormalLearn.draw {namespace}.{state} {DRAWN_STATES}\n  \
+                 let chosen := FormalLearn.choose all {namespace}.step FormalLearn.actions (fun s => {}) atoms ts cs {CHOOSE_STATES} {LEARN_ROUNDS}\n  \
+                 for i in chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text atoms (cs.getD i []) FormalLearn.lang.vars}}\"",
+                target.join(" && ")
+            ),
+        )
+    }
+
+    /// The file that learns the clauses true within each number of actions.
+    #[must_use]
+    pub fn levels(&self, name: &str, size: u32) -> Option<String> {
+        let namespace = &self.namespace;
+        self.learner(
+            &[name],
+            size,
+            &format!(
+                "#eval do\n  \
+                 let levels := FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LAYERS} {LEVEL_STATES}\n  \
+                 let cs := levels.map fun reached => FormalLearn.clauses FormalFinite.size FormalLearn.lang.vars FormalLearn.lang.atoms reached {LAYER_LITERALS}\n  \
+                 IO.println s!\"{LEARN_MARK} {{repr (cs.map Array.toList).toList}}\""
+            ),
+        )
+    }
+
+    /// The file that picks a layer of clauses for each number of actions, so that each layer
+    /// leads to the next.
+    #[must_use]
+    pub fn layering(&self, name: &str, clauses: &str, size: u32) -> Option<String> {
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let target = format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone");
+        self.learner(
+            &[name],
+            size,
+            &format!(
+                "#eval do\n  \
+                 let atoms := FormalLearn.lang.atoms.toArray\n  \
+                 let cs : List (List (List (Nat × Bool))) := {clauses}\n  \
+                 let ts := (FormalLearn.tuples FormalFinite.size FormalLearn.lang.vars).toArray\n  \
+                 let all := (FormalLearn.sample ((FormalLearn.draw {namespace}.{state} {DRAWN_STATES}).filter fun s => {target}).toList {CHOOSE_STATES}).toArray\n  \
+                 for back in [0:{LAYERS}] do\n    \
+                 match FormalLearn.layers all {namespace}.step FormalLearn.actions (fun s => {target}) atoms ts (cs.map List.toArray).toArray ({LAYERS} - back) {LEARN_ROUNDS} with\n    \
+                 | none => continue\n    \
+                 | some layers =>\n      \
+                 for layer in layers do\n        \
+                 IO.println s!\"{LEARN_MARK} {{\";\".intercalate (\"layer\" :: layer.map fun c => FormalLearn.text atoms c FormalLearn.lang.vars)}}\"\n      \
+                 return"
+            ),
+        )
+    }
+
+    /// The file that states that the invariant `name` holds after any list of actions no longer
+    /// than `layers`.
+    #[must_use]
+    pub fn layered(&self, name: &str, layers: &[Vec<String>]) -> Option<String> {
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let id = format!("{namespace}.{name}.formal_symbolic");
+        let part = |at: usize, of: usize| format!("formal_layer_{at}_{of}");
+        let parts = |at: usize| -> Vec<String> {
+            let rest = (0..layers[at].len()).map(|of| part(at, of));
+            std::iter::once(name.to_string()).chain(rest).collect()
+        };
+        let rooted = |part: &String| format!("_root_.{namespace}.{part}");
+        let holds = |at: usize, state: &str| {
+            let parts = parts(at);
+            let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+            self.conjunction(&parts, state)
+        };
+        let last = layers.len().checked_sub(1)?;
+        let mut lines = self.after_spec(&[GROUND]);
+        for (at, layer) in layers.iter().enumerate() {
+            for (of, clause) in layer.iter().enumerate() {
+                lines.push(format!(
+                    "def _root_.{namespace}.{} (s : _root_.{namespace}.{state}) : Prop := {clause}",
+                    part(at, of)
+                ));
+            }
+        }
+        let unfolded = |at: usize| {
+            let own = ["init", "step", name]
+                .into_iter()
+                .map(|known| format!("_root_.{namespace}.{known}"));
+            let before = parts(at.saturating_sub(1));
+            let now = parts(at);
+            let names: Vec<String> = own
+                .chain(before.iter().skip(1).chain(now.iter().skip(1)).map(rooted))
+                .collect();
+            format!(
+                "(try set_option linter.unusedSimpArgs false in simp only [{}] at *)",
+                names.join(", ")
+            )
+        };
+        let start: Vec<String> = parts(0)
+            .iter()
+            .map(|part| {
+                format!(
+                    "(show _root_.{namespace}.{part} _root_.{namespace}.init by {} <;> {CLOSE_START})",
+                    unfolded(0)
+                )
+            })
+            .collect();
+        for at in 0..last {
+            let assumed = holds(at, "s");
+            let split = obtained(parts(at).len());
+            for (of, part) in parts(at + 1).iter().enumerate() {
+                lines.push(format!(
+                    "theorem _root_.{namespace}.formal_layer_step_{at}_{of} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{part} (_root_.{namespace}.step s a) := by\n  \
+                     {split}cases a <;> {} <;> (repeat' split) <;> {CLOSE}",
+                    unfolded(at + 1)
+                ));
+            }
+        }
+        let run = format!("(List.foldl _root_.{namespace}.step s l)");
+        for at in (0..=last).rev() {
+            let own = if parts(at).len() == 1 { "h" } else { "h.1" };
+            let next = if at == last {
+                "exact absurd len (Nat.not_succ_le_zero _)".to_string()
+            } else {
+                let steps: Vec<String> = (0..parts(at + 1).len())
+                    .map(|of| format!("_root_.{namespace}.formal_layer_step_{at}_{of} s a h"))
+                    .collect();
+                format!(
+                    "exact _root_.{namespace}.formal_layer_run_{} _ {} l (Nat.le_of_succ_le_succ len)",
+                    at + 1,
+                    tuple(&steps)
+                )
+            };
+            lines.push(format!(
+                "theorem _root_.{namespace}.formal_layer_run_{at} (s : _) (h : {}) (l : List _) (len : l.length ≤ {}) : _root_.{namespace}.{name} {run} := by\n  \
+                 cases l with\n  | nil => exact {own}\n  | cons a l => {next}",
+                holds(at, "s"),
+                last - at
+            ));
+        }
+        lines.push(format!(
+            "def _root_.{id} : Prop := ∀ actions, actions.length ≤ {last} → _root_.{namespace}.{name} (List.foldl _root_.{namespace}.step _root_.{namespace}.init actions)\n\
+             theorem _root_.{id}.holds : _root_.{id} :=\n  \
+             fun actions len => _root_.{namespace}.formal_layer_run_0 _ {} actions len\n\
+             {HOLDS_COMMAND} \"{id}\"",
+            tuple(&start)
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// The spec with `learned` as further invariants, and their definitions, for a proof.
+    #[must_use]
+    pub fn with_learned(&self, learned: &[String]) -> Option<(Self, String)> {
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let names: Vec<String> = (0..learned.len())
+            .map(|at| format!("{LEARNED}_{at}"))
+            .collect();
+        let mut lines = Vec::new();
+        for (name, clause) in names.iter().zip(learned) {
+            lines.push(format!(
+                "def _root_.{namespace}.{name} (s : _root_.{namespace}.{state}) : Prop := {clause}"
+            ));
+        }
+        let definitions = lines.join("\n");
+        let mut spec = self.clone();
+        spec.source.extend(["\n", definitions.as_str(), "\n"]);
+        for name in &names {
+            spec.definitions.push(format!("{namespace}.{name}"));
+        }
+        spec.machine.as_mut()?.invariants.extend(names);
+        Some((spec, definitions))
     }
 
     /// The file that states that the invariant `name` breaks after the trace in `found`.
@@ -2261,6 +2555,33 @@ pub fn read_finite(name: &str, printed: &[&str]) -> Option<Option<Broken>> {
         trace: trace.split_whitespace().collect::<Vec<_>>().join(" "),
         witness: witness.to_string(),
     }))
+}
+
+fn obtained(count: usize) -> String {
+    if count == 1 {
+        return String::new();
+    }
+    let names: Vec<String> = (0..count).map(|at| format!("h{at}")).collect();
+    format!("obtain ⟨{}⟩ := h\n  ", names.join(", "))
+}
+
+fn tuple(proofs: &[String]) -> String {
+    match proofs {
+        [one] => format!("({one})"),
+        _ => format!("⟨{}⟩", proofs.join(", ")),
+    }
+}
+
+/// What the learning printed, one entry per clause or layer.
+#[must_use]
+pub fn read_learned(printed: &[&str]) -> Vec<String> {
+    printed
+        .iter()
+        .filter(|message| message.starts_with(LEARN_MARK))
+        .flat_map(|message| message.split(LEARN_MARK))
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|text| !text.is_empty())
+        .collect()
 }
 
 fn softened(source: &str) -> String {
@@ -3497,6 +3818,49 @@ mod tests {
     }
 
     #[test]
+    fn a_learned_clause_becomes_an_invariant_of_the_proof_and_not_of_the_spec() {
+        let spec = parse(COUNTER).expect("it parses");
+        let clause = "s.count = 0".to_string();
+        let (extended, definitions) = spec
+            .with_learned(std::slice::from_ref(&clause))
+            .expect("a machine");
+        assert_eq!(
+            extended.invariants(),
+            ["count_below_three", "formal_learned_0"]
+        );
+        assert_eq!(spec.invariants(), ["count_below_three"]);
+        assert!(definitions.contains("def _root_.Counter.formal_learned_0 (s : _root_.Counter.State) : Prop := s.count = 0"), "{definitions}");
+        assert!(extended.source.ends_with(&format!("{definitions}\n")));
+        assert!(!spec.source.contains("formal_learned"));
+    }
+
+    #[test]
+    fn every_learned_clause_in_a_message_is_read() {
+        let printed = [
+            "formal-learned ∀ v0 : Nat,\n  s.a v0\nformal-learned s.b\n",
+            "other",
+        ];
+        assert_eq!(read_learned(&printed), ["∀ v0 : Nat, s.a v0", "s.b"]);
+        assert_eq!(read_learned(&["formal-learned \n"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_layered_bound_states_every_list_of_at_most_that_many_actions() {
+        let spec = parse(COUNTER).expect("it parses");
+        let layers = [vec!["s.count = 0".to_string()], Vec::new(), Vec::new()];
+        let proof = spec
+            .layered("count_below_three", &layers)
+            .expect("a machine");
+        assert!(proof.contains("formal_symbolic : Prop := ∀ actions, actions.length ≤ 2 → _root_.Counter.count_below_three (List.foldl _root_.Counter.step _root_.Counter.init actions)\n"), "{proof}");
+        assert!(proof.contains("def _root_.Counter.formal_layer_0_0 (s : _root_.Counter.State) : Prop := s.count = 0\n"), "{proof}");
+        assert!(
+            proof.ends_with("#formal_holds \"Counter.count_below_three.formal_symbolic\"\n"),
+            "{proof}"
+        );
+        assert_eq!(spec.layered("count_below_three", &[]), None);
+    }
+
+    #[test]
     fn every_spelling_of_noncomputable_is_softened() {
         for spelling in [
             "noncomputable  def f := 1",
@@ -3553,7 +3917,7 @@ mod tests {
     #[test]
     fn an_inductive_proof_proves_every_invariant_it_assumes() {
         let spec = parse(COUNTER).expect("it parses");
-        let proof = spec.inductive_proof(&["count_below_three"]);
+        let proof = spec.inductive_proof(&["count_below_three"], 1);
         assert!(proof.starts_with("import FormalGround\n"), "{proof}");
         assert!(
             proof.contains("theorem _root_.Counter.count_below_three.always.holds"),

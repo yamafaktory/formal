@@ -18,6 +18,8 @@ use std::{
     time::{
         Duration,
         Instant,
+        SystemTime,
+        UNIX_EPOCH,
     },
 };
 
@@ -58,11 +60,17 @@ use crate::{
     checker::{
         Checker,
         Outcome,
+        Settled,
         Submission,
         Verifier,
         can_cache,
+        learned_names,
     },
 };
+
+const LEARNING_BUDGET: Duration = Duration::from_mins(1);
+
+const UNSETTLED_FOR: Duration = Duration::from_hours(1);
 
 /// How long an idle session survives, and the least it can be set to.
 const DEFAULT_TTL: Duration = Duration::from_hours(1);
@@ -200,6 +208,8 @@ pub struct Session {
     pub unreached: Vec<Bound>,
     /// The invariants left unproved, and how many actions each survives.
     pub symbolic: Vec<Symbolic>,
+    /// The invariants formal learned, when a proof needed them.
+    pub learned: Vec<String>,
 }
 
 /// An invariant that holds after any few actions.
@@ -372,7 +382,6 @@ impl Session {
         let Some(spec) = &self.lean_spec else {
             return Vec::new();
         };
-        let mut proved = Vec::new();
         let candidates: Vec<&str> = spec
             .invariants()
             .into_iter()
@@ -381,10 +390,11 @@ impl Session {
                 self.refuted.iter().all(|refuted| refuted.id != id)
             })
             .collect();
-        let wanted = candidates
+        let mut proved = Vec::new();
+        if candidates
             .iter()
-            .any(|name| ids.contains(&spec.always(name)));
-        if wanted {
+            .any(|name| ids.contains(&spec.always(name)))
+        {
             proved.extend(
                 by_induction(checker, cache, spec, &candidates)
                     .into_iter()
@@ -392,27 +402,8 @@ impl Session {
             );
         }
         for id in ids {
-            if proved.iter().any(|outcome: &Outcome| outcome.id == *id) {
-                continue;
-            }
-            let witness = self
-                .reached
-                .iter()
-                .find(|reached| reached.id == *id)
-                .and_then(|reached| spec.witness(id, &reached.trace));
-            for attempt in witness.into_iter().chain(checker.attempt(spec, id)) {
-                let key = spec.attempt_key(id, &attempt);
-                if cache.load::<Unproved>(&key).is_some() {
-                    continue;
-                }
-                let outcome = checker.prove_against(spec, id, &attempt);
-                if outcome.verified() {
-                    proved.push(outcome);
-                    break;
-                }
-                if outcome.line.is_some() {
-                    cache.save(&key, &Unproved {});
-                }
+            if proved.iter().all(|outcome: &Outcome| outcome.id != *id) {
+                proved.extend(self.by_tactics(checker, cache, spec, id));
             }
         }
         let open: Vec<&str> = candidates
@@ -420,13 +411,66 @@ impl Session {
             .copied()
             .filter(|name| {
                 let id = spec.always(name);
-                ids.contains(&id)
-                    && proved.iter().all(|outcome| outcome.id != id)
-                    && self.bounded.iter().all(|bound| bound.id != id)
+                ids.contains(&id) && proved.iter().all(|outcome| outcome.id != id)
             })
             .collect();
+        let settled = self.settle(checker, cache, spec, &candidates, &open);
+        proved.extend(
+            settled
+                .proved
+                .into_iter()
+                .filter(|outcome| ids.contains(&outcome.id)),
+        );
+        self.learned = settled.learned;
+        self.symbolic = settled.symbolic;
+        self.refuted.extend(settled.refuted);
+        self.accept(cache, &proved);
+        proved
+    }
+
+    fn by_tactics<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        id: &str,
+    ) -> Option<Outcome> {
+        let witness = self
+            .reached
+            .iter()
+            .find(|reached| reached.id == id)
+            .and_then(|reached| spec.witness(id, &reached.trace));
+        for attempt in witness.into_iter().chain(checker.attempt(spec, id)) {
+            let key = spec.attempt_key(id, &attempt);
+            if cache.load::<Unproved>(&key).is_some() {
+                continue;
+            }
+            let outcome = checker.prove_against(spec, id, &attempt);
+            if outcome.verified() {
+                return Some(outcome);
+            }
+            if outcome.line.is_some() {
+                cache.save(&key, &Unproved {});
+            }
+        }
+        None
+    }
+
+    fn settle<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        candidates: &[&str],
+        open: &[&str],
+    ) -> Settling {
+        let explored = |name: &str| {
+            let id = spec.always(name);
+            self.bounded.iter().any(|bound| bound.id == id)
+        };
         let refuted: Vec<Refutation> = open
             .iter()
+            .filter(|name| !explored(name))
             .filter_map(|name| Some((*name, broken_by(checker, cache, spec, name)?)))
             .map(|(name, found)| Refutation {
                 id: spec.always(name),
@@ -435,34 +479,43 @@ impl Session {
                     .to_string(),
             })
             .collect();
-        let symbolic: Vec<Symbolic> = open
-            .iter()
-            .map(|name| (spec.always(name), *name))
-            .filter(|(id, _)| refuted.iter().all(|found| found.id != *id))
-            .filter_map(|(id, name)| {
-                let key = versioned(
-                    spec,
-                    &id,
-                    &spec.symbolic(name, crate::checker::SYMBOLIC_STEPS),
-                );
-                let steps = cache.load::<Survived>(&key).map_or_else(
-                    || {
-                        let survived = checker.symbolic(spec, name);
-                        if survived.by_lean || survived.found > 0 {
-                            let steps = survived.found;
-                            cache.save(&key, &Survived { steps });
-                        }
-                        survived.found
-                    },
-                    |survived| survived.steps,
-                );
-                (steps > 0).then_some(Symbolic { id, steps })
-            })
+        let stands = |name: &&str| refuted.iter().all(|found| found.id != spec.always(name));
+        let standing: Vec<&str> = candidates.iter().copied().filter(stands).collect();
+        let mut waiting: Vec<&str> = open.iter().copied().filter(stands).collect();
+        let mut groups: Vec<Vec<&str>> = std::iter::once(standing)
+            .chain(waiting.iter().map(|name| vec![*name]))
             .collect();
-        self.symbolic = symbolic;
-        self.refuted.extend(refuted);
-        self.accept(cache, &proved);
-        proved
+        groups.dedup();
+        let until = Instant::now() + LEARNING_BUDGET;
+        let mut proved: Vec<Outcome> = Vec::new();
+        let mut learned = Vec::new();
+        for group in groups {
+            if !group.iter().any(|name| waiting.contains(name)) {
+                continue;
+            }
+            let (outcomes, helpers) = by_learning(checker, cache, spec, &group, until);
+            for outcome in outcomes {
+                let before = waiting.len();
+                waiting.retain(|name| spec.always(name) != outcome.id);
+                if waiting.len() < before {
+                    proved.push(outcome);
+                }
+            }
+            learned.extend(helpers);
+            learned.sort();
+            learned.dedup();
+        }
+        let symbolic = waiting
+            .into_iter()
+            .filter(|name| !explored(name))
+            .filter_map(|name| survived(checker, cache, spec, name, until))
+            .collect();
+        Settling {
+            proved,
+            refuted,
+            learned,
+            symbolic,
+        }
     }
 
     fn accept(&mut self, cache: &ProofCache, outcomes: &[Outcome]) {
@@ -739,20 +792,106 @@ fn broken_by<V: Verifier>(
     let text = spec.refuted_by(name, &Broken::default());
     let what = format!("broken {name} {:?}", crate::checker::FINITE_SIZES);
     let key = versioned(spec, &what, &text);
-    if let Some(known) = cache.load::<Finite>(&key) {
-        return known.found;
-    }
-    let settled = checker.broken(spec, name);
-    if settled.by_lean {
-        let found = settled.found.clone();
-        cache.save(&key, &Finite { found });
-    }
-    settled.found
+    remembered(cache, &key, || checker.broken(spec, name))
+}
+
+struct Settling {
+    proved: Vec<Outcome>,
+    refuted: Vec<Refutation>,
+    learned: Vec<String>,
+    symbolic: Vec<Symbolic>,
+}
+
+fn survived<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    name: &str,
+    until: Instant,
+) -> Option<Symbolic> {
+    let id = spec.always(name);
+    let key = versioned(spec, "bound", &id);
+    let steps = remembered(cache, &key, || {
+        if Instant::now() > until {
+            return Settled {
+                by_lean: false,
+                ..checker.unrolled(spec, name)
+            };
+        }
+        checker.symbolic(spec, name)
+    });
+    (steps > 0).then_some(Symbolic { id, steps })
+}
+
+fn by_learning<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    invariants: &[&str],
+    until: Instant,
+) -> (Vec<Outcome>, Vec<String>) {
+    let key = versioned(spec, "learned", &invariants.join(" "));
+    let learned = remembered(cache, &key, || {
+        if Instant::now() > until {
+            return Settled {
+                found: Vec::new(),
+                by_lean: false,
+            };
+        }
+        checker.learned(spec, invariants)
+    });
+    let Some((extended, definitions)) = (!learned.is_empty())
+        .then(|| spec.with_learned(&learned))
+        .flatten()
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let names = learned_names(&extended, invariants, &learned);
+    let proof = extended.inductive_proof(&names, invariants.len());
+    let proof = proof.replacen("\n\n", &format!("\n\n{definitions}\n\n"), 1);
+    let ids: Vec<String> = invariants.iter().map(|name| spec.always(name)).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let proved: Vec<Outcome> = checker
+        .prove_together(spec, &ids, &proof, names.len())
+        .into_iter()
+        .filter(Outcome::verified)
+        .collect();
+    let helpers = if proved.is_empty() {
+        Vec::new()
+    } else {
+        learned
+    };
+    (proved, helpers)
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
-struct Finite {
-    found: Option<Broken>,
+struct Remembered<T> {
+    found: T,
+    until: Option<u64>,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+fn remembered<T>(cache: &ProofCache, key: &str, ask: impl FnOnce() -> Settled<T>) -> T
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    if let Some(known) = cache.load::<Remembered<T>>(key)
+        && known.until.is_none_or(|until| now() < until)
+    {
+        return known.found;
+    }
+    let settled = ask();
+    let entry = Remembered {
+        found: settled.found,
+        until: (!settled.by_lean).then(|| now() + UNSETTLED_FOR.as_secs()),
+    };
+    cache.save(key, &entry);
+    entry.found
 }
 
 fn versioned(spec: &LeanSpec, what: &str, text: &str) -> String {
@@ -767,39 +906,19 @@ fn by_induction<V: Verifier>(
     candidates: &[&str],
 ) -> Vec<Outcome> {
     let key = versioned(spec, "inductive set", &spec.steps(candidates).lean_code);
-    let kept = cache.load::<Kept>(&key).map_or_else(
-        || {
-            let settled = checker.kept(spec, candidates);
-            if settled.by_lean {
-                let kept = settled.found.clone();
-                cache.save(&key, &Kept { kept });
-            }
-            settled.found
-        },
-        |known| known.kept,
-    );
+    let kept = remembered(cache, &key, || checker.kept(spec, candidates));
     if kept.is_empty() {
         return Vec::new();
     }
     let names: Vec<&str> = kept.iter().map(String::as_str).collect();
     let ids: Vec<String> = names.iter().map(|name| spec.always(name)).collect();
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let proof = spec.inductive_proof(&names);
+    let proof = spec.inductive_proof(&names, names.len());
     checker
-        .prove_together(spec, &ids, &proof)
+        .prove_together(spec, &ids, &proof, names.len())
         .into_iter()
         .filter(Outcome::verified)
         .collect()
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-struct Survived {
-    steps: u32,
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-struct Kept {
-    kept: Vec<String>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -1078,6 +1197,7 @@ impl Sessions {
             reached: walked.reached,
             unreached: walked.unreached,
             symbolic: Vec::new(),
+            learned: Vec::new(),
         };
 
         for spec in session.specs.clone() {

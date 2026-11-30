@@ -11,6 +11,7 @@ time types. The text of each model is formal's own. `results.toml` holds what
 | `RicartAgrawalaEarly` | the same, and a node enters without the replies | formal's own change |
 | `DecentralizedLock` | `Examples/Ivy/DecentralizedLock.lean` | ivybench, which states no licence |
 | `TwoPhaseCommit` | `Examples/Ivy/TwoPhaseCommit.lean` | ivybench, which states no licence |
+| `RicartAgrawalaSafety`, `DecentralizedLockSafety`, `TwoPhaseCommitSafety` | the same three, with the safety property alone | as above |
 | `DieHard` | `Examples/Puzzles/DieHard.lean` | tlaplus/Examples, MIT |
 | `BuggyCircularBuffer` | `Examples/TLA/BuggyCircularBuffer.lean` | konnov/cyclic-buffer-challenge, Apache-2.0 |
 

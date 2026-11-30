@@ -128,8 +128,8 @@
  "guide_machines": {
   "body": {
    "instructions": {
-    "chars": 4483,
-    "sha256": "0e926d4af2993cc5150f93d5ab7ba51edec9f4c85d8a3f6e05e6d9150a1368d0"
+    "chars": 4653,
+    "sha256": "d290177f26af8b1fb8cc9a20dcdae230b10b7225307538831345baceac167b3d"
    },
    "topic": "machines"
   },

@@ -292,6 +292,10 @@ fn render(
             ));
         }
     }
+    if !session.learned.is_empty() {
+        lines.push("· formal learned these invariants, and Lean proves them too:".to_string());
+        lines.extend(session.learned.iter().map(|clause| format!("    {clause}")));
+    }
     for idle in &session.idle {
         lines.push(format!(
             "· {} never changes a state up to depth {} ({} states)",
@@ -485,6 +489,7 @@ mod tests {
             reached: Vec::new(),
             unreached: Vec::new(),
             symbolic: Vec::new(),
+            learned: Vec::new(),
         }
     }
 
