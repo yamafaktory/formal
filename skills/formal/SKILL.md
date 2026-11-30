@@ -1,0 +1,80 @@
+---
+name: formal
+description: Check pure logic (calculations, parsing, validation, state machines) with the formal CLI, which finds counterexamples and checks Lean 4 proofs. Use after you write or change such code, or when the user asks to verify or prove a property of it. Skip it for I/O, wiring and configuration.
+license: MIT
+compatibility: Needs the formal CLI on PATH (Linux or macOS) and a shell.
+---
+
+# formal
+
+You write a Lean model of the code and the properties it must satisfy. One command does the rest:
+
+```sh
+formal check Ring.lean
+```
+
+It looks for counterexamples, proves what it can, and prints what is left. It needs no server. Run `formal status` first. When `formal` is missing, or `status` exits with a code other than 0, ask the user before you install anything: https://github.com/yamafaktory/formal#quick-start
+
+## 1. Write the spec
+
+Read the code first. Model what it does, not what it should do. Keep to core Lean: no import.
+
+`Ring.lean`, for `wrap` in `ring.py`, which returns `index % size`:
+
+```lean
+namespace Ring
+
+/-- code: ring.py wrap -/
+def wrap (input : Int × Int) : Int := Int.fmod input.1 input.2
+
+def wrap.inputs : List (Int × Int) :=
+  [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
+
+def in_range : Prop :=
+  ∀ index size : Int, 0 < size → 0 ≤ wrap (index, size) ∧ wrap (index, size) < size
+
+end Ring
+```
+
+- One `namespace`. The models are `def`s. Each property is a `def <name> : Prop`.
+- The `code:` line and `<name>.inputs` compare the model with the code. Cover the edge cases in the inputs.
+- A compared function must take one argument. Give it a tuple for several. Use numbers, `Bool`, text, lists, tuples and `Option`, and no structure of your own.
+- Use `List Char` for text. `%` and `/` on `Int` in Lean differ from most languages on negative numbers. Use `Int.fmod` and `Int.fdiv` for Python, which rounds down. Use `Int.tmod` and `Int.tdiv` for C, Java, JavaScript and Rust, which truncate.
+- For a state machine, read `formal guide machines` first.
+
+## 2. Run `formal check` before you write any proof
+
+Each line of the answer is one thing to do:
+
+- `✓` holds. Leave it.
+- `✗ … refuted` comes with a counterexample. Run it on the real code. Either the code is wrong, or the spec is. Never weaken a property only to make it pass.
+- `· … no proof` names the file and the theorem to write.
+- `· … compare` gives the inputs. Run the real code on each one, in order, and save the answers as `{"Ring.wrap": [1, 2, 0, -2, -1]}`. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json` on each run: formal does not remember it. `--inputs <file>` writes the inputs to a file.
+- `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.
+- `held in every state`, `not inductive` and `inductive together` concern a state machine: `formal guide machines` explains them.
+
+A spec that Lean cannot parse also prints `no proof`. When a proof fails on something outside it, check the spec first.
+
+## 3. Write the proofs that are left
+
+`proofs/Ring/in_range.lean` holds the theorem and not the spec:
+
+```lean
+theorem Ring.in_range.holds : Ring.in_range := by
+  intro index size h
+  have lo := Int.fmod_nonneg_of_pos index h
+  have hi := Int.fmod_lt_of_pos index h
+  exact ⟨lo, hi⟩
+```
+
+Run `formal check` again from the same directory, with `--answers`. A failed proof comes with its first error and a hint. Change only that proof. Core Lean has `omega`, `simp`, `decide` and `grind`.
+
+formal runs Lean for you. Do not run `lean` or `lake` beside it.
+
+## 4. Report
+
+Exit code 0 means that everything holds, 1 that something does not, and 2 that formal could not run the check.
+
+Say "verified" of the code only when formal printed `✓` for the property, and `✓ … matches` for each function the property uses. Otherwise the property holds for the model only. A match covers the listed inputs and no others. Lean checks the theorem you wrote, not what you meant. So give the user each property in plain words, its preconditions, and what the model leaves out. Report a refuted or unproved property as such.
+
+Commit the spec and its proofs next to the code.

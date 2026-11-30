@@ -1,6 +1,7 @@
 //! Command-line entry point — runs the server and reports on the installation.
 
 use std::{
+    io::Write,
     path::PathBuf,
     process::{
         Command,
@@ -13,6 +14,7 @@ use clap::{
     Parser,
     Subcommand,
 };
+use formal_core::guide;
 use formal_lean::{
     env::{
         Env,
@@ -34,7 +36,9 @@ mod status;
 
 use status::Status;
 
-/// Property checker for code, backed by Lean 4. Agents drive it over HTTP.
+const SKILL: &str = include_str!("../../../skills/formal/SKILL.md");
+
+/// Property checker for code, backed by Lean 4. Agents start with `formal guide`.
 #[derive(Debug, Parser)]
 #[command(name = "formal", version, about, long_about = None)]
 struct Cli {
@@ -79,6 +83,12 @@ enum Action {
         /// Write the inputs of each compared function here, as `{"<function>": [inputs]}`.
         #[arg(long)]
         inputs: Option<PathBuf>,
+    },
+
+    #[command(about = "Print how to use formal, for an agent to read")]
+    Guide {
+        #[arg(help = "One topic in detail", value_parser = ["machines"])]
+        topic: Option<String>,
     },
 
     /// Stop a server started with --background.
@@ -231,6 +241,12 @@ fn main() -> ExitCode {
                 inputs: inputs.as_deref(),
             },
         ),
+        Action::Guide { topic } => {
+            let text = topic.as_deref().and_then(guide::topic);
+            let text = text.as_deref().unwrap_or(SKILL).trim();
+            let _ = writeln!(std::io::stdout(), "{text}");
+            ExitCode::SUCCESS
+        }
         Action::Stop { host, port } => cmd_stop(&env, host, port),
     }
 }

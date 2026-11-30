@@ -64,6 +64,14 @@ them mention an implementation.
   are pinned by digest inside `responses.json`, so an edit there moves a golden
   entry and has to be re-recorded on purpose.
 
+## The agent skill
+
+`skills/formal/SKILL.md` is the one text that teaches an agent to use formal, for any
+agent that reads the Agent Skills format. `formal guide` prints it, and the binary embeds
+it. `formal-cli/tests/budget.rs` holds its spec to `tests/fixtures/check/ring_omega/` and
+checks its example with Lean. Keep it neutral: name no agent in it. Check it with
+`gh skill publish --dry-run .`.
+
 ## Hints
 
 The advice for a failing proof lives in `rust/formal-core/guidance/hints.toml`,
