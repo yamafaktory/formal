@@ -547,6 +547,77 @@ mod induction {
     }
 
     #[test]
+    fn a_counterexample_the_search_found_counts_only_when_lean_proves_it() {
+        let printed = serde_json::json!({
+            "severity": "information",
+            "data": "formal-finite b broken \u{1f}[M.Action.up]\n",
+            "pos": { "line": 1, "column": 0 },
+        })
+        .to_string();
+        for proved in [true, false] {
+            let fake = scripted(|code| {
+                if code.contains("FormalFinite") {
+                    LeanResult {
+                        success: false,
+                        output: printed.clone(),
+                        errors: Vec::new(),
+                    }
+                } else if proved {
+                    ok()
+                } else {
+                    fail("unsolved goals", 40, 0, "noise")
+                }
+            });
+            let settled = Checker::new(&fake, table()).broken(&spec(), "b");
+            assert_eq!(settled.found.is_some(), proved);
+            assert!(settled.by_lean);
+        }
+    }
+
+    #[test]
+    fn a_search_that_timed_out_settles_nothing() {
+        let fake = scripted(|_| fail("timeout", 0, 0, "noise"));
+        let settled = Checker::new(&fake, table()).broken(&spec(), "b");
+        assert_eq!((settled.found, settled.by_lean), (None, false));
+    }
+
+    #[test]
+    fn a_second_run_asks_lean_nothing_about_what_it_settled() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = formal_service::cache::ProofCache::new(
+            dir.path().join("cache"),
+            Duration::from_hours(1),
+        );
+        let path = dir.path().join("M.lean");
+        std::fs::write(&path, MACHINE).expect("writable");
+        let fake = scripted(|code| {
+            let line = code.trim_end().lines().count().saturating_sub(2);
+            fail(
+                "unsolved goals",
+                u32::try_from(line).expect("a line"),
+                0,
+                "noise",
+            )
+        });
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+            let session = formal_service::session::Sessions::default()
+                .open_spec(&fake, &cache, spec)
+                .expect("it compares nothing");
+            let before = *fake.asked.borrow();
+            session.lock().expect("a fresh session").prove(
+                &Checker::new(&fake, table()),
+                &cache,
+                &["M.b.always".to_string()],
+            );
+            asked.push(*fake.asked.borrow() - before);
+        }
+        assert!(asked[0] > 0, "{asked:?}");
+        assert_eq!(asked[1], 0, "{asked:?}");
+    }
+
+    #[test]
     fn the_invariants_are_proved_in_one_run_that_states_each_of_them() {
         let fake = scripted(|code| {
             assert!(code.contains("#formal_holds \"M.a.always\""), "{code}");

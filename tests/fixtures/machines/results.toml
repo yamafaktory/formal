@@ -24,9 +24,9 @@ survives = []
 
 [RicartAgrawalaEarly]
 proved = ["one_way"]
-refuted = []
-open = ["mutex", "all_replied"]
-survives = [1]
+refuted = ["mutex", "all_replied"]
+open = []
+survives = []
 
 [TwoPhaseCommit]
 proved = ["agreement", "committed_all_yes", "aborted_flag", "manual_1", "manual_2", "manual_3", "manual_4", "manual_5", "manual_6", "manual_7", "manual_8"]

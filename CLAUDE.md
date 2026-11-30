@@ -176,7 +176,10 @@ checked in one run with a `#formal_holds` for each. `formal_ground`, in
 `formal-lean/lean/FormalGround.lean`, instantiates quantified hypotheses with terms that appear
 in the same argument position. That module is compiled beside `FormalAudit`, and only the proofs
 that use it import it, so an edit to the tactic drops no cached proof.
-For an invariant left unproved and unexplored,
+For an invariant left unproved and unexplored, `LeanSpec::finite` searches a softened copy of
+the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. `lean/Finite.lean` assumes
+those instances with an axiom, so the search is only a guess: `LeanSpec::refuted_by` states the
+negation over the real spec, and the trace counts only when Lean proves it. When none does,
 `LeanSpec::symbolic` states that it holds after a fixed number of actions, for every argument.
 `tests/fixtures/machines/results.toml` pins what `formal check` finds on each machine. A
 property moves from `open` to `proved` as the tactics improve, and never the other way without
