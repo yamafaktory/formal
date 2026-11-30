@@ -590,7 +590,8 @@ case. There is no solver to install, and Lean's kernel checks each proof.
 
 An invariant that is not inductive needs others beside it. formal learns them: it reads from
 `step` which positions hold the same kind of value, finds the clauses that are true in each
-state a small instance reaches, and picks those that block the bad steps. Lean then proves
+state a small instance reaches, and picks those that block the bad steps. When those do not
+suffice, it also learns clauses that say that some value satisfies a relation. Lean then proves
 them together with the invariant, so a wrong guess can cost time, and never a wrong `✓`. The
 learned invariants are part of the proof, and formal prints them on the run that learns them.
 A check starts no new learning after one minute. An unsettled search is tried again after an

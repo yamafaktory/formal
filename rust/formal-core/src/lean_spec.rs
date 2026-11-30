@@ -341,6 +341,8 @@ const CHOOSE_STATES: u32 = 4_000;
 
 const DRAWN_STATES: u32 = 120_000;
 
+const BLOCK_STATES: u32 = 1_500;
+
 const LEARN_LITERALS: u32 = 5;
 
 const LEARN_ROUNDS: u32 = 14;
@@ -357,10 +359,9 @@ const START: &str = "formal_start";
 
 const GROUND: &str = "FormalGround";
 
-const CLOSE_START: &str = "first | (simp; done) | (decide; done) | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done)";
+const CLOSE_START: &str = "first | (simp; done) | (decide; done) | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done)";
 
-const CLOSE: &str =
-    "first | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done)";
+const CLOSE: &str = "first | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done)";
 
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
@@ -2160,7 +2161,13 @@ impl LeanSpec {
         Some(format!("{}\n", lines.join("\n")))
     }
 
-    fn learner(&self, invariants: &[&str], size: u32, body: &str) -> Option<String> {
+    fn learner(
+        &self,
+        invariants: &[&str],
+        size: u32,
+        clauses: Clauses,
+        body: &str,
+    ) -> Option<String> {
         let namespace = &self.namespace;
         let state = self.state()?;
         let (mut lines, action) = self.instance(size, &[LEARN_HELPERS])?;
@@ -2183,10 +2190,11 @@ impl LeanSpec {
             .collect();
         lines.push(format!(
             "open {namespace} FormalLearn in\n\
-             def FormalLearn.lang : FormalLearn.Lang {namespace}.{state} := formal_lang {namespace}.{state} {LEARN_VARS} from {}\n\
+             def FormalLearn.lang : FormalLearn.Lang {namespace}.{state} := formal_lang {namespace}.{state} {LEARN_VARS} {} from {}\n\
              open {namespace} in\n\
              def FormalLearn.actions := (formal_samples {action})\n\
              {body}",
+            u32::from(clauses == Clauses::Existential),
             sources.join(" ")
         ));
         Some(format!("{}\n", lines.join("\n")))
@@ -2194,25 +2202,43 @@ impl LeanSpec {
 
     /// The file that learns the clauses true in every state an instance of the machine reaches.
     #[must_use]
-    pub fn candidates(&self, invariants: &[&str], size: u32) -> Option<String> {
+    pub fn candidates(&self, invariants: &[&str], size: u32, kind: Clauses) -> Option<String> {
         let namespace = &self.namespace;
+        let state = self.state()?;
+        let blocking = match kind {
+            Clauses::Plain => "cs".to_string(),
+            Clauses::Existential => format!(
+                "(FormalLearn.blocking (FormalLearn.draw {namespace}.{state} {BLOCK_STATES}) lang.atoms.toArray (FormalLearn.tuples FormalFinite.size lang.vars).toArray cs)"
+            ),
+        };
         self.learner(
             invariants,
             size,
+            kind,
             &format!(
-                "#eval IO.println s!\"{LEARN_MARK} {{repr (FormalLearn.clauses FormalFinite.size FormalLearn.lang.vars FormalLearn.lang.atoms \
-                 (FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES} {LEARN_STATES}).back! {LEARN_LITERALS}).toList}}\""
+                "#eval do\n  \
+                 let lang := FormalLearn.lang\n  \
+                 let reached := (FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES} {LEARN_STATES}).back!\n  \
+                 let cs := FormalLearn.clauses FormalFinite.size lang.vars lang.atoms reached {LEARN_LITERALS}\n  \
+                 IO.println s!\"{LEARN_MARK} {{repr {blocking}.toList}}\""
             ),
         )
     }
 
     /// The file that keeps the clauses that a larger instance does not break.
     #[must_use]
-    pub fn surviving(&self, invariants: &[&str], clauses: &str, size: u32) -> Option<String> {
+    pub fn surviving(
+        &self,
+        invariants: &[&str],
+        clauses: &str,
+        size: u32,
+        kind: Clauses,
+    ) -> Option<String> {
         let namespace = &self.namespace;
         self.learner(
             invariants,
             size,
+            kind,
             &format!(
                 "#eval do\n  \
                  let atoms := FormalLearn.lang.atoms.toArray\n  \
@@ -2229,7 +2255,13 @@ impl LeanSpec {
     /// The file that picks the clauses that block the states from which a step breaks
     /// `invariants`.
     #[must_use]
-    pub fn choosing(&self, invariants: &[&str], clauses: &str, size: u32) -> Option<String> {
+    pub fn choosing(
+        &self,
+        invariants: &[&str],
+        clauses: &str,
+        size: u32,
+        kind: Clauses,
+    ) -> Option<String> {
         let namespace = &self.namespace;
         let state = self.state()?;
         let target: Vec<String> = invariants
@@ -2239,6 +2271,7 @@ impl LeanSpec {
         self.learner(
             invariants,
             size,
+            kind,
             &format!(
                 "#eval do\n  \
                  let atoms := FormalLearn.lang.atoms.toArray\n  \
@@ -2259,6 +2292,7 @@ impl LeanSpec {
         self.learner(
             &[name],
             size,
+            Clauses::Plain,
             &format!(
                 "#eval do\n  \
                  let levels := FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LAYERS} {LEVEL_STATES}\n  \
@@ -2278,6 +2312,7 @@ impl LeanSpec {
         self.learner(
             &[name],
             size,
+            Clauses::Plain,
             &format!(
                 "#eval do\n  \
                  let atoms := FormalLearn.lang.atoms.toArray\n  \
@@ -2530,6 +2565,15 @@ pub fn read_induction(induction: &Induction, printed: &[&str]) -> Vec<(Vec<Strin
             Some((group.clone(), found))
         })
         .collect()
+}
+
+/// Which clauses formal learns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Clauses {
+    /// Those that hold for every value of their variables.
+    Plain,
+    /// Those that may also say that some value satisfies a relation.
+    Existential,
 }
 
 /// A trace after which an invariant may not hold.
@@ -3832,6 +3876,18 @@ mod tests {
         assert!(definitions.contains("def _root_.Counter.formal_learned_0 (s : _root_.Counter.State) : Prop := s.count = 0"), "{definitions}");
         assert!(extended.source.ends_with(&format!("{definitions}\n")));
         assert!(!spec.source.contains("formal_learned"));
+    }
+
+    #[test]
+    fn existential_clauses_are_learned_only_when_asked_for() {
+        let spec = parse(COUNTER).expect("it parses");
+        let asked = |kind| {
+            spec.candidates(&["count_below_three"], 3, kind)
+                .expect("a machine")
+        };
+        let lang = "formal_lang Counter.State 2";
+        assert!(asked(Clauses::Plain).contains(&format!("{lang} 0 from")));
+        assert!(asked(Clauses::Existential).contains(&format!("{lang} 1 from")));
     }
 
     #[test]
