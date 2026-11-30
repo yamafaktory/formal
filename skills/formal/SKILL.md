@@ -53,7 +53,7 @@ Each line of the answer is one thing to do:
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.
 - `held in every state`, `not inductive` and `inductive together` concern a state machine: `formal guide machines` explains them.
 
-A spec that Lean cannot parse also prints `no proof`. When a proof fails on something outside it, check the spec first.
+`Lean rejected the spec` names the place to fix, in the spec or in one it imports. Fix it before you write a proof.
 
 ## 3. Write the proofs that are left
 

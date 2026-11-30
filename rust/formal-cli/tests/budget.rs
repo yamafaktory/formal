@@ -99,6 +99,158 @@ fn the_budget_is_what_every_case_prints_together() {
     );
 }
 
+fn refusal(spec: &str, env: &[(&str, &Path)]) -> (String, Option<i32>) {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(dir.path().join("S.lean"), spec).expect("writable");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_formal"));
+    command
+        .current_dir(dir.path())
+        .args(["check", "S.lean"])
+        .env("PROOF_CACHE_DIR", dir.path().join("cache"));
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let first = command.output().expect("formal runs");
+    let again = command.output().expect("formal runs");
+    let said = |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(said(&first), said(&again), "the cache hid the refusal");
+    (said(&again), again.status.code())
+}
+
+#[test]
+fn a_spec_lean_rejects_is_refused_where_it_is_wrong() {
+    if !lean_is_set_up() {
+        return;
+    }
+    for (spec, place) in [
+        ("namespace S\ndef p : Prop := 1 +\nend S\n", "S.lean:2:19"),
+        (
+            "namespace S\ndef good : Prop := (1 : Nat) = 1\ndef bad : Prop := undefinedThing 3\nend S\n",
+            "S.lean:3:18",
+        ),
+        (
+            "import Nope\nnamespace S\ndef p : Prop := (1 : Nat) = 1\nend S\n",
+            "unknown module prefix 'Nope'",
+        ),
+        (
+            "namespace S\ndef p : Prop := ∀ n : Nat, n < 3 => n < 5\nend S\n",
+            "S.lean:2:",
+        ),
+    ] {
+        let (said, code) = refusal(spec, &[]);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(said.contains(place), "{said}");
+        assert!(!said.contains("search path"), "{said}");
+    }
+}
+
+#[test]
+fn a_spec_that_reaches_its_proof_is_not_refused() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::create_dir_all(dir.path().join("proofs/S")).expect("writable");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef p : Prop := ∀ x : ℝ, x = x + 1\nend S\n",
+    )
+    .expect("writable");
+    fs::write(
+        dir.path().join("proofs/S/p.lean"),
+        "import Mathlib\n\ntheorem S.p.holds : S.p := by\n  intro x\n  simp\n",
+    )
+    .expect("writable");
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    let (report, code) = check(dir.path(), scratch.path());
+    assert_eq!(code, Some(1), "{report}");
+    assert!(report.contains("proofs/S/p.lean:"), "{report}");
+}
+
+#[test]
+fn a_spec_cut_off_at_its_end_is_refused_whatever_its_proof() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::create_dir_all(dir.path().join("proofs/S")).expect("writable");
+    fs::write(dir.path().join("S.lean"), "namespace S\ndef p : Prop :=").expect("writable");
+    fs::write(
+        dir.path().join("proofs/S/p.lean"),
+        "theorem S.p.holds : S.p := trivial\n",
+    )
+    .expect("writable");
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    assert_eq!(check(dir.path(), scratch.path()).1, Some(2));
+}
+
+#[test]
+fn a_rejected_spec_with_a_compared_function_names_its_line() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let (said, code) = refusal(
+        "namespace S\n/-- code: s.py f -/\ndef f (n : Nat) : Nat := undefinedThing n\ndef f.inputs : List Nat := [1]\ndef p : Prop := ∀ n, f n = n\nend S\n",
+        &[],
+    );
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("S.lean:3:25"), "{said}");
+}
+
+#[test]
+fn a_spec_lean_accepts_is_not_refused_for_want_of_a_proof() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let spec = "namespace S\ndef p : Prop := ∀ f : Nat → Nat, ∃ n, ∀ m, f n ≤ f m\nend S\n";
+    assert_eq!(refusal(spec, &[]), (String::new(), Some(1)));
+}
+
+#[test]
+fn losing_lean_after_a_check_is_not_reported_as_a_missing_proof() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef easy : Prop := (1 : Nat) = 1\ndef p : Prop := ∀ f : Nat → Nat, ∃ n, ∀ m, f n ≤ f m\nend S\n",
+    )
+    .expect("writable");
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    assert_eq!(check(dir.path(), scratch.path()).1, Some(1));
+    assert_eq!(check(dir.path(), scratch.path()).1, Some(1));
+    let nowhere = Path::new("/nonexistent");
+    let output = Command::new(env!("CARGO_BIN_EXE_formal"))
+        .current_dir(dir.path())
+        .args(["check", "S.lean"])
+        .env("PROOF_CACHE_DIR", scratch.path().join("cache"))
+        .env("PATH", nowhere)
+        .env("ELAN_HOME", nowhere)
+        .env("FORMAL_SANDBOX", "off")
+        .output()
+        .expect("formal runs");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn without_lean_the_check_names_the_setup_rather_than_a_missing_proof() {
+    let nowhere = Path::new("/nonexistent");
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let (said, code) = refusal(
+        "namespace S\ndef p : Prop := (1 : Nat) = 1\nend S\n",
+        &[
+            ("PATH", nowhere),
+            ("ELAN_HOME", nowhere),
+            ("FORMAL_HOME", home.path()),
+            ("LEAN_PROJECT_DIR", home.path()),
+            ("FORMAL_SANDBOX", Path::new("off")),
+        ],
+    );
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("formal setup"), "{said}");
+}
+
 const SKILL: &str = include_str!("../../../skills/formal/SKILL.md");
 
 fn blocks(language: &str) -> Vec<&'static str> {

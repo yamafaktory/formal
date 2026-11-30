@@ -523,11 +523,13 @@ impl Runner {
         if self.toolchain.which("lake").is_none() {
             return Err(RunError::Unstartable(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "the toolchain has no lake",
+                "the toolchain has no lake — run: formal setup",
             )));
         }
         let env = self.lean_env().ok_or_else(|| {
-            RunError::NoAudit("lake could not report the Lean environment".into())
+            RunError::NoAudit(
+                "lake could not report the Lean environment — run: formal setup".into(),
+            )
         })?;
         let mut compiled = self.audit.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = if let Some(dir) = &*compiled {

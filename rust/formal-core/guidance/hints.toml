@@ -176,7 +176,7 @@ hint = '''Mathlib, or a package that comes with it, is not installed here. Run `
 id = "unknown_name"
 lower = true
 any = [["unknown identifier"], ["unknown tactic"], ["unknown constant"]]
-hint = '''That identifier or constant does not exist in Mathlib. Do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'''
+hint = '''That name does not exist in what the file imports. If it comes from Mathlib, as `norm_num` and `not_lt` do, it needs `import Mathlib` at the top. Otherwise do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'''
 
 [[rule.sub]]
 id = "renamed_lemma"

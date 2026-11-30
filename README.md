@@ -305,9 +305,9 @@ exit code is:
 
 - 0 when everything holds.
 - 1 when something does not.
-- 2 when formal cannot run the check: it cannot read the spec or the answers, the answers
-  name a function the spec does not compare or have the wrong count, or formal cannot run
-  Lean.
+- 2 when formal cannot run the check: it cannot read the spec or the answers, Lean rejects
+  the spec, the answers name a function the spec does not compare or have the wrong count,
+  or formal cannot run Lean.
 
 On the spec of the [worked example](#a-worked-example), before any proof or answer:
 
