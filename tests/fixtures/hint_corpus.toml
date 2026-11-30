@@ -110,7 +110,7 @@ hint = '`h2` is not in the local context — it was never introduced. Check the 
 
 [guessed_lemma]
 error = 'Unknown identifier `made_up_lemma`'
-hint = 'That identifier or constant does not exist in Mathlib. Do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'
+hint = 'That name does not exist in what the file imports. If it comes from Mathlib, as `norm_num` and `not_lt` do, it needs `import Mathlib` at the top. Otherwise do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'
 
 [known_rename]
 error = 'Unknown constant `Nat.eq_comm`'
@@ -357,7 +357,7 @@ hint = 'Review Lean 4 syntax and ensure all imports are present.'
 
 [unknown_identifier_unquoted]
 error = 'unknown identifier at the top level, no name in backticks'
-hint = 'That identifier or constant does not exist in Mathlib. Do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'
+hint = 'That name does not exist in what the file imports. If it comes from Mathlib, as `norm_num` and `not_lt` do, it needs `import Mathlib` at the top. Otherwise do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'
 
 [app_mismatch_option_same_inner]
 error = '''
@@ -434,3 +434,7 @@ No directory 'Mathlib' or file 'Mathlib.olean' in the search path entries:
 /srv/formal/lean_project/.lake/packages/plausible/.lake/build/lib/lean
 /srv/elan/toolchains/leanprover--lean4---v4.35.0/lib/lean'''
 hint = '''Mathlib, or a package that comes with it, is not installed here. Run `formal setup --mathlib`, which downloads several GB, or remove the import when core Lean is enough: `omega`, `simp`, `decide` and `grind` need no import.'''
+
+[unknown_tactic]
+error = 'unknown tactic'
+hint = 'That name does not exist in what the file imports. If it comes from Mathlib, as `norm_num` and `not_lt` do, it needs `import Mathlib` at the top. Otherwise do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'

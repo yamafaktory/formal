@@ -48,7 +48,11 @@ const EXPECTED_GROUPS: [&[&str]; 6] = [
         "gcongr_did_not_make_progress",
         "gcongr_did_not_make_progress_in_backticks",
     ],
-    &["guessed_lemma", "unknown_identifier_unquoted"],
+    &[
+        "guessed_lemma",
+        "unknown_identifier_unquoted",
+        "unknown_tactic",
+    ],
     &["simp_no_progress", "simp_no_progress_in_backticks"],
 ];
 
@@ -74,7 +78,7 @@ fn table() -> &'static Table {
 
 #[test]
 fn the_corpus_is_the_size_it_was_measured_at() {
-    assert_eq!(corpus().len(), 60);
+    assert_eq!(corpus().len(), 61);
 }
 
 #[test]
