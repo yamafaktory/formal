@@ -191,7 +191,10 @@ and `LeanSpec::candidates`, `surviving` and `choosing` build the three files tha
 check them on a larger instance and pick those that block bad steps. `Clauses::Existential` adds
 facts such as `∃ w, s.no w = true`, and runs only after the plain clauses fail for every group. `Checker::learned` keeps the
 ones Lean proves together with the invariant, and `LeanSpec::with_learned` puts them in the proof
-and never in the spec. When that fails too, `LeanSpec::layered` proves the invariant for each list
+and never in the spec. The learner
+runs as a native program when it can: `LeanSpec::program` is compiled once with Lean's `leanc`, and
+`Runner::compute` runs each stage in a sandbox that cannot write. When there is no program, each stage runs in
+the interpreter, as the files of `candidates`, `surviving` and `choosing`. When that fails too, `LeanSpec::layered` proves the invariant for each list
 of at most 10 actions, one layer of clauses from the one before, and `LeanSpec::symbolic` unrolls
 a fixed number of actions as the fallback.
 `tests/fixtures/machines/results.toml` pins what `formal check` finds on each machine. A
