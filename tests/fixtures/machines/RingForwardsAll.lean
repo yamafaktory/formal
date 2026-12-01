@@ -25,9 +25,8 @@ noncomputable def step (s : State) : Action → State
   | .recv sender n next => if s.started = true ∧ isNext s n next ∧ s.pending sender n = true then
       if sender = n then
         { s with leader := fun x => if x = n then true else s.leader x, pending := fun x y => if x = sender ∧ y = n then false else s.pending x y }
-      else if n ≤ sender ∨ sender < n then
+      else
         { s with pending := fun x y => if x = sender ∧ y = next then true else if x = sender ∧ y = n then false else s.pending x y }
-      else { s with pending := fun x y => if x = sender ∧ y = n then false else s.pending x y }
     else s
 def single_leader (s : State) : Prop := ∀ a b, s.leader a = true → s.leader b = true → a = b
 end RingForwardsAll

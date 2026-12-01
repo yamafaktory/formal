@@ -178,7 +178,8 @@ in the same argument position. `formal_negate` turns a goal with `∃` into a hy
 `formal_ground` instantiates with the variables in scope. That module is compiled beside `FormalAudit`, and only the proofs
 that use it import it, so an edit to the tactic drops no cached proof.
 For an invariant left unproved and unexplored, `LeanSpec::finite` searches a softened copy of
-the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. `lean/Finite.lean` assumes
+the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. In that copy each `def` is an
+`abbrev`, so that Lean can decide a guard that uses a helper predicate. `lean/Finite.lean` assumes
 those instances with an axiom, so the search is only a guess: `LeanSpec::refuted_by` states the
 negation over the real spec, and the trace counts only when Lean proves it. When none does,
 formal learns invariants for it. `lean/Learn.lean` infers the sorts of the positions from `step`,

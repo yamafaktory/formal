@@ -361,9 +361,9 @@ const GROUND: &str = "FormalGround";
 
 const INDUCTION_HEARTBEATS: u32 = 2_000_000;
 
-const CLOSE_START: &str = "first | (simp; done) | (decide; done) | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done)";
+const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
-const CLOSE: &str = "first | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done)";
+const CLOSE: &str = "assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done)";
 
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
@@ -1956,31 +1956,31 @@ impl LeanSpec {
 }
 
 impl LeanSpec {
-    fn opened(&self) -> [String; 2] {
-        let simp = |names: Vec<String>| {
-            format!(
-                "set_option linter.unusedSimpArgs false in simp only [{}] at *",
-                names.join(", ")
-            )
-        };
-        let own = ["init", "step", "run"]
+    fn opened(names: impl IntoIterator<Item = String>) -> String {
+        let names: Vec<String> = names
             .into_iter()
-            .chain(self.invariants())
-            .map(|name| format!("_root_.{}.{name}", self.namespace))
-            .collect();
-        let every = self
-            .definitions
-            .iter()
             .map(|name| format!("_root_.{name}"))
             .collect();
-        [simp(own), simp(every)]
+        format!(
+            "set_option linter.unusedSimpArgs false in simp only [{}] at *",
+            names.join(", ")
+        )
     }
 
-    fn by_cases(&self, cases: &str, close: &str) -> String {
-        let [own, every] = self.opened();
-        let rest = format!(
-            "(try {own}) <;> (repeat' split) <;> first | ({close}) | ({every} <;> (repeat' split) <;> {close})"
-        );
+    fn closed(&self, own: &[&str], first: &str) -> String {
+        let own = ["init", "step", "run"]
+            .iter()
+            .chain(own)
+            .map(|name| format!("{}.{name}", self.namespace));
+        let own = Self::opened(own);
+        let every = Self::opened(self.definitions.iter().cloned());
+        format!(
+            "(try {own}) <;> (repeat' split) <;> first | {first}{CLOSE} | ({every} <;> (repeat' split) <;> first | {first}{CLOSE})"
+        )
+    }
+
+    fn by_cases(&self, cases: &str, first: &str) -> String {
+        let rest = self.closed(&self.invariants(), first);
         if cases.is_empty() {
             format!("({rest})")
         } else {
@@ -2018,8 +2018,8 @@ impl LeanSpec {
              {}\n\
              theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
              {split}{}",
-            self.by_cases("", CLOSE_START),
-            self.by_cases("cases a", CLOSE)
+            self.by_cases("", START_FIRST),
+            self.by_cases("cases a", "")
         )
     }
 
@@ -2343,7 +2343,6 @@ impl LeanSpec {
             let rest = (0..layers[at].len()).map(|of| part(at, of));
             std::iter::once(name.to_string()).chain(rest).collect()
         };
-        let rooted = |part: &String| format!("_root_.{namespace}.{part}");
         let holds = |at: usize, state: &str| {
             let parts = parts(at);
             let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
@@ -2359,26 +2358,21 @@ impl LeanSpec {
                 ));
             }
         }
-        let unfolded = |at: usize| {
-            let own = ["init", "step", name]
-                .into_iter()
-                .map(|known| format!("_root_.{namespace}.{known}"));
+        let closed = |at: usize, first: &str| {
             let before = parts(at.saturating_sub(1));
             let now = parts(at);
-            let names: Vec<String> = own
-                .chain(before.iter().skip(1).chain(now.iter().skip(1)).map(rooted))
+            let names: Vec<&str> = std::iter::once(name)
+                .chain(before.iter().skip(1).map(String::as_str))
+                .chain(now.iter().skip(1).map(String::as_str))
                 .collect();
-            format!(
-                "(try set_option linter.unusedSimpArgs false in simp only [{}] at *)",
-                names.join(", ")
-            )
+            self.closed(&names, first)
         };
         let start: Vec<String> = parts(0)
             .iter()
             .map(|part| {
                 format!(
-                    "(show _root_.{namespace}.{part} _root_.{namespace}.init by {} <;> {CLOSE_START})",
-                    unfolded(0)
+                    "(show _root_.{namespace}.{part} _root_.{namespace}.init by {})",
+                    closed(0, START_FIRST)
                 )
             })
             .collect();
@@ -2388,8 +2382,8 @@ impl LeanSpec {
             for (of, part) in parts(at + 1).iter().enumerate() {
                 lines.push(format!(
                     "theorem _root_.{namespace}.formal_layer_step_{at}_{of} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{part} (_root_.{namespace}.step s a) := by\n  \
-                     {split}cases a <;> {} <;> (repeat' split) <;> {CLOSE}",
-                    unfolded(at + 1)
+                     {split}cases a <;> {}",
+                    closed(at + 1, "")
                 ));
             }
         }
@@ -2508,7 +2502,7 @@ impl LeanSpec {
         } else {
             (format!("∀ {bound}, "), format!("intro {bound}\n  "))
         };
-        let closed = self.by_cases(&cases.join(" <;> "), CLOSE_START);
+        let closed = self.by_cases(&cases.join(" <;> "), START_FIRST);
         lines.push(format!(
             "def _root_.{id} : Prop := {every}_root_.{namespace}.{name} {state}\n\
              theorem _root_.{id}.holds : _root_.{id} := by\n  \
@@ -2631,17 +2625,14 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
 
 fn softened(source: &str) -> String {
     static CLASSICAL: OnceLock<Regex> = OnceLock::new();
-    static PREDICATE: OnceLock<Regex> = OnceLock::new();
+    static DEF: OnceLock<Regex> = OnceLock::new();
     let computable = pattern(&CLASSICAL, || {
         r"\bnoncomputable\b|\bopen[ \t]+Classical[ \t]+in\b".to_string()
     })
     .replace_all(source.trim_start_matches('\u{feff}'), "");
-    pattern(&PREDICATE, || {
-        r"(?m)^([ \t]*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected)\s+)*)def(\s[^=]*?\bProp\s*:=)"
-            .to_string()
-    })
-    .replace_all(&computable, "${1}abbrev${2}")
-    .into_owned()
+    pattern(&DEF, || r"\bdef\b".to_string())
+        .replace_all(&computable, "abbrev")
+        .into_owned()
 }
 
 /// What the bounded check printed for each property of `exploration`, in order.
@@ -3957,11 +3948,51 @@ mod tests {
             ),
             (
                 "def two : Nat := 2\ndef near : Prop := True",
-                "def two : Nat := 2\nabbrev near : Prop := True",
+                "abbrev two : Nat := 2\nabbrev near : Prop := True",
+            ),
+            (
+                "def near (k : Nat := 0) : Prop := k = 0",
+                "abbrev near (k : Nat := 0) : Prop := k = 0",
+            ),
+            (
+                "def near : Nat → Prop\n  | x => x = 0",
+                "abbrev near : Nat → Prop\n  | x => x = 0",
+            ),
+            (
+                "def near (x : Nat) := x = 0",
+                "abbrev near (x : Nat) := x = 0",
+            ),
+            (
+                "/-- why -/ @[simp] private def near : Prop := True",
+                "/-- why -/ @[simp] private abbrev near : Prop := True",
+            ),
+            (
+                "theorem default : undef = undef := rfl",
+                "theorem default : undef = undef := rfl",
             ),
         ] {
             assert_eq!(softened(spelled), soft);
         }
+    }
+
+    #[test]
+    fn a_step_unfolds_the_helpers_only_after_the_split() {
+        let spec = parse(&COUNTER.replace(
+            "def step",
+            "def full (s : State) (k : Nat) : Prop := s.count = k\n\ndef step",
+        ))
+        .expect("it parses");
+        let proof = spec.steps(&["count_below_three"]).lean_code;
+        let step = proof
+            .split_once("cases a <;> ")
+            .expect("the step splits the action")
+            .1;
+        let (before, after) = step
+            .split_once("(repeat' split)")
+            .expect("the step splits the guards");
+        assert!(before.contains("_root_.Counter.step"), "{before}");
+        assert!(!before.contains("_root_.Counter.full"), "{before}");
+        assert!(after.contains("_root_.Counter.full"), "{after}");
     }
 
     #[test]
