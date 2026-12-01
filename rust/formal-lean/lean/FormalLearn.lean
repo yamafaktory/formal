@@ -1,3 +1,5 @@
+import FormalFinite
+
 namespace FormalLearn
 open Lean Elab Meta Term FormalFinite
 
@@ -221,7 +223,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
             let shown := vs.toList.map (fun i => s!"v{i}")
             let shown := shown.take hole ++ ["w"] ++ shown.drop hole
             out := out.push (← `(Atom.mk $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
-              (fun s v => (List.range size).any fun w => $pid s $args*)
+              (fun s v => (List.range bound).any fun w => $pid s $args*)
               $(quote s!"∃{f}{hole}") $(quote vs) $id))
     for (c, ps, bool) in preds do
       for vs in choices ps do
@@ -256,17 +258,17 @@ instance (priority := low) {α : Type} [Samples α] : Draw (Option α) :=
 def drawn {α : Type} (a : α) (rest : List α) : Draw α :=
   { count := rest.length + 1, nth := fun i => (a :: rest).getD i a }
 
-instance : Draw Nat := drawn 0 ((List.range size).drop 1)
-instance : Draw Int := drawn 0 ((Samples.all (α := Int)).drop 1)
+instance [Bound] : Draw Nat := drawn 0 ((List.range bound).drop 1)
+instance [Bound] : Draw Int := drawn 0 ((Samples.all (α := Int)).drop 1)
 instance : Draw Bool := drawn false [true]
 instance {α β : Type} [Draw α] [Draw β] : Draw (α × β) :=
   ⟨Draw.count α * Draw.count β, fun i =>
     (Draw.nth (i % Draw.count α), Draw.nth (i / Draw.count α)),
     fun i (a, b) => if i % 2 == 0 then (Draw.vary (i / 2) a, b) else (a, Draw.vary (i / 2) b)⟩
-instance {β : Type} [Draw β] : Draw (Nat → β) :=
-  ⟨Draw.count β ^ size, fun i n =>
-    if n < size then Draw.nth (i / Draw.count β ^ n % Draw.count β) else Draw.nth 0,
-    fun i f n => if n == i % size then Draw.vary (i / size) (f n) else f n⟩
+instance [Bound] {β : Type} [Draw β] : Draw (Nat → β) :=
+  ⟨Draw.count β ^ bound, fun i n =>
+    if n < bound then Draw.nth (i / Draw.count β ^ n % Draw.count β) else Draw.nth 0,
+    fun i f n => if n == i % bound then Draw.vary (i / bound) (f n) else f n⟩
 
 elab "formal_draw " t:ident : term => do
   let n ← realizeGlobalConstNoOverload t
@@ -354,8 +356,8 @@ def sample {σ : Type} (all : Array σ) (most : Nat) : Array σ :=
 
 abbrev Clause := List (Nat × Bool)
 
-def table {σ : Type} (lang : Lang σ) (states : Array σ) : Array (Array Nat) := Id.run do
-  let tuples := lang.shapes.map (·.tuples size)
+def table [Bound] {σ : Type} (lang : Lang σ) (states : Array σ) : Array (Array Nat) := Id.run do
+  let tuples := lang.shapes.map (·.tuples bound)
   let mut memo : Std.HashMap String Nat := ∅
   let mut out := #[]
   for a in lang.atoms do
@@ -410,7 +412,7 @@ def Lang.mirrors {σ : Type} (lang : Lang σ) (cs : Array Clause) (chosen : List
           | some j => if out.contains j then out else out ++ [j]
           | none => out) out) chosen
 
-def clauses {σ : Type} (lang : Lang σ) (reached : Array σ) (longest : Nat) : Array Clause := Id.run do
+def clauses [Bound] {σ : Type} (lang : Lang σ) (reached : Array σ) (longest : Nat) : Array Clause := Id.run do
   let atoms := lang.atoms.toArray
   let tab := table lang reached
   let wide := reached.size
@@ -418,7 +420,7 @@ def clauses {σ : Type} (lang : Lang σ) (reached : Array σ) (longest : Nat) : 
   let mut found : Array Clause := #[]
   let mut known : Array (Array Clause) := lang.shapes.map fun _ => #[]
   for (h, at_) in lang.shapes.toList.zipIdx do
-    let width := (h.tuples size).size
+    let width := (h.tuples bound).size
     if width == 0 then continue
     let full := 2 ^ (wide * width) - 1
     let own := (Array.range atoms.size).filter fun i => atoms[i]!.shape == at_
@@ -450,20 +452,23 @@ def clauses {σ : Type} (lang : Lang σ) (reached : Array σ) (longest : Nat) : 
       if level.size * lits.size > 300000 then break
   return found
 
-def blocking {σ : Type} (lang : Lang σ) (states : Array σ) (cs : Array Clause) : Array Clause :=
+def blocking [Bound] {σ : Type} (lang : Lang σ) (states : Array σ) (cs : Array Clause) : Array Clause :=
   let full := 2 ^ states.size - 1
   let tab := table lang states
   cs.filter fun c => truth full tab c != full
 
 def moves {σ α : Type} [BEq σ] (states : Array σ) (step : σ → α → σ) (actions : List α) :
     Array (σ × σ) :=
-  states.flatMap fun s => actions.foldl (fun out a =>
-    let t := step s a
-    if t == s then out else out.push (s, t)) #[]
+  let chunk := states.size / 8 + 1
+  let parts := (List.range 8).map fun i => Task.spawn fun _ =>
+    (states.extract (i * chunk) (i * chunk + chunk)).flatMap fun s => actions.foldl (fun out a =>
+      let t := step s a
+      if t == s then out else out.push (s, t)) #[]
+  parts.foldl (fun out part => out ++ part.get) #[]
 
-def choose {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (actions : List α)
+def choose [Bound] {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (actions : List α)
     (target : σ → Bool) (lang : Lang σ) (cs : Array Clause) (most rounds : Nat) :
-    List Nat := Id.run do
+    Option (List Nat) := Id.run do
   let mut chosen : List Nat := []
   let mut pool := all.filter target
   for pass in [0:3] do
@@ -471,9 +476,11 @@ def choose {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (a
     let n := moved.size
     let full := 2 ^ n - 1
     let after := moved.map (·.2)
-    let pre := table lang (moved.map (·.1))
+    let before := Task.spawn fun _ => table lang (moved.map (·.1))
     let post := table lang after
+    let pre := before.get
     let preC := cs.map (truth full pre)
+    if preC.foldl (· &&& ·) full &&& (full ^^^ pack after target) != 0 then return none
     let mut okPre := chosen.foldl (fun b i => b &&& preC.getD i full) full
     let mut okPost := chosen.foldl (fun b i => b &&& truth full post (cs.getD i [])) (pack after target)
     for _ in [0:rounds] do
@@ -483,7 +490,7 @@ def choose {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (a
       for i in [0:cs.size] do
         let hit := count (bad &&& (full ^^^ preC.getD i full)) n
         if hit > best.2 then best := (i, hit)
-      if best.2 == 0 then return chosen
+      if best.2 == 0 then return some chosen
       chosen := chosen ++ [best.1]
       okPre := okPre &&& preC.getD best.1 full
       okPost := okPost &&& truth full post (cs.getD best.1 [])
@@ -493,7 +500,7 @@ def choose {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (a
     let kept := chosen.foldl (fun b i => b &&& truth whole part (cs.getD i [])) whole
     pool := ((Array.range pool.size).zip pool).filterMap fun (i, s) =>
       if kept.testBit i then some s else none
-  return chosen
+  return some chosen
 
 def levels {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
     (depth budget : Nat) : Array (Array σ) := Id.run do
@@ -506,7 +513,7 @@ def levels {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α �
     for s in frontier do
       for a in actions do
         let t := step s a
-        unless seen.contains t || all.size > budget do
+        unless t == s || seen.contains t || all.size > budget do
           seen := seen.insert t
           all := all.push t
           next := next.push t
@@ -537,24 +544,16 @@ def reach {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α �
   let all := (levels init step actions budget budget).back!
   if all.size ≤ budget then all else runs init step actions.toArray all 100 30
 
-def layers {σ α : Type} (states : Array σ) (step : σ → α → σ) (actions : List α) (target : σ → Bool)
-    (lang : Lang σ) (cands : Array (Array Clause))
-    (depth rounds : Nat) : Option (List (List Clause)) := Id.run do
-  let n := states.size
+def layersOf (n : Nat) (pre post : Array (Array Nat)) (targetPre targetPost : Nat)
+    (cands : Array (Array Clause)) (depth rounds : Nat) : Option (List (List Clause)) := Id.run do
   let full := 2 ^ n - 1
-  let pre := table lang states
-  let targetPre := pack states target
-  let posts := actions.map fun a =>
-    let after := states.map fun s => step s a
-    (pack after target, table lang after)
   let mut goal : List Clause := []
   let mut out : List (List Clause) := [[]]
   for back in [0:depth] do
     let i := depth - 1 - back
     let lasting := cands.getD (cands.size - 1) #[]
     let cs := lasting ++ cands.getD i #[]
-    let okPost := posts.map fun (b, tab) => goal.foldl (fun b c => b &&& truth full tab c) b
-    let bads := okPost.foldl (fun o b => o ||| (full ^^^ b)) 0
+    let bads := full ^^^ goal.foldl (fun b c => b &&& truth full post c) targetPost
     let preC := cs.map (truth full pre)
     let mut okPre := targetPre
     let mut chosen : List Nat := []
@@ -573,5 +572,18 @@ def layers {σ α : Type} (states : Array σ) (step : σ → α → σ) (actions
     goal := chosen.map fun j => cs.getD j []
     out := goal :: out
   return some out
+
+def layers [Bound] {σ α : Type} [BEq σ] (states : Array σ) (step : σ → α → σ) (actions : List α)
+    (target : σ → Bool) (lang : Lang σ) (cands : Array (Array Clause)) (depth rounds : Nat) :
+    Option (List (List Clause)) :=
+  let pairs := moves states step actions ++ states.map fun s => (s, s)
+  let after := pairs.map (·.2)
+  let before := Task.spawn fun _ => table lang (pairs.map (·.1))
+  let post := table lang after
+  let pre := before.get
+  let targetPre := pack (pairs.map (·.1)) target
+  let targetPost := pack after target
+  (List.range depth).findSome? fun back =>
+    layersOf pairs.size pre post targetPre targetPost cands (depth - back) rounds
 
 end FormalLearn

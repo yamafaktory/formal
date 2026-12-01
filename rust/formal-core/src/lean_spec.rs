@@ -317,11 +317,13 @@ end FormalReach"#;
 
 const IDLE: &str = "step";
 
-const FINITE_HELPERS: &str = include_str!("../lean/Finite.lean");
+const FINITE_MODULE: &str = "FormalFinite";
 
-const LEARN_HELPERS: &str = include_str!("../lean/Learn.lean");
+const LEARN_MODULE: &str = "FormalLearn";
 
 const LEARN_MARK: &str = "formal-learned";
+
+const HOPELESS: &str = "hopeless";
 
 const LEARNED: &str = "formal_learned";
 
@@ -335,7 +337,9 @@ const LEARN_VARS: u32 = 2;
 
 const LEARN_STATES: u32 = 3_000;
 
-const CHECK_STATES: u32 = 2_000;
+const CHECK_RUNS: u32 = 150;
+
+const CHECK_LENGTH: u32 = 30;
 
 const CHOOSE_STATES: u32 = 1_500;
 
@@ -2104,7 +2108,7 @@ impl LeanSpec {
             .map(|found| found[1].to_string())
     }
 
-    fn instance(&self, size: u32, helpers: &[&str]) -> Option<(Vec<String>, String)> {
+    fn instance(&self, size: u32, module: &str) -> Option<(Vec<String>, String)> {
         let namespace = &self.namespace;
         let machine = self.machine.as_ref()?;
         let declared = machine.action.as_ref()?;
@@ -2116,13 +2120,14 @@ impl LeanSpec {
         let softened = softened(&self.source);
         let soft_imports = imports(&softened);
         let mut lines = import_lines(
-            ["Lean", EXPLORATION_IMPORT]
+            ["Lean", EXPLORATION_IMPORT, module]
                 .into_iter()
                 .chain(soft_imports.iter().map(|import| import.module.as_str())),
         );
         lines.push(format!("def FormalFinite.size : Nat := {size}"));
-        lines.push(FINITE_HELPERS.to_string());
-        lines.extend(helpers.iter().map(ToString::to_string));
+        lines.push("instance : FormalFinite.Bound := ⟨FormalFinite.size⟩".to_string());
+        lines.push("axiom FormalFinite.assumed {p : Prop} : p".to_string());
+        lines.push("instance : FormalFinite.Assume := ⟨FormalFinite.assumed⟩".to_string());
         lines.push("set_option synthInstance.maxSize 2000".to_string());
         lines.push("open scoped FormalFinite".to_string());
         lines.push(blanked(&softened, &soft_imports));
@@ -2158,7 +2163,7 @@ impl LeanSpec {
     #[must_use]
     pub fn finite(&self, invariant: &str, size: u32) -> Option<String> {
         let namespace = &self.namespace;
-        let (mut lines, action) = self.instance(size, &[])?;
+        let (mut lines, action) = self.instance(size, FINITE_MODULE)?;
         lines.push(self.witnessed(invariant));
         lines.push(format!(
             "open {namespace} in #eval IO.println (FormalFinite.report \"{FINITE_MARK}\" \"{invariant}\" \
@@ -2177,7 +2182,7 @@ impl LeanSpec {
     ) -> Option<String> {
         let namespace = &self.namespace;
         let state = self.state()?;
-        let (mut lines, action) = self.instance(size, &[LEARN_HELPERS])?;
+        let (mut lines, action) = self.instance(size, LEARN_MODULE)?;
         let types = &self.machine.as_ref()?.types;
         lines.extend(
             types
@@ -2192,7 +2197,7 @@ impl LeanSpec {
         );
         lines.extend(invariants.iter().map(|name| self.witnessed(name)));
         let sources: Vec<String> = std::iter::once("step")
-            .chain(invariants.iter().copied())
+            .chain(self.invariants())
             .map(|name| format!("{namespace}.{name}"))
             .collect();
         lines.push(format!(
@@ -2249,7 +2254,7 @@ impl LeanSpec {
             &format!(
                 "#eval do\n  \
                  let cs : List (List (Nat × Bool)) := {clauses}\n  \
-                 let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {CHECK_STATES}\n  \
+                 let reached := FormalLearn.runs {namespace}.init {namespace}.step FormalLearn.actions.toArray #[{namespace}.init] {CHECK_RUNS} {CHECK_LENGTH}\n  \
                  let full := 2 ^ reached.size - 1\n  \
                  let tab := FormalLearn.table FormalLearn.lang reached\n  \
                  IO.println s!\"{LEARN_MARK} {{repr (cs.filter fun c => FormalLearn.truth full tab c == full)}}\""
@@ -2283,7 +2288,7 @@ impl LeanSpec {
                  let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES}\n  \
                  let all := FormalLearn.near reached {NEAR_STATES} ++ FormalLearn.draw {namespace}.{state} {DRAWN_STATES}\n  \
                  let chosen := FormalLearn.choose all {namespace}.step FormalLearn.actions (fun s => {}) FormalLearn.lang cs {CHOOSE_STATES} {LEARN_ROUNDS}\n  \
-                 for i in FormalLearn.lang.mirrors cs chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text FormalLearn.lang (cs.getD i [])}}\"",
+                 match chosen with\n  | none => IO.println \"{LEARN_MARK} {HOPELESS}\"\n  | some chosen => for i in FormalLearn.lang.mirrors cs chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text FormalLearn.lang (cs.getD i [])}}\"",
                 target.join(" && ")
             ),
         )
@@ -2321,13 +2326,10 @@ impl LeanSpec {
                 "#eval do\n  \
                  let cs : List (List (List (Nat × Bool))) := {clauses}\n  \
                  let all := FormalLearn.sample ((FormalLearn.draw {namespace}.{state} {LAYER_DRAWN}).filter fun s => {target}) {LAYER_STATES}\n  \
-                 for back in [0:{LAYERS}] do\n    \
-                 match FormalLearn.layers all {namespace}.step FormalLearn.actions (fun s => {target}) FormalLearn.lang (cs.map List.toArray).toArray ({LAYERS} - back) {LEARN_ROUNDS} with\n    \
-                 | none => continue\n    \
-                 | some layers =>\n      \
-                 for layer in layers do\n        \
-                 IO.println s!\"{LEARN_MARK} {{\";\".intercalate (\"layer\" :: layer.map fun c => FormalLearn.text FormalLearn.lang c)}}\"\n      \
-                 return"
+                 match FormalLearn.layers all {namespace}.step FormalLearn.actions (fun s => {target}) FormalLearn.lang (cs.map List.toArray).toArray {LAYERS} {LEARN_ROUNDS} with\n  \
+                 | none => pure ()\n  \
+                 | some layers => for layer in layers do\n    \
+                 IO.println s!\"{LEARN_MARK} {{\";\".intercalate (\"layer\" :: layer.map fun c => FormalLearn.text FormalLearn.lang c)}}\""
             ),
         )
     }
@@ -2423,6 +2425,9 @@ impl LeanSpec {
     /// The spec with `learned` as further invariants, and their definitions, for a proof.
     #[must_use]
     pub fn with_learned(&self, learned: &[String]) -> Option<(Self, String)> {
+        if learned.iter().any(|clause| clause == HOPELESS) {
+            return None;
+        }
         let namespace = &self.namespace;
         let state = self.state()?;
         let names: Vec<String> = (0..learned.len())

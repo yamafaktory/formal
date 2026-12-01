@@ -7,9 +7,16 @@
 //! caller's bill down: a malformed proof must never cost a Mathlib import, and an
 //! outcome must never carry the full Lean output.
 
-use std::time::{
-    Duration,
-    Instant,
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        PoisonError,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use formal_core::{
@@ -299,6 +306,7 @@ impl Verifier for formal_lean::run::Runner {
 pub struct Checker<'a, V: Verifier> {
     verifier: &'a V,
     table: &'a Table,
+    told: Mutex<HashMap<String, Vec<String>>>,
 }
 
 struct Composing<'a, V: Verifier> {
@@ -337,7 +345,11 @@ impl<'a, V: Verifier> Checker<'a, V> {
     /// A checker over a given verifier and hint table.
     #[must_use]
     pub fn new(verifier: &'a V, table: &'a Table) -> Self {
-        Self { verifier, table }
+        Self {
+            verifier,
+            table,
+            told: Mutex::default(),
+        }
     }
 
     /// Check one proof of a property of `spec`, with the spec put before it for Lean.
@@ -485,10 +497,20 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 by_lean: true,
             };
         };
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = told.get(&file) {
+            return Settled {
+                found: found.clone(),
+                by_lean: true,
+            };
+        }
         let result = self.verifier.verify(&file, Some(LEARN_TIMEOUT));
         let printed = result.printed();
         let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
         let found = read_learned(&printed);
+        if !found.is_empty() {
+            told.insert(file, found.clone());
+        }
         let by_lean = !found.is_empty() || result.success || answered(&result);
         Settled { found, by_lean }
     }
@@ -542,11 +564,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
             found: Vec::new(),
             by_lean,
         };
-        let learned = self.ask(spec.candidates(invariants, LEARN_SIZE, kind));
+        let all = spec.invariants();
+        let learned = self.ask(spec.candidates(&all, LEARN_SIZE, kind));
         let Some(clauses) = learned.found.first() else {
             return none(learned.by_lean);
         };
-        let checked = self.ask(spec.surviving(invariants, clauses, LEARN_SIZE + 1, kind));
+        let checked = self.ask(spec.surviving(&all, clauses, LEARN_SIZE + 1, kind));
         let Some(clauses) = checked.found.first() else {
             return none(checked.by_lean);
         };

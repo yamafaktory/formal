@@ -342,11 +342,8 @@ pub enum RunError {
 }
 
 fn audit_dir(project: &Path, lean_version: &str) -> PathBuf {
-    let digest = sha256_hex(&format!(
-        "{lean_version}\n{}\n{}",
-        audit::MODULE_SOURCE,
-        audit::GROUND.1
-    ));
+    let sources = audit::MODULES.map(|(_, text)| text).join("\n");
+    let digest = sha256_hex(&format!("{lean_version}\n{sources}"));
     project.join(".formal_audit").join(&digest[..16])
 }
 
@@ -574,7 +571,8 @@ impl Runner {
             .prefix(".building-")
             .tempdir_in(root)
             .map_err(unwritable)?;
-        for (module, text) in [(audit::MODULE, audit::MODULE_SOURCE), audit::GROUND] {
+        let env = with_audit_on_lean_path(env.clone(), building.path());
+        for (module, text) in audit::MODULES {
             let source = building.path().join(format!("{module}.lean"));
             std::fs::write(&source, text).map_err(unwritable)?;
             let argv: Vec<OsString> = vec![
@@ -586,7 +584,7 @@ impl Runner {
                 building.path().join(format!("{module}.ilean")).into(),
                 source.into(),
             ];
-            let captured = run_command(&argv, project, env, AUDIT_BUILD_TIMEOUT)?;
+            let captured = run_command(&argv, project, &env, AUDIT_BUILD_TIMEOUT)?;
             if captured.code != Some(0) {
                 return Err(RunError::NoAudit(format!(
                     "Lean could not compile it: {}{}",
