@@ -323,8 +323,6 @@ const LEARN_MODULE: &str = "FormalLearn";
 
 const LEARN_MARK: &str = "formal-learned";
 
-const HOPELESS: &str = "hopeless";
-
 const LEARNED: &str = "formal_learned";
 
 const FINITE_MARK: &str = "formal-finite";
@@ -337,9 +335,7 @@ const LEARN_VARS: u32 = 2;
 
 const LEARN_STATES: u32 = 3_000;
 
-const CHECK_RUNS: u32 = 150;
-
-const CHECK_LENGTH: u32 = 30;
+const CHECK_STATES: u32 = 500;
 
 const CHOOSE_STATES: u32 = 1_500;
 
@@ -2197,7 +2193,7 @@ impl LeanSpec {
         );
         lines.extend(invariants.iter().map(|name| self.witnessed(name)));
         let sources: Vec<String> = std::iter::once("step")
-            .chain(self.invariants())
+            .chain(invariants.iter().copied())
             .map(|name| format!("{namespace}.{name}"))
             .collect();
         lines.push(format!(
@@ -2254,7 +2250,7 @@ impl LeanSpec {
             &format!(
                 "#eval do\n  \
                  let cs : List (List (Nat × Bool)) := {clauses}\n  \
-                 let reached := FormalLearn.runs {namespace}.init {namespace}.step FormalLearn.actions.toArray #[{namespace}.init] {CHECK_RUNS} {CHECK_LENGTH}\n  \
+                 let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {CHECK_STATES}\n  \
                  let full := 2 ^ reached.size - 1\n  \
                  let tab := FormalLearn.table FormalLearn.lang reached\n  \
                  IO.println s!\"{LEARN_MARK} {{repr (cs.filter fun c => FormalLearn.truth full tab c == full)}}\""
@@ -2288,7 +2284,7 @@ impl LeanSpec {
                  let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES}\n  \
                  let all := FormalLearn.near reached {NEAR_STATES} ++ FormalLearn.draw {namespace}.{state} {DRAWN_STATES}\n  \
                  let chosen := FormalLearn.choose all {namespace}.step FormalLearn.actions (fun s => {}) FormalLearn.lang cs {CHOOSE_STATES} {LEARN_ROUNDS}\n  \
-                 match chosen with\n  | none => IO.println \"{LEARN_MARK} {HOPELESS}\"\n  | some chosen => for i in FormalLearn.lang.mirrors cs chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text FormalLearn.lang (cs.getD i [])}}\"",
+                 for i in FormalLearn.lang.mirrors cs chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text FormalLearn.lang (cs.getD i [])}}\"",
                 target.join(" && ")
             ),
         )
@@ -2425,9 +2421,6 @@ impl LeanSpec {
     /// The spec with `learned` as further invariants, and their definitions, for a proof.
     #[must_use]
     pub fn with_learned(&self, learned: &[String]) -> Option<(Self, String)> {
-        if learned.iter().any(|clause| clause == HOPELESS) {
-            return None;
-        }
         let namespace = &self.namespace;
         let state = self.state()?;
         let names: Vec<String> = (0..learned.len())

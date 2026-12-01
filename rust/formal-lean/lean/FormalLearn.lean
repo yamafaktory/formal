@@ -468,7 +468,7 @@ def moves {σ α : Type} [BEq σ] (states : Array σ) (step : σ → α → σ) 
 
 def choose [Bound] {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (actions : List α)
     (target : σ → Bool) (lang : Lang σ) (cs : Array Clause) (most rounds : Nat) :
-    Option (List Nat) := Id.run do
+    List Nat := Id.run do
   let mut chosen : List Nat := []
   let mut pool := all.filter target
   for pass in [0:3] do
@@ -480,7 +480,7 @@ def choose [Bound] {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α �
     let post := table lang after
     let pre := before.get
     let preC := cs.map (truth full pre)
-    if preC.foldl (· &&& ·) full &&& (full ^^^ pack after target) != 0 then return none
+    if preC.foldl (· &&& ·) full &&& (full ^^^ pack after target) != 0 then return []
     let mut okPre := chosen.foldl (fun b i => b &&& preC.getD i full) full
     let mut okPost := chosen.foldl (fun b i => b &&& truth full post (cs.getD i [])) (pack after target)
     for _ in [0:rounds] do
@@ -490,7 +490,7 @@ def choose [Bound] {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α �
       for i in [0:cs.size] do
         let hit := count (bad &&& (full ^^^ preC.getD i full)) n
         if hit > best.2 then best := (i, hit)
-      if best.2 == 0 then return some chosen
+      if best.2 == 0 then return chosen
       chosen := chosen ++ [best.1]
       okPre := okPre &&& preC.getD best.1 full
       okPost := okPost &&& truth full post (cs.getD best.1 [])
@@ -500,7 +500,7 @@ def choose [Bound] {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α �
     let kept := chosen.foldl (fun b i => b &&& truth whole part (cs.getD i [])) whole
     pool := ((Array.range pool.size).zip pool).filterMap fun (i, s) =>
       if kept.testBit i then some s else none
-  return some chosen
+  return chosen
 
 def levels {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
     (depth budget : Nat) : Array (Array σ) := Id.run do
