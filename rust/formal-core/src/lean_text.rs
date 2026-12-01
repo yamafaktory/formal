@@ -2,13 +2,16 @@
 
 use std::sync::OnceLock;
 
-use regex::Regex;
+use regex::{
+    Match,
+    Regex,
+};
 
 fn runs_code_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
         Regex::new(
-            r"#(?:eval|exit|guard)\w*|\b(?:run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean)\b",
+            r"#(?:eval|exit|guard)\w*|\b(?:run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Meta)\b|println!",
         )
         .expect("the pattern is a literal")
     })
@@ -60,8 +63,117 @@ pub fn without_comments(lean_code: &str) -> String {
 #[must_use]
 pub fn runs_code(lean_code: &str) -> Option<String> {
     runs_code_pattern()
-        .find(&without_comments(lean_code))
+        .find(&without_plain_comments(lean_code))
+        .or_else(|| moved_token(lean_code))
         .map(|found| found.as_str().to_string())
+}
+
+fn notation_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"\b(?:notation3?|infix[lr]?|prefix|postfix|binder_predicate)\b")
+            .expect("the pattern is a literal")
+    })
+}
+
+fn moved_token_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r#"\\["xu\s]|"\s*/-|\br#+"|"\s*[^"\s]*[({⟨]\w"#)
+            .expect("the pattern is a literal")
+    })
+}
+
+fn moved_token(lean_code: &str) -> Option<Match<'_>> {
+    notation_pattern()
+        .find(lean_code)
+        .filter(|_| moved_token_pattern().is_match(lean_code))
+}
+
+fn without_plain_comments(lean_code: &str) -> String {
+    let code = lean_code.trim_start_matches('\u{feff}');
+    if code.contains("verso") {
+        return code.to_string();
+    }
+    let mut kept = String::with_capacity(code.len());
+    let mut index = 0;
+    while let Some(c) = code[index..].chars().next() {
+        let rest = &code[index..];
+        let after_space = kept.ends_with(SPACES) || kept.is_empty();
+        let plain = match c {
+            '-' if rest.starts_with("--") => {
+                after_space.then(|| (" ", rest.find('\n').unwrap_or(rest.len())))
+            }
+            '/' if rest.starts_with("/-") => plain_block_comment(rest)
+                .filter(|_| after_space)
+                .map(|len| (" ", len)),
+            '"' if kept.ends_with(['r', '#']) => None,
+            '"' => plain_string(rest).map(|len| (&rest[..len], len)),
+            '\'' => plain_quote(rest, &kept).map(|len| (&rest[..len], len)),
+            '«' | '`' => None,
+            _ => Some((&rest[..c.len_utf8()], c.len_utf8())),
+        };
+        let Some((text, len)) = plain else {
+            kept.push_str(rest);
+            return kept;
+        };
+        kept.push_str(text);
+        index += len;
+    }
+    kept
+}
+
+const SPACES: [char; 4] = [' ', '\t', '\r', '\n'];
+
+fn plain_block_comment(rest: &str) -> Option<usize> {
+    let len = block_comment_len(rest);
+    let doc = rest.strip_prefix("/--").or(rest.strip_prefix("/-!"));
+    let plain = doc.is_none_or(|body| {
+        let body = body.trim_start_matches(SPACES);
+        !["/", "--", "/-"]
+            .iter()
+            .any(|start| body.starts_with(start))
+    });
+    (plain && rest[..len].ends_with("-/")).then_some(len)
+}
+
+fn plain_string(rest: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (offset, c) in rest.char_indices().skip(1) {
+        match c {
+            'n' | 't' | 'r' | '\\' | '"' | '\'' if escaped => escaped = false,
+            _ if escaped => return None,
+            '\\' => escaped = true,
+            '{' => return None,
+            '"' => return Some(offset + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn plain_quote(rest: &str, kept: &str) -> Option<usize> {
+    let word = &kept[kept.rfind(SPACES).map_or(0, |at| at + 1)..];
+    if word.is_empty() {
+        return char_literal_pattern()
+            .find(rest)
+            .map(|literal| literal.len());
+    }
+    name_pattern().is_match(word).then_some(1)
+}
+
+fn char_literal_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r#"^'(?:[^\\']|\\[ntr\\"'])'"#).expect("the pattern is a literal")
+    })
+}
+
+fn name_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"^[({⟨]*[A-Za-z_][A-Za-z0-9_']*$").expect("the pattern is a literal")
+    })
 }
 
 fn block_comment_len(rest: &str) -> usize {
@@ -152,6 +264,88 @@ mod tests {
             .map(|import| import.module)
             .collect();
         assert_eq!(modules, ["Mathlib", "Mathlib.Tactic"]);
+    }
+
+    const HIDDEN: [&str; 29] = [
+        r#"def x := s!"{"--"}" #eval 1"#,
+        r#"def x := s!"{"--"}"; #eval 1"#,
+        "def x := s!\"{\"a\"}\" def y := \"/- \" #eval 1\ndef z := \" -/\"",
+        r#"def x := r"\" def y := "--" #eval 1"#,
+        r##"def z := r#"""# def w := " -- " #eval 1"##,
+        "def «a -- b» := 1 #eval 1",
+        "def y := f'\"' -- \" #eval 1",
+        r#"def x := '\"' def y := " -- " #eval 1"#,
+        "prefix:max \"!-\" => Nat.succ\ndef y := !-- 1 #eval 1",
+        "def y := do let x <-- some 1; x #eval 1",
+        "def y := 1 //- 2 #eval 1 -/",
+        r#"def x := "\q" -- " #eval 1"#,
+        "/-- -- -/ \"\n-/ def x := \" -- \" #eval 1",
+        "/-- /- -/ -- -/ \"\n-/ def x := \" -- \" #eval 1",
+        "/--/ \" -/ def x := \" -- \" #eval 1",
+        "/-!/ \" -/ def x := \" -- \" #eval 1",
+        "def x := 1' -- #eval 1",
+        "def x := (' -- #eval 1",
+        "def x := 1'x\" -- \" #eval 1",
+        "def x := 1' '\"' -- \" #eval 1",
+        "notation \"x\\\"\" => 1\ndef y := x\" \" -- \" #eval 1 \"",
+        "notation \" /--\" x => x\ndef y := /-- #eval 1 -/",
+        "set_option doc.verso true\n/-- {lean}`1` #eval -/ def x := 1",
+        "def x := ` -- #eval 1",
+        "def x := 1' x' '\"' -- \" #eval 1",
+        "def x := [' '\"' \" -- \" #eval 1",
+        "def x := 1 ≡ 2 [MOD' '\"' -- \" #eval 1",
+        "def x := '' '\"' -- \" #eval 1",
+        "simproc f (_ + _) := fun _ => return .continue",
+    ];
+
+    #[test]
+    fn code_that_lean_reads_and_a_comment_would_hide_is_refused() {
+        let missed: Vec<&str> = HIDDEN
+            .into_iter()
+            .filter(|code| runs_code(code).is_none())
+            .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn a_notation_that_moves_where_a_string_or_a_comment_starts_is_refused() {
+        for code in [
+            r#"notation "x\"" => 1"#,
+            r#"infixl:65 "x\x22" => f"#,
+            "prefix:max \"/--\" => f",
+            "postfix:max \"\\\n  /--\" => f",
+            "notation3 r#\"x\"\"# => 1",
+            "notation \" (h\" => f",
+        ] {
+            assert!(runs_code(code).is_some(), "{code}");
+        }
+        for code in [
+            "notation \"⟦\" x \"⟧\" => f x",
+            "infixl:65 \" / \" => f",
+            "theorem prefix_ok : \"a\\\"\" = \"a\\\"\" := rfl",
+        ] {
+            assert_eq!(runs_code(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_word_in_a_comment_that_only_reads_one_way_is_not_refused() {
+        for code in [
+            "-- Lean\ntheorem t : True := trivial",
+            "\u{feff}-- Lean\n",
+            "theorem t : True := trivial -- Lean",
+            "/-- a macro, /- nested -/ and IO -/\ntheorem t : True := trivial",
+            "/-! IO -/\ntheorem t (h' : p) : p := h' -- Lean",
+            "def cs := [ 'a', 'b', ' ', '-' ] -- Lean",
+            "def q : Char := '\"' -- Lean",
+            "def q : Char := '\\n' -- Lean",
+            r#"def s := "a\n\"b\\" -- Lean"#,
+            "def s := \"it's\" -- Lean",
+            "def s := \"--\" -- Lean",
+            "theorem t : ∀ simprocs : Nat, simprocs = simprocs := fun _ => rfl",
+        ] {
+            assert_eq!(runs_code(code), None, "{code}");
+        }
     }
 
     #[test]

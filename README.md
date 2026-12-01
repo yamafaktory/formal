@@ -924,7 +924,8 @@ input written by a model. So formal also runs Lean inside
 - **No home directory.** A temporary file system hides it, so `~/.claude`, `~/.ssh` and
   `~/.aws` stay invisible.
 - **A read only root,** with the Lean toolchain mounted read only.
-- **One writable directory,** `lean_project/`.
+- **No writable directory.** The project and the modules that Lean trusts stay read only.
+  While formal compiles a native program, the build writes only in a fresh folder.
 
 Install bubblewrap (`pacman -S bubblewrap`, `apt install bubblewrap`) to turn it on.
 Without it, Lean runs outside a sandbox and formal warns once per run.

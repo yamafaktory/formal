@@ -41,6 +41,7 @@ use std::{
     time::{
         Duration,
         Instant,
+        SystemTime,
     },
 };
 
@@ -97,6 +98,12 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_mins(2);
 const LEAN_ENV_TIMEOUT: Duration = Duration::from_secs(30);
 
 const AUDIT_BUILD_TIMEOUT: Duration = Duration::from_mins(2);
+
+const MOST_PROGRAMS: usize = 16;
+
+const STALE_PROGRAM_AGE: Duration = Duration::from_hours(24 * 7);
+
+const BUILDING: &str = "build";
 
 /// How often a running Lean is asked whether it has finished.
 const POLL: Duration = Duration::from_millis(20);
@@ -403,15 +410,27 @@ pub struct Runner {
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
     audit: Mutex<Option<PathBuf>>,
-    programs: Mutex<HashMap<String, Option<Program>>>,
+    programs: Mutex<HashMap<String, Slot>>,
     warned: AtomicBool,
     warm: Warm,
 }
+
+type Slot = Arc<Mutex<Option<Option<Arc<Program>>>>>;
 
 #[derive(Debug)]
 struct Program {
     dir: TempDir,
     libraries: PathBuf,
+}
+
+fn sweep_stale_programs(root: &Path) {
+    let cutoff = SystemTime::now().checked_sub(STALE_PROGRAM_AGE);
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let modified = entry.metadata().and_then(|meta| meta.modified());
+        if modified.is_ok_and(|at| cutoff.is_some_and(|cutoff| at < cutoff)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn shared_libraries(dir: &Path) -> Vec<OsString> {
@@ -718,70 +737,116 @@ impl Runner {
         Ok(Audit::from_cold_file(audit.judge(parse_output(&captured))))
     }
 
-    /// Compile `program` once, then run it in a sandbox that cannot write.
-    pub fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<String> {
-        let digest = sha256_hex(program);
-        let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
-        if !programs.contains_key(&digest) {
-            let built = self.build(program, timeout);
-            programs.insert(digest.clone(), built);
-        }
-        let built = programs.get(&digest)?.as_ref()?;
+    /// Compile `program` once, then run it in the sandbox.
+    pub fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
+        let slot = {
+            let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+            let digest = sha256_hex(program);
+            if programs.len() >= MOST_PROGRAMS && !programs.contains_key(&digest) {
+                programs.clear();
+            }
+            Arc::clone(programs.entry(digest).or_default())
+        };
+        let built = {
+            let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot.is_none() {
+                *slot = Some(self.build(program, timeout).ok()?.map(Arc::new));
+            }
+            slot.clone().flatten()?
+        };
         let dir = built.dir.path();
-        std::fs::write(dir.join("input"), input).ok()?;
-        let binary = dir.join("program");
+        let mut told = Builder::new().prefix("input-").tempfile_in(dir).ok()?;
+        told.write_all(input.as_bytes()).ok()?;
+        told.flush().ok()?;
+        let binary = dir.join(BUILDING).join("program");
         let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
-        let mut env = self.toolchain.env();
-        env.insert("FORMAL_INPUT".into(), dir.join("input").into());
+        self.warn_once(wrapped.warning);
+        let mut env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
         for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
             env.insert(key.into(), built.libraries.clone().into());
         }
-        let captured = run_command(&wrapped.argv, dir, &env, timeout).ok()?;
-        (captured.code == Some(0) && !captured.timed_out).then_some(captured.stdout)
+        run_command(&wrapped.argv, dir, &env, timeout).ok()
     }
 
-    fn build(&self, program: &str, timeout: Duration) -> Option<Program> {
-        let env = self.audited_env().ok()?;
-        let modules = self.audit.lock().ok()?.clone()?;
-        let project = &self.paths.lean_project_dir;
-        let asked = run_command(
-            &[
-                self.toolchain.which("lean")?.into(),
-                "--print-prefix".into(),
-            ],
-            project,
-            &env,
-            LEAN_ENV_TIMEOUT,
-        )
-        .ok()?;
-        let prefix = PathBuf::from(asked.stdout.trim());
-        let leanc = prefix.join("bin/leanc");
-        let libraries = prefix.join("lib/lean");
+    fn compile_modules(
+        &self,
+        leanc: &Path,
+        env: &BTreeMap<OsString, OsString>,
+        modules: &Path,
+    ) -> Result<(), RunError> {
+        let unwritable = |source| RunError::Unwritable {
+            dir: modules.to_path_buf(),
+            source,
+        };
         for module in audit::COMPILED {
             let object = modules.join(format!("{module}.o"));
             if object.is_file() {
                 continue;
             }
-            let part = Builder::new().suffix(".o").tempfile_in(&modules).ok()?;
+            let part = Builder::new()
+                .suffix(".o")
+                .tempfile_in(modules)
+                .map_err(unwritable)?;
             let argv: Vec<OsString> = vec![
-                leanc.clone().into(),
+                leanc.into(),
                 "-O2".into(),
                 "-c".into(),
                 "-o".into(),
                 part.path().into(),
                 modules.join(format!("{module}.c")).into(),
             ];
-            let captured = run_command(&argv, project, &env, AUDIT_BUILD_TIMEOUT).ok()?;
+            let captured = run_command(
+                &argv,
+                &self.paths.lean_project_dir,
+                env,
+                AUDIT_BUILD_TIMEOUT,
+            )?;
             if captured.code != Some(0) {
-                return None;
+                return Err(RunError::NoAudit(captured.stderr));
             }
-            part.persist(&object).ok()?;
+            part.persist(&object).map_err(|e| unwritable(e.error))?;
         }
+        Ok(())
+    }
+
+    fn build(&self, program: &str, timeout: Duration) -> Result<Option<Program>, RunError> {
+        let env = self.audited_env()?;
+        let project = &self.paths.lean_project_dir;
+        let compiled = self.audit.lock().unwrap_or_else(PoisonError::into_inner);
+        let modules = compiled
+            .clone()
+            .ok_or_else(|| RunError::NoAudit("the audit is not compiled".into()))?;
+        drop(compiled);
+        let lean = self
+            .toolchain
+            .which("lean")
+            .ok_or_else(|| RunError::NoAudit("no lean to compile it with".into()))?;
+        let asked = run_command(
+            &[lean.into(), "--print-prefix".into()],
+            project,
+            &env,
+            LEAN_ENV_TIMEOUT,
+        )?;
+        let prefix = PathBuf::from(asked.stdout.trim());
+        let leanc = prefix.join("bin/leanc");
+        let libraries = prefix.join("lib/lean");
+        self.compile_modules(&leanc, &env, &modules)?;
+
         let root = project.join(".formal_native");
-        std::fs::create_dir_all(&root).ok()?;
-        let dir = Builder::new().prefix("program-").tempdir_in(&root).ok()?;
-        let at = |name: &str| dir.path().join(name);
-        std::fs::write(at("Program.lean"), program).ok()?;
+        let unwritable = |source| RunError::Unwritable {
+            dir: root.clone(),
+            source,
+        };
+        std::fs::create_dir_all(&root).map_err(unwritable)?;
+        sweep_stale_programs(&root);
+        let dir = Builder::new()
+            .prefix("program-")
+            .tempdir_in(&root)
+            .map_err(unwritable)?;
+        let building = dir.path().join(BUILDING);
+        std::fs::create_dir(&building).map_err(unwritable)?;
+        let at = |name: &str| building.join(name);
+        std::fs::write(at("Program.lean"), program).map_err(unwritable)?;
         let mut link: Vec<OsString> = vec![
             leanc.clone().into(),
             "-o".into(),
@@ -814,13 +879,17 @@ impl Runner {
             link,
         ];
         for step in steps {
-            let wrapped = self.sandbox.wrap_build(&step, &modules, dir.path()).ok()?;
-            let captured = run_command(&wrapped.argv, dir.path(), &env, timeout).ok()?;
-            if captured.code != Some(0) || captured.timed_out {
-                return None;
+            let wrapped = self.sandbox.wrap_build(&step, &modules, &building)?;
+            self.warn_once(wrapped.warning);
+            let captured = run_command(&wrapped.argv, &building, &env, timeout)?;
+            if captured.timed_out {
+                return Err(RunError::NoAudit("the native program took too long".into()));
+            }
+            if captured.code != Some(0) {
+                return Ok(None);
             }
         }
-        Some(Program { dir, libraries })
+        Ok(Some(Program { dir, libraries }))
     }
 
     /// Check several proofs in one invocation, paying one Mathlib import.

@@ -2,7 +2,7 @@
 //!
 //! Lean can execute arbitrary code while elaborating (`#eval`, macros,
 //! `initialize`), so proofs are checked inside bubblewrap: no network, no home
-//! directory, and nothing writable except the Lean project itself.
+//! directory, and nothing on disk writable.
 
 use std::{
     ffi::OsString,
@@ -136,7 +136,7 @@ impl Sandbox {
     /// choice Python made and the reason the warning is carried out of here.
     pub fn wrap<S: AsRef<std::ffi::OsStr>>(&self, cmd: &[S]) -> Result<Wrapped, NotInstalled> {
         let project = &self.lean_project_dir;
-        self.confine(cmd, &[("--bind", project)], project)
+        self.confine(cmd, &[("--ro-bind", project)], project)
     }
 
     pub(crate) fn wrap_build<S: AsRef<std::ffi::OsStr>>(
@@ -330,15 +330,17 @@ mod tests {
     }
 
     #[test]
-    fn the_lean_project_stays_writable() {
+    fn the_lean_project_is_read_only() {
+        let argv = wrapped();
         assert!(contains(
-            &wrapped(),
+            &argv,
             &[
-                "--bind",
+                "--ro-bind",
                 "/srv/formal/lean_project",
                 "/srv/formal/lean_project"
             ]
         ));
+        assert!(!argv.iter().any(|part| part == "--bind"));
     }
 
     #[test]

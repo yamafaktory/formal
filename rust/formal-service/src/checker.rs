@@ -30,6 +30,7 @@ use formal_lean::{
         Tag,
         log,
     },
+    run::Captured,
     verifier::{
         BatchEntry,
         LeanResult,
@@ -263,7 +264,7 @@ pub trait Verifier {
 
     /// What the native program `program` prints for `input`, or nothing when there is no native
     /// program.
-    fn compute(&self, _program: &str, _input: &str, _timeout: Duration) -> Option<String> {
+    fn compute(&self, _program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
         None
     }
 
@@ -286,7 +287,7 @@ impl Verifier for formal_lean::run::Runner {
         Self::verify_batch(self, entries, timeout)
     }
 
-    fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<String> {
+    fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
         Self::compute(self, program, input, timeout)
     }
 
@@ -558,10 +559,10 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 .as_ref()
                 .and_then(|program| {
                     let input = format!("{stage} {size}\n{clauses}");
-                    let printed = self.verifier.compute(program, &input, LEARN_TIMEOUT)?;
-                    Some(Settled {
-                        found: read_learned(&[&printed]),
-                        by_lean: true,
+                    let ran = self.verifier.compute(program, &input, LEARN_TIMEOUT)?;
+                    (ran.timed_out || ran.code == Some(0)).then(|| Settled {
+                        found: read_learned(&[&ran.stdout]),
+                        by_lean: !ran.timed_out,
                     })
                 })
                 .unwrap_or_else(|| self.ask(file()))

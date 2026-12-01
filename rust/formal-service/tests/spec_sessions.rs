@@ -391,7 +391,9 @@ fn a_native_program_prints_what_the_interpreter_prints() {
         let native = |stage: &str, size: u32, clauses: &str| {
             let input = format!("{stage} {size}\n{clauses}");
             let printed = runner.compute(&program, &input, limit);
-            read_learned(&[&printed.expect("a native program")])
+            let ran = printed.expect("a native program");
+            assert_eq!(ran.code, Some(0), "{ran:?}");
+            read_learned(&[&ran.stdout])
         };
         let interpreted = |file: Option<String>| {
             let printed = runner
