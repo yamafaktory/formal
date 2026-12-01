@@ -321,6 +321,14 @@ const FINITE_MODULE: &str = "FormalFinite";
 
 const LEARN_MODULE: &str = "FormalLearn";
 
+const RUNTIME_SIZE: &str = "initialize FormalFinite.input : String ← do
+  match ← IO.getEnv \"FORMAL_INPUT\" with
+  | some path => IO.FS.readFile path
+  | none => return \"\"
+def FormalFinite.lines : List String := FormalFinite.input.splitOn \"\\n\"
+def FormalFinite.words : List String := (FormalFinite.lines.headD \"\").splitOn \" \"
+def FormalFinite.size : Nat := ((FormalFinite.words.getD 1 \"\").toNat?).getD 2";
+
 const LEARN_MARK: &str = "formal-learned";
 
 const LEARNED: &str = "formal_learned";
@@ -2206,6 +2214,41 @@ impl LeanSpec {
             sources.join(" ")
         ));
         Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// The program that learns clauses for `invariants`, which takes its stage as an argument.
+    #[must_use]
+    pub fn program(&self, invariants: &[&str], kind: Clauses) -> Option<String> {
+        if self.source.contains("export") {
+            return None;
+        }
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let target: Vec<String> = invariants
+            .iter()
+            .map(|name| format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone"))
+            .collect();
+        let wide = kind == Clauses::Existential;
+        let body = format!(
+            "open {namespace} in\n\
+             def main : IO Unit :=\n  \
+             FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩\n    \
+             {namespace}.init {namespace}.step FormalLearn.actions (fun (s : {namespace}.{state}) => {}) FormalLearn.lang {wide}\n    \
+             (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
+            target.join(" && ")
+        );
+        let file = self.learner(invariants, 2, kind, &body)?;
+        Some(
+            file.replacen("def FormalFinite.size : Nat := 2", RUNTIME_SIZE, 1)
+                .replace(
+                    "\nderiving instance Repr",
+                    "\nformal_maybe deriving instance Repr",
+                )
+                .replace(
+                    "open FormalLearn in\ninstance",
+                    "open FormalLearn in\nformal_maybe instance",
+                ),
+        )
     }
 
     /// The file that learns the clauses true in every state an instance of the machine reaches.

@@ -261,6 +261,12 @@ pub trait Verifier {
         None
     }
 
+    /// What the native program `program` prints for `input`, or nothing when there is no native
+    /// program.
+    fn compute(&self, _program: &str, _input: &str, _timeout: Duration) -> Option<String> {
+        None
+    }
+
     /// The proof with the tactic chain in place of its own, or nothing if that would mean guessing.
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
         as_auto_tactic_attempt(lean_code)
@@ -278,6 +284,10 @@ impl Verifier for formal_lean::run::Runner {
         timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>> {
         Self::verify_batch(self, entries, timeout)
+    }
+
+    fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<String> {
+        Self::compute(self, program, input, timeout)
     }
 
     fn missing_import(&self, lean_code: &str) -> Option<String> {
@@ -542,17 +552,37 @@ impl<'a, V: Verifier> Checker<'a, V> {
             found: Vec::new(),
             by_lean,
         };
-        let learned = self.ask(spec.candidates(invariants, LEARN_SIZE, kind));
+        let program = spec.program(invariants, kind);
+        let stage = |stage: &str, size: u32, clauses: &str, file: &dyn Fn() -> Option<String>| {
+            program
+                .as_ref()
+                .and_then(|program| {
+                    let input = format!("{stage} {size}\n{clauses}");
+                    let printed = self.verifier.compute(program, &input, LEARN_TIMEOUT)?;
+                    Some(Settled {
+                        found: read_learned(&[&printed]),
+                        by_lean: true,
+                    })
+                })
+                .unwrap_or_else(|| self.ask(file()))
+        };
+        let learned = stage("candidates", LEARN_SIZE, "", &|| {
+            spec.candidates(invariants, LEARN_SIZE, kind)
+        });
         let Some(clauses) = learned.found.first() else {
             return none(learned.by_lean);
         };
-        let checked = self.ask(spec.surviving(invariants, clauses, LEARN_SIZE + 1, kind));
+        let checked = stage("surviving", LEARN_SIZE + 1, clauses, &|| {
+            spec.surviving(invariants, clauses, LEARN_SIZE + 1, kind)
+        });
         let Some(clauses) = checked.found.first() else {
             return none(checked.by_lean);
         };
         let mut by_lean = true;
         for size in CHOOSE_SIZES {
-            let chosen = self.ask(spec.choosing(invariants, clauses, size, kind));
+            let chosen = stage("choosing", size, clauses, &|| {
+                spec.choosing(invariants, clauses, size, kind)
+            });
             by_lean &= chosen.by_lean;
             let chosen = chosen.found;
             if chosen.is_empty() {

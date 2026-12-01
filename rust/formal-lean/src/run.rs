@@ -6,7 +6,10 @@
 //! way whether the proof is wrong or the toolchain is missing.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
     ffi::OsString,
     io::{
         Read,
@@ -50,7 +53,10 @@ use rustix::process::{
     Signal,
     kill_process_group,
 };
-use tempfile::Builder;
+use tempfile::{
+    Builder,
+    TempDir,
+};
 use thiserror::Error;
 
 use crate::{
@@ -397,8 +403,32 @@ pub struct Runner {
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
     audit: Mutex<Option<PathBuf>>,
+    programs: Mutex<HashMap<String, Option<Program>>>,
     warned: AtomicBool,
     warm: Warm,
+}
+
+#[derive(Debug)]
+struct Program {
+    dir: TempDir,
+    libraries: PathBuf,
+}
+
+fn shared_libraries(dir: &Path) -> Vec<OsString> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("libInit_shared") || name.starts_with("libleanshared"))
+        .filter_map(|name| Some(name.strip_prefix("lib")?.split('.').next()?.to_string()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+        .iter()
+        .map(|name| format!("-l{name}").into())
+        .collect()
 }
 
 impl Runner {
@@ -430,6 +460,7 @@ impl Runner {
             timeout,
             lean_env: OnceLock::new(),
             audit: Mutex::new(None),
+            programs: Mutex::default(),
             warned: AtomicBool::new(false),
             warm: Warm::new(0),
         }
@@ -582,6 +613,8 @@ impl Runner {
                 building.path().join(format!("{module}.olean")).into(),
                 "-i".into(),
                 building.path().join(format!("{module}.ilean")).into(),
+                "-c".into(),
+                building.path().join(format!("{module}.c")).into(),
                 source.into(),
             ];
             let captured = run_command(&argv, project, &env, AUDIT_BUILD_TIMEOUT)?;
@@ -683,6 +716,111 @@ impl Runner {
             return Ok(timed_out(effective));
         }
         Ok(Audit::from_cold_file(audit.judge(parse_output(&captured))))
+    }
+
+    /// Compile `program` once, then run it in a sandbox that cannot write.
+    pub fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<String> {
+        let digest = sha256_hex(program);
+        let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+        if !programs.contains_key(&digest) {
+            let built = self.build(program, timeout);
+            programs.insert(digest.clone(), built);
+        }
+        let built = programs.get(&digest)?.as_ref()?;
+        let dir = built.dir.path();
+        std::fs::write(dir.join("input"), input).ok()?;
+        let binary = dir.join("program");
+        let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
+        let mut env = self.toolchain.env();
+        env.insert("FORMAL_INPUT".into(), dir.join("input").into());
+        for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+            env.insert(key.into(), built.libraries.clone().into());
+        }
+        let captured = run_command(&wrapped.argv, dir, &env, timeout).ok()?;
+        (captured.code == Some(0) && !captured.timed_out).then_some(captured.stdout)
+    }
+
+    fn build(&self, program: &str, timeout: Duration) -> Option<Program> {
+        let env = self.audited_env().ok()?;
+        let modules = self.audit.lock().ok()?.clone()?;
+        let project = &self.paths.lean_project_dir;
+        let asked = run_command(
+            &[
+                self.toolchain.which("lean")?.into(),
+                "--print-prefix".into(),
+            ],
+            project,
+            &env,
+            LEAN_ENV_TIMEOUT,
+        )
+        .ok()?;
+        let prefix = PathBuf::from(asked.stdout.trim());
+        let leanc = prefix.join("bin/leanc");
+        let libraries = prefix.join("lib/lean");
+        for module in audit::COMPILED {
+            let object = modules.join(format!("{module}.o"));
+            if object.is_file() {
+                continue;
+            }
+            let part = Builder::new().suffix(".o").tempfile_in(&modules).ok()?;
+            let argv: Vec<OsString> = vec![
+                leanc.clone().into(),
+                "-O2".into(),
+                "-c".into(),
+                "-o".into(),
+                part.path().into(),
+                modules.join(format!("{module}.c")).into(),
+            ];
+            let captured = run_command(&argv, project, &env, AUDIT_BUILD_TIMEOUT).ok()?;
+            if captured.code != Some(0) {
+                return None;
+            }
+            part.persist(&object).ok()?;
+        }
+        let root = project.join(".formal_native");
+        std::fs::create_dir_all(&root).ok()?;
+        let dir = Builder::new().prefix("program-").tempdir_in(&root).ok()?;
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("Program.lean"), program).ok()?;
+        let mut link: Vec<OsString> = vec![
+            leanc.clone().into(),
+            "-o".into(),
+            at("program").into(),
+            at("Program.o").into(),
+        ];
+        link.extend(
+            audit::COMPILED
+                .iter()
+                .rev()
+                .map(|module| modules.join(format!("{module}.o")).into()),
+        );
+        link.push(format!("-L{}", libraries.display()).into());
+        link.extend(shared_libraries(&libraries));
+        let steps: [Vec<OsString>; 3] = [
+            vec![
+                prefix.join("bin/lean").into(),
+                "-c".into(),
+                at("Program.c").into(),
+                at("Program.lean").into(),
+            ],
+            vec![
+                leanc.into(),
+                "-O1".into(),
+                "-c".into(),
+                "-o".into(),
+                at("Program.o").into(),
+                at("Program.c").into(),
+            ],
+            link,
+        ];
+        for step in steps {
+            let wrapped = self.sandbox.wrap_build(&step, &modules, dir.path()).ok()?;
+            let captured = run_command(&wrapped.argv, dir.path(), &env, timeout).ok()?;
+            if captured.code != Some(0) || captured.timed_out {
+                return None;
+            }
+        }
+        Some(Program { dir, libraries })
     }
 
     /// Check several proofs in one invocation, paying one Mathlib import.

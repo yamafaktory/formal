@@ -57,6 +57,8 @@ fn unaudited_error() -> LeanError {
     }
 }
 
+pub(crate) const COMPILED: [&str; 2] = ["FormalFinite", "FormalLearn"];
+
 pub(crate) const MODULES: [(&str, &str); 4] = [
     (MODULE, MODULE_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),

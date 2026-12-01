@@ -135,6 +135,33 @@ impl Sandbox {
     /// mode reports the same fact as a warning and runs anyway, which is the
     /// choice Python made and the reason the warning is carried out of here.
     pub fn wrap<S: AsRef<std::ffi::OsStr>>(&self, cmd: &[S]) -> Result<Wrapped, NotInstalled> {
+        let project = &self.lean_project_dir;
+        self.confine(cmd, &[("--bind", project)], project)
+    }
+
+    pub(crate) fn wrap_build<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        modules: &Path,
+        dir: &Path,
+    ) -> Result<Wrapped, NotInstalled> {
+        self.confine(cmd, &[("--ro-bind", modules), ("--bind", dir)], dir)
+    }
+
+    pub(crate) fn wrap_program<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        dir: &Path,
+    ) -> Result<Wrapped, NotInstalled> {
+        self.confine(cmd, &[("--ro-bind", dir)], dir)
+    }
+
+    fn confine<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        binds: &[(&str, &Path)],
+        start: &Path,
+    ) -> Result<Wrapped, NotInstalled> {
         let argv: Vec<OsString> = cmd
             .iter()
             .map(|part| part.as_ref().to_os_string())
@@ -170,8 +197,10 @@ impl Sandbox {
         // home directory is masked and then restored rather than the other way round.
         push(&[&"--tmpfs", &self.home]);
         push(&[&"--ro-bind-try", &self.elan_home, &self.elan_home]);
-        push(&[&"--bind", &self.lean_project_dir, &self.lean_project_dir]);
-        push(&[&"--chdir", &self.lean_project_dir]);
+        for (bind, path) in binds {
+            push(&[bind, path, path]);
+        }
+        push(&[&"--chdir", &start]);
         for flag in [
             "--unshare-net",
             "--unshare-pid",
