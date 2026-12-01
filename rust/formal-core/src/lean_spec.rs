@@ -18,6 +18,7 @@ use crate::{
         blank_comments,
         ends_open,
         imports,
+        names_code,
         runs_code,
         without_comments,
     },
@@ -1667,7 +1668,7 @@ impl LeanSpec {
     #[must_use]
     pub fn witness(&self, id: &str, trace: &str) -> Option<String> {
         self.reachable_of(id)?;
-        if runs_code(trace).is_some() {
+        if names_code(trace) {
             return None;
         }
         Some(format!(
@@ -2637,7 +2638,7 @@ pub fn read_finite(name: &str, printed: &[&str]) -> Option<Option<Broken>> {
         return Some(None);
     }
     let (witness, trace) = line.strip_prefix("broken ")?.split_once('\u{1f}')?;
-    if runs_code(line).is_some() {
+    if names_code(line) {
         return None;
     }
     Some(Some(Broken {
@@ -2669,7 +2670,7 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
         .filter(|message| message.starts_with(LEARN_MARK))
         .flat_map(|message| message.split(LEARN_MARK))
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|text| !text.is_empty() && runs_code(text).is_none())
+        .filter(|text| !text.is_empty() && !names_code(text))
         .collect()
 }
 
@@ -3028,7 +3029,8 @@ mod tests {
     fn printed_text_that_runs_code_is_dropped() {
         let learned = format!("{LEARN_MARK} a ∨ b");
         let running = format!("{LEARN_MARK} (by run_tac f)");
-        assert_eq!(read_learned(&[&learned, &running]), ["a ∨ b"]);
+        let commented = format!("{LEARN_MARK} /- ; #eval 1 -/ True");
+        assert_eq!(read_learned(&[&learned, &running, &commented]), ["a ∨ b"]);
         let broken = format!("{FINITE_MARK} p broken 0\u{1f}[by run_tac f]");
         assert_eq!(read_finite("p", &[&broken]), None);
     }

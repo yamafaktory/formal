@@ -12,7 +12,7 @@ fn runs_code_pattern() -> &'static Regex {
         let words = r"run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Elab|Qq|ProofWidgets|env_linter|timeit|type_of%|eval%|println!|dbg_trace\w*|include_str";
         let attribute = r#"(?:@\[|\battribute\s*\[)(?:"[^"]*"|\[[^\[\]]*\]|[^\[\]"])*?\b(?:(?:builtin_)?init|tactic|command_parser|term_parser|tactic_parser)\b"#;
         Regex::new(&format!(
-            r"#(?:eval|exit|guard|lint|html|widget|sample|test)\w*|\bMeta\.|\.Meta\b|\b(?:open|namespace)\s[\w\s.]*?\bMeta\b|{start}(?:{words}){end}|{attribute}"
+            r"#(?:eval|exit|guard|lint|html|widget|sample|test)\w*|Mathlib\.«?Meta\b|\bMeta\.(?:NormNum|Positivity)\b|\b(?:open|namespace)\s+(?:[\w.]+[ \t]+)*Meta\b|{start}(?:{words}){end}|{attribute}"
         ))
         .expect("the pattern is a literal")
     })
@@ -60,13 +60,16 @@ pub fn runs_code(lean_code: &str) -> Option<String> {
         .map(|found| found.as_str().to_string())
 }
 
+pub(crate) fn names_code(text: &str) -> bool {
+    runs_code_pattern().is_match(text)
+}
+
 /// `lean_code` with each comment blanked in place, up to the first text that can be read two ways.
 #[must_use]
 pub fn blank_comments(lean_code: &str) -> String {
     let code = lean_code;
     let mut kept = String::with_capacity(code.len());
     let mut index = 0;
-    let mut word = 0;
     while let Some(c) = code[index..].chars().next() {
         let rest = &code[index..];
         let after_space = kept.is_empty() || kept.ends_with(SPACES) || kept == "\u{feff}";
@@ -83,7 +86,7 @@ pub fn blank_comments(lean_code: &str) -> String {
                 plain_string(rest, kept.trim_end().ends_with(['!', ']'])),
                 false,
             ),
-            '\'' => (plain_quote(rest, &kept[word..]), false),
+            '\'' => (plain_quote(rest, &kept, after_space), false),
             '«' | '`' => (None, false),
             _ => (Some(c.len_utf8()), false),
         };
@@ -99,9 +102,6 @@ pub fn blank_comments(lean_code: &str) -> String {
             );
         } else {
             kept.push_str(&rest[..len]);
-        }
-        if kept.ends_with(SPACES) {
-            word = kept.len();
         }
         index += len;
     }
@@ -179,14 +179,14 @@ fn plain_string(rest: &str, filled: bool) -> Option<usize> {
     None
 }
 
-fn plain_quote(rest: &str, word: &str) -> Option<usize> {
-    if word.is_empty() || word.ends_with(['(', '[', ',', '⟨']) {
+fn plain_quote(rest: &str, kept: &str, after_space: bool) -> Option<usize> {
+    if after_space || kept.ends_with(['(', '[', ',', '⟨']) {
         return char_literal_pattern()
             .find(rest)
             .map(|literal| literal.len());
     }
     let next = rest[1..].chars().next();
-    let in_name = word.ends_with(|c: char| c.is_alphanumeric() || "_'!?".contains(c));
+    let in_name = kept.ends_with(|c: char| c.is_alphanumeric() || "_'!?".contains(c));
     (in_name && !matches!(next, Some('"' | '\\'))).then_some(1)
 }
 
@@ -441,7 +441,7 @@ mod tests {
             "def s := \"--\" -- Lean",
             "def cs := ['a', '\"'] -- Lean",
             "def s := \"{\\\"a\\\": 1}\" -- IO",
-            "structure Meta where\n  size : Nat",
+            "namespace Upload\nstructure Meta where\n  size : Nat\ndef Meta.ok := T.Meta",
             "theorem t : ∀ simprocs : Nat, simprocs = simprocs := fun _ => rfl",
         ] {
             assert_eq!(runs_code(code), None, "{code}");
@@ -463,6 +463,8 @@ mod tests {
             "open Mathlib Meta NormNum",
             "def f := Mathlib.Meta.NormNum.x",
             "namespace Mathlib\nnamespace Meta",
+            "open Mathlib.«Meta»",
+            "open Mathlib\ndef f := Meta.NormNum.x",
         ] {
             assert!(runs_code(code).is_some(), "{code}");
         }
