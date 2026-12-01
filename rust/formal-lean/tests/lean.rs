@@ -7,18 +7,10 @@
 //! They do nothing where Lean or the Lake project is not there — a machine that
 //! cannot run Lean has no verdict to give.
 
-use std::{
-    fs,
-    path::Path,
-    time::Duration,
-};
+use std::{fs, path::Path, time::Duration};
 
 use formal_core::hints::Table;
-use formal_lean::{
-    env::Env,
-    run::Runner,
-    verifier::BatchEntry,
-};
+use formal_lean::{env::Env, run::Runner, verifier::BatchEntry};
 
 fn runner() -> Option<Runner> {
     let runner = Runner::from_env();

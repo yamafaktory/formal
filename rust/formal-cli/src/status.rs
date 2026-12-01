@@ -4,12 +4,7 @@
 //! which meant the only way to check it was to read it.
 
 use formal_lean::{
-    env::Env,
-    paths::Paths,
-    process::Server,
-    sandbox::Sandbox,
-    toolchain::Toolchain,
-    warm,
+    env::Env, paths::Paths, process::Server, sandbox::Sandbox, toolchain::Toolchain, warm,
 };
 
 /// Every key formal understands.
@@ -259,10 +254,7 @@ mod tests {
 
     #[test]
     fn lean_and_plausible_are_ready_without_mathlib() {
-        use std::{
-            fs,
-            os::unix::fs::PermissionsExt,
-        };
+        use std::{fs, os::unix::fs::PermissionsExt};
         let dir = tempfile::tempdir().expect("a temporary directory");
         let bin = dir.path().join("elan/bin");
         fs::create_dir_all(&bin).expect("writable");

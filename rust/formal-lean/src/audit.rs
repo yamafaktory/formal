@@ -6,11 +6,7 @@ use formal_core::lean_text::without_comments;
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::verifier::{
-    LeanError,
-    LeanResult,
-    Pos,
-};
+use crate::verifier::{LeanError, LeanResult, Pos};
 
 /// The source of the audit module.
 pub const MODULE_SOURCE: &str = include_str!("../lean/FormalAudit.lean");

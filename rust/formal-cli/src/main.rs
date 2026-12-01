@@ -3,28 +3,16 @@
 use std::{
     io::Write,
     path::PathBuf,
-    process::{
-        Command,
-        ExitCode,
-    },
+    process::{Command, ExitCode},
     sync::Arc,
 };
 
-use clap::{
-    Parser,
-    Subcommand,
-};
+use clap::{Parser, Subcommand};
 use formal_core::guide;
 use formal_lean::{
-    env::{
-        Env,
-        parse_dotenv,
-    },
+    env::{Env, parse_dotenv},
     paths::Paths,
-    process::{
-        Endpoint,
-        Server,
-    },
+    process::{Endpoint, Server},
     sandbox::Sandbox,
     toolchain::Toolchain,
 };

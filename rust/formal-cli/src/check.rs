@@ -1,46 +1,19 @@
 use std::{
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
-use formal_core::{
-    lean_spec::LeanSpec,
-    proof_cache::sha256_hex,
-};
-use formal_lean::{
-    audit::UNAUDITED,
-    env::Env,
-    logger,
-    toolchain::Toolchain,
-    verifier::LeanResult,
-};
+use formal_core::{lean_spec::LeanSpec, proof_cache::sha256_hex};
+use formal_lean::{audit::UNAUDITED, env::Env, logger, toolchain::Toolchain, verifier::LeanResult};
 use formal_server::AppState;
 use formal_service::{
-    checker::{
-        Checker,
-        Outcome,
-        Status,
-    },
-    session::{
-        CompareError,
-        Comparison,
-        Origin,
-        Session,
-    },
+    checker::{Checker, Outcome, Status},
+    session::{CompareError, Comparison, Origin, Session},
 };
-use serde_json::{
-    Value,
-    json,
-};
+use serde_json::{Value, json};
 
-use crate::{
-    FAILED,
-    REFUSED,
-};
+use crate::{FAILED, REFUSED};
 
 struct Proof {
     id: String,
@@ -441,24 +414,13 @@ fn summary(session: &Session, comparison: Option<&Comparison>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::HashMap,
-        time::Instant,
-    };
+    use std::{collections::HashMap, time::Instant};
 
     use formal_core::{
-        lean_spec::{
-            Bound,
-            Difference,
-            Evaluated,
-            Refutation,
-        },
+        lean_spec::{Bound, Difference, Evaluated, Refutation},
         property::PropertySpec,
     };
-    use formal_service::session::{
-        Idle,
-        Reached,
-    };
+    use formal_service::session::{Idle, Reached};
 
     use super::*;
 

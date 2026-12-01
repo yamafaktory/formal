@@ -2,21 +2,12 @@
 //!
 //! They do nothing where Lean, the Lake project or the REPL is not there.
 
-use std::time::{
-    Duration,
-    Instant,
-};
+use std::time::{Duration, Instant};
 
 use formal_lean::{
     run::Runner,
-    verifier::{
-        LeanResult,
-        suggested_tactic,
-    },
-    warm::{
-        repl_bin,
-        warm_command,
-    },
+    verifier::{LeanResult, suggested_tactic},
+    warm::{repl_bin, warm_command},
 };
 
 fn runners() -> Option<(Runner, Runner)> {

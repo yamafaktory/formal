@@ -7,24 +7,14 @@
 
 use std::{
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::{Path, PathBuf},
 };
 
 use formal_core::{
     property::PropertySpec,
-    specs::{
-        self,
-        SPEC_VERSION,
-        SpecError,
-    },
+    specs::{self, SPEC_VERSION, SpecError},
 };
-use serde_json::{
-    Value,
-    json,
-};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const FUNCTION: &str = "def fmt_elapsed(seconds):\n    if seconds < 60:\n        return f\"{seconds:.1f}s\"\n    return \"long\"";

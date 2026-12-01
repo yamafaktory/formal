@@ -7,73 +7,34 @@
 use std::sync::Arc;
 
 use axum::{
-    Json,
-    Router,
-    extract::{
-        DefaultBodyLimit,
-        Path,
-        State,
-    },
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
-    response::{
-        IntoResponse,
-        Response,
-    },
-    routing::{
-        get,
-        post,
-    },
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
 use formal_core::{
     guide,
     hints::Table,
-    lean_spec::{
-        Bound,
-        LeanSpec,
-    },
+    lean_spec::{Bound, LeanSpec},
     property::PropertySpec,
     specs,
 };
-use formal_lean::{
-    env::Env,
-    paths::Paths,
-    run::Runner,
-};
+use formal_lean::{env::Env, paths::Paths, run::Runner};
 use formal_service::{
     cache::ProofCache,
     checker::Checker,
-    session::{
-        CompareError,
-        Session,
-        Sessions,
-    },
+    session::{CompareError, Session, Sessions},
 };
 use serde::Serialize;
-use utoipa::{
-    OpenApi,
-    ToSchema,
-};
+use utoipa::{OpenApi, ToSchema};
 
 mod wire;
 
 pub use wire::{
-    BoundOut,
-    CacheHitOut,
-    CheckRequest,
-    CheckResponse,
-    CompareOut,
-    CompareRequest,
-    CompareResponse,
-    DifferenceOut,
-    FailureOut,
-    IdleOut,
-    NotInductiveOut,
-    ProofOut,
-    PropertySpecIn,
-    ReachedOut,
-    RefutationOut,
-    SessionRequest,
-    SessionResponse,
+    BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest,
+    CompareResponse, DifferenceOut, FailureOut, IdleOut, NotInductiveOut, ProofOut, PropertySpecIn,
+    ReachedOut, RefutationOut, SessionRequest, SessionResponse,
 };
 
 const COMPARE_BODY_LIMIT: usize = 64 * 1024 * 1024;

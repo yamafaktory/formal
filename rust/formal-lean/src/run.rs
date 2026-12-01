@@ -8,80 +8,32 @@
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::{
-        Read,
-        Write,
-    },
+    io::{Read, Write},
     os::unix::process::CommandExt,
-    path::{
-        Path,
-        PathBuf,
-    },
-    process::{
-        Command,
-        Stdio,
-    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
-        Arc,
-        Mutex,
-        OnceLock,
-        PoisonError,
-        atomic::{
-            AtomicBool,
-            Ordering,
-        },
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
     },
-    thread::{
-        self,
-        JoinHandle,
-    },
-    time::{
-        Duration,
-        Instant,
-    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
-use formal_core::{
-    proof_cache::sha256_hex,
-    pystr,
-};
-use rustix::process::{
-    Pid,
-    Signal,
-    kill_process_group,
-};
+use formal_core::{proof_cache::sha256_hex, pystr};
+use rustix::process::{Pid, Signal, kill_process_group};
 use tempfile::Builder;
 use thiserror::Error;
 
 use crate::{
-    audit::{
-        self,
-        Audit,
-    },
+    audit::{self, Audit},
     env::Env,
-    logger::{
-        Tag,
-        log,
-    },
+    logger::{Tag, log},
     paths::Paths,
-    sandbox::{
-        NotInstalled,
-        Sandbox,
-    },
+    sandbox::{NotInstalled, Sandbox},
     toolchain::Toolchain,
-    verifier::{
-        BatchEntry,
-        LeanError,
-        LeanResult,
-        sweep_stale_temps,
-    },
-    warm::{
-        Launch,
-        Warm,
-        Warmed,
-        repl_bin,
-        warm_command,
-    },
+    verifier::{BatchEntry, LeanError, LeanResult, sweep_stale_temps},
+    warm::{Launch, Warm, Warmed, repl_bin, warm_command},
 };
 
 /// How long a Lean run gets before it is killed, unless `LEAN_TIMEOUT` says otherwise.

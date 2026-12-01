@@ -2,28 +2,16 @@
 
 use std::{
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::{Path, PathBuf},
     time::Duration,
 };
 
-use formal_core::{
-    hints::Table,
-    lean_spec::LeanSpec,
-};
+use formal_core::{hints::Table, lean_spec::LeanSpec};
 use formal_lean::run::Runner;
 use formal_service::{
     cache::ProofCache,
-    checker::{
-        Checker,
-        Outcome,
-    },
-    session::{
-        Origin,
-        Sessions,
-    },
+    checker::{Checker, Outcome},
+    session::{Origin, Sessions},
 };
 use tempfile::TempDir;
 

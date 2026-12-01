@@ -21,10 +21,7 @@
 use std::{
     collections::BTreeMap,
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -32,30 +29,15 @@ use formal_core::proof_cache::sha256_hex;
 use formal_lean::{
     paths::Paths,
     run::Runner,
-    sandbox::{
-        Mode,
-        Sandbox,
-    },
+    sandbox::{Mode, Sandbox},
     toolchain::Toolchain,
 };
-use formal_server::{
-    AppState,
-    router,
-};
-use formal_service::{
-    cache::ProofCache,
-    session::Sessions,
-};
-use serde_json::{
-    Value,
-    json,
-};
+use formal_server::{AppState, router};
+use formal_service::{cache::ProofCache, session::Sessions};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
-    io::{
-        AsyncReadExt,
-        AsyncWriteExt,
-    },
+    io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
 

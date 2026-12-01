@@ -1,12 +1,6 @@
-use formal_core::{
-    proof_cache,
-    pystr,
-};
+use formal_core::{proof_cache, pystr};
 use formal_lean::verifier;
-use serde_json::{
-    Value,
-    json,
-};
+use serde_json::{Value, json};
 
 fn text(input: &Value) -> &str {
     input.as_str().expect("every input of the specs is text")

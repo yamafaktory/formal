@@ -6,20 +6,14 @@
 
 use std::{
     ffi::OsString,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::{Path, PathBuf},
 };
 
 use thiserror::Error;
 
 use crate::{
     env::Env,
-    paths::{
-        Paths,
-        home_dir,
-    },
+    paths::{Paths, home_dir},
     toolchain::Toolchain,
 };
 

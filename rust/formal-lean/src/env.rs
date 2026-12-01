@@ -8,11 +8,7 @@
 //! The precedence is what `setdefault` gave: a variable already in the
 //! environment wins, and `.env` fills the gaps.
 
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, path::Path};
 
 /// The configuration this process was started with.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

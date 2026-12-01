@@ -8,10 +8,7 @@
 
 use std::{
     env,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::{Path, PathBuf},
 };
 
 use crate::env::Env;

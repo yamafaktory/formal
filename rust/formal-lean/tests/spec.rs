@@ -1,17 +1,9 @@
 //! The specs against the Rust they describe.
 
-use std::{
-    path::PathBuf,
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 use formal_core::lean_spec::{
-    Answer,
-    Compared,
-    LeanSpec,
-    Refutation,
-    read_evaluation,
-    read_search,
+    Answer, Compared, LeanSpec, Refutation, read_evaluation, read_search,
 };
 use formal_lean::run::Runner;
 use serde_json::Value;

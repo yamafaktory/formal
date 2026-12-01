@@ -3,35 +3,20 @@
 use std::{
     collections::HashMap,
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::{Path, PathBuf},
     sync::OnceLock,
 };
 
 use regex::Regex;
 
 use crate::{
-    lean_text::{
-        Import,
-        imports,
-        runs_code,
-        without_comments,
-    },
+    lean_text::{Import, imports, runs_code, without_comments},
     proof_cache::{
-        lean_spec_answers_key,
-        lean_spec_attempt_key,
-        lean_spec_key,
-        lean_spec_search_key,
+        lean_spec_answers_key, lean_spec_attempt_key, lean_spec_key, lean_spec_search_key,
     },
     property::PropertySpec,
     pystr,
-    specs::{
-        SpecError,
-        expanduser,
-        require_absolute,
-    },
+    specs::{SpecError, expanduser, require_absolute},
 };
 
 /// The command, defined before every proof, that requires `<id>.holds` to state `<id>`.
@@ -2016,7 +2001,7 @@ impl LeanSpec {
         format!(
             "theorem _root_.{namespace}.{name}.{START} : _root_.{namespace}.{name} _root_.{namespace}.init := by\n  \
              {}\n\
-             set_option maxHeartbeats {INDUCTION_HEARTBEATS} in theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
+             theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
              {split}{}",
             self.by_cases("", CLOSE_START),
             self.by_cases("cases a", CLOSE)
@@ -2028,6 +2013,7 @@ impl LeanSpec {
     #[must_use]
     pub fn steps(&self, invariants: &[&str]) -> Search {
         let mut lines = self.after_spec(&[GROUND]);
+        lines.push(format!("set_option maxHeartbeats {INDUCTION_HEARTBEATS}"));
         let mut starts = Vec::new();
         for name in invariants {
             starts.push((
@@ -2085,7 +2071,7 @@ impl LeanSpec {
             })
             .collect();
         format!(
-            "import {GROUND}\n\n{}\n{}\n",
+            "import {GROUND}\n\nset_option maxHeartbeats {INDUCTION_HEARTBEATS}\n{}\n{}\n",
             theorems.join("\n"),
             results.join("\n")
         )

@@ -6,32 +6,15 @@
 //! the return value — so both are asserted on what the verifier was asked, not on
 //! what came back.
 
-use std::{
-    cell::RefCell,
-    time::Duration,
-};
+use std::{cell::RefCell, time::Duration};
 
 use formal_core::{
     hints::Table,
-    lean_spec::{
-        Clauses,
-        LeanSpec,
-    },
+    lean_spec::{Clauses, LeanSpec},
 };
-use formal_lean::verifier::{
-    BatchEntry,
-    LeanError,
-    LeanResult,
-    Pos,
-};
+use formal_lean::verifier::{BatchEntry, LeanError, LeanResult, Pos};
 use formal_service::checker::{
-    Checker,
-    Outcome,
-    Status,
-    Submission,
-    Verifier,
-    can_cache,
-    fmt_elapsed,
+    Checker, Outcome, Status, Submission, Verifier, can_cache, fmt_elapsed,
 };
 
 const PROOF: &str = "import Mathlib\ntheorem t : True := by trivial";

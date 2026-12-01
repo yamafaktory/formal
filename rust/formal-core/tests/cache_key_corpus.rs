@@ -7,16 +7,9 @@
 //! the operator table or the ordering subtly wrong passes every behavioural test
 //! and silently invalidates every cached proof in existence.
 
-use std::{
-    collections::HashMap,
-    fs,
-    path::PathBuf,
-};
+use std::{collections::HashMap, fs, path::PathBuf};
 
-use formal_core::proof_cache::{
-    cache_key,
-    normalise_formal,
-};
+use formal_core::proof_cache::{cache_key, normalise_formal};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

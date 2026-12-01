@@ -4,10 +4,7 @@
 //! [`PropertyResult`] and the session builds one, and neither should have to
 //! import a pipeline to name the shape of its own result.
 
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::{Deserialize, Serialize};
 
 use crate::proof_cache;
 
