@@ -600,7 +600,7 @@ hour.
 The learner runs as a native program. formal compiles the spec and the learner with the C
 compiler that Lean ships, so there is nothing to install, and runs the program in the
 sandbox. When a spec does not compile, formal runs the learner in Lean's interpreter, which
-is slower. The program only guesses clauses. Lean still proves each clause that formal uses.
+is slower. It does the same on a machine without bubblewrap. The program only guesses clauses. Lean still proves each clause that formal uses.
 
 A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
 that formal neither proves nor explores, it searches a small instance of the machine, where
@@ -738,11 +738,12 @@ checked. formal closes both gaps:
 - **It refuses proofs that can run code.** Code that runs during a check could print a
   fake verdict. formal refuses `#eval`, `#exit`, `#guard_msgs`, `run_cmd` and the other
   `run_` commands, `elab`, `macro`, `syntax`, `initialize`, `unsafe`, `implemented_by`,
-  `extern`, `simproc`, `println!`, and the `IO`, `Lean` and `Meta` namespaces. A notation
-  whose symbol could change where a comment or a string starts is refused too. formal
-  ignores these words inside a comment when Lean can read the text in one way only. After
-  an interpolated string, a raw string or an `«escaped name»`, it reads the comments of the
-  file as code.
+  `extern`, `simproc`, `println!`, `timeit`, the `IO`, `Lean` and `Meta` namespaces, and the
+  attributes that register code, such as `@[init]`. It blanks the comments first, and Lean
+  reads the same blanked text. After an interpolated string, a raw string or an
+  `«escaped name»`, formal keeps the comments of the file and reads them as code.
+- **It refuses a spec that ends inside a comment or a string.** What formal adds after the
+  spec would not be read.
 - **It audits the axiomatic dependencies of every declaration.** The audit is a Lean
   module, `FormalAudit`, that formal compiles on first use. Each check imports it, so
   Lean elaborates the audit before it reads the proof, and nothing the proof declares,
@@ -935,6 +936,7 @@ input written by a model. So formal also runs Lean inside
 - **No network,** so a proof cannot send out anything it reads.
 - **No home directory.** A temporary file system hides it, so `~/.claude`, `~/.ssh` and
   `~/.aws` stay invisible.
+- **No sockets of the machine.** A temporary file system hides `/run` too.
 - **A read only root,** with the Lean toolchain mounted read only.
 - **No writable directory.** The project and the modules that Lean trusts stay read only.
   While formal compiles a native program, the build writes only in a fresh folder.

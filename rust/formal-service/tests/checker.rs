@@ -313,6 +313,60 @@ mod recovery {
         }
     }
 
+    #[derive(Default)]
+    struct Suggesting {
+        seen: RefCell<Vec<String>>,
+    }
+
+    impl Verifier for Suggesting {
+        fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+            self.seen.borrow_mut().push(lean_code.to_string());
+            LeanResult {
+                output: "{\"severity\":\"information\",\"data\":\"Try this: run_tac f\"}".into(),
+                ..rejected()
+            }
+        }
+
+        fn verify_batch(
+            &self,
+            _entries: &mut [BatchEntry],
+            _timeout: Option<Duration>,
+        ) -> Option<Vec<(String, LeanResult)>> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_suggestion_that_runs_code_never_reaches_lean() {
+        let fake = Suggesting::default();
+        let proof = "import Mathlib\ntheorem t : 1 = 2 := by simp";
+        let outcome = Checker::new(&fake, table())
+            .check_batch(&[Submission::new("p1", proof)], None)
+            .remove(0);
+        assert!(!outcome.verified());
+        let seen = fake.seen.borrow();
+        assert!(seen.iter().any(|code| code.contains("exact?")), "{seen:?}");
+        assert!(
+            !seen.iter().any(|code| code.contains("run_tac")),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn lean_reads_a_proof_without_its_comments() {
+        let fake = Suggesting::default();
+        let proof = "-- -/ #eval 41\ntheorem t : True := trivial /- b -/";
+        let _ = Checker::new(&fake, table()).check_batch(&[Submission::new("p1", proof)], None);
+        assert_eq!(
+            fake.seen.borrow()[0],
+            format!(
+                "{}\ntheorem t : True := trivial {}",
+                " ".repeat(14),
+                " ".repeat(7)
+            )
+        );
+    }
+
     #[test]
     fn a_recovered_proof_replaces_the_submission() {
         let fake = Recovering::default();

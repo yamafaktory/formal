@@ -15,6 +15,8 @@ use regex::Regex;
 use crate::{
     lean_text::{
         Import,
+        blank_comments,
+        ends_open,
         imports,
         runs_code,
         without_comments,
@@ -1275,8 +1277,11 @@ fn visit(
         }
         importing.push(imported.clone());
         visit(root, &imported, &imported_text, importing, read)?;
+        if ends_open(&imported_text) {
+            return Err(SpecError::EndsOpen(imported));
+        }
         importing.pop();
-        read.push((imported, imported_text));
+        read.push((imported, blank_comments(&imported_text)));
     }
     Ok(())
 }
@@ -1355,15 +1360,18 @@ impl LeanSpec {
         let path = expanduser(path);
         require_absolute(&path, "spec")?;
         let text = fs::read_to_string(&path).map_err(|_| SpecError::NoSuchFile(path.clone()))?;
-        Self::parse(&path, text)
+        Self::parse(&path, &text)
     }
 
-    fn parse(path: &Path, text: String) -> Result<Self, SpecError> {
-        if let Some(found) = runs_code(&text) {
+    fn parse(path: &Path, text: &str) -> Result<Self, SpecError> {
+        if let Some(found) = runs_code(text) {
             return Err(SpecError::RunsCode {
                 path: path.to_path_buf(),
                 found,
             });
+        }
+        if ends_open(text) {
+            return Err(SpecError::EndsOpen(path.to_path_buf()));
         }
         let code = without_comments(text.trim_start_matches('\u{feff}'));
         let mut namespaces: Vec<String> = Vec::new();
@@ -1418,10 +1426,10 @@ impl LeanSpec {
         if properties.is_empty() {
             return Err(SpecError::NoLeanProperties(path.to_path_buf()));
         }
-        let compared = compared_functions(path, &text, &namespace, &defined, running)?;
+        let compared = compared_functions(path, text, &namespace, &defined, running)?;
         let sampled = sampled_types(&defined);
-        let imported = imported_specs(path, &text)?;
-        let mut source = source(text, &imported);
+        let imported = imported_specs(path, text)?;
+        let mut source = source(blank_comments(text), &imported);
         if let Some(machine) = running {
             source.push('\n');
             source.push_str(&machine.definitions(&namespace));
@@ -2825,7 +2833,7 @@ mod tests {
     const DEMO: &str = include_str!("../../../tests/fixtures/lean_spec/Demo.lean");
 
     fn parse(text: &str) -> Result<LeanSpec, SpecError> {
-        LeanSpec::parse(&PathBuf::from("/specs/Demo.lean"), text.to_string())
+        LeanSpec::parse(&PathBuf::from("/specs/Demo.lean"), text)
     }
 
     fn with(extra: &str) -> Result<LeanSpec, SpecError> {
@@ -2994,6 +3002,25 @@ mod tests {
             ..PropertySpec::default()
         };
         assert_ne!(inline.cache_key(), spec.key("Demo.double_even"));
+    }
+
+    #[test]
+    fn a_spec_that_ends_in_a_comment_or_a_string_is_refused() {
+        for end in ["/-", "def s := \"a"] {
+            let text = format!("namespace S\ndef p : Prop := True\nend S\n{end}");
+            let refused = LeanSpec::parse(&PathBuf::from("/specs/S.lean"), &text);
+            assert!(matches!(refused, Err(SpecError::EndsOpen(_))), "{end}");
+        }
+    }
+
+    #[test]
+    fn lean_reads_a_spec_without_its_comments() {
+        let text = "namespace S\n/-- a -/\ndef p : Prop := True -- b\nend S\n";
+        let spec = LeanSpec::parse(&PathBuf::from("/specs/S.lean"), text).expect("a spec");
+        assert!(
+            spec.source
+                .starts_with("namespace S\n        \ndef p : Prop := True     \nend S\n")
+        );
     }
 
     #[test]

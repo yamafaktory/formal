@@ -136,7 +136,7 @@ impl Sandbox {
     /// choice Python made and the reason the warning is carried out of here.
     pub fn wrap<S: AsRef<std::ffi::OsStr>>(&self, cmd: &[S]) -> Result<Wrapped, NotInstalled> {
         let project = &self.lean_project_dir;
-        self.confine(cmd, &[("--ro-bind", project)], project)
+        self.confine(cmd, &[("--ro-bind", project)])
     }
 
     pub(crate) fn wrap_build<S: AsRef<std::ffi::OsStr>>(
@@ -145,7 +145,7 @@ impl Sandbox {
         modules: &Path,
         dir: &Path,
     ) -> Result<Wrapped, NotInstalled> {
-        self.confine(cmd, &[("--ro-bind", modules), ("--bind", dir)], dir)
+        self.confine(cmd, &[("--ro-bind", modules), ("--bind", dir)])
     }
 
     pub(crate) fn wrap_program<S: AsRef<std::ffi::OsStr>>(
@@ -153,14 +153,13 @@ impl Sandbox {
         cmd: &[S],
         dir: &Path,
     ) -> Result<Wrapped, NotInstalled> {
-        self.confine(cmd, &[("--ro-bind", dir)], dir)
+        self.confine(cmd, &[("--ro-bind", dir)])
     }
 
     fn confine<S: AsRef<std::ffi::OsStr>>(
         &self,
         cmd: &[S],
         binds: &[(&str, &Path)],
-        start: &Path,
     ) -> Result<Wrapped, NotInstalled> {
         let argv: Vec<OsString> = cmd
             .iter()
@@ -195,12 +194,15 @@ impl Sandbox {
         push(&[&"--tmpfs", &"/tmp"]);
         // The home tmpfs comes before the project bind, so a project inside the
         // home directory is masked and then restored rather than the other way round.
+        push(&[&"--tmpfs", &"/run"]);
         push(&[&"--tmpfs", &self.home]);
         push(&[&"--ro-bind-try", &self.elan_home, &self.elan_home]);
         for (bind, path) in binds {
             push(&[bind, path, path]);
         }
-        push(&[&"--chdir", &start]);
+        if let Some((_, start)) = binds.last() {
+            push(&[&"--chdir", start]);
+        }
         for flag in [
             "--unshare-net",
             "--unshare-pid",
@@ -326,6 +328,7 @@ mod tests {
     fn root_is_bound_read_only_and_home_is_masked() {
         let argv = wrapped();
         assert!(contains(&argv, &["--ro-bind", "/", "/"]));
+        assert!(contains(&argv, &["--tmpfs", "/run"]));
         assert!(contains(&argv, &["--tmpfs", &home_dir().to_string_lossy()]));
     }
 

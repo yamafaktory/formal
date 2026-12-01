@@ -2,17 +2,18 @@
 
 use std::sync::OnceLock;
 
-use regex::{
-    Match,
-    Regex,
-};
+use regex::Regex;
 
 fn runs_code_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
-        Regex::new(
-            r"#(?:eval|exit|guard)\w*|\b(?:run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Meta)\b|println!",
-        )
+        let start = r"(?:\b|[^\x00-\x7f]|(?:^|[^\w'])[0-9]\w*?)";
+        let end = r"(?:\b|[^\x00-\x7f])";
+        let words = r"run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Meta|Elab|Qq|ProofWidgets|env_linter|timeit|type_of%|eval%|println!|dbg_trace\w*|include_str";
+        let attribute = r#"(?:@\[|\battribute\s*\[)(?:"[^"]*"|\[[^\[\]]*\]|[^\[\]"])*?\b(?:(?:builtin_)?init|tactic|command_parser|term_parser|tactic_parser)\b"#;
+        Regex::new(&format!(
+            r"#(?:eval|exit|guard|lint|html|widget|sample|test)\w*|{start}(?:{words}){end}|{attribute}"
+        ))
         .expect("the pattern is a literal")
     })
 }
@@ -29,7 +30,7 @@ pub fn without_comments(lean_code: &str) -> String {
             rest = &rest[end..];
         } else if rest.starts_with("/-") {
             kept.push(' ');
-            rest = &rest[block_comment_len(rest)..];
+            rest = &rest[closed_comment_len(rest).unwrap_or(rest.len())..];
         } else if c == '"' {
             let mut index = 1;
             let mut escaped = false;
@@ -63,70 +64,97 @@ pub fn without_comments(lean_code: &str) -> String {
 #[must_use]
 pub fn runs_code(lean_code: &str) -> Option<String> {
     runs_code_pattern()
-        .find(&without_plain_comments(lean_code))
-        .or_else(|| moved_token(lean_code))
+        .find(&blank_comments(lean_code))
         .map(|found| found.as_str().to_string())
 }
 
-fn notation_pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| {
-        Regex::new(r"\b(?:notation3?|infix[lr]?|prefix|postfix|binder_predicate)\b")
-            .expect("the pattern is a literal")
-    })
-}
-
-fn moved_token_pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| {
-        Regex::new(r#"\\["xu\s]|"\s*/-|\br#+"|"\s*[^"\s]*[({⟨]\w"#)
-            .expect("the pattern is a literal")
-    })
-}
-
-fn moved_token(lean_code: &str) -> Option<Match<'_>> {
-    notation_pattern()
-        .find(lean_code)
-        .filter(|_| moved_token_pattern().is_match(lean_code))
-}
-
-fn without_plain_comments(lean_code: &str) -> String {
-    let code = lean_code.trim_start_matches('\u{feff}');
-    if code.contains("verso") {
-        return code.to_string();
-    }
+/// `lean_code` with each comment blanked in place, up to the first text that can be read two ways.
+#[must_use]
+pub fn blank_comments(lean_code: &str) -> String {
+    let code = lean_code;
     let mut kept = String::with_capacity(code.len());
     let mut index = 0;
     while let Some(c) = code[index..].chars().next() {
         let rest = &code[index..];
-        let after_space = kept.ends_with(SPACES) || kept.is_empty();
-        let plain = match c {
-            '-' if rest.starts_with("--") => {
-                after_space.then(|| (" ", rest.find('\n').unwrap_or(rest.len())))
+        let after_space = kept.is_empty() || kept.ends_with(SPACES) || kept == "\u{feff}";
+        let (len, comment) = match c {
+            '-' if rest.starts_with("--") => (
+                after_space.then(|| rest.find('\n').unwrap_or(rest.len())),
+                true,
+            ),
+            '/' if rest.starts_with("/-") => {
+                (plain_block_comment(rest).filter(|_| after_space), true)
             }
-            '/' if rest.starts_with("/-") => plain_block_comment(rest)
-                .filter(|_| after_space)
-                .map(|len| (" ", len)),
-            '"' if kept.ends_with(['r', '#']) => None,
-            '"' => plain_string(rest).map(|len| (&rest[..len], len)),
-            '\'' => plain_quote(rest, &kept).map(|len| (&rest[..len], len)),
-            '«' | '`' => None,
-            _ => Some((&rest[..c.len_utf8()], c.len_utf8())),
+            '"' if kept.ends_with(['r', '#']) => (None, false),
+            '"' => (plain_string(rest), false),
+            '\'' => (plain_quote(rest, &kept), false),
+            '«' | '`' => (None, false),
+            _ => (Some(c.len_utf8()), false),
         };
-        let Some((text, len)) = plain else {
+        let Some(len) = len else {
             kept.push_str(rest);
             return kept;
         };
-        kept.push_str(text);
+        if comment {
+            kept.extend(
+                rest[..len]
+                    .chars()
+                    .map(|c| if c == '\n' || c == '\r' { c } else { ' ' }),
+            );
+        } else {
+            kept.push_str(&rest[..len]);
+        }
         index += len;
     }
     kept
 }
 
+/// Whether `lean_code` ends inside a comment or a string.
+#[must_use]
+pub fn ends_open(lean_code: &str) -> bool {
+    let mut rest = lean_code;
+    while let Some(c) = rest.chars().next() {
+        let len = if rest.starts_with("--") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/-") {
+            match closed_comment_len(rest) {
+                Some(len) => len,
+                None => return true,
+            }
+        } else if c == '"' {
+            match string_len(rest) {
+                Some(len) => len,
+                None => return true,
+            }
+        } else if rest.starts_with("'\"'") {
+            3
+        } else if rest.starts_with("'\\\"'") {
+            4
+        } else {
+            c.len_utf8()
+        };
+        rest = &rest[len..];
+    }
+    false
+}
+
+fn string_len(rest: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (offset, c) in rest.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => return Some(offset + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
 const SPACES: [char; 4] = [' ', '\t', '\r', '\n'];
 
 fn plain_block_comment(rest: &str) -> Option<usize> {
-    let len = block_comment_len(rest);
+    let len = closed_comment_len(rest)?;
     let doc = rest.strip_prefix("/--").or(rest.strip_prefix("/-!"));
     let plain = doc.is_none_or(|body| {
         let body = body.trim_start_matches(SPACES);
@@ -134,7 +162,7 @@ fn plain_block_comment(rest: &str) -> Option<usize> {
             .iter()
             .any(|start| body.starts_with(start))
     });
-    (plain && rest[..len].ends_with("-/")).then_some(len)
+    plain.then_some(len)
 }
 
 fn plain_string(rest: &str) -> Option<usize> {
@@ -159,7 +187,9 @@ fn plain_quote(rest: &str, kept: &str) -> Option<usize> {
             .find(rest)
             .map(|literal| literal.len());
     }
-    name_pattern().is_match(word).then_some(1)
+    let next = rest[1..].chars().next();
+    let in_name = word.ends_with(|c: char| c.is_alphanumeric() || "_'!?".contains(c));
+    (in_name && !matches!(next, Some('"' | '\\'))).then_some(1)
 }
 
 fn char_literal_pattern() -> &'static Regex {
@@ -169,16 +199,12 @@ fn char_literal_pattern() -> &'static Regex {
     })
 }
 
-fn name_pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| {
-        Regex::new(r"^[({⟨]*[A-Za-z_][A-Za-z0-9_']*$").expect("the pattern is a literal")
-    })
-}
-
-fn block_comment_len(rest: &str) -> usize {
-    let mut depth = 0usize;
-    let mut index = 0;
+fn closed_comment_len(rest: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut index = 2;
+    if !rest[2..].starts_with(['-', '!']) {
+        index += rest[2..].chars().next().map_or(0, char::len_utf8);
+    }
     while index < rest.len() {
         if rest[index..].starts_with("/-") {
             depth += 1;
@@ -187,13 +213,13 @@ fn block_comment_len(rest: &str) -> usize {
             depth -= 1;
             index += 2;
             if depth == 0 {
-                break;
+                return Some(index);
             }
         } else {
             index += rest[index..].chars().next().map_or(1, char::len_utf8);
         }
     }
-    index.min(rest.len())
+    None
 }
 
 fn skip_trivia(code: &str, mut index: usize) -> usize {
@@ -204,7 +230,7 @@ fn skip_trivia(code: &str, mut index: usize) -> usize {
         if trimmed.starts_with("--") {
             index += trimmed.find('\n').unwrap_or(trimmed.len());
         } else if trimmed.starts_with("/-") {
-            index += block_comment_len(trimmed);
+            index += closed_comment_len(trimmed).unwrap_or(trimmed.len());
         } else {
             return index;
         }
@@ -302,29 +328,86 @@ mod tests {
     fn code_that_lean_reads_and_a_comment_would_hide_is_refused() {
         let missed: Vec<&str> = HIDDEN
             .into_iter()
-            .filter(|code| runs_code(code).is_none())
+            .filter(|code| runs_code(code).is_none() && blank_comments(code).contains("#eval"))
             .collect();
         assert!(missed.is_empty(), "{missed:#?}");
     }
 
     #[test]
-    fn a_notation_that_moves_where_a_string_or_a_comment_starts_is_refused() {
+    fn a_word_after_a_digit_or_a_letter_that_is_not_in_a_lean_name_is_refused() {
         for code in [
-            r#"notation "x\"" => 1"#,
-            r#"infixl:65 "x\x22" => f"#,
-            "prefix:max \"/--\" => f",
-            "postfix:max \"\\\n  /--\" => f",
-            "notation3 r#\"x\"\"# => 1",
-            "notation \" (h\" => f",
+            "def x := 1run_cmd f",
+            "def x := 0x1elab f",
+            "érun_cmd f",
+            "def x := y²IO",
         ] {
             assert!(runs_code(code).is_some(), "{code}");
         }
         for code in [
-            "notation \"⟦\" x \"⟧\" => f x",
-            "infixl:65 \" / \" => f",
-            "theorem prefix_ok : \"a\\\"\" = \"a\\\"\" := rfl",
+            "theorem x1elaborate : True := trivial",
+            "def ratIO := 1",
+            "def x2elab := 1",
         ] {
             assert_eq!(runs_code(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn an_attribute_that_registers_code_is_refused_and_the_same_word_elsewhere_is_not() {
+        for code in [
+            "@[init] def boot := f",
+            "@[simp, builtin_init] def boot := f",
+            "@[deprecated \"]\", init] def boot := f",
+            "@[simps [a], tactic Foo] def boot := f",
+            "attribute [local tactic Foo] boot",
+        ] {
+            assert!(runs_code(code).is_some(), "{code}");
+        }
+        for code in [
+            "@[simp] def init : State := s",
+            "def all := [init, step init .inc]",
+            "@[simp] theorem init_ok : init = s := rfl",
+        ] {
+            assert_eq!(runs_code(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_blanked_comment_keeps_each_position() {
+        let code = "a -- é x\n/- one\n/- two -/ -/ b /-- doc -/ c";
+        let blank = blank_comments(code);
+        assert_eq!(blank, "a       \n      \n             b            c");
+        assert_eq!(blank.chars().count(), code.chars().count());
+        assert_eq!(blank_comments(&blank), blank);
+        for code in HIDDEN {
+            assert_eq!(blank_comments(&blank_comments(code)), blank_comments(code));
+        }
+    }
+
+    #[test]
+    fn a_block_comment_ends_where_lean_ends_it() {
+        assert_eq!(blank_comments("/-/- -/ x\n-/"), "        x\n-/");
+        assert_eq!(blank_comments("/-/ -/ x"), "       x");
+    }
+
+    #[test]
+    fn a_text_that_ends_in_a_comment_or_a_string_ends_open() {
+        for code in [
+            "x /- y",
+            "x /-/",
+            "/- /- -/",
+            "def s := \"a",
+            "def s := \"a\\\"",
+        ] {
+            assert!(ends_open(code), "{code}");
+        }
+        for code in [
+            "x -- /- y",
+            "/- /- -/ -/",
+            "\"a\\\"\" '\"' '\\\"'",
+            "\"/-\"",
+        ] {
+            assert!(!ends_open(code), "{code}");
         }
     }
 
@@ -337,6 +420,8 @@ mod tests {
             "/-- a macro, /- nested -/ and IO -/\ntheorem t : True := trivial",
             "/-! IO -/\ntheorem t (h' : p) : p := h' -- Lean",
             "def cs := [ 'a', 'b', ' ', '-' ] -- Lean",
+            "def σ' := f (s.x') [h'] -- Lean",
+            "theorem t : Nat.succ x₁' = y := by simp [a'] -- IO",
             "def q : Char := '\"' -- Lean",
             "def q : Char := '\\n' -- Lean",
             r#"def s := "a\n\"b\\" -- Lean"#,

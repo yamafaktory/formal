@@ -21,7 +21,10 @@ use formal_core::{
         read_finite,
         read_learned,
     },
-    lean_text::imports,
+    lean_text::{
+        blank_comments,
+        imports,
+    },
     proof_cache::is_word_char,
 };
 use formal_lean::{
@@ -323,14 +326,14 @@ impl<V: Verifier> Verifier for Composing<'_, V> {
         if audit::leaves_an_in_open(lean_code) {
             return audit::unaudited();
         }
-        let composed = self.spec.compose(self.id, lean_code);
+        let composed = self.spec.compose(self.id, &blank_comments(lean_code));
         self.inner
             .verify(&composed.lean_code, timeout)
             .map_lines(|line| composed.proof_line(line))
     }
 
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
-        let composed = self.spec.compose(self.id, lean_code);
+        let composed = self.spec.compose(self.id, &blank_comments(lean_code));
         let chain = auto_tactics(imports_mathlib(&composed.lean_code));
         replace_proof(lean_code, &format!("{}{chain}", self.spec.opening()))
     }
@@ -623,7 +626,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         proof: &str,
         from: usize,
     ) -> Vec<Outcome> {
-        let composed = spec.compose_all(ids, proof);
+        let composed = spec.compose_all(ids, &blank_comments(proof));
         let result = self
             .verifier
             .verify(&composed.lean_code, Some(induction_timeout(from)))
@@ -645,6 +648,18 @@ impl<'a, V: Verifier> Checker<'a, V> {
         self.to_outcome(id, attempt, &result, true)
     }
 
+    fn checked(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+        let (ok, refusal) = check_syntax(lean_code);
+        if ok {
+            return self.verifier.verify(&blank_comments(lean_code), timeout);
+        }
+        LeanResult {
+            success: false,
+            output: refusal,
+            errors: Vec::new(),
+        }
+    }
+
     /// Try the tactic chain, then Mathlib premise search, before paying for a retry.
     ///
     /// Nothing when neither closes the goal, in which case the caller's own verdict
@@ -661,7 +676,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 Tag::Verify,
                 &format!("{entry_id} trying auto-tactics before a retry..."),
             );
-            let auto_result = self.verifier.verify(&auto_code, Some(AUTO_TACTIC_TIMEOUT));
+            let auto_result = self.checked(&auto_code, Some(AUTO_TACTIC_TIMEOUT));
             if auto_result.success {
                 log(
                     Tag::Ok,
@@ -679,16 +694,14 @@ impl<'a, V: Verifier> Checker<'a, V> {
             Tag::Verify,
             &format!("{entry_id} searching Mathlib for a closing lemma..."),
         );
-        let search_result = self
-            .verifier
-            .verify(&search_code, Some(PREMISE_SEARCH_TIMEOUT));
+        let search_result = self.checked(&search_code, Some(PREMISE_SEARCH_TIMEOUT));
         let tactic = suggested_tactic(&search_result.output)?;
 
         // Store the concrete term rather than the search tactic: exact? is slow to
         // re-check and its answer can move with Mathlib.
         log(Tag::Lean, &format!("{entry_id} Mathlib suggests: {tactic}"));
         let final_code = replace_proof(proof_code, &tactic)?;
-        let final_result = self.verifier.verify(&final_code, None);
+        let final_result = self.checked(&final_code, None);
         if final_result.success {
             log(
                 Tag::Ok,
@@ -790,7 +803,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 .flatten()
                 .find(|(key, _)| key == &submission.id)
                 .map_or_else(
-                    || self.verifier.verify(&lean_code, timeout),
+                    || self.checked(&lean_code, timeout),
                     |(_, result)| result.clone(),
                 );
 
@@ -833,7 +846,9 @@ impl<'a, V: Verifier> Checker<'a, V> {
         );
         let mut entries: Vec<BatchEntry> = pending
             .iter()
-            .map(|submission| BatchEntry::new(&submission.id, &submission.lean_code))
+            .map(|submission| {
+                BatchEntry::new(&submission.id, blank_comments(&submission.lean_code))
+            })
             .collect();
         let attributed = self.verifier.verify_batch(&mut entries, timeout);
         if attributed.is_none() {

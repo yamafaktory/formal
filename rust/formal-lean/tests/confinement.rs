@@ -118,6 +118,18 @@ fn the_lean_project_is_not_writable() {
     assert!(escaped.is_empty(), "{escaped:?}");
 }
 
+#[test]
+fn the_sockets_of_the_host_are_hidden() {
+    let Some(output) = confined(&["ls", "-A", "/run"]) else {
+        return;
+    };
+    let listed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && !listed.contains("user") && !listed.contains("dbus"),
+        "{listed}"
+    );
+}
+
 fn native() -> Option<Runner> {
     bwrap()?;
     let runner = Runner::from_env();

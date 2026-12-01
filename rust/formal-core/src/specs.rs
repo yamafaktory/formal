@@ -220,6 +220,10 @@ pub enum SpecError {
         found: String,
     },
 
+    /// A Lean spec ends inside a comment or a string.
+    #[error("{} ends inside a comment or a string, so what follows it would not be read", .0.display())]
+    EndsOpen(PathBuf),
+
     /// A proof file named by the caller could not be read.
     #[error("cannot read the proof for {property_id} at {path}: {reason}")]
     UnreadableProof {

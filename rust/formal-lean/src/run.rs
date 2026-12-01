@@ -103,6 +103,8 @@ const MOST_PROGRAMS: usize = 16;
 
 const STALE_PROGRAM_AGE: Duration = Duration::from_hours(24 * 7);
 
+const PROGRAM: &str = "program-";
+
 const BUILDING: &str = "build";
 
 /// How often a running Lean is asked whether it has finished.
@@ -415,7 +417,7 @@ pub struct Runner {
     warm: Warm,
 }
 
-type Slot = Arc<Mutex<Option<Option<Arc<Program>>>>>;
+type Slot = Arc<OnceLock<Option<Arc<Program>>>>;
 
 #[derive(Debug)]
 struct Program {
@@ -426,6 +428,9 @@ struct Program {
 fn sweep_stale_programs(root: &Path) {
     let cutoff = SystemTime::now().checked_sub(STALE_PROGRAM_AGE);
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(PROGRAM) {
+            continue;
+        }
         let modified = entry.metadata().and_then(|meta| meta.modified());
         if modified.is_ok_and(|at| cutoff.is_some_and(|cutoff| at < cutoff)) {
             let _ = std::fs::remove_dir_all(entry.path());
@@ -571,6 +576,10 @@ impl Runner {
     }
 
     fn audited_env(&self) -> Result<BTreeMap<OsString, OsString>, RunError> {
+        self.audited().map(|(env, _)| env)
+    }
+
+    fn audited(&self) -> Result<(BTreeMap<OsString, OsString>, PathBuf), RunError> {
         if self.toolchain.which("lake").is_none() {
             return Err(RunError::Unstartable(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -590,7 +599,7 @@ impl Runner {
             *compiled = Some(dir.clone());
             dir
         };
-        Ok(with_audit_on_lean_path(env, &dir))
+        Ok((with_audit_on_lean_path(env, &dir), dir))
     }
 
     fn compile_audit(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
@@ -747,20 +756,15 @@ impl Runner {
             }
             Arc::clone(programs.entry(digest).or_default())
         };
-        let built = {
-            let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-            if slot.is_none() {
-                *slot = Some(self.build(program, timeout).ok()?.map(Arc::new));
-            }
-            slot.clone().flatten()?
-        };
+        let built = slot
+            .get_or_init(|| self.build(program, timeout).ok().flatten().map(Arc::new))
+            .as_ref()?;
         let dir = built.dir.path();
         let mut told = Builder::new().prefix("input-").tempfile_in(dir).ok()?;
         told.write_all(input.as_bytes()).ok()?;
         told.flush().ok()?;
         let binary = dir.join(BUILDING).join("program");
         let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
-        self.warn_once(wrapped.warning);
         let mut env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
         for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
             env.insert(key.into(), built.libraries.clone().into());
@@ -810,13 +814,8 @@ impl Runner {
     }
 
     fn build(&self, program: &str, timeout: Duration) -> Result<Option<Program>, RunError> {
-        let env = self.audited_env()?;
+        let (env, modules) = self.audited()?;
         let project = &self.paths.lean_project_dir;
-        let compiled = self.audit.lock().unwrap_or_else(PoisonError::into_inner);
-        let modules = compiled
-            .clone()
-            .ok_or_else(|| RunError::NoAudit("the audit is not compiled".into()))?;
-        drop(compiled);
         let lean = self
             .toolchain
             .which("lean")
@@ -838,9 +837,15 @@ impl Runner {
             source,
         };
         std::fs::create_dir_all(&root).map_err(unwritable)?;
+        if std::fs::symlink_metadata(&root)
+            .map_err(unwritable)?
+            .is_symlink()
+        {
+            return Ok(None);
+        }
         sweep_stale_programs(&root);
         let dir = Builder::new()
-            .prefix("program-")
+            .prefix(PROGRAM)
             .tempdir_in(&root)
             .map_err(unwritable)?;
         let building = dir.path().join(BUILDING);
@@ -880,11 +885,10 @@ impl Runner {
         ];
         for step in steps {
             let wrapped = self.sandbox.wrap_build(&step, &modules, &building)?;
-            self.warn_once(wrapped.warning);
-            let captured = run_command(&wrapped.argv, &building, &env, timeout)?;
-            if captured.timed_out {
-                return Err(RunError::NoAudit("the native program took too long".into()));
+            if wrapped.warning.is_some() {
+                return Ok(None);
             }
+            let captured = run_command(&wrapped.argv, &building, &env, timeout)?;
             if captured.code != Some(0) {
                 return Ok(None);
             }
@@ -916,6 +920,28 @@ mod tests {
         assert!(one.starts_with("/lean_project/.formal_audit"));
         assert_eq!(one, audit_dir(project, "Lean (version 4.35.0)"));
         assert_ne!(one, audit_dir(project, "Lean (version 4.36.0)"));
+    }
+
+    #[test]
+    fn only_an_old_program_is_swept() {
+        let root = TempDir::new().expect("a temporary directory");
+        let old = SystemTime::now() - STALE_PROGRAM_AGE - Duration::from_hours(1);
+        for (name, aged) in [
+            ("program-old", true),
+            ("program-new", false),
+            ("other", true),
+        ] {
+            let dir = root.path().join(name);
+            std::fs::create_dir(&dir).expect("writable");
+            if aged {
+                let opened = std::fs::File::open(&dir).expect("readable");
+                opened.set_modified(old).expect("writable");
+            }
+        }
+        sweep_stale_programs(root.path());
+        let kept =
+            ["program-old", "program-new", "other"].map(|name| root.path().join(name).exists());
+        assert_eq!(kept, [false, true, true]);
     }
 
     #[test]
