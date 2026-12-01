@@ -13,7 +13,10 @@ use std::{
 
 use formal_core::{
     hints::Table,
-    lean_spec::LeanSpec,
+    lean_spec::{
+        Clauses,
+        LeanSpec,
+    },
 };
 use formal_lean::verifier::{
     BatchEntry,
@@ -601,10 +604,42 @@ mod induction {
                         .unwrap_or_else(ok)
                 }
             });
-            let settled = Checker::new(&fake, table()).learned(&spec(), &["b"]);
+            let settled = Checker::new(&fake, table()).learned(&spec(), &["b"], Clauses::Plain);
             let want: &[&str] = if keeps { &["s.n = 0"] } else { &[] };
             assert_eq!(settled.found, want);
         }
+    }
+
+    #[test]
+    fn existential_clauses_wait_until_the_plain_ones_failed_for_every_group() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = formal_service::cache::ProofCache::new(
+            dir.path().join("cache"),
+            Duration::from_hours(1),
+        );
+        let kinds = RefCell::new(Vec::new());
+        let fake = scripted(|code| {
+            if code.contains("FormalLearn.clauses") {
+                kinds.borrow_mut().push(code.contains("2 1 from"));
+            }
+            let line = code.trim_end().lines().count().saturating_sub(2);
+            fail(
+                "unsolved goals",
+                u32::try_from(line).expect("a line"),
+                0,
+                "noise",
+            )
+        });
+        let session = formal_service::session::Sessions::default()
+            .open_spec(&fake, &cache, spec())
+            .expect("it compares nothing");
+        let ids = ["M.a.always", "M.b.always"].map(str::to_string);
+        session
+            .lock()
+            .expect("a fresh session")
+            .prove(&Checker::new(&fake, table()), &cache, &ids);
+        let learned: Vec<bool> = kinds.borrow().iter().copied().take(6).collect();
+        assert_eq!(learned, [false, false, false, true, true, true]);
     }
 
     #[test]
@@ -618,7 +653,7 @@ mod induction {
                 fail("timeout", 0, 0, "noise")
             }
         });
-        let settled = Checker::new(&fake, table()).learned(&spec(), &["b"]);
+        let settled = Checker::new(&fake, table()).learned(&spec(), &["b"], Clauses::Plain);
         assert_eq!((settled.found, settled.by_lean), (Vec::new(), false));
     }
 

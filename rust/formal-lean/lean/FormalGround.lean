@@ -55,7 +55,7 @@ def linked (links : Links) (h : Expr) : MetaM Links := do
         if a != b then links := links.insert b a
     return links
 
-def instances (links : Links) (ground : Slots) (h : Expr) : MetaM (Array Expr) := do
+def instances (links : Links) (ground : Slots) (h : Expr) (negated : Bool) : MetaM (Array Expr) := do
   let ty ← instantiateMVars (← inferType h)
   forallTelescope ty fun xs body => do
     let mut vars := #[]
@@ -79,10 +79,11 @@ def instances (links : Links) (ground : Slots) (h : Expr) : MetaM (Array Expr) :
                 unless (← cands.get).contains t do
                   if ← isDefEq (← inferType t) xty then cands.modify (·.push t)) rest
       let mut found ← cands.get
-      if found.isEmpty then
+      if found.isEmpty || negated then
         for d in ← getLCtx do
           unless d.isImplementationDetail || xs.contains d.toExpr do
-            if ← isDefEq d.type xty then found := found.push d.toExpr
+            if !found.contains d.toExpr then
+              if ← isDefEq d.type xty then found := found.push d.toExpr
       unless rest.containsFVar x.fvarId! do found := found.extract 0 1
       acc := acc.flatMap fun pre => found.map (pre.push ·)
       if acc.size > 600 then acc := acc.extract 0 600
@@ -106,11 +107,36 @@ elab "formal_ground" : tactic => do
     let links ← quantified.foldlM linked ({} : Links)
     let mut goal := g
     for h in quantified do
-      for e in ← instances links found h do
+      let negated := (← h.fvarId!.getUserName) == `formal_goal
+      for e in ← instances links found h negated do
         let (_, next) ← (← goal.assert `inst (← inferType e) e).intro1
         goal := next
     for h in quantified do
-      goal ← goal.tryClear h.fvarId!
+      unless (← h.fvarId!.getUserName) == `formal_goal do goal ← goal.tryClear h.fvarId!
     return [goal]
+
+partial def splitGoal (g : MVarId) : MetaM MVarId := g.withContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail || d.userName != `formal_goal then continue
+    if (← instantiateMVars d.type).isAppOfArity ``And 2 then
+      let #[made] ← g.cases d.fvarId #[{ varNames := [`formal_goal, `formal_goal] }] | return g
+      return ← splitGoal made.mvarId
+  return g
+
+elab "formal_split" : tactic => do
+  liftMetaTactic fun g => return [← splitGoal g]
+
+elab "formal_exists" : tactic => do
+  let target ← instantiateMVars (← getMainTarget)
+  unless (target.find? (·.isConstOf ``Exists)).isSome do throwError "no existential goal"
+
+macro "formal_negate" : tactic => do
+  let goal := mkIdent `formal_goal
+  `(tactic|
+    (formal_exists
+     apply Classical.byContradiction
+     intro $goal:ident
+     (try simp only [not_or, not_exists] at $goal:ident)
+     formal_split))
 
 end FormalGround

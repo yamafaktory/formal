@@ -81,7 +81,7 @@ structure Lang (σ : Type) where
   vars : Nat
   atoms : List (Atom σ)
 
-elab "formal_lang " t:ident k:num " from " cs:ident* : term => do
+elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
   let n ← realizeGlobalConstNoOverload t
   let k := k.getNat
   let env ← getEnv
@@ -136,6 +136,21 @@ elab "formal_lang " t:ident k:num " from " cs:ident* : term => do
           out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
             (fun s v => match ($pid s $args*) with | $m => true | _ => false)
             (fun v => $(quote s!"{f}={c} ") ++ toString ([$args,*] : List Nat))))
+  for (f, ps, res, _) in fields do
+    if res != ``Bool || holes.getNat == 0 then continue
+    let pid := mkIdent (n ++ f)
+    for hole in List.range ps.size do
+      for idx in tuples k (ps.size - 1) do
+        let js := idx.toList.take hole ++ [0] ++ idx.toList.drop hole
+        let vs := (ps.toList.zip js).map fun (p, j) => var p j
+        let args ← vs.zipIdx.toArray.mapM fun (i, at_) =>
+          if at_ == hole then `(w) else `(v[$(quote i)]!)
+        let shown := vs.zipIdx.map fun (i, at_) => if at_ == hole then "w" else s!"v{i}"
+        let base := s!"s.{f} {String.intercalate " " shown}"
+        let rest := args.eraseIdxIfInBounds hole
+        out := out.push (← `(Atom.mk $(quote s!"(∃ w, {base} = true)")
+          (fun s v => (List.range size).any fun w => $pid s $args*)
+          (fun v => $(quote s!"∃{f}{hole} ") ++ toString ([$rest,*] : List Nat))))
   elabTerm (← `(Lang.mk $(quote (names.size * k)) [$out,*])) (some (← mkAppM ``Lang #[mkConst n]))
 
 def text {σ : Type} (atoms : Array (Atom σ)) (c : List (Nat × Bool)) (k : Nat) : String :=
@@ -293,6 +308,12 @@ def clauses {σ : Type} (n k : Nat) (atoms : List (Atom σ)) (reached : Array σ
     level := next
     if level.size * lits.size > 300000 then break
   return found
+
+def blocking {σ : Type} (states : Array σ) (atoms : Array (Atom σ)) (ts : Array (Array Nat))
+    (cs : Array (List (Nat × Bool))) : Array (List (Nat × Bool)) :=
+  let full := 2 ^ states.size - 1
+  let tab := table states atoms ts
+  cs.filter fun c => truth full tab ts.size c != full
 
 def choose {σ α : Type} (all : Array σ) (step : σ → α → σ) (actions : List α) (target : σ → Bool)
     (atoms : Array (Atom σ)) (ts : Array (Array Nat)) (cs : Array (List (Nat × Bool)))

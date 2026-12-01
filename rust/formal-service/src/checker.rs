@@ -16,6 +16,7 @@ use formal_core::{
     hints::Table,
     lean_spec::{
         Broken,
+        Clauses,
         LeanSpec,
         read_finite,
         read_learned,
@@ -531,22 +532,27 @@ impl<'a, V: Verifier> Checker<'a, V> {
 
     /// The invariants formal learned that Lean proves together with `invariants`.
     #[must_use]
-    pub fn learned(&self, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
+    pub fn learned(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+        kind: Clauses,
+    ) -> Settled<Vec<String>> {
         let none = |by_lean| Settled {
             found: Vec::new(),
             by_lean,
         };
-        let learned = self.ask(spec.candidates(invariants, LEARN_SIZE));
+        let learned = self.ask(spec.candidates(invariants, LEARN_SIZE, kind));
         let Some(clauses) = learned.found.first() else {
             return none(learned.by_lean);
         };
-        let checked = self.ask(spec.surviving(invariants, clauses, LEARN_SIZE + 1));
+        let checked = self.ask(spec.surviving(invariants, clauses, LEARN_SIZE + 1, kind));
         let Some(clauses) = checked.found.first() else {
             return none(checked.by_lean);
         };
         let mut by_lean = true;
         for size in CHOOSE_SIZES {
-            let chosen = self.ask(spec.choosing(invariants, clauses, size));
+            let chosen = self.ask(spec.choosing(invariants, clauses, size, kind));
             by_lean &= chosen.by_lean;
             let chosen = chosen.found;
             if chosen.is_empty() {

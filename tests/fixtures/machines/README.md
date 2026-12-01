@@ -2,7 +2,7 @@
 
 Each spec is written for formal from a machine in Veil v4.35.0
 (https://github.com/verse-lab/veil, Apache-2.0), with `Nat` for its abstract node and
-time types. The text of each model is formal's own. `results.toml` holds what
+time types. A row that names no machine in Veil is a machine of formal's own. The text of each model is formal's own. `results.toml` holds what
 `formal check` finds on each one, without a proof file.
 
 | Spec | Machine in Veil | Origin |
@@ -12,6 +12,9 @@ time types. The text of each model is formal's own. `results.toml` holds what
 | `DecentralizedLock` | `Examples/Ivy/DecentralizedLock.lean` | ivybench, which states no licence |
 | `TwoPhaseCommit` | `Examples/Ivy/TwoPhaseCommit.lean` | ivybench, which states no licence |
 | `RicartAgrawalaSafety`, `DecentralizedLockSafety`, `TwoPhaseCommitSafety` | the same three, with the safety property alone | as above |
+| `CommitWeakAbort` | none, and its proof needs "some node voted no" | formal's own |
+| `UnguardedEdge` | none, and its proof needs "some node has an edge to this one" | formal's own |
+| `UnguardedSets` | none, and a clause of its proof says that some node is in one of two sets | formal's own |
 | `DieHard` | `Examples/Puzzles/DieHard.lean` | tlaplus/Examples, MIT |
 | `BuggyCircularBuffer` | `Examples/TLA/BuggyCircularBuffer.lean` | konnov/cyclic-buffer-challenge, Apache-2.0 |
 

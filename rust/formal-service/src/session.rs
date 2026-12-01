@@ -28,6 +28,7 @@ use formal_core::{
         Answer,
         Bound,
         Broken,
+        Clauses,
         Compared,
         Difference,
         Evaluated,
@@ -489,11 +490,14 @@ impl Session {
         let until = Instant::now() + LEARNING_BUDGET;
         let mut proved: Vec<Outcome> = Vec::new();
         let mut learned = Vec::new();
-        for group in groups {
+        let tries = [Clauses::Plain, Clauses::Existential]
+            .into_iter()
+            .flat_map(|kind| groups.iter().map(move |group| (kind, group)));
+        for (kind, group) in tries {
             if !group.iter().any(|name| waiting.contains(name)) {
                 continue;
             }
-            let (outcomes, helpers) = by_learning(checker, cache, spec, &group, until);
+            let (outcomes, helpers) = by_learning(checker, cache, spec, group, kind, until);
             for outcome in outcomes {
                 let before = waiting.len();
                 waiting.retain(|name| spec.always(name) != outcome.id);
@@ -828,9 +832,11 @@ fn by_learning<V: Verifier>(
     cache: &ProofCache,
     spec: &LeanSpec,
     invariants: &[&str],
+    kind: Clauses,
     until: Instant,
 ) -> (Vec<Outcome>, Vec<String>) {
-    let key = versioned(spec, "learned", &invariants.join(" "));
+    let what = format!("learned {kind:?}");
+    let key = versioned(spec, &what, &invariants.join(" "));
     let learned = remembered(cache, &key, || {
         if Instant::now() > until {
             return Settled {
@@ -838,7 +844,7 @@ fn by_learning<V: Verifier>(
                 by_lean: false,
             };
         }
-        checker.learned(spec, invariants)
+        checker.learned(spec, invariants, kind)
     });
     let Some((extended, definitions)) = (!learned.is_empty())
         .then(|| spec.with_learned(&learned))
