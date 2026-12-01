@@ -54,6 +54,37 @@ fn a_theorem_resting_on_a_new_axiom_is_refused_where_it_is_stated() {
 }
 
 #[test]
+fn a_proof_cannot_borrow_the_assumption_of_the_finite_search() {
+    let decides = "instance : FormalFinite.Bound := ⟨1⟩\nopen scoped FormalFinite\ntheorem p0 : ∀ n : Nat, n = 0 := by decide\n";
+    for proof in [
+        "theorem p0 : (1 : Nat) = 2 := FormalFinite.assumed\n".to_string(),
+        "theorem p0 : (1 : Nat) = 2 := FormalFinite.Assume.assume\n".to_string(),
+        decides.to_string(),
+        format!("axiom a {{p : Prop}} : p\ninstance : FormalFinite.Assume := ⟨a⟩\n{decides}"),
+    ] {
+        for (name, runner) in runners() {
+            for module in ["FormalFinite", "FormalLearn"] {
+                let result = runner.verify(&format!("import {module}\n\n{proof}"), None);
+                assert!(!result.success, "{name}: {proof}\n{result:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_module_of_formal_rests_on_an_axiom_of_its_own() {
+    for (name, runner) in runners() {
+        for module in ["FormalAudit", "FormalGround", "FormalFinite", "FormalLearn"] {
+            let code = format!(
+                "import {module}\nimport Lean\nopen Lean Elab Command in\nrun_cmd do\n  let env ← getEnv\n  let some at_ := env.getModuleIdx? `{module} | throwError \"no module\"\n  for n in env.header.moduleData[at_.toNat]!.constNames do\n    if let some (.axiomInfo _) := env.find? n then throwError m!\"{{n}}\"\n    for a in ← liftCoreM (collectAxioms n) do\n      unless [``propext, ``Classical.choice, ``Quot.sound].contains a do throwError m!\"{{n}} rests on {{a}}\"\n"
+            );
+            let result = runner.verify(&code, None);
+            assert!(result.success, "{name} {module}: {result:?}");
+        }
+    }
+}
+
+#[test]
 fn an_axiom_used_only_in_an_example_is_still_refused() {
     for (name, runner) in runners() {
         let result = runner.verify(

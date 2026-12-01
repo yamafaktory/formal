@@ -1,0 +1,589 @@
+import FormalFinite
+
+namespace FormalLearn
+open Lean Elab Meta Term FormalFinite
+
+structure Atom (σ : Type) where
+  text : String
+  eval : σ → Array Nat → Bool
+  key : String
+  args : Array Nat
+  shape : Nat
+
+instance {σ : Type} : Inhabited (Atom σ) := ⟨⟨"", fun _ _ => false, "", #[], 0⟩⟩
+
+def Atom.ground {σ : Type} (a : Atom σ) (t : Array Nat) : String :=
+  s!"{a.key} {a.args.map (t[·]!)}"
+
+def tuples (n k : Nat) : List (Array Nat) :=
+  (List.range k).foldl (fun acc _ => acc.flatMap fun t => (List.range n).map fun x => t.push x) [#[]]
+
+abbrev Sorts := Std.HashMap String String
+
+partial def root (m : Sorts) (k : String) : String :=
+  match m.get? k with
+  | some p => if p == k then k else root m p
+  | none => k
+
+def join (m : Sorts) (a b : String) : Sorts :=
+  let (ra, rb) := (root m a, root m b)
+  if ra == rb then m else m.insert ra rb
+
+partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String)) (e : Expr) : MetaM (Option String) := do
+  let unify (a b : Option String) : MetaM Unit := do
+    if let (some a, some b) := (a, b) then r.modify (join · a b)
+  match e with
+  | .mdata _ b => infer st r order b
+  | .fvar id => return some s!"x{id.name}"
+  | .lam n d b bi =>
+    discard <| infer st r order d
+    withLocalDecl n bi d fun x => do discard <| infer st r order (b.instantiate1 x)
+    return none
+  | .forallE n d b bi =>
+    discard <| infer st r order d
+    withLocalDecl n bi d fun x => do discard <| infer st r order (b.instantiate1 x)
+    return none
+  | .letE _ _ v b _ =>
+    discard <| infer st r order v
+    infer st r order (b.instantiate1 v)
+  | .app .. =>
+    let f := e.getAppFn
+    let args := e.getAppArgs
+    let .const n _ := f | do
+      for a in args do discard <| infer st r order a
+      return none
+    if n == ``Eq || n == ``Ne || n == ``LT.lt || n == ``LE.le || n == ``GT.gt || n == ``GE.ge then
+      let k := args.size
+      let a ← infer st r order args[k-2]!
+      let b ← infer st r order args[k-1]!
+      unify a b
+      unless n == ``Eq || n == ``Ne do
+        for side in [a, b] do if let some side := side then order.modify (·.push side)
+      return none
+    if n == ``ite then
+      discard <| infer st r order args[1]!
+      let a ← infer st r order args[args.size-2]!
+      let b ← infer st r order args[args.size-1]!
+      unify a b
+      return a <|> b
+    if n == st ++ `mk then
+      for (field, a) in (getStructureFields (← getEnv) st).zip args do
+        lambdaTelescope a fun xs body => do
+          for h : i in [0:xs.size] do
+            unify (some s!"x{xs[i].fvarId!.name}") (some s!"{field}.{i}")
+          unify (← infer st r order body) (some s!"{field}.r")
+      return none
+    if n.getPrefix == st && (getStructureFields (← getEnv) st).contains (n.componentsRev.headD .anonymous) then
+      let field := n.componentsRev.headD .anonymous
+      for h : i in [1:args.size] do
+        unify (← infer st r order args[i]!) (some s!"{field}.{i-1}")
+      return some s!"{field}.r"
+    for a in args do discard <| infer st r order a
+    return none
+  | .proj s i b =>
+    discard <| infer st r order b
+    if s == st then return (getStructureFields (← getEnv) st)[i]?.map fun f => s!"{f}.r"
+    return none
+  | _ => return none
+
+def together : Nat := 4
+
+structure Shape where
+  counts : Array Nat
+  ordered : Array Bool
+deriving Inhabited
+
+def Shape.vars (h : Shape) : Nat := h.counts.foldl (· + ·) 0
+
+def Shape.blocks (h : Shape) : List (Nat × Nat × Bool) :=
+  (h.counts.toList.zip h.ordered.toList).foldl (fun (out, start) (n, ordered) =>
+    (out ++ [(start, n, ordered)], start + n)) ([], 0) |>.1
+
+def pick (n k : Nat) (ordered : Bool) : List (Array Nat) :=
+  (tuples n k).filter fun t => (List.range k).all fun i => (List.range i).all fun j =>
+    if ordered then t[j]! < t[i]! else t[j]! != t[i]!
+
+def Shape.tuples (h : Shape) (n : Nat) : Array (Array Nat) :=
+  (h.blocks.foldl (fun acc (_, k, ordered) =>
+    acc.flatMap fun t => (pick n k ordered).map fun u => t ++ u) [#[]]).toArray
+
+def Shape.guards (h : Shape) : List String :=
+  h.blocks.flatMap fun (start, n, ordered) =>
+    if ordered then (List.range (n - 1)).map fun i => s!"v{start + i} < v{start + i + 1}"
+    else (List.range n).flatMap fun i => (List.range i).map fun j => s!"v{start + j} ≠ v{start + i}"
+
+def Shape.images (small big : Shape) : List (Array Nat) :=
+  if (small.counts.zip big.counts).all (fun (a, b) => a ≤ b) then
+    (small.blocks.zip big.blocks).foldl (fun acc ((_, k, ordered), (start, n, _)) =>
+      acc.flatMap fun t => (pick n k ordered).map fun u => t ++ u.map (start + ·)) [#[]]
+  else []
+
+def shapes (most : Array Nat) (ordered : Array Bool) (total : Nat) : Array Shape :=
+  let all := most.foldl (fun acc k => acc.flatMap fun c =>
+    (List.range (k + 1)).map fun n => c.push n) [#[]]
+  let all := (all.map fun c => Shape.mk c ordered).filter fun h => h.vars ≤ total
+  ((List.range (total + 1)).flatMap fun n => all.filter fun h => h.vars == n).toArray
+
+structure Lang (σ : Type) where
+  shapes : Array Shape
+  atoms : List (Atom σ)
+
+elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
+  let n ← realizeGlobalConstNoOverload t
+  let k := k.getNat
+  let env ← getEnv
+  let space := n.getPrefix
+  let r ← IO.mkRef ({} : Sorts)
+  let order ← IO.mkRef (#[] : Array String)
+  let called ← IO.mkRef (#[] : Array Name)
+  let flat (v : Expr) : MetaM Expr := Meta.transform v (pre := fun e => do
+    if let some app ← matchMatcherApp? e then return .visit (mkAppN (mkConst `alts) app.alts)
+    if let .const c us := e.getAppFn then
+      if c.getPrefix == space then
+        if let some (.defnInfo info) := env.find? c then
+          called.modify (·.push c)
+          return .visit ((info.value.instantiateLevelParams info.levelParams us).beta e.getAppArgs)
+    return .continue)
+  for c in cs do
+    let c ← realizeGlobalConstNoOverload c
+    if let some v := (← getConstInfo c).value? then
+      discard <| infer n r order (← flat v)
+  let isNat (e : Expr) : MetaM Bool := return (← whnf e).isConstOf ``Nat
+  let mut predicates : Array (Name × Array String × Bool) := #[]
+  for c in ((← called.get).toList.eraseDups.toArray.qsort (·.toString < ·.toString)) do
+    let some (.defnInfo info) := env.find? c | continue
+    let found ← forallTelescope info.type fun xs b => do
+      let some x := xs[0]? | return none
+      unless (← inferType x).isConstOf n && xs.size > 1 do return none
+      unless ← xs.allM (fun x => return (← x.fvarId!.getBinderInfo).isExplicit) do return none
+      let given ← (xs.extract 1 xs.size).allM (fun x => do isNat (← inferType x))
+      unless given do return none
+      let app := mkAppN (mkConst c) xs
+      let bool := (← whnf b).isConstOf ``Bool
+      unless bool do
+        unless b.isProp do return none
+        let .some _ ← trySynthInstance (← mkAppM ``Decidable #[app]) | return none
+      let body ← flat app
+      if (body.find? fun e => (e.isForall && !e.isArrow) || e.isConstOf ``Exists).isSome then return none
+      discard <| infer n r order body
+      return some (xs.extract 1 xs.size |>.map fun x => s!"x{x.fvarId!.name}", bool)
+    if let some (ps, bool) := found then predicates := predicates.push (c, ps, bool)
+  let sorts ← r.get
+  let compared := ((← order.get).map (root sorts)).toList
+  let preds := predicates.map fun (c, ps, bool) => (c, ps.map (root sorts), bool)
+  let mut names : Array String := #[]
+  let mut fields : Array (Name × Array String × Name × String) := #[]
+  for f in getStructureFields env n do
+    let ty ← inferType (mkConst (n ++ f))
+    let (ok, arity, res) ← forallTelescope ty fun xs b => do
+      let ds ← (xs.extract 1 xs.size).mapM fun x => do isNat (← inferType x)
+      return (ds.all id, xs.size - 1, ((← whnf b).constName?).getD .anonymous)
+    unless ok do continue
+    let ps := (List.range arity).toArray.map fun i => root sorts s!"{f}.{i}"
+    let rs := root sorts s!"{f}.r"
+    for p in ps do unless names.contains p do names := names.push p
+    if res == ``Nat then unless names.contains rs do names := names.push rs
+    fields := fields.push (f, ps, res, rs)
+  let preds := preds.filter fun (_, ps, _) => ps.all names.contains
+  let widest (p : String) := (fields.map (·.2.1) ++ preds.map (·.2.1)).foldl (fun m ps => max m (ps.filter (· == p)).size) k
+  let all := shapes (names.map widest) (names.map compared.contains) together
+  let mut out : Array (TSyntax `term) := #[]
+  for (h, at_) in all.toList.zipIdx do
+    let id := quote at_
+    let blocks := h.blocks.toArray
+    let places (p : String) : List Nat := match blocks[names.idxOf p]? with
+      | some (start, n, _) => (List.range n).map (start + ·)
+      | none => []
+    let choices (ps : Array String) : List (Array Nat) :=
+      ps.foldl (fun acc p => acc.flatMap fun t => (places p).map fun i => t.push i) [#[]]
+    let nth (i : Nat) : TermElabM (TSyntax `term) := `(v[$(quote i)]!)
+    for (f, ps, res, rs) in fields do
+      let pid := mkIdent (n ++ f)
+      for vs in choices ps do
+        let args ← vs.mapM nth
+        let base := if vs.isEmpty then s!"s.{f}" else s!"s.{f} {String.intercalate " " (vs.toList.map fun i => s!"v{i}")}"
+        if res == ``Bool then
+          out := out.push (← `(Atom.mk $(quote s!"{base} = true") (fun s v => $pid s $args*) $(quote s!"{f}") $(quote vs) $id))
+        else if res == ``Nat then
+          for w in places rs do
+            out := out.push (← `(Atom.mk $(quote s!"{base} < v{w}") (fun s v => decide ($pid s $args* < v[$(quote w)]!)) $(quote s!"{f}<") $(quote (vs.push w)) $id))
+        else if let some (.inductInfo info) := env.find? res then
+          for c in info.ctors do
+            let .ctorInfo made ← getConstInfo c | continue
+            if made.numFields != 0 then continue
+            let m := mkIdent c
+            out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
+              (fun s v => match ($pid s $args*) with | $m => true | _ => false)
+              $(quote s!"{f}={c}") $(quote vs) $id))
+      if res == ``Bool && holes.getNat != 0 then
+        for hole in List.range ps.size do
+          for vs in choices (ps.eraseIdxIfInBounds hole) do
+            let rest ← vs.mapM nth
+            let args := (rest.extract 0 hole).push (← `(w)) ++ rest.extract hole rest.size
+            let shown := vs.toList.map (fun i => s!"v{i}")
+            let shown := shown.take hole ++ ["w"] ++ shown.drop hole
+            out := out.push (← `(Atom.mk $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
+              (fun s v => (List.range bound).any fun w => $pid s $args*)
+              $(quote s!"∃{f}{hole}") $(quote vs) $id))
+    for (c, ps, bool) in preds do
+      for vs in choices ps do
+        let args ← vs.mapM nth
+        let base := s!"_root_.{c} s {String.intercalate " " (vs.toList.map fun i => s!"v{i}")}"
+        let shown := if bool then s!"{base} = true" else base
+        out := out.push (← `(Atom.mk $(quote shown) (fun s v => decide ($(mkIdent c) s $args*)) $(quote s!"{c}") $(quote vs) $id))
+  let mut shown : Array (TSyntax `term) := #[]
+  for h in all do shown := shown.push (← `(Shape.mk $(quote h.counts) $(quote h.ordered)))
+  let mut listed ← `([])
+  for part in List.range (out.size / 100 + 1) do
+    listed ← `($listed ++ [$(out.extract (part * 100) (part * 100 + 100)),*])
+  elabTerm (← `(Lang.mk #[$shown,*] ($listed))) none
+
+def text {σ : Type} (lang : Lang σ) (c : List (Nat × Bool)) : String :=
+  let atoms := lang.atoms.toArray
+  let lits := c.map fun (i, p) => if p then atoms[i]!.text else s!"¬({atoms[i]!.text})"
+  let body := " ∨ ".intercalate lits
+  let shape := (lang.shapes)[match c with | (i, _) :: _ => atoms[i]!.shape | [] => 0]!
+  let vars := (List.range shape.vars).map fun i => s!"v{i}"
+  if vars.isEmpty then body
+  else s!"∀ {" ".intercalate vars} : Nat, {String.join (shape.guards.map (· ++ " → "))}({body})"
+
+class Draw (α : Type) where
+  count : Nat
+  nth : Nat → α
+  vary : Nat → α → α := fun i _ => nth (i % count)
+
+instance (priority := low) {α : Type} [Samples α] : Draw (Option α) :=
+  { count := (Samples.all (α := Option α)).length, nth := fun i => ((Samples.all (α := Option α))[i]?).join }
+
+def drawn {α : Type} (a : α) (rest : List α) : Draw α :=
+  { count := rest.length + 1, nth := fun i => (a :: rest).getD i a }
+
+instance [Bound] : Draw Nat := drawn 0 ((List.range bound).drop 1)
+instance [Bound] : Draw Int := drawn 0 ((Samples.all (α := Int)).drop 1)
+instance : Draw Bool := drawn false [true]
+instance {α β : Type} [Draw α] [Draw β] : Draw (α × β) :=
+  ⟨Draw.count α * Draw.count β, fun i =>
+    (Draw.nth (i % Draw.count α), Draw.nth (i / Draw.count α)),
+    fun i (a, b) => if i % 2 == 0 then (Draw.vary (i / 2) a, b) else (a, Draw.vary (i / 2) b)⟩
+instance [Bound] {β : Type} [Draw β] : Draw (Nat → β) :=
+  ⟨Draw.count β ^ bound, fun i n =>
+    if n < bound then Draw.nth (i / Draw.count β ^ n % Draw.count β) else Draw.nth 0,
+    fun i f n => if n == i % bound then Draw.vary (i / bound) (f n) else f n⟩
+
+elab "formal_draw " t:ident : term => do
+  let n ← realizeGlobalConstNoOverload t
+  let .inductInfo info ← getConstInfo n | throwError "not an inductive type"
+  let ctors ← info.ctors.mapM getConstInfoCtor
+  let type ← mkAppM ``Draw #[mkConst n]
+  if ctors.all (·.numFields == 0) then
+    let all ← ctors.toArray.mapM fun c => `($(mkIdent c.name))
+    if h : 0 < all.size then
+      elabTerm (← `(drawn $(all[0]) [$(all.extract 1 all.size),*])) (some type)
+    else throwError "an empty type"
+  else
+    let [ctor] := ctors | throwError "several constructors that take arguments"
+    let types ← forallTelescope (← inferType (mkConst ctor.name)) fun xs _ => xs.mapM fun x => inferType x
+    let mut made : TSyntax `term ← `($(mkIdent ctor.name))
+    let mut rest : TSyntax `term ← `(i)
+    let mut total : TSyntax `term ← `(1)
+    for ty in types do
+      let ty ← exprToSyntax ty
+      made ← `($made (Draw.nth ($rest % Draw.count $ty)))
+      rest ← `($rest / Draw.count $ty)
+      total ← `($total * Draw.count $ty)
+    let fields := (List.range types.size).toArray.map fun j => mkIdent (.mkSimple s!"x{j}")
+    let one (j : Nat) : TermElabM (TSyntax `term) := do
+      let args ← fields.mapIdxM fun at_ x => if at_ == j then `(Draw.vary (i / $(quote types.size)) $x) else `($x)
+      `($(mkIdent ctor.name) $args*)
+    let mut varied ← one 0
+    for j in List.range types.size do
+      let here ← one j
+      varied ← `(if i % $(quote types.size) == $(quote j) then $here else $varied)
+    let body ← `(Draw.mk $total (fun i => $made) (fun i s => match s with | $(mkIdent ctor.name) $fields* => $varied))
+    elabTerm body (some type)
+
+def mixed (i : Nat) : Nat :=
+  let word := fun (k : Nat) =>
+    let a : UInt64 := UInt64.ofNat (4 * i + k) * 0x9E3779B97F4A7C15
+    let b := (a ^^^ (a >>> 30)) * 0xBF58476D1CE4E5B9
+    let c := (b ^^^ (b >>> 27)) * 0x94D049BB133111EB
+    (c ^^^ (c >>> 31)).toNat
+  (List.range 4).foldl (fun acc k => (acc <<< 64) ||| word k) 0
+
+def draw (σ : Type) [Draw σ] (most : Nat) : Array σ :=
+  let n := Draw.count σ
+  (Array.range (min n most)).map fun i => Draw.nth (if n ≤ most then i else mixed i % n)
+
+def near {σ : Type} [Draw σ] (reached : Array σ) (most : Nat) : Array σ :=
+  if reached.isEmpty then #[] else
+  (Array.range most).filterMap fun i => (reached[mixed (2 * i) % reached.size]?).map fun s =>
+    (List.range (1 + i % 2)).foldl (fun s k => Draw.vary (mixed (2 * i + 1 + k * most * 2)) s) s
+
+def pack {σ : Type} (states : Array σ) (f : σ → Bool) : Nat := Id.run do
+  let mut out := 0
+  let mut part := 0
+  let mut shift := 0
+  let mut n := 0
+  for s in states do
+    if f s then part := part ||| (1 <<< n)
+    n := n + 1
+    if n == 256 then
+      out := out ||| (part <<< shift)
+      shift := shift + 256
+      part := 0
+      n := 0
+  return out ||| (part <<< shift)
+
+def count (bits width : Nat) : Nat := Id.run do
+  let mut total := 0
+  let mut rest := bits
+  for _ in [0 : width / 64 + 1] do
+    let mut x : UInt64 := UInt64.ofNat (rest % 18446744073709551616)
+    let m1 : UInt64 := 0x5555555555555555
+    let m2 : UInt64 := 0x3333333333333333
+    let m4 : UInt64 := 0x0f0f0f0f0f0f0f0f
+    let h : UInt64 := 0x0101010101010101
+    x := x - ((x >>> 1) &&& m1)
+    x := (x &&& m2) + ((x >>> 2) &&& m2)
+    x := (x + (x >>> 4)) &&& m4
+    total := total + ((x * h) >>> 56).toNat
+    rest := rest >>> 64
+  return total
+
+def sample {σ : Type} (all : Array σ) (most : Nat) : Array σ :=
+  let n := all.size
+  if n ≤ most then all else (Array.range most).filterMap fun i => all[(i * 7919 + 13) % n]?
+
+abbrev Clause := List (Nat × Bool)
+
+def table [Bound] {σ : Type} (lang : Lang σ) (states : Array σ) : Array (Array Nat) := Id.run do
+  let tuples := lang.shapes.map (·.tuples bound)
+  let mut memo : Std.HashMap String Nat := ∅
+  let mut out := #[]
+  for a in lang.atoms do
+    let mut row := #[]
+    for t in tuples[a.shape]! do
+      let key := a.ground t
+      match memo.get? key with
+      | some b => row := row.push b
+      | none =>
+        let b := pack states fun s => a.eval s t
+        memo := memo.insert key b
+        row := row.push b
+    out := out.push row
+  return out
+
+def truth (full : Nat) (tab : Array (Array Nat)) (c : Clause) : Nat :=
+  let width := match c with | (i, _) :: _ => (tab.getD i #[]).size | [] => 0
+  (List.range width).foldl (fun acc t =>
+    if acc == 0 then 0 else
+    acc &&& c.foldl (fun o (i, p) =>
+      let b := (tab.getD i #[]).getD t 0
+      o ||| (if p then b else full ^^^ b)) 0) full
+
+abbrev Names := Std.HashMap (Nat × String) Nat
+
+def Lang.names {σ : Type} (lang : Lang σ) : Names :=
+  lang.atoms.zipIdx.foldl (fun m (a, i) =>
+    m.insert (a.shape, a.ground (Array.range ((lang.shapes[a.shape]!).vars))) i) ∅
+
+def Lang.renamed {σ : Type} (lang : Lang σ) (names : Names) (atoms : Array (Atom σ)) (to : Nat)
+    (image : Array Nat) (c : Clause) : Option Clause :=
+  let moved := c.filterMap fun (i, p) =>
+    (names.get? (to, atoms[i]!.ground image)).map fun j => (j, p)
+  if moved.length == c.length then some moved else none
+
+def same (c d : Clause) : Bool := c.length == d.length && c.all d.contains
+
+def Lang.mirrors {σ : Type} (lang : Lang σ) (cs : Array Clause) (chosen : List Nat) : List Nat :=
+  let names := lang.names
+  let atoms := lang.atoms.toArray
+  chosen.foldl (fun out i =>
+    match cs.getD i [] with
+    | [] => out
+    | (a, p) :: rest =>
+      let at_ := atoms[a]!.shape
+      let images := (lang.shapes[at_]!).blocks.foldl (fun acc (start, n, _) =>
+        acc.flatMap fun t => (pick n n false).map fun u => t ++ u.map (start + ·)) [#[]]
+      images.foldl (fun out image =>
+        match lang.renamed names atoms at_ image ((a, p) :: rest) with
+        | none => out
+        | some c => match cs.findIdx? (same c) with
+          | some j => if out.contains j then out else out ++ [j]
+          | none => out) out) chosen
+
+def clauses [Bound] {σ : Type} (lang : Lang σ) (reached : Array σ) (longest : Nat) : Array Clause := Id.run do
+  let atoms := lang.atoms.toArray
+  let tab := table lang reached
+  let wide := reached.size
+  let names := lang.names
+  let mut found : Array Clause := #[]
+  let mut known : Array (Array Clause) := lang.shapes.map fun _ => #[]
+  for (h, at_) in lang.shapes.toList.zipIdx do
+    let width := (h.tuples bound).size
+    if width == 0 then continue
+    let full := 2 ^ (wide * width) - 1
+    let own := (Array.range atoms.size).filter fun i => atoms[i]!.shape == at_
+    let lits : Array (Nat × Bool × Nat) := own.flatMap fun i =>
+      let b := (tab.getD i #[]).foldr (fun part acc => (acc <<< wide) ||| part) 0
+      #[(i, true, b), (i, false, full ^^^ b)]
+    let mut level : Array (Clause × Nat × Nat) := #[([], 0, 0)]
+    for _ in [0:longest] do
+      let mut next : Array (Clause × Nat × Nat) := #[]
+      for (c, from_, b) in level do
+        for x in [from_:lits.size] do
+          let (i, p, bx) := lits[x]!
+          if c.any (·.1 == i) then continue
+          let u := b ||| bx
+          if u == b then continue
+          let c' := c ++ [(i, p)]
+          if u != full then
+            next := next.push (c', x + 1, u)
+          else
+            let used := (c'.flatMap fun (i, _) => atoms[i]!.args.toList).eraseDups
+            if used.length == h.vars && !known[at_]!.any (fun d => d.all c'.contains) then
+              found := found.push c'
+              for (big, to) in lang.shapes.toList.zipIdx do
+                if to < at_ then continue
+                for image in h.images big do
+                  if let some moved := lang.renamed names atoms to image c' then
+                    known := known.modify to (·.push moved)
+      level := next
+      if level.size * lits.size > 300000 then break
+  return found
+
+def blocking [Bound] {σ : Type} (lang : Lang σ) (states : Array σ) (cs : Array Clause) : Array Clause :=
+  let full := 2 ^ states.size - 1
+  let tab := table lang states
+  cs.filter fun c => truth full tab c != full
+
+def moves {σ α : Type} [BEq σ] (states : Array σ) (step : σ → α → σ) (actions : List α) :
+    Array (σ × σ) :=
+  let chunk := states.size / 8 + 1
+  let parts := (List.range 8).map fun i => Task.spawn fun _ =>
+    (states.extract (i * chunk) (i * chunk + chunk)).flatMap fun s => actions.foldl (fun out a =>
+      let t := step s a
+      if t == s then out else out.push (s, t)) #[]
+  parts.foldl (fun out part => out ++ part.get) #[]
+
+def choose [Bound] {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (actions : List α)
+    (target : σ → Bool) (lang : Lang σ) (cs : Array Clause) (most rounds : Nat) :
+    List Nat := Id.run do
+  let mut chosen : List Nat := []
+  let mut pool := all.filter target
+  for pass in [0:3] do
+    let moved := moves (sample pool most) step actions
+    let n := moved.size
+    let full := 2 ^ n - 1
+    let after := moved.map (·.2)
+    let before := Task.spawn fun _ => table lang (moved.map (·.1))
+    let post := table lang after
+    let pre := before.get
+    let preC := cs.map (truth full pre)
+    if preC.foldl (· &&& ·) full &&& (full ^^^ pack after target) != 0 then return []
+    let mut okPre := chosen.foldl (fun b i => b &&& preC.getD i full) full
+    let mut okPost := chosen.foldl (fun b i => b &&& truth full post (cs.getD i [])) (pack after target)
+    for _ in [0:rounds] do
+      let bad := okPre &&& (full ^^^ okPost)
+      if bad == 0 then break
+      let mut best := (0, 0)
+      for i in [0:cs.size] do
+        let hit := count (bad &&& (full ^^^ preC.getD i full)) n
+        if hit > best.2 then best := (i, hit)
+      if best.2 == 0 then return chosen
+      chosen := chosen ++ [best.1]
+      okPre := okPre &&& preC.getD best.1 full
+      okPost := okPost &&& truth full post (cs.getD best.1 [])
+    if pass == 2 || pool.size ≤ most then break
+    let part := table lang pool
+    let whole := 2 ^ pool.size - 1
+    let kept := chosen.foldl (fun b i => b &&& truth whole part (cs.getD i [])) whole
+    pool := ((Array.range pool.size).zip pool).filterMap fun (i, s) =>
+      if kept.testBit i then some s else none
+  return chosen
+
+def levels {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
+    (depth budget : Nat) : Array (Array σ) := Id.run do
+  let mut seen : Std.HashSet σ := (∅ : Std.HashSet σ).insert init
+  let mut all := #[init]
+  let mut frontier := #[init]
+  let mut out := #[all]
+  for _ in [0:depth] do
+    let mut next := #[]
+    for s in frontier do
+      for a in actions do
+        let t := step s a
+        unless t == s || seen.contains t || all.size > budget do
+          seen := seen.insert t
+          all := all.push t
+          next := next.push t
+    frontier := next
+    out := out.push all
+  return out
+
+def runs {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : Array α)
+    (known : Array σ) (count length : Nat) : Array σ := Id.run do
+  let mut seen : Std.HashSet σ := known.foldl (·.insert ·) ∅
+  let mut out := known
+  for run in [0:count] do
+    let mut s := init
+    for at_ in [0:length] do
+      for try_ in [0:30] do
+        let some a := actions[mixed (30 * (run * length + at_) + try_) % actions.size]? | break
+        let t := step s a
+        if t == s then continue
+        s := t
+        unless seen.contains t do
+          seen := seen.insert t
+          out := out.push t
+        break
+  return out
+
+def reach {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
+    (budget : Nat) : Array σ :=
+  let all := (levels init step actions budget budget).back!
+  if all.size ≤ budget then all else runs init step actions.toArray all 100 30
+
+def layersOf (n : Nat) (pre post : Array (Array Nat)) (targetPre targetPost : Nat)
+    (cands : Array (Array Clause)) (depth rounds : Nat) : Option (List (List Clause)) := Id.run do
+  let full := 2 ^ n - 1
+  let mut goal : List Clause := []
+  let mut out : List (List Clause) := [[]]
+  for back in [0:depth] do
+    let i := depth - 1 - back
+    let lasting := cands.getD (cands.size - 1) #[]
+    let cs := lasting ++ cands.getD i #[]
+    let bads := full ^^^ goal.foldl (fun b c => b &&& truth full post c) targetPost
+    let preC := cs.map (truth full pre)
+    let mut okPre := targetPre
+    let mut chosen : List Nat := []
+    for _ in [0:rounds] do
+      let bad := okPre &&& bads
+      if bad == 0 then break
+      let mut best := (0, 0)
+      for j in [0:cs.size] do
+        if j == lasting.size && best.2 > 0 then break
+        let hit := count (bad &&& (full ^^^ preC.getD j full)) n
+        if hit > best.2 then best := (j, hit)
+      if best.2 == 0 then return none
+      chosen := chosen ++ [best.1]
+      okPre := okPre &&& preC.getD best.1 full
+    if okPre &&& bads != 0 then return none
+    goal := chosen.map fun j => cs.getD j []
+    out := goal :: out
+  return some out
+
+def layers [Bound] {σ α : Type} [BEq σ] (states : Array σ) (step : σ → α → σ) (actions : List α)
+    (target : σ → Bool) (lang : Lang σ) (cands : Array (Array Clause)) (depth rounds : Nat) :
+    Option (List (List Clause)) :=
+  let pairs := moves states step actions ++ states.map fun s => (s, s)
+  let after := pairs.map (·.2)
+  let before := Task.spawn fun _ => table lang (pairs.map (·.1))
+  let post := table lang after
+  let pre := before.get
+  let targetPre := pack (pairs.map (·.1)) target
+  let targetPost := pack after target
+  (List.range depth).findSome? fun back =>
+    layersOf pairs.size pre post targetPre targetPost cands (depth - back) rounds
+
+end FormalLearn

@@ -57,7 +57,12 @@ fn unaudited_error() -> LeanError {
     }
 }
 
-pub(crate) const GROUND: (&str, &str) = ("FormalGround", include_str!("../lean/FormalGround.lean"));
+pub(crate) const MODULES: [(&str, &str); 4] = [
+    (MODULE, MODULE_SOURCE),
+    ("FormalGround", include_str!("../lean/FormalGround.lean")),
+    ("FormalFinite", include_str!("../lean/FormalFinite.lean")),
+    ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
+];
 
 /// The verdict on a file whose audit could not have run.
 #[must_use]

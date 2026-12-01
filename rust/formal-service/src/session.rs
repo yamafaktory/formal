@@ -492,8 +492,11 @@ impl Session {
         let mut learned = Vec::new();
         let tries = [Clauses::Plain, Clauses::Existential]
             .into_iter()
-            .flat_map(|kind| groups.iter().map(move |group| (kind, group)));
-        for (kind, group) in tries {
+            .flat_map(|kind| {
+                let until = Instant::now() + LEARNING_BUDGET;
+                groups.iter().map(move |group| (kind, group, until))
+            });
+        for (kind, group, until) in tries {
             if !group.iter().any(|name| waiting.contains(name)) {
                 continue;
             }

@@ -375,6 +375,16 @@ fn a_spec_that_imports_another_spec_proves_against_its_definitions() {
 const BOUNDED: &str = "namespace Bounded\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨min (s.count + 1) 2⟩\n  | .reset => ⟨0⟩\n\ndef count_at_most_two : State → Prop := fun s => s.count ≤ 2\n\ndef count_below_two : State → Prop := fun s => s.count < 2\n\nend Bounded\n";
 
 #[test]
+fn the_layered_bound_reaches_every_list_of_ten_actions() {
+    let Some(runner) = runner() else { return };
+    let machine = repository().join("tests/fixtures/machines/RicartAgrawalaSafety.lean");
+    let spec = load(&machine);
+    let table = Table::shipped().expect("the shipped table is valid");
+    let bound = Checker::new(&runner, table).symbolic(&spec, "mutex");
+    assert_eq!((bound.found, bound.by_lean), (10, true));
+}
+
+#[test]
 fn an_invariant_of_a_machine_holds_in_every_reachable_state_and_a_false_one_never_does() {
     let Some(runner) = runner() else {
         return;

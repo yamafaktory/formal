@@ -51,7 +51,7 @@ const LEARN_SIZE: u32 = 3;
 
 const CHOOSE_SIZES: [u32; 2] = [2, 3];
 
-const LEARN_TIMEOUT: Duration = Duration::from_secs(40);
+const LEARN_TIMEOUT: Duration = Duration::from_mins(1);
 
 pub(crate) const FINITE_SIZES: [u32; 2] = [2, 4];
 

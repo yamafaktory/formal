@@ -1,13 +1,22 @@
+import Lean
+import Std.Data.HashSet
+
 namespace FormalFinite
 open Lean Elab Meta Term
 
-axiom assumed {p : Prop} : p
+class Bound where
+  bound : Nat
+
+export Bound (bound)
+
+class Assume where
+  assume : ∀ {p : Prop}, p
 
 class Samples (α : Type) where
   all : List α
 
-instance : Samples Nat := ⟨List.range size⟩
-instance : Samples Int := ⟨(List.range size).map Int.ofNat ++ [-1]⟩
+instance [Bound] : Samples Nat := ⟨List.range bound⟩
+instance [Bound] : Samples Int := ⟨(List.range bound).map Int.ofNat ++ [-1]⟩
 instance : Samples Bool := ⟨[false, true]⟩
 instance : Samples Unit := ⟨[()]⟩
 instance {n : Nat} : Samples (Fin n) := ⟨List.finRange n⟩
@@ -15,12 +24,12 @@ instance {α : Type} [Samples α] : Samples (Option α) := ⟨none :: Samples.al
 instance {α β : Type} [Samples α] [Samples β] : Samples (α × β) :=
   ⟨Samples.all.flatMap fun a => Samples.all.map fun b => (a, b)⟩
 
-scoped instance (priority := high) {α : Type} [Samples α] {p : α → Prop} [DecidablePred p] :
+scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop} [DecidablePred p] :
     Decidable (∀ a, p a) :=
-  if Samples.all.all (fun a => decide (p a)) then isTrue assumed else isFalse assumed
-scoped instance (priority := high) {α : Type} [Samples α] {p : α → Prop} [DecidablePred p] :
+  if Samples.all.all (fun a => decide (p a)) then isTrue Assume.assume else isFalse Assume.assume
+scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop} [DecidablePred p] :
     Decidable (∃ a, p a) :=
-  if Samples.all.any (fun a => decide (p a)) then isTrue assumed else isFalse assumed
+  if Samples.all.any (fun a => decide (p a)) then isTrue Assume.assume else isFalse Assume.assume
 scoped instance (priority := high) {α β : Type} [Samples α] [BEq β] : BEq (α → β) :=
   ⟨fun f g => Samples.all.all fun a => f a == g a⟩
 scoped instance (priority := high) {α β : Type} [Samples α] [Hashable β] : Hashable (α → β) :=
@@ -58,7 +67,7 @@ def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α →
     for (s, trace) in frontier do
       for a in actions do
         let t := step s a
-        if !seen.contains t then
+        if t != s && !seen.contains t then
           seen := seen.insert t
           if let some w := broken t then return some (trace ++ [a], w)
           if seen.size > budget then return none
