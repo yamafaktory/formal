@@ -329,7 +329,7 @@ const FINITE_MARK: &str = "formal-finite";
 
 const FINITE_BUDGET: u32 = 30_000;
 
-const FINITE_DEPTH: u32 = 8;
+const FINITE_DEPTH: u32 = 12;
 
 const LEARN_VARS: u32 = 2;
 
@@ -359,9 +359,11 @@ const START: &str = "formal_start";
 
 const GROUND: &str = "FormalGround";
 
-const CLOSE_START: &str = "first | (simp; done) | (decide; done) | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done)";
+const INDUCTION_HEARTBEATS: u32 = 2_000_000;
 
-const CLOSE: &str = "first | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done)";
+const CLOSE_START: &str = "first | (simp; done) | (decide; done) | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done)";
+
+const CLOSE: &str = "first | assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done)";
 
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
@@ -1957,7 +1959,7 @@ impl LeanSpec {
     fn opened(&self) -> [String; 2] {
         let simp = |names: Vec<String>| {
             format!(
-                "(try set_option linter.unusedSimpArgs false in simp only [{}] at *)",
+                "set_option linter.unusedSimpArgs false in simp only [{}] at *",
                 names.join(", ")
             )
         };
@@ -1975,18 +1977,15 @@ impl LeanSpec {
     }
 
     fn by_cases(&self, cases: &str, close: &str) -> String {
-        let tries: Vec<String> = self
-            .opened()
-            .iter()
-            .flat_map(|opened| {
-                let rest = format!("{opened} <;> (repeat' split) <;> {close}");
-                let split = (!cases.is_empty()).then(|| format!("({cases} <;> {rest})"));
-                split
-                    .into_iter()
-                    .chain(std::iter::once(format!("({rest})")))
-            })
-            .collect();
-        format!("first | {}", tries.join(" | "))
+        let [own, every] = self.opened();
+        let rest = format!(
+            "(try {own}) <;> (repeat' split) <;> first | ({close}) | ({every} <;> (repeat' split) <;> {close})"
+        );
+        if cases.is_empty() {
+            format!("({rest})")
+        } else {
+            format!("first | ({cases} <;> {rest}) | ({rest})")
+        }
     }
 
     fn after_spec(&self, modules: &[&str]) -> Vec<String> {
@@ -2017,7 +2016,7 @@ impl LeanSpec {
         format!(
             "theorem _root_.{namespace}.{name}.{START} : _root_.{namespace}.{name} _root_.{namespace}.init := by\n  \
              {}\n\
-             theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
+             set_option maxHeartbeats {INDUCTION_HEARTBEATS} in theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
              {split}{}",
             self.by_cases("", CLOSE_START),
             self.by_cases("cases a", CLOSE)
@@ -2117,6 +2116,7 @@ impl LeanSpec {
         lines.push(format!("def FormalFinite.size : Nat := {size}"));
         lines.push(FINITE_HELPERS.to_string());
         lines.extend(helpers.iter().map(ToString::to_string));
+        lines.push("set_option synthInstance.maxSize 2000".to_string());
         lines.push("open scoped FormalFinite".to_string());
         lines.push(blanked(&softened, &soft_imports));
         lines.extend(self.deriving(Some(machine), &["Repr"], ""));
@@ -2629,11 +2629,17 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
 }
 
 fn softened(source: &str) -> String {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    pattern(&PATTERN, || {
+    static CLASSICAL: OnceLock<Regex> = OnceLock::new();
+    static PREDICATE: OnceLock<Regex> = OnceLock::new();
+    let computable = pattern(&CLASSICAL, || {
         r"\bnoncomputable\b|\bopen[ \t]+Classical[ \t]+in\b".to_string()
     })
-    .replace_all(source.trim_start_matches('\u{feff}'), "")
+    .replace_all(source.trim_start_matches('\u{feff}'), "");
+    pattern(&PREDICATE, || {
+        r"(?m)^([ \t]*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected)\s+)*)def(\s[^=]*?\bProp\s*:=)"
+            .to_string()
+    })
+    .replace_all(&computable, "${1}abbrev${2}")
     .into_owned()
 }
 
@@ -3930,6 +3936,30 @@ mod tests {
                 !soft.contains("noncomputable") && !soft.contains("Classical"),
                 "{soft}"
             );
+        }
+    }
+
+    #[test]
+    fn the_softened_copy_lets_lean_decide_a_helper_predicate() {
+        for (spelled, soft) in [
+            (
+                "def near (a b : Nat) : Prop := a = b",
+                "abbrev near (a b : Nat) : Prop := a = b",
+            ),
+            (
+                "noncomputable def near (a b : Nat) :\n    Prop :=\n  a = b",
+                " abbrev near (a b : Nat) :\n    Prop :=\n  a = b",
+            ),
+            (
+                "def near : Nat → Prop := fun _ => True",
+                "abbrev near : Nat → Prop := fun _ => True",
+            ),
+            (
+                "def two : Nat := 2\ndef near : Prop := True",
+                "def two : Nat := 2\nabbrev near : Prop := True",
+            ),
+        ] {
+            assert_eq!(softened(spelled), soft);
         }
     }
 

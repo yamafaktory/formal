@@ -89,8 +89,19 @@ def instances (links : Links) (ground : Slots) (h : Expr) (negated : Bool) : Met
       if acc.size > 600 then acc := acc.extract 0 600
     return acc.map fun args => mkAppN h args
 
+partial def splitAll (g : MVarId) : MetaM MVarId := g.withContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    if (← instantiateMVars d.type).isAppOfArity ``And 2 then
+      let name := d.userName
+      let #[made] ← g.cases d.fvarId #[{ varNames := [name, name] }] | return g
+      return ← splitAll made.mvarId
+  return g
+
 elab "formal_ground" : tactic => do
-  liftMetaTactic fun g => g.withContext do
+  liftMetaTactic fun g => do
+    let g ← splitAll g
+    g.withContext do
     let mut quantified : Array Expr := #[]
     let mut ground : Array Expr := #[← instantiateMVars (← g.getType)]
     for d in ← getLCtx do
@@ -115,17 +126,6 @@ elab "formal_ground" : tactic => do
       unless (← h.fvarId!.getUserName) == `formal_goal do goal ← goal.tryClear h.fvarId!
     return [goal]
 
-partial def splitGoal (g : MVarId) : MetaM MVarId := g.withContext do
-  for d in ← getLCtx do
-    if d.isImplementationDetail || d.userName != `formal_goal then continue
-    if (← instantiateMVars d.type).isAppOfArity ``And 2 then
-      let #[made] ← g.cases d.fvarId #[{ varNames := [`formal_goal, `formal_goal] }] | return g
-      return ← splitGoal made.mvarId
-  return g
-
-elab "formal_split" : tactic => do
-  liftMetaTactic fun g => return [← splitGoal g]
-
 elab "formal_exists" : tactic => do
   let target ← instantiateMVars (← getMainTarget)
   unless (target.find? (·.isConstOf ``Exists)).isSome do throwError "no existential goal"
@@ -136,7 +136,6 @@ macro "formal_negate" : tactic => do
     (formal_exists
      apply Classical.byContradiction
      intro $goal:ident
-     (try simp only [not_or, not_exists] at $goal:ident)
-     formal_split))
+     (try simp only [not_or, not_exists] at $goal:ident)))
 
 end FormalGround
