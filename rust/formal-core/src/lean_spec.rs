@@ -3,20 +3,35 @@
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, PathBuf},
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::OnceLock,
 };
 
 use regex::Regex;
 
 use crate::{
-    lean_text::{Import, imports, runs_code, without_comments},
+    lean_text::{
+        Import,
+        imports,
+        runs_code,
+        without_comments,
+    },
     proof_cache::{
-        lean_spec_answers_key, lean_spec_attempt_key, lean_spec_key, lean_spec_search_key,
+        lean_spec_answers_key,
+        lean_spec_attempt_key,
+        lean_spec_key,
+        lean_spec_search_key,
     },
     property::PropertySpec,
     pystr,
-    specs::{SpecError, expanduser, require_absolute},
+    specs::{
+        SpecError,
+        expanduser,
+        require_absolute,
+    },
 };
 
 /// The command, defined before every proof, that requires `<id>.holds` to state `<id>`.

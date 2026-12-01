@@ -5,7 +5,10 @@
 use formal_lean::{
     audit::UNAUDITED,
     run::Runner,
-    verifier::{BatchEntry, LeanResult},
+    verifier::{
+        BatchEntry,
+        LeanResult,
+    },
     warm::repl_bin,
 };
 

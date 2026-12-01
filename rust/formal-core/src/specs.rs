@@ -17,13 +17,19 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::{proof_cache::normalise_code, property::PropertySpec};
+use crate::{
+    proof_cache::normalise_code,
+    property::PropertySpec,
+};
 
 /// The spec format this formal understands.
 pub const SPEC_VERSION: u64 = 1;

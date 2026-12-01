@@ -10,12 +10,18 @@ use std::{
     fs,
     path::Path,
     sync::OnceLock,
-    time::{Duration, SystemTime},
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use formal_core::{
     hints::Table,
-    lean_text::{self, runs_code},
+    lean_text::{
+        self,
+        runs_code,
+    },
     pystr,
 };
 use regex::Regex;
@@ -527,7 +533,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::{fs::File, time::UNIX_EPOCH};
+    use std::{
+        fs::File,
+        time::UNIX_EPOCH,
+    };
 
     use tempfile::TempDir;
 

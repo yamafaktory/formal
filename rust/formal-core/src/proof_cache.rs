@@ -10,8 +10,14 @@
 
 use std::sync::OnceLock;
 
-use regex::{Captures, Regex};
-use sha2::{Digest, Sha256};
+use regex::{
+    Captures,
+    Regex,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 
 use crate::pystr;
 

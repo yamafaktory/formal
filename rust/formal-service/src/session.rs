@@ -11,27 +11,62 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+        SystemTime,
+        UNIX_EPOCH,
+    },
 };
 
 use formal_core::{
     lean_spec::{
-        Answer, Bound, Broken, Clauses, Compared, Difference, Evaluated, Explored, Inductive,
-        LeanSpec, Refutation, read_evaluation, read_exploration, read_induction, read_search,
+        Answer,
+        Bound,
+        Broken,
+        Clauses,
+        Compared,
+        Difference,
+        Evaluated,
+        Explored,
+        Inductive,
+        LeanSpec,
+        Refutation,
+        read_evaluation,
+        read_exploration,
+        read_induction,
+        read_search,
     },
-    property::{PropertyResult, PropertySpec},
+    property::{
+        PropertyResult,
+        PropertySpec,
+    },
 };
 use formal_lean::{
     env::Env,
-    logger::{Tag, log},
+    logger::{
+        Tag,
+        log,
+    },
 };
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
     cache::ProofCache,
-    checker::{Checker, Outcome, Settled, Submission, Verifier, can_cache, learned_names},
+    checker::{
+        Checker,
+        Outcome,
+        Settled,
+        Submission,
+        Verifier,
+        can_cache,
+        learned_names,
+    },
 };
 
 const LEARNING_BUDGET: Duration = Duration::from_mins(1);

@@ -15,7 +15,10 @@
 //! The question this answers is only "does it still say the same thing".
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     path::PathBuf,
 };

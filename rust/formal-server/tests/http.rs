@@ -7,23 +7,41 @@
 //! Nothing here checks a proof: that needs Lean, and what is being tested is the
 //! routing, the refusals and the shapes.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
     body::Body,
-    http::{Request, StatusCode},
+    http::{
+        Request,
+        StatusCode,
+    },
 };
 use formal_lean::{
     paths::Paths,
     run::Runner,
-    sandbox::{Mode, Sandbox},
+    sandbox::{
+        Mode,
+        Sandbox,
+    },
     toolchain::Toolchain,
 };
-use formal_server::{AppState, router};
-use formal_service::{cache::ProofCache, session::Sessions};
+use formal_server::{
+    AppState,
+    router,
+};
+use formal_service::{
+    cache::ProofCache,
+    session::Sessions,
+};
 use http_body_util::BodyExt;
-use serde_json::{Value, json};
+use serde_json::{
+    Value,
+    json,
+};
 use tempfile::TempDir;
 use tower::ServiceExt;
 

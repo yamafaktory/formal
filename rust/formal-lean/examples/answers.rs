@@ -2,10 +2,17 @@
 //! `answers <spec> <inputs.json> <answers.json>`. formal's CI gives it to the GitHub
 //! Action as its `answers` command.
 
-use std::{env, fs, process::ExitCode};
+use std::{
+    env,
+    fs,
+    process::ExitCode,
+};
 
 use formal_core::lean_spec::LeanSpec;
-use serde_json::{Map, Value};
+use serde_json::{
+    Map,
+    Value,
+};
 
 #[path = "../tests/support/answer.rs"]
 mod answer;

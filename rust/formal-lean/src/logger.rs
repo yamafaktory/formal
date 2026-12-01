@@ -1,8 +1,15 @@
 //! Tagged lines on stderr, coloured when someone is there to see them.
 
 use std::{
-    io::{IsTerminal, Write, stderr},
-    sync::atomic::{AtomicBool, Ordering},
+    io::{
+        IsTerminal,
+        Write,
+        stderr,
+    },
+    sync::atomic::{
+        AtomicBool,
+        Ordering,
+    },
 };
 
 static SILENT: AtomicBool = AtomicBool::new(false);

@@ -7,10 +7,16 @@
 use formal_core::property::PropertySpec;
 use formal_service::{
     checker::Outcome,
-    session::{Comparison, Session},
+    session::{
+        Comparison,
+        Session,
+    },
 };
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use utoipa::ToSchema;
 
 /// One property, as a caller states it inline.

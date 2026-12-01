@@ -7,20 +7,39 @@
 //! caller's bill down: a malformed proof must never cost a Mathlib import, and an
 //! outcome must never carry the full Lean output.
 
-use std::time::{Duration, Instant};
+use std::time::{
+    Duration,
+    Instant,
+};
 
 use formal_core::{
     hints::Table,
-    lean_spec::{Broken, Clauses, LeanSpec, read_finite, read_learned},
+    lean_spec::{
+        Broken,
+        Clauses,
+        LeanSpec,
+        read_finite,
+        read_learned,
+    },
     lean_text::imports,
     proof_cache::is_word_char,
 };
 use formal_lean::{
     audit,
-    logger::{Tag, log},
+    logger::{
+        Tag,
+        log,
+    },
     verifier::{
-        BatchEntry, LeanResult, as_auto_tactic_attempt, as_premise_search, auto_tactics,
-        check_syntax, imports_mathlib, replace_proof, suggested_tactic,
+        BatchEntry,
+        LeanResult,
+        as_auto_tactic_attempt,
+        as_premise_search,
+        auto_tactics,
+        check_syntax,
+        imports_mathlib,
+        replace_proof,
+        suggested_tactic,
     },
 };
 use serde::Serialize;

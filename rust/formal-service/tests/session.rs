@@ -4,18 +4,36 @@
 //! session must be a cache hit in the next, and a proof Lean never actually saw
 //! must never become one.
 
-use std::{cell::RefCell, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    sync::Arc,
+    time::Duration,
+};
 
 use formal_core::{
     hints::Table,
     lean_spec::LeanSpec,
-    property::{PropertyResult, PropertySpec},
+    property::{
+        PropertyResult,
+        PropertySpec,
+    },
 };
-use formal_lean::verifier::{BatchEntry, LeanError, LeanResult, Pos};
+use formal_lean::verifier::{
+    BatchEntry,
+    LeanError,
+    LeanResult,
+    Pos,
+};
 use formal_service::{
     cache::ProofCache,
-    checker::{Checker, Verifier},
-    session::{Origin, Sessions},
+    checker::{
+        Checker,
+        Verifier,
+    },
+    session::{
+        Origin,
+        Sessions,
+    },
 };
 use tempfile::TempDir;
 
@@ -772,7 +790,10 @@ mod comparing {
     use std::fs;
 
     use formal_service::session::CompareError;
-    use serde_json::{Value, json};
+    use serde_json::{
+        Value,
+        json,
+    };
 
     use super::*;
 

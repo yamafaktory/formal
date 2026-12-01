@@ -5,12 +5,18 @@ use std::{
     env,
     ffi::OsString,
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use crate::{
     env::Env,
-    paths::{expanduser, home_dir},
+    paths::{
+        expanduser,
+        home_dir,
+    },
 };
 
 /// Where elan keeps the Lean toolchains, and the PATH that finds them.

@@ -6,7 +6,10 @@
 //! has decided what to prove is the kind of waste this whole design exists to
 //! remove.
 
-use serde_json::{Value, json};
+use serde_json::{
+    Value,
+    json,
+};
 
 use crate::prompts;
 

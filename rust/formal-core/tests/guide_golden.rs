@@ -6,9 +6,15 @@
 //! through the placeholder substitution, the kinds table, and every join between
 //! the pieces. Getting one separator wrong moves the digest and nothing else.
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+};
 
-use formal_core::{guide, proof_cache::sha256_hex};
+use formal_core::{
+    guide,
+    proof_cache::sha256_hex,
+};
 use serde_json::Value;
 
 /// The length above which the suite records a digest instead of the text.

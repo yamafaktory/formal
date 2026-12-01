@@ -14,7 +14,10 @@
 //! let the old chain fall through a nested `if`.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::OnceLock,
 };
 

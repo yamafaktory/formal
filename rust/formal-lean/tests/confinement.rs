@@ -7,11 +7,18 @@
 //! Each test does nothing when bubblewrap is not installed — there is no verdict
 //! to give on a machine that cannot sandbox in the first place.
 
-use std::{ffi::OsString, path::PathBuf, process::Command};
+use std::{
+    ffi::OsString,
+    path::PathBuf,
+    process::Command,
+};
 
 use formal_lean::{
     paths::Paths,
-    sandbox::{Mode, Sandbox},
+    sandbox::{
+        Mode,
+        Sandbox,
+    },
     toolchain::Toolchain,
 };
 

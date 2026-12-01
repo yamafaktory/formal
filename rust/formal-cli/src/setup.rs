@@ -2,13 +2,24 @@
 
 use std::{
     fs,
-    io::{BufRead, Write},
+    io::{
+        BufRead,
+        Write,
+    },
     path::Path,
-    process::{Command, Stdio},
+    process::{
+        Command,
+        Stdio,
+    },
     time::Duration,
 };
 
-use formal_lean::{paths::Paths, sandbox::Sandbox, toolchain::Toolchain, warm::repl_bin};
+use formal_lean::{
+    paths::Paths,
+    sandbox::Sandbox,
+    toolchain::Toolchain,
+    warm::repl_bin,
+};
 
 /// Where elan's own installer lives.
 const ELAN_INSTALLER: &str =
@@ -495,7 +506,10 @@ pub(crate) fn install(
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, path::PathBuf};
+    use std::{
+        cell::RefCell,
+        path::PathBuf,
+    };
 
     use tempfile::TempDir;
 

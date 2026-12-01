@@ -9,17 +9,29 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use formal_lean::{
     audit,
     env::Env,
-    logger::{Tag, log},
+    logger::{
+        Tag,
+        log,
+    },
     paths::Paths,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::DeserializeOwned,
+};
 
 /// How long an entry survives without being rewritten.
 const DEFAULT_TTL: Duration = Duration::from_hours(24 * 7);

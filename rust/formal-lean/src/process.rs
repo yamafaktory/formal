@@ -7,18 +7,35 @@
 
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    io::{
+        BufRead,
+        BufReader,
+        Write,
+    },
+    net::{
+        SocketAddr,
+        TcpStream,
+        ToSocketAddrs,
+    },
     os::unix::process::CommandExt,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{
+        Command,
+        Stdio,
+    },
     thread,
-    time::{Duration, Instant},
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use thiserror::Error;
 
-use crate::{env::Env, paths::Paths};
+use crate::{
+    env::Env,
+    paths::Paths,
+};
 
 /// Where formal listens when nothing says otherwise.
 pub const DEFAULT_HOST: &str = "127.0.0.1";

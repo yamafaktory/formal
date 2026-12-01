@@ -3,14 +3,34 @@
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::{BufRead, BufReader, Read, Write},
+    io::{
+        BufRead,
+        BufReader,
+        Read,
+        Write,
+    },
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{
+        Child,
+        ChildStdin,
+        Command,
+        Stdio,
+    },
     sync::{
-        Mutex, OnceLock, TryLockError,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Mutex,
+        OnceLock,
+        TryLockError,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+        mpsc::{
+            self,
+            Receiver,
+            RecvTimeoutError,
+            Sender,
+        },
     },
     thread,
     time::Duration,
@@ -18,13 +38,22 @@ use std::{
 
 use formal_core::lean_text::runs_code;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{
+    Value,
+    json,
+};
 
 use crate::{
     audit,
     env::Env,
-    logger::{Tag, log},
-    run::{Captured, kill_group},
+    logger::{
+        Tag,
+        log,
+    },
+    run::{
+        Captured,
+        kill_group,
+    },
 };
 
 /// The only header a proof can have and still be checked warm.
