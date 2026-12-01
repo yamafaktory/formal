@@ -19,6 +19,7 @@ time types. A row that names no machine in Veil is a machine of formal's own. Th
 | `UnguardedEdge` | none, and its proof needs "some node has an edge to this one" | formal's own |
 | `HoleSecond` | none, and a clause of its proof says that some node voted no in a round | formal's own |
 | `UnusedHelpers` | `DecentralizedLockSafety`, and two helpers that nothing calls | as `DecentralizedLock` |
+| `DiagEq` | none, and a clause of its proof gives a helper the same node twice | formal's own |
 | `EdgePair` | none, and its safety property is inductive on its own, as a negated conjunction | formal's own |
 | `UnguardedSets` | none, and a clause of its proof says that some node is in one of two sets | formal's own |
 | `DieHard` | `Examples/Puzzles/DieHard.lean` | tlaplus/Examples, MIT |

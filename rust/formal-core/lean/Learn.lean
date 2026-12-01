@@ -225,7 +225,6 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
               $(quote s!"∃{f}{hole}") $(quote vs) $id))
     for (c, ps, bool) in preds do
       for vs in choices ps do
-        if vs.toList.eraseDups.length != vs.size then continue
         let args ← vs.mapM nth
         let base := s!"_root_.{c} s {String.intercalate " " (vs.toList.map fun i => s!"v{i}")}"
         let shown := if bool then s!"{base} = true" else base
