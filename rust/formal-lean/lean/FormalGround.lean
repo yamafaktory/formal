@@ -100,6 +100,8 @@ partial def splitAll (g : MVarId) : MetaM MVarId := g.withContext do
 
 elab "formal_ground" : tactic => do
   liftMetaTactic fun g => do
+    let goal ← instantiateMVars (← g.getType)
+    let g ← if goal.isAppOfArity ``Not 1 then (·.2) <$> g.intro1 else pure g
     let g ← splitAll g
     g.withContext do
     let mut quantified : Array Expr := #[]

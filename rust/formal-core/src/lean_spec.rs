@@ -337,9 +337,11 @@ const LEARN_STATES: u32 = 3_000;
 
 const CHECK_STATES: u32 = 2_000;
 
-const CHOOSE_STATES: u32 = 4_000;
+const CHOOSE_STATES: u32 = 1_500;
 
-const DRAWN_STATES: u32 = 120_000;
+const NEAR_STATES: u32 = 20_000;
+
+const DRAWN_STATES: u32 = 30_000;
 
 const BLOCK_STATES: u32 = 1_500;
 
@@ -350,6 +352,10 @@ const LEARN_ROUNDS: u32 = 14;
 const LAYERS: u32 = 10;
 
 const LEVEL_STATES: u32 = 1_500;
+
+const LAYER_DRAWN: u32 = 120_000;
+
+const LAYER_STATES: u32 = 4_000;
 
 const LAYER_LITERALS: u32 = 4;
 
@@ -2209,7 +2215,7 @@ impl LeanSpec {
         let blocking = match kind {
             Clauses::Plain => "cs".to_string(),
             Clauses::Existential => format!(
-                "(FormalLearn.blocking (FormalLearn.draw {namespace}.{state} {BLOCK_STATES}) lang.atoms.toArray (FormalLearn.tuples FormalFinite.size lang.vars).toArray cs)"
+                "(FormalLearn.blocking lang (FormalLearn.draw {namespace}.{state} {BLOCK_STATES}) cs)"
             ),
         };
         self.learner(
@@ -2219,8 +2225,8 @@ impl LeanSpec {
             &format!(
                 "#eval do\n  \
                  let lang := FormalLearn.lang\n  \
-                 let reached := (FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES} {LEARN_STATES}).back!\n  \
-                 let cs := FormalLearn.clauses FormalFinite.size lang.vars lang.atoms reached {LEARN_LITERALS}\n  \
+                 let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES}\n  \
+                 let cs := FormalLearn.clauses lang reached {LEARN_LITERALS}\n  \
                  IO.println s!\"{LEARN_MARK} {{repr {blocking}.toList}}\""
             ),
         )
@@ -2242,13 +2248,11 @@ impl LeanSpec {
             kind,
             &format!(
                 "#eval do\n  \
-                 let atoms := FormalLearn.lang.atoms.toArray\n  \
                  let cs : List (List (Nat × Bool)) := {clauses}\n  \
-                 let reached := (FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {CHECK_STATES} {CHECK_STATES}).back!\n  \
-                 let ts := (FormalLearn.tuples FormalFinite.size FormalLearn.lang.vars).toArray\n  \
+                 let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {CHECK_STATES}\n  \
                  let full := 2 ^ reached.size - 1\n  \
-                 let tab := FormalLearn.table reached atoms ts\n  \
-                 IO.println s!\"{LEARN_MARK} {{repr (cs.filter fun c => FormalLearn.truth full tab ts.size c == full)}}\""
+                 let tab := FormalLearn.table FormalLearn.lang reached\n  \
+                 IO.println s!\"{LEARN_MARK} {{repr (cs.filter fun c => FormalLearn.truth full tab c == full)}}\""
             ),
         )
     }
@@ -2275,12 +2279,11 @@ impl LeanSpec {
             kind,
             &format!(
                 "#eval do\n  \
-                 let atoms := FormalLearn.lang.atoms.toArray\n  \
                  let cs : Array (List (Nat × Bool)) := ({clauses} : List (List (Nat × Bool))).toArray\n  \
-                 let ts := (FormalLearn.tuples FormalFinite.size FormalLearn.lang.vars).toArray\n  \
-                 let all := FormalLearn.draw {namespace}.{state} {DRAWN_STATES}\n  \
-                 let chosen := FormalLearn.choose all {namespace}.step FormalLearn.actions (fun s => {}) atoms ts cs {CHOOSE_STATES} {LEARN_ROUNDS}\n  \
-                 for i in chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text atoms (cs.getD i []) FormalLearn.lang.vars}}\"",
+                 let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES}\n  \
+                 let all := FormalLearn.near reached {NEAR_STATES} ++ FormalLearn.draw {namespace}.{state} {DRAWN_STATES}\n  \
+                 let chosen := FormalLearn.choose all {namespace}.step FormalLearn.actions (fun s => {}) FormalLearn.lang cs {CHOOSE_STATES} {LEARN_ROUNDS}\n  \
+                 for i in FormalLearn.lang.mirrors cs chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text FormalLearn.lang (cs.getD i [])}}\"",
                 target.join(" && ")
             ),
         )
@@ -2297,7 +2300,7 @@ impl LeanSpec {
             &format!(
                 "#eval do\n  \
                  let levels := FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LAYERS} {LEVEL_STATES}\n  \
-                 let cs := levels.map fun reached => FormalLearn.clauses FormalFinite.size FormalLearn.lang.vars FormalLearn.lang.atoms reached {LAYER_LITERALS}\n  \
+                 let cs := levels.map fun reached => FormalLearn.clauses FormalLearn.lang reached {LAYER_LITERALS}\n  \
                  IO.println s!\"{LEARN_MARK} {{repr (cs.map Array.toList).toList}}\""
             ),
         )
@@ -2316,16 +2319,14 @@ impl LeanSpec {
             Clauses::Plain,
             &format!(
                 "#eval do\n  \
-                 let atoms := FormalLearn.lang.atoms.toArray\n  \
                  let cs : List (List (List (Nat × Bool))) := {clauses}\n  \
-                 let ts := (FormalLearn.tuples FormalFinite.size FormalLearn.lang.vars).toArray\n  \
-                 let all := (FormalLearn.sample ((FormalLearn.draw {namespace}.{state} {DRAWN_STATES}).filter fun s => {target}).toList {CHOOSE_STATES}).toArray\n  \
+                 let all := (FormalLearn.sample ((FormalLearn.draw {namespace}.{state} {LAYER_DRAWN}).filter fun s => {target}).toList {LAYER_STATES}).toArray\n  \
                  for back in [0:{LAYERS}] do\n    \
-                 match FormalLearn.layers all {namespace}.step FormalLearn.actions (fun s => {target}) atoms ts (cs.map List.toArray).toArray ({LAYERS} - back) {LEARN_ROUNDS} with\n    \
+                 match FormalLearn.layers all {namespace}.step FormalLearn.actions (fun s => {target}) FormalLearn.lang (cs.map List.toArray).toArray ({LAYERS} - back) {LEARN_ROUNDS} with\n    \
                  | none => continue\n    \
                  | some layers =>\n      \
                  for layer in layers do\n        \
-                 IO.println s!\"{LEARN_MARK} {{\";\".intercalate (\"layer\" :: layer.map fun c => FormalLearn.text atoms c FormalLearn.lang.vars)}}\"\n      \
+                 IO.println s!\"{LEARN_MARK} {{\";\".intercalate (\"layer\" :: layer.map fun c => FormalLearn.text FormalLearn.lang c)}}\"\n      \
                  return"
             ),
         )

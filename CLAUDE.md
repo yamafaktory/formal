@@ -182,7 +182,9 @@ the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. In that
 `abbrev`, so that Lean can decide a guard that uses a helper predicate. `lean/Finite.lean` assumes
 those instances with an axiom, so the search is only a guess: `LeanSpec::refuted_by` states the
 negation over the real spec, and the trace counts only when Lean proves it. When none does,
-formal learns invariants for it. `lean/Learn.lean` infers the sorts of the positions from `step`,
+formal learns invariants for it. `lean/Learn.lean` infers the sorts of the positions from `step` and the
+helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
+compares the sort with `<`. A helper predicate without a quantifier is an atom too,
 and `LeanSpec::candidates`, `surviving` and `choosing` build the three files that learn clauses,
 check them on a larger instance and pick those that block bad steps. `Clauses::Existential` adds
 facts such as `∃ w, s.no w = true`, and runs only after the plain clauses fail for every group. `Checker::learned` keeps the
