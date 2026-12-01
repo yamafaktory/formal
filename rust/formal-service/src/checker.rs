@@ -234,6 +234,15 @@ pub(crate) fn learned_names<'a>(
         .collect()
 }
 
+fn refused(lean_code: &str) -> Option<LeanResult> {
+    let (ok, refusal) = check_syntax(lean_code);
+    (!ok).then(|| LeanResult {
+        success: false,
+        output: refusal,
+        errors: Vec::new(),
+    })
+}
+
 fn answered(result: &LeanResult) -> bool {
     result
         .first_error()
@@ -627,10 +636,11 @@ impl<'a, V: Verifier> Checker<'a, V> {
         from: usize,
     ) -> Vec<Outcome> {
         let composed = spec.compose_all(ids, &blank_comments(proof));
-        let result = self
-            .verifier
-            .verify(&composed.lean_code, Some(induction_timeout(from)))
-            .map_lines(|line| composed.proof_line(line));
+        let result = refused(proof).unwrap_or_else(|| {
+            self.verifier
+                .verify(&composed.lean_code, Some(induction_timeout(from)))
+                .map_lines(|line| composed.proof_line(line))
+        });
         ids.iter()
             .map(|id| self.to_outcome(id, proof, &result, true))
             .collect()
@@ -644,20 +654,14 @@ impl<'a, V: Verifier> Checker<'a, V> {
             spec,
             id,
         };
-        let result = composing.verify(attempt, Some(AUTO_TACTIC_TIMEOUT));
+        let result = refused(attempt)
+            .unwrap_or_else(|| composing.verify(attempt, Some(AUTO_TACTIC_TIMEOUT)));
         self.to_outcome(id, attempt, &result, true)
     }
 
     fn checked(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
-        let (ok, refusal) = check_syntax(lean_code);
-        if ok {
-            return self.verifier.verify(&blank_comments(lean_code), timeout);
-        }
-        LeanResult {
-            success: false,
-            output: refusal,
-            errors: Vec::new(),
-        }
+        refused(lean_code)
+            .unwrap_or_else(|| self.verifier.verify(&blank_comments(lean_code), timeout))
     }
 
     /// Try the tactic chain, then Mathlib premise search, before paying for a retry.

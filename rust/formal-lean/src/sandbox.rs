@@ -26,6 +26,8 @@ use crate::{
 /// The spellings of `FORMAL_SANDBOX` that mean "do not confine".
 const OFF: [&str; 5] = ["off", "none", "0", "false", ""];
 
+const NIX_SYSTEM: &str = "/run/current-system";
+
 /// Sandboxing was asked for by name and cannot be provided.
 #[derive(Clone, Debug, Error)]
 #[error("FORMAL_SANDBOX=bwrap but bubblewrap is not installed")]
@@ -195,6 +197,7 @@ impl Sandbox {
         // The home tmpfs comes before the project bind, so a project inside the
         // home directory is masked and then restored rather than the other way round.
         push(&[&"--tmpfs", &"/run"]);
+        push(&[&"--ro-bind-try", &NIX_SYSTEM, &NIX_SYSTEM]);
         push(&[&"--tmpfs", &self.home]);
         push(&[&"--ro-bind-try", &self.elan_home, &self.elan_home]);
         for (bind, path) in binds {

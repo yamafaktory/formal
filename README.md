@@ -599,7 +599,7 @@ hour.
 
 The learner runs as a native program. formal compiles the spec and the learner with the C
 compiler that Lean ships, so there is nothing to install, and runs the program in the
-sandbox. When a spec does not compile, formal runs the learner in Lean's interpreter, which
+sandbox, unless `FORMAL_SANDBOX=off`. When a spec does not compile, formal runs the learner in Lean's interpreter, which
 is slower. It does the same on a machine without bubblewrap. The program only guesses clauses. Lean still proves each clause that formal uses.
 
 A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
@@ -740,8 +740,9 @@ checked. formal closes both gaps:
   `run_` commands, `elab`, `macro`, `syntax`, `initialize`, `unsafe`, `implemented_by`,
   `extern`, `simproc`, `println!`, `timeit`, the `IO`, `Lean` and `Meta` namespaces, and the
   attributes that register code, such as `@[init]`. It blanks the comments first, and Lean
-  reads the same blanked text. After an interpolated string, a raw string or an
-  `«escaped name»`, formal keeps the comments of the file and reads them as code.
+  reads the same blanked text. From the first text that can be read two ways, formal keeps the
+  comments and reads them as code. An interpolated string, a raw string, an `«escaped name»`
+  and a `--` without a space before it are such texts.
 - **It refuses a spec that ends inside a comment or a string.** What formal adds after the
   spec would not be read.
 - **It audits the axiomatic dependencies of every declaration.** The audit is a Lean

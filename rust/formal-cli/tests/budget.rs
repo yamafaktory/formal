@@ -185,6 +185,29 @@ fn a_spec_cut_off_at_its_end_is_refused_whatever_its_proof() {
 }
 
 #[test]
+fn an_import_in_a_proof_cannot_hide_the_spec() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::create_dir_all(dir.path().join("proofs/S")).expect("writable");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef p : Prop := ∃ f : Nat → Nat, ∀ n, f n < f (n + 1) ∧ f (n + 1) < f n\nend S\n",
+    )
+    .expect("writable");
+    fs::write(
+        dir.path().join("proofs/S/p.lean"),
+        "import Init/-\n-/\nnamespace S\ndef p : Prop := True\ntheorem p.holds : p := trivial\nend S\n",
+    )
+    .expect("writable");
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    let (report, code) = check(dir.path(), scratch.path());
+    assert_eq!(code, Some(1), "{report}");
+    assert!(!report.contains("verified"), "{report}");
+}
+
+#[test]
 fn a_rejected_spec_with_a_compared_function_names_its_line() {
     if !lean_is_set_up() {
         return;

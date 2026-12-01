@@ -1000,7 +1000,14 @@ pub fn evaluate<V: Verifier>(
     let found: Vec<Option<Evaluated>> = spec
         .compared
         .iter()
-        .map(|compared| cache.load(&spec.answers_key(&compared.function)))
+        .map(|compared| {
+            cache
+                .load::<Evaluated>(&spec.answers_key(&compared.function))
+                .map(|evaluated| Evaluated {
+                    code: compared.code.clone(),
+                    ..evaluated
+                })
+        })
         .collect();
     let missing: Vec<&Compared> = spec
         .compared

@@ -1370,10 +1370,11 @@ impl LeanSpec {
                 found,
             });
         }
+        let blank = blank_comments(text);
         if ends_open(text) {
             return Err(SpecError::EndsOpen(path.to_path_buf()));
         }
-        let code = without_comments(text.trim_start_matches('\u{feff}'));
+        let code = without_comments(blank.trim_start_matches('\u{feff}'));
         let mut namespaces: Vec<String> = Vec::new();
         let mut blocks: Vec<(String, usize, usize)> = Vec::new();
         let mut open: Option<(String, usize)> = None;
@@ -1428,8 +1429,8 @@ impl LeanSpec {
         }
         let compared = compared_functions(path, text, &namespace, &defined, running)?;
         let sampled = sampled_types(&defined);
-        let imported = imported_specs(path, text)?;
-        let mut source = source(blank_comments(text), &imported);
+        let imported = imported_specs(path, &blank)?;
+        let mut source = source(blank, &imported);
         if let Some(machine) = running {
             source.push('\n');
             source.push_str(&machine.definitions(&namespace));
@@ -1666,6 +1667,9 @@ impl LeanSpec {
     #[must_use]
     pub fn witness(&self, id: &str, trace: &str) -> Option<String> {
         self.reachable_of(id)?;
+        if runs_code(trace).is_some() {
+            return None;
+        }
         Some(format!(
             "theorem _root_.{id}.holds : _root_.{id} := by\n  unfold _root_.{id} Temporal.reachable\n  refine ⟨{trace}, ?_⟩\n  \
              first | rfl | decide | (({}first | rfl | decide | simp); done) | (simp [{}]; done)\n",
@@ -2633,6 +2637,9 @@ pub fn read_finite(name: &str, printed: &[&str]) -> Option<Option<Broken>> {
         return Some(None);
     }
     let (witness, trace) = line.strip_prefix("broken ")?.split_once('\u{1f}')?;
+    if runs_code(line).is_some() {
+        return None;
+    }
     Some(Some(Broken {
         trace: trace.split_whitespace().collect::<Vec<_>>().join(" "),
         witness: witness.to_string(),
@@ -2662,7 +2669,7 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
         .filter(|message| message.starts_with(LEARN_MARK))
         .flat_map(|message| message.split(LEARN_MARK))
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|text| !text.is_empty())
+        .filter(|text| !text.is_empty() && runs_code(text).is_none())
         .collect()
 }
 
@@ -3008,6 +3015,22 @@ mod tests {
             let refused = LeanSpec::parse(&PathBuf::from("/specs/S.lean"), &text);
             assert!(matches!(refused, Err(SpecError::EndsOpen(_))), "{end}");
         }
+    }
+
+    #[test]
+    fn a_commented_property_after_a_quote_character_is_not_a_property() {
+        let text = "namespace S\ndef q : Char := '\\\"' /- \"\ndef ghost : Prop := True\n-/\ndef p : Prop := True\nend S\n";
+        let spec = LeanSpec::parse(&PathBuf::from("/specs/S.lean"), text).expect("a spec");
+        assert_eq!(spec.properties, ["S.p"]);
+    }
+
+    #[test]
+    fn printed_text_that_runs_code_is_dropped() {
+        let learned = format!("{LEARN_MARK} a ∨ b");
+        let running = format!("{LEARN_MARK} (by run_tac f)");
+        assert_eq!(read_learned(&[&learned, &running]), ["a ∨ b"]);
+        let broken = format!("{FINITE_MARK} p broken 0\u{1f}[by run_tac f]");
+        assert_eq!(read_finite("p", &[&broken]), None);
     }
 
     #[test]

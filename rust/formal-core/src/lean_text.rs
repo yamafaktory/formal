@@ -9,10 +9,10 @@ fn runs_code_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| {
         let start = r"(?:\b|[^\x00-\x7f]|(?:^|[^\w'])[0-9]\w*?)";
         let end = r"(?:\b|[^\x00-\x7f])";
-        let words = r"run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Meta|Elab|Qq|ProofWidgets|env_linter|timeit|type_of%|eval%|println!|dbg_trace\w*|include_str";
+        let words = r"run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Elab|Qq|ProofWidgets|env_linter|timeit|type_of%|eval%|println!|dbg_trace\w*|include_str";
         let attribute = r#"(?:@\[|\battribute\s*\[)(?:"[^"]*"|\[[^\[\]]*\]|[^\[\]"])*?\b(?:(?:builtin_)?init|tactic|command_parser|term_parser|tactic_parser)\b"#;
         Regex::new(&format!(
-            r"#(?:eval|exit|guard|lint|html|widget|sample|test)\w*|{start}(?:{words}){end}|{attribute}"
+            r"#(?:eval|exit|guard|lint|html|widget|sample|test)\w*|\bMeta\.|\.Meta\b|\b(?:open|namespace)\s[\w\s.]*?\bMeta\b|{start}(?:{words}){end}|{attribute}"
         ))
         .expect("the pattern is a literal")
     })
@@ -32,23 +32,15 @@ pub fn without_comments(lean_code: &str) -> String {
             kept.push(' ');
             rest = &rest[closed_comment_len(rest).unwrap_or(rest.len())..];
         } else if c == '"' {
-            let mut index = 1;
-            let mut escaped = false;
-            for (offset, next) in rest[1..].char_indices() {
-                index = 1 + offset + next.len_utf8();
-                if escaped {
-                    escaped = false;
-                } else if next == '\\' {
-                    escaped = true;
-                } else if next == '"' {
-                    break;
-                }
-            }
+            let index = string_len(rest).unwrap_or(rest.len());
             kept.push_str(&rest[..index]);
             rest = &rest[index..];
         } else if rest.starts_with("'\"'") {
             kept.push_str("'\"'");
             rest = &rest[3..];
+        } else if rest.starts_with("'\\\"'") {
+            kept.push_str("'\\\"'");
+            rest = &rest[4..];
         } else {
             kept.push(c);
             rest = &rest[c.len_utf8()..];
@@ -74,6 +66,7 @@ pub fn blank_comments(lean_code: &str) -> String {
     let code = lean_code;
     let mut kept = String::with_capacity(code.len());
     let mut index = 0;
+    let mut word = 0;
     while let Some(c) = code[index..].chars().next() {
         let rest = &code[index..];
         let after_space = kept.is_empty() || kept.ends_with(SPACES) || kept == "\u{feff}";
@@ -86,8 +79,11 @@ pub fn blank_comments(lean_code: &str) -> String {
                 (plain_block_comment(rest).filter(|_| after_space), true)
             }
             '"' if kept.ends_with(['r', '#']) => (None, false),
-            '"' => (plain_string(rest), false),
-            '\'' => (plain_quote(rest, &kept), false),
+            '"' => (
+                plain_string(rest, kept.trim_end().ends_with(['!', ']'])),
+                false,
+            ),
+            '\'' => (plain_quote(rest, &kept[word..]), false),
             '«' | '`' => (None, false),
             _ => (Some(c.len_utf8()), false),
         };
@@ -103,6 +99,9 @@ pub fn blank_comments(lean_code: &str) -> String {
             );
         } else {
             kept.push_str(&rest[..len]);
+        }
+        if kept.ends_with(SPACES) {
+            word = kept.len();
         }
         index += len;
     }
@@ -165,14 +164,14 @@ fn plain_block_comment(rest: &str) -> Option<usize> {
     plain.then_some(len)
 }
 
-fn plain_string(rest: &str) -> Option<usize> {
+fn plain_string(rest: &str, filled: bool) -> Option<usize> {
     let mut escaped = false;
     for (offset, c) in rest.char_indices().skip(1) {
         match c {
             'n' | 't' | 'r' | '\\' | '"' | '\'' if escaped => escaped = false,
             _ if escaped => return None,
             '\\' => escaped = true,
-            '{' => return None,
+            '{' if filled => return None,
             '"' => return Some(offset + 1),
             _ => {}
         }
@@ -180,9 +179,8 @@ fn plain_string(rest: &str) -> Option<usize> {
     None
 }
 
-fn plain_quote(rest: &str, kept: &str) -> Option<usize> {
-    let word = &kept[kept.rfind(SPACES).map_or(0, |at| at + 1)..];
-    if word.is_empty() {
+fn plain_quote(rest: &str, word: &str) -> Option<usize> {
+    if word.is_empty() || word.ends_with(['(', '[', ',', '⟨']) {
         return char_literal_pattern()
             .find(rest)
             .map(|literal| literal.len());
@@ -248,6 +246,20 @@ pub struct Import {
     pub module: String,
 }
 
+fn module_name_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"^[\p{L}_][\p{L}\p{N}_'!?]*(?:\.[\p{L}_][\p{L}\p{N}_'!?]*)*$")
+            .expect("the pattern is a literal")
+    })
+}
+
+/// Whether `name` is a module name and nothing else.
+#[must_use]
+pub fn is_module_name(name: &str) -> bool {
+    module_name_pattern().is_match(name)
+}
+
 /// The imports of `code`, in order. Comments may come before and between them.
 #[must_use]
 pub fn imports(code: &str) -> Vec<Import> {
@@ -265,10 +277,10 @@ pub fn imports(code: &str) -> Vec<Import> {
         let name_len = code[name_start..]
             .find(|c: char| c.is_whitespace())
             .unwrap_or(code.len() - name_start);
-        if name_len == 0 {
+        let end = name_start + name_len;
+        if !is_module_name(&code[name_start..end]) {
             return found;
         }
-        let end = name_start + name_len;
         found.push(Import {
             start,
             end,
@@ -427,10 +439,47 @@ mod tests {
             r#"def s := "a\n\"b\\" -- Lean"#,
             "def s := \"it's\" -- Lean",
             "def s := \"--\" -- Lean",
+            "def cs := ['a', '\"'] -- Lean",
+            "def s := \"{\\\"a\\\": 1}\" -- IO",
+            "structure Meta where\n  size : Nat",
             "theorem t : ∀ simprocs : Nat, simprocs = simprocs := fun _ => rfl",
         ] {
             assert_eq!(runs_code(code), None, "{code}");
         }
+    }
+
+    #[test]
+    fn a_long_word_of_quotes_is_read_in_one_pass() {
+        let long = "\"a'\"".repeat(100_000);
+        let started = std::time::Instant::now();
+        assert_eq!(blank_comments(&long), long);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn mathlib_s_own_extension_points_are_refused() {
+        for code in [
+            "open Mathlib.Meta",
+            "open Mathlib Meta NormNum",
+            "def f := Mathlib.Meta.NormNum.x",
+            "namespace Mathlib\nnamespace Meta",
+        ] {
+            assert!(runs_code(code).is_some(), "{code}");
+        }
+    }
+
+    #[test]
+    fn an_import_that_is_more_than_a_module_name_is_not_one() {
+        for code in [
+            "import Init/-\n-/",
+            "import A--b",
+            "import A\"b",
+            "import «A»",
+            "import A.",
+        ] {
+            assert_eq!(imports(code), Vec::new(), "{code}");
+        }
+        assert_eq!(imports("import A.B_c'\n").len(), 1);
     }
 
     #[test]
