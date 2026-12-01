@@ -11,10 +11,12 @@ use std::{
     ffi::OsString,
     path::PathBuf,
     process::Command,
+    time::Duration,
 };
 
 use formal_lean::{
     paths::Paths,
+    run::Runner,
     sandbox::{
         Mode,
         Sandbox,
@@ -93,4 +95,53 @@ fn the_lean_project_is_readable() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("leanprover"));
+}
+
+fn native() -> Option<Runner> {
+    bwrap()?;
+    let runner = Runner::from_env();
+    let project = &runner.paths().lean_project_dir;
+    (project.join("lakefile.toml").is_file() && project.join(".lake").is_dir()).then_some(runner)
+}
+
+#[test]
+fn a_native_program_reads_its_input_and_writes_nothing() {
+    let Some(runner) = native() else { return };
+    let project = runner.paths().lean_project_dir.clone();
+    let outside = [
+        project.join("native-escape"),
+        project.join(".formal_audit/native-escape"),
+    ];
+    let paths: Vec<String> = outside
+        .iter()
+        .map(|path| format!("{:?}", path.to_string_lossy()))
+        .collect();
+    let program = format!(
+        "def attempt (out : System.FilePath) : IO Bool := do\n  \
+         try IO.FS.writeFile out \"x\"; return true catch _ => return false\n\n\
+         def main : IO Unit := do\n  \
+         let some path ← IO.getEnv \"FORMAL_INPUT\" | return\n  \
+         IO.println s!\"input {{← IO.FS.readFile path}}\"\n  \
+         for out in [path, \"native-escape\"] do\n    \
+         if ← attempt out then IO.println s!\"wrote {{out}}\"\n  \
+         for out in [{}] do discard <| attempt out\n",
+        paths.join(", ")
+    );
+    for input in ["one", "two"] {
+        let printed = runner.compute(&program, input, Duration::from_mins(1));
+        assert_eq!(printed, Some(format!("input {input}\n")));
+    }
+    let escaped: Vec<_> = outside.iter().filter(|path| path.exists()).collect();
+    assert!(escaped.is_empty(), "{escaped:?}");
+}
+
+#[test]
+fn a_program_that_does_not_compile_or_does_not_end_prints_nothing() {
+    let Some(runner) = native() else { return };
+    let limit = Duration::from_secs(20);
+    let broken = runner.compute("def main : IO Unit := nonsense\n", "", limit);
+    assert_eq!(broken, None);
+    let endless = "partial def spin (n : Nat) : IO Unit := do\n  if n == 1 then return\n  spin (n + 2)\n\ndef main : IO Unit := spin 0\n";
+    let built = runner.compute(endless, "", Duration::from_secs(5));
+    assert_eq!(built, None);
 }

@@ -3919,6 +3919,15 @@ mod tests {
     }
 
     #[test]
+    fn a_spec_that_exports_a_symbol_gets_no_native_program() {
+        let spec = parse(COUNTER).expect("it parses");
+        let program = |spec: &LeanSpec| spec.program(&["count_below_three"], Clauses::Plain);
+        assert!(program(&spec).is_some_and(|text| text.contains("def main : IO Unit")));
+        let exporting = parse(&COUNTER.replace("def step", "@[export lean_nat_add] def step"));
+        assert_eq!(program(&exporting.expect("it parses")), None);
+    }
+
+    #[test]
     fn existential_clauses_are_learned_only_when_asked_for() {
         let spec = parse(COUNTER).expect("it parses");
         let asked = |kind| {
