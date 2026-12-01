@@ -597,6 +597,11 @@ learned invariants are part of the proof, and formal prints them on the run that
 A check starts no new learning after one minute. An unsettled search is tried again after an
 hour.
 
+The learner runs as a native program. formal compiles the spec and the learner with the C
+compiler that Lean ships, so there is nothing to install, and runs the program in the
+sandbox. When a spec does not compile, formal runs the learner in Lean's interpreter, which
+is slower. The program only guesses clauses. Lean still proves each clause that formal uses.
+
 A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
 that formal neither proves nor explores, it searches a small instance of the machine, where
 `Nat` stands for a few values. It covers actions over `Nat`, `Int`, `Bool`, `Fin`, options,
@@ -733,7 +738,11 @@ checked. formal closes both gaps:
 - **It refuses proofs that can run code.** Code that runs during a check could print a
   fake verdict. formal refuses `#eval`, `#exit`, `#guard_msgs`, `run_cmd` and the other
   `run_` commands, `elab`, `macro`, `syntax`, `initialize`, `unsafe`, `implemented_by`,
-  `extern`, and the `IO` and `Lean` namespaces. It ignores these words inside comments.
+  `extern`, `simproc`, `println!`, and the `IO`, `Lean` and `Meta` namespaces. A notation
+  whose symbol could change where a comment or a string starts is refused too. formal
+  ignores these words inside a comment when Lean can read the text in one way only. After
+  an interpolated string, a raw string or an `«escaped name»`, it reads the comments of the
+  file as code.
 - **It audits the axiomatic dependencies of every declaration.** The audit is a Lean
   module, `FormalAudit`, that formal compiles on first use. Each check imports it, so
   Lean elaborates the audit before it reads the proof, and nothing the proof declares,
@@ -794,6 +803,9 @@ is not the property you meant.
   equality. IEEE 754 rounding and reference semantics fall outside the model.
 - **It does not replace tests.** formal establishes a property for all inputs that
   satisfy the stated assumptions. It does not replace integration or end-to-end tests.
+- **The refused words are a list.** Lean and Mathlib can be extended in many ways, and the
+  list cannot name every one. A proof from someone who wants to cheat needs the sandbox and a
+  human reader too.
 - **Complex proofs can time out.** Raise `LEAN_TIMEOUT` if they do.
 - **Mathlib is large.** Its prebuilt oleans take several GB and a few minutes, once,
   during `formal setup --mathlib`.
