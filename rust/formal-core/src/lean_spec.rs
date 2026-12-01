@@ -2120,7 +2120,7 @@ impl LeanSpec {
             .map(|found| found[1].to_string())
     }
 
-    fn instance(&self, size: u32, module: &str) -> Option<(Vec<String>, String)> {
+    fn instance(&self, size: Option<u32>, module: &str) -> Option<(Vec<String>, String)> {
         let namespace = &self.namespace;
         let machine = self.machine.as_ref()?;
         let declared = machine.action.as_ref()?;
@@ -2136,14 +2136,17 @@ impl LeanSpec {
                 .into_iter()
                 .chain(soft_imports.iter().map(|import| import.module.as_str())),
         );
-        lines.push(format!("def FormalFinite.size : Nat := {size}"));
+        lines.push(size.map_or_else(
+            || RUNTIME_SIZE.to_string(),
+            |size| format!("def FormalFinite.size : Nat := {size}"),
+        ));
         lines.push("instance : FormalFinite.Bound := ⟨FormalFinite.size⟩".to_string());
         lines.push("axiom FormalFinite.assumed {p : Prop} : p".to_string());
         lines.push("instance : FormalFinite.Assume := ⟨FormalFinite.assumed⟩".to_string());
         lines.push("set_option synthInstance.maxSize 2000".to_string());
         lines.push("open scoped FormalFinite".to_string());
         lines.push(blanked(&softened, &soft_imports));
-        lines.extend(self.deriving(Some(machine), &["Repr"], ""));
+        lines.extend(self.deriving(Some(machine), &["Repr"], maybe(size)));
         let state = self.state();
         lines.extend(
             machine
@@ -2175,7 +2178,7 @@ impl LeanSpec {
     #[must_use]
     pub fn finite(&self, invariant: &str, size: u32) -> Option<String> {
         let namespace = &self.namespace;
-        let (mut lines, action) = self.instance(size, FINITE_MODULE)?;
+        let (mut lines, action) = self.instance(Some(size), FINITE_MODULE)?;
         lines.push(self.witnessed(invariant));
         lines.push(format!(
             "open {namespace} in #eval IO.println (FormalFinite.report \"{FINITE_MARK}\" \"{invariant}\" \
@@ -2188,10 +2191,11 @@ impl LeanSpec {
     fn learner(
         &self,
         invariants: &[&str],
-        size: u32,
+        size: Option<u32>,
         clauses: Clauses,
         body: &str,
     ) -> Option<String> {
+        let maybe = maybe(size);
         let namespace = &self.namespace;
         let state = self.state()?;
         let (mut lines, action) = self.instance(size, LEARN_MODULE)?;
@@ -2203,7 +2207,7 @@ impl LeanSpec {
                 .chain(types.iter().filter(|declared| **declared == state))
                 .map(|declared| {
                     format!(
-                        "open FormalLearn in\ninstance : FormalLearn.Draw {namespace}.{declared} := formal_draw {namespace}.{declared}"
+                        "open FormalLearn in\n{maybe}instance : FormalLearn.Draw {namespace}.{declared} := formal_draw {namespace}.{declared}"
                     )
                 }),
         );
@@ -2245,18 +2249,7 @@ impl LeanSpec {
              (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
             target.join(" && ")
         );
-        let file = self.learner(invariants, 2, kind, &body)?;
-        Some(
-            file.replacen("def FormalFinite.size : Nat := 2", RUNTIME_SIZE, 1)
-                .replace(
-                    "\nderiving instance Repr",
-                    "\nformal_maybe deriving instance Repr",
-                )
-                .replace(
-                    "open FormalLearn in\ninstance",
-                    "open FormalLearn in\nformal_maybe instance",
-                ),
-        )
+        self.learner(invariants, None, kind, &body)
     }
 
     /// The file that learns the clauses true in every state an instance of the machine reaches.
@@ -2272,7 +2265,7 @@ impl LeanSpec {
         };
         self.learner(
             invariants,
-            size,
+            Some(size),
             kind,
             &format!(
                 "#eval do\n  \
@@ -2296,7 +2289,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         self.learner(
             invariants,
-            size,
+            Some(size),
             kind,
             &format!(
                 "#eval do\n  \
@@ -2327,7 +2320,7 @@ impl LeanSpec {
             .collect();
         self.learner(
             invariants,
-            size,
+            Some(size),
             kind,
             &format!(
                 "#eval do\n  \
@@ -2347,7 +2340,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         self.learner(
             &[name],
-            size,
+            Some(size),
             Clauses::Plain,
             &format!(
                 "#eval do\n  \
@@ -2367,7 +2360,7 @@ impl LeanSpec {
         let target = format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone");
         self.learner(
             &[name],
-            size,
+            Some(size),
             Clauses::Plain,
             &format!(
                 "#eval do\n  \
@@ -2671,6 +2664,10 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty())
         .collect()
+}
+
+fn maybe(size: Option<u32>) -> &'static str {
+    if size.is_some() { "" } else { "formal_maybe " }
 }
 
 fn softened(source: &str) -> String {

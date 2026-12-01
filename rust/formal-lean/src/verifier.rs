@@ -252,7 +252,8 @@ pub fn check_syntax(lean_code: &str) -> (bool, String) {
                  Lean before the end of the file, and formal does not check proofs that can. \
                  Prove the property with tactics and terms, \
                  without #eval, #exit, #guard_msgs, run_cmd, elab, macro, syntax, initialize, \
-                 unsafe, implemented_by, extern, or the IO and Lean namespaces."
+                 unsafe, implemented_by, extern, simproc, println!, timeit, attributes that register code, or \
+                 the IO, Lean and Meta namespaces."
             ),
         );
     }

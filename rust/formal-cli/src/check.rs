@@ -9,6 +9,7 @@ use std::{
 
 use formal_core::{
     lean_spec::LeanSpec,
+    lean_text::blank_comments,
     proof_cache::sha256_hex,
 };
 use formal_lean::{
@@ -91,6 +92,7 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
         .collect();
     let source = spec.source.clone();
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", paths.spec.display()))?;
+    let text = blank_comments(&text);
     let state = AppState::resolve(env).map_err(|e| e.to_string())?;
     let session = state
         .sessions
