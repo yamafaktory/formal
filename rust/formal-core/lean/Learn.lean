@@ -4,10 +4,14 @@ open Lean Elab Meta Term FormalFinite
 structure Atom (σ : Type) where
   text : String
   eval : σ → Array Nat → Bool
-  ground : Array Nat → String
+  key : String
+  args : Array Nat
   shape : Nat
 
-instance {σ : Type} : Inhabited (Atom σ) := ⟨⟨"", fun _ _ => false, fun _ => "", 0⟩⟩
+instance {σ : Type} : Inhabited (Atom σ) := ⟨⟨"", fun _ _ => false, "", #[], 0⟩⟩
+
+def Atom.ground {σ : Type} (a : Atom σ) (t : Array Nat) : String :=
+  s!"{a.key} {a.args.map (t[·]!)}"
 
 def tuples (n k : Nat) : List (Array Nat) :=
   (List.range k).foldl (fun acc _ => acc.flatMap fun t => (List.range n).map fun x => t.push x) [#[]]
@@ -119,11 +123,8 @@ def shapes (most : Array Nat) (ordered : Array Bool) (total : Nat) : Array Shape
   ((List.range (total + 1)).flatMap fun n => all.filter fun h => h.vars == n).toArray
 
 structure Lang (σ : Type) where
-  form : List (List Nat × List Bool)
+  shapes : Array Shape
   atoms : List (Atom σ)
-
-def Lang.shapes {σ : Type} (lang : Lang σ) : Array Shape :=
-  (lang.form.map fun (counts, ordered) => Shape.mk counts.toArray ordered.toArray).toArray
 
 elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
   let n ← realizeGlobalConstNoOverload t
@@ -132,11 +133,13 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
   let space := n.getPrefix
   let r ← IO.mkRef ({} : Sorts)
   let order ← IO.mkRef (#[] : Array String)
+  let called ← IO.mkRef (#[] : Array Name)
   let flat (v : Expr) : MetaM Expr := Meta.transform v (pre := fun e => do
     if let some app ← matchMatcherApp? e then return .visit (mkAppN (mkConst `alts) app.alts)
     if let .const c us := e.getAppFn then
       if c.getPrefix == space then
         if let some (.defnInfo info) := env.find? c then
+          called.modify (·.push c)
           return .visit ((info.value.instantiateLevelParams info.levelParams us).beta e.getAppArgs)
     return .continue)
   for c in cs do
@@ -145,12 +148,12 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
       discard <| infer n r order (← flat v)
   let isNat (e : Expr) : MetaM Bool := return (← whnf e).isConstOf ``Nat
   let mut predicates : Array (Name × Array String × Bool) := #[]
-  let locals := (env.constants.map₂.toList.map (·.1)).filter fun c => c.getPrefix == space
-  for c in locals.toArray.qsort (·.toString < ·.toString) do
+  for c in ((← called.get).toList.eraseDups.toArray.qsort (·.toString < ·.toString)) do
     let some (.defnInfo info) := env.find? c | continue
     let found ← forallTelescope info.type fun xs b => do
       let some x := xs[0]? | return none
       unless (← inferType x).isConstOf n && xs.size > 1 do return none
+      unless ← xs.allM (fun x => return (← x.fvarId!.getBinderInfo).isExplicit) do return none
       let given ← (xs.extract 1 xs.size).allM (fun x => do isNat (← inferType x))
       unless given do return none
       let app := mkAppN (mkConst c) xs
@@ -159,7 +162,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
         unless b.isProp do return none
         let .some _ ← trySynthInstance (← mkAppM ``Decidable #[app]) | return none
       let body ← flat app
-      if (body.find? fun e => e.isForall || e.isConstOf ``Exists).isSome then return none
+      if (body.find? fun e => (e.isForall && !e.isArrow) || e.isConstOf ``Exists).isSome then return none
       discard <| infer n r order body
       return some (xs.extract 1 xs.size |>.map fun x => s!"x{x.fvarId!.name}", bool)
     if let some (ps, bool) := found then predicates := predicates.push (c, ps, bool)
@@ -198,10 +201,10 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
         let args ← vs.mapM nth
         let base := if vs.isEmpty then s!"s.{f}" else s!"s.{f} {String.intercalate " " (vs.toList.map fun i => s!"v{i}")}"
         if res == ``Bool then
-          out := out.push (← `(Atom.mk $(quote s!"{base} = true") (fun s v => $pid s $args*) (fun v => $(quote s!"{f} ") ++ toString ([$args,*] : List Nat)) $id))
+          out := out.push (← `(Atom.mk $(quote s!"{base} = true") (fun s v => $pid s $args*) $(quote s!"{f}") $(quote vs) $id))
         else if res == ``Nat then
           for w in places rs do
-            out := out.push (← `(Atom.mk $(quote s!"{base} < v{w}") (fun s v => decide ($pid s $args* < v[$(quote w)]!)) (fun v => $(quote s!"{f}< ") ++ toString ([$(args.push (← nth w)),*] : List Nat)) $id))
+            out := out.push (← `(Atom.mk $(quote s!"{base} < v{w}") (fun s v => decide ($pid s $args* < v[$(quote w)]!)) $(quote s!"{f}<") $(quote (vs.push w)) $id))
         else if let some (.inductInfo info) := env.find? res then
           for c in info.ctors do
             let .ctorInfo made ← getConstInfo c | continue
@@ -209,7 +212,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
             let m := mkIdent c
             out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
               (fun s v => match ($pid s $args*) with | $m => true | _ => false)
-              (fun v => $(quote s!"{f}={c} ") ++ toString ([$args,*] : List Nat)) $id))
+              $(quote s!"{f}={c}") $(quote vs) $id))
       if res == ``Bool && holes.getNat != 0 then
         for hole in List.range ps.size do
           for vs in choices (ps.eraseIdxIfInBounds hole) do
@@ -219,16 +222,20 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
             let shown := shown.take hole ++ ["w"] ++ shown.drop hole
             out := out.push (← `(Atom.mk $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
               (fun s v => (List.range size).any fun w => $pid s $args*)
-              (fun v => $(quote s!"∃{f}{hole} ") ++ toString ([$rest,*] : List Nat)) $id))
+              $(quote s!"∃{f}{hole}") $(quote vs) $id))
     for (c, ps, bool) in preds do
       for vs in choices ps do
         if vs.toList.eraseDups.length != vs.size then continue
         let args ← vs.mapM nth
         let base := s!"_root_.{c} s {String.intercalate " " (vs.toList.map fun i => s!"v{i}")}"
-        let called ← `($(mkIdent c) s $args*)
-        let called ← if bool then pure called else `(decide $called)
-        out := out.push (← `(Atom.mk $(quote (if bool then s!"{base} = true" else base)) (fun s v => $called) (fun v => $(quote s!"{c} ") ++ toString ([$args,*] : List Nat)) $id))
-  elabTerm (← `(Lang.mk $(quote (all.toList.map fun h => (h.counts.toList, h.ordered.toList))) [$out,*])) none
+        let shown := if bool then s!"{base} = true" else base
+        out := out.push (← `(Atom.mk $(quote shown) (fun s v => decide ($(mkIdent c) s $args*)) $(quote s!"{c}") $(quote vs) $id))
+  let mut shown : Array (TSyntax `term) := #[]
+  for h in all do shown := shown.push (← `(Shape.mk $(quote h.counts) $(quote h.ordered)))
+  let mut listed ← `([])
+  for part in List.range (out.size / 100 + 1) do
+    listed ← `($listed ++ [$(out.extract (part * 100) (part * 100 + 100)),*])
+  elabTerm (← `(Lang.mk #[$shown,*] ($listed))) none
 
 def text {σ : Type} (lang : Lang σ) (c : List (Nat × Bool)) : String :=
   let atoms := lang.atoms.toArray
@@ -342,11 +349,9 @@ def count (bits width : Nat) : Nat := Id.run do
     rest := rest >>> 64
   return total
 
-def sample {σ : Type} (all : List σ) (most : Nat) : List σ :=
-  let n := all.length
-  if n ≤ most then all else
-    let arr := all.toArray
-    (List.range most).filterMap fun i => arr[(i * 7919 + 13) % n]?
+def sample {σ : Type} (all : Array σ) (most : Nat) : Array σ :=
+  let n := all.size
+  if n ≤ most then all else (Array.range most).filterMap fun i => all[(i * 7919 + 13) % n]?
 
 abbrev Clause := List (Nat × Bool)
 
@@ -375,24 +380,16 @@ def truth (full : Nat) (tab : Array (Array Nat)) (c : Clause) : Nat :=
       let b := (tab.getD i #[]).getD t 0
       o ||| (if p then b else full ^^^ b)) 0) full
 
-def mentions (key : String) : List Nat :=
-  match key.splitOn "[" with
-  | [_, rest] => ((rest.splitOn "]").headD "").splitOn ", " |>.filterMap String.toNat?
-  | _ => []
-
-structure Names where
-  keys : Array String
-  index : Std.HashMap (Nat × String) Nat
+abbrev Names := Std.HashMap (Nat × String) Nat
 
 def Lang.names {σ : Type} (lang : Lang σ) : Names :=
-  let atoms := lang.atoms.toArray
-  let keys := atoms.map fun a => a.ground (Array.range ((lang.shapes[a.shape]!).vars))
-  ⟨keys, (Array.range atoms.size).foldl (fun m i => m.insert (atoms[i]!.shape, keys[i]!) i) ∅⟩
+  lang.atoms.zipIdx.foldl (fun m (a, i) =>
+    m.insert (a.shape, a.ground (Array.range ((lang.shapes[a.shape]!).vars))) i) ∅
 
 def Lang.renamed {σ : Type} (lang : Lang σ) (names : Names) (atoms : Array (Atom σ)) (to : Nat)
     (image : Array Nat) (c : Clause) : Option Clause :=
   let moved := c.filterMap fun (i, p) =>
-    (names.index.get? (to, atoms[i]!.ground image)).map fun j => (j, p)
+    (names.get? (to, atoms[i]!.ground image)).map fun j => (j, p)
   if moved.length == c.length then some moved else none
 
 def same (c d : Clause) : Bool := c.length == d.length && c.all d.contains
@@ -442,7 +439,7 @@ def clauses {σ : Type} (lang : Lang σ) (reached : Array σ) (longest : Nat) : 
           if u != full then
             next := next.push (c', x + 1, u)
           else
-            let used := (c'.flatMap fun (i, _) => mentions names.keys[i]!).eraseDups
+            let used := (c'.flatMap fun (i, _) => atoms[i]!.args.toList).eraseDups
             if used.length == h.vars && !known[at_]!.any (fun d => d.all c'.contains) then
               found := found.push c'
               for (big, to) in lang.shapes.toList.zipIdx do
@@ -471,7 +468,7 @@ def choose {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (a
   let mut chosen : List Nat := []
   let mut pool := all.filter target
   for pass in [0:3] do
-    let moved := moves (sample pool.toList most).toArray step actions
+    let moved := moves (sample pool most) step actions
     let n := moved.size
     let full := 2 ^ n - 1
     let after := moved.map (·.2)

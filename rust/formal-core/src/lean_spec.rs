@@ -2320,7 +2320,7 @@ impl LeanSpec {
             &format!(
                 "#eval do\n  \
                  let cs : List (List (List (Nat × Bool))) := {clauses}\n  \
-                 let all := (FormalLearn.sample ((FormalLearn.draw {namespace}.{state} {LAYER_DRAWN}).filter fun s => {target}).toList {LAYER_STATES}).toArray\n  \
+                 let all := FormalLearn.sample ((FormalLearn.draw {namespace}.{state} {LAYER_DRAWN}).filter fun s => {target}) {LAYER_STATES}\n  \
                  for back in [0:{LAYERS}] do\n    \
                  match FormalLearn.layers all {namespace}.step FormalLearn.actions (fun s => {target}) FormalLearn.lang (cs.map List.toArray).toArray ({LAYERS} - back) {LEARN_ROUNDS} with\n    \
                  | none => continue\n    \

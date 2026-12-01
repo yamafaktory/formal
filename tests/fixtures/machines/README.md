@@ -12,12 +12,13 @@ time types. A row that names no machine in Veil is a machine of formal's own. Th
 | `DecentralizedLock` | `Examples/Ivy/DecentralizedLock.lean` | ivybench, which states no licence |
 | `TwoPhaseCommit` | `Examples/Ivy/TwoPhaseCommit.lean` | ivybench, which states no licence |
 | `RicartAgrawalaSafety`, `DecentralizedLockSafety`, `TwoPhaseCommitSafety` | the same three, with the safety property alone | as above |
-| `RingSafety` | `Ring`, with the safety property alone | as above |
 | `Ring` | `Examples/Ivy/Ring.lean` | Veil's file names none |
+| `RingSafety` | the same, with the safety property alone | as above |
 | `RingForwardsAll` | the same, and a node forwards each message | formal's own change |
 | `CommitWeakAbort` | none, and its proof needs "some node voted no" | formal's own |
 | `UnguardedEdge` | none, and its proof needs "some node has an edge to this one" | formal's own |
 | `HoleSecond` | none, and a clause of its proof says that some node voted no in a round | formal's own |
+| `UnusedHelpers` | `DecentralizedLockSafety`, and two helpers that nothing calls | as `DecentralizedLock` |
 | `EdgePair` | none, and its safety property is inductive on its own, as a negated conjunction | formal's own |
 | `UnguardedSets` | none, and a clause of its proof says that some node is in one of two sets | formal's own |
 | `DieHard` | `Examples/Puzzles/DieHard.lean` | tlaplus/Examples, MIT |
