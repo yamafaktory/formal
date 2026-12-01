@@ -57,7 +57,7 @@ pub(crate) const FINITE_SIZES: [u32; 2] = [2, 4];
 
 const FINITE_TIMEOUT: Duration = Duration::from_secs(10);
 
-const INVARIANT_TIMEOUT: Duration = Duration::from_secs(3);
+const INVARIANT_TIMEOUT: Duration = Duration::from_secs(6);
 
 pub(crate) const SYMBOLIC_STEPS: u32 = 3;
 

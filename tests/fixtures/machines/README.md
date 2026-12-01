@@ -12,6 +12,8 @@ time types. A row that names no machine in Veil is a machine of formal's own. Th
 | `DecentralizedLock` | `Examples/Ivy/DecentralizedLock.lean` | ivybench, which states no licence |
 | `TwoPhaseCommit` | `Examples/Ivy/TwoPhaseCommit.lean` | ivybench, which states no licence |
 | `RicartAgrawalaSafety`, `DecentralizedLockSafety`, `TwoPhaseCommitSafety` | the same three, with the safety property alone | as above |
+| `Ring` | `Examples/Ivy/Ring.lean` | Veil's file names none |
+| `RingForwardsAll` | the same, and a node forwards each message | formal's own change |
 | `CommitWeakAbort` | none, and its proof needs "some node voted no" | formal's own |
 | `UnguardedEdge` | none, and its proof needs "some node has an edge to this one" | formal's own |
 | `UnguardedSets` | none, and a clause of its proof says that some node is in one of two sets | formal's own |
@@ -22,6 +24,10 @@ What differs from Veil:
 
 - `DecentralizedLock` writes the total order on time as `<` on `Nat`. It drops the `max` time,
   and the unused `x` of `take`.
+- `Ring` starts empty. Nodes join it one by one, each at a free position, until `start`. Veil
+  fixes one set of nodes, with any total order and any ring order on it. A node of `Ring` is
+  its id, so the order is `≤` on `Nat`. The ring order is the cyclic order of the positions.
+  `pending_members`, `distinct`, `leader_member`, `quiet` and `quiet_leader` are formal's own.
 - `BuggyCircularBuffer` puts any `Nat`, where Veil picks from {0, 1}, into a buffer
   `Nat → Nat`. `in_range` is formal's own.
 - `DieHard` states Veil's `not_solved` as the reachability property `solved`.
