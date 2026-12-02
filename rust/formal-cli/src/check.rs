@@ -10,14 +10,11 @@ use std::{
 use formal_core::{
     lean_spec::LeanSpec,
     lean_text::blank_comments,
-    proof_cache::sha256_hex,
 };
 use formal_lean::{
-    audit::UNAUDITED,
     env::Env,
     logger,
     toolchain::Toolchain,
-    verifier::LeanResult,
 };
 use formal_server::AppState;
 use formal_service::{
@@ -31,6 +28,9 @@ use formal_service::{
         Comparison,
         Origin,
         Session,
+        accepted_key,
+        refusal,
+        rejection,
     },
 };
 use serde_json::{
@@ -52,8 +52,6 @@ struct Proof {
 const INLINE_INPUTS: usize = 200;
 
 const LONGEST_TRACE: usize = 200;
-
-const LONGEST_REJECTION: usize = 300;
 
 pub(crate) struct Paths<'a> {
     pub(crate) spec: &'a Path,
@@ -97,11 +95,9 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
     let session = state
         .sessions
         .open_spec(&state.runner, &state.cache, spec)
-        .map_err(|e| {
-            let rejected = matches!(e, CompareError::Evaluation(_))
-                .then(|| state.runner.verify(&source, None))
-                .and_then(|alone| unusable(&alone, &source, &text, paths.spec));
-            rejected.unwrap_or_else(|| e.to_string())
+        .map_err(|e| match e {
+            CompareError::Rejected(error) => rejection(&error, &source, &text, paths.spec),
+            e => e.to_string(),
         })?;
     let mut session = session
         .lock()
@@ -136,14 +132,14 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
         .collect();
     outcomes.extend(session.prove(&checker, &state.cache, &missing));
     if !session.work_ids().is_empty() && !outcomes.iter().any(reached_the_proof) {
-        let key = sha256_hex(&format!("accepted spec\n{source}"));
+        let key = accepted_key(&source);
         let known = outcomes.is_empty()
             && Toolchain::resolve(env).which("lake").is_some()
             && state.cache.load::<Value>(&key).is_some();
         if !known {
             let alone = state.runner.verify(&source, None);
-            if let Some(refusal) = unusable(&alone, &source, &text, paths.spec) {
-                return Err(refusal);
+            if let Some(refused) = refusal(&alone, &source, &text, paths.spec) {
+                return Err(refused);
             }
             state.cache.save(&key, &json!({ "accepted": true }));
         }
@@ -163,38 +159,6 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
 
 fn reached_the_proof(outcome: &Outcome) -> bool {
     outcome.verified() || outcome.line.is_some()
-}
-
-fn unusable(alone: &LeanResult, source: &str, text: &str, spec: &Path) -> Option<String> {
-    if alone.success {
-        return None;
-    }
-    let output = alone.output.trim();
-    let first = alone.first_error();
-    let unrun = first.is_none_or(|error| error.data == "timeout" || error.data == UNAUDITED);
-    if unrun {
-        let why = match first {
-            Some(error) if output.is_empty() => &error.data,
-            _ => output,
-        };
-        return Some(format!("could not run Lean on the spec: {why}"));
-    }
-    let error = first?;
-    let lines = u32::try_from(text.lines().count()).unwrap_or(u32::MAX);
-    let place = match error.position() {
-        _ if !source.starts_with(text) => format!("{} or a spec it imports", spec.display()),
-        (Some(line), Some(col)) if line <= lines => format!("{}:{line}:{col}", spec.display()),
-        _ => spec.display().to_string(),
-    };
-    let what: String = error
-        .data
-        .split("\n\n")
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(LONGEST_REJECTION)
-        .collect();
-    Some(format!("Lean rejected the spec: {place}\n{what}"))
 }
 
 fn read_answers(path: &Path) -> Result<Vec<(String, Vec<Value>)>, String> {
@@ -698,91 +662,6 @@ mod tests {
         }
     }
 
-    mod the_spec_alone {
-        use formal_lean::verifier::LeanError;
-
-        use super::*;
-
-        fn said(data: &str, line: u32, output: &str) -> LeanResult {
-            LeanResult {
-                success: false,
-                output: output.to_string(),
-                errors: vec![LeanError {
-                    severity: "error".to_string(),
-                    data: data.to_string(),
-                    line: Some(line),
-                    col: Some(4),
-                    pos: None,
-                }],
-                ..LeanResult::default()
-            }
-        }
-
-        fn told(alone: &LeanResult, source: &str, text: &str) -> Option<String> {
-            unusable(alone, source, text, Path::new("S.lean"))
-        }
-
-        #[test]
-        fn a_spec_lean_accepts_is_usable() {
-            let alone = LeanResult {
-                success: true,
-                ..LeanResult::default()
-            };
-            assert_eq!(told(&alone, "a\n", "a\n"), None);
-        }
-
-        #[test]
-        fn an_error_is_placed_in_the_file_that_holds_it() {
-            let alone = said("boom\n\nnote", 2, "");
-            assert_eq!(
-                told(&alone, "a\nb\n", "a\nb\n").as_deref(),
-                Some("Lean rejected the spec: S.lean:2:4\nboom")
-            );
-        }
-
-        #[test]
-        fn an_error_in_what_formal_adds_to_a_machine_has_no_line() {
-            let refusal = told(&said("boom", 9, ""), "a\nb\nrun", "a\nb\n");
-            assert_eq!(
-                refusal.as_deref(),
-                Some("Lean rejected the spec: S.lean\nboom")
-            );
-        }
-
-        #[test]
-        fn an_error_in_a_spec_with_imports_is_not_blamed_on_one_file() {
-            let refusal = told(&said("boom", 1, ""), "other\na\n", "import Spec.X\na\n");
-            assert_eq!(
-                refusal.as_deref(),
-                Some("Lean rejected the spec: S.lean or a spec it imports\nboom")
-            );
-        }
-
-        #[test]
-        fn a_crash_is_not_a_rejection() {
-            for alone in [
-                said(UNAUDITED, 1, "bwrap: no permission"),
-                said("timeout", 0, "Lean verification timed out after 40s"),
-                LeanResult {
-                    output: "Could not run Lean".to_string(),
-                    ..LeanResult::default()
-                },
-            ] {
-                let refusal = told(&alone, "a\n", "a\n").expect("it is refused");
-                assert_eq!(
-                    refusal,
-                    format!("could not run Lean on the spec: {}", alone.output)
-                );
-            }
-        }
-
-        #[test]
-        fn only_a_proof_lean_reached_shows_that_the_spec_is_usable() {
-            assert!(reached_the_proof(&failure("R.p", "")));
-            assert!(!reached_the_proof(&Outcome::rejected("R.p", "", "e", "")));
-        }
-    }
-
     #[test]
     fn answers_are_read_by_function() {
         assert_eq!(
@@ -856,5 +735,11 @@ mod tests {
             "✓ R.wrap  matches ring.py wrap\n0 of 0 properties hold, 1 of 1 functions match the code"
         );
         assert!(passed(&session, Some(&comparison)));
+    }
+
+    #[test]
+    fn only_a_proof_lean_reached_shows_that_the_spec_is_usable() {
+        assert!(reached_the_proof(&failure("R.p", "")));
+        assert!(!reached_the_proof(&Outcome::rejected("R.p", "", "e", "")));
     }
 }

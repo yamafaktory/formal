@@ -25,8 +25,10 @@ use formal_service::{
         Outcome,
     },
     session::{
+        CompareError,
         Origin,
         Sessions,
+        rejection,
     },
 };
 use tempfile::TempDir;
@@ -1053,4 +1055,26 @@ fn a_lasso_is_reached_through_other_states_and_takes_every_fair_action_beside_an
         ]
     );
     assert_eq!(bounded, ["Mix.at_most_five.always"]);
+}
+
+#[test]
+fn a_spec_lean_rejects_opens_no_session_and_says_where() {
+    let Some(runner) = runner() else { return };
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("Rejected.lean");
+    let text = "namespace Rejected\n\ndef double (n : Nat) : Nat := n + n\n\n\
+                def broken : Prop := ∀ n : Nat, double n = \"two\"\n\nend Rejected\n";
+    fs::write(&path, text).expect("writable");
+    let spec = load(&path);
+    let source = spec.source.clone();
+    let cache = ProofCache::new(dir.path().join("cache"), std::time::Duration::from_hours(1));
+    let opened = Sessions::default().open_spec(&runner, &cache, spec);
+    let Err(CompareError::Rejected(error)) = opened else {
+        panic!("Lean rejected the spec, got {:?}", opened.map(|_| ()));
+    };
+    let said = rejection(&error, &source, text, Path::new("Rejected.lean"));
+    assert!(
+        said.starts_with("Lean rejected the spec: Rejected.lean:5:"),
+        "{said}"
+    );
 }

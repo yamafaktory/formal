@@ -746,6 +746,9 @@ checked. formal closes both gaps:
   and a `--` without a space before it are such texts.
 - **It refuses a spec that ends inside a comment or a string.** What formal adds after the
   spec would not be read.
+- **It refuses a spec that Lean rejects.** `POST /session` answers 400 with Lean's first error
+  and its line, as `formal check` does. A spec may use what its proofs import, so formal
+  refuses it only when Lean also rejects it after `import Mathlib`.
 - **It audits the axiomatic dependencies of every declaration.** The audit is a Lean
   module, `FormalAudit`, that formal compiles on first use. Each check imports it, so
   Lean elaborates the audit before it reads the proof, and nothing the proof declares,
