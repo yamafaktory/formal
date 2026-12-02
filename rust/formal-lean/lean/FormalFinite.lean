@@ -24,10 +24,12 @@ instance {α : Type} [Samples α] : Samples (Option α) := ⟨none :: Samples.al
 instance {α β : Type} [Samples α] [Samples β] : Samples (α × β) :=
   ⟨Samples.all.flatMap fun a => Samples.all.map fun b => (a, b)⟩
 
-scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop} [DecidablePred p] :
+scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop}
+    [DecidablePred p] :
     Decidable (∀ a, p a) :=
   if Samples.all.all (fun a => decide (p a)) then isTrue Assume.assume else isFalse Assume.assume
-scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop} [DecidablePred p] :
+scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop}
+    [DecidablePred p] :
     Decidable (∃ a, p a) :=
   if Samples.all.any (fun a => decide (p a)) then isTrue Assume.assume else isFalse Assume.assume
 scoped instance (priority := high) {α β : Type} [Samples α] [BEq β] : BEq (α → β) :=
@@ -58,7 +60,8 @@ elab "formal_samples " t:ident : term => do
   elabTerm out (some (← mkAppM ``List #[mkConst n]))
 
 def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (broken : σ → Option (List String)) (depth budget : Nat) : Option (List α × List String) := Id.run do
+    (broken : σ → Option (List String)) (depth budget : Nat) :
+    Option (List α × List String) := Id.run do
   if let some w := broken init then return some ([], w)
   let mut seen : Std.HashSet σ := (∅ : Std.HashSet σ).insert init
   let mut frontier : Array (σ × List α) := #[(init, [])]

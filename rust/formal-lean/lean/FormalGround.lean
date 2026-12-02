@@ -5,7 +5,8 @@ open Lean Meta Elab Tactic
 
 abbrev Slots := Std.HashMap (Name × Nat) (Array Expr)
 
-def ignored : List Name := [``Eq, ``Ne, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge, ``And, ``Or, ``Not, ``Iff,
+def ignored : List Name :=
+  [``Eq, ``Ne, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge, ``And, ``Or, ``Not, ``Iff,
   ``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``ite, ``dite, ``Decidable.decide, ``OfNat.ofNat]
 
 partial def visit (f : Name → Nat → Expr → MetaM Unit) (e : Expr) : MetaM Unit := do
@@ -55,7 +56,8 @@ def linked (links : Links) (h : Expr) : MetaM Links := do
         if a != b then links := links.insert b a
     return links
 
-def instances (links : Links) (ground : Slots) (h : Expr) (negated : Bool) : MetaM (Array Expr) := do
+def instances (links : Links) (ground : Slots) (h : Expr) (negated : Bool) :
+    MetaM (Array Expr) := do
   let ty ← instantiateMVars (← inferType h)
   forallTelescope ty fun xs body => do
     let mut vars := #[]
@@ -114,7 +116,8 @@ elab "formal_ground" : tactic => do
           | .forallE _ dom _ _ => some dom
           | _ => none
         match first with
-        | some dom => if ← isProp dom then ground := ground.push ty else quantified := quantified.push d.toExpr
+        | some dom =>
+          if ← isProp dom then ground := ground.push ty else quantified := quantified.push d.toExpr
         | none => ground := ground.push ty
     let found ← slots ground
     let links ← quantified.foldlM linked ({} : Links)

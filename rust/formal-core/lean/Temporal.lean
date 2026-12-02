@@ -36,7 +36,8 @@ theorem reachable_iff {σ α : Type} {init : σ} {step : σ → α → σ} {p : 
     reachable init step p ↔ ∃ s, Reachable init step s ∧ p s := by
   constructor
   · intro ⟨actions, holds⟩
-    have walked : ∀ (l : List α) (s : σ), Reachable init step s → Reachable init step (l.foldl step s) := by
+    have walked :
+        ∀ (l : List α) (s : σ), Reachable init step s → Reachable init step (l.foldl step s) := by
       intro l
       induction l with
       | nil => exact fun _ h => h
@@ -69,7 +70,8 @@ theorem fair_cycle {α : Type} (first : α) (rest : List α) (a : α) (listed : 
     omega
   · show (first :: rest).getD ((n * (rest.length + 1) + i) % (rest.length + 1)) first = a
     rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hi]
-    simp only [List.getD, List.getElem?_eq_getElem (show i < (first :: rest).length by simp; omega), found,
+    simp only [List.getD,
+      List.getElem?_eq_getElem (show i < (first :: rest).length by simp; omega), found,
       Option.getD_some]
 
 theorem always_true {σ α : Type} {init : σ} {step : σ → α → σ} :

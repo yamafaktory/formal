@@ -32,7 +32,8 @@ def covers (first last line : Nat) : Prop := first ≤ line ∧ line ≤ last
 
 def spans : List Nat → Nat → List (Nat × Nat)
   | [], _ => []
-  | body :: rest, before => (firstLine before, lastLine before body) :: spans rest (before + body + 3)
+  | body :: rest, before =>
+    (firstLine before, lastLine before body) :: spans rest (before + body + 3)
 
 def keywords : List (List Char) :=
   ["import", "theorem", "lemma", "def", "example"].map String.toList
