@@ -2,7 +2,7 @@
 //!
 //! Lean can execute arbitrary code while elaborating (`#eval`, macros,
 //! `initialize`), so proofs are checked inside bubblewrap: no network, no home
-//! directory, and nothing writable except the Lean project itself.
+//! directory, and nothing on disk writable.
 
 use std::{
     ffi::OsString,
@@ -25,6 +25,8 @@ use crate::{
 
 /// The spellings of `FORMAL_SANDBOX` that mean "do not confine".
 const OFF: [&str; 5] = ["off", "none", "0", "false", ""];
+
+const NIX_SYSTEM: &str = "/run/current-system";
 
 /// Sandboxing was asked for by name and cannot be provided.
 #[derive(Clone, Debug, Error)]
@@ -135,6 +137,32 @@ impl Sandbox {
     /// mode reports the same fact as a warning and runs anyway, which is the
     /// choice Python made and the reason the warning is carried out of here.
     pub fn wrap<S: AsRef<std::ffi::OsStr>>(&self, cmd: &[S]) -> Result<Wrapped, NotInstalled> {
+        let project = &self.lean_project_dir;
+        self.confine(cmd, &[("--ro-bind", project)])
+    }
+
+    pub(crate) fn wrap_build<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        modules: &Path,
+        dir: &Path,
+    ) -> Result<Wrapped, NotInstalled> {
+        self.confine(cmd, &[("--ro-bind", modules), ("--bind", dir)])
+    }
+
+    pub(crate) fn wrap_program<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        dir: &Path,
+    ) -> Result<Wrapped, NotInstalled> {
+        self.confine(cmd, &[("--ro-bind", dir)])
+    }
+
+    fn confine<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        binds: &[(&str, &Path)],
+    ) -> Result<Wrapped, NotInstalled> {
         let argv: Vec<OsString> = cmd
             .iter()
             .map(|part| part.as_ref().to_os_string())
@@ -168,10 +196,16 @@ impl Sandbox {
         push(&[&"--tmpfs", &"/tmp"]);
         // The home tmpfs comes before the project bind, so a project inside the
         // home directory is masked and then restored rather than the other way round.
+        push(&[&"--tmpfs", &"/run"]);
+        push(&[&"--ro-bind-try", &NIX_SYSTEM, &NIX_SYSTEM]);
         push(&[&"--tmpfs", &self.home]);
         push(&[&"--ro-bind-try", &self.elan_home, &self.elan_home]);
-        push(&[&"--bind", &self.lean_project_dir, &self.lean_project_dir]);
-        push(&[&"--chdir", &self.lean_project_dir]);
+        for (bind, path) in binds {
+            push(&[bind, path, path]);
+        }
+        if let Some((_, start)) = binds.last() {
+            push(&[&"--chdir", start]);
+        }
         for flag in [
             "--unshare-net",
             "--unshare-pid",
@@ -297,19 +331,22 @@ mod tests {
     fn root_is_bound_read_only_and_home_is_masked() {
         let argv = wrapped();
         assert!(contains(&argv, &["--ro-bind", "/", "/"]));
+        assert!(contains(&argv, &["--tmpfs", "/run"]));
         assert!(contains(&argv, &["--tmpfs", &home_dir().to_string_lossy()]));
     }
 
     #[test]
-    fn the_lean_project_stays_writable() {
+    fn the_lean_project_is_read_only() {
+        let argv = wrapped();
         assert!(contains(
-            &wrapped(),
+            &argv,
             &[
-                "--bind",
+                "--ro-bind",
                 "/srv/formal/lean_project",
                 "/srv/formal/lean_project"
             ]
         ));
+        assert!(!argv.iter().any(|part| part == "--bind"));
     }
 
     #[test]

@@ -2,6 +2,7 @@ import Lean
 
 open Lean Elab Command
 
+
 namespace FormalAudit
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]

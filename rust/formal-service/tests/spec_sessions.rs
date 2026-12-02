@@ -11,7 +11,11 @@ use std::{
 
 use formal_core::{
     hints::Table,
-    lean_spec::LeanSpec,
+    lean_spec::{
+        Clauses,
+        LeanSpec,
+        read_learned,
+    },
 };
 use formal_lean::run::Runner;
 use formal_service::{
@@ -373,6 +377,46 @@ fn a_spec_that_imports_another_spec_proves_against_its_definitions() {
 }
 
 const BOUNDED: &str = "namespace Bounded\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨min (s.count + 1) 2⟩\n  | .reset => ⟨0⟩\n\ndef count_at_most_two : State → Prop := fun s => s.count ≤ 2\n\ndef count_below_two : State → Prop := fun s => s.count < 2\n\nend Bounded\n";
+
+#[test]
+fn a_native_program_prints_what_the_interpreter_prints() {
+    let Some(runner) = runner() else { return };
+    let limit = Duration::from_mins(2);
+    for (machine, invariant, kind) in [
+        ("DecentralizedLockSafety", "mutex", Clauses::Plain),
+        ("HoleSecond", "agree", Clauses::Existential),
+    ] {
+        let spec = load(&repository().join(format!("tests/fixtures/machines/{machine}.lean")));
+        let program = spec.program(&[invariant], kind).expect("a machine");
+        let native = |stage: &str, size: u32, clauses: &str| {
+            let input = format!("{stage} {size}\n{clauses}");
+            let printed = runner.compute(&program, &input, limit);
+            let ran = printed.expect("a native program");
+            assert_eq!(ran.code, Some(0), "{ran:?}");
+            read_learned(&[&ran.stdout])
+        };
+        let interpreted = |file: Option<String>| {
+            let printed = runner
+                .verify(&file.expect("a machine"), Some(limit))
+                .printed();
+            let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+            read_learned(&printed)
+        };
+        let found = native("candidates", 3, "");
+        assert_eq!(found, interpreted(spec.candidates(&[invariant], 3, kind)));
+        let kept = native("surviving", 4, &found[0]);
+        assert_eq!(
+            kept,
+            interpreted(spec.surviving(&[invariant], &found[0], 4, kind))
+        );
+        let chosen = native("choosing", 2, &kept[0]);
+        assert!(!chosen.is_empty(), "{machine}");
+        assert_eq!(
+            chosen,
+            interpreted(spec.choosing(&[invariant], &kept[0], 2, kind))
+        );
+    }
+}
 
 #[test]
 fn the_layered_bound_reaches_every_list_of_ten_actions() {

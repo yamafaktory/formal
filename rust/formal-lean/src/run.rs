@@ -6,7 +6,10 @@
 //! way whether the proof is wrong or the toolchain is missing.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
     ffi::OsString,
     io::{
         Read,
@@ -38,6 +41,7 @@ use std::{
     time::{
         Duration,
         Instant,
+        SystemTime,
     },
 };
 
@@ -50,7 +54,10 @@ use rustix::process::{
     Signal,
     kill_process_group,
 };
-use tempfile::Builder;
+use tempfile::{
+    Builder,
+    TempDir,
+};
 use thiserror::Error;
 
 use crate::{
@@ -91,6 +98,14 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_mins(2);
 const LEAN_ENV_TIMEOUT: Duration = Duration::from_secs(30);
 
 const AUDIT_BUILD_TIMEOUT: Duration = Duration::from_mins(2);
+
+const MOST_PROGRAMS: usize = 16;
+
+const STALE_PROGRAM_AGE: Duration = Duration::from_hours(24 * 7);
+
+const PROGRAM: &str = "program-";
+
+const BUILDING: &str = "build";
 
 /// How often a running Lean is asked whether it has finished.
 const POLL: Duration = Duration::from_millis(20);
@@ -397,8 +412,47 @@ pub struct Runner {
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
     audit: Mutex<Option<PathBuf>>,
+    programs: Mutex<HashMap<String, Slot>>,
     warned: AtomicBool,
     warm: Warm,
+}
+
+type Slot = Arc<OnceLock<Option<Arc<Program>>>>;
+
+#[derive(Debug)]
+struct Program {
+    dir: TempDir,
+    libraries: PathBuf,
+}
+
+fn sweep_stale_programs(root: &Path) {
+    let cutoff = SystemTime::now().checked_sub(STALE_PROGRAM_AGE);
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(PROGRAM) {
+            continue;
+        }
+        let modified = entry.metadata().and_then(|meta| meta.modified());
+        if modified.is_ok_and(|at| cutoff.is_some_and(|cutoff| at < cutoff)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn shared_libraries(dir: &Path) -> Vec<OsString> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("libInit_shared") || name.starts_with("libleanshared"))
+        .filter_map(|name| Some(name.strip_prefix("lib")?.split('.').next()?.to_string()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+        .iter()
+        .map(|name| format!("-l{name}").into())
+        .collect()
 }
 
 impl Runner {
@@ -430,6 +484,7 @@ impl Runner {
             timeout,
             lean_env: OnceLock::new(),
             audit: Mutex::new(None),
+            programs: Mutex::default(),
             warned: AtomicBool::new(false),
             warm: Warm::new(0),
         }
@@ -521,6 +576,10 @@ impl Runner {
     }
 
     fn audited_env(&self) -> Result<BTreeMap<OsString, OsString>, RunError> {
+        self.audited().map(|(env, _)| env)
+    }
+
+    fn audited(&self) -> Result<(BTreeMap<OsString, OsString>, PathBuf), RunError> {
         if self.toolchain.which("lake").is_none() {
             return Err(RunError::Unstartable(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -540,7 +599,7 @@ impl Runner {
             *compiled = Some(dir.clone());
             dir
         };
-        Ok(with_audit_on_lean_path(env, &dir))
+        Ok((with_audit_on_lean_path(env, &dir), dir))
     }
 
     fn compile_audit(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
@@ -582,6 +641,8 @@ impl Runner {
                 building.path().join(format!("{module}.olean")).into(),
                 "-i".into(),
                 building.path().join(format!("{module}.ilean")).into(),
+                "-c".into(),
+                building.path().join(format!("{module}.c")).into(),
                 source.into(),
             ];
             let captured = run_command(&argv, project, &env, AUDIT_BUILD_TIMEOUT)?;
@@ -685,6 +746,156 @@ impl Runner {
         Ok(Audit::from_cold_file(audit.judge(parse_output(&captured))))
     }
 
+    /// Compile `program` once, then run it in the sandbox.
+    pub fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
+        let slot = {
+            let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+            let digest = sha256_hex(program);
+            if programs.len() >= MOST_PROGRAMS && !programs.contains_key(&digest) {
+                programs.clear();
+            }
+            Arc::clone(programs.entry(digest).or_default())
+        };
+        let built = slot
+            .get_or_init(|| self.build(program, timeout).ok().flatten().map(Arc::new))
+            .as_ref()?;
+        let dir = built.dir.path();
+        let mut told = Builder::new().prefix("input-").tempfile_in(dir).ok()?;
+        told.write_all(input.as_bytes()).ok()?;
+        told.flush().ok()?;
+        let binary = dir.join(BUILDING).join("program");
+        let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
+        let mut env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
+        for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+            env.insert(key.into(), built.libraries.clone().into());
+        }
+        run_command(&wrapped.argv, dir, &env, timeout).ok()
+    }
+
+    fn compile_modules(
+        &self,
+        leanc: &Path,
+        env: &BTreeMap<OsString, OsString>,
+        modules: &Path,
+    ) -> Result<(), RunError> {
+        let unwritable = |source| RunError::Unwritable {
+            dir: modules.to_path_buf(),
+            source,
+        };
+        for module in audit::COMPILED {
+            let object = modules.join(format!("{module}.o"));
+            if object.is_file() {
+                continue;
+            }
+            let part = Builder::new()
+                .suffix(".o")
+                .tempfile_in(modules)
+                .map_err(unwritable)?;
+            let argv: Vec<OsString> = vec![
+                leanc.into(),
+                "-O2".into(),
+                "-c".into(),
+                "-o".into(),
+                part.path().into(),
+                modules.join(format!("{module}.c")).into(),
+            ];
+            let captured = run_command(
+                &argv,
+                &self.paths.lean_project_dir,
+                env,
+                AUDIT_BUILD_TIMEOUT,
+            )?;
+            if captured.code != Some(0) {
+                return Err(RunError::NoAudit(captured.stderr));
+            }
+            part.persist(&object).map_err(|e| unwritable(e.error))?;
+        }
+        Ok(())
+    }
+
+    fn build(&self, program: &str, timeout: Duration) -> Result<Option<Program>, RunError> {
+        let (env, modules) = self.audited()?;
+        let project = &self.paths.lean_project_dir;
+        let lean = self
+            .toolchain
+            .which("lean")
+            .ok_or_else(|| RunError::NoAudit("no lean to compile it with".into()))?;
+        let asked = run_command(
+            &[lean.into(), "--print-prefix".into()],
+            project,
+            &env,
+            LEAN_ENV_TIMEOUT,
+        )?;
+        let prefix = PathBuf::from(asked.stdout.trim());
+        let leanc = prefix.join("bin/leanc");
+        let libraries = prefix.join("lib/lean");
+        self.compile_modules(&leanc, &env, &modules)?;
+
+        let root = project.join(".formal_native");
+        let unwritable = |source| RunError::Unwritable {
+            dir: root.clone(),
+            source,
+        };
+        std::fs::create_dir_all(&root).map_err(unwritable)?;
+        if std::fs::symlink_metadata(&root)
+            .map_err(unwritable)?
+            .is_symlink()
+        {
+            return Ok(None);
+        }
+        sweep_stale_programs(&root);
+        let dir = Builder::new()
+            .prefix(PROGRAM)
+            .tempdir_in(&root)
+            .map_err(unwritable)?;
+        let building = dir.path().join(BUILDING);
+        std::fs::create_dir(&building).map_err(unwritable)?;
+        let at = |name: &str| building.join(name);
+        std::fs::write(at("Program.lean"), program).map_err(unwritable)?;
+        let mut link: Vec<OsString> = vec![
+            leanc.clone().into(),
+            "-o".into(),
+            at("program").into(),
+            at("Program.o").into(),
+        ];
+        link.extend(
+            audit::COMPILED
+                .iter()
+                .rev()
+                .map(|module| modules.join(format!("{module}.o")).into()),
+        );
+        link.push(format!("-L{}", libraries.display()).into());
+        link.extend(shared_libraries(&libraries));
+        let steps: [Vec<OsString>; 3] = [
+            vec![
+                prefix.join("bin/lean").into(),
+                "-c".into(),
+                at("Program.c").into(),
+                at("Program.lean").into(),
+            ],
+            vec![
+                leanc.into(),
+                "-O1".into(),
+                "-c".into(),
+                "-o".into(),
+                at("Program.o").into(),
+                at("Program.c").into(),
+            ],
+            link,
+        ];
+        for step in steps {
+            let wrapped = self.sandbox.wrap_build(&step, &modules, &building)?;
+            if wrapped.warning.is_some() {
+                return Ok(None);
+            }
+            let captured = run_command(&wrapped.argv, &building, &env, timeout)?;
+            if captured.code != Some(0) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Program { dir, libraries }))
+    }
+
     /// Check several proofs in one invocation, paying one Mathlib import.
     ///
     /// Nothing when the batch itself could not be run, in which case the caller
@@ -709,6 +920,28 @@ mod tests {
         assert!(one.starts_with("/lean_project/.formal_audit"));
         assert_eq!(one, audit_dir(project, "Lean (version 4.35.0)"));
         assert_ne!(one, audit_dir(project, "Lean (version 4.36.0)"));
+    }
+
+    #[test]
+    fn only_an_old_program_is_swept() {
+        let root = TempDir::new().expect("a temporary directory");
+        let old = SystemTime::now() - STALE_PROGRAM_AGE - Duration::from_hours(1);
+        for (name, aged) in [
+            ("program-old", true),
+            ("program-new", false),
+            ("other", true),
+        ] {
+            let dir = root.path().join(name);
+            std::fs::create_dir(&dir).expect("writable");
+            if aged {
+                let opened = std::fs::File::open(&dir).expect("readable");
+                opened.set_modified(old).expect("writable");
+            }
+        }
+        sweep_stale_programs(root.path());
+        let kept =
+            ["program-old", "program-new", "other"].map(|name| root.path().join(name).exists());
+        assert_eq!(kept, [false, true, true]);
     }
 
     #[test]

@@ -597,6 +597,11 @@ learned invariants are part of the proof, and formal prints them on the run that
 A check starts no new learning after one minute. An unsettled search is tried again after an
 hour.
 
+The learner runs as a native program. formal compiles the spec and the learner with the C
+compiler that Lean ships, so there is nothing to install, and runs the program in the
+sandbox, unless `FORMAL_SANDBOX=off`. When a spec does not compile, formal runs the learner in Lean's interpreter, which
+is slower. It does the same on a machine without bubblewrap. The program only guesses clauses. Lean still proves each clause that formal uses.
+
 A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
 that formal neither proves nor explores, it searches a small instance of the machine, where
 `Nat` stands for a few values. It covers actions over `Nat`, `Int`, `Bool`, `Fin`, options,
@@ -733,7 +738,13 @@ checked. formal closes both gaps:
 - **It refuses proofs that can run code.** Code that runs during a check could print a
   fake verdict. formal refuses `#eval`, `#exit`, `#guard_msgs`, `run_cmd` and the other
   `run_` commands, `elab`, `macro`, `syntax`, `initialize`, `unsafe`, `implemented_by`,
-  `extern`, and the `IO` and `Lean` namespaces. It ignores these words inside comments.
+  `extern`, `simproc`, `println!`, `timeit`, the `IO`, `Lean` and `Meta` namespaces, and the
+  attributes that register code, such as `@[init]`. It blanks the comments first, and Lean
+  reads the same blanked text. From the first text that can be read two ways, formal keeps the
+  comments and reads them as code. An interpolated string, a raw string, an `«escaped name»`
+  and a `--` without a space before it are such texts.
+- **It refuses a spec that ends inside a comment or a string.** What formal adds after the
+  spec would not be read.
 - **It audits the axiomatic dependencies of every declaration.** The audit is a Lean
   module, `FormalAudit`, that formal compiles on first use. Each check imports it, so
   Lean elaborates the audit before it reads the proof, and nothing the proof declares,
@@ -794,6 +805,9 @@ is not the property you meant.
   equality. IEEE 754 rounding and reference semantics fall outside the model.
 - **It does not replace tests.** formal establishes a property for all inputs that
   satisfy the stated assumptions. It does not replace integration or end-to-end tests.
+- **The refused words are a list.** Lean and Mathlib can be extended in many ways, and the
+  list cannot name every one. A proof from someone who wants to cheat needs the sandbox and a
+  human reader too.
 - **Complex proofs can time out.** Raise `LEAN_TIMEOUT` if they do.
 - **Mathlib is large.** Its prebuilt oleans take several GB and a few minutes, once,
   during `formal setup --mathlib`.
@@ -923,8 +937,10 @@ input written by a model. So formal also runs Lean inside
 - **No network,** so a proof cannot send out anything it reads.
 - **No home directory.** A temporary file system hides it, so `~/.claude`, `~/.ssh` and
   `~/.aws` stay invisible.
+- **No sockets of the machine.** A temporary file system hides `/run` too.
 - **A read only root,** with the Lean toolchain mounted read only.
-- **One writable directory,** `lean_project/`.
+- **No writable directory.** The project and the modules that Lean trusts stay read only.
+  While formal compiles a native program, the build writes only in a fresh folder.
 
 Install bubblewrap (`pacman -S bubblewrap`, `apt install bubblewrap`) to turn it on.
 Without it, Lean runs outside a sandbox and formal warns once per run.

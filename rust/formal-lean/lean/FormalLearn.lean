@@ -586,4 +586,54 @@ def layers [Bound] {σ α : Type} [BEq σ] (states : Array σ) (step : σ → α
   (List.range depth).findSome? fun back =>
     layersOf pairs.size pre post targetPre targetPost cands (depth - back) rounds
 
+def readClauses (text : String) : List Clause :=
+  (text.splitOn "]").filterMap fun part =>
+    let lits := ((part.splitOn "(").drop 1).filterMap fun lit =>
+      match lit.splitOn ", " with
+      | i :: p :: _ => i.toNat?.map fun i => (i, p.startsWith "true")
+      | _ => none
+    if lits.isEmpty then none else some lits
+
+structure Limits where
+  mark : String
+  learn : Nat
+  check : Nat
+  literals : Nat
+  near : Nat
+  drawn : Nat
+  block : Nat
+  most : Nat
+  rounds : Nat
+
+def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (limits : Limits) (init : σ)
+    (step : σ → α → σ) (actions : List α) (target : σ → Bool) (lang : Lang σ) (wide : Bool)
+    (stage clauses : String) : IO Unit := do
+  let cs := readClauses clauses
+  if stage == "candidates" then
+    let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
+    let found ← IO.lazyPure fun _ => FormalLearn.clauses lang reached limits.literals
+    let found ← IO.lazyPure fun _ =>
+      if wide then blocking lang (draw σ limits.block) found else found
+    IO.println s!"{limits.mark} {repr found.toList}"
+  else if stage == "surviving" then
+    let reached ← IO.lazyPure fun _ => reach init step actions limits.check
+    let tab ← IO.lazyPure fun _ => table lang reached
+    let full := 2 ^ reached.size - 1
+    IO.println s!"{limits.mark} {repr (cs.filter fun c => truth full tab c == full)}"
+  else if stage == "choosing" then
+    let cs := cs.toArray
+    let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
+    let all ← IO.lazyPure fun _ => near reached limits.near ++ draw σ limits.drawn
+    let chosen ← IO.lazyPure fun _ =>
+      choose all step actions target lang cs limits.most limits.rounds
+    for i in lang.mirrors cs chosen do
+      IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
+
+elab "formal_maybe " c:command : command => do
+  let saved ← get
+  try
+    Command.elabCommand c
+    if (← get).messages.hasErrors then set saved
+  catch _ => set saved
+
 end FormalLearn

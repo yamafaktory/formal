@@ -15,7 +15,10 @@ use regex::Regex;
 use crate::{
     lean_text::{
         Import,
+        blank_comments,
+        ends_open,
         imports,
+        names_code,
         runs_code,
         without_comments,
     },
@@ -320,6 +323,14 @@ const IDLE: &str = "step";
 const FINITE_MODULE: &str = "FormalFinite";
 
 const LEARN_MODULE: &str = "FormalLearn";
+
+const RUNTIME_SIZE: &str = "initialize FormalFinite.input : String ← do
+  match ← IO.getEnv \"FORMAL_INPUT\" with
+  | some path => IO.FS.readFile path
+  | none => return \"\"
+def FormalFinite.lines : List String := FormalFinite.input.splitOn \"\\n\"
+def FormalFinite.words : List String := (FormalFinite.lines.headD \"\").splitOn \" \"
+def FormalFinite.size : Nat := ((FormalFinite.words.getD 1 \"\").toNat?).getD 2";
 
 const LEARN_MARK: &str = "formal-learned";
 
@@ -1267,8 +1278,11 @@ fn visit(
         }
         importing.push(imported.clone());
         visit(root, &imported, &imported_text, importing, read)?;
+        if ends_open(&imported_text) {
+            return Err(SpecError::EndsOpen(imported));
+        }
         importing.pop();
-        read.push((imported, imported_text));
+        read.push((imported, blank_comments(&imported_text)));
     }
     Ok(())
 }
@@ -1347,17 +1361,21 @@ impl LeanSpec {
         let path = expanduser(path);
         require_absolute(&path, "spec")?;
         let text = fs::read_to_string(&path).map_err(|_| SpecError::NoSuchFile(path.clone()))?;
-        Self::parse(&path, text)
+        Self::parse(&path, &text)
     }
 
-    fn parse(path: &Path, text: String) -> Result<Self, SpecError> {
-        if let Some(found) = runs_code(&text) {
+    fn parse(path: &Path, text: &str) -> Result<Self, SpecError> {
+        if let Some(found) = runs_code(text) {
             return Err(SpecError::RunsCode {
                 path: path.to_path_buf(),
                 found,
             });
         }
-        let code = without_comments(text.trim_start_matches('\u{feff}'));
+        let blank = blank_comments(text);
+        if ends_open(text) {
+            return Err(SpecError::EndsOpen(path.to_path_buf()));
+        }
+        let code = without_comments(blank.trim_start_matches('\u{feff}'));
         let mut namespaces: Vec<String> = Vec::new();
         let mut blocks: Vec<(String, usize, usize)> = Vec::new();
         let mut open: Option<(String, usize)> = None;
@@ -1410,10 +1428,10 @@ impl LeanSpec {
         if properties.is_empty() {
             return Err(SpecError::NoLeanProperties(path.to_path_buf()));
         }
-        let compared = compared_functions(path, &text, &namespace, &defined, running)?;
+        let compared = compared_functions(path, text, &namespace, &defined, running)?;
         let sampled = sampled_types(&defined);
-        let imported = imported_specs(path, &text)?;
-        let mut source = source(text, &imported);
+        let imported = imported_specs(path, &blank)?;
+        let mut source = source(blank, &imported);
         if let Some(machine) = running {
             source.push('\n');
             source.push_str(&machine.definitions(&namespace));
@@ -1650,6 +1668,9 @@ impl LeanSpec {
     #[must_use]
     pub fn witness(&self, id: &str, trace: &str) -> Option<String> {
         self.reachable_of(id)?;
+        if names_code(trace) {
+            return None;
+        }
         Some(format!(
             "theorem _root_.{id}.holds : _root_.{id} := by\n  unfold _root_.{id} Temporal.reachable\n  refine ⟨{trace}, ?_⟩\n  \
              first | rfl | decide | (({}first | rfl | decide | simp); done) | (simp [{}]; done)\n",
@@ -2104,7 +2125,7 @@ impl LeanSpec {
             .map(|found| found[1].to_string())
     }
 
-    fn instance(&self, size: u32, module: &str) -> Option<(Vec<String>, String)> {
+    fn instance(&self, size: Option<u32>, module: &str) -> Option<(Vec<String>, String)> {
         let namespace = &self.namespace;
         let machine = self.machine.as_ref()?;
         let declared = machine.action.as_ref()?;
@@ -2120,14 +2141,17 @@ impl LeanSpec {
                 .into_iter()
                 .chain(soft_imports.iter().map(|import| import.module.as_str())),
         );
-        lines.push(format!("def FormalFinite.size : Nat := {size}"));
+        lines.push(size.map_or_else(
+            || RUNTIME_SIZE.to_string(),
+            |size| format!("def FormalFinite.size : Nat := {size}"),
+        ));
         lines.push("instance : FormalFinite.Bound := ⟨FormalFinite.size⟩".to_string());
         lines.push("axiom FormalFinite.assumed {p : Prop} : p".to_string());
         lines.push("instance : FormalFinite.Assume := ⟨FormalFinite.assumed⟩".to_string());
         lines.push("set_option synthInstance.maxSize 2000".to_string());
         lines.push("open scoped FormalFinite".to_string());
         lines.push(blanked(&softened, &soft_imports));
-        lines.extend(self.deriving(Some(machine), &["Repr"], ""));
+        lines.extend(self.deriving(Some(machine), &["Repr"], maybe(size)));
         let state = self.state();
         lines.extend(
             machine
@@ -2159,7 +2183,7 @@ impl LeanSpec {
     #[must_use]
     pub fn finite(&self, invariant: &str, size: u32) -> Option<String> {
         let namespace = &self.namespace;
-        let (mut lines, action) = self.instance(size, FINITE_MODULE)?;
+        let (mut lines, action) = self.instance(Some(size), FINITE_MODULE)?;
         lines.push(self.witnessed(invariant));
         lines.push(format!(
             "open {namespace} in #eval IO.println (FormalFinite.report \"{FINITE_MARK}\" \"{invariant}\" \
@@ -2172,10 +2196,11 @@ impl LeanSpec {
     fn learner(
         &self,
         invariants: &[&str],
-        size: u32,
+        size: Option<u32>,
         clauses: Clauses,
         body: &str,
     ) -> Option<String> {
+        let maybe = maybe(size);
         let namespace = &self.namespace;
         let state = self.state()?;
         let (mut lines, action) = self.instance(size, LEARN_MODULE)?;
@@ -2187,7 +2212,7 @@ impl LeanSpec {
                 .chain(types.iter().filter(|declared| **declared == state))
                 .map(|declared| {
                     format!(
-                        "open FormalLearn in\ninstance : FormalLearn.Draw {namespace}.{declared} := formal_draw {namespace}.{declared}"
+                        "open FormalLearn in\n{maybe}instance : FormalLearn.Draw {namespace}.{declared} := formal_draw {namespace}.{declared}"
                     )
                 }),
         );
@@ -2208,6 +2233,30 @@ impl LeanSpec {
         Some(format!("{}\n", lines.join("\n")))
     }
 
+    /// The program that learns clauses for `invariants`, which takes its stage as an argument.
+    #[must_use]
+    pub fn program(&self, invariants: &[&str], kind: Clauses) -> Option<String> {
+        if self.source.contains("export") {
+            return None;
+        }
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let target: Vec<String> = invariants
+            .iter()
+            .map(|name| format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone"))
+            .collect();
+        let wide = kind == Clauses::Existential;
+        let body = format!(
+            "open {namespace} in\n\
+             def main : IO Unit :=\n  \
+             FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩\n    \
+             {namespace}.init {namespace}.step FormalLearn.actions (fun (s : {namespace}.{state}) => {}) FormalLearn.lang {wide}\n    \
+             (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
+            target.join(" && ")
+        );
+        self.learner(invariants, None, kind, &body)
+    }
+
     /// The file that learns the clauses true in every state an instance of the machine reaches.
     #[must_use]
     pub fn candidates(&self, invariants: &[&str], size: u32, kind: Clauses) -> Option<String> {
@@ -2221,7 +2270,7 @@ impl LeanSpec {
         };
         self.learner(
             invariants,
-            size,
+            Some(size),
             kind,
             &format!(
                 "#eval do\n  \
@@ -2245,7 +2294,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         self.learner(
             invariants,
-            size,
+            Some(size),
             kind,
             &format!(
                 "#eval do\n  \
@@ -2276,7 +2325,7 @@ impl LeanSpec {
             .collect();
         self.learner(
             invariants,
-            size,
+            Some(size),
             kind,
             &format!(
                 "#eval do\n  \
@@ -2296,7 +2345,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         self.learner(
             &[name],
-            size,
+            Some(size),
             Clauses::Plain,
             &format!(
                 "#eval do\n  \
@@ -2316,7 +2365,7 @@ impl LeanSpec {
         let target = format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone");
         self.learner(
             &[name],
-            size,
+            Some(size),
             Clauses::Plain,
             &format!(
                 "#eval do\n  \
@@ -2589,6 +2638,9 @@ pub fn read_finite(name: &str, printed: &[&str]) -> Option<Option<Broken>> {
         return Some(None);
     }
     let (witness, trace) = line.strip_prefix("broken ")?.split_once('\u{1f}')?;
+    if names_code(line) {
+        return None;
+    }
     Some(Some(Broken {
         trace: trace.split_whitespace().collect::<Vec<_>>().join(" "),
         witness: witness.to_string(),
@@ -2618,8 +2670,12 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
         .filter(|message| message.starts_with(LEARN_MARK))
         .flat_map(|message| message.split(LEARN_MARK))
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|text| !text.is_empty())
+        .filter(|text| !text.is_empty() && !names_code(text))
         .collect()
+}
+
+fn maybe(size: Option<u32>) -> &'static str {
+    if size.is_some() { "" } else { "formal_maybe " }
 }
 
 fn softened(source: &str) -> String {
@@ -2782,7 +2838,7 @@ mod tests {
     const DEMO: &str = include_str!("../../../tests/fixtures/lean_spec/Demo.lean");
 
     fn parse(text: &str) -> Result<LeanSpec, SpecError> {
-        LeanSpec::parse(&PathBuf::from("/specs/Demo.lean"), text.to_string())
+        LeanSpec::parse(&PathBuf::from("/specs/Demo.lean"), text)
     }
 
     fn with(extra: &str) -> Result<LeanSpec, SpecError> {
@@ -2951,6 +3007,42 @@ mod tests {
             ..PropertySpec::default()
         };
         assert_ne!(inline.cache_key(), spec.key("Demo.double_even"));
+    }
+
+    #[test]
+    fn a_spec_that_ends_in_a_comment_or_a_string_is_refused() {
+        for end in ["/-", "def s := \"a"] {
+            let text = format!("namespace S\ndef p : Prop := True\nend S\n{end}");
+            let refused = LeanSpec::parse(&PathBuf::from("/specs/S.lean"), &text);
+            assert!(matches!(refused, Err(SpecError::EndsOpen(_))), "{end}");
+        }
+    }
+
+    #[test]
+    fn a_commented_property_after_a_quote_character_is_not_a_property() {
+        let text = "namespace S\ndef q : Char := '\\\"' /- \"\ndef ghost : Prop := True\n-/\ndef p : Prop := True\nend S\n";
+        let spec = LeanSpec::parse(&PathBuf::from("/specs/S.lean"), text).expect("a spec");
+        assert_eq!(spec.properties, ["S.p"]);
+    }
+
+    #[test]
+    fn printed_text_that_runs_code_is_dropped() {
+        let learned = format!("{LEARN_MARK} a ∨ b");
+        let running = format!("{LEARN_MARK} (by run_tac f)");
+        let commented = format!("{LEARN_MARK} /- ; #eval 1 -/ True");
+        assert_eq!(read_learned(&[&learned, &running, &commented]), ["a ∨ b"]);
+        let broken = format!("{FINITE_MARK} p broken 0\u{1f}[by run_tac f]");
+        assert_eq!(read_finite("p", &[&broken]), None);
+    }
+
+    #[test]
+    fn lean_reads_a_spec_without_its_comments() {
+        let text = "namespace S\n/-- a -/\ndef p : Prop := True -- b\nend S\n";
+        let spec = LeanSpec::parse(&PathBuf::from("/specs/S.lean"), text).expect("a spec");
+        assert!(
+            spec.source
+                .starts_with("namespace S\n        \ndef p : Prop := True     \nend S\n")
+        );
     }
 
     #[test]
@@ -3873,6 +3965,15 @@ mod tests {
         assert!(definitions.contains("def _root_.Counter.formal_learned_0 (s : _root_.Counter.State) : Prop := s.count = 0"), "{definitions}");
         assert!(extended.source.ends_with(&format!("{definitions}\n")));
         assert!(!spec.source.contains("formal_learned"));
+    }
+
+    #[test]
+    fn a_spec_that_exports_a_symbol_gets_no_native_program() {
+        let spec = parse(COUNTER).expect("it parses");
+        let program = |spec: &LeanSpec| spec.program(&["count_below_three"], Clauses::Plain);
+        assert!(program(&spec).is_some_and(|text| text.contains("def main : IO Unit")));
+        let exporting = parse(&COUNTER.replace("def step", "@[export lean_nat_add] def step"));
+        assert_eq!(program(&exporting.expect("it parses")), None);
     }
 
     #[test]

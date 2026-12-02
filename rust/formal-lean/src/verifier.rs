@@ -20,6 +20,7 @@ use formal_core::{
     hints::Table,
     lean_text::{
         self,
+        is_module_name,
         runs_code,
     },
     pystr,
@@ -252,7 +253,9 @@ pub fn check_syntax(lean_code: &str) -> (bool, String) {
                  Lean before the end of the file, and formal does not check proofs that can. \
                  Prove the property with tactics and terms, \
                  without #eval, #exit, #guard_msgs, run_cmd, elab, macro, syntax, initialize, \
-                 unsafe, implemented_by, extern, or the IO and Lean namespaces."
+                 unsafe, implemented_by, extern, simproc, println!, timeit, attributes that register code, or \
+                 the IO, Lean and Meta namespaces. The word may be in a comment that follows \
+                 text with two readings, such as an interpolated string."
             ),
         );
     }
@@ -411,7 +414,9 @@ fn split_imports(lean_code: &str) -> (Vec<&str>, Vec<&str>, Vec<u32>) {
     let mut body = Vec::new();
     let mut source_lines = Vec::new();
     for (number, line) in pystr::splitlines(lean_code).into_iter().enumerate() {
-        if line.trim_start().starts_with("import ") {
+        let module = line.trim_start().strip_prefix("import ");
+        if module.is_some_and(|module| module.split_whitespace().next().is_some_and(is_module_name))
+        {
             imports.push(line);
         } else {
             body.push(line);
