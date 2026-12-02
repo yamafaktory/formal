@@ -126,15 +126,18 @@ def declared (env : Environment) (text : String) :
   return (fresh, order)
 
 def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order : Array Name)
-    (within : Option Name) (properties : List Name) : IO (Array String) := do
+    (within : Option Name) (scopes : List Name) (properties : List Name) :
+    IO (Array String × Option (Kernel.Environment × List Name)) := do
+  let ours (name : Name) : Bool :=
+    let user := (privateToUserName? name).getD name
+    within.all fun scope => scope.isPrefixOf user || !scopes.any (·.isPrefixOf user)
   let vouched := if properties.isEmpty then
       order.toList.filter fun name =>
-        (fresh[name]?).any (fun info => !info.isUnsafe && !info.isPartial) &&
-          within.all (·.isPrefixOf name)
+        (fresh[name]?).any (fun info => !info.isUnsafe && !info.isPartial) && ours name
     else properties.map (· ++ `holds)
   let checked ← match (← (env.toKernelEnv.replay (closure fresh vouched)).toBaseIO) with
     | .ok checked => pure checked
-    | .error e => return #[s!"the kernel refuses it: {e}"]
+    | .error e => return (#[s!"the kernel refuses it: {e}"], none)
   let mut found := #[]
   for property in properties do
     let holds := property ++ `holds
@@ -147,7 +150,24 @@ def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order 
   for name in vouched do
     let foreign := foreignAxioms checked name
     unless foreign.isEmpty do found := found.push s!"`{name}` rests on {foreign.toList}"
-  return found
+  return (found, some (checked, vouched))
+
+def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment)
+    (vouched : List Name) : CommandElabM (Array Json) := do
+  let plain (name : Name) := (privateToUserName? name).getD name
+  let user (name : Name) := (plain name).toString
+  liftCoreM <| withEnv (Environment.ofKernelEnv checked) do
+    let mut shown := #[]
+    for name in vouched do
+      if let some (.thmInfo v) := checked.find? name then
+        unless (plain name).isInternalDetail do
+          let statement ← Meta.MetaM.run' (Meta.ppExpr v.type)
+          let uses := v.type.getUsedConstants.filter fresh.contains
+          shown := shown.push <| Json.mkObj [
+            ("name", user name),
+            ("statement", s!"{statement}"),
+            ("uses", Json.arr (uses.map (Json.str ∘ user)))]
+    return shown
 
 syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* : command
 
@@ -156,15 +176,20 @@ syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* :
   let some file := stx[2].isStrLit? | throwUnsupportedSyntax
   let some within := stx[3].isStrLit? | throwUnsupportedSyntax
   let properties := stx[4].getArgs.toList.map (·.getId)
-  let scopes := match within.splitOn " " |>.filter (· ≠ "") with
+  let named := within.splitOn " " |>.filter (· ≠ "")
+  let scopes := match named with
     | [] => [("", none)]
     | names => names.map fun scope => (scope, some scope.toName)
   let env ← getEnv
   let (fresh, order) ← declared env (← IO.FS.readFile file)
   let mut verdicts := #[]
   for (scope, prefix?) in scopes do
-    let found ← problems env fresh order prefix? properties
-    verdicts := verdicts.push (scope, Json.arr (found.map Json.str))
+    let (found, replayed) ← problems env fresh order prefix? (named.map (·.toName)) properties
+    let shown ← match replayed with
+      | some (checked, vouched) => proved fresh checked vouched
+      | none => pure #[]
+    verdicts := verdicts.push
+      (scope, Json.mkObj [("problems", Json.arr (found.map Json.str)), ("proved", Json.arr shown)])
   logInfo m!"formal-recheck {nonce} {(Json.mkObj verdicts.toList).compress}"
 
 end FormalCheck

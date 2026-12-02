@@ -18,6 +18,7 @@ use formal_core::{
         Broken,
         Clauses,
         LeanSpec,
+        declared_theorems,
         read_finite,
         read_learned,
     },
@@ -36,7 +37,9 @@ use formal_lean::{
     run::Captured,
     verifier::{
         BatchEntry,
+        LeanError,
         LeanResult,
+        Proved,
         as_auto_tactic_attempt,
         as_premise_search,
         auto_tactics,
@@ -149,6 +152,8 @@ pub struct Outcome {
     pub checked: bool,
     /// Whether the recovery chain, not the caller, produced the accepted proof.
     pub recovered: bool,
+    /// The theorems the second check confirmed, when no spec says what the proof is for.
+    pub proved: Vec<Proved>,
 }
 
 impl Outcome {
@@ -170,6 +175,7 @@ impl Outcome {
             hint: hint.to_string(),
             checked: false,
             recovered: false,
+            proved: Vec::new(),
         }
     }
 
@@ -232,6 +238,33 @@ pub(crate) fn learned_names<'a>(
         .copied()
         .chain(every.into_iter().skip(from))
         .collect()
+}
+
+fn confirmed(result: LeanResult, lean_code: &str) -> LeanResult {
+    let Some(proved) = result.proved.as_ref().filter(|_| result.success) else {
+        return result;
+    };
+    let missing: Vec<String> = declared_theorems(lean_code)
+        .into_iter()
+        .filter(|name| !proved.iter().any(|proved| proved.name == *name))
+        .collect();
+    if missing.is_empty() {
+        return result;
+    }
+    LeanResult {
+        success: false,
+        errors: missing
+            .into_iter()
+            .map(|name| LeanError {
+                severity: "error".to_string(),
+                data: format!(
+                    "the proof declares `{name}`, but the second check did not confirm it"
+                ),
+                ..LeanError::default()
+            })
+            .collect(),
+        ..result
+    }
 }
 
 fn refused(lean_code: &str) -> Option<LeanResult> {
@@ -816,6 +849,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         outcome.recovered = recovered;
         if result.success {
             outcome.status = Status::Verified;
+            outcome.proved = result.proved.clone().unwrap_or_default();
             return outcome;
         }
 
@@ -906,6 +940,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
                     .recheck(recovered_result, &lean_code, None, timeout);
                 recovered = true;
             }
+            let result = confirmed(result, &lean_code);
             outcomes.push(self.to_outcome(&submission.id, &lean_code, &result, recovered));
         }
 

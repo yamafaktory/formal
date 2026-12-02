@@ -161,6 +161,18 @@ impl Exported {
     }
 }
 
+/// A theorem the second check confirmed, with its statement as the kernel holds it.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, serde::Serialize)]
+pub struct Proved {
+    /// Its full name.
+    pub name: String,
+    /// Its statement, as Lean prints it.
+    pub statement: String,
+    /// The constants of the proof that the statement names. A statement pins what it says only
+    /// when this is empty: otherwise it also rests on those definitions, as the proof gives them.
+    pub uses: Vec<String>,
+}
+
 /// The verdict on one Lean invocation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LeanResult {
@@ -172,6 +184,8 @@ pub struct LeanResult {
     pub errors: Vec<LeanError>,
     /// What the file declares, as the check reported it.
     pub exported: Option<Exported>,
+    /// The theorems the second check confirmed, when no spec says what the proof is for.
+    pub proved: Option<Vec<Proved>>,
 }
 
 fn moved(line: &str, map: impl Fn(u32) -> Option<u32>) -> Option<String> {
@@ -552,6 +566,7 @@ where
                         within: Some(format!("Batch{index}")),
                         ..exported
                     }),
+                    proved: None,
                 };
                 (entry.key.clone(), result)
             })

@@ -84,6 +84,7 @@ use crate::{
         Exported,
         LeanError,
         LeanResult,
+        Proved,
         sweep_stale_temps,
     },
     warm::{
@@ -139,12 +140,27 @@ fn refused(result: LeanResult, problems: Vec<String>) -> LeanResult {
     }
 }
 
-fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Vec<String>> {
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+struct Verdict {
+    problems: Vec<String>,
+    proved: Vec<Proved>,
+}
+
+impl Verdict {
+    fn failed(problems: Vec<String>) -> Self {
+        Self {
+            problems,
+            proved: Vec::new(),
+        }
+    }
+}
+
+fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Verdict> {
     let marker = format!("formal-recheck {nonce} ");
     let messages = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<audit::Message>(line).ok());
-    let mut verdicts: Option<BTreeMap<String, Vec<String>>> = None;
+    let mut verdicts: Option<BTreeMap<String, Verdict>> = None;
     let mut errors = Vec::new();
     for message in messages {
         match message.severity.as_str() {
@@ -157,11 +173,11 @@ fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Vec<Str
             _ => {}
         }
     }
-    let silent = || vec!["the second check gave no verdict".to_string()];
+    let silent = || Verdict::failed(vec!["the second check gave no verdict".to_string()]);
     scopes
         .iter()
         .map(|scope| match &verdicts {
-            _ if !errors.is_empty() => errors.clone(),
+            _ if !errors.is_empty() => Verdict::failed(errors.clone()),
             Some(verdicts) => verdicts.get(scope).cloned().unwrap_or_else(silent),
             None => silent(),
         })
@@ -389,6 +405,7 @@ pub fn parse_output(captured: &Captured) -> LeanResult {
         output,
         errors,
         exported: None,
+        proved: None,
     }
 }
 
@@ -466,6 +483,7 @@ fn timed_out(after: Duration) -> LeanResult {
             pos: None,
         }],
         exported: None,
+        proved: None,
     }
 }
 
@@ -475,6 +493,7 @@ fn failed(output: impl Into<String>) -> LeanResult {
         output: output.into(),
         errors: Vec::new(),
         exported: None,
+        proved: None,
     }
 }
 
@@ -881,7 +900,10 @@ impl Runner {
         };
         let scope = exported.within.clone().unwrap_or_default();
         let found = self.problems(exported, spec, &[scope], timeout);
-        refused(result, found.into_iter().next().unwrap_or_default())
+        let mut verdict = found.into_iter().next().unwrap_or_default();
+        verdict.proved.sort_by(|a, b| a.name.cmp(&b.name));
+        let proved = spec.is_none().then_some(verdict.proved);
+        refused(LeanResult { proved, ..result }, verdict.problems)
     }
 
     /// Check every passing proof of one batch again, in a single Lean that runs none of their
@@ -913,7 +935,27 @@ impl Runner {
         results
             .into_iter()
             .map(|(key, result)| match scope(&result) {
-                Some(_) => (key, refused(result, found.next().unwrap_or_default())),
+                Some(within) => {
+                    let verdict = found.next().unwrap_or_default();
+                    let unscoped = format!("{within}.");
+                    let mut proved: Vec<Proved> = verdict
+                        .proved
+                        .into_iter()
+                        .map(|proved| Proved {
+                            name: proved
+                                .name
+                                .strip_prefix(&unscoped)
+                                .map_or(proved.name.clone(), ToString::to_string),
+                            ..proved
+                        })
+                        .collect();
+                    proved.sort_by(|a, b| a.name.cmp(&b.name));
+                    let result = LeanResult {
+                        proved: Some(proved),
+                        ..result
+                    };
+                    (key, refused(result, verdict.problems))
+                }
                 None => (key, self.recheck(result, None, timeout)),
             })
             .collect()
@@ -925,10 +967,10 @@ impl Runner {
         spec: Option<(&str, &str)>,
         scopes: &[String],
         timeout: Option<Duration>,
-    ) -> Vec<Vec<String>> {
+    ) -> Vec<Verdict> {
         let timeout = timeout.unwrap_or(self.timeout);
         let ran = self.try_problems(exported, spec, scopes, timeout);
-        ran.unwrap_or_else(|e| vec![vec![e.to_string()]; scopes.len()])
+        ran.unwrap_or_else(|e| vec![Verdict::failed(vec![e.to_string()]); scopes.len()])
     }
 
     fn try_problems(
@@ -937,7 +979,7 @@ impl Runner {
         spec: Option<(&str, &str)>,
         scopes: &[String],
         timeout: Duration,
-    ) -> Result<Vec<Vec<String>>, RunError> {
+    ) -> Result<Vec<Verdict>, RunError> {
         let dir = self.paths.verify_dir();
         std::fs::create_dir_all(&dir).map_err(|source| RunError::Unprepared {
             dir: dir.clone(),
@@ -960,7 +1002,7 @@ impl Runner {
         let (captured, _) = self.lean_on(&self.recheck_warm, warm, &cold, timeout)?;
         if captured.timed_out {
             let late = format!("the second check took more than {}s", timeout.as_secs());
-            return Ok(vec![vec![late]; scopes.len()]);
+            return Ok(vec![Verdict::failed(vec![late]); scopes.len()]);
         }
         Ok(recheck_verdicts(&captured.stdout, &nonce, scopes))
     }
@@ -1140,33 +1182,40 @@ mod tests {
     fn the_second_check_passes_a_scope_only_on_its_own_empty_verdict() {
         let scopes = ["Batch0".to_string(), "Batch1".to_string()];
         let verdicts = |lines: &[String]| recheck_verdicts(&lines.join("\n"), "n0nce", &scopes);
+        let problems = |found: &[Verdict]| -> Vec<Vec<String>> {
+            found
+                .iter()
+                .map(|verdict| verdict.problems.clone())
+                .collect()
+        };
+        let both = r#"formal-recheck n0nce {"Batch0":{"problems":[],"proved":[{"name":"Batch0.t","statement":"2 + 2 = 4","uses":[]}]},"Batch1":{"problems":["`u` rests on [sorryAx]"],"proved":[]}}"#;
+        let found = verdicts(&[said("information", both)]);
         assert_eq!(
-            verdicts(&[said(
-                "information",
-                r#"formal-recheck n0nce {"Batch0":[],"Batch1":["`t` rests on [sorryAx]"]}"#
-            )]),
-            [vec![], vec!["`t` rests on [sorryAx]".to_string()]]
+            problems(&found),
+            [vec![], vec!["`u` rests on [sorryAx]".to_string()]]
+        );
+        assert_eq!(
+            found[0].proved,
+            [Proved {
+                name: "Batch0.t".to_string(),
+                statement: "2 + 2 = 4".to_string(),
+                uses: Vec::new(),
+            }]
         );
         let silent = vec!["the second check gave no verdict".to_string()];
+        let other = r#"formal-recheck other {"Batch0":{"problems":[],"proved":[]}}"#;
         assert_eq!(
-            verdicts(&[said(
-                "information",
-                r#"formal-recheck other {"Batch0":[],"Batch1":[]}"#
-            )]),
+            problems(&verdicts(&[said("information", other)])),
             [silent.clone(), silent.clone()]
         );
+        let one = r#"formal-recheck n0nce {"Batch0":{"problems":[],"proved":[]}}"#;
         assert_eq!(
-            verdicts(&[said("information", r#"formal-recheck n0nce {"Batch0":[]}"#)]),
+            problems(&verdicts(&[said("information", one)])),
             [vec![], silent]
         );
+        let failed = verdicts(&[said("information", one), said("error", "unknown constant")]);
         assert_eq!(
-            verdicts(&[
-                said(
-                    "information",
-                    r#"formal-recheck n0nce {"Batch0":[],"Batch1":[]}"#
-                ),
-                said("error", "unknown constant"),
-            ]),
+            problems(&failed),
             [
                 vec!["unknown constant".to_string()],
                 vec!["unknown constant".to_string()]

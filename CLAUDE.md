@@ -131,7 +131,10 @@ Lean, which reads the spec alone and runs `#formal_recheck`. Both commands are i
 `formal-lean/lean/FormalCheck.lean`. The second Lean takes each name the spec defines from the spec,
 replays the rest through the kernel, and requires `<id>.holds` to state the property on the
 standard axioms. It never runs proof code, so its warm pool is apart from the one that checks
-proofs. Without a spec it only replays and reads axioms. In a batch it answers once for each
+proofs. Without a spec it replays, reads axioms and prints each confirmed theorem's statement
+with the proof's own constants it names (`uses`), which `Outcome::proved` and the `proved` field
+of the check answer carry. A printed statement pins nothing when `uses` is not empty. `check_batch` fails a
+proof that declares a theorem the second Lean did not confirm. In a batch it answers once for each
 `Batch<n>`, with a replay of its own. A proof that formal writes from the spec alone holds no
 code from anyone else and is not checked again. The cache keeps a verified proof under
 `ProofCache::save_trusted`, stamped with the digest of `FormalCheck`, and a proof without that
