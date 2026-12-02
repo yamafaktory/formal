@@ -438,6 +438,7 @@ pub struct LeanSpec {
     /// Each `def` and `abbrev` in the spec's namespace, with the ones formal adds to a machine,
     /// as `<namespace>.<name>`, in name order.
     pub definitions: Vec<String>,
+    left_open: bool,
 }
 
 /// A state machine: an `init : <State>`, a `step`, and at least one invariant, liveness
@@ -1401,6 +1402,7 @@ impl LeanSpec {
             }
             offset += line.len();
         }
+        let left_open = open.is_some();
         if let Some((namespace, start)) = open {
             blocks.push((namespace, start, code.len()));
         }
@@ -1462,6 +1464,7 @@ impl LeanSpec {
             sampled,
             machine,
             definitions,
+            left_open,
         })
     }
 
@@ -1976,6 +1979,9 @@ impl LeanSpec {
                 .filter(|module| !resolved_by_formal(module)),
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
+        if self.left_open {
+            lines.push(format!("end {}", self.namespace));
+        }
         lines.push(format!("#check _root_.{id}"));
         let offset = u32::try_from(lines.len()).unwrap_or(u32::MAX);
         let body = blanked(proof, &proof_imports);
@@ -3090,6 +3096,87 @@ mod tests {
                 .lean_code
                 .ends_with("\n#formal_holds \"Demo.double_even\"\n")
         );
+    }
+
+    #[test]
+    fn a_scope_the_spec_leaves_open_is_closed_before_the_proof() {
+        let spec =
+            parse("namespace Open\n\nmutual\ndef a : Nat := 0\nend\n\ndef p : Prop := True\n")
+                .expect("it parses");
+        let composed = spec.compose("Open.p", "theorem Open.p.holds : Open.p := trivial\n");
+        assert!(
+            composed
+                .lean_code
+                .contains("def p : Prop := True\n\nend Open\n#check _root_.Open.p\n"),
+            "{}",
+            composed.lean_code
+        );
+        assert!(
+            composed
+                .before_proof()
+                .ends_with("end Open\n#check _root_.Open.p")
+        );
+    }
+
+    #[test]
+    fn a_closed_spec_gets_no_end_whatever_its_comments_say() {
+        let spec = parse(
+            "namespace Mutex\n\ndef label (n : Nat) : String := s!\"process {n}\"\n\n/-\nmutual exclusion, stated for two processes\n-/\ndef p : Prop := True\n\nend Mutex\n",
+        )
+        .expect("it parses");
+        let composed = spec.compose("Mutex.p", "theorem Mutex.p.holds : Mutex.p := trivial\n");
+        assert!(
+            composed
+                .lean_code
+                .contains("\nend Mutex\n\n#check _root_.Mutex.p\n"),
+            "{}",
+            composed.lean_code
+        );
+    }
+
+    #[test]
+    fn a_closed_spec_gets_no_end_whatever_its_lines_start_with() {
+        for inside in [
+            "section Helpers def a : Nat := 0 end Helpers",
+            "def banner : String := \"first line\nsection two\"",
+            "def footer : String := \"first line\nend Closed\"",
+        ] {
+            let spec = parse(&format!(
+                "namespace Closed\n\n{inside}\n\ndef p : Prop := True\n\nend Closed\n"
+            ))
+            .expect("it parses");
+            let composed =
+                spec.compose("Closed.p", "theorem Closed.p.holds : Closed.p := trivial\n");
+            assert!(
+                composed
+                    .lean_code
+                    .contains("\nend Closed\n\n#check _root_.Closed.p\n"),
+                "{inside}: {}",
+                composed.lean_code
+            );
+        }
+    }
+
+    #[test]
+    fn every_kind_of_section_is_closed_by_its_end() {
+        for (opened, closed) in [
+            ("section Helpers", "end Helpers"),
+            ("noncomputable section", "end"),
+            ("@[expose] public section", "end"),
+        ] {
+            let spec = parse(&format!(
+                "namespace Open\n\n{opened}\ndef a : Nat := 0\n{closed}\n\ndef p : Prop := True\n"
+            ))
+            .expect("it parses");
+            let composed = spec.compose("Open.p", "theorem Open.p.holds : Open.p := trivial\n");
+            assert!(
+                composed
+                    .lean_code
+                    .contains("def p : Prop := True\n\nend Open\n#check"),
+                "{opened}: {}",
+                composed.lean_code
+            );
+        }
     }
 
     #[test]
