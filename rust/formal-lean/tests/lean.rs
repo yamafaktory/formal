@@ -17,6 +17,11 @@ use formal_core::hints::Table;
 use formal_lean::{
     env::Env,
     run::Runner,
+    sandbox::{
+        Mode,
+        Sandbox,
+    },
+    toolchain::Toolchain,
     verifier::BatchEntry,
 };
 
@@ -170,4 +175,26 @@ fn a_project_without_mathlib_checks_core_lean_and_searches() {
     assert!(!missing.success);
     let hint = missing.hint_for_error(Table::shipped().expect("the table parses"));
     assert!(hint.contains("formal setup --mathlib"), "{hint}");
+}
+
+#[test]
+fn a_native_program_runs_where_lean_runs_without_bubblewrap() {
+    let Some(confined) = runner() else {
+        return;
+    };
+    let without = |mode| {
+        let paths = confined.paths().clone();
+        let toolchain = Toolchain::resolve(&Env::process());
+        let sandbox = Sandbox::new(mode, None, &paths, &toolchain);
+        Runner::new(paths, toolchain, sandbox, Duration::from_mins(1))
+    };
+    let program = "def main : IO Unit := do\n  \
+                   let some path ← IO.getEnv \"FORMAL_INPUT\" | return\n  \
+                   IO.print (← IO.FS.readFile path)\n";
+    let run = |mode| {
+        let printed = without(mode).compute(program, "told", Duration::from_mins(1));
+        printed.map(|ran| ran.stdout)
+    };
+    assert_eq!(run(Mode::Auto).as_deref(), Some("told"));
+    assert_eq!(run(Mode::Required), None);
 }
