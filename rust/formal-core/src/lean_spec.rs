@@ -767,8 +767,23 @@ fn prop_definition_pattern() -> &'static Regex {
     })
 }
 
-const DEFINITION: &str =
-    r"(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|partial)\s+)*(?:def|abbrev)\s+";
+macro_rules! command_prefix {
+    () => {
+        r"(?:(?:open|set_option)\s+[^\n]*?\s+in\s+)*"
+    };
+}
+
+const COMMAND_PREFIX: &str = command_prefix!();
+
+const DEFINITION: &str = concat!(
+    command_prefix!(),
+    r"(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|partial)\s+)*(?:def|abbrev)\s+"
+);
+
+fn command_prefix_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || format!(r"\A[ \t]*{COMMAND_PREFIX}\z"))
+}
 
 fn definition_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
@@ -1129,7 +1144,7 @@ fn stated_properties<'a>(
             .find(|(_, start, end)| *start <= whole.start && whole.start < *end);
         let (_, [kind, name]) = found.extract();
         let registrable = kind == "def"
-            && code[line_start..whole.start].trim().is_empty()
+            && command_prefix_pattern().is_match(&code[line_start..whole.start])
             && identifier_pattern().is_match(name);
         match block {
             Some(_) if registrable => stated.push((name, whole.end)),
@@ -4303,6 +4318,37 @@ mod tests {
             spec.source.contains("noncomputable def _root_.Counter.run"),
             "{}",
             spec.source
+        );
+    }
+
+    #[test]
+    fn a_definition_after_open_or_set_option_in_on_its_line_is_found() {
+        for prefix in [
+            "open Classical in noncomputable def step",
+            "set_option linter.unusedVariables false in noncomputable def step",
+            "open Nat in set_option linter.unusedVariables false in noncomputable def step",
+        ] {
+            let spec = parse(&COUNTER.replace("def step", prefix)).expect("it finds the machine");
+            assert!(
+                spec.properties
+                    .contains(&"Counter.count_below_three.always".to_string()),
+                "{prefix}: {:?}",
+                spec.properties
+            );
+            assert!(
+                spec.source.contains("noncomputable def _root_.Counter.run"),
+                "{prefix}"
+            );
+        }
+        let stated = parse(&DEMO.replace(
+            "end Demo",
+            "open Nat in def one_plus_one : Prop := 1 + 1 = 2\n\nend Demo",
+        ))
+        .expect("it registers the property");
+        assert!(
+            stated.properties.contains(&"Demo.one_plus_one".to_string()),
+            "{:?}",
+            stated.properties
         );
     }
 
