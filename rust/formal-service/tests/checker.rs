@@ -749,7 +749,11 @@ mod induction {
             Duration::from_hours(1),
         );
         let kinds = RefCell::new(Vec::new());
+        let source = spec().source;
         let fake = scripted(|code| {
+            if code == source {
+                return ok();
+            }
             if code.contains("FormalLearn.clauses") {
                 kinds.borrow_mut().push(code.contains("2 1 from"));
             }
@@ -823,7 +827,11 @@ mod induction {
         );
         let path = dir.path().join("M.lean");
         std::fs::write(&path, MACHINE).expect("writable");
+        let source = spec().source;
         let fake = scripted(|code| {
+            if code == source {
+                return ok();
+            }
             let line = code.trim_end().lines().count().saturating_sub(2);
             fail(
                 "unsolved goals",

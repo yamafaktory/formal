@@ -31,8 +31,12 @@ use formal_core::{
         Bound,
         LeanSpec,
     },
+    lean_text::blank_comments,
     property::PropertySpec,
-    specs,
+    specs::{
+        self,
+        expanduser,
+    },
 };
 use formal_lean::{
     env::Env,
@@ -46,6 +50,7 @@ use formal_service::{
         CompareError,
         Session,
         Sessions,
+        rejection,
     },
 };
 use serde::Serialize;
@@ -419,15 +424,23 @@ async fn open_session(
         return Err(ApiError::bad_request("'root' applies only to 'spec_file'"));
     }
 
-    if let Some(path) = &req.spec {
-        let spec = LeanSpec::load(path).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    if let Some(path) = req.spec.clone() {
+        let spec = LeanSpec::load(&path).map_err(|e| ApiError::bad_request(e.to_string()))?;
         return tokio::task::spawn_blocking(move || {
+            let source = spec.source.clone();
             let session = state
                 .sessions
                 .open_spec(&state.runner, &state.cache, spec)
                 .map_err(|e| match e {
                     CompareError::Unrun(_) => {
                         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+                    }
+                    CompareError::Rejected(error) => {
+                        let text = std::fs::read_to_string(expanduser(&path))
+                            .map(|text| blank_comments(&text))
+                            .unwrap_or_default();
+                        let place = std::path::Path::new(&path);
+                        ApiError::bad_request(rejection(&error, &source, &text, place))
                     }
                     _ => ApiError::bad_request(e.to_string()),
                 })?;

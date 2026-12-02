@@ -31,8 +31,10 @@ use formal_service::{
         Verifier,
     },
     session::{
+        CompareError,
         Origin,
         Sessions,
+        accepted_key,
     },
 };
 use tempfile::TempDir;
@@ -73,6 +75,8 @@ fn proofs(ids: &[&str]) -> Vec<(String, String)> {
 #[derive(Default)]
 struct Fake {
     result: Option<LeanResult>,
+    answers: Vec<(String, LeanResult)>,
+    without_mathlib: bool,
     calls: RefCell<usize>,
     seen: RefCell<Vec<String>>,
 }
@@ -129,7 +133,18 @@ impl Verifier for Fake {
     fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
         *self.calls.borrow_mut() += 1;
         self.seen.borrow_mut().push(lean_code.to_string());
-        self.result.clone().unwrap_or_default()
+        let answered = self.answers.iter().find(|(code, _)| code == lean_code);
+        answered.map_or_else(
+            || self.result.clone().unwrap_or_default(),
+            |(_, result)| result.clone(),
+        )
+    }
+
+    fn missing_import(&self, lean_code: &str) -> Option<String> {
+        let imports = lean_code
+            .lines()
+            .any(|line| line.trim() == "import Mathlib");
+        (self.without_mathlib && imports).then(|| "Mathlib".to_string())
     }
 
     fn verify_batch(
@@ -644,6 +659,110 @@ mod on_a_lean_spec {
     }
 
     #[test]
+    fn a_spec_lean_rejects_opens_no_session() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let opened =
+            Sessions::default().open_spec(&Fake::rejecting(), &cache(&dir), lean_spec(&dir, SPEC));
+        assert!(
+            matches!(opened, Err(CompareError::Rejected(_))),
+            "{:?}",
+            opened.err()
+        );
+    }
+
+    fn unknown(what: &str) -> LeanResult {
+        LeanResult {
+            success: false,
+            errors: vec![LeanError {
+                severity: "error".to_string(),
+                data: format!("unknown identifier '{what}'"),
+                ..LeanError::default()
+            }],
+            ..LeanResult::default()
+        }
+    }
+
+    fn needing_mathlib(dir: &TempDir, with_mathlib: LeanResult) -> Fake {
+        let source = lean_spec(dir, SPEC).source;
+        Fake {
+            answers: vec![
+                (source.clone(), unknown("ℝ")),
+                (format!("import Mathlib\n{source}"), with_mathlib),
+            ],
+            ..Fake::accepting()
+        }
+    }
+
+    #[test]
+    fn a_spec_that_compiles_once_a_proof_imports_mathlib_opens_and_is_remembered() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = needing_mathlib(&dir, Fake::accepting().result.expect("an answer"));
+        for _ in 0..2 {
+            Sessions::default()
+                .open_spec(&fake, &cache, lean_spec(&dir, SPEC))
+                .expect("a proof can import Mathlib");
+        }
+        let source = lean_spec(&dir, SPEC).source;
+        let alone = fake
+            .seen
+            .borrow()
+            .iter()
+            .filter(|code| **code == source)
+            .count();
+        assert_eq!(alone, 1);
+    }
+
+    #[test]
+    fn a_spec_whose_run_with_mathlib_gives_no_verdict_opens() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = needing_mathlib(&dir, LeanResult::default());
+        let opened = Sessions::default().open_spec(&fake, &cache(&dir), lean_spec(&dir, SPEC));
+        assert!(opened.is_ok(), "{:?}", opened.err());
+    }
+
+    #[test]
+    fn without_mathlib_a_spec_lean_rejects_is_refused_at_once() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = Fake {
+            without_mathlib: true,
+            ..needing_mathlib(&dir, Fake::accepting().result.expect("an answer"))
+        };
+        let opened = Sessions::default().open_spec(&fake, &cache(&dir), lean_spec(&dir, SPEC));
+        assert!(
+            matches!(opened, Err(CompareError::Rejected(_))),
+            "{:?}",
+            opened.err()
+        );
+        let tried = fake
+            .seen
+            .borrow()
+            .iter()
+            .any(|code| code.starts_with("import Mathlib\n"));
+        assert!(!tried);
+    }
+
+    #[test]
+    fn a_spec_lean_accepted_once_is_not_checked_alone_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = Fake::accepting();
+        let source = lean_spec(&dir, SPEC).source;
+        for _ in 0..2 {
+            Sessions::default()
+                .open_spec(&fake, &cache, lean_spec(&dir, SPEC))
+                .expect("Lean accepts the spec");
+        }
+        let alone = fake
+            .seen
+            .borrow()
+            .iter()
+            .filter(|code| **code == source)
+            .count();
+        assert_eq!(alone, 1);
+    }
+
+    #[test]
     fn every_property_of_the_spec_is_work() {
         let dir = TempDir::new().expect("a temporary directory");
         let session = Sessions::default()
@@ -889,9 +1008,9 @@ mod comparing {
         assert_eq!(session.evaluated[0].inputs, [json!(0), json!(1), json!(2)]);
         let seen = fake.seen.borrow();
         assert!(
-            seen[0].contains("#eval IO.println (\"formal-compare Demo.double \""),
-            "{}",
-            seen[0]
+            seen.iter()
+                .any(|code| code.contains("#eval IO.println (\"formal-compare Demo.double \"")),
+            "{seen:?}"
         );
     }
 
@@ -923,15 +1042,16 @@ mod comparing {
     #[test]
     fn a_spec_lean_cannot_evaluate_opens_no_session() {
         let dir = TempDir::new().expect("a temporary directory");
-        let refused =
-            Sessions::default().open_spec(&Fake::rejecting(), &cache(&dir), lean_spec(&dir));
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        cache.save(&accepted_key(&spec.source), &json!({ "accepted": true }));
+        let refused = Sessions::default().open_spec(&Fake::rejecting(), &cache, spec);
         assert!(
             matches!(refused, Err(CompareError::Evaluation(ref why)) if why == "unsolved goals"),
             "{:?}",
             refused.map(|_| ())
         );
-        let silent =
-            Sessions::default().open_spec(&printing("nothing"), &cache(&dir), lean_spec(&dir));
+        let silent = Sessions::default().open_spec(&printing("nothing"), &cache, lean_spec(&dir));
         assert!(matches!(silent, Err(CompareError::Evaluation(_))));
     }
 
@@ -1077,10 +1197,19 @@ mod searching {
         sessions
             .open_spec(&fake, &cache, spec.clone())
             .expect("the spec compares nothing");
+        let search_file = spec
+            .search(&["Demo.double_odd", "Demo.double_mono"])
+            .lean_code;
         let again = sessions
             .open_spec(&fake, &cache, spec)
             .expect("the spec compares nothing");
-        assert_eq!(*fake.calls.borrow(), 1);
+        let searches = fake
+            .seen
+            .borrow()
+            .iter()
+            .filter(|code| **code == search_file)
+            .count();
+        assert_eq!(searches, 1);
         assert_eq!(again.lock().expect("a fresh session").refuted.len(), 1);
     }
 
@@ -1090,6 +1219,9 @@ mod searching {
         let cache = cache(&dir);
         let fake = Fake::default();
         let sessions = Sessions::default();
+        let spec = lean_spec(&dir);
+        let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+        let search_file = spec.search(&ids).lean_code;
         let session = sessions
             .open_spec(&fake, &cache, lean_spec(&dir))
             .expect("the spec compares nothing");
@@ -1097,7 +1229,13 @@ mod searching {
         sessions
             .open_spec(&fake, &cache, lean_spec(&dir))
             .expect("the spec compares nothing");
-        assert_eq!(*fake.calls.borrow(), 2);
+        let searches = fake
+            .seen
+            .borrow()
+            .iter()
+            .filter(|code| **code == search_file)
+            .count();
+        assert_eq!(searches, 2);
     }
 }
 
@@ -1453,5 +1591,91 @@ mod lasso {
             .filter(|code| code.contains("FormalLasso.search Live"))
             .count();
         assert_eq!(explorations, 1);
+    }
+}
+
+mod the_spec_alone {
+    use std::path::Path;
+
+    use formal_lean::{
+        audit::UNAUDITED,
+        verifier::{
+            LeanError,
+            LeanResult,
+        },
+    };
+    use formal_service::session::refusal;
+
+    fn said(data: &str, line: u32, output: &str) -> LeanResult {
+        LeanResult {
+            success: false,
+            output: output.to_string(),
+            errors: vec![LeanError {
+                severity: "error".to_string(),
+                data: data.to_string(),
+                line: Some(line),
+                col: Some(4),
+                pos: None,
+            }],
+            ..LeanResult::default()
+        }
+    }
+
+    fn told(alone: &LeanResult, source: &str, text: &str) -> Option<String> {
+        refusal(alone, source, text, Path::new("S.lean"))
+    }
+
+    #[test]
+    fn a_spec_lean_accepts_is_usable() {
+        let alone = LeanResult {
+            success: true,
+            ..LeanResult::default()
+        };
+        assert_eq!(told(&alone, "a\n", "a\n"), None);
+    }
+
+    #[test]
+    fn an_error_is_placed_in_the_file_that_holds_it() {
+        let alone = said("boom\n\nnote", 2, "");
+        assert_eq!(
+            told(&alone, "a\nb\n", "a\nb\n").as_deref(),
+            Some("Lean rejected the spec: S.lean:2:4\nboom")
+        );
+    }
+
+    #[test]
+    fn an_error_in_what_formal_adds_to_a_machine_has_no_line() {
+        let refusal = told(&said("boom", 9, ""), "a\nb\nrun", "a\nb\n");
+        assert_eq!(
+            refusal.as_deref(),
+            Some("Lean rejected the spec: S.lean\nboom")
+        );
+    }
+
+    #[test]
+    fn an_error_in_a_spec_with_imports_is_not_blamed_on_one_file() {
+        let refusal = told(&said("boom", 1, ""), "other\na\n", "import Spec.X\na\n");
+        assert_eq!(
+            refusal.as_deref(),
+            Some("Lean rejected the spec: S.lean or a spec it imports\nboom")
+        );
+    }
+
+    #[test]
+    fn a_crash_is_not_a_rejection() {
+        for alone in [
+            said(UNAUDITED, 1, "bwrap: no permission"),
+            said("timeout", 0, "Lean verification timed out after 40s"),
+            LeanResult {
+                output: "Could not run Lean".to_string(),
+                ..LeanResult::default()
+            },
+        ] {
+            let refusal = told(&alone, "a\n", "a\n").expect("it is refused");
+            assert_eq!(
+                refusal,
+                format!("could not run Lean on the spec: {}", alone.output)
+            );
+        }
     }
 }

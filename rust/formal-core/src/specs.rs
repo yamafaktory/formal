@@ -277,7 +277,8 @@ impl SpecFile {
 }
 
 /// `Path.expanduser()`.
-pub(crate) fn expanduser(raw: &str) -> PathBuf {
+#[must_use]
+pub fn expanduser(raw: &str) -> PathBuf {
     if let Some(home) = std::env::var_os("HOME").filter(|_| raw == "~" || raw.starts_with("~/")) {
         let home = PathBuf::from(home);
         return if raw == "~" {

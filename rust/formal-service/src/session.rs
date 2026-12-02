@@ -11,6 +11,7 @@
 
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{
         Arc,
         Mutex,
@@ -41,16 +42,22 @@ use formal_core::{
         read_induction,
         read_search,
     },
+    proof_cache::sha256_hex,
     property::{
         PropertyResult,
         PropertySpec,
     },
 };
 use formal_lean::{
+    audit::UNAUDITED,
     env::Env,
     logger::{
         Tag,
         log,
+    },
+    verifier::{
+        LeanError,
+        LeanResult,
     },
 };
 use thiserror::Error;
@@ -112,6 +119,98 @@ pub enum CompareError {
     /// Lean gave no verdict on the spec, because formal could not run it.
     #[error("formal could not run Lean on the spec: {0}")]
     Unrun(String),
+    /// Lean rejected the spec on its own.
+    #[error("Lean rejected the spec: {}", .0.data)]
+    Rejected(Box<LeanError>),
+}
+
+const LONGEST_REJECTION: usize = 300;
+
+/// The cache key under which formal remembers that Lean accepted the spec `source` on its own.
+#[must_use]
+pub fn accepted_key(source: &str) -> String {
+    sha256_hex(&format!("accepted spec\n{source}"))
+}
+
+fn lean_answered(alone: &LeanResult) -> bool {
+    alone
+        .first_error()
+        .is_some_and(|error| error.data != "timeout" && error.data != UNAUDITED)
+}
+
+/// Why `alone`, Lean's verdict on the spec `source` from the file `spec` that reads `text`,
+/// leaves nothing to check, or nothing when Lean accepted it.
+#[must_use]
+pub fn refusal(alone: &LeanResult, source: &str, text: &str, spec: &Path) -> Option<String> {
+    if alone.success {
+        return None;
+    }
+    let first = alone.first_error();
+    if !lean_answered(alone) {
+        let output = alone.output.trim();
+        let why = match first {
+            Some(error) if output.is_empty() => &error.data,
+            _ => output,
+        };
+        return Some(format!("could not run Lean on the spec: {why}"));
+    }
+    first.map(|error| rejection(error, source, text, spec))
+}
+
+/// Where Lean's `error` lies in the spec `source` from the file `spec` that reads `text`, and
+/// what it says.
+#[must_use]
+pub fn rejection(error: &LeanError, source: &str, text: &str, spec: &Path) -> String {
+    let lines = u32::try_from(text.lines().count()).unwrap_or(u32::MAX);
+    let place = match error.position() {
+        _ if !source.starts_with(text) => format!("{} or a spec it imports", spec.display()),
+        (Some(line), Some(col)) if line <= lines => format!("{}:{line}:{col}", spec.display()),
+        _ => spec.display().to_string(),
+    };
+    let what: String = error
+        .data
+        .split("\n\n")
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(LONGEST_REJECTION)
+        .collect();
+    format!("Lean rejected the spec: {place}\n{what}")
+}
+
+fn accepted<V: Verifier>(
+    verifier: &V,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+) -> Result<(), CompareError> {
+    let imported = format!("import Mathlib\n{}", spec.source);
+    let keys = [accepted_key(&spec.source), accepted_key(&imported)];
+    if keys
+        .iter()
+        .any(|key| cache.load::<serde_json::Value>(key).is_some())
+    {
+        return Ok(());
+    }
+    let alone = verifier.verify(&spec.source, None);
+    let rejected = match alone.first_error() {
+        _ if alone.success => {
+            cache.save(&keys[0], &serde_json::json!({ "accepted": true }));
+            return Ok(());
+        }
+        Some(error) if lean_answered(&alone) => Box::new(error.clone()),
+        _ => return Ok(()),
+    };
+    if verifier.missing_import(&imported).is_some() {
+        return Err(CompareError::Rejected(rejected));
+    }
+    let with_mathlib = verifier.verify(&imported, None);
+    if with_mathlib.success {
+        cache.save(&keys[1], &serde_json::json!({ "accepted": true }));
+    }
+    if with_mathlib.success || !lean_answered(&with_mathlib) {
+        return Ok(());
+    }
+    Err(CompareError::Rejected(rejected))
 }
 
 /// What came of comparing the code's answers with the spec's.
@@ -1111,6 +1210,8 @@ impl Sessions {
     ///
     /// # Errors
     ///
+    /// [`CompareError::NoMathlib`] when the spec imports Mathlib and it is not installed,
+    /// [`CompareError::Rejected`] when Lean rejects the spec even after `import Mathlib`,
     /// [`CompareError::Evaluation`] when Lean did not print the spec's answers, and
     /// [`CompareError::Unrun`] when formal could not run Lean.
     pub fn open_spec<V: Verifier>(
@@ -1122,6 +1223,7 @@ impl Sessions {
         if let Some(module) = verifier.missing_import(&spec.source) {
             return Err(CompareError::NoMathlib(module));
         }
+        accepted(verifier, cache, &spec)?;
         let evaluated = evaluate(verifier, cache, &spec)?;
         let mut walked = explore(verifier, cache, &spec);
         let falsified = std::mem::take(&mut walked.refuted);
