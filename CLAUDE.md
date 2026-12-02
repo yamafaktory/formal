@@ -105,8 +105,8 @@ session opens on, for nested imports too.
 the spec, under one header of their real imports. Every cache key digests the source. The
 composed file ends with `#formal_holds "<id>"`, which finds `<id>.holds` by name and
 requires its type to be the property. Like `#formal_audit`, it is defined in the
-`FormalAudit` module (`formal-lean/lean/FormalAudit.lean`), which every check imports
-before the proof, so no notation or variable in the proof can change what it does.
+`FormalAudit` module (`formal-lean/lean/FormalAudit.lean`). Every check imports it through
+`FormalCheck` before the proof, so no notation or variable in the proof can change what it does.
 `Checker::check_against` composes at the Lean boundary, so the screen, the recovery
 chain and the cache all see the proof alone. Each proof of a spec costs its own Lean
 run: one file cannot hold the spec once per proof, so spec proofs are never batched.
@@ -114,6 +114,21 @@ On a spec property the recovery chain starts with `LeanSpec::opening`, which unf
 property and the spec's definitions. A Mathlib tactic in a file without Mathlib fails the
 whole chain, so the chain holds one only when the composed file imports Mathlib.
 `formal check` runs the chain on each property that has no proof file.
+
+A check can print any verdict, because the screen is a list of words. So `Checker::check_batch`
+hands each pass of a proof someone sent to `Verifier::recheck`, or a whole batch to
+`Verifier::recheck_batch`. `Verifier::check` ends the file with `#formal_export`, which writes the
+declarations of the file through Lean's exporter, and `Verifier::verify` does not. `Runner::recheck` gives that text to a second
+Lean, which reads the spec alone and runs `#formal_recheck`. Both commands are in
+`formal-lean/lean/FormalCheck.lean`. The second Lean takes each name the spec defines from the spec,
+replays the rest through the kernel, and requires `<id>.holds` to state the property on the
+standard axioms. It never runs proof code, so its warm pool is apart from the one that checks
+proofs. Without a spec it only replays and reads axioms. In a batch it answers once for each
+`Batch<n>`, with a replay of its own. A proof that formal writes from the spec alone holds no
+code from anyone else and is not checked again. The cache keeps a verified proof under
+`ProofCache::save_trusted`, stamped with the digest of `FormalCheck`, and a proof without that
+stamp is checked again. `FormalCheck` declares no keyword but its two commands, because every
+check imports it.
 
 A spec function that names its code in a `code:` line of its doc comment is compared
 with that code. `def <name>.inputs` lists the inputs, and a spec without it is refused.
@@ -281,3 +296,8 @@ downloads and refuses a tag that does not match `rust/Cargo.toml`.
 
 No `Co-Authored-By` trailer on commits, and no "Generated with Claude Code" line
 in pull request descriptions.
+
+Work starts from a GitHub issue. A pull request names the issue it closes with
+`Closes #<n>` in its description. Each issue belongs to a milestone, and a milestone
+groups the issues of one theme, such as spec handling or the sandbox. A pull request
+is still its own release, as the section on releases says.

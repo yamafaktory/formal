@@ -45,6 +45,7 @@ fn ok() -> LeanResult {
         success: true,
         output: "ok".to_string(),
         errors: Vec::new(),
+        ..LeanResult::default()
     }
 }
 
@@ -61,6 +62,7 @@ fn fail(data: &str, line: u32, col: u32, output: &str) -> LeanResult {
             }),
             ..LeanError::default()
         }],
+        ..LeanResult::default()
     }
 }
 
@@ -120,6 +122,24 @@ impl Fake {
 }
 
 impl Verifier for Fake {
+    fn recheck(
+        &self,
+        result: LeanResult,
+        _lean_code: &str,
+        _spec: Option<(&str, &str)>,
+        _timeout: Option<Duration>,
+    ) -> LeanResult {
+        result
+    }
+
+    fn recheck_batch(
+        &self,
+        results: Vec<(String, LeanResult)>,
+        _timeout: Option<Duration>,
+    ) -> Vec<(String, LeanResult)> {
+        results
+    }
+
     fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
         self.verified.borrow_mut().push(lean_code.to_string());
         self.single.clone().unwrap_or_else(ok)
@@ -245,6 +265,7 @@ mod outcomes {
             success: false,
             output,
             errors: Vec::new(),
+            ..LeanResult::default()
         });
         let outcome = check(&fake, &subs(&["p1"])).remove(0);
         assert_eq!(outcome.error.lines().count(), 12, "{}", outcome.error);
@@ -295,6 +316,24 @@ mod recovery {
     }
 
     impl Verifier for Recovering {
+        fn recheck(
+            &self,
+            result: LeanResult,
+            _lean_code: &str,
+            _spec: Option<(&str, &str)>,
+            _timeout: Option<Duration>,
+        ) -> LeanResult {
+            result
+        }
+
+        fn recheck_batch(
+            &self,
+            results: Vec<(String, LeanResult)>,
+            _timeout: Option<Duration>,
+        ) -> Vec<(String, LeanResult)> {
+            results
+        }
+
         fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
             self.seen.borrow_mut().push(lean_code.to_string());
             if lean_code.contains("first |") {
@@ -319,6 +358,24 @@ mod recovery {
     }
 
     impl Verifier for Suggesting {
+        fn recheck(
+            &self,
+            result: LeanResult,
+            _lean_code: &str,
+            _spec: Option<(&str, &str)>,
+            _timeout: Option<Duration>,
+        ) -> LeanResult {
+            result
+        }
+
+        fn recheck_batch(
+            &self,
+            results: Vec<(String, LeanResult)>,
+            _timeout: Option<Duration>,
+        ) -> Vec<(String, LeanResult)> {
+            results
+        }
+
         fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
             self.seen.borrow_mut().push(lean_code.to_string());
             LeanResult {
@@ -506,6 +563,24 @@ mod induction {
     }
 
     impl<F: Fn(&str) -> LeanResult> Verifier for Scripted<F> {
+        fn recheck(
+            &self,
+            result: LeanResult,
+            _lean_code: &str,
+            _spec: Option<(&str, &str)>,
+            _timeout: Option<Duration>,
+        ) -> LeanResult {
+            result
+        }
+
+        fn recheck_batch(
+            &self,
+            results: Vec<(String, LeanResult)>,
+            _timeout: Option<Duration>,
+        ) -> Vec<(String, LeanResult)> {
+            results
+        }
+
         fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
             *self.asked.borrow_mut() += 1;
             (self.answer)(lean_code)
@@ -618,6 +693,7 @@ mod induction {
                         success: false,
                         output: printed.clone(),
                         errors: Vec::new(),
+                        ..LeanResult::default()
                     }
                 } else if proved {
                     ok()
@@ -641,6 +717,7 @@ mod induction {
             success: false,
             output: printed.to_string(),
             errors: Vec::new(),
+            ..LeanResult::default()
         }
     }
 
@@ -790,5 +867,91 @@ mod induction {
         );
         assert!(outcomes.iter().all(Outcome::verified));
         assert_eq!(*fake.asked.borrow(), 1);
+    }
+}
+
+mod recheck {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    type Asked = (String, Option<(String, String)>);
+
+    #[derive(Default)]
+    struct Recording {
+        asked: RefCell<Vec<Asked>>,
+    }
+
+    impl Verifier for Recording {
+        fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+            unreachable!("a proof someone sent is checked with `check`")
+        }
+
+        fn check(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+            LeanResult {
+                success: true,
+                ..LeanResult::default()
+            }
+        }
+
+        fn verify_batch(
+            &self,
+            _entries: &mut [BatchEntry],
+            _timeout: Option<Duration>,
+        ) -> Option<Vec<(String, LeanResult)>> {
+            None
+        }
+
+        fn recheck(
+            &self,
+            result: LeanResult,
+            lean_code: &str,
+            spec: Option<(&str, &str)>,
+            _timeout: Option<Duration>,
+        ) -> LeanResult {
+            self.asked.borrow_mut().push((
+                lean_code.to_string(),
+                spec.map(|(trusted, id)| (trusted.to_string(), id.to_string())),
+            ));
+            result
+        }
+
+        fn recheck_batch(
+            &self,
+            results: Vec<(String, LeanResult)>,
+            _timeout: Option<Duration>,
+        ) -> Vec<(String, LeanResult)> {
+            results
+        }
+    }
+
+    const PROOF: &str = "theorem S.p.holds : S.p := by\n  have _ := \"\nimport Init theorem smuggled : True := trivial\"\n  trivial\n";
+
+    #[test]
+    fn a_spec_proof_is_checked_again_after_the_spec_alone() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("S.lean");
+        std::fs::write(&path, "namespace S\n\ndef p : Prop := True\n\nend S\n").expect("writable");
+        let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let fake = Recording::default();
+        let outcomes =
+            Checker::new(&fake, table()).check_against(&spec, &Submission::new("S.p", PROOF), None);
+        assert!(outcomes[0].verified(), "{outcomes:?}");
+        let asked = fake.asked.borrow();
+        let [(lean_code, Some((trusted, id)))] = asked.as_slice() else {
+            panic!("one recheck with the spec, got {asked:?}");
+        };
+        assert_eq!((lean_code.as_str(), id.as_str()), (PROOF, "S.p"));
+        assert!(trusted.contains("def p : Prop := True"), "{trusted}");
+        assert!(!trusted.contains("smuggled"), "{trusted}");
+    }
+
+    #[test]
+    fn a_proof_without_a_spec_is_checked_again_on_its_own() {
+        let fake = Recording::default();
+        let outcomes =
+            Checker::new(&fake, table()).check_batch(&[Submission::new("t", PROOF)], None);
+        assert!(outcomes[0].verified(), "{outcomes:?}");
+        assert_eq!(*fake.asked.borrow(), [(PROOF.to_string(), None)]);
     }
 }

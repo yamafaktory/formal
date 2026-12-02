@@ -714,6 +714,7 @@ mod tests {
                     col: Some(4),
                     pos: None,
                 }],
+                ..LeanResult::default()
             }
         }
 

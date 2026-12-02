@@ -595,7 +595,7 @@ impl Session {
         let (Some(spec), Some(key)) = (self.spec(&outcome.id), self.keys.get(&outcome.id)) else {
             return;
         };
-        cache.save(
+        cache.save_trusted(
             key,
             &PropertyResult {
                 property_id: spec.id.clone(),
@@ -1221,7 +1221,7 @@ impl Sessions {
                 continue;
             };
             let Some(cached) = cache
-                .load::<PropertyResult>(key)
+                .load_trusted::<PropertyResult>(key)
                 .filter(|cached| cached.verified)
             else {
                 continue;

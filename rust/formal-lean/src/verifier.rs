@@ -144,6 +144,23 @@ impl LeanError {
     }
 }
 
+/// What a check said its file declares, kept for a second Lean to judge.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Exported {
+    pub(crate) text: std::sync::Arc<str>,
+    pub(crate) header: String,
+    pub(crate) within: Option<String>,
+}
+
+impl Exported {
+    pub(crate) fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+}
+
 /// The verdict on one Lean invocation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LeanResult {
@@ -153,6 +170,8 @@ pub struct LeanResult {
     pub output: String,
     /// The diagnostics worth acting on.
     pub errors: Vec<LeanError>,
+    /// What the file declares, as the check reported it.
+    pub exported: Option<Exported>,
 }
 
 fn moved(line: &str, map: impl Fn(u32) -> Option<u32>) -> Option<String> {
@@ -360,7 +379,7 @@ pub fn sweep_stale_temps(verify_dir: &Path) {
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.starts_with("tmp_") || !name.ends_with(".lean") {
+        if !name.starts_with("tmp_") || !(name.ends_with(".lean") || name.ends_with(".export")) {
             continue;
         }
         if entry
@@ -529,6 +548,10 @@ where
                         result.output.clone()
                     },
                     errors,
+                    exported: result.exported.clone().map(|exported| Exported {
+                        within: Some(format!("Batch{index}")),
+                        ..exported
+                    }),
                 };
                 (entry.key.clone(), result)
             })
@@ -594,6 +617,7 @@ mod tests {
                 col: Some(0),
                 pos: None,
             }],
+            ..LeanResult::default()
         }
     }
 
@@ -1161,11 +1185,27 @@ mod tests {
                     }),
                     ..LeanError::default()
                 }],
+                ..LeanResult::default()
             });
             assert_eq!(
                 keyed(results),
                 [("a".to_string(), true), ("b".to_string(), false)]
             );
+        }
+
+        #[test]
+        fn each_entry_is_checked_again_within_its_own_namespace() {
+            let results = verify_batch(&mut entries(), |_| LeanResult {
+                success: true,
+                exported: Some(Exported::new("export")),
+                ..LeanResult::default()
+            })
+            .expect("the batch is attributed");
+            let within: Vec<Option<&str>> = results
+                .iter()
+                .map(|(_, result)| result.exported.as_ref().and_then(|e| e.within.as_deref()))
+                .collect();
+            assert_eq!(within, [Some("Batch0"), Some("Batch1")]);
         }
 
         #[test]
@@ -1193,6 +1233,7 @@ mod tests {
                     }),
                     ..LeanError::default()
                 }],
+                ..LeanResult::default()
             });
             assert_eq!(results, None);
         }
@@ -1203,6 +1244,7 @@ mod tests {
                 success: false,
                 output: "timed out".to_string(),
                 errors: Vec::new(),
+                ..LeanResult::default()
             });
             assert_eq!(results, None);
         }
@@ -1223,6 +1265,7 @@ mod tests {
                     }),
                     ..LeanError::default()
                 }],
+                ..LeanResult::default()
             })
             .expect("the batch ran");
             assert_eq!(results[0].1.output, "");

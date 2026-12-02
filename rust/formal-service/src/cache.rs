@@ -42,6 +42,8 @@ const DEFAULT_TTL: Duration = Duration::from_hours(24 * 7);
 /// that `#exit` or an axiom let through, and nothing in the entry says which.
 const AUDITED: &str = "axioms_audited";
 
+const TRUSTED: &str = "trusted";
+
 /// Where accepted proofs are kept, and for how long.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofCache {
@@ -84,10 +86,26 @@ impl ProofCache {
     /// business changing what is stored.
     #[must_use]
     pub fn load<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.stamped(key, false)
+    }
+
+    /// What was proved under `key`, if formal trusts it: a second Lean that ran none of its
+    /// code confirmed it, or formal wrote it from the spec alone.
+    #[must_use]
+    pub fn load_trusted<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.stamped(key, true)
+    }
+
+    fn stamped<T: DeserializeOwned>(&self, key: &str, trusted: bool) -> Option<T> {
         let text = fs::read_to_string(self.path(key)).ok()?;
         let mut entry: serde_json::Value = serde_json::from_str(&text).ok()?;
-        let audited = entry.as_object_mut()?.remove(AUDITED);
+        let fields = entry.as_object_mut()?;
+        let audited = fields.remove(AUDITED);
+        let stamp = fields.remove(TRUSTED);
         if audited != Some(serde_json::Value::String(audit::module_digest())) {
+            return None;
+        }
+        if trusted && stamp != Some(serde_json::Value::String(audit::check_digest())) {
             return None;
         }
         serde_json::from_value(entry).ok()
@@ -98,7 +116,17 @@ impl ProofCache {
     /// The cache is an optimisation and never changes a verdict, so every failure
     /// here is reported and swallowed.
     pub fn save<T: Serialize>(&self, key: &str, result: &T) {
-        if let Err(e) = self.try_save(key, result) {
+        self.save_stamped(key, result, false);
+    }
+
+    /// Record a proof that formal trusts: a second Lean that ran none of its code confirmed
+    /// it, or formal wrote it from the spec alone.
+    pub fn save_trusted<T: Serialize>(&self, key: &str, result: &T) {
+        self.save_stamped(key, result, true);
+    }
+
+    fn save_stamped<T: Serialize>(&self, key: &str, result: &T, trusted: bool) {
+        if let Err(e) = self.try_save(key, result, trusted) {
             log(
                 Tag::Cache,
                 &format!("could not write {}… — {e}", short(key)),
@@ -106,7 +134,7 @@ impl ProofCache {
         }
     }
 
-    fn try_save<T: Serialize>(&self, key: &str, result: &T) -> std::io::Result<()> {
+    fn try_save<T: Serialize>(&self, key: &str, result: &T, trusted: bool) -> std::io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         let mut entry = serde_json::to_value(result).map_err(std::io::Error::other)?;
         if let Some(fields) = entry.as_object_mut() {
@@ -114,6 +142,12 @@ impl ProofCache {
                 AUDITED.to_string(),
                 serde_json::Value::String(audit::module_digest()),
             );
+            if trusted {
+                fields.insert(
+                    TRUSTED.to_string(),
+                    serde_json::Value::String(audit::check_digest()),
+                );
+            }
         }
         let text = serde_json::to_string_pretty(&entry).map_err(std::io::Error::other)?;
         fs::write(self.path(key), text)?;
@@ -199,6 +233,32 @@ mod tests {
             .expect("the entry opens")
             .set_modified(stamp)
             .expect("the timestamp is settable");
+    }
+
+    #[test]
+    fn only_a_proof_saved_as_trusted_comes_back_as_trusted() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        cache.save("old", &result("p1"));
+        cache.save_trusted("new", &result("p2"));
+        assert_eq!(cache.load_trusted::<PropertyResult>("old"), None);
+        assert_eq!(
+            cache.load_trusted::<PropertyResult>("new"),
+            Some(result("p2"))
+        );
+        assert_eq!(cache.load::<PropertyResult>("new"), Some(result("p2")));
+    }
+
+    #[test]
+    fn an_entry_trusted_by_another_second_check_is_checked_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        cache.save_trusted("abc", &result("p1"));
+        let path = cache.path("abc");
+        let text = std::fs::read_to_string(&path).expect("the entry was written");
+        let other = text.replace(&audit::check_digest(), "an older digest");
+        std::fs::write(&path, other).expect("writable");
+        assert_eq!(cache.load_trusted::<PropertyResult>("abc"), None);
     }
 
     #[test]

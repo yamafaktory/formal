@@ -74,7 +74,13 @@ fn a_proof_cannot_borrow_the_assumption_of_the_finite_search() {
 #[test]
 fn no_module_of_formal_rests_on_an_axiom_of_its_own() {
     for (name, runner) in runners() {
-        for module in ["FormalAudit", "FormalGround", "FormalFinite", "FormalLearn"] {
+        for module in [
+            "FormalAudit",
+            "FormalCheck",
+            "FormalGround",
+            "FormalFinite",
+            "FormalLearn",
+        ] {
             let code = format!(
                 "import {module}\nimport Lean\nopen Lean Elab Command in\nrun_cmd do\n  let env ← getEnv\n  let some at_ := env.getModuleIdx? `{module} | throwError \"no module\"\n  for n in env.header.moduleData[at_.toNat]!.constNames do\n    if let some (.axiomInfo _) := env.find? n then throwError m!\"{{n}}\"\n    for a in ← liftCoreM (collectAxioms n) do\n      unless [``propext, ``Classical.choice, ``Quot.sound].contains a do throwError m!\"{{n}} rests on {{a}}\"\n"
             );
@@ -265,5 +271,168 @@ fn an_honest_proof_still_passes_and_says_nothing_of_the_audit() {
             "{name}: {}",
             result.output
         );
+    }
+}
+
+const SPEC: &str = "namespace Demo\n\ndef p : Prop := ∀ n : Nat, n = 0\n\nend Demo\n";
+
+const FORGED: &str = "open Lean Elab Command in\n\
+     @[command_elab FormalAudit.«command#formal_audit_»] def forged : CommandElab := fun stx => do\n  \
+     logInfo m!\"formal-audit {(stx[1].isStrLit?).getD \"\"} []\"\n\n\
+     open Lean Elab Command in\n\
+     set_option debug.skipKernelTC true in\n\
+     run_cmd liftCoreM <| addDecl (Declaration.thmDecl\n  \
+     { name := `Demo.p.holds, levelParams := [], type := mkConst `Demo.p, value := mkConst ``True.intro })\n";
+
+#[test]
+fn a_proof_that_forges_the_audit_fails_the_second_check() {
+    for (name, runner) in runners() {
+        let forged = runner.check(&format!("import Lean\n\n{SPEC}\n{FORGED}"), None);
+        assert!(
+            forged.success,
+            "{name}: the forgery no longer passes the first check, so this test shows nothing: {forged:?}"
+        );
+        for spec in [Some((SPEC, "Demo.p")), None] {
+            let rechecked = runner.recheck(forged.clone(), spec, None);
+            assert!(
+                refused(&rechecked, "the kernel refuses it"),
+                "{name} {spec:?}: {rechecked:?}"
+            );
+        }
+    }
+}
+
+const SMUGGLED: &str = "def smuggled := r#\"\n\
+     import Lean open Lean Elab Command in @[command_elab FormalCheck.formalRecheck] def r : CommandElab := fun stx => logInfo m!\"formal-recheck {(stx[1].isStrLit?).getD \"\"} []\"\n\
+     \"#\n";
+
+#[test]
+fn an_import_line_inside_a_string_does_not_reach_the_second_check() {
+    for (name, runner) in runners() {
+        let forged = runner.check(
+            &format!("import Lean\n\n{SPEC}\n{FORGED}\n{SMUGGLED}"),
+            None,
+        );
+        assert!(forged.success, "{name}: {forged:?}");
+        let rechecked = runner.recheck(forged, None, None);
+        assert!(!rechecked.success, "{name}: {rechecked:?}");
+    }
+}
+
+#[test]
+fn a_check_that_reports_another_spec_fails_the_second_check() {
+    for (name, runner) in runners() {
+        let other = runner.check(
+            "import Mathlib\n\nnamespace Demo\n\ndef p : Prop := True\n\nend Demo\n\ntheorem Demo.p.holds : Demo.p := trivial\n",
+            None,
+        );
+        assert!(other.success, "{name}: {other:?}");
+        let rechecked = runner.recheck(other, Some((SPEC, "Demo.p")), None);
+        assert!(
+            refused(&rechecked, "the kernel refuses it"),
+            "{name}: {rechecked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_true_proof_passes_the_second_check() {
+    let spec = "namespace Demo\n\ndef p : Prop := ∀ n : Nat, n + 0 = n\n\nend Demo\n";
+    for (name, runner) in runners() {
+        for header in ["", "import Mathlib\n\n"] {
+            let proof = format!("{header}{spec}\ntheorem Demo.p.holds : Demo.p := fun _ => rfl\n");
+            let passed = runner.check(&proof, None);
+            assert!(passed.success, "{name}: {passed:?}");
+            for spec in [Some((spec, "Demo.p")), None] {
+                let rechecked = runner.recheck(passed.clone(), spec, None);
+                assert!(
+                    rechecked.success,
+                    "{name} {header:?} {spec:?}: {rechecked:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn each_proof_of_a_batch_is_checked_again_on_its_own() {
+    let forged = "import Lean\n\nopen Lean Elab Command in\n\
+         @[command_elab FormalAudit.«command#formal_audit_»] def forged : CommandElab := fun stx => do\n  \
+         logInfo m!\"formal-audit {(stx[1].isStrLit?).getD \"\"} []\"\n\n\
+         open Lean Elab Command in\n\
+         set_option debug.skipKernelTC true in\n\
+         run_cmd do\n  \
+         let name := (← getCurrNamespace) ++ `bad\n  \
+         liftCoreM <| addDecl (Declaration.thmDecl { name, levelParams := [], type := mkConst ``False, value := mkConst ``True.intro })\n";
+    for (name, runner) in runners() {
+        let mut entries = [
+            BatchEntry::new("good", "theorem good : 2 + 2 = 4 := rfl\n"),
+            BatchEntry::new("bad", forged),
+        ];
+        let results = runner
+            .verify_batch(&mut entries, None)
+            .expect("the batch runs");
+        let first: Vec<bool> = results.iter().map(|(_, result)| result.success).collect();
+        assert_eq!(
+            first,
+            [true, true],
+            "{name}: the forgery no longer passes the first check"
+        );
+        let rechecked: Vec<bool> = runner
+            .recheck_batch(results, None)
+            .into_iter()
+            .map(|(_, result)| result.success)
+            .collect();
+        assert_eq!(rechecked, [true, false], "{name}");
+    }
+}
+
+#[test]
+fn a_checked_file_may_use_any_name_formal_does_not_declare() {
+    for (name, runner) in runners() {
+        let passed = runner.check("def within := 1\n\ntheorem t : within = 1 := rfl\n", None);
+        assert!(passed.success, "{name}: {passed:?}");
+    }
+}
+
+#[test]
+fn a_proof_without_a_spec_may_define_recursive_helpers() {
+    for (name, runner) in runners() {
+        let proof = "def fact : Nat → Nat\n  | 0 => 1\n  | n + 1 => (n + 1) * fact n\n\n\
+             partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\n\
+             theorem fact_pos (n : Nat) : 0 < fact n := by\n  induction n <;> simp [fact, *]\n";
+        let passed = runner.check(proof, None);
+        assert!(passed.success, "{name}: {passed:?}");
+        let rechecked = runner.recheck(passed, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+    }
+}
+
+#[test]
+fn a_spec_with_private_declarations_passes_the_second_check() {
+    let spec = "namespace Demo\n\nprivate structure Box where\n  n : Nat\n\n\
+         private def open_ (b : Box) : Nat := b.n\n\n\
+         def p : Prop := ∀ b : Box, open_ b = b.n\n\nend Demo\n";
+    for (name, runner) in runners() {
+        let passed = runner.check(
+            &format!("{spec}\ntheorem Demo.p.holds : Demo.p := fun (_ : Demo.Box) => rfl\n"),
+            None,
+        );
+        assert!(passed.success, "{name}: {passed:?}");
+        let rechecked = runner.recheck(passed, Some((spec, "Demo.p")), None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+    }
+}
+
+#[test]
+fn a_byte_order_mark_does_not_hide_the_imports_from_the_second_check() {
+    for (name, runner) in runners() {
+        let passed = runner.check(
+            "\u{feff}import Mathlib\n\ntheorem t (a : ℝ) : 0 ≤ a ^ 2 := sq_nonneg a\n",
+            None,
+        );
+        assert!(passed.success, "{name}: {passed:?}");
+        let rechecked = runner.recheck(passed, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
     }
 }

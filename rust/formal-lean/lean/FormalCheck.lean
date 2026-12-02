@@ -1,0 +1,169 @@
+import FormalAudit
+import LeanExport.Basic
+import LeanExport.Parse
+
+open Lean Elab Command
+
+namespace FormalCheck
+
+elab "#formal_export " nonce:str : command => do
+  let env ← getEnv
+  let locals := env.constants.map₂.toList
+  let imported (n : Name) := (env.getModuleIdxFor? n).isSome
+  let literals := [``Nat, ``Char.ofNat, ``String.ofList].filter imported
+  let seen : NameHashSet := locals.foldl (init := literals.foldl NameHashSet.insert {})
+    fun seen (_, info) =>
+      info.getUsedConstantsAsSet.toList.foldl (init := seen) fun seen n =>
+        if imported n then seen.insert n else seen
+  let recursors : NameMap NameSet := locals.foldl (init := {}) fun map (_, info) =>
+    match info with
+    | .recInfo v => v.all.foldl (init := map) fun map i =>
+        map.insert i ((map.find? i).getD {} |>.insert v.name)
+    | _ => map
+  let buffer ← IO.mkRef {}
+  let dump : LeanExport.M Unit := do
+    LeanExport.dumpMetadata
+    modify fun st => { st with visitedConstants := seen, recursorMap := recursors }
+    for (name, _) in locals do
+      modify fun st => { st with noMDataExprs := {} }
+      LeanExport.dumpConstant name
+  IO.withStdout (IO.FS.Stream.ofBuffer buffer) (LeanExport.M.run env dump)
+  logInfo m!"formal-export {nonce.getString}\n{String.fromUTF8! (← buffer.get).data}"
+
+def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+partial def renamed (f : Name → Name) (e : Expr) : Expr :=
+  e.replace fun
+    | .const n ls => some (.const (f n) ls)
+    | .proj s i b => some (.proj (f s) i (renamed f b))
+    | _ => none
+
+def renameInfo (f : Name → Name) : ConstantInfo → ConstantInfo
+  | .axiomInfo v => .axiomInfo { v with name := f v.name, type := renamed f v.type }
+  | .defnInfo v => .defnInfo { v with
+      name := f v.name
+      type := renamed f v.type
+      value := renamed f v.value
+      all := v.all.map f }
+  | .thmInfo v => .thmInfo { v with
+      name := f v.name
+      type := renamed f v.type
+      value := renamed f v.value
+      all := v.all.map f }
+  | .opaqueInfo v => .opaqueInfo { v with
+      name := f v.name
+      type := renamed f v.type
+      value := renamed f v.value
+      all := v.all.map f }
+  | .quotInfo v => .quotInfo { v with name := f v.name, type := renamed f v.type }
+  | .inductInfo v => .inductInfo { v with
+      name := f v.name
+      type := renamed f v.type
+      all := v.all.map f
+      ctors := v.ctors.map f }
+  | .ctorInfo v => .ctorInfo { v with
+      name := f v.name
+      type := renamed f v.type
+      induct := f v.induct }
+  | .recInfo v => .recInfo { v with
+      name := f v.name
+      type := renamed f v.type
+      all := v.all.map f
+      rules := v.rules.map fun rule => { rule with ctor := f rule.ctor, rhs := renamed f rule.rhs } }
+
+def closure (fresh : Std.HashMap Name ConstantInfo) (roots : List Name) :
+    Std.HashMap Name ConstantInfo := Id.run do
+  let mut kept : Std.HashMap Name ConstantInfo := {}
+  let mut todo := roots
+  repeat
+    match todo with
+    | [] => break
+    | name :: rest =>
+      todo := rest
+      if kept.contains name then continue
+      let some info := fresh[name]? | continue
+      kept := kept.insert name info
+      todo := info.getUsedConstantsAsSet.toList ++ todo
+      if let .inductInfo v := info then todo := v.all ++ v.ctors ++ todo
+      if let .ctorInfo v := info then todo := v.induct :: todo
+      if let .recInfo v := info then todo := v.all ++ todo
+  return kept
+
+def foreignAxioms (env : Kernel.Environment) (name : Name) : Array Name := Id.run do
+  let mut seen : NameSet := {}
+  let mut todo := [name]
+  let mut foreign := #[]
+  repeat
+    match todo with
+    | [] => break
+    | used :: rest =>
+      todo := rest
+      if seen.contains used then continue
+      seen := seen.insert used
+      match env.find? used with
+      | some (.axiomInfo _) => unless standardAxioms.contains used do foreign := foreign.push used
+      | some info => todo := info.getUsedConstantsAsSet.toList ++ todo
+      | none => foreign := foreign.push used
+  return foreign
+
+def declared (env : Environment) (text : String) :
+    IO (Std.HashMap Name ConstantInfo × Array Name) := do
+  let stream := IO.FS.Stream.ofBuffer (← IO.mkRef { data := text.toUTF8 })
+  let exported ← LeanExport.parseStream stream
+  let here (n : Name) : Name :=
+    match privateToUserName? n with
+    | some user => if (env.getModuleIdxFor? n).isSome then n else mkPrivateName env user
+    | none => n
+  let mut fresh : Std.HashMap Name ConstantInfo := {}
+  let mut order := #[]
+  for name in exported.constOrder do
+    if let some info := exported.constMap[name]? then
+      let name := here name
+      unless env.contains name do
+        fresh := fresh.insert name (renameInfo here info)
+        order := order.push name
+  return (fresh, order)
+
+def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order : Array Name)
+    (within : Option Name) (properties : List Name) : IO (Array String) := do
+  let vouched := if properties.isEmpty then
+      order.toList.filter fun name =>
+        (fresh[name]?).any (fun info => !info.isUnsafe && !info.isPartial) &&
+          within.all (·.isPrefixOf name)
+    else properties.map (· ++ `holds)
+  let checked ← match (← (env.toKernelEnv.replay (closure fresh vouched)).toBaseIO) with
+    | .ok checked => pure checked
+    | .error e => return #[s!"the kernel refuses it: {e}"]
+  let mut found := #[]
+  for property in properties do
+    let holds := property ++ `holds
+    match checked.find? holds, checked.find? property with
+    | some (.thmInfo v), some stated =>
+      unless v.levelParams.length == stated.levelParams.length &&
+          v.type == mkConst property (v.levelParams.map mkLevelParam) do
+        found := found.push s!"`{holds}` does not state `{property}`"
+    | _, _ => found := found.push s!"there is no theorem `{holds}`"
+  for name in vouched do
+    let foreign := foreignAxioms checked name
+    unless foreign.isEmpty do found := found.push s!"`{name}` rests on {foreign.toList}"
+  return found
+
+syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* : command
+
+@[command_elab formalRecheck] def elabRecheck : CommandElab := fun stx => do
+  let some nonce := stx[1].isStrLit? | throwUnsupportedSyntax
+  let some file := stx[2].isStrLit? | throwUnsupportedSyntax
+  let some within := stx[3].isStrLit? | throwUnsupportedSyntax
+  let properties := stx[4].getArgs.toList.map (·.getId)
+  let scopes := match within.splitOn " " |>.filter (· ≠ "") with
+    | [] => [("", none)]
+    | names => names.map fun scope => (scope, some scope.toName)
+  let env ← getEnv
+  let (fresh, order) ← declared env (← IO.FS.readFile file)
+  let mut verdicts := #[]
+  for (scope, prefix?) in scopes do
+    let found ← problems env fresh order prefix? properties
+    verdicts := verdicts.push (scope, Json.arr (found.map Json.str))
+  logInfo m!"formal-recheck {nonce} {(Json.mkObj verdicts.toList).compress}"
+
+end FormalCheck
