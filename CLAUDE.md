@@ -21,6 +21,14 @@ cargo test
 Edition 2024, `clippy::pedantic` denied, lint table in the workspace manifest.
 `rustfmt.toml` uses nightly-only options, so formatting needs a nightly rustfmt.
 
+The Lean files formal ships keep to 100 columns and end no line in a space:
+the modules in `rust/formal-lean/lean/` and `rust/formal-core/lean/`, `spec/`, `proofs/`
+and `lean_project/Warmup.lean`. `scripts/check-lean-format.sh` checks it in the `fmt` job.
+The fixtures under `tests/` stay out, because recorded outputs pin their text. Any edit to
+`FormalAudit.lean` or `FormalCheck.lean` changes the digest the cache stamps, and any edit to
+`Temporal.lean` moves the keys of the specs that import it. So keep their lines short when
+you first write them. Then no edit for the format alone moves the cache later.
+
 `formal-lean::env::Env` is where configuration comes from. Read it from there
 rather than calling `std::env::var`: setting a variable in a live process is
 unsafe in Rust 2024, and every constructor already takes a `resolve(&Env)`.

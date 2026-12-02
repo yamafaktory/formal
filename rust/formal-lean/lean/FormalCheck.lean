@@ -69,7 +69,8 @@ def renameInfo (f : Name → Name) : ConstantInfo → ConstantInfo
       name := f v.name
       type := renamed f v.type
       all := v.all.map f
-      rules := v.rules.map fun rule => { rule with ctor := f rule.ctor, rhs := renamed f rule.rhs } }
+      rules := v.rules.map fun rule =>
+        { rule with ctor := f rule.ctor, rhs := renamed f rule.rhs } }
 
 def closure (fresh : Std.HashMap Name ConstantInfo) (roots : List Name) :
     Std.HashMap Name ConstantInfo := Id.run do
