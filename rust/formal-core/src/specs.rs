@@ -138,7 +138,7 @@ pub enum SpecError {
 
     /// A Lean spec states a property in a form formal does not register.
     #[error(
-        "{path} states `{line}`, and formal registers a property only as `def <name> : Prop :=` inside the spec's namespace"
+        "{path} states `{line}`, and formal registers a property only as `def <name> : Prop :=` at the start of a line inside the spec's namespace"
     )]
     UnregisteredProperty {
         /// The spec.
