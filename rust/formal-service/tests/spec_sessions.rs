@@ -1101,3 +1101,33 @@ fn a_spec_that_leaves_its_namespace_open_holds_a_correct_proof() {
     };
     assert!(outcome.verified(), "{}", outcome.error);
 }
+
+#[test]
+fn formal_proves_a_property_whose_definitions_come_from_an_imported_spec() {
+    let Some(runner) = runner() else { return };
+    let dir = TempDir::new().expect("a temporary directory");
+    fs::write(
+        dir.path().join("Base.lean"),
+        "namespace Base\n\ndef double (n : Nat) : Nat := n + n\n\nend Base\n",
+    )
+    .expect("written");
+    let path = dir.path().join("Uses.lean");
+    fs::write(
+        &path,
+        "import Spec.Base\n\nnamespace Uses\n\ndef double_even : Prop := ∀ n : Nat, Base.double n % 2 = 0\n\nend Uses\n",
+    )
+    .expect("written");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let table = Table::shipped().expect("the shipped table is valid");
+    let session = Sessions::default()
+        .open_spec(&runner, &cache, load(&path))
+        .expect("Lean accepts the spec");
+    let mut session = session.lock().expect("a fresh session");
+    let proved = session.prove(
+        &Checker::new(&runner, table),
+        &cache,
+        &["Uses.double_even".to_string()],
+    );
+    assert_eq!(proved.len(), 1, "{proved:?}");
+    assert!(proved[0].verified(), "{}", proved[0].error);
+}

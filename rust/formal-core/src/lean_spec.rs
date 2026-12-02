@@ -435,8 +435,8 @@ pub struct LeanSpec {
     pub sampled: Vec<String>,
     /// The state machine the spec describes with `init` and `step`, when it has one.
     pub machine: Option<Machine>,
-    /// Each `def` and `abbrev` in the spec's namespace, with the ones formal adds to a machine,
-    /// as `<namespace>.<name>`, in name order.
+    /// Each `def` and `abbrev` in the spec's namespace and in the specs it imports, with the ones
+    /// formal adds to a machine, under the name Lean gives it, in name order.
     pub definitions: Vec<String>,
     left_open: bool,
 }
@@ -1218,17 +1218,46 @@ const SPEC_IMPORT: &str = "Spec.";
 
 const LIBRARY_IMPORT: &str = "Formal.";
 
+const LIBRARY_PATH: &str = "<formal>";
+
 fn resolved_by_formal(module: &str) -> bool {
     module.starts_with(SPEC_IMPORT) || module.starts_with(LIBRARY_IMPORT)
 }
 
 const LIBRARIES: [(&str, &str); 1] = [("Temporal", include_str!("../lean/Temporal.lean"))];
 
-fn imported_specs(path: &Path, text: &str) -> Result<Vec<String>, SpecError> {
+fn imported_specs(path: &Path, text: &str) -> Result<Vec<(PathBuf, String)>, SpecError> {
     let root = path.parent().unwrap_or(path);
     let mut read = Vec::new();
     visit(root, path, text, &mut vec![path.to_path_buf()], &mut read)?;
-    Ok(read.into_iter().map(|(_, text)| text).collect())
+    Ok(read)
+}
+
+fn qualified_definitions(blank: &str) -> Vec<String> {
+    let mut open: Vec<String> = Vec::new();
+    let mut found = Vec::new();
+    for line in without_comments(blank.trim_start_matches('\u{feff}')).lines() {
+        if let Some(opened) = namespace_pattern().captures(line.trim_end()) {
+            open.push(opened[1].to_string());
+        } else if let Some(closed) = end_pattern().captures(line.trim_end()) {
+            if open.last().is_some_and(|name| *name == closed[1]) {
+                open.pop();
+            }
+        } else if let Some(defined) = definition_pattern().captures(line) {
+            let name = &defined[1];
+            found.push(name.strip_prefix("_root_.").map_or_else(
+                || {
+                    open.iter()
+                        .map(String::as_str)
+                        .chain([name])
+                        .collect::<Vec<_>>()
+                        .join(".")
+                },
+                str::to_string,
+            ));
+        }
+    }
+    found
 }
 
 fn visit(
@@ -1241,7 +1270,7 @@ fn visit(
     for import in imports(text.trim_start_matches('\u{feff}')) {
         let library = import.module.strip_prefix(LIBRARY_IMPORT);
         let imported = match (library, import.module.strip_prefix(SPEC_IMPORT)) {
-            (Some(name), _) => PathBuf::from(format!("<formal>/{name}.lean")),
+            (Some(name), _) => Path::new(LIBRARY_PATH).join(format!("{name}.lean")),
             (None, Some(name)) => root.join(format!("{}.lean", name.replace('.', "/"))),
             (None, None) => continue,
         };
@@ -1295,13 +1324,13 @@ fn visit(
     Ok(())
 }
 
-fn source(text: String, imported: &[String]) -> String {
+fn source(text: String, imported: &[(PathBuf, String)]) -> String {
     if imported.is_empty() {
         return text;
     }
     let files: Vec<&str> = imported
         .iter()
-        .map(String::as_str)
+        .map(|(_, text)| text.as_str())
         .chain(std::iter::once(text.as_str()))
         .map(|file| file.trim_start_matches('\u{feff}'))
         .collect();
@@ -1455,6 +1484,12 @@ impl LeanSpec {
             definitions.push(format!("{namespace}.run"));
         }
         definitions.extend(always);
+        definitions.extend(
+            imported
+                .iter()
+                .filter(|(imported, _)| !imported.starts_with(LIBRARY_PATH))
+                .flat_map(|(_, text)| qualified_definitions(text)),
+        );
         definitions.sort();
         Ok(Self {
             source,
@@ -4494,6 +4529,62 @@ mod tests {
         }
         fs::write(&path, text).expect("written");
         path.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn the_definitions_of_an_imported_spec_are_unfolded_too() {
+        let dir = TempDir::new().expect("a temporary directory");
+        write(&dir, "Text.lean", TEXT);
+        let spec = LeanSpec::load(&write(&dir, "Uses.lean", USES)).expect("it loads");
+        assert!(
+            spec.definitions.contains(&"Text.blank".to_string()),
+            "{:?}",
+            spec.definitions
+        );
+        assert!(spec.opening().contains("Text.blank"), "{}", spec.opening());
+        let live = LeanSpec::load(&write(
+            &dir,
+            "Live.lean",
+            "import Formal.Temporal\n\nnamespace Live\n\ndef p : Prop := True\n\nend Live\n",
+        ))
+        .expect("it loads");
+        assert!(
+            live.definitions
+                .iter()
+                .all(|name| !name.starts_with("Temporal.")),
+            "{:?}",
+            live.definitions
+        );
+    }
+
+    #[test]
+    fn an_imported_definition_keeps_the_name_lean_gives_it() {
+        let dir = TempDir::new().expect("a temporary directory");
+        write(
+            &dir,
+            "Base.lean",
+            "namespace Base\n\nnamespace Inner\n\ndef k : Nat := 1\n\nend Inner\n\ndef two : Nat := 2\n\ndef _root_.top : Nat := 3\n\nend Base\n",
+        );
+        let spec = LeanSpec::load(&write(
+            &dir,
+            "Uses.lean",
+            "import Spec.Base\n\nnamespace Uses\n\ndef p : Prop := Base.two = 2\n\nend Uses\n",
+        ))
+        .expect("it loads");
+        for name in ["Base.Inner.k", "Base.two", "top"] {
+            assert!(
+                spec.definitions.contains(&name.to_string()),
+                "{name}: {:?}",
+                spec.definitions
+            );
+        }
+        assert!(
+            spec.definitions
+                .iter()
+                .all(|name| name != "Inner.k" && !name.contains("_root_")),
+            "{:?}",
+            spec.definitions
+        );
     }
 
     #[test]
