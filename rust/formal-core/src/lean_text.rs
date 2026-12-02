@@ -49,6 +49,31 @@ pub fn without_comments(lean_code: &str) -> String {
     kept
 }
 
+pub(crate) fn without_strings(lean_code: &str) -> String {
+    let mut kept = String::with_capacity(lean_code.len());
+    let mut rest = lean_code;
+    while let Some(c) = rest.chars().next() {
+        if c == '"' {
+            let index = string_len(rest).unwrap_or(rest.len());
+            kept.extend(rest[..index].chars().map(|c| match c {
+                '"' | '\n' => c,
+                _ => ' ',
+            }));
+            rest = &rest[index..];
+        } else if let Some(quoted) = ["'\"'", "'\\\"'"]
+            .iter()
+            .find(|quoted| rest.starts_with(**quoted))
+        {
+            kept.push_str(quoted);
+            rest = &rest[quoted.len()..];
+        } else {
+            kept.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    kept
+}
+
 /// The first thing in `lean_code` that could run code while Lean elaborates it.
 ///
 /// Such code could print what formal reads as Lean's verdict, so a proof that

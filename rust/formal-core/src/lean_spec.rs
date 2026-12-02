@@ -21,6 +21,7 @@ use crate::{
         names_code,
         runs_code,
         without_comments,
+        without_strings,
     },
     proof_cache::{
         lean_spec_answers_key,
@@ -775,6 +776,8 @@ macro_rules! command_prefix {
 
 const COMMAND_PREFIX: &str = command_prefix!();
 
+const COMMAND_START: &str = r"(?m)(?:^|\s)\s*";
+
 const DEFINITION: &str = concat!(
     command_prefix!(),
     r"(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|partial)\s+)*(?:def|abbrev)\s+"
@@ -788,7 +791,7 @@ fn command_prefix_pattern() -> &'static Regex {
 fn definition_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
-        format!(r"(?m)^[ \t]*{DEFINITION}({IDENTIFIER}(?:\.{IDENTIFIER})*)")
+        format!(r"{COMMAND_START}{DEFINITION}({IDENTIFIER}(?:\.{IDENTIFIER})*)")
     })
 }
 
@@ -832,7 +835,7 @@ fn in_block(blocks: &[(String, usize, usize)], at: usize) -> bool {
 fn init_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
-        format!(r"(?m)^[ \t]*{DEFINITION}init\s*:\s*({IDENTIFIER})\s*(?::=|where)")
+        format!(r"{COMMAND_START}{DEFINITION}init\s*:\s*({IDENTIFIER})\s*(?::=|where)")
     })
 }
 
@@ -903,11 +906,11 @@ fn action_type(
 ) -> Option<String> {
     let qualified = format!(r"((?:{IDENTIFIER}\.)*{IDENTIFIER})");
     let arrow = Regex::new(&format!(
-        r"(?m)^[ \t]*{DEFINITION}step\s*(?:\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*)?:\s*(?:{state}\s*→\s*)?{qualified}\s*→\s*{state}"
+        r"{COMMAND_START}{DEFINITION}step\s*(?:\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*)?:\s*(?:{state}\s*→\s*)?{qualified}\s*→\s*{state}"
     ))
     .expect("the pattern is built from literals");
     let binders = Regex::new(&format!(
-        r"(?m)^[ \t]*{DEFINITION}step\s*\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*\(\s*{IDENTIFIER}\s*:\s*{qualified}\s*\)\s*:\s*{state}"
+        r"{COMMAND_START}{DEFINITION}step\s*\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*\(\s*{IDENTIFIER}\s*:\s*{qualified}\s*\)\s*:\s*{state}"
     ))
     .expect("the pattern is built from literals");
     let action = captured_in_block(&arrow, code, blocks)
@@ -938,7 +941,7 @@ fn computable(code: &str, blocks: &[(String, usize, usize)]) -> bool {
 fn depth_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
-        format!(r"(?m)^[ \t]*{DEFINITION}depth\s*:\s*Nat\s*:=")
+        format!(r"{COMMAND_START}{DEFINITION}depth\s*:\s*Nat\s*:=")
     })
 }
 
@@ -977,7 +980,7 @@ fn machine(
         DEFAULT_DEPTH.to_string()
     };
     let invariant = Regex::new(&format!(
-        r"(?m)^[ \t]*{DEFINITION}({IDENTIFIER})\s*(?::\s*{state}\s*→|\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*:)\s*Prop\s*:="
+        r"{COMMAND_START}{DEFINITION}({IDENTIFIER})\s*(?::\s*{state}\s*→|\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*:)\s*Prop\s*:="
     ))
     .expect("the pattern is built from literals");
     let invariants = captured_in_block(&invariant, code, blocks);
@@ -1427,7 +1430,7 @@ impl LeanSpec {
         if ends_open(text) {
             return Err(SpecError::EndsOpen(path.to_path_buf()));
         }
-        let code = without_comments(blank.trim_start_matches('\u{feff}'));
+        let code = without_strings(&without_comments(blank.trim_start_matches('\u{feff}')));
         let mut namespaces: Vec<String> = Vec::new();
         let mut blocks: Vec<(String, usize, usize)> = Vec::new();
         let mut open: Option<(String, usize)> = None;
@@ -3831,6 +3834,31 @@ mod tests {
     }
 
     const CYCLE: &str = "namespace Cycle\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨if s.count = 2 then 0 else s.count + 1⟩\n  | .reset => ⟨0⟩\n\ndef count_at_most_two : State → Prop := fun s => s.count ≤ 2\n\ndef count_is_not_five : State → Prop := fun s => s.count ≠ 5\n\nend Cycle\n";
+
+    #[test]
+    fn a_definition_after_another_command_on_its_line_is_found() {
+        let spec = parse(
+            "namespace Closed\nsection Helpers def double (n : Nat) : Nat := n + n end Helpers\ndef label : String := \"a def fake\"\ndef double_even : Prop := ∀ n, double n % 2 = 0\nend Closed\n",
+        )
+        .expect("it parses");
+        assert!(
+            spec.definitions.contains(&"Closed.double".to_string()),
+            "{:?}",
+            spec.definitions
+        );
+        assert!(
+            spec.definitions.iter().all(|name| !name.ends_with("fake")),
+            "{:?}",
+            spec.definitions
+        );
+        let refused = parse("namespace Closed\nsection H def p : Prop := True end H\nend Closed\n");
+        assert!(
+            matches!(refused, Err(SpecError::UnregisteredProperty { .. })),
+            "{refused:?}"
+        );
+        let said = refused.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(said.contains("at the start of a line"), "{said}");
+    }
 
     #[test]
     fn the_induction_tests_each_invariant_then_all_together_and_reads_back() {
