@@ -776,7 +776,7 @@ macro_rules! command_prefix {
 
 const COMMAND_PREFIX: &str = command_prefix!();
 
-const COMMAND_START: &str = r"(?m)(?:^|\s)\s*";
+const COMMAND_START: &str = r"(?m)(?:^|\s)";
 
 const DEFINITION: &str = concat!(
     command_prefix!(),
@@ -932,10 +932,14 @@ fn computable(code: &str, blocks: &[(String, usize, usize)]) -> bool {
             && in_block(blocks, whole.start)
             && found[0].contains("noncomputable")
     });
-    !marked
-        && !code
-            .lines()
-            .any(|line| line.trim() == "noncomputable section")
+    !marked && !noncomputable_section_pattern().is_match(code)
+}
+
+fn noncomputable_section_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(r"{COMMAND_START}noncomputable\s+section\b")
+    })
 }
 
 fn depth_pattern() -> &'static Regex {
@@ -946,6 +950,7 @@ fn depth_pattern() -> &'static Regex {
 }
 
 fn machine(
+    masked: &str,
     code: &str,
     blocks: &[(String, usize, usize)],
     defined: &HashMap<&str, bool>,
@@ -955,13 +960,13 @@ fn machine(
     if defined.get("step") != Some(&true) {
         return None;
     }
-    let state = captured_in_block(init_pattern(), code, blocks)
+    let state = captured_in_block(init_pattern(), masked, blocks)
         .into_iter()
         .next()?;
     let state = regex::escape(&state);
-    let action = action_type(code, blocks, &state, namespace);
+    let action = action_type(masked, blocks, &state, namespace);
     let actions = action.as_ref().and_then(|action| {
-        constructors(code, action)
+        constructors(masked, action)
             .map(|names| {
                 let names: Vec<String> = names
                     .iter()
@@ -974,7 +979,7 @@ fn machine(
                     .then(|| Actions::Samples(format!("{namespace}.{action}.samples")))
             })
     });
-    let depth = if found_in_block(depth_pattern(), code, blocks) {
+    let depth = if found_in_block(depth_pattern(), masked, blocks) {
         format!("{namespace}.depth")
     } else {
         DEFAULT_DEPTH.to_string()
@@ -983,7 +988,7 @@ fn machine(
         r"{COMMAND_START}{DEFINITION}({IDENTIFIER})\s*(?::\s*{state}\s*→|\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*:)\s*Prop\s*:="
     ))
     .expect("the pattern is built from literals");
-    let invariants = captured_in_block(&invariant, code, blocks);
+    let invariants = captured_in_block(&invariant, masked, blocks);
     let liveness: Vec<Liveness> = stated
         .iter()
         .filter_map(|(name, end)| liveness(name, declaration(code, *end), namespace))
@@ -1000,12 +1005,12 @@ fn machine(
     }
     Some(Machine {
         invariants,
-        types: captured_in_block(declared_type_pattern(), code, blocks),
+        types: captured_in_block(declared_type_pattern(), masked, blocks),
         actions,
         depth,
         liveness,
         reachable,
-        computable: computable(code, blocks),
+        computable: computable(masked, blocks),
         action,
     })
 }
@@ -1135,19 +1140,22 @@ fn liveness(name: &str, body: &str, namespace: &str) -> Option<Liveness> {
 
 fn stated_properties<'a>(
     path: &Path,
-    code: &'a str,
+    masked: &'a str,
+    code: &str,
     blocks: &[(String, usize, usize)],
 ) -> Result<Vec<(&'a str, usize)>, SpecError> {
     let mut stated = Vec::new();
-    for found in prop_definition_pattern().captures_iter(code) {
+    for found in prop_definition_pattern().captures_iter(masked) {
         let whole = found.get(0).map_or(0..0, |whole| whole.range());
-        let line_start = code[..whole.start].rfind('\n').map_or(0, |index| index + 1);
+        let line_start = masked[..whole.start]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
         let block = blocks
             .iter()
             .find(|(_, start, end)| *start <= whole.start && whole.start < *end);
         let (_, [kind, name]) = found.extract();
         let registrable = kind == "def"
-            && command_prefix_pattern().is_match(&code[line_start..whole.start])
+            && command_prefix_pattern().is_match(&masked[line_start..whole.start])
             && identifier_pattern().is_match(name);
         match block {
             Some(_) if registrable => stated.push((name, whole.end)),
@@ -1254,7 +1262,7 @@ fn imported_specs(path: &Path, text: &str) -> Result<Vec<(PathBuf, String)>, Spe
 fn qualified_definitions(blank: &str) -> Vec<String> {
     let mut open: Vec<String> = Vec::new();
     let mut found = Vec::new();
-    for line in without_comments(blank.trim_start_matches('\u{feff}')).lines() {
+    for line in without_strings(&without_comments(blank.trim_start_matches('\u{feff}'))).lines() {
         if let Some(opened) = namespace_pattern().captures(line.trim_end()) {
             open.push(opened[1].to_string());
         } else if let Some(closed) = end_pattern().captures(line.trim_end()) {
@@ -1430,7 +1438,8 @@ impl LeanSpec {
         if ends_open(text) {
             return Err(SpecError::EndsOpen(path.to_path_buf()));
         }
-        let code = without_strings(&without_comments(blank.trim_start_matches('\u{feff}')));
+        let code = without_comments(blank.trim_start_matches('\u{feff}'));
+        let masked = without_strings(&code);
         let mut namespaces: Vec<String> = Vec::new();
         let mut blocks: Vec<(String, usize, usize)> = Vec::new();
         let mut open: Option<(String, usize)> = None;
@@ -1454,7 +1463,7 @@ impl LeanSpec {
             blocks.push((namespace, start, code.len()));
         }
 
-        let stated = stated_properties(path, &code, &blocks)?;
+        let stated = stated_properties(path, &masked, &code, &blocks)?;
         let namespace = match namespaces.as_slice() {
             [] => return Err(SpecError::NoNamespace(path.to_path_buf())),
             [namespace] => namespace.clone(),
@@ -1469,8 +1478,8 @@ impl LeanSpec {
             .iter()
             .map(|(name, _)| format!("{namespace}.{name}"))
             .collect();
-        let defined = definitions(&code, &blocks);
-        let machine = machine(&code, &blocks, &defined, &namespace, &stated);
+        let defined = definitions(&masked, &blocks);
+        let machine = machine(&masked, &code, &blocks, &defined, &namespace, &stated);
         let running = machine.as_ref().filter(|machine| machine.runs());
         let always: Vec<String> = running
             .iter()
@@ -4386,6 +4395,89 @@ mod tests {
             "def two : Prop := Temporal.reachable init step (fun s => s.count = 2)\n\ndef named : Prop := Temporal.reachable Live.init Live.step positive\n\ndef elsewhere : Prop := Temporal.reachable (0 : Nat) (fun n (_ : Action) => n) (fun n => n = 1)\n\nend Live",
         ))
         .expect("it parses")
+    }
+
+    #[test]
+    fn a_goal_keeps_its_strings_and_a_string_adds_no_definition() {
+        let spec = parse(&LIVE.replace(
+            "end Live",
+            "def label : String := r#\"a \" def raw \" b\"#\n\ndef shown : Prop := Temporal.reachable init step (fun s => toString s.count = \"2 def fake\")\n\nend Live",
+        ))
+        .expect("it parses");
+        let machine = spec.machine.as_ref().expect("a machine");
+        assert!(
+            machine.reachable.contains(&(
+                "shown".to_string(),
+                Predicate::Term("(fun s => toString s.count = \"2 def fake\")".to_string())
+            )),
+            "{:?}",
+            machine.reachable
+        );
+        assert!(
+            spec.definitions
+                .iter()
+                .all(|name| !name.ends_with("fake") && !name.ends_with("raw")),
+            "{:?}",
+            spec.definitions
+        );
+        let refused = parse("namespace Bad\n\nabbrev p : Prop := \"yes\" = \"yes\"\n\nend Bad\n");
+        let said = refused.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(said.contains("\"yes\" = \"yes\""), "{said}");
+    }
+
+    #[test]
+    fn an_invariant_after_another_command_on_its_line_is_found() {
+        let spec = parse(&COUNTER.replace(
+            "def count_below_three : State → Prop := fun s => s.count < 3",
+            "section Inv def count_below_three : State → Prop := fun s => s.count < 3 end Inv",
+        ))
+        .expect("it parses");
+        assert!(
+            spec.properties
+                .contains(&"Counter.count_below_three.always".to_string()),
+            "{:?}",
+            spec.properties
+        );
+    }
+
+    #[test]
+    fn a_step_in_a_noncomputable_section_on_its_line_makes_run_noncomputable() {
+        let spec = parse(&COUNTER.replace(
+            "def step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .reset => ⟨0⟩",
+            "noncomputable section def step (s : State) (a : Action) : State := match a with | .inc => ⟨s.count + 1⟩ | .reset => ⟨0⟩ end",
+        ))
+        .expect("it parses");
+        assert!(
+            spec.source.contains("noncomputable def _root_.Counter.run"),
+            "{}",
+            spec.source
+        );
+    }
+
+    #[test]
+    fn a_string_of_an_imported_spec_adds_no_definition() {
+        let dir = TempDir::new().expect("a temporary directory");
+        write(
+            &dir,
+            "Lib.lean",
+            "namespace Lib\n\ndef msg : String :=\n  \"use def fake here\"\n\ndef triple (n : Nat) : Nat := 3 * n\n\nend Lib\n",
+        );
+        let spec = LeanSpec::load(&write(
+            &dir,
+            "User.lean",
+            "import Spec.Lib\n\nnamespace User\n\ndef p : Prop := ∀ n, Lib.triple n = 3 * n\n\nend User\n",
+        ))
+        .expect("it loads");
+        assert!(
+            spec.definitions.contains(&"Lib.triple".to_string()),
+            "{:?}",
+            spec.definitions
+        );
+        assert!(
+            spec.definitions.iter().all(|name| !name.ends_with("fake")),
+            "{:?}",
+            spec.definitions
+        );
     }
 
     #[test]

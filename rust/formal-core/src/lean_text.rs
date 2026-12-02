@@ -21,9 +21,32 @@ fn runs_code_pattern() -> &'static Regex {
 /// `lean_code` with each comment replaced by a space, and its strings kept.
 #[must_use]
 pub fn without_comments(lean_code: &str) -> String {
+    rewritten(lean_code, false)
+}
+
+pub(crate) fn without_strings(code: &str) -> String {
+    rewritten(code, true)
+}
+
+fn rewritten(lean_code: &str, mask_strings: bool) -> String {
+    let mask = |text: &str| -> String {
+        text.chars()
+            .map(|c| {
+                if c == '\n' {
+                    "\n".to_string()
+                } else {
+                    " ".repeat(c.len_utf8())
+                }
+            })
+            .collect()
+    };
     let mut kept = String::with_capacity(lean_code.len());
     let mut rest = lean_code;
+    let mut after_name = false;
     while let Some(c) = rest.chars().next() {
+        let raw = (mask_strings && !after_name)
+            .then(|| raw_string_len(rest))
+            .flatten();
         if rest.starts_with("--") {
             let end = rest.find('\n').unwrap_or(rest.len());
             kept.push(' ');
@@ -31,9 +54,16 @@ pub fn without_comments(lean_code: &str) -> String {
         } else if rest.starts_with("/-") {
             kept.push(' ');
             rest = &rest[closed_comment_len(rest).unwrap_or(rest.len())..];
+        } else if let Some(index) = raw {
+            kept.push_str(&mask(&rest[..index]));
+            rest = &rest[index..];
         } else if c == '"' {
             let index = string_len(rest).unwrap_or(rest.len());
-            kept.push_str(&rest[..index]);
+            if mask_strings {
+                kept.push_str(&mask(&rest[..index]));
+            } else {
+                kept.push_str(&rest[..index]);
+            }
             rest = &rest[index..];
         } else if rest.starts_with("'\"'") {
             kept.push_str("'\"'");
@@ -45,33 +75,21 @@ pub fn without_comments(lean_code: &str) -> String {
             kept.push(c);
             rest = &rest[c.len_utf8()..];
         }
+        after_name = kept
+            .chars()
+            .next_back()
+            .is_some_and(|last| last.is_alphanumeric() || last == '_' || last == '\'');
     }
     kept
 }
 
-pub(crate) fn without_strings(lean_code: &str) -> String {
-    let mut kept = String::with_capacity(lean_code.len());
-    let mut rest = lean_code;
-    while let Some(c) = rest.chars().next() {
-        if c == '"' {
-            let index = string_len(rest).unwrap_or(rest.len());
-            kept.extend(rest[..index].chars().map(|c| match c {
-                '"' | '\n' => c,
-                _ => ' ',
-            }));
-            rest = &rest[index..];
-        } else if let Some(quoted) = ["'\"'", "'\\\"'"]
-            .iter()
-            .find(|quoted| rest.starts_with(**quoted))
-        {
-            kept.push_str(quoted);
-            rest = &rest[quoted.len()..];
-        } else {
-            kept.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    kept
+fn raw_string_len(rest: &str) -> Option<usize> {
+    let after = rest.strip_prefix('r')?;
+    let hashes = after.len() - after.trim_start_matches('#').len();
+    let body = after[hashes..].strip_prefix('"')?;
+    let close = format!("\"{}", "#".repeat(hashes));
+    let end = body.find(&close)?;
+    Some(1 + hashes + 1 + end + close.len())
 }
 
 /// The first thing in `lean_code` that could run code while Lean elaborates it.
