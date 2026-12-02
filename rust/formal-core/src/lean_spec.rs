@@ -719,6 +719,13 @@ pub struct Composed {
 }
 
 impl Composed {
+    /// The file up to the proof: the header, the spec and the check that the property exists.
+    #[must_use]
+    pub fn before_proof(&self) -> String {
+        let lines: Vec<&str> = self.lean_code.split('\n').collect();
+        lines[..lines.len().min(self.offset as usize)].join("\n")
+    }
+
     /// The line of the proof that a line of the composed file came from.
     #[must_use]
     pub fn proof_line(&self, line: u32) -> Option<u32> {

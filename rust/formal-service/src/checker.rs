@@ -240,6 +240,7 @@ fn refused(lean_code: &str) -> Option<LeanResult> {
         success: false,
         output: refusal,
         errors: Vec::new(),
+        ..LeanResult::default()
     })
 }
 
@@ -261,6 +262,11 @@ fn induction_timeout(invariants: usize) -> Duration {
 pub trait Verifier {
     /// Check one proof.
     fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult;
+
+    /// Check one proof that someone sent, keeping what [`Verifier::recheck`] needs.
+    fn check(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+        self.verify(lean_code, timeout)
+    }
 
     /// Check several in one invocation, or report that it could not be attributed.
     fn verify_batch(
@@ -284,11 +290,33 @@ pub trait Verifier {
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
         as_auto_tactic_attempt(lean_code)
     }
+
+    /// The verdict on `lean_code` once a Lean that runs none of its code has checked a pass
+    /// again, reading `spec` first: the text before the proof, and the property it is for.
+    fn recheck(
+        &self,
+        result: LeanResult,
+        lean_code: &str,
+        spec: Option<(&str, &str)>,
+        timeout: Option<Duration>,
+    ) -> LeanResult;
+
+    /// The verdicts on one batch once a Lean that runs none of its code has checked each pass
+    /// again.
+    fn recheck_batch(
+        &self,
+        results: Vec<(String, LeanResult)>,
+        timeout: Option<Duration>,
+    ) -> Vec<(String, LeanResult)>;
 }
 
 impl Verifier for formal_lean::run::Runner {
     fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
         Self::verify(self, lean_code, timeout)
+    }
+
+    fn check(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+        Self::check(self, lean_code, timeout)
     }
 
     fn verify_batch(
@@ -301,6 +329,24 @@ impl Verifier for formal_lean::run::Runner {
 
     fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
         Self::compute(self, program, input, timeout)
+    }
+
+    fn recheck(
+        &self,
+        result: LeanResult,
+        _lean_code: &str,
+        spec: Option<(&str, &str)>,
+        timeout: Option<Duration>,
+    ) -> LeanResult {
+        Self::recheck(self, result, spec, timeout)
+    }
+
+    fn recheck_batch(
+        &self,
+        results: Vec<(String, LeanResult)>,
+        timeout: Option<Duration>,
+    ) -> Vec<(String, LeanResult)> {
+        Self::recheck_batch(self, results, timeout)
     }
 
     fn missing_import(&self, lean_code: &str) -> Option<String> {
@@ -330,15 +376,23 @@ struct Composing<'a, V: Verifier> {
     id: &'a str,
 }
 
-impl<V: Verifier> Verifier for Composing<'_, V> {
-    fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+impl<V: Verifier> Composing<'_, V> {
+    fn composed(&self, lean_code: &str, run: impl FnOnce(&str) -> LeanResult) -> LeanResult {
         if audit::leaves_an_in_open(lean_code) {
             return audit::unaudited();
         }
         let composed = self.spec.compose(self.id, &blank_comments(lean_code));
-        self.inner
-            .verify(&composed.lean_code, timeout)
-            .map_lines(|line| composed.proof_line(line))
+        run(&composed.lean_code).map_lines(|line| composed.proof_line(line))
+    }
+}
+
+impl<V: Verifier> Verifier for Composing<'_, V> {
+    fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+        self.composed(lean_code, |composed| self.inner.verify(composed, timeout))
+    }
+
+    fn check(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+        self.composed(lean_code, |composed| self.inner.check(composed, timeout))
     }
 
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
@@ -353,6 +407,30 @@ impl<V: Verifier> Verifier for Composing<'_, V> {
         _timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>> {
         None
+    }
+
+    fn recheck(
+        &self,
+        result: LeanResult,
+        lean_code: &str,
+        _spec: Option<(&str, &str)>,
+        timeout: Option<Duration>,
+    ) -> LeanResult {
+        let composed = self.spec.compose(self.id, &blank_comments(lean_code));
+        let trusted = composed.before_proof();
+        self.inner
+            .recheck(result, lean_code, Some((&trusted, self.id)), timeout)
+    }
+
+    fn recheck_batch(
+        &self,
+        results: Vec<(String, LeanResult)>,
+        timeout: Option<Duration>,
+    ) -> Vec<(String, LeanResult)> {
+        results
+            .into_iter()
+            .map(|(key, result)| (key, self.recheck(result, "", None, timeout)))
+            .collect()
     }
 }
 
@@ -659,9 +737,14 @@ impl<'a, V: Verifier> Checker<'a, V> {
         self.to_outcome(id, attempt, &result, true)
     }
 
+    fn rechecked(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+        let result = self.checked(lean_code, timeout);
+        self.verifier.recheck(result, lean_code, None, timeout)
+    }
+
     fn checked(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
         refused(lean_code)
-            .unwrap_or_else(|| self.verifier.verify(&blank_comments(lean_code), timeout))
+            .unwrap_or_else(|| self.verifier.check(&blank_comments(lean_code), timeout))
     }
 
     /// Try the tactic chain, then Mathlib premise search, before paying for a retry.
@@ -795,7 +878,9 @@ impl<'a, V: Verifier> Checker<'a, V> {
             }
         }
 
-        let batched = self.batch(&pending, timeout);
+        let batched = self
+            .batch(&pending, timeout)
+            .map(|results| self.verifier.recheck_batch(results, timeout));
 
         let mut outcomes: Vec<Outcome> = screened;
         for submission in &pending {
@@ -807,7 +892,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 .flatten()
                 .find(|(key, _)| key == &submission.id)
                 .map_or_else(
-                    || self.checked(&lean_code, timeout),
+                    || self.rechecked(&lean_code, timeout),
                     |(_, result)| result.clone(),
                 );
 
@@ -816,7 +901,9 @@ impl<'a, V: Verifier> Checker<'a, V> {
                     self.recover(&submission.id, &lean_code, started_at)
             {
                 lean_code = code;
-                result = recovered_result;
+                result = self
+                    .verifier
+                    .recheck(recovered_result, &lean_code, None, timeout);
                 recovered = true;
             }
             outcomes.push(self.to_outcome(&submission.id, &lean_code, &result, recovered));

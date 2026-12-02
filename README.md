@@ -763,6 +763,20 @@ checked. formal closes both gaps:
   cannot know. If no report comes back, the check fails. This happens when elaboration
   stops before the end of the file, for example at an unclosed comment. A file that ends
   in `... in` fails before Lean runs, because the `in` would apply to the audit.
+- **It checks every passing proof again, in a Lean that runs none of its code.** The check
+  ends with `#formal_export`, which writes the declarations of the file as text. A second
+  Lean reads the spec alone, then that text, with `#formal_recheck` from the module
+  `FormalCheck`:
+  - A name that the spec defines means what the spec says, whatever the check reported.
+  - The kernel checks every other declaration against the spec.
+  - `<id>.holds` must state the property, and rest only on the three axioms above.
+
+  Code that runs in the first Lean can print any verdict, but it cannot make the second
+  Lean accept a false proof. A proof without a spec gives the second Lean no statement to
+  compare. For such a proof, the second Lean replays the declarations that the first check
+  reports, and reads their axioms. Code in the first Lean can leave a declaration out of that
+  report, so without a spec the second check does not stop such code. A warm Lean, apart from the one that checks proofs, does the second check
+  of a Mathlib proof in about 0.15 s. Cold, it takes about as long as the first check.
 
 The audit takes imported Mathlib declarations as built, the same trust Lean extends to
 them. formal compiles the audit once for each version of formal and of Lean, which takes about
@@ -807,8 +821,10 @@ is not the property you meant.
 - **It does not replace tests.** formal establishes a property for all inputs that
   satisfy the stated assumptions. It does not replace integration or end-to-end tests.
 - **The refused words are a list.** Lean and Mathlib can be extended in many ways, and the
-  list cannot name every one. A proof from someone who wants to cheat needs the sandbox and a
-  human reader too.
+  list cannot name every one. Code that gets past the list runs in the first Lean, inside the
+  sandbox. The second check stops it from passing a false proof of a spec property. A proof
+  without a spec has no statement to compare, so there such code can change what a theorem
+  states, or declare nothing at all.
 - **Complex proofs can time out.** Raise `LEAN_TIMEOUT` if they do.
 - **Mathlib is large.** Its prebuilt oleans take several GB and a few minutes, once,
   during `formal setup --mathlib`.
@@ -921,9 +937,11 @@ That choice has a cost: two callers can agree on a statement but model it differ
 So a cache hit reports the description and assumptions recorded with the proof. Read them. If that model is not yours, change the
 `formal` statement so that it says what you mean.
 
-formal caches only proofs that Lean accepted and the audit passed. It never caches a
-failure, a proof that contains `sorry`, or a proof it refused. Cache entries from before
-the axiom audit are not trusted: formal checks each one again on first use.
+formal caches only proofs that Lean accepted and the audit passed. A proof that someone sent
+must also pass the second check. It never caches a failure, a proof that contains `sorry`, or a
+proof it refused.
+Cache entries from before the axiom audit or the second check are not trusted: formal checks
+each one again on first use.
 
 The cache holds one JSON file per entry under `PROOF_CACHE_DIR`. The next save deletes
 entries older than `PROOF_CACHE_TTL_DAYS`. The cache only saves time: when a write fails,

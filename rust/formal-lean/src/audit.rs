@@ -7,6 +7,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use crate::verifier::{
+    Exported,
     LeanError,
     LeanResult,
     Pos,
@@ -17,6 +18,16 @@ pub const MODULE_SOURCE: &str = include_str!("../lean/FormalAudit.lean");
 
 /// The name a file imports the audit module under.
 pub const MODULE: &str = "FormalAudit";
+
+pub(crate) const CHECK_MODULE: &str = "FormalCheck";
+
+const CHECK_SOURCE: &str = include_str!("../lean/FormalCheck.lean");
+
+/// A digest of the second check, so that the cache can tell which second check it trusted a proof under.
+#[must_use]
+pub fn check_digest() -> String {
+    formal_core::proof_cache::sha256_hex(CHECK_SOURCE)
+}
 
 const DISCARDED: &str = "formal-audit-discarded ";
 
@@ -59,8 +70,9 @@ fn unaudited_error() -> LeanError {
 
 pub(crate) const COMPILED: [&str; 2] = ["FormalFinite", "FormalLearn"];
 
-pub(crate) const MODULES: [(&str, &str); 4] = [
+pub(crate) const MODULES: [(&str, &str); 5] = [
     (MODULE, MODULE_SOURCE),
+    (CHECK_MODULE, CHECK_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),
     ("FormalFinite", include_str!("../lean/FormalFinite.lean")),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
@@ -73,6 +85,7 @@ pub fn unaudited() -> LeanResult {
         success: false,
         output: UNAUDITED.to_string(),
         errors: vec![unaudited_error()],
+        exported: None,
     }
 }
 
@@ -100,11 +113,11 @@ struct Finding {
 }
 
 #[derive(Deserialize)]
-struct Message {
+pub(crate) struct Message {
     #[serde(default)]
-    severity: String,
+    pub(crate) severity: String,
     #[serde(default)]
-    data: String,
+    pub(crate) data: String,
     #[serde(default)]
     pos: Option<Pos>,
 }
@@ -114,6 +127,7 @@ struct Message {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Audit {
     nonce: String,
+    exporting: bool,
 }
 
 impl Default for Audit {
@@ -134,6 +148,16 @@ impl Audit {
     pub fn with_nonce(nonce: impl Into<String>) -> Self {
         Self {
             nonce: nonce.into(),
+            exporting: false,
+        }
+    }
+
+    /// The same audit, also asking Lean for what the file declares, for the second check.
+    #[must_use]
+    pub fn exporting(self) -> Self {
+        Self {
+            exporting: true,
+            ..self
         }
     }
 
@@ -141,11 +165,21 @@ impl Audit {
         format!("formal-audit {} ", self.nonce)
     }
 
+    fn export_marker(&self) -> String {
+        format!("formal-export {}\n", self.nonce)
+    }
+
     /// `lean_code` followed by a call to the audit.
     #[must_use]
     pub fn called_after(&self, lean_code: &str) -> String {
         let newline = if lean_code.ends_with('\n') { "" } else { "\n" };
-        format!("{lean_code}{newline}\n#formal_audit \"{}\"\n", self.nonce)
+        let nonce = &self.nonce;
+        let export = if self.exporting {
+            format!("#formal_export \"{nonce}\"\n")
+        } else {
+            String::new()
+        };
+        format!("{lean_code}{newline}\n#formal_audit \"{nonce}\"\n{export}")
     }
 
     /// The file a cold check gives Lean: the audit imported on a first line of
@@ -153,7 +187,7 @@ impl Audit {
     #[must_use]
     pub fn cold_file(&self, lean_code: &str) -> String {
         format!(
-            "import {MODULE}\n{}",
+            "import {CHECK_MODULE}\n{}",
             self.called_after(lean_code.trim_start_matches('\u{feff}'))
         )
     }
@@ -173,6 +207,7 @@ impl Audit {
         }
         result.output = as_if_unaudited(&result.output);
         let marker = self.marker();
+        let export_marker = self.export_marker();
         let mut report = None;
         let mut discarded: Vec<Finding> = Vec::new();
         let mut kept = Vec::new();
@@ -182,6 +217,12 @@ impl Audit {
                     if message.severity == "information" && message.data.starts_with(&marker) =>
                 {
                     report = Some(message.data[marker.len()..].to_string());
+                }
+                Ok(message)
+                    if message.severity == "information"
+                        && message.data.starts_with(&export_marker) =>
+                {
+                    result.exported = Some(Exported::new(&message.data[export_marker.len()..]));
                 }
                 Ok(message)
                     if message.severity == "information" && message.data.starts_with(DISCARDED) =>
@@ -263,6 +304,7 @@ mod tests {
             success: true,
             output,
             errors: Vec::new(),
+            ..LeanResult::default()
         }
     }
 
@@ -270,7 +312,7 @@ mod tests {
     fn a_cold_file_imports_the_audit_first_and_calls_it_last() {
         assert_eq!(
             audit().cold_file("import Mathlib\n\ntheorem t : True := trivial"),
-            "import FormalAudit\nimport Mathlib\n\ntheorem t : True := trivial\n\n#formal_audit \"n0nce\"\n"
+            "import FormalCheck\nimport Mathlib\n\ntheorem t : True := trivial\n\n#formal_audit \"n0nce\"\n"
         );
     }
 
@@ -342,9 +384,16 @@ mod tests {
     #[test]
     fn the_module_defines_the_command_formal_calls() {
         assert!(MODULE_SOURCE.contains("elab \"#formal_audit \" nonce:str : command"));
+        assert!(CHECK_SOURCE.contains("elab \"#formal_export \" nonce:str : command"));
         assert_eq!(
             audit().called_after("theorem t : True := trivial"),
             "theorem t : True := trivial\n\n#formal_audit \"n0nce\"\n"
+        );
+        assert_eq!(
+            audit()
+                .exporting()
+                .called_after("theorem t : True := trivial"),
+            "theorem t : True := trivial\n\n#formal_audit \"n0nce\"\n#formal_export \"n0nce\"\n"
         );
     }
 
@@ -353,7 +402,7 @@ mod tests {
         assert!(
             audit()
                 .cold_file("\u{feff}import Mathlib\n")
-                .starts_with("import FormalAudit\nimport Mathlib\n")
+                .starts_with("import FormalCheck\nimport Mathlib\n")
         );
     }
 

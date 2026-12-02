@@ -84,6 +84,7 @@ impl Fake {
                 success: true,
                 output: "ok".to_string(),
                 errors: Vec::new(),
+                ..LeanResult::default()
             }),
             ..Self::default()
         }
@@ -99,6 +100,7 @@ impl Fake {
                     data: "unsolved goals".to_string(),
                     ..LeanError::default()
                 }],
+                ..LeanResult::default()
             }),
             ..Self::default()
         }
@@ -106,6 +108,24 @@ impl Fake {
 }
 
 impl Verifier for Fake {
+    fn recheck(
+        &self,
+        result: LeanResult,
+        _lean_code: &str,
+        _spec: Option<(&str, &str)>,
+        _timeout: Option<Duration>,
+    ) -> LeanResult {
+        result
+    }
+
+    fn recheck_batch(
+        &self,
+        results: Vec<(String, LeanResult)>,
+        _timeout: Option<Duration>,
+    ) -> Vec<(String, LeanResult)> {
+        results
+    }
+
     fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
         *self.calls.borrow_mut() += 1;
         self.seen.borrow_mut().push(lean_code.to_string());
@@ -324,6 +344,37 @@ mod cache_round_trip {
         assert_eq!(second.cached_ids(), ["p1"]);
         assert_eq!(second.work_ids(), ["p2"]);
         assert_eq!(second.origin("p1"), Origin::Cache);
+    }
+
+    #[test]
+    fn a_proof_cached_before_the_second_check_is_work_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = Fake::accepting();
+        let sessions = Sessions::default();
+
+        let first = sessions.open(&cache, specs(), Vec::new());
+        first
+            .lock()
+            .expect("a fresh session")
+            .check(&Checker::new(&fake, table()), &cache, &proofs(&["p1"]))
+            .expect("p1 is registered");
+        for entry in std::fs::read_dir(dir.path().join("cache")).expect("the cache was written") {
+            let path = entry.expect("readable").path();
+            let mut saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).expect("readable"))
+                    .expect("an entry is JSON");
+            saved
+                .as_object_mut()
+                .expect("an entry is an object")
+                .remove("trusted");
+            std::fs::write(&path, saved.to_string()).expect("writable");
+        }
+
+        let second = sessions.open(&cache, specs(), Vec::new());
+        let second = second.lock().expect("a fresh session");
+        assert_eq!(second.cached_ids(), Vec::<&str>::new());
+        assert_eq!(second.work_ids(), ["p1", "p2"]);
     }
 
     #[test]
@@ -586,6 +637,7 @@ mod on_a_lean_spec {
                     }),
                     ..LeanError::default()
                 }],
+                ..LeanResult::default()
             }),
             ..Fake::default()
         }
@@ -811,6 +863,7 @@ mod comparing {
                 success: true,
                 output: json!({ "severity": "information", "data": data }).to_string(),
                 errors: Vec::new(),
+                ..LeanResult::default()
             }),
             ..Fake::default()
         }
@@ -978,6 +1031,7 @@ mod searching {
                 success: false,
                 output: output.join("\n"),
                 errors: Vec::new(),
+                ..LeanResult::default()
             }),
             ..Fake::default()
         }
@@ -1072,6 +1126,7 @@ mod exploring {
                 success: true,
                 output: output.join("\n"),
                 errors: Vec::new(),
+                ..LeanResult::default()
             }),
             ..Fake::default()
         }
@@ -1189,6 +1244,7 @@ mod inducting {
                 success: true,
                 output: output.join("\n"),
                 errors: Vec::new(),
+                ..LeanResult::default()
             }),
             ..Fake::default()
         }
@@ -1327,6 +1383,7 @@ mod lasso {
                 success: true,
                 output: output.join("\n"),
                 errors: Vec::new(),
+                ..LeanResult::default()
             }),
             ..Fake::default()
         }
