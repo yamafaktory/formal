@@ -746,7 +746,8 @@ impl Runner {
         Ok(Audit::from_cold_file(audit.judge(parse_output(&captured))))
     }
 
-    /// Compile `program` once, then run it in the sandbox.
+    /// Compile `program` once, then run it where Lean runs: in the sandbox, or outside it
+    /// with the same warning.
     pub fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
         let slot = {
             let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -765,6 +766,7 @@ impl Runner {
         told.flush().ok()?;
         let binary = dir.join(BUILDING).join("program");
         let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
+        self.warn_once(wrapped.warning);
         let mut env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
         for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
             env.insert(key.into(), built.libraries.clone().into());
@@ -885,9 +887,7 @@ impl Runner {
         ];
         for step in steps {
             let wrapped = self.sandbox.wrap_build(&step, &modules, &building)?;
-            if wrapped.warning.is_some() {
-                return Ok(None);
-            }
+            self.warn_once(wrapped.warning);
             let captured = run_command(&wrapped.argv, &building, &env, timeout)?;
             if captured.code != Some(0) {
                 return Ok(None);

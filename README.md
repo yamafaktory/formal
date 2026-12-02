@@ -598,9 +598,10 @@ A check starts no new learning after one minute. An unsettled search is tried ag
 hour.
 
 The learner runs as a native program. formal compiles the spec and the learner with the C
-compiler that Lean ships, so there is nothing to install, and runs the program in the
-sandbox, unless `FORMAL_SANDBOX=off`. When a spec does not compile, formal runs the learner in Lean's interpreter, which
-is slower. It does the same on a machine without bubblewrap. The program only guesses clauses. Lean still proves each clause that formal uses.
+compiler that Lean ships, so there is nothing to install. The program runs where Lean runs:
+in the sandbox, or outside it on a machine without bubblewrap, macOS included. When a spec
+does not compile, formal runs the learner in Lean's interpreter, which is slower. The program
+only guesses clauses. Lean still proves each clause that formal uses.
 
 A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
 that formal neither proves nor explores, it searches a small instance of the machine, where
@@ -947,8 +948,8 @@ Without it, Lean runs outside a sandbox and formal warns once per run.
 `FORMAL_SANDBOX=bwrap` makes a missing bubblewrap an error, and `off` turns the sandbox
 off without a warning. `formal status` shows which one applies.
 
-bubblewrap exists only on Linux. On macOS, Lean always runs outside a sandbox, formal
-warns once per run, and `FORMAL_SANDBOX=bwrap` refuses to start Lean. Do not let an
+bubblewrap exists only on Linux. On macOS, Lean and the native learner always run outside a
+sandbox, formal warns once per run, and `FORMAL_SANDBOX=bwrap` refuses to start Lean. Do not let an
 untrusted agent send proofs to formal on macOS.
 
 The sandbox costs nothing measurable: 3.19 s with it and 3.31 s without, for a cold proof

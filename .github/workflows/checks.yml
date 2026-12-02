@@ -97,6 +97,32 @@ jobs:
           diff output.txt "$RUNNER_TEMP/report"
         working-directory: tests/fixtures/check/lists_refuted
 
+  setup-macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: .
+    env:
+      FORMAL_HOME: ${{ github.workspace }}/../formal-home
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo +stable build --locked -p formal-cli --manifest-path rust/Cargo.toml
+      - run: rust/target/debug/formal setup < /dev/null
+      - run: rust/target/debug/formal status
+      - run: rust/target/debug/formal check tests/fixtures/lean_spec/Demo.lean
+      - run: >-
+          cargo +stable test --locked -p formal-lean --test lean
+          a_native_program_runs_where_lean_runs_without_bubblewrap
+        working-directory: rust
+      - run: >-
+          cargo +stable test --locked -p formal-service --test spec_sessions
+          a_native_program_prints_what_the_interpreter_prints
+        working-directory: rust
+
   lean:
     runs-on: ubuntu-latest
     env:
