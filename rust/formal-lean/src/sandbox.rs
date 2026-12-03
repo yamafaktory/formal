@@ -155,8 +155,8 @@ impl Sandbox {
         Self {
             mode,
             confiner,
-            home: real(&home_dir()),
-            elan_home: real(&toolchain.elan_home),
+            home: home_dir(),
+            elan_home: toolchain.elan_home.clone(),
             lean_project_dir: paths.lean_project_dir.clone(),
         }
     }
@@ -216,13 +216,9 @@ impl Sandbox {
                 warning: None,
             });
         }
-        let binds: Vec<(Access, PathBuf)> = binds
-            .iter()
-            .map(|(access, path)| (*access, real(path)))
-            .collect();
         let wrapped = match &self.confiner {
-            Some(Confiner::Bwrap(bwrap)) => self.bwrap(bwrap, &binds),
-            Some(Confiner::Seatbelt) => self.seatbelt(&binds),
+            Some(Confiner::Bwrap(bwrap)) => self.bwrap(bwrap, binds),
+            Some(Confiner::Seatbelt) => self.seatbelt(binds),
             None if self.mode == Mode::Required => return Err(NotInstalled),
             None => {
                 return Ok(Wrapped {
@@ -240,7 +236,7 @@ impl Sandbox {
         })
     }
 
-    fn bwrap(&self, bwrap: &Path, binds: &[(Access, PathBuf)]) -> Vec<OsString> {
+    fn bwrap(&self, bwrap: &Path, binds: &[(Access, &Path)]) -> Vec<OsString> {
         let mut wrapped: Vec<OsString> = vec![bwrap.into()];
         let mut push = |args: &[&dyn AsRef<Path>]| {
             wrapped.extend(args.iter().map(|a| a.as_ref().as_os_str().into()));
@@ -262,6 +258,9 @@ impl Sandbox {
             };
             push(&[&bind, path, path]);
         }
+        if let Some((_, start)) = binds.last() {
+            push(&[&"--chdir", start]);
+        }
         for flag in [
             "--unshare-net",
             "--unshare-pid",
@@ -276,7 +275,7 @@ impl Sandbox {
         wrapped
     }
 
-    fn seatbelt(&self, binds: &[(Access, PathBuf)]) -> Vec<OsString> {
+    fn seatbelt(&self, binds: &[(Access, &Path)]) -> Vec<OsString> {
         let mut params: Vec<PathBuf> = Vec::new();
         let mut param = |path: &Path| {
             let index = params
@@ -288,16 +287,18 @@ impl Sandbox {
                 });
             format!("(param \"P{index}\")")
         };
-        let hidden: Vec<String> = std::iter::once(param(&self.home))
+        let hidden: Vec<String> = std::iter::once(param(&real(&self.home)))
             .chain(SEATBELT_HIDDEN.iter().map(|dir| format!("\"{dir}\"")))
             .map(|path| format!("(subpath {path})"))
             .collect();
         let restored = std::iter::once((Access::Read, self.elan_home.as_path()));
-        let binds = binds.iter().map(|(access, path)| (*access, path.as_path()));
+        let binds = binds.iter().copied();
         let mut readable = Vec::new();
         let mut writable = Vec::new();
         let mut ancestors = Vec::new();
         for (access, path) in restored.chain(binds) {
+            let path = real(path);
+            let path = path.as_path();
             let subpath = format!("(subpath {})", param(path));
             readable.push(subpath.clone());
             if let Access::Write = access {
@@ -467,8 +468,7 @@ mod tests {
         let argv = wrapped();
         assert!(contains(&argv, &["--ro-bind", "/", "/"]));
         assert!(contains(&argv, &["--tmpfs", "/run"]));
-        let home = real(&home_dir());
-        assert!(contains(&argv, &["--tmpfs", &home.to_string_lossy()]));
+        assert!(contains(&argv, &["--tmpfs", &home_dir().to_string_lossy()]));
     }
 
     #[test]
@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn home_is_masked_before_the_lean_project_is_restored() {
-        let paths = Paths::under(real(&home_dir()).join("formal"));
+        let paths = Paths::under(home_dir().join("formal"));
         let toolchain = Toolchain::new(PathBuf::from("/srv/elan"), &OsString::from("/usr/bin"));
         let argv = Sandbox::new(
             Mode::Auto,
@@ -500,13 +500,32 @@ mod tests {
         .argv;
         let masked = argv
             .iter()
-            .position(|part| part == real(&home_dir()).as_os_str())
+            .position(|part| part == home_dir().as_os_str())
             .expect("the home tmpfs");
         let restored = argv
             .iter()
             .position(|part| part == paths.lean_project_dir.as_os_str())
             .expect("the project bind");
         assert!(masked < restored);
+    }
+
+    #[test]
+    fn bubblewrap_binds_the_project_where_lean_is_told_it_is() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(root.path().join("up/formal/lean_project")).expect("writable");
+        let paths = Paths::under(root.path().join("up/../up/formal"));
+        let toolchain = Toolchain::new(PathBuf::from("/srv/elan"), &OsString::from("/usr/bin"));
+        let bwrap = Confiner::Bwrap(PathBuf::from("/usr/bin/bwrap"));
+        let argv = Sandbox::new(Mode::Auto, Some(bwrap), &paths, &toolchain)
+            .wrap(&CMD)
+            .expect("bubblewrap is available")
+            .argv;
+        let project = paths.lean_project_dir.to_string_lossy();
+        assert!(
+            contains(&argv, &["--ro-bind", &project, &project]),
+            "{argv:?}"
+        );
+        assert!(contains(&argv, &["--chdir", &project]), "{argv:?}");
     }
 
     #[test]
