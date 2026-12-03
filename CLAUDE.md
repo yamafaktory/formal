@@ -250,7 +250,7 @@ then fail. These tests are the only thing that says formal still checks proofs:
 cargo test -p formal-lean --test lean          # a true theorem, a false one, a hole, a batch
 cargo test -p formal-lean --test audit         # the false theorems Lean accepts and formal must not
 cargo test -p formal-lean --test warm          # a warm Lean gives the verdict a cold one gives
-cargo test -p formal-lean --test confinement   # bubblewrap confines what it claims to
+cargo test -p formal-lean --test confinement   # the sandbox confines what it claims to
 cargo test -p formal-lean --test guide_lemmas  # every lemma the guide names still exists
 cargo test -p formal-lean --test spec          # the Rust answers what the spec answers
 cargo test -p formal-service --test spec_sessions  # every proof of the spec holds, and no cheat does

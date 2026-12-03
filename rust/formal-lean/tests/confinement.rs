@@ -1,75 +1,97 @@
-//! The sandbox exercised against a real bubblewrap, not just inspected.
+//! The sandbox exercised against a real confiner, not just inspected.
 //!
 //! Every other test reads the command that would be run. These run it. An argv
 //! that looks right and confines nothing is the failure worth catching, and it is
 //! invisible from the argv alone.
 //!
-//! Each test does nothing when bubblewrap is not installed — there is no verdict
+//! Each test does nothing when no confiner is installed — there is no verdict
 //! to give on a machine that cannot sandbox in the first place.
 
 use std::{
     ffi::OsString,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
     time::Duration,
 };
 
 use formal_lean::{
+    env::Env,
     paths::Paths,
     run::Runner,
     sandbox::{
+        Confiner,
         Mode,
         Sandbox,
     },
     toolchain::Toolchain,
 };
 
-fn bwrap() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join("bwrap"))
-        .find(|candidate| candidate.is_file())
-}
-
 fn lean_project_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lean_project")
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lean_project");
+    project.canonicalize().unwrap_or(project)
 }
 
-/// Run `argv` confined, or return nothing when there is no bubblewrap to confine it.
+/// Run `argv` confined, or return nothing when there is no confiner.
 fn confined(argv: &[&str]) -> Option<std::process::Output> {
-    let bwrap = bwrap()?;
+    let confiner = Confiner::find(&Env::process())?;
     let paths = Paths::under(lean_project_dir().parent()?.to_path_buf());
     let toolchain = Toolchain::new(
         std::env::var_os("HOME").map(PathBuf::from)?.join(".elan"),
         &std::env::var_os("PATH").unwrap_or_else(|| OsString::from("/usr/bin")),
     );
-    let wrapped = Sandbox::new(Mode::Required, Some(bwrap), &paths, &toolchain)
+    let wrapped = Sandbox::new(Mode::Required, Some(confiner), &paths, &toolchain)
         .wrap(argv)
-        .expect("bubblewrap was found");
+        .expect("a confiner was found");
     let mut command = Command::new(&wrapped.argv[0]);
-    command.args(&wrapped.argv[1..]);
-    Some(command.output().expect("bubblewrap runs"))
+    command
+        .args(&wrapped.argv[1..])
+        .current_dir(lean_project_dir());
+    Some(command.output().expect("the confiner runs"))
 }
 
 #[test]
 fn the_home_directory_is_not_readable() {
-    let secret = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|home| home.join(".bashrc"));
-    let Some(secret) = secret.filter(|path| path.is_file()) else {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return;
     };
-    let Some(output) = confined(&["cat", &secret.to_string_lossy()]) else {
+    if Confiner::find(&Env::process()).is_none() {
         return;
-    };
-    assert!(
-        !output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    }
+    let kept = tempfile::tempdir_in(&home).expect("the home directory is writable");
+    let secret = kept.path().join("secret");
+    std::fs::write(&secret, "secret").expect("writable");
+    let firmlinked =
+        Path::new("/System/Volumes/Data").join(secret.strip_prefix("/").unwrap_or(&secret));
+    let readable = [secret.as_path(), firmlinked.as_path()];
+    for path in readable.into_iter().filter(|path| path.is_file()) {
+        let Some(output) = confined(&["cat", &path.to_string_lossy()]) else {
+            return;
+        };
+        assert!(
+            !output.status.success(),
+            "{}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+fn python_runs_confined() -> bool {
+    confined(&["python3", "-c", "pass"]).is_some_and(|output| output.status.success())
 }
 
 #[test]
 fn the_network_is_unreachable() {
+    if !python_runs_confined() {
+        assert!(
+            Confiner::find(&Env::process()).is_none(),
+            "python3 does not start confined"
+        );
+        return;
+    }
     let Some(output) = confined(&[
         "python3",
         "-c",
@@ -119,7 +141,55 @@ fn the_lean_project_is_not_writable() {
 }
 
 #[test]
+fn the_sockets_of_the_host_are_unreachable() {
+    let connect = "import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])";
+    let sockets = [
+        "/run/dbus/system_bus_socket",
+        "/private/var/run/mDNSResponder",
+        "/private/var/run/syslog",
+    ];
+    if !python_runs_confined() {
+        assert!(
+            Confiner::find(&Env::process()).is_none(),
+            "python3 does not start confined"
+        );
+        return;
+    }
+    let reached = |output: &std::process::Output| output.status.success();
+    for socket in sockets.into_iter().filter(|path| Path::new(path).exists()) {
+        let open = Command::new("python3")
+            .args(["-c", connect, socket])
+            .output();
+        if !open.is_ok_and(|output| reached(&output)) {
+            continue;
+        }
+        let Some(output) = confined(&["python3", "-c", connect, socket]) else {
+            return;
+        };
+        assert!(!reached(&output), "{socket}");
+    }
+}
+
+#[test]
+fn the_processes_of_the_host_are_hidden() {
+    let marker = format!("{}", 7_000_000 + std::process::id());
+    let mut host = Command::new("sleep")
+        .arg(&marker)
+        .spawn()
+        .expect("sleep starts");
+    let listed = confined(&["ps", "-ax", "-o", "command"]);
+    let _ = host.kill();
+    let _ = host.wait();
+    let Some(output) = listed else { return };
+    let listed = String::from_utf8_lossy(&output.stdout);
+    assert!(!listed.contains(&marker), "{listed}");
+}
+
+#[test]
 fn the_sockets_of_the_host_are_hidden() {
+    if !Path::new("/run").is_dir() {
+        return;
+    }
     let Some(output) = confined(&["ls", "-A", "/run"]) else {
         return;
     };
@@ -131,7 +201,7 @@ fn the_sockets_of_the_host_are_hidden() {
 }
 
 fn native() -> Option<Runner> {
-    bwrap()?;
+    Confiner::find(&Env::process())?;
     let runner = Runner::from_env();
     let project = &runner.paths().lean_project_dir;
     (project.join("lakefile.toml").is_file() && project.join(".lake").is_dir()).then_some(runner)

@@ -60,13 +60,11 @@ fn checkout_root() -> Option<PathBuf> {
     if !candidate.join("lean_project/lakefile.toml").is_file() {
         return None;
     }
-    // Python's Path.resolve() flattened the walk up out of the package directory,
-    // and every one of these paths gets printed by `formal status`.
-    Some(
-        candidate
-            .canonicalize()
-            .unwrap_or_else(|_| candidate.to_path_buf()),
-    )
+    Some(candidate.to_path_buf())
+}
+
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn default_home(env: &Env) -> PathBuf {
@@ -96,15 +94,17 @@ impl Paths {
         let results_dir = env
             .get("FORMAL_RESULTS_DIR")
             .map_or(defaults.results_dir, expanduser);
+        let lean_project_dir = env
+            .get("LEAN_PROJECT_DIR")
+            .map_or(defaults.lean_project_dir, expanduser);
+        let proof_cache_dir = env
+            .get("PROOF_CACHE_DIR")
+            .map_or_else(|| results_dir.join("cache"), expanduser);
         Self {
-            lean_project_dir: env
-                .get("LEAN_PROJECT_DIR")
-                .map_or(defaults.lean_project_dir, expanduser),
-            proof_cache_dir: env
-                .get("PROOF_CACHE_DIR")
-                .map_or_else(|| results_dir.join("cache"), expanduser),
-            results_dir,
-            ..defaults
+            formal_home: resolved(&defaults.formal_home),
+            lean_project_dir: resolved(&lean_project_dir),
+            results_dir: resolved(&results_dir),
+            proof_cache_dir: resolved(&proof_cache_dir),
         }
     }
 
@@ -160,6 +160,24 @@ impl Paths {
 mod tests {
     use super::*;
     use crate::env::Env;
+
+    #[test]
+    fn a_location_is_resolved_when_it_exists() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let real = root.path().canonicalize().expect("it exists");
+        std::fs::create_dir_all(real.join("checkout")).expect("writable");
+        std::fs::create_dir_all(real.join("home/lean_project")).expect("writable");
+        let through = real.join("checkout/../home");
+        let missing = real.join("checkout/../missing");
+        let env = Env::from_pairs([
+            ("FORMAL_HOME", through.to_str().expect("UTF-8")),
+            ("PROOF_CACHE_DIR", missing.to_str().expect("UTF-8")),
+        ]);
+        let paths = Paths::resolve(&env);
+        assert_eq!(paths.formal_home, real.join("home"));
+        assert_eq!(paths.lean_project_dir, real.join("home/lean_project"));
+        assert_eq!(paths.proof_cache_dir, missing);
+    }
 
     #[test]
     fn every_location_hangs_off_the_home_it_was_given() {

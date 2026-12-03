@@ -600,7 +600,7 @@ hour.
 
 The learner runs as a native program. formal compiles the spec and the learner with the C
 compiler that Lean ships, so there is nothing to install. The program runs where Lean runs:
-in the sandbox, or outside it on a machine without bubblewrap, macOS included. When a spec
+in the sandbox, or outside it on a Linux machine without bubblewrap. When a spec
 does not compile, formal runs the learner in Lean's interpreter, which is slower. The program
 only guesses clauses. Lean still proves each clause that formal uses.
 
@@ -879,7 +879,7 @@ reads.
 | `FORMAL_PORT` | Port the server listens on (default `1337`) |
 | `SESSION_TTL_MINUTES` | How long an idle session lives (default `60`) |
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
-| `FORMAL_SANDBOX` | `auto` (default), `bwrap` to require bubblewrap, or `off` |
+| `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
 | `FORMAL_WARM` | How many Lean processes keep Mathlib loaded: `on` or unset for one, a number for more, `off` for none |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
@@ -966,7 +966,7 @@ formal logs it and the result stays the same.
 
 formal refuses proofs that can run code, but Lean itself remains a program that runs
 input written by a model. So formal also runs Lean inside
-[bubblewrap](https://github.com/containers/bubblewrap):
+[bubblewrap](https://github.com/containers/bubblewrap) on Linux:
 
 - **No network,** so a proof cannot send out anything it reads.
 - **No home directory.** A temporary file system hides it, so `~/.claude`, `~/.ssh` and
@@ -981,9 +981,17 @@ Without it, Lean runs outside a sandbox and formal warns once per run.
 `FORMAL_SANDBOX=bwrap` makes a missing bubblewrap an error, and `off` turns the sandbox
 off without a warning. `formal status` shows which one applies.
 
-bubblewrap exists only on Linux. On macOS, Lean and the native learner always run outside a
-sandbox, formal warns once per run, and `FORMAL_SANDBOX=bwrap` refuses to start Lean. Do not let an
-untrusted agent send proofs to formal on macOS.
+On macOS, formal runs Lean inside `sandbox-exec`, which macOS ships. Its profile keeps the
+same rules:
+
+- **No network,** and no socket of the machine.
+- **No system services** reachable through Mach lookups.
+- **No home directory,** and no temporary folder of the machine.
+- **No other process,** to signal or to read, and no shared memory.
+- **No writable directory,** except the fresh folder of a native build.
+
+Apple marks `sandbox-exec` as deprecated, but macOS still ships it.
+`FORMAL_SANDBOX=bwrap` and `FORMAL_SANDBOX=sandbox-exec` both require the sandbox.
 
 The sandbox costs nothing measurable: 3.19 s with it and 3.31 s without, for a cold proof
 that imports Mathlib.
@@ -1009,7 +1017,7 @@ none, so `cargo test` is quick without Lean and thorough with it. They need Math
 cargo test -p formal-lean --test lean          # a true theorem, a false one, a hole, a batch
 cargo test -p formal-lean --test audit         # the false theorems Lean accepts and formal must not
 cargo test -p formal-lean --test warm          # a warm Lean gives the verdict a cold one gives
-cargo test -p formal-lean --test confinement   # bubblewrap confines what it claims to
+cargo test -p formal-lean --test confinement   # the sandbox confines what it claims to
 cargo test -p formal-lean --test guide_lemmas  # every lemma the guide names still exists
 ```
 

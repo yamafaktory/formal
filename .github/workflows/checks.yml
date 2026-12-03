@@ -109,6 +109,7 @@ jobs:
         working-directory: .
     env:
       FORMAL_HOME: ${{ github.workspace }}/../formal-home
+      FORMAL_SANDBOX: sandbox-exec
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
@@ -117,11 +118,14 @@ jobs:
           workspaces: rust
       - run: cargo +stable build --locked -p formal-cli --manifest-path rust/Cargo.toml
       - run: rust/target/debug/formal setup < /dev/null
-      - run: rust/target/debug/formal status
+      - run: rust/target/debug/formal status | grep -E 'lean sandbox +sandbox-exec'
+        shell: bash
       - run: rust/target/debug/formal check tests/fixtures/lean_spec/Demo.lean
+      - run: cargo +stable test --locked -p formal-lean --test confinement
+        working-directory: rust
       - run: >-
           cargo +stable test --locked -p formal-lean --test lean
-          a_native_program_runs_where_lean_runs_without_bubblewrap
+          a_native_program_runs_where_lean_runs_unconfined
         working-directory: rust
       - run: >-
           cargo +stable test --locked -p formal-service --test spec_sessions
