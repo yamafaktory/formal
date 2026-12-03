@@ -19,6 +19,7 @@ use crate::{
     paths::{
         Paths,
         home_dir,
+        resolved,
     },
     toolchain::Toolchain,
 };
@@ -155,8 +156,8 @@ impl Sandbox {
         Self {
             mode,
             confiner,
-            home: home_dir(),
-            elan_home: toolchain.elan_home.clone(),
+            home: resolved(&home_dir()),
+            elan_home: resolved(&toolchain.elan_home),
             lean_project_dir: paths.lean_project_dir.clone(),
         }
     }
@@ -287,19 +288,17 @@ impl Sandbox {
                 });
             format!("(param \"P{index}\")")
         };
-        let hidden: Vec<String> = std::iter::once(param(&real(&self.home)))
+        let hidden: Vec<String> = std::iter::once(param(&self.home))
             .chain(SEATBELT_HIDDEN.iter().map(|dir| format!("\"{dir}\"")))
             .map(|path| format!("(subpath {path})"))
             .collect();
-        let restored = std::iter::once((Access::Read, self.elan_home.as_path()));
-        let binds = binds.iter().copied();
+        let restored = std::iter::once((Access::Read, self.elan_home.clone()));
+        let binds = binds.iter().map(|(access, path)| (*access, resolved(path)));
         let mut readable = Vec::new();
         let mut writable = Vec::new();
         let mut ancestors = Vec::new();
         for (access, path) in restored.chain(binds) {
-            let path = real(path);
-            let path = path.as_path();
-            let subpath = format!("(subpath {})", param(path));
+            let subpath = format!("(subpath {})", param(&path));
             readable.push(subpath.clone());
             if let Access::Write = access {
                 writable.push(subpath);
@@ -339,10 +338,6 @@ impl Sandbox {
         }
         wrapped
     }
-}
-
-fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn seatbelt_runs() -> bool {
@@ -468,7 +463,10 @@ mod tests {
         let argv = wrapped();
         assert!(contains(&argv, &["--ro-bind", "/", "/"]));
         assert!(contains(&argv, &["--tmpfs", "/run"]));
-        assert!(contains(&argv, &["--tmpfs", &home_dir().to_string_lossy()]));
+        assert!(contains(
+            &argv,
+            &["--tmpfs", &resolved(&home_dir()).to_string_lossy()]
+        ));
     }
 
     #[test]
@@ -500,7 +498,7 @@ mod tests {
         .argv;
         let masked = argv
             .iter()
-            .position(|part| part == home_dir().as_os_str())
+            .position(|part| part == resolved(&home_dir()).as_os_str())
             .expect("the home tmpfs");
         let restored = argv
             .iter()
@@ -609,13 +607,13 @@ mod tests {
 
     #[test]
     fn seatbelt_hides_home_and_temporary_files_then_restores_the_project() {
-        let paths = Paths::under(real(&home_dir()).join("formal"));
+        let paths = Paths::under(resolved(&home_dir()).join("formal"));
         let argv = seatbelt(&paths)
             .wrap(&CMD)
             .expect("sandbox-exec is available")
             .argv;
         let (profile, params) = profile_and_params(&argv);
-        let home = param(&params, &real(&home_dir()).to_string_lossy());
+        let home = param(&params, &resolved(&home_dir()).to_string_lossy());
         let hidden = rule(&profile, "(deny file-read* ");
         for dir in [
             format!("(subpath {home})"),
@@ -664,6 +662,31 @@ mod tests {
             readable.contains(&param(&params, "/srv/modules")),
             "{readable}"
         );
+    }
+
+    #[test]
+    fn seatbelt_allows_the_real_path_of_a_project_reached_through_dot_dot() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let real = resolved(root.path());
+        std::fs::create_dir_all(real.join("up/formal/lean_project")).expect("writable");
+        let paths = Paths::under(real.join("up/../up/formal"));
+        let argv = seatbelt(&paths)
+            .wrap(&CMD)
+            .expect("sandbox-exec is available")
+            .argv;
+        let (profile, params) = profile_and_params(&argv);
+        let project = param(
+            &params,
+            &real.join("up/formal/lean_project").to_string_lossy(),
+        );
+        let readable = rule(&profile, "(allow file-read* ");
+        assert!(
+            readable.contains(&format!("(subpath {project})")),
+            "{readable}"
+        );
+        let walked = rule(&profile, "(allow file-read-metadata ");
+        let up = param(&params, &real.join("up").to_string_lossy());
+        assert!(walked.contains(&format!("(literal {up})")), "{walked}");
     }
 
     #[test]
