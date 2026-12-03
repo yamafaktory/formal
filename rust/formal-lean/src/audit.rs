@@ -86,6 +86,7 @@ pub fn unaudited() -> LeanResult {
         output: UNAUDITED.to_string(),
         errors: vec![unaudited_error()],
         exported: None,
+        proved: None,
     }
 }
 

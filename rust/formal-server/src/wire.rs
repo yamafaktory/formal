@@ -273,6 +273,20 @@ pub struct FailureOut {
     pub hint: String,
 }
 
+/// A theorem the second check confirmed, in a proof sent without a spec.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ProvedOut {
+    /// The property its proof was for.
+    pub id: String,
+    /// The theorem's full name.
+    pub name: String,
+    /// Its statement as the kernel holds it, printed by Lean.
+    pub statement: String,
+    /// The constants of the proof that the statement names. The statement pins what it says
+    /// only when this is empty: otherwise it also rests on those definitions.
+    pub uses: Vec<String>,
+}
+
 /// What came of a check.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct CheckResponse {
@@ -285,6 +299,10 @@ pub struct CheckResponse {
     pub recovered: Vec<String>,
     /// The ids that did not pass, with the reason each did not.
     pub failed: Vec<FailureOut>,
+    /// What each verified proof sent without a spec proves, as the second check confirmed it.
+    /// Without a spec, nothing else pins a statement, so compare each with the one you meant, and
+    /// read the definitions it uses.
+    pub proved: Vec<ProvedOut>,
     /// What is still outstanding in the session as a whole.
     pub remaining: Vec<String>,
     /// Whether there is nothing left to do.
@@ -315,6 +333,17 @@ impl CheckResponse {
                     line: outcome.line,
                     col: outcome.col,
                     hint: outcome.hint.clone(),
+                })
+                .collect(),
+            proved: outcomes
+                .iter()
+                .flat_map(|outcome| {
+                    outcome.proved.iter().map(|proved| ProvedOut {
+                        id: outcome.id.clone(),
+                        name: proved.name.clone(),
+                        statement: proved.statement.clone(),
+                        uses: proved.uses.clone(),
+                    })
                 })
                 .collect(),
             remaining: session

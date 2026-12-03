@@ -75,6 +75,7 @@ pub use wire::{
     NotInductiveOut,
     ProofOut,
     PropertySpecIn,
+    ProvedOut,
     ReachedOut,
     RefutationOut,
     SessionRequest,
@@ -256,7 +257,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     paths(health, read_guide, read_guide_topic, open_session, read_session, check_session, compare_session, read_proof, close_session),
     components(schemas(
         BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest, CompareResponse, Detail, DifferenceOut, FailureOut, IdleOut, NotInductiveOut, ReachedOut, RefutationOut,
-        ProofOut, PropertySpecIn, SessionRequest, SessionResponse, Status, TopicOut,
+        ProofOut, PropertySpecIn, ProvedOut, SessionRequest, SessionResponse, Status, TopicOut,
     )),
 )]
 pub struct ApiDoc;

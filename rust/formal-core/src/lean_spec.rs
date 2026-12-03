@@ -788,6 +788,18 @@ fn command_prefix_pattern() -> &'static Regex {
     pattern(&PATTERN, || format!(r"\A[ \t]*{COMMAND_PREFIX}\z"))
 }
 
+const THEOREM: &str = concat!(
+    command_prefix!(),
+    r"(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|nonrec)\s+)*(?:theorem|lemma)\s+"
+);
+
+fn theorem_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(r"{COMMAND_START}{THEOREM}({IDENTIFIER}(?:\.{IDENTIFIER})*)")
+    })
+}
+
 fn definition_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
@@ -1260,6 +1272,17 @@ fn imported_specs(path: &Path, text: &str) -> Result<Vec<(PathBuf, String)>, Spe
 }
 
 fn qualified_definitions(blank: &str) -> Vec<String> {
+    qualified(blank, definition_pattern())
+}
+
+/// Each theorem and lemma `lean_code` declares, under the name Lean gives it: the namespaces it
+/// sits in, or its own name after `_root_.`.
+#[must_use]
+pub fn declared_theorems(lean_code: &str) -> Vec<String> {
+    qualified(&blank_comments(lean_code), theorem_pattern())
+}
+
+fn qualified(blank: &str, declaration: &Regex) -> Vec<String> {
     let mut open: Vec<String> = Vec::new();
     let mut found = Vec::new();
     for line in without_strings(&without_comments(blank.trim_start_matches('\u{feff}'))).lines() {
@@ -1269,18 +1292,20 @@ fn qualified_definitions(blank: &str) -> Vec<String> {
             if open.last().is_some_and(|name| *name == closed[1]) {
                 open.pop();
             }
-        } else if let Some(defined) = definition_pattern().captures(line) {
-            let name = &defined[1];
-            found.push(name.strip_prefix("_root_.").map_or_else(
-                || {
-                    open.iter()
-                        .map(String::as_str)
-                        .chain([name])
-                        .collect::<Vec<_>>()
-                        .join(".")
-                },
-                str::to_string,
-            ));
+        } else {
+            for declared in declaration.captures_iter(line) {
+                let name = &declared[1];
+                found.push(name.strip_prefix("_root_.").map_or_else(
+                    || {
+                        open.iter()
+                            .map(String::as_str)
+                            .chain([name])
+                            .collect::<Vec<_>>()
+                            .join(".")
+                    },
+                    str::to_string,
+                ));
+            }
         }
     }
     found
@@ -4355,6 +4380,22 @@ mod tests {
             spec.source.contains("noncomputable def _root_.Counter.run"),
             "{}",
             spec.source
+        );
+    }
+
+    #[test]
+    fn a_proof_declares_its_theorems_under_the_names_lean_gives_them() {
+        let proof = "namespace N\n\
+            private theorem helper : 1 = 1 := rfl\n\
+            theorem foo.{u} (α : Sort u) (a : α) : a = a := rfl\n\
+            open Nat in lemma bar : 2 = 2 := rfl\n\
+            theorem _root_.top : 3 = 3 := rfl\n\
+            theorem a : 4 = 4 := rfl theorem b : 5 = 5 := rfl\n\
+            def note : String := \"theorem fake : True\"\n\
+            end N\n";
+        assert_eq!(
+            declared_theorems(proof),
+            ["N.helper", "N.foo", "N.bar", "top", "N.a", "N.b"]
         );
     }
 

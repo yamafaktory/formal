@@ -8,6 +8,7 @@ use formal_lean::{
     verifier::{
         BatchEntry,
         LeanResult,
+        Proved,
     },
     warm::repl_bin,
 };
@@ -384,6 +385,68 @@ fn each_proof_of_a_batch_is_checked_again_on_its_own() {
             .map(|(_, result)| result.success)
             .collect();
         assert_eq!(rechecked, [true, false], "{name}");
+    }
+}
+
+#[test]
+fn the_second_check_reports_what_a_proof_without_a_spec_proves() {
+    for (name, runner) in runners() {
+        let passed = runner.check(
+            "namespace N\n\ntheorem t : 2 + 2 = 4 := rfl\n\n\
+             def f (n : Nat) : Nat := n + 1\n\nprivate theorem g : f 1 = 2 := rfl\n\nend N\n",
+            None,
+        );
+        assert!(passed.success, "{name}: {passed:?}");
+        let rechecked = runner.recheck(passed, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked
+            .proved
+            .expect("a proof without a spec reports what it proves");
+        assert_eq!(
+            proved,
+            [
+                Proved {
+                    name: "N.g".to_string(),
+                    statement: "N.f 1 = 2".to_string(),
+                    uses: vec!["N.f".to_string()],
+                },
+                Proved {
+                    name: "N.t".to_string(),
+                    statement: "2 + 2 = 4".to_string(),
+                    uses: Vec::new(),
+                },
+            ],
+            "{name}"
+        );
+        let mut entries = [
+            BatchEntry::new("one", "private theorem one : 1 = 1 := rfl\n"),
+            BatchEntry::new("two", "theorem _root_.two : 2 = 2 := rfl\n"),
+        ];
+        let results = runner
+            .verify_batch(&mut entries, None)
+            .expect("the batch runs");
+        let names: Vec<Vec<String>> = runner
+            .recheck_batch(results, None)
+            .into_iter()
+            .map(|(_, result)| {
+                let mut names: Vec<String> = result
+                    .proved
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.name)
+                    .collect();
+                names.sort();
+                names
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                vec!["one".to_string(), "two".to_string()],
+                vec!["two".to_string()]
+            ],
+            "{name}"
+        );
     }
 }
 
