@@ -178,7 +178,7 @@ fn a_project_without_mathlib_checks_core_lean_and_searches() {
 }
 
 #[test]
-fn a_native_program_runs_where_lean_runs_without_bubblewrap() {
+fn a_native_program_runs_where_lean_runs_unconfined() {
     let Some(confined) = runner() else {
         return;
     };

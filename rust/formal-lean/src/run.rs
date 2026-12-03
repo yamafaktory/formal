@@ -522,7 +522,6 @@ type Slot = Arc<OnceLock<Option<Arc<Program>>>>;
 #[derive(Debug)]
 struct Program {
     dir: TempDir,
-    libraries: PathBuf,
 }
 
 fn sweep_stale_programs(root: &Path) {
@@ -1028,10 +1027,7 @@ impl Runner {
         let binary = dir.join(BUILDING).join("program");
         let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
         self.warn_once(wrapped.warning);
-        let mut env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
-        for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
-            env.insert(key.into(), built.libraries.clone().into());
-        }
+        let env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
         run_command(&wrapped.argv, dir, &env, timeout).ok()
     }
 
@@ -1128,6 +1124,7 @@ impl Runner {
                 .map(|module| modules.join(format!("{module}.o")).into()),
         );
         link.push(format!("-L{}", libraries.display()).into());
+        link.push(format!("-Wl,-rpath,{}", libraries.display()).into());
         link.extend(shared_libraries(&libraries));
         let steps: [Vec<OsString>; 3] = [
             vec![
@@ -1154,7 +1151,7 @@ impl Runner {
                 return Ok(None);
             }
         }
-        Ok(Some(Program { dir, libraries }))
+        Ok(Some(Program { dir }))
     }
 
     /// Check several proofs in one invocation, paying one Mathlib import.
