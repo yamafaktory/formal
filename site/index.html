@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formal</title>
+<meta name="description" content="Property checker for code, backed by Lean 4. Your agent writes the properties and the proofs. formal checks them.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;1,300;1,400&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.min.js" } }
+</script>
+<script type="module" src="geometry.js"></script>
+</head>
+<body>
+
+<header class="bar">
+  <a class="mark" href="#top">formal</a>
+  <nav>
+    <a href="#spec">Specs</a>
+    <a href="#machines">Machines</a>
+    <a href="#temporal">Temporal</a>
+    <a href="#trust">Verified</a>
+    <a href="https://github.com/yamafaktory/formal">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="hero-text">
+    <p class="label">Lean 4 <span>/</span> Temporal <span>/</span> State machines</p>
+    <h1>Formal</h1>
+    <p class="lead">Property checker for code, backed by Lean&nbsp;4. Your agent writes the properties and the proofs. formal checks them.</p>
+    <pre class="install"><code>curl -fsSL \
+  https://github.com/yamafaktory/formal/releases/latest/download/install.sh | sh
+formal setup</code></pre>
+    <p class="actions">
+      <a class="button" href="https://github.com/yamafaktory/formal#quick-start">Quick start</a>
+      <a class="button ghost" href="https://github.com/yamafaktory/formal">Read the README</a>
+    </p>
+  </div>
+  <figure class="art hero-art"><canvas data-art="torus" aria-hidden="true"></canvas><figcaption>Fig. 00</figcaption></figure>
+</section>
+
+<section class="intro">
+  <p>formal does not call a model. It needs no API key and has no opinion about which model you use. The agent that already reads your code writes the Lean. formal does everything that needs no model.</p>
+</section>
+
+<section class="chapter" id="spec">
+  <figure class="art"><canvas data-art="seed" aria-hidden="true"></canvas><figcaption>Fig. 01</figcaption></figure>
+  <div class="text">
+    <p class="label">01 <span>/</span> Specs</p>
+    <h2>A Lean spec</h2>
+    <p>Two proofs can model the same function differently. A Lean spec holds one model for all of them. It defines the model inside one namespace, and states each property as <code>def &lt;name&gt; : Prop</code>.</p>
+    <p>A Lean spec can also hold the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment, and <code>def &lt;name&gt;.inputs</code> lists the inputs.</p>
+  </div>
+  <div class="panels">
+    <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
+
+/-- code: ring.py wrap -/
+def wrap (input : Int × Int) : Int := input.1 % input.2
+
+def wrap.inputs : List (Int × Int) :=
+  [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
+
+def in_range : Prop :=
+  ∀ index size : Int, 0 &lt; size → 0 ≤ wrap (index, size) ∧ wrap (index, size) &lt; size
+
+end Ring</code></pre>
+    <pre class="panel out"><span class="file">formal check</span><code>$ formal check Ring.lean --answers answers.json
+✓ Ring.in_range  verified
+✓ Ring.wrap  matches ring.py wrap
+1 of 1 properties hold, 1 of 1 functions match the code</code></pre>
+  </div>
+</section>
+
+<section class="chapter flip" id="refuted">
+  <figure class="art"><canvas data-art="star" aria-hidden="true"></canvas><figcaption>Fig. 02</figcaption></figure>
+  <div class="text">
+    <p class="label">02 <span>/</span> Counterexamples</p>
+    <h2>A false property comes back refuted</h2>
+    <p>When the session opens, formal also searches each property for a counterexample with Plausible. A false property comes back under <code>refuted</code>, with the value of each variable and what does not hold.</p>
+  </div>
+  <div class="panels">
+    <pre class="panel"><span class="file">Lists.lean</span><code class="lean">namespace Lists
+
+def reverse_keeps : Prop :=
+  ∀ l : List Nat, l.reverse = l
+
+end Lists</code></pre>
+    <pre class="panel out"><span class="file">formal check</span><code>✗ Lists.reverse_keeps  refuted: l := [0, 1]
+  [1, 0] = [0, 1] does not hold
+0 of 1 properties hold, 1 refuted</code></pre>
+  </div>
+</section>
+
+<section class="chapter" id="machines">
+  <figure class="art"><canvas data-art="metatron" aria-hidden="true"></canvas><figcaption>Fig. 03</figcaption></figure>
+  <div class="text">
+    <p class="label">03 <span>/</span> State machines</p>
+    <h2>Every reachable state, up to a depth</h2>
+    <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
+    <p>When the actions are known, formal also explores every reachable state up to a depth. formal visits each state once, so a violation comes back under <code>refuted</code> with a shortest trace.</p>
+  </div>
+  <div class="panels">
+    <pre class="panel"><span class="file">DieHard.lean</span><code class="lean">import Formal.Temporal
+
+namespace DieHard
+structure State where
+  big : Nat
+  small : Nat
+inductive Action where
+  | fillSmall
+  | fillBig
+  | emptySmall
+  | emptyBig
+  | smallToBig
+  | bigToSmall
+def init : State := ⟨0, 0⟩
+def step (s : State) : Action → State
+  | .fillSmall => { s with small := 3 }
+  | .fillBig => { s with big := 5 }
+  | .emptySmall => { s with small := 0 }
+  | .emptyBig => { s with big := 0 }
+  | .smallToBig => let b := if s.big + s.small &lt; 5 then s.big + s.small else 5; ⟨b, s.small - (b - s.big)⟩
+  | .bigToSmall => let m := if s.big + s.small &lt; 3 then s.big + s.small else 3; ⟨s.big - (m - s.small), m⟩
+def typeOK (s : State) : Prop := s.small ≤ 3 ∧ s.big ≤ 5
+def solved : Prop := Temporal.reachable init step (fun s => s.big = 4)
+
+end DieHard</code></pre>
+    <div class="stack">
+      <pre class="panel out"><span class="file">formal check DieHard.lean</span><code>✓ DieHard.solved  verified by formal's own tactics
+  reached by [DieHard.Action.fillBig, DieHard.Action.bigToSmall, DieHard.Action.emptySmall, DieHard.Action.bigToSmall, DieHard.Action.fillBig, DieHard.Action.bigToSmall]
+✓ DieHard.typeOK.always  verified by formal's own tactics
+  held in every state up to depth 10 (16 states)
+2 of 2 properties hold</code></pre>
+      <pre class="panel out"><span class="file">formal check BuggyCircularBuffer.lean</span><code>✓ BuggyCircularBuffer.in_range.always  verified by formal's own tactics
+✗ BuggyCircularBuffer.safe.always  refuted: actions := [BuggyCircularBuffer.Action.put 0, BuggyCircularBuffer.Action.put 0, BuggyCircularBuffer.Action.put 0]
+  3 ≤ 2 does not hold
+1 of 2 properties hold, 1 refuted</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="chapter flip" id="temporal">
+  <figure class="art"><canvas data-art="spiral" aria-hidden="true"></canvas><figcaption>Fig. 04</figcaption></figure>
+  <div class="text">
+    <p class="label">04 <span>/</span> Temporal</p>
+    <h2>Something good eventually happens</h2>
+    <p>Liveness says that something good eventually happens. <code>import Formal.Temporal</code> gives a spec formal's temporal library. It defines the operators over a machine's <code>init</code> and <code>step</code>:</p>
+    <ul class="ops">
+      <li><code>Temporal.always init step p</code>: <code>p</code> holds in every state the machine reaches.</li>
+      <li><code>Temporal.eventually init step assumed p</code>: every run that satisfies <code>assumed</code> reaches a state where <code>p</code> holds.</li>
+      <li><code>Temporal.leadsTo init step assumed p q</code>: in every run that satisfies <code>assumed</code>, each state where <code>p</code> holds is followed by a state where <code>q</code> holds, or is one.</li>
+      <li><code>Temporal.fair a</code>: the run takes the action <code>a</code> again and again.</li>
+    </ul>
+    <p>On the states the bounded walk reaches, a violation is a loop that takes every fair action and never reaches <code>q</code>.</p>
+  </div>
+  <div class="panels">
+    <pre class="panel"><span class="file">Live.lean</span><code class="lean">import Formal.Temporal
+
+namespace Live
+
+inductive Action where
+  | inc
+  | reset
+
+structure State where
+  count : Nat
+
+def init : State := ⟨0⟩
+
+def step (s : State) : Action → State
+  | .inc => ⟨min (s.count + 1) 2⟩
+  | .reset => ⟨0⟩
+
+def a_fair_reset_empties_it : Prop :=
+  Temporal.leadsTo init step (Temporal.fair Action.reset)
+    (fun s => 0 &lt; s.count) (fun s => s.count = 0)
+
+def unfair : Prop :=
+  Temporal.leadsTo init step (fun _ => True)
+    (fun s => 0 &lt; s.count) (fun s => s.count = 0)
+
+end Live</code></pre>
+    <div class="stack">
+      <pre class="panel"><span class="file">proofs/Live/a_fair_reset_empties_it.lean</span><code class="lean">theorem Live.a_fair_reset_empties_it.holds : Live.a_fair_reset_empties_it :=
+  Temporal.leadsTo_of_fair_step Live.Action.reset (fun _ h => h)
+    ⟨_, Temporal.fair_constant Live.Action.reset⟩ Temporal.always_true
+    (fun _ _ _ hp _ => by cases ‹Live.Action› &lt;;&gt; simp_all [Live.step] &lt;;&gt; omega)
+    (fun _ _ _ _ => rfl)</code></pre>
+      <pre class="panel out"><span class="file">formal check Live.lean</span><code>✓ Live.a_fair_reset_empties_it  verified
+  held in every state up to depth 10 (3 states)
+✗ Live.unfair  refuted: actions := [Live.Action.inc, Live.Action.inc], then forever := [Live.Action.inc]
+  on this fair run, what the property promises never comes
+1 of 2 properties hold, 1 refuted</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="chapter" id="induction">
+  <figure class="art"><canvas data-art="sierpinski" aria-hidden="true"></canvas><figcaption>Fig. 05</figcaption></figure>
+  <div class="text">
+    <p class="label">05 <span>/</span> Induction</p>
+    <h2>Invariants without a proof</h2>
+    <p><code>formal check</code> proves the invariants of a machine on its own. It inducts on the list of actions, with all the invariants together, by case on the action. There is no solver to install, and Lean's kernel checks each proof.</p>
+    <p>An invariant that is not inductive needs others beside it. formal learns them. Lean then proves them together with the invariant, so a wrong guess can cost time, and never a wrong <code>✓</code>.</p>
+  </div>
+  <div class="panels single">
+    <table class="results">
+      <caption><code>tests/fixtures/machines/</code> holds protocols from other tools, with what formal finds on each one.</caption>
+      <thead><tr><th>Machine</th><th>Proved</th><th>Refuted</th></tr></thead>
+      <tbody>
+        <tr><td>TwoPhaseCommit</td><td><code>agreement</code>, <code>committed_all_yes</code>, <code>aborted_flag</code></td><td></td></tr>
+        <tr><td>RicartAgrawala</td><td><code>mutex</code>, <code>one_way</code>, <code>all_replied</code></td><td></td></tr>
+        <tr><td>RicartAgrawalaEarly</td><td><code>one_way</code></td><td><code>mutex</code>, <code>all_replied</code></td></tr>
+        <tr><td>DecentralizedLock</td><td><code>mutex</code></td><td></td></tr>
+        <tr><td>DieHard</td><td><code>solved</code>, <code>typeOK</code></td><td></td></tr>
+        <tr><td>BuggyCircularBuffer</td><td><code>in_range</code></td><td><code>safe</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="chapter flip" id="trust">
+  <figure class="art"><canvas data-art="merkaba" aria-hidden="true"></canvas><figcaption>Fig. 06</figcaption></figure>
+  <div class="text">
+    <p class="label">06 <span>/</span> Verified</p>
+    <h2>What “verified” means</h2>
+    <p>Lean's kernel accepted a proof of a theorem derived from your code, relative to the axioms <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>. That is strong evidence against logical errors, which models make and Lean catches.</p>
+    <p>It is not a proof that your source code is correct: the theorem concerns a Lean model of the code, and nothing certifies that the model is faithful.</p>
+  </div>
+  <div class="panels single">
+    <ul class="refuses">
+      <li><strong>It refuses proofs that can run code.</strong> Code that runs during a check could print a fake verdict.</li>
+      <li><strong>It audits the axiomatic dependencies of every declaration.</strong> A declared axiom, a <code>sorry</code> or <code>native_decide</code> fails the check at the line of that declaration.</li>
+      <li><strong>It checks every declaration with the kernel again.</strong></li>
+      <li><strong>It checks every passing proof again, in a Lean that runs none of its code.</strong> Code that runs in the first Lean can print any verdict, but it cannot make the second Lean accept a false proof.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="closing" id="ci">
+  <div class="col">
+    <p class="label">07 <span>/</span> In CI</p>
+    <h2>The GitHub Action</h2>
+    <p>The repository is also a GitHub Action that runs <code>formal check</code> on each change. It fails when a property is refuted, when a proof no longer holds, or when the code no longer matches its spec.</p>
+    <pre class="panel"><span class="file">.github/workflows/specs.yml</span><code>- uses: yamafaktory/formal@&lt;tag&gt;
+  with:
+    specs: spec/*.lean</code></pre>
+  </div>
+  <div class="col">
+    <p class="label">08 <span>/</span> Agents</p>
+    <h2>Tell your agent about it</h2>
+    <p>formal ships an agent skill: <code>skills/formal/SKILL.md</code>, in the open format that many agents read. Install it in your project with the GitHub CLI:</p>
+    <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
+    <p>For an agent that does not read skills, <code>formal guide</code> prints the same skill.</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <span class="mark">formal</span>
+  <a href="https://github.com/yamafaktory/formal">GitHub</a>
+  <a href="https://github.com/yamafaktory/formal/releases">Releases</a>
+  <a href="https://github.com/yamafaktory/formal/blob/main/LICENSE">MIT License</a>
+</footer>
+
+</body>
+</html>
