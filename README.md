@@ -2,8 +2,8 @@
 
 [![Checks](https://github.com/yamafaktory/formal/actions/workflows/checks.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/checks.yml)
 
-**Property checker for code, backed by Lean 4 and Mathlib. Your agent writes the
-properties and the proofs; formal checks them.**
+**Property checker for code, backed by Lean 4. Your agent writes the properties and
+the proofs. formal checks them.**
 
 Take a function that applies a discount. The property to establish: for every
 non-negative price and every rate, the result lies between 0 and the price. Your agent
