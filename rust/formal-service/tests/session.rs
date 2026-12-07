@@ -1372,6 +1372,57 @@ mod exploring {
     }
 
     #[test]
+    fn a_native_walk_that_timed_out_leaves_what_it_did_not_finish_to_the_interpreter() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let mut fake = printing(&[
+            "formal-bounded Bounded.count_below_two.always falsified [Bounded.Action.inc, Bounded.Action.inc]\n",
+        ]);
+        fake.computed = Some(Captured {
+            code: None,
+            stdout: "formal-bounded Bounded.count_at_most_two.always bounded 10 3\u{1e}formal-bounded Bounded.count_below_two.always falsified [Bounded.Action.inc".to_string(),
+            stderr: String::new(),
+            timed_out: true,
+        });
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(session.bounded.len(), 1);
+        let [refutation] = session.refuted.as_slice() else {
+            panic!("one refutation, got {:?}", session.refuted);
+        };
+        assert_eq!(
+            refutation.counterexample,
+            ["actions := [Bounded.Action.inc, Bounded.Action.inc]"]
+        );
+        assert_eq!((programs(&fake), explorations(&fake)), (1, 1));
+    }
+
+    #[test]
+    fn an_answer_the_interpreter_budget_cut_gives_way_to_a_native_walk() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let interpreted =
+            printing(&["formal-bounded Bounded.count_at_most_two.always bounded 3 100001\n"]);
+        let sessions = Sessions::default();
+        sessions
+            .open_spec(&interpreted, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let native = compiled(
+            "formal-bounded Bounded.count_at_most_two.always bounded 10 3\u{1e}",
+            0,
+        );
+        let session = sessions
+            .open_spec(&native, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let bounded = session.lock().expect("a fresh session").bounded.clone();
+        assert_eq!(
+            (bounded[0].depth, bounded[0].states, programs(&native)),
+            (10, 3, 1)
+        );
+    }
+
+    #[test]
     fn a_violation_the_exploration_found_is_a_refutation_with_its_trace() {
         let dir = TempDir::new().expect("a temporary directory");
         let fake = printing(&[

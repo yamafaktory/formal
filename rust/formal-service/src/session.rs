@@ -33,7 +33,6 @@ use formal_core::{
         Compared,
         Difference,
         Evaluated,
-        Exploration,
         Explored,
         Inductive,
         LeanSpec,
@@ -735,25 +734,31 @@ fn walk<V: Verifier>(
     verifier: &V,
     spec: &LeanSpec,
     missing: &[&str],
-) -> (Exploration, Vec<String>, bool) {
-    let compiled = spec.exploration_program(missing).and_then(|program| {
-        let ran = verifier.compute(&program.lean_code, "", EXPLORATION_TIMEOUT)?;
-        (ran.timed_out || ran.code == Some(0)).then(|| {
-            let printed = ran
-                .stdout
-                .split('\u{1e}')
-                .map(ToString::to_string)
-                .collect();
-            (program, printed)
-        })
-    });
-    let native = compiled.is_some();
-    let (exploration, printed) = compiled.unwrap_or_else(|| {
-        let file = spec.exploration(missing, false);
+) -> Vec<(String, Explored, bool)> {
+    let mut answered = Vec::new();
+    let mut left = missing.to_vec();
+    let program = spec.exploration_program(missing);
+    let ran = program
+        .as_ref()
+        .and_then(|program| verifier.compute(&program.lean_code, "", EXPLORATION_TIMEOUT))
+        .filter(|ran| ran.timed_out || ran.code == Some(0));
+    if let (Some(program), Some(ran)) = (&program, ran) {
+        let mut records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
+        records.pop();
+        for (id, explored) in read_exploration(program, &records) {
+            answered.push((id, explored, true));
+        }
+        left.retain(|id| ran.timed_out && !answered.iter().any(|(done, _, _)| done == id));
+    }
+    if !left.is_empty() {
+        let file = spec.exploration(&left);
         let printed = verifier.verify(&file.lean_code, None).printed();
-        (file, printed)
-    });
-    (exploration, printed, native)
+        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+        for (id, explored) in read_exploration(&file, &printed) {
+            answered.push((id, explored, false));
+        }
+    }
+    answered
 }
 
 /// What the bounded check found for each invariant, liveness property and reachability
@@ -766,14 +771,19 @@ fn walk<V: Verifier>(
 fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Walked {
     let mut ids = spec.explorable();
     ids.extend(spec.stepped());
+    let compiles = spec.compiles();
     let mut found: Vec<Option<Explored>> = ids
         .iter()
         .map(|id| {
-            [true, false].into_iter().find_map(|native| {
+            let interpreted = || {
                 cache
-                    .load::<Answered>(&spec.exploration_key(id, native))
-                    .map(|answered| answered.explored)
-            })
+                    .load::<Answered>(&spec.exploration_key(id, false))
+                    .filter(|answered| !(compiles && answered.explored.cut()))
+            };
+            cache
+                .load::<Answered>(&spec.exploration_key(id, true))
+                .or_else(interpreted)
+                .map(|answered| answered.explored)
         })
         .collect();
     let missing: Vec<&str> = ids
@@ -783,9 +793,7 @@ fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Wa
         .map(|(id, _)| id.as_str())
         .collect();
     if !missing.is_empty() {
-        let (exploration, printed, native) = walk(verifier, spec, &missing);
-        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
-        for (id, explored) in read_exploration(&exploration, &printed) {
+        for (id, explored, native) in walk(verifier, spec, &missing) {
             cache.save(
                 &spec.exploration_key(&id, native),
                 &Answered {
