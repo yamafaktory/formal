@@ -806,6 +806,19 @@ fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Wa
                 issue: "on this fair run, what the property promises never comes".to_string(),
                 id,
             }),
+            Some(Explored::Unstable {
+                start,
+                prefix,
+                cycle,
+            }) => walked.refuted.push(Refutation {
+                counterexample: vec![
+                    format!("start := {start}"),
+                    format!("actions := {prefix}"),
+                    format!("then forever := {cycle}"),
+                ],
+                issue: "on this run, the property never holds for good".to_string(),
+                id,
+            }),
             Some(Explored::Bounded { depth, states }) => {
                 walked.bounded.push(Bound { id, depth, states });
             }
