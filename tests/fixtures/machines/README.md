@@ -5,7 +5,7 @@ Each spec is written for formal from a machine in Veil v4.35.0
 at commit `8b6f2abd1988eeb308f965813635e9871f253e2d` (https://github.com/will62794/endive,
 which states no licence), with `Nat` for its abstract node and time types. A row that names
 neither is a machine of formal's own. The text of each model is formal's own. `results.toml` holds what
-`formal check` finds on each one, without a proof file.
+`formal check` finds on each one.
 
 | Spec | Machine in Veil | Origin |
 |---|---|---|

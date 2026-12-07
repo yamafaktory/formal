@@ -60,9 +60,6 @@ theorem enabled {n m : Nat} (c : State n m) (h : ¬ unique c) : ∃ a, step c a 
   simp only [step, hi, ne_eq, not_false_eq_true, differ, and_self, ite_true] at this
   exact this.symm
 
-theorem first_ne_of_lt {n : Nat} {i j : Fin (n + 2)} (h : j < i) : i ≠ first n := by
-  intro e; subst e; exact absurd h (by simp [first, Fin.lt_def])
-
 theorem pred_lt {n : Nat} {i : Fin (n + 2)} (h : i ≠ first n) : pred i < i := by
   rw [Fin.lt_def, pred_val _ h]
   have : i.val ≠ 0 := fun e => h (Fin.ext e)
@@ -165,7 +162,6 @@ theorem closed {n m : Nat} (c : State n m) (a : Action n) (h : unique c) :
       simp only [step, still, ite_false]
       exact Or.inr same
 
-
 def lead (P : Nat → Prop) [DecidablePred P] : Nat → Nat
   | 0 => 0
   | k + 1 => if lead P k = k ∧ P k then k + 1 else lead P k
@@ -194,22 +190,6 @@ theorem lead_eq_iff (P : Nat → Prop) [DecidablePred P] (k : Nat) :
       have := lead_le_self P k
       refine ⟨fun e => by omega, fun all => absurd ⟨ih.mpr fun d hd => all d (by omega),
         all k (by omega)⟩ h⟩
-
-theorem lead_le_of_not (P : Nat → Prop) [DecidablePred P] {d : Nat} (h : ¬ P d) (k : Nat) :
-    lead P k ≤ d := by
-  induction k with
-  | zero => exact Nat.zero_le d
-  | succ k ih =>
-    simp only [lead]
-    split
-    · rename_i hk
-      have all := (lead_eq_iff P k).mp hk.1
-      by_cases lt : d < k
-      · exact absurd (all d lt) h
-      · by_cases e : d = k
-        · exact absurd (e ▸ hk.2) h
-        · omega
-    · exact ih
 
 theorem lead_succ_of_not (P : Nat → Prop) [DecidablePred P] {k : Nat}
     (h : ¬ (lead P k = k ∧ P k)) : lead P (k + 1) = lead P k := by
@@ -255,7 +235,6 @@ theorem lead_shift (P Q : Nat → Prop) [DecidablePred P] [DecidablePred Q] (zer
       have := lead_le_succ P (k + 1)
       omega
 
-
 theorem lead_prefix (P : Nat → Prop) [DecidablePred P] :
     ∀ K d, d < lead P K → P d
   | 0, d, h => absurd h (Nat.not_lt_zero d)
@@ -283,23 +262,6 @@ theorem le_lead (P : Nat → Prop) [DecidablePred P] {L K : Nat} (h : L ≤ K)
   have := (lead_eq_iff P L).mpr all
   have := lead_le_lead P h
   omega
-
-theorem length_le_of_sub {α : Type} [DecidableEq α] :
-    ∀ (l l' : List α), l.Nodup → (∀ x, x ∈ l → x ∈ l') → l.length ≤ l'.length
-  | [], _, _, _ => Nat.zero_le _
-  | a :: l, l', nd, sub => by
-    have ⟨notin, nd'⟩ := List.nodup_cons.mp nd
-    have mem : a ∈ l' := sub a (List.mem_cons.mpr (Or.inl rfl))
-    have := length_le_of_sub l (l'.erase a) nd' fun x hx => by
-      have ne : x ≠ a := fun e => notin (e ▸ hx)
-      exact (List.mem_erase_of_ne ne).mpr (sub x (List.mem_cons.mpr (Or.inr hx)))
-    rw [List.length_erase_of_mem mem] at this
-    have : 0 < l'.length := by
-      cases l' with
-      | nil => exact absurd mem (List.not_mem_nil)
-      | cons _ _ => simp
-    simp only [List.length_cons]
-    omega
 
 open Classical in
 noncomputable def len {n m : Nat} (c : State n m) : Nat :=
@@ -364,9 +326,8 @@ theorem off_lt {n m : Nat} (le : n ≤ m) (c : State n m) : off c < m + 2 := by
   have every : ∀ v : Fin (m + 2), inB c v := fun v => by
     have := all _ (Nat.mod_lt (v.val + (m + 2) - (c (first n)).val) (show 0 < m + 2 by omega))
     rwa [shift_onto] at this
-  have := length_le_of_sub (List.finRange (m + 2))
-    ((List.finRange (n + 1)).map fun j => c ⟨j.val + 1, by omega⟩) (List.nodup_finRange _)
-    fun v _ => by
+  have := (List.nodup_finRange (m + 2)).length_le_of_subset
+    (l₂ := (List.finRange (n + 1)).map fun j => c ⟨j.val + 1, by omega⟩) fun v _ => by
       obtain ⟨j, hj, e⟩ := every v
       have := len_pos c
       refine List.mem_map.mpr ⟨⟨j.val - 1, by omega⟩, List.mem_finRange _, ?_⟩
