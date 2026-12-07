@@ -32,6 +32,9 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `QuorumLeaderElection` | Endive `benchmarks/quorum_leader_election.tla` | Endive |
 | `ShardedKv` | Endive `benchmarks/sharded_kv.tla` | Endive |
 | `ConsensusEpr` | Endive `benchmarks/consensus_epr.tla` | Endive |
+| `TokenRing` | `Examples/LivenessMC/TLAPlus/TokenRing.lean` | tlaplus/Examples `specifications/ewd426/TokenRing.tla`, MIT |
+| `TokenRingFewValues` | the same, with 3 values for 6 nodes | formal's own change |
+| `CountUp` | none, and its walk stops at its depth before its stable property holds | formal's own |
 
 What differs from Veil and Endive:
 
@@ -53,6 +56,10 @@ What differs from Veil and Endive:
 - `ConsensusEpr` holds the decided value of a node as an `Option`, because a node decides
   once. Its `sendVote` takes a `Bool` that says whether the request message stays, where
   Endive lets either happen. It drops the unused node of `Decide`.
+- `TokenRing` fixes 6 nodes and 6 values, as the theory Veil runs it with does, and writes
+  them as `Fin` types. Its state is Veil's one field `c`, as a function. `stab` starts from
+  every state, as Veil's `after_init` picks any `c`. In Veil v4.35.0, the lines that check the
+  machine, `#model_check` and `#temporal_check`, are commented out.
 
 Papers:
 
@@ -70,6 +77,9 @@ Papers:
   "DistAI: Data-Driven Automated Invariant Learning for Distributed Protocols", OSDI 2021,
   https://www.usenix.org/conference/osdi21/presentation/yao. formal's learner takes its
   ordered variables and its random runs from it.
+- Edsger W. Dijkstra, "Self-stabilizing Systems in Spite of Distributed Control",
+  Communications of the ACM 17(11), 1974, https://doi.org/10.1145/361179.361202. It has no
+  arXiv version. `TokenRing` is its ring of K-state machines.
 
 The MIT notice of tlaplus/Examples:
 

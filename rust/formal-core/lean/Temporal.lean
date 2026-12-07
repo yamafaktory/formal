@@ -176,4 +176,77 @@ theorem eventually_of_leadsTo {σ α : Type} {init : σ} {step : σ → α → �
   obtain ⟨m, _, hq⟩ := leads.2 run holds 0 starts
   exact ⟨m, hq⟩
 
+def progress {σ α : Type} (step : σ → α → σ) (start : σ) (run : Nat → α) : Prop :=
+  ∀ n, (∃ a, step (states start step run n) a ≠ states start step run n) →
+    ∃ m, n ≤ m ∧ states start step run (m + 1) ≠ states start step run m
+
+def stable {σ α : Type} (initial : σ → Prop) (step : σ → α → σ) (p : σ → Prop) : Prop :=
+  ∀ start, initial start → ∀ run, progress step start run →
+    ∃ n, ∀ m, n ≤ m → p (states start step run m)
+
+theorem progress_possible {σ α : Type} [Nonempty α] (step : σ → α → σ) (start : σ) :
+    ∃ run, progress step start run := by
+  classical
+  let pick : σ → α := fun s =>
+    if h : ∃ a, step s a ≠ s then Classical.choose h else Classical.choice inferInstance
+  let walk : Nat → σ := fun n => Nat.rec start (fun _ s => step s (pick s)) n
+  have same : ∀ n, states start step (fun n => pick (walk n)) n = walk n := by
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih => show step _ _ = step (walk n) (pick (walk n)); rw [ih]
+  refine ⟨fun n => pick (walk n), fun n enabled => ⟨n, Nat.le_refl n, ?_⟩⟩
+  simp only [same] at enabled ⊢
+  show step (walk n) (pick (walk n)) ≠ walk n
+  simp only [pick, enabled, ↓reduceDIte]
+  exact Classical.choose_spec enabled
+
+theorem stable_of_measure {σ α : Type} {initial : σ → Prop} {step : σ → α → σ}
+    {p inv : σ → Prop} (starts : ∀ s, initial s → inv s) (keeps : ∀ s a, inv s → inv (step s a))
+    (closed : ∀ s a, inv s → p s → p (step s a))
+    (enabled : ∀ s, inv s → ¬ p s → ∃ a, step s a ≠ s) (μ : σ → Nat)
+    (drops : ∀ s a, inv s → ¬ p s → step s a ≠ s → μ (step s a) < μ s) :
+    stable initial step p := by
+  intro start initially run moving
+  have holds : ∀ n, inv (states start step run n) := by
+    intro n
+    induction n with
+    | zero => exact starts _ initially
+    | succ n ih => exact keeps _ _ ih
+  have reached : ∃ n, p (states start step run n) := by
+    apply Classical.byContradiction
+    intro never
+    have fails : ∀ n, ¬ p (states start step run n) := fun n h => never ⟨n, h⟩
+    have down : ∀ n, μ (states start step run (n + 1)) ≤ μ (states start step run n) := by
+      intro n
+      by_cases moved : states start step run (n + 1) = states start step run n
+      · rw [moved]; exact Nat.le_refl _
+      · exact Nat.le_of_lt (drops _ _ (holds n) (fails n) moved)
+    have below : ∀ n k, μ (states start step run (n + k)) ≤ μ (states start step run n) := by
+      intro n k
+      induction k with
+      | zero => exact Nat.le_refl _
+      | succ k ih => exact Nat.le_trans (down (n + k)) ih
+    have fall : ∀ k, ∃ n, μ (states start step run n) + k ≤ μ (states start step run 0) := by
+      intro k
+      induction k with
+      | zero => exact ⟨0, by omega⟩
+      | succ k ih =>
+        obtain ⟨n, hn⟩ := ih
+        obtain ⟨m, hm, moved⟩ := moving n (enabled _ (holds n) (fails n))
+        have lt := drops _ _ (holds m) (fails m) moved
+        have le := below n (m - n)
+        rw [show n + (m - n) = m by omega] at le
+        exact ⟨m + 1, by
+          show μ (step (states start step run m) (run m)) + (k + 1) ≤ _
+          omega⟩
+    obtain ⟨n, hn⟩ := fall (μ (states start step run 0) + 1)
+    omega
+  obtain ⟨n, hp⟩ := reached
+  refine ⟨n, fun m hm => ?_⟩
+  obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le hm
+  induction k with
+  | zero => exact hp
+  | succ k ih => exact closed _ _ (holds _) (ih (by omega))
+
 end Temporal

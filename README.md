@@ -587,6 +587,27 @@ invariant.
 formal also names each action that changes no state the walk reached, such as a guard that no
 state satisfies. That line is advice, and fails nothing.
 
+Stability says that something holds for good after some point. `Temporal.stable initial step p`
+says that on each run from a state where `initial` holds, `p` holds from some point on. A run
+must move while some action can move it. That is `Temporal.progress`, weak fairness on the
+whole step. The machine needs no `init`:
+
+```lean
+def stab : Prop := Temporal.stable (fun _ => True) step unique
+```
+
+formal walks the machine from each state where `initial` holds. It lists those states when the
+state is `Bool`, `Fin n` or `Fin n → β`, and gives no answer for another type. The walk needs
+every action, so Lean proves `<Action>.samples` complete first. A state where `p` fails refutes
+the property when it lies on a loop of steps that change the state, or when no step changes it.
+The refutation names the start, the actions to the loop and the loop. A property that held
+comes back under `bounded` only when the walk reached every state.
+
+`Temporal.stable_of_measure` proves `stable` from an invariant that holds at each start and
+after each step, a `p` that each step keeps, an action that moves each state outside `p`, and a
+measure that each such move lowers. `Temporal.progress_possible` gives a run that satisfies
+`progress`.
+
 ### Invariants without a proof
 
 `formal check` proves the invariants of a machine on its own. It inducts on the list of

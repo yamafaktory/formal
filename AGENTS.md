@@ -195,6 +195,17 @@ property, by `rfl`, and states merge only when `DecidableEq` says they are equal
 every constructor as an action. The exploration also answers for `<Namespace>.step`: the
 actions that change no reached state, which are advice and fail nothing.
 
+A stable property is a `def <name> : Prop` written as `Temporal.stable initial step p`. It
+states that `p` holds for good after some point, on each run from a state where `initial`
+holds, when the run moves while some action can move it (`Temporal.progress`). Such a machine
+needs no `init`, and formal reads its state type from `step`. `LeanSpec::exploration` walks it
+from each state of that type where `initial` holds. `FormalAll` lists those states, for `Bool`,
+`Fin n` and `Fin n → β`. A state where `p` fails refutes the property when it sits on a loop
+of steps that change the state, or when no step changes it. The refutation gives the start,
+the actions to the loop and the loop. The walk needs a complete list of actions, so Lean proves
+`<Action>.samples` complete before the walk uses it. A property that held becomes a bound only
+when the walk reached every state.
+
 `formal check` proves invariants by induction. `LeanSpec::steps` builds two theorems per
 invariant, for `init` and for a step. `Checker::kept` drops the invariants whose theorems Lean
 rejects until the rest hold together. `LeanSpec::inductive_proof` is one proof of all of them,

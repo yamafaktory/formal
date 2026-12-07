@@ -140,13 +140,18 @@ structure Graph (σ α : Type) where
   layers : Nat
   complete : Bool
 
-def build {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (depth budget : Nat) : Graph σ α := Id.run do
-  let mut index : Std.HashMap σ Nat := (∅ : Std.HashMap σ Nat).insert init 0
-  let mut states : Array σ := #[init]
-  let mut parent : Array (Option (Nat × α)) := #[none]
-  let mut edges : Array (Array (α × Nat)) := #[#[]]
-  let mut frontier : Array (Nat × σ) := #[(0, init)]
+def build {σ α : Type} [BEq σ] [Hashable σ] (inits : List σ) (step : σ → α → σ)
+    (actions : List α) (depth budget : Nat) : Graph σ α := Id.run do
+  let mut index : Std.HashMap σ Nat := ∅
+  let mut states : Array σ := #[]
+  let mut frontier : Array (Nat × σ) := #[]
+  for s in inits do
+    if !index.contains s then
+      index := index.insert s states.size
+      frontier := frontier.push (states.size, s)
+      states := states.push s
+  let mut parent : Array (Option (Nat × α)) := Array.replicate states.size none
+  let mut edges : Array (Array (α × Nat)) := Array.replicate states.size #[]
   let mut layers := 0
   for _ in [0:depth] do
     let mut next : Array (Nat × σ) := #[]
@@ -249,7 +254,7 @@ def search {σ α : Type} [BEq σ] [Hashable σ] [BEq α] (init : σ) (step : σ
     (actions fair : List α) (start : Option (σ → Bool)) (goal : σ → Bool) (depth budget : Nat) :
     Option (List α × List α) × Bool × Nat × Nat := Id.run do
   if fair.any (! actions.contains ·) then return (none, false, 0, 0)
-  let g := build init step actions depth budget
+  let g := build [init] step actions depth budget
   let n := g.states.size
   let good := g.states.map (! goal ·)
   let sources := match start with
@@ -283,18 +288,79 @@ def search {σ α : Type} [BEq σ] [Hashable σ] [BEq α] (init : σ) (step : σ
   let (near, _) := reach g.edges inside [cur]
   return (some ((back (g.parent.map some) s).2 ++ toLoop, loop ++ (back near x).2), g.complete, g.layers, n)
 
-def report {α : Type} [Repr α] (mark id : String) : Option (List α × List α) × Bool × Nat × Nat → String
-  | (some (pre, loop), _, _, _) => s!"{mark} {id} lasso\x1f{reprStr pre}\x1f{reprStr loop}"
+def answer {β : Type} (mark id : String) (found : β → String) :
+    Option β × Bool × Nat × Nat → String
+  | (some b, _, _, _) => s!"{mark} {id} {found b}"
   | (none, true, layers, states) => s!"{mark} {id} bounded {layers} {states}"
   | (none, false, _, _) => s!"{mark} {id} unsettled"
 
-end FormalLasso"#;
+def report {α : Type} [Repr α] (mark id : String) :
+    Option (List α × List α) × Bool × Nat × Nat → String :=
+  answer mark id fun (pre, loop) => s!"lasso\x1f{reprStr pre}\x1f{reprStr loop}"
+
+def stable {σ α : Type} [BEq σ] [Hashable σ] (inits : Option (List σ)) (step : σ → α → σ)
+    (actions : List α) (goal : σ → Bool) (depth budget : Nat) :
+    Option (σ × List α × List α) × Bool × Nat × Nat := Id.run do
+  let some inits := inits | return (none, false, 0, 0)
+  let g := build inits step actions depth budget
+  let n := g.states.size
+  let moving := g.edges.mapIdx fun i out => out.filter (·.2 != i)
+  let comp := components moving (Array.replicate n true) (Array.range n)
+  let broken := fun i => g.states[i]?.any (!goal ·) &&
+    (moving[i]!.any (comp[·.2]! == comp[i]!) || (g.complete && moving[i]!.isEmpty))
+  let some x := (List.range n).find? broken | return (none, g.complete, g.layers, n)
+  let (root, toLoop) := back (g.parent.map some) x
+  let inside := comp.map (· == comp[x]!)
+  let (near, around) := reach moving inside [x]
+  let closing := around.findSome? fun u => (moving[u]!.find? (·.2 == x)).map (u, ·.1)
+  let loop := match closing with
+    | some (u, a) => (back near u).2 ++ [a]
+    | none => actions.take 1
+  return (g.states[root]?.map (·, toLoop, loop), g.complete, g.layers, n)
+
+def reportStable {σ α : Type} [Repr σ] [Repr α] (mark id : String) :
+    Option (σ × List α × List α) × Bool × Nat × Nat → String :=
+  answer mark id fun (s, pre, loop) =>
+    s!"unstable\x1f{reprStr s}\x1f{reprStr pre}\x1f{reprStr loop}"
+
+end FormalLasso
+
+namespace FormalAll
+
+class All (α : Type) where
+  size : Nat
+  all : Unit → List α
+
+instance : All Bool := ⟨2, fun _ => [false, true]⟩
+
+instance {n : Nat} : All (Fin n) := ⟨n, fun _ => List.finRange n⟩
+
+def tables {β : Type} (values : List β) : (n : Nat) → List (Vector β n)
+  | 0 => [#v[]]
+  | n + 1 => (tables values n).flatMap fun v => values.map v.push
+
+instance {n : Nat} {β : Type} [All β] : All (Fin n → β) :=
+  ⟨All.size β ^ n, fun _ => (tables (All.all ()) n).map fun v i => v[i]⟩
+
+instance {n : Nat} {β : Type} [DecidableEq β] : DecidableEq (Fin n → β) := fun f g =>
+  decidable_of_iff (∀ i, f i = g i) ⟨funext, fun h _ => h ▸ rfl⟩
+
+instance {n : Nat} {β : Type} [Hashable β] : Hashable (Fin n → β) :=
+  ⟨fun f => hash ((List.finRange n).map f)⟩
+
+instance {n : Nat} {β : Type} [Repr β] : Repr (Fin n → β) :=
+  ⟨fun f _ => repr ((List.finRange n).map f)⟩
+
+def starts (α : Type) [All α] (initial : α → Bool) (budget : Nat) : Option (List α) :=
+  if All.size α ≤ budget then some ((All.all ()).filter initial) else none
+
+end FormalAll"#;
 
 const REACH_HELPERS: &str = r#"namespace FormalReach
 
 def graph {σ α : Type} [DecidableEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
     (actions : List α) (depth budget : Nat) : FormalLasso.Graph σ α :=
-  @FormalLasso.build σ α instBEqOfDecidableEq _ init step actions depth budget
+  @FormalLasso.build σ α instBEqOfDecidableEq _ [init] step actions depth budget
 
 def search {σ α : Type} {stated meant : Prop} [DecidableEq σ] [Hashable σ] (_ : stated = meant)
     (init : σ) (step : σ → α → σ) (actions : List α) (every : Bool) (goal : σ → Bool)
@@ -462,6 +528,13 @@ pub struct Machine {
     /// Each property written as `Temporal.reachable` over the spec's `init` and `step`, with
     /// its goal, in the spec's order.
     pub reachable: Vec<(String, Predicate)>,
+    /// Each property written as `Temporal.stable` over the spec's `step`, in the spec's order.
+    pub stable: Vec<Stable>,
+    /// The type of the states, as the spec writes it after `init` or in `step`.
+    pub state: String,
+    /// Whether the spec defines `init`, where the walks of invariants, liveness and
+    /// reachability start.
+    pub init: bool,
     /// Whether `step` is computable, so that Lean can run the machine.
     pub computable: bool,
     /// The type of the actions, when the spec names it.
@@ -478,6 +551,17 @@ pub struct Liveness {
     /// Where the property starts: `p` of `leadsTo`, nothing for `eventually`.
     pub start: Option<Predicate>,
     /// What must follow: `q` of `leadsTo`, or of `eventually`.
+    pub goal: Predicate,
+}
+
+/// A property that `goal` comes to hold for good, from each state where `initial` holds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Stable {
+    /// The property's name in the spec.
+    pub name: String,
+    /// Which states a run starts from.
+    pub initial: Predicate,
+    /// What holds for good on each run, after some point.
     pub goal: Predicate,
 }
 
@@ -507,6 +591,15 @@ impl Actions {
                 format!("(FormalBounded.complete {list} (by intro a; cases a <;> simp))")
             }
             Self::Samples(samples) => samples.clone(),
+        }
+    }
+
+    fn complete(&self) -> String {
+        match self {
+            Self::Constructors(_) => self.expression(),
+            Self::Samples(samples) => format!(
+                "(FormalBounded.complete {samples} (by intro a; cases a <;> simp [{samples}]))"
+            ),
         }
     }
 }
@@ -544,6 +637,16 @@ pub enum Explored {
     Falsified(String),
     /// A run the liveness property fails on: these actions, then the loop forever.
     Lasso {
+        /// The actions to the loop, as Lean prints them.
+        prefix: String,
+        /// The actions the loop repeats, as Lean prints them.
+        cycle: String,
+    },
+    /// A run from `start` on which a stable property fails again and again: these actions,
+    /// then the loop forever.
+    Unstable {
+        /// The state the run starts from, as Lean prints it.
+        start: String,
         /// The actions to the loop, as Lean prints them.
         prefix: String,
         /// The actions the loop repeats, as Lean prints them.
@@ -1042,10 +1145,14 @@ fn machine(
     if defined.get("step") != Some(&true) {
         return None;
     }
-    let state = captured_in_block(init_pattern(), masked, blocks)
+    let init = captured_in_block(init_pattern(), masked, blocks)
         .into_iter()
-        .next()?;
-    let state = regex::escape(&state);
+        .next();
+    let written = match &init {
+        Some(state) => state.clone(),
+        None => step_state(masked, blocks)?,
+    };
+    let state = regex::escape(&written);
     let action = action_type(masked, blocks, &state, namespace);
     let actions = action.as_ref().and_then(|action| {
         constructors(masked, action)
@@ -1070,7 +1177,11 @@ fn machine(
         r"{COMMAND_START}{DEFINITION}({IDENTIFIER})\s*(?::\s*{state}\s*→|\(\s*{IDENTIFIER}\s*:\s*{state}\s*\)\s*:)\s*Prop\s*:="
     ))
     .expect("the pattern is built from literals");
-    let invariants = captured_in_block(&invariant, masked, blocks);
+    let invariants = if init.is_some() {
+        captured_in_block(&invariant, masked, blocks)
+    } else {
+        Vec::new()
+    };
     let liveness: Vec<Liveness> = stated
         .iter()
         .filter_map(|(name, end)| liveness(name, declaration(code, *end), namespace))
@@ -1082,7 +1193,11 @@ fn machine(
             Some(((*name).to_string(), goal))
         })
         .collect();
-    if invariants.is_empty() && liveness.is_empty() && reachable.is_empty() {
+    let stable: Vec<Stable> = stated
+        .iter()
+        .filter_map(|(name, end)| stable(name, declaration(code, *end), namespace))
+        .collect();
+    if invariants.is_empty() && liveness.is_empty() && reachable.is_empty() && stable.is_empty() {
         return None;
     }
     Some(Machine {
@@ -1092,6 +1207,9 @@ fn machine(
         depth,
         liveness,
         reachable,
+        stable,
+        state: written,
+        init: init.is_some(),
         computable: computable(masked, blocks),
         action,
     })
@@ -1198,6 +1316,34 @@ fn reachable(body: &str, namespace: &str) -> Option<Predicate> {
     };
     (own(init, "init", namespace) && own(step, "step", namespace))
         .then(|| predicate(goal, namespace))?
+}
+
+fn stable(name: &str, body: &str, namespace: &str) -> Option<Stable> {
+    let words = arguments(body)?;
+    let ["Temporal.stable", initial, step, goal] = words.as_slice() else {
+        return None;
+    };
+    own(step, "step", namespace).then_some(())?;
+    Some(Stable {
+        name: name.to_string(),
+        initial: predicate(initial, namespace)?,
+        goal: predicate(goal, namespace)?,
+    })
+}
+
+fn step_state(code: &str, blocks: &[(String, usize, usize)]) -> Option<String> {
+    captured_in_block(step_state_pattern(), code, blocks)
+        .into_iter()
+        .next()
+}
+
+fn step_state_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(
+            r"{COMMAND_START}{DEFINITION}step\s*(?:\(\s*{IDENTIFIER}\s*:|:)\s*({IDENTIFIER})\s*[)→]"
+        )
+    })
 }
 
 fn liveness(name: &str, body: &str, namespace: &str) -> Option<Liveness> {
@@ -1884,6 +2030,31 @@ impl LeanSpec {
         lines.join("\n")
     }
 
+    fn stable_line(&self, machine: &Machine, actions: &Actions, stable: &Stable) -> String {
+        let namespace = &self.namespace;
+        let (initial_instance, initial) = self.decided(&stable.initial);
+        let (goal_instance, goal) = self.decided(&stable.goal);
+        let mut lines: Vec<String> = initial_instance.into_iter().chain(goal_instance).collect();
+        lines.push(format!(
+            "namespace {namespace}\n#eval IO.println (FormalLasso.reportStable \"{EXPLORATION_MARK}\" \"{namespace}.{}\" \
+             (FormalLasso.stable (FormalAll.starts {} {initial} {STATE_BUDGET}) {namespace}.step {} {goal} {} {STATE_BUDGET}))\nend {namespace}",
+            stable.name,
+            machine.state,
+            actions.complete(),
+            machine.depth
+        ));
+        lines.join("\n")
+    }
+
+    fn stable_of(&self, id: &str) -> Option<&Stable> {
+        let name = self.named(id)?;
+        self.machine
+            .as_ref()?
+            .stable
+            .iter()
+            .find(|stable| stable.name == name)
+    }
+
     fn liveness_of(&self, id: &str) -> Option<&Liveness> {
         let name = self.named(id)?;
         self.machine
@@ -1903,6 +2074,9 @@ impl LeanSpec {
         }
         if self.named(id) == Some(IDLE) {
             return Some(self.idle_of(machine, actions));
+        }
+        if let Some(stable) = self.stable_of(id) {
+            return Some(self.stable_line(machine, actions, stable));
         }
         Some(self.lasso_of(machine, actions, self.liveness_of(id)?))
     }
@@ -1949,16 +2123,23 @@ impl LeanSpec {
                             .iter()
                             .map(|(name, _)| format!("{namespace}.{name}")),
                     )
+                    .chain(
+                        machine
+                            .stable
+                            .iter()
+                            .map(|stable| format!("{namespace}.{}", stable.name)),
+                    )
                     .collect()
             })
             .unwrap_or_default()
     }
 
-    /// What the idle actions answer for: `<namespace>.step`, on a machine whose actions are
-    /// known.
+    /// What the idle actions answer for: `<namespace>.step`, on a machine with an `init`
+    /// whose actions are known.
     #[must_use]
     pub fn stepped(&self) -> Option<String> {
         self.explored()
+            .filter(|(machine, _)| machine.init)
             .map(|_| format!("{}.{IDLE}", self.namespace))
     }
 
@@ -2906,6 +3087,13 @@ pub fn read_exploration(exploration: &Exploration, printed: &[&str]) -> Vec<(Str
                     prefix: prefix.to_string(),
                     cycle: cycle.to_string(),
                 }
+            } else if let Some(unstable) = line.strip_prefix("unstable\u{1f}") {
+                let mut parts = unstable.splitn(3, '\u{1f}');
+                Explored::Unstable {
+                    start: parts.next()?.to_string(),
+                    prefix: parts.next()?.to_string(),
+                    cycle: parts.next()?.to_string(),
+                }
             } else if line == "unsettled" {
                 Explored::Unsettled
             } else if let Some(trace) = line.strip_prefix("reached ") {
@@ -3736,6 +3924,51 @@ mod tests {
         assert_eq!(refutation.issue, "45 < 45 does not hold");
     }
 
+    const FLIP: &str = "import Formal.Temporal\n\nnamespace Flip\n\nabbrev State := Fin 2 → Bool\n\ninductive Action where\n  | fix (i : Fin 2)\n\ndef Action.samples : List Action := (List.finRange 2).map .fix\n\ndef step (s : State) : Action → State\n  | .fix i => fun j => if j = i then true else s j\n\ndef done (s : State) : Prop := ∀ i, s i = true\n\ndef settles : Prop := Temporal.stable (fun _ => True) step done\n\nend Flip\n";
+
+    #[test]
+    fn a_stable_property_makes_a_machine_of_a_step_without_an_init() {
+        let spec = parse(FLIP).expect("it parses");
+        let machine = spec.machine.as_ref().expect("a machine");
+        assert_eq!(
+            machine.stable,
+            [Stable {
+                name: "settles".to_string(),
+                initial: Predicate::Term("(fun _ => True)".to_string()),
+                goal: Predicate::Named("done".to_string()),
+            }]
+        );
+        assert_eq!(machine.invariants, Vec::<String>::new());
+        assert_eq!(spec.explorable(), ["Flip.settles"]);
+        let line = spec.exploration(&["Flip.settles"]).lean_code;
+        assert!(
+            line.contains(
+                "(FormalLasso.stable (FormalAll.starts State (fun s => decide ((fun _ => True) s)) 100000) Flip.step (FormalBounded.complete Flip.Action.samples (by intro a; cases a <;> simp [Flip.Action.samples])) (fun s => decide (Flip.done s)) 10 100000)"
+            ),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn an_unstable_run_is_read_back_with_its_start() {
+        let spec = parse(FLIP).expect("it parses");
+        let exploration = spec.exploration(&["Flip.settles"]);
+        let printed = [
+            "formal-bounded Flip.settles unstable\u{1f}[false, true]\u{1f}[]\u{1f}[Flip.Action.fix 1]\n",
+        ];
+        assert_eq!(
+            read_exploration(&exploration, &printed),
+            [(
+                "Flip.settles".to_string(),
+                Explored::Unstable {
+                    start: "[false, true]".to_string(),
+                    prefix: "[]".to_string(),
+                    cycle: "[Flip.Action.fix 1]".to_string(),
+                }
+            )]
+        );
+    }
+
     const COUNTER: &str = "namespace Counter\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .reset => ⟨0⟩\n\ndef count_below_three : State → Prop := fun s => s.count < 3\n\ndef init_is_zero : Prop := init.count = 0\n\nend Counter\n";
 
     #[test]
@@ -3752,6 +3985,9 @@ mod tests {
                 depth: "10".to_string(),
                 liveness: Vec::new(),
                 reachable: Vec::new(),
+                stable: Vec::new(),
+                state: "State".to_string(),
+                init: true,
                 computable: true,
                 action: Some("Action".to_string()),
             })
