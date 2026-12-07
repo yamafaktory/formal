@@ -265,10 +265,17 @@ cargo test -p formal-cli --test budget             # formal check prints what wa
 CI runs all eight in the `lean` job, sandboxed, and fails before them if Lean or
 the REPL is missing, so none of them can pass by skipping.
 
-A pull request that changes only `site/` and the version line skips the `lean`, `setup`,
-`setup-macos`, `test-macos` and `action` jobs. `scripts/touches-core.sh` decides, and
-`scripts/touches-core.test.sh` tests it in the `installer` job. A push to `main`, a
-release and a failed script run every job.
+A pull request that changes only `site/` and the version line skips the `lean`, `setup`
+and `action` jobs, and the `test-macos` and `setup-macos` jobs of `macos.yml`.
+`scripts/touches-core.sh` decides, and `scripts/touches-core.test.sh` tests it in the
+`installer` job. A push to `main`, a release and a failed script run every job.
+
+macOS runs in workflows of its own, so a macOS runner that never comes blocks nothing.
+`macos.yml` holds `test-macos` and `setup-macos`. `release.yml` publishes the Linux binaries
+and `install.sh`. When it succeeds, `macos-release.yml` builds both macOS binaries from the
+tag and attaches them to the same release. When it fails, run it again by hand with the tag.
+Until it succeeds, `install.sh` on a Mac fails its download and says that the macOS binary
+comes after the Linux ones. `scripts/install.test.sh` tests that message in the `installer` job.
 
 The `lean` job then runs the GitHub Action in `action.yml` on `spec/`, with a formal
 built from the checkout. The `action` job runs it the way another repository would: it
@@ -310,8 +317,9 @@ second rebases and bumps again. Once a pull request merges, run
 The script runs from a clean `main` that matches `origin/main`, refuses a
 version `rust/Cargo.toml` does not already carry, then tags `v<version>` and
 pushes the tag. It asks before pushing; `--yes` does not, which a shell with no
-input needs. The tag runs `release.yml`, which builds the binaries `install.sh`
-downloads and refuses a tag that does not match `rust/Cargo.toml`.
+input needs. The tag runs `release.yml`, which builds the Linux binaries `install.sh`
+downloads and refuses a tag that does not match `rust/Cargo.toml`. `macos-release.yml`
+then attaches the macOS binaries.
 
 ## Commits and pull requests
 

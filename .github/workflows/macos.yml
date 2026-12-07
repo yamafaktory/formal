@@ -1,0 +1,72 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.changes.outputs.core }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: echo "core=$(scripts/touches-core.sh "origin/$BASE")" >> "$GITHUB_OUTPUT"
+
+  test-macos:
+    needs: changes
+    if: needs.changes.outputs.core != 'false'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo +stable test --workspace --locked
+
+  setup-macos:
+    needs: changes
+    if: needs.changes.outputs.core != 'false'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: .
+    env:
+      FORMAL_HOME: ${{ github.workspace }}/../formal-home
+      FORMAL_SANDBOX: sandbox-exec
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo +stable build --locked -p formal-cli --manifest-path rust/Cargo.toml
+      - run: rust/target/debug/formal setup < /dev/null
+      - run: rust/target/debug/formal status | grep -E 'lean sandbox +sandbox-exec'
+        shell: bash
+      - run: rust/target/debug/formal check tests/fixtures/lean_spec/Demo.lean
+      - run: cargo +stable test --locked -p formal-lean --test confinement
+        working-directory: rust
+      - run: >-
+          cargo +stable test --locked -p formal-lean --test lean
+          a_native_program_runs_where_lean_runs_unconfined
+        working-directory: rust
+      - run: >-
+          cargo +stable test --locked -p formal-service --test spec_sessions
+          a_native_program_prints_what_the_interpreter_prints
+        working-directory: rust

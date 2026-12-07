@@ -41,8 +41,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 echo "formal: downloading $archive ($version)"
-curl --proto '=https' --tlsv1.2 -fsSL "$base/$archive" -o "$tmp/$archive" ||
+if ! curl --proto '=https' --tlsv1.2 -fsSL "$base/$archive" -o "$tmp/$archive"; then
+    [ "$os" = "apple-darwin" ] &&
+        fail "the macOS binary of $version is not attached yet. Try again later, or use cargo install --git https://github.com/$repo formal-cli"
     fail "download failed: $base/$archive"
+fi
 curl --proto '=https' --tlsv1.2 -fsSL "$base/$archive.sha256" -o "$tmp/$archive.sha256" ||
     fail "download failed: $base/$archive.sha256"
 
