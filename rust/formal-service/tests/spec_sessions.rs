@@ -1082,24 +1082,28 @@ fn a_spec_lean_rejects_opens_no_session_and_says_where() {
 #[test]
 fn a_spec_that_leaves_its_namespace_open_holds_a_correct_proof() {
     let Some(runner) = runner() else { return };
-    let dir = TempDir::new().expect("a temporary directory");
-    let path = dir.path().join("Unclosed.lean");
-    fs::write(
-        &path,
-        "namespace Unclosed\n\ndef double (n : Nat) : Nat := n + n\n\ndef double_even : Prop := ∀ n : Nat, double n % 2 = 0\n",
-    )
-    .expect("written");
-    let lean = "theorem Unclosed.double_even.holds : Unclosed.double_even := by\n  intro n\n  unfold Unclosed.double\n  omega\n";
-    let checked = check(
-        &runner,
-        &dir,
-        load(&path),
-        &proof("Unclosed.double_even", lean),
-    );
-    let [outcome] = checked.outcomes.as_slice() else {
-        panic!("one outcome, got {}", checked.outcomes.len());
-    };
-    assert!(outcome.verified(), "{}", outcome.error);
+    for opened in ["", "section\n", "section Helpers\n"] {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("Unclosed.lean");
+        fs::write(
+            &path,
+            format!(
+                "namespace Unclosed\n{opened}\ndef double (n : Nat) : Nat := n + n\n\ndef double_even : Prop := ∀ n : Nat, double n % 2 = 0\n"
+            ),
+        )
+        .expect("written");
+        let lean = "theorem Unclosed.double_even.holds : Unclosed.double_even := by\n  intro n\n  unfold Unclosed.double\n  omega\n";
+        let checked = check(
+            &runner,
+            &dir,
+            load(&path),
+            &proof("Unclosed.double_even", lean),
+        );
+        let [outcome] = checked.outcomes.as_slice() else {
+            panic!("one outcome, got {}", checked.outcomes.len());
+        };
+        assert!(outcome.verified(), "{opened:?}: {}", outcome.error);
+    }
 }
 
 #[test]
