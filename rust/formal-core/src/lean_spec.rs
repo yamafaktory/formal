@@ -381,7 +381,7 @@ const INDUCTION_HEARTBEATS: u32 = 2_000_000;
 
 const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
-const CLOSE: &str = "assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done)";
+const CLOSE: &str = "assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done) | (intros; grind [FormalGround.majorities_meet]; done)";
 
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
@@ -2276,15 +2276,36 @@ impl LeanSpec {
             .map(|found| found[1].to_string())
     }
 
+    fn action(&self) -> Option<String> {
+        let machine = self.machine.as_ref()?;
+        let declared = machine.action.as_ref()?;
+        Some(if machine.types.contains(declared) {
+            format!("{}.{declared}", self.namespace)
+        } else {
+            declared.clone()
+        })
+    }
+
+    /// The file that prints invariants it reads from the step of the machine. A field holds what
+    /// a step wrote only when some arguments made the step's guard true. When the guard reads a
+    /// flag that the same step sets, one value of the other keys at most holds what it wrote.
+    #[must_use]
+    pub fn history(&self) -> Option<String> {
+        let namespace = &self.namespace;
+        let state = self.state()?;
+        let action = self.action()?;
+        let mut lines = self.after_spec(&[LEARN_MODULE]);
+        lines.push(format!(
+            "#formal_history \"{LEARN_MARK}\" {namespace}.{state} {namespace}.step {action} {namespace}.init"
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
     fn instance(&self, size: Option<u32>, module: &str) -> Option<(Vec<String>, String)> {
         let namespace = &self.namespace;
         let machine = self.machine.as_ref()?;
         let declared = machine.action.as_ref()?;
-        let action = if machine.types.contains(declared) {
-            format!("{namespace}.{declared}")
-        } else {
-            declared.clone()
-        };
+        let action = self.action()?;
         let softened = softened(&self.source);
         let soft_imports = imports(&softened);
         let mut lines = import_lines(
@@ -4279,6 +4300,23 @@ mod tests {
         let lang = "formal_lang Counter.State 2";
         assert!(asked(Clauses::Plain).contains(&format!("{lang} 0 from")));
         assert!(asked(Clauses::Existential).contains(&format!("{lang} 1 from")));
+    }
+
+    #[test]
+    fn the_history_file_reads_the_step_of_the_machine() {
+        let spec = parse(COUNTER).expect("it parses");
+        let history = spec.history().expect("a machine");
+        assert!(history.starts_with("import FormalLearn\n"), "{history}");
+        assert!(
+            history.ends_with("#formal_history \"formal-learned\" Counter.State Counter.step Counter.Action Counter.init\n"),
+            "{history}"
+        );
+        assert_eq!(
+            parse(&COUNTER.replace("def init", "def start"))
+                .expect("it parses")
+                .history(),
+            None
+        );
     }
 
     #[test]

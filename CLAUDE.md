@@ -210,7 +210,12 @@ the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. In that
 `abbrev`, so that Lean can decide a guard that uses a helper predicate. The search file assumes
 those instances with an axiom of its own, so the search is only a guess: `LeanSpec::refuted_by` states the
 negation over the real spec, and the trace counts only when Lean proves it. When none does,
-formal learns invariants for it. `FormalLearn` infers the sorts of the positions from `step` and the
+formal learns invariants for it. Before the learner, `LeanSpec::history` reads `step` through
+`#formal_history` in `FormalLearn`. It proposes that a field holds what a step wrote only when the
+step's guard held, and that a step guarded by a flag it sets writes once. `Checker::learned` tries
+these alone, then with each set of clauses the learner chooses. `FormalGround.majorities_meet`
+states that two majorities of distinct nodes meet, and the closing chain hands it to `grind`.
+`FormalLearn` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
 and `LeanSpec::candidates`, `surviving` and `choosing` build the three files that learn clauses,

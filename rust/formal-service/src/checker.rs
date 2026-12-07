@@ -690,48 +690,55 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 })
                 .unwrap_or_else(|| self.ask(file()))
         };
+        let history = self.ask(spec.history());
+        let mut by_lean = history.by_lean;
+        let history = history.found;
+        let proves = |chosen: &[String], by_lean: &mut bool| -> Option<Settled<Vec<String>>> {
+            let (extended, _) = spec.with_learned(chosen)?;
+            let names = learned_names(&extended, invariants, chosen);
+            let kept = self.kept(&extended, &names);
+            *by_lean &= kept.by_lean;
+            let holds = |name: &&str| kept.found.iter().any(|known| known == name);
+            invariants.iter().all(holds).then(|| Settled {
+                found: names
+                    .iter()
+                    .skip(invariants.len())
+                    .zip(chosen)
+                    .filter(|(name, _)| holds(name))
+                    .map(|(_, clause)| clause.clone())
+                    .collect(),
+                by_lean: true,
+            })
+        };
+        if kind == Clauses::Plain
+            && !history.is_empty()
+            && let Some(found) = proves(&history, &mut by_lean)
+        {
+            return found;
+        }
         let learned = stage("candidates", LEARN_SIZE, "", &|| {
             spec.candidates(invariants, LEARN_SIZE, kind)
         });
         let Some(clauses) = learned.found.first() else {
-            return none(learned.by_lean);
+            return none(learned.by_lean && by_lean);
         };
         let checked = stage("surviving", LEARN_SIZE + 1, clauses, &|| {
             spec.surviving(invariants, clauses, LEARN_SIZE + 1, kind)
         });
         let Some(clauses) = checked.found.first() else {
-            return none(checked.by_lean);
+            return none(checked.by_lean && by_lean);
         };
-        let mut by_lean = true;
         for size in CHOOSE_SIZES {
             let chosen = stage("choosing", size, clauses, &|| {
                 spec.choosing(invariants, clauses, size, kind)
             });
             by_lean &= chosen.by_lean;
-            let chosen = chosen.found;
-            if chosen.is_empty() {
+            if chosen.found.is_empty() {
                 continue;
             }
-            let Some((extended, _)) = spec.with_learned(&chosen) else {
-                break;
-            };
-            let names = learned_names(&extended, invariants, &chosen);
-            let kept = self.kept(&extended, &names);
-            by_lean &= kept.by_lean;
-            let kept = kept.found;
-            let holds = |name: &&str| kept.iter().any(|known| known == name);
-            if invariants.iter().all(holds) {
-                let found = names
-                    .iter()
-                    .skip(invariants.len())
-                    .zip(&chosen)
-                    .filter(|(name, _)| holds(name))
-                    .map(|(_, clause)| clause.clone())
-                    .collect();
-                return Settled {
-                    found,
-                    by_lean: true,
-                };
+            let chosen: Vec<String> = chosen.found.into_iter().chain(history.clone()).collect();
+            if let Some(found) = proves(&chosen, &mut by_lean) {
+                return found;
             }
         }
         none(by_lean)
