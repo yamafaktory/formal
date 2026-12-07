@@ -1021,9 +1021,9 @@ cargo test -p formal-lean --test confinement   # the sandbox confines what it cl
 cargo test -p formal-lean --test guide_lemmas  # every lemma the guide names still exists
 ```
 
-CI runs all five in its `lean` job, inside the sandbox, on every pull request and on every
-push to `main`. The job fails before the tests if Lean or the REPL is missing, so no suite
-can pass by skipping itself.
+CI runs all five in its `lean` job, inside the sandbox, on every push to `main` and on every
+pull request that changes more than `site/` and the version. The job fails before the tests
+if Lean or the REPL is missing, so no suite can pass by skipping itself.
 
 Three data files decide whether a change may land:
 

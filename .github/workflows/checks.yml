@@ -11,6 +11,23 @@ defaults:
     working-directory: rust
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.changes.outputs.core }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: echo "core=$(scripts/touches-core.sh "origin/$BASE")" >> "$GITHUB_OUTPUT"
+
   # rustfmt.toml uses group_imports, imports_granularity and imports_layout, which
   # are nightly-only rustfmt options. Nothing else here needs nightly, so nothing
   # else uses it: a new nightly lint should not be able to fail a build.
@@ -48,6 +65,8 @@ jobs:
       - run: cargo +stable test --workspace --locked
 
   test-macos:
+    needs: changes
+    if: needs.changes.outputs.core != 'false'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -67,10 +86,14 @@ jobs:
       - run: >-
           shellcheck install.sh scripts/release.sh scripts/check-specs.sh scripts/check-specs.test.sh
           scripts/check-lean-format.sh scripts/check-lean-format.test.sh
+          scripts/touches-core.sh scripts/touches-core.test.sh
       - run: scripts/check-specs.test.sh
       - run: scripts/check-lean-format.test.sh
+      - run: scripts/touches-core.test.sh
 
   action:
+    needs: changes
+    if: needs.changes.outputs.core != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -79,6 +102,8 @@ jobs:
           specs: tests/fixtures/lean_spec/Demo.lean
 
   setup:
+    needs: changes
+    if: needs.changes.outputs.core != 'false'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -103,6 +128,8 @@ jobs:
         working-directory: tests/fixtures/check/lists_refuted
 
   setup-macos:
+    needs: changes
+    if: needs.changes.outputs.core != 'false'
     runs-on: macos-latest
     defaults:
       run:
@@ -133,6 +160,8 @@ jobs:
         working-directory: rust
 
   lean:
+    needs: changes
+    if: needs.changes.outputs.core != 'false'
     runs-on: ubuntu-latest
     env:
       FORMAL_SANDBOX: bwrap
