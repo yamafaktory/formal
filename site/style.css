@@ -38,8 +38,7 @@ code {
 
 p code,
 li code,
-td code,
-caption code {
+td code {
   background: var(--wash);
   padding: 0.1em 0.35em;
   border-radius: 3px;
@@ -277,6 +276,16 @@ figcaption {
 
 .chapter .panels.single {
   grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+.note {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.scroll {
+  overflow-x: auto;
 }
 
 .stack {
@@ -349,13 +358,6 @@ figcaption {
   font-size: 0.92rem;
 }
 
-.results caption {
-  caption-side: top;
-  text-align: left;
-  padding-bottom: 1rem;
-  color: var(--olive);
-}
-
 .results th {
   text-align: left;
   font-weight: 400;
@@ -410,7 +412,8 @@ figcaption {
 
 .foot {
   display: flex;
-  gap: 2rem;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
   align-items: baseline;
   max-width: var(--width);
   margin: 0 auto;
@@ -433,7 +436,7 @@ figcaption {
 
   .hero,
   .closing {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .hero {

@@ -211,18 +211,20 @@ end Live</code></pre>
     <p>An invariant that is not inductive needs others beside it. formal learns them. Lean then proves them together with the invariant, so a wrong guess can cost time, and never a wrong <code>✓</code>.</p>
   </div>
   <div class="panels single">
-    <table class="results">
-      <caption><code>tests/fixtures/machines/</code> holds protocols from other tools, with what formal finds on each one.</caption>
-      <thead><tr><th>Machine</th><th>Proved</th><th>Refuted</th></tr></thead>
-      <tbody>
-        <tr><td>TwoPhaseCommit</td><td><code>agreement</code>, <code>committed_all_yes</code>, <code>aborted_flag</code></td><td></td></tr>
-        <tr><td>RicartAgrawala</td><td><code>mutex</code>, <code>one_way</code>, <code>all_replied</code></td><td></td></tr>
-        <tr><td>RicartAgrawalaEarly</td><td><code>one_way</code></td><td><code>mutex</code>, <code>all_replied</code></td></tr>
-        <tr><td>DecentralizedLock</td><td><code>mutex</code></td><td></td></tr>
-        <tr><td>DieHard</td><td><code>solved</code>, <code>typeOK</code></td><td></td></tr>
-        <tr><td>BuggyCircularBuffer</td><td><code>in_range</code></td><td><code>safe</code></td></tr>
-      </tbody>
-    </table>
+    <p class="note"><code>tests/fixtures/machines/</code> holds protocols from other tools, with what formal finds on each one.</p>
+    <div class="scroll">
+      <table class="results">
+        <thead><tr><th>Machine</th><th>Proved</th><th>Refuted</th></tr></thead>
+        <tbody>
+          <tr><td>TwoPhaseCommit</td><td><code>agreement</code>, <code>committed_all_yes</code>, <code>aborted_flag</code></td><td></td></tr>
+          <tr><td>RicartAgrawala</td><td><code>mutex</code>, <code>one_way</code>, <code>all_replied</code></td><td></td></tr>
+          <tr><td>RicartAgrawalaEarly</td><td><code>one_way</code></td><td><code>mutex</code>, <code>all_replied</code></td></tr>
+          <tr><td>DecentralizedLock</td><td><code>mutex</code></td><td></td></tr>
+          <tr><td>DieHard</td><td><code>solved</code>, <code>typeOK</code></td><td></td></tr>
+          <tr><td>BuggyCircularBuffer</td><td><code>in_range</code></td><td><code>safe</code></td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </section>
 
