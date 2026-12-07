@@ -288,10 +288,15 @@ def search {σ α : Type} [BEq σ] [Hashable σ] [BEq α] (init : σ) (step : σ
   let (near, _) := reach g.edges inside [cur]
   return (some ((back (g.parent.map some) s).2 ++ toLoop, loop ++ (back near x).2), g.complete, g.layers, n)
 
-def report {α : Type} [Repr α] (mark id : String) : Option (List α × List α) × Bool × Nat × Nat → String
-  | (some (pre, loop), _, _, _) => s!"{mark} {id} lasso\x1f{reprStr pre}\x1f{reprStr loop}"
+def answer {β : Type} (mark id : String) (found : β → String) :
+    Option β × Bool × Nat × Nat → String
+  | (some b, _, _, _) => s!"{mark} {id} {found b}"
   | (none, true, layers, states) => s!"{mark} {id} bounded {layers} {states}"
   | (none, false, _, _) => s!"{mark} {id} unsettled"
+
+def report {α : Type} [Repr α] (mark id : String) :
+    Option (List α × List α) × Bool × Nat × Nat → String :=
+  answer mark id fun (pre, loop) => s!"lasso\x1f{reprStr pre}\x1f{reprStr loop}"
 
 def stable {σ α : Type} [BEq σ] [Hashable σ] (inits : Option (List σ)) (step : σ → α → σ)
     (actions : List α) (goal : σ → Bool) (depth budget : Nat) :
@@ -301,29 +306,22 @@ def stable {σ α : Type} [BEq σ] [Hashable σ] (inits : Option (List σ)) (ste
   let n := g.states.size
   let moving := g.edges.mapIdx fun i out => out.filter (·.2 != i)
   let comp := components moving (Array.replicate n true) (Array.range n)
-  let mut cyclic : Array Bool := Array.replicate n false
-  for v in [0:n] do
-    for (_, w) in moving[v]! do
-      if comp[w]! == comp[v]! then cyclic := cyclic.set! comp[v]! true
-  let broken := fun i =>
-    g.states[i]?.any (!goal ·) && (cyclic[comp[i]!]! || moving[i]!.isEmpty)
+  let broken := fun i => g.states[i]?.any (!goal ·) &&
+    (moving[i]!.any (comp[·.2]! == comp[i]!) || (g.complete && moving[i]!.isEmpty))
   let some x := (List.range n).find? broken | return (none, g.complete, g.layers, n)
   let (root, toLoop) := back (g.parent.map some) x
-  let some start := g.states[root]? | return (none, false, g.layers, n)
   let inside := comp.map (· == comp[x]!)
   let (near, around) := reach moving inside [x]
   let closing := around.findSome? fun u => (moving[u]!.find? (·.2 == x)).map (u, ·.1)
   let loop := match closing with
     | some (u, a) => (back near u).2 ++ [a]
     | none => actions.take 1
-  return (some (start, toLoop, loop), g.complete, g.layers, n)
+  return (g.states[root]?.map (·, toLoop, loop), g.complete, g.layers, n)
 
 def reportStable {σ α : Type} [Repr σ] [Repr α] (mark id : String) :
-    Option (σ × List α × List α) × Bool × Nat × Nat → String
-  | (some (s, pre, loop), _, _, _) =>
-    s!"{mark} {id} unstable\x1f{reprStr s}\x1f{reprStr pre}\x1f{reprStr loop}"
-  | (none, true, layers, states) => s!"{mark} {id} bounded {layers} {states}"
-  | (none, false, _, _) => s!"{mark} {id} unsettled"
+    Option (σ × List α × List α) × Bool × Nat × Nat → String :=
+  answer mark id fun (s, pre, loop) =>
+    s!"unstable\x1f{reprStr s}\x1f{reprStr pre}\x1f{reprStr loop}"
 
 end FormalLasso
 
@@ -534,6 +532,9 @@ pub struct Machine {
     pub stable: Vec<Stable>,
     /// The type of the states, as the spec writes it after `init` or in `step`.
     pub state: String,
+    /// Whether the spec defines `init`, where the walks of invariants, liveness and
+    /// reachability start.
+    pub init: bool,
     /// Whether `step` is computable, so that Lean can run the machine.
     pub computable: bool,
     /// The type of the actions, when the spec names it.
@@ -1208,6 +1209,7 @@ fn machine(
         reachable,
         stable,
         state: written,
+        init: init.is_some(),
         computable: computable(masked, blocks),
         action,
     })
@@ -1330,18 +1332,18 @@ fn stable(name: &str, body: &str, namespace: &str) -> Option<Stable> {
 }
 
 fn step_state(code: &str, blocks: &[(String, usize, usize)]) -> Option<String> {
-    let binder = Regex::new(&format!(
-        r"{COMMAND_START}{DEFINITION}step\s*\(\s*{IDENTIFIER}\s*:\s*({IDENTIFIER})\s*\)"
-    ))
-    .expect("the pattern is built from literals");
-    let arrow = Regex::new(&format!(
-        r"{COMMAND_START}{DEFINITION}step\s*:\s*({IDENTIFIER})\s*→"
-    ))
-    .expect("the pattern is built from literals");
-    captured_in_block(&binder, code, blocks)
+    captured_in_block(step_state_pattern(), code, blocks)
         .into_iter()
-        .chain(captured_in_block(&arrow, code, blocks))
         .next()
+}
+
+fn step_state_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(
+            r"{COMMAND_START}{DEFINITION}step\s*(?:\(\s*{IDENTIFIER}\s*:|:)\s*({IDENTIFIER})\s*[)→]"
+        )
+    })
 }
 
 fn liveness(name: &str, body: &str, namespace: &str) -> Option<Liveness> {
@@ -2137,7 +2139,7 @@ impl LeanSpec {
     #[must_use]
     pub fn stepped(&self) -> Option<String> {
         self.explored()
-            .filter(|_| self.state().is_some())
+            .filter(|(machine, _)| machine.init)
             .map(|_| format!("{}.{IDLE}", self.namespace))
     }
 
@@ -3985,6 +3987,7 @@ mod tests {
                 reachable: Vec::new(),
                 stable: Vec::new(),
                 state: "State".to_string(),
+                init: true,
                 computable: true,
                 action: Some("Action".to_string()),
             })
