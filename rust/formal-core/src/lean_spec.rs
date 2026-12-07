@@ -439,7 +439,7 @@ pub struct LeanSpec {
     /// Each `def` and `abbrev` in the spec's namespace and in the specs it imports, with the ones
     /// formal adds to a machine, under the name Lean gives it, in name order.
     pub definitions: Vec<String>,
-    left_open: bool,
+    closing: Vec<String>,
 }
 
 /// A state machine: an `init : <State>`, a `step`, and at least one invariant, liveness
@@ -749,10 +749,80 @@ fn namespace_pattern() -> &'static Regex {
     })
 }
 
-fn end_pattern() -> &'static Regex {
+fn section_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
-        format!(r"^\s*end\s+({IDENTIFIER}(?:\.{IDENTIFIER})*)\s*$")
+        format!(
+            r"^\s*(?:@\[[^\]]*\]\s*)?(?:public\s+)?(?:noncomputable\s+)?section(?:\s+({IDENTIFIER}(?:\.{IDENTIFIER})*))?\s*$"
+        )
+    })
+}
+
+struct Scopes {
+    namespaces: Vec<String>,
+    blocks: Vec<(String, usize, usize)>,
+    closing: Vec<String>,
+}
+
+fn scopes(masked: &str) -> Scopes {
+    let mut namespaces: Vec<String> = Vec::new();
+    let mut blocks: Vec<(String, usize, usize)> = Vec::new();
+    let mut open: Option<(String, usize)> = None;
+    let mut scopes: Vec<String> = Vec::new();
+    let mut offset = 0;
+    for line in masked.split_inclusive('\n') {
+        let line_code = line.trim_end();
+        if let Some(found) = namespace_pattern().captures(line_code) {
+            let namespace = found[1].to_string();
+            if !namespaces.contains(&namespace) {
+                namespaces.push(namespace.clone());
+            }
+            open = Some((namespace, offset));
+            scopes.clear();
+        } else if let Some(found) = section_pattern().captures(line_code) {
+            scopes.push(closer(found.get(1)));
+        } else if mutual_pattern().is_match(line_code) {
+            scopes.push(closer(None));
+        } else if let Some(found) = scope_end_pattern().captures(line_code) {
+            if scopes.last() == Some(&closer(found.get(1))) {
+                scopes.pop();
+            } else if let Some((namespace, start)) = open
+                .take_if(|(open, _)| Some(open.as_str()) == found.get(1).map(|name| name.as_str()))
+            {
+                blocks.push((namespace, start, offset));
+            }
+        }
+        offset += line.len();
+    }
+    let mut closing: Vec<String> = Vec::new();
+    if let Some((namespace, start)) = open {
+        blocks.push((namespace.clone(), start, masked.len()));
+        closing.extend(scopes.into_iter().rev());
+        closing.push(format!("end {namespace}"));
+    }
+    Scopes {
+        namespaces,
+        blocks,
+        closing,
+    }
+}
+
+fn mutual_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || r"^\s*mutual\s*$".to_string())
+}
+
+fn closer(name: Option<regex::Match<'_>>) -> String {
+    name.map_or_else(
+        || "end".to_string(),
+        |name| format!("end {}", name.as_str()),
+    )
+}
+
+fn scope_end_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(r"^\s*end(?:\s+({IDENTIFIER}(?:\.{IDENTIFIER})*))?\s*$")
     })
 }
 
@@ -1288,8 +1358,8 @@ fn qualified(blank: &str, declaration: &Regex) -> Vec<String> {
     for line in without_strings(&without_comments(blank.trim_start_matches('\u{feff}'))).lines() {
         if let Some(opened) = namespace_pattern().captures(line.trim_end()) {
             open.push(opened[1].to_string());
-        } else if let Some(closed) = end_pattern().captures(line.trim_end()) {
-            if open.last().is_some_and(|name| *name == closed[1]) {
+        } else if let Some(closed) = scope_end_pattern().captures(line.trim_end()) {
+            if open.last().map(String::as_str) == closed.get(1).map(|name| name.as_str()) {
                 open.pop();
             }
         } else {
@@ -1465,28 +1535,11 @@ impl LeanSpec {
         }
         let code = without_comments(blank.trim_start_matches('\u{feff}'));
         let masked = without_strings(&code);
-        let mut namespaces: Vec<String> = Vec::new();
-        let mut blocks: Vec<(String, usize, usize)> = Vec::new();
-        let mut open: Option<(String, usize)> = None;
-        let mut offset = 0;
-        for line in code.split_inclusive('\n') {
-            if let Some(found) = namespace_pattern().captures(line.trim_end()) {
-                let namespace = found[1].to_string();
-                if !namespaces.contains(&namespace) {
-                    namespaces.push(namespace.clone());
-                }
-                open = Some((namespace, offset));
-            } else if let Some(found) = end_pattern().captures(line.trim_end())
-                && let Some((namespace, start)) = open.take_if(|(name, _)| *name == found[1])
-            {
-                blocks.push((namespace, start, offset));
-            }
-            offset += line.len();
-        }
-        let left_open = open.is_some();
-        if let Some((namespace, start)) = open {
-            blocks.push((namespace, start, code.len()));
-        }
+        let Scopes {
+            namespaces,
+            blocks,
+            closing,
+        } = scopes(&masked);
 
         let stated = stated_properties(path, &masked, &code, &blocks)?;
         let namespace = match namespaces.as_slice() {
@@ -1551,7 +1604,7 @@ impl LeanSpec {
             sampled,
             machine,
             definitions,
-            left_open,
+            closing,
         })
     }
 
@@ -2066,9 +2119,7 @@ impl LeanSpec {
                 .filter(|module| !resolved_by_formal(module)),
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
-        if self.left_open {
-            lines.push(format!("end {}", self.namespace));
-        }
+        lines.extend(self.closing.iter().cloned());
         lines.push(format!("#check _root_.{id}"));
         let offset = u32::try_from(lines.len()).unwrap_or(u32::MAX);
         let body = blanked(proof, &proof_imports);
@@ -3260,6 +3311,42 @@ mod tests {
                 composed
                     .lean_code
                     .contains("def p : Prop := True\n\nend Open\n#check"),
+                "{opened}: {}",
+                composed.lean_code
+            );
+        }
+    }
+
+    #[test]
+    fn a_section_left_open_in_an_open_namespace_is_closed_before_it() {
+        for (opened, closing) in [
+            ("section", "end\nend Open\n"),
+            ("section Helpers", "end Helpers\nend Open\n"),
+            ("noncomputable section", "end\nend Open\n"),
+            ("@[expose] public section", "end\nend Open\n"),
+            (
+                "section Outer\nsection Inner",
+                "end Inner\nend Outer\nend Open\n",
+            ),
+            ("section A\nsection B\nend B", "end A\nend Open\n"),
+            (
+                "def banner : String := \"first\nsection two\nend\nlast\"",
+                "end Open\n",
+            ),
+            (
+                "noncomputable section\nmutual\ndef isEven : Nat → Bool\n  | 0 => true\n  | n + 1 => isOdd n\ndef isOdd : Nat → Bool\n  | 0 => false\n  | n + 1 => isEven n\nend",
+                "end\nend Open\n",
+            ),
+        ] {
+            let spec = parse(&format!(
+                "namespace Open\n{opened}\n\ndef a : Nat := 0\n\ndef p : Prop := True\n"
+            ))
+            .expect("it parses");
+            let composed = spec.compose("Open.p", "theorem Open.p.holds : Open.p := trivial\n");
+            assert!(
+                composed
+                    .lean_code
+                    .contains(&format!("def p : Prop := True\n\n{closing}#check")),
                 "{opened}: {}",
                 composed.lean_code
             );
