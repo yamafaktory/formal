@@ -757,6 +757,52 @@ mod induction {
     }
 
     #[test]
+    fn the_learner_assumes_the_history_invariants_lean_kept() {
+        let assumed = RefCell::new(false);
+        let fake = scripted(|code| {
+            if code.contains("#formal_history") {
+                says("formal-learned s.n = 1\n")
+            } else if code.contains("FormalLearn.choose all") {
+                *assumed.borrow_mut() =
+                    code.contains("formal_learned_0 (s : _root_.M.State) : Prop := s.n = 1");
+                says("formal-learned s.n = 0\n")
+            } else if code.contains("FormalLearn.lang") {
+                says("formal-learned [[(0, true)]]\n")
+            } else if code.contains("formal_learned_1") {
+                ok()
+            } else {
+                broken_at(code, "b.formal_step").unwrap_or_else(ok)
+            }
+        });
+        let settled = Checker::new(&fake, table()).learned(&spec(), &["b"], Clauses::Plain);
+        assert_eq!(settled.found, ["s.n = 0", "s.n = 1"]);
+        assert!(*assumed.borrow());
+    }
+
+    #[test]
+    fn the_existential_pass_reuses_the_history_invariants_the_plain_pass_kept() {
+        let histories = RefCell::new(0);
+        let fake = scripted(|code| {
+            if code.contains("#formal_history") {
+                *histories.borrow_mut() += 1;
+                says("formal-learned s.n = 1\n")
+            } else if code.contains("FormalLearn.lang") {
+                says("")
+            } else {
+                broken_at(code, "b.formal_step").unwrap_or_else(ok)
+            }
+        });
+        let checker = Checker::new(&fake, table());
+        for kind in [Clauses::Plain, Clauses::Existential] {
+            assert_eq!(
+                checker.learned(&spec(), &["b"], kind).found,
+                Vec::<String>::new()
+            );
+        }
+        assert_eq!(*histories.borrow(), 1);
+    }
+
+    #[test]
     fn existential_clauses_wait_until_the_plain_ones_failed_for_every_group() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = formal_service::cache::ProofCache::new(

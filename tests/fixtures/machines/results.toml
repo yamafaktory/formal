@@ -143,10 +143,10 @@ open = []
 survives = []
 
 [ShardedKv]
-proved = []
+proved = ["safety"]
 refuted = []
-open = ["safety"]
-survives = [1]
+open = []
+survives = []
 
 [ConsensusEpr]
 proved = ["safety"]

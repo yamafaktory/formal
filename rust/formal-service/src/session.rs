@@ -948,10 +948,7 @@ fn by_learning<V: Verifier>(
         }
         checker.learned(spec, invariants, kind)
     });
-    let Some((extended, definitions)) = (!learned.is_empty())
-        .then(|| spec.with_learned(&learned))
-        .flatten()
-    else {
+    let Some((extended, definitions)) = spec.with_learned(&learned) else {
         return (Vec::new(), Vec::new());
     };
     let names = learned_names(&extended, invariants, &learned);

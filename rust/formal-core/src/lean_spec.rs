@@ -2643,7 +2643,7 @@ impl LeanSpec {
     #[must_use]
     pub fn with_learned(&self, learned: &[String]) -> Option<(Self, String)> {
         let namespace = &self.namespace;
-        let state = self.state()?;
+        let state = self.state().filter(|_| !learned.is_empty())?;
         let names: Vec<String> = (0..learned.len())
             .map(|at| format!("{LEARNED}_{at}"))
             .collect();
@@ -4279,6 +4279,7 @@ mod tests {
         assert!(definitions.contains("def _root_.Counter.formal_learned_0 (s : _root_.Counter.State) : Prop := s.count = 0"), "{definitions}");
         assert!(extended.source.ends_with(&format!("{definitions}\n")));
         assert!(!spec.source.contains("formal_learned"));
+        assert!(spec.with_learned(&[]).is_none());
     }
 
     #[test]
