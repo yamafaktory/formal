@@ -620,24 +620,17 @@ async fn trace_session(
     let traces: Vec<Vec<Step>> = req
         .traces
         .into_iter()
-        .map(|trace| {
-            trace
-                .into_iter()
-                .map(|step| Step {
-                    action: step.action,
-                    state: step.state,
-                })
-                .collect()
-        })
+        .map(|trace| trace.into_iter().map(Step::from).collect())
         .collect();
     tokio::task::spawn_blocking(move || {
-        let session = session.lock().map_err(|_| poisoned())?;
         let spec = session
+            .lock()
+            .map_err(|_| poisoned())?
             .lean_spec
-            .as_ref()
+            .clone()
             .ok_or_else(|| ApiError::bad_request(TraceError::NoMachine.to_string()))?;
         let check =
-            check_traces(&state.runner, &state.cache, spec, &traces).map_err(|e| match e {
+            check_traces(&state.runner, &state.cache, &spec, &traces).map_err(|e| match e {
                 TraceError::Unrun(_) => {
                     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
                 }

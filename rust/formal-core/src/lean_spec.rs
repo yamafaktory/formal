@@ -64,8 +64,7 @@ scoped instance (priority := high) : Lean.FromJson (List Char) := ⟨fun j => (�
 end FormalCompare
 namespace FormalTrace
 def states {σ α : Type} (init : σ) (step : σ → α → σ) (actions : List α) : List σ :=
-  (actions.foldl (fun (acc : σ × List σ) a => let s := step acc.1 a; (s, s :: acc.2))
-    (init, [])).2.reverse
+  (actions.scanl step init).tail
 def report {σ α : Type} [Lean.ToJson σ] [Lean.FromJson α] (init : σ) (step : σ → α → σ)
     (text : String) : String :=
   let answer := match Lean.Json.parse text >>= Lean.fromJson? (α := List α) with
@@ -1677,17 +1676,6 @@ fn evaluation_of(function: &str) -> String {
     )
 }
 
-fn lean_string(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| match c {
-            '\\' => vec!['\\', '\\'],
-            '"' => vec!['\\', '"'],
-            '\n' => vec!['\\', 'n'],
-            c => vec![c],
-        })
-        .collect()
-}
-
 fn blanked(code: &str, imports: &[Import]) -> String {
     let mut kept = String::with_capacity(code.len());
     let mut from = 0;
@@ -1928,12 +1916,9 @@ impl LeanSpec {
     fn trace_of(&self, actions: &str) -> String {
         let namespace = &self.namespace;
         format!(
-            "#eval IO.println (FormalTrace.report (α := {namespace}.{}) {namespace}.init {namespace}.step \"{}\")",
-            self.machine
-                .as_ref()
-                .and_then(|machine| machine.action.as_deref())
-                .unwrap_or_default(),
-            lean_string(actions)
+            "open FormalCompare in\n#eval IO.println (FormalTrace.report (α := {}) {namespace}.init {namespace}.step {})",
+            self.action().unwrap_or_default(),
+            serde_json::Value::String(actions.to_string())
         )
     }
 
@@ -1948,12 +1933,9 @@ impl LeanSpec {
     }
 
     /// The file that runs `step` from `init` along the actions of each trace, and prints the
-    /// states it reaches. Nothing when the spec is not traceable.
+    /// states it reaches.
     #[must_use]
-    pub fn trace_check(&self, traces: &[&str]) -> Option<String> {
-        if !self.traceable() {
-            return None;
-        }
+    pub fn trace_check(&self, traces: &[&str]) -> String {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
@@ -1964,7 +1946,7 @@ impl LeanSpec {
         lines.push(ENCODING.to_string());
         lines.extend(self.trace_lines());
         lines.extend(traces.iter().map(|actions| self.trace_of(actions)));
-        Some(format!("{}\n", lines.join("\n")))
+        format!("{}\n", lines.join("\n"))
     }
 
     /// The cache key of the search for a counterexample to the property `id`.

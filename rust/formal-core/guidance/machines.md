@@ -8,7 +8,7 @@ The check stops after 2000000 states when it runs as a native program, and after
 
 A `code:` line on `step` replays the machine against the code. The session lists `<Namespace>.run` under compare, with one trace of actions per state the bounded walk reached. Replay each trace on the code and send the last state.
 
-A trace recorded from the real system can be checked against the machine. Each step holds an action and the state the system recorded after it, from `init`, in the JSON of the compare inputs. Send the traces to `POST /session/{id}/trace` as `{"traces": [[{"action": ..., "state": ...}]]}`, or pass them to `formal check --trace <file>`. formal runs `step` along the actions and names the first step of each trace where the spec reaches another state.
+A trace recorded from the real system can be checked against the machine. Each step holds an action and the state the system recorded after it, from `init`, in the JSON of the compare inputs. Send the traces to `POST /session/{id}/trace` as `{"traces": [[{"action": ..., "state": ...}]]}`, or pass them to `formal check --trace <file>`. formal runs `step` along the actions and names the first step of each trace where the spec reaches another state. The state must be a type Lean can derive JSON for, so it holds no function. Each recorded state must be exactly the JSON formal prints, `null` fields included.
 
 Actions and states cross in Lean's derived JSON. A structure is an object of its fields, and text a string. A constructor with no argument is its name. One with named arguments is `{"add": {"n": 1}}`, one with one anonymous argument `{"one": 1}`, and one with several `{"two": [2, false]}`. `none` is `null`, and a trace of `Char` actions is a string.
 

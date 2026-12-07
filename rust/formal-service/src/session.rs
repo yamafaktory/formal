@@ -1175,14 +1175,12 @@ pub fn evaluate<V: Verifier>(
     let printed = result.printed();
     let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
     let read = read_evaluation(&missing, &printed).map_err(|unread| {
-        if result.success {
-            CompareError::Evaluation(unread)
-        } else {
-            result.first_error().map_or_else(
-                || CompareError::Unrun(result.output.clone()),
-                |error| CompareError::Evaluation(error.data.clone()),
-            )
-        }
+        unprinted(
+            &result,
+            unread,
+            CompareError::Evaluation,
+            CompareError::Unrun,
+        )
     })?;
     for evaluated in &read {
         cache.save(&spec.answers_key(&evaluated.function), evaluated);
@@ -1230,10 +1228,11 @@ pub struct TraceCheck {
 /// Why traces could not be checked against the spec.
 #[derive(Clone, Debug, Error)]
 pub enum TraceError {
-    /// The spec has no `init`, no computable `step` or no named action type.
+    /// The spec has no `init`, no computable `step` over a named action type, or no invariant
+    /// or temporal property.
     #[error(
         "The spec has no machine to check a trace against: it needs `init`, a computable `step` \
-         and a named action type"
+         over a named action type, and an invariant or a temporal property"
     )]
     NoMachine,
     /// Lean could not read the actions of one trace.
@@ -1250,6 +1249,22 @@ pub enum TraceError {
     /// formal could not run Lean.
     #[error("formal could not run Lean on the spec: {0}")]
     Unrun(String),
+}
+
+fn unprinted<E>(
+    result: &LeanResult,
+    unread: String,
+    evaluation: fn(String) -> E,
+    unrun: fn(String) -> E,
+) -> E {
+    if result.success {
+        evaluation(unread)
+    } else {
+        result.first_error().map_or_else(
+            || unrun(result.output.clone()),
+            |error| evaluation(error.data.clone()),
+        )
+    }
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -1280,36 +1295,28 @@ pub fn check_traces<V: Verifier>(
                 .to_string()
         })
         .collect();
-    let mut states: Vec<Option<Vec<serde_json::Value>>> = actions
+    let keys: Vec<String> = actions
         .iter()
-        .map(|actions| {
-            cache
-                .load::<Stepped>(&spec.trace_key(actions))
-                .map(|stepped| stepped.states)
-        })
+        .map(|actions| spec.trace_key(actions))
+        .collect();
+    let mut states: Vec<Option<Vec<serde_json::Value>>> = keys
+        .iter()
+        .map(|key| cache.load::<Stepped>(key).map(|stepped| stepped.states))
         .collect();
     let missing: Vec<usize> = (0..traces.len()).filter(|&i| states[i].is_none()).collect();
     if !missing.is_empty() {
         let asked: Vec<&str> = missing.iter().map(|&i| actions[i].as_str()).collect();
-        let file = spec.trace_check(&asked).ok_or(TraceError::NoMachine)?;
-        let result = verifier.verify(&file, None);
+        let result = verifier.verify(&spec.trace_check(&asked), None);
         let printed = result.printed();
         let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
         let read = read_traces(asked.len(), &printed).map_err(|unread| {
-            if result.success {
-                TraceError::Evaluation(unread)
-            } else {
-                result.first_error().map_or_else(
-                    || TraceError::Unrun(result.output.clone()),
-                    |error| TraceError::Evaluation(error.data.clone()),
-                )
-            }
+            unprinted(&result, unread, TraceError::Evaluation, TraceError::Unrun)
         })?;
         for (&i, traced) in missing.iter().zip(read) {
             match traced {
                 Traced::States(found) => {
                     cache.save(
-                        &spec.trace_key(&actions[i]),
+                        &keys[i],
                         &Stepped {
                             states: found.clone(),
                         },
@@ -1321,8 +1328,7 @@ pub fn check_traces<V: Verifier>(
         }
     }
     let mut check = TraceCheck::default();
-    for (i, (trace, states)) in traces.iter().zip(states).enumerate() {
-        let states = states.unwrap_or_default();
+    for (i, (trace, states)) in traces.iter().zip(states.into_iter().flatten()).enumerate() {
         match trace
             .iter()
             .zip(&states)

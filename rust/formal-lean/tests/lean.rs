@@ -255,12 +255,10 @@ fn a_trace_runs_the_spec_along_its_actions() {
     let path = dir.path().join("Counter.lean");
     fs::write(&path, COUNTER).expect("the spec is written");
     let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
-    let file = spec
-        .trace_check(&[
-            r#"["inc",{"add":{"n":3}},{"rename":{"s":"a\"b"}}]"#,
-            r#"["jump"]"#,
-        ])
-        .expect("a machine to trace");
+    let file = spec.trace_check(&[
+        r#"["inc",{"add":{"n":3}},{"rename":{"s":"a\"b"}}]"#,
+        r#"["jump"]"#,
+    ]);
     let result = runner.verify(&file, Some(Duration::from_mins(2)));
     let printed = result.printed();
     let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
@@ -276,4 +274,31 @@ fn a_trace_runs_the_spec_along_its_actions() {
         result.output
     );
     assert!(matches!(read[1], Traced::Unread(_)), "{:?}", read[1]);
+}
+
+const TYPED: &str = "namespace Typed\n\nstructure State where\n  seen : List Char\n\ndef init : State := ⟨[]⟩\n\ndef step (s : State) (c : Char) : State := ⟨c :: s.seen⟩\n\ndef short (s : State) : Prop := s.seen.length < 100\n\nend Typed\n";
+
+#[test]
+fn a_trace_of_an_action_type_the_spec_does_not_declare_runs() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Typed.lean");
+    fs::write(&path, TYPED).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let file = spec.trace_check(&[r#"["a","b"]"#]);
+    let result = runner.verify(&file, Some(Duration::from_mins(2)));
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let read = read_traces(1, &printed);
+    assert_eq!(
+        read,
+        Ok(vec![Traced::States(vec![
+            serde_json::json!({ "seen": "a" }),
+            serde_json::json!({ "seen": "ba" }),
+        ])]),
+        "{}",
+        result.output
+    );
 }

@@ -30,6 +30,7 @@ use formal_service::{
         Session,
         Step,
         TraceCheck,
+        TraceError,
         accepted_key,
         check_traces,
         refusal,
@@ -115,12 +116,15 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
     if let Some(file) = paths.inputs {
         write_inputs(&session, file)?;
     }
-    let traced = match (&recorded, session.lean_spec.as_ref()) {
-        (Some(recorded), Some(spec)) => Some(
-            check_traces(&state.runner, &state.cache, spec, recorded).map_err(|e| e.to_string())?,
-        ),
-        _ => None,
-    };
+    let traced = recorded
+        .map(|recorded| {
+            let spec = session
+                .lean_spec
+                .as_ref()
+                .ok_or_else(|| TraceError::NoMachine.to_string())?;
+            check_traces(&state.runner, &state.cache, spec, &recorded).map_err(|e| e.to_string())
+        })
+        .transpose()?;
 
     let files = proof_files(&session, &layout);
     let submitted: Vec<(String, String)> = files
@@ -481,6 +485,7 @@ mod tests {
         property::PropertySpec,
     };
     use formal_service::session::{
+        Departure,
         Idle,
         Reached,
     };
@@ -677,6 +682,29 @@ mod tests {
             "{report}"
         );
         assert!(!passed(&session, None));
+    }
+
+    #[test]
+    fn each_trace_is_listed_in_order_with_its_departure() {
+        let session = session(&[]);
+        let check = TraceCheck {
+            allowed: vec![0, 2],
+            departed: vec![Departure {
+                trace: 1,
+                step: 3,
+                action: json!("inc"),
+                spec: json!({ "count": 4 }),
+                recorded: json!({ "count": 5 }),
+            }],
+        };
+        let report = render(&session, &[], None, Some(&check), &[], None);
+        assert_eq!(
+            report,
+            "✓ trace 0  allowed by the spec\n\
+             ✗ trace 1  departs at step 3, \"inc\": spec {\"count\":4}, trace {\"count\":5}\n\
+             ✓ trace 2  allowed by the spec\n\
+             0 of 0 properties hold, 2 of 3 traces allowed"
+        );
     }
 
     #[test]

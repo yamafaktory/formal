@@ -10,6 +10,7 @@ use formal_service::{
     session::{
         Comparison,
         Session,
+        Step,
         TraceCheck,
     },
 };
@@ -249,6 +250,15 @@ pub struct StepIn {
     pub action: serde_json::Value,
     /// The state the system recorded after the action.
     pub state: serde_json::Value,
+}
+
+impl From<StepIn> for Step {
+    fn from(step: StepIn) -> Self {
+        Self {
+            action: step.action,
+            state: step.state,
+        }
+    }
 }
 
 /// Traces recorded from the real system, each a list of steps from the spec's `init`.

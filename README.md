@@ -518,7 +518,8 @@ action and the state the system recorded after it, from `init`. Send the traces 
 along the actions in Lean and compares each state with the recorded one. A trace whose every
 state matches comes back under `allowed`. Each other trace comes back under `departed`, with
 the first step where the spec reaches another state, its action, the spec's state and the
-recorded one:
+recorded one. The state must be a type Lean can derive JSON for, so it holds no function.
+Each recorded state must be exactly the JSON formal prints, `null` fields included:
 
 ```
 $ formal check Counter.lean --trace trace.json

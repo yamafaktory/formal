@@ -128,8 +128,8 @@
  "guide_machines": {
   "body": {
    "instructions": {
-    "chars": 5922,
-    "sha256": "3f7152a34d0c87974af32b3e1feb74a6656807de1a9865b478d9b314db22ff2f"
+    "chars": 6082,
+    "sha256": "49b78dc91ee0b40f0e09703e0fc8d3cae775427c149296a60df26e60c4ca5ce2"
    },
    "topic": "machines"
   },
@@ -410,7 +410,7 @@
  },
  "trace_without_machine": {
   "body": {
-   "detail": "The spec has no machine to check a trace against: it needs `init`, a computable `step` and a named action type"
+   "detail": "The spec has no machine to check a trace against: it needs `init`, a computable `step` over a named action type, and an invariant or a temporal property"
   },
   "status": 400
  }
