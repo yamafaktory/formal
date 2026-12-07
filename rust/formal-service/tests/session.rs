@@ -18,11 +18,14 @@ use formal_core::{
         PropertySpec,
     },
 };
-use formal_lean::verifier::{
-    BatchEntry,
-    LeanError,
-    LeanResult,
-    Pos,
+use formal_lean::{
+    run::Captured,
+    verifier::{
+        BatchEntry,
+        LeanError,
+        LeanResult,
+        Pos,
+    },
 };
 use formal_service::{
     cache::ProofCache,
@@ -77,6 +80,8 @@ struct Fake {
     result: Option<LeanResult>,
     answers: Vec<(String, LeanResult)>,
     without_mathlib: bool,
+    computed: Option<Captured>,
+    programs: RefCell<Vec<String>>,
     calls: RefCell<usize>,
     seen: RefCell<Vec<String>>,
 }
@@ -138,6 +143,11 @@ impl Verifier for Fake {
             || self.result.clone().unwrap_or_default(),
             |(_, result)| result.clone(),
         )
+    }
+
+    fn compute(&self, program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
+        self.programs.borrow_mut().push(program.to_string());
+        self.computed.clone()
     }
 
     fn missing_import(&self, lean_code: &str) -> Option<String> {
@@ -1300,6 +1310,116 @@ mod exploring {
             .open_spec(&fake, &cache, lean_spec(&dir))
             .expect("the spec compares nothing");
         assert_eq!(explorations(&fake), 1);
+    }
+
+    fn compiled(stdout: &str, code: i32) -> Fake {
+        Fake {
+            computed: Some(Captured {
+                code: Some(code),
+                stdout: stdout.to_string(),
+                stderr: String::new(),
+                timed_out: false,
+            }),
+            ..printing(&[])
+        }
+    }
+
+    fn programs(fake: &Fake) -> usize {
+        fake.programs.borrow().len()
+    }
+
+    #[test]
+    fn a_native_walk_answers_and_the_interpreter_never_runs() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = compiled(
+            "formal-bounded Bounded.count_at_most_two.always bounded 10 3\u{1e}formal-bounded Bounded.count_below_two.always falsified [Bounded.Action.inc,\n Bounded.Action.inc]\u{1e}formal-bounded Bounded.step idle 10 3\u{1e}",
+            0,
+        );
+        let sessions = Sessions::default();
+        let session = sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        {
+            let session = session.lock().expect("a fresh session");
+            assert_eq!(session.bounded.len(), 1);
+            let [refutation] = session.refuted.as_slice() else {
+                panic!("one refutation, got {:?}", session.refuted);
+            };
+            assert_eq!(
+                refutation.counterexample,
+                ["actions := [Bounded.Action.inc,\n Bounded.Action.inc]"]
+            );
+        }
+        sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        assert_eq!((programs(&fake), explorations(&fake)), (1, 0));
+    }
+
+    #[test]
+    fn a_program_that_fails_leaves_the_walk_to_the_interpreter() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = Fake {
+            computed: compiled("", 1).computed,
+            ..printing(&["formal-bounded Bounded.count_at_most_two.always bounded 10 3\n"])
+        };
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        assert_eq!(session.lock().expect("a fresh session").bounded.len(), 1);
+        assert_eq!((programs(&fake), explorations(&fake)), (1, 1));
+    }
+
+    #[test]
+    fn a_native_walk_that_timed_out_leaves_what_it_did_not_finish_to_the_interpreter() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let mut fake = printing(&[
+            "formal-bounded Bounded.count_below_two.always falsified [Bounded.Action.inc, Bounded.Action.inc]\n",
+        ]);
+        fake.computed = Some(Captured {
+            code: None,
+            stdout: "formal-bounded Bounded.count_at_most_two.always bounded 10 3\u{1e}formal-bounded Bounded.count_below_two.always falsified [Bounded.Action.inc".to_string(),
+            stderr: String::new(),
+            timed_out: true,
+        });
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(session.bounded.len(), 1);
+        let [refutation] = session.refuted.as_slice() else {
+            panic!("one refutation, got {:?}", session.refuted);
+        };
+        assert_eq!(
+            refutation.counterexample,
+            ["actions := [Bounded.Action.inc, Bounded.Action.inc]"]
+        );
+        assert_eq!((programs(&fake), explorations(&fake)), (1, 1));
+    }
+
+    #[test]
+    fn an_answer_the_interpreter_budget_cut_gives_way_to_a_native_walk() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let interpreted =
+            printing(&["formal-bounded Bounded.count_at_most_two.always bounded 3 100001\n"]);
+        let sessions = Sessions::default();
+        sessions
+            .open_spec(&interpreted, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let native = compiled(
+            "formal-bounded Bounded.count_at_most_two.always bounded 10 3\u{1e}",
+            0,
+        );
+        let session = sessions
+            .open_spec(&native, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let bounded = session.lock().expect("a fresh session").bounded.clone();
+        assert_eq!(
+            (bounded[0].depth, bounded[0].states, programs(&native)),
+            (10, 3, 1)
+        );
     }
 
     #[test]

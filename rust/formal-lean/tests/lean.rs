@@ -13,7 +13,13 @@ use std::{
     time::Duration,
 };
 
-use formal_core::hints::Table;
+use formal_core::{
+    hints::Table,
+    lean_spec::{
+        LeanSpec,
+        read_exploration,
+    },
+};
 use formal_lean::{
     env::Env,
     run::Runner,
@@ -197,4 +203,41 @@ fn a_native_program_runs_where_lean_runs_unconfined() {
     };
     assert_eq!(run(Mode::Auto).as_deref(), Some("told"));
     assert_eq!(run(Mode::Required), None);
+}
+
+const EVERY: &str = "import Formal.Temporal\n\nnamespace Every\n\nabbrev State := Fin 3\n\ninductive Action where\n  | inc\n\ndef init : State := ⟨0, by decide⟩\n\ndef step (s : State) : Action → State\n  | .inc => if h : s.val + 1 < 3 then ⟨s.val + 1, h⟩ else s\n\ndef small (s : State) : Prop := s.val < 3\n\ndef top : Prop := Temporal.reachable init step (fun s => s.val = 2)\n\ndef comes : Prop :=\n  Temporal.eventually init step (Temporal.fair Action.inc) (fun s => s.val = 2)\n\ndef settles : Prop := Temporal.stable (fun _ => True) step (fun s => s.val = 2)\n\nend Every\n";
+
+#[test]
+fn a_native_walk_answers_every_kind_of_property() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Every.lean");
+    fs::write(&path, EVERY).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let mut ids = spec.explorable();
+    ids.extend(spec.stepped());
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(
+        ids,
+        [
+            "Every.small.always",
+            "Every.comes",
+            "Every.top",
+            "Every.settles",
+            "Every.step"
+        ]
+    );
+    let program = spec.exploration_program(&ids).expect("a program");
+    let ran = runner
+        .compute(&program.lean_code, "", Duration::from_mins(2))
+        .expect("the program builds");
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
+    let answered: Vec<String> = read_exploration(&program, &records)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(answered, ids, "{}", ran.stdout);
 }
