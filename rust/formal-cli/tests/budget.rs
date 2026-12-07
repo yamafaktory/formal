@@ -53,6 +53,9 @@ fn check(case: &Path, scratch: &Path) -> (String, Option<i32>) {
     if case.join("answers.json").is_file() {
         command.args(["--answers", "answers.json"]);
     }
+    if case.join("trace.json").is_file() {
+        command.args(["--trace", "trace.json"]);
+    }
     let output = command.output().expect("formal runs");
     (
         String::from_utf8(output.stdout).expect("the output is text"),

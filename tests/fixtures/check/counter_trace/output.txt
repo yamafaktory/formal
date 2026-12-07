@@ -1,0 +1,5 @@
+✓ Counter.even.always  verified by formal's own tactics
+  held in every state up to depth 10 (21 states)
+✓ trace 0  allowed by the spec
+✗ trace 1  departs at step 1, "twice": spec {"count":4}, trace {"count":5}
+1 of 1 properties hold, 1 of 2 traces allowed

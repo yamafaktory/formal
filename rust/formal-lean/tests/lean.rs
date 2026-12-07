@@ -17,7 +17,9 @@ use formal_core::{
     hints::Table,
     lean_spec::{
         LeanSpec,
+        Traced,
         read_exploration,
+        read_traces,
     },
 };
 use formal_lean::{
@@ -240,4 +242,38 @@ fn a_native_walk_answers_every_kind_of_property() {
         .map(|(id, _)| id)
         .collect();
     assert_eq!(answered, ids, "{}", ran.stdout);
+}
+
+const COUNTER: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n  name : List Char\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n  | rename (s : List Char)\n\ndef init : State := ⟨0, []⟩\n\ndef step (s : State) : Action → State\n  | .inc => { s with count := s.count + 1 }\n  | .add n => { s with count := s.count + n }\n  | .rename t => { s with name := t }\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";
+
+#[test]
+fn a_trace_runs_the_spec_along_its_actions() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Counter.lean");
+    fs::write(&path, COUNTER).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let file = spec
+        .trace_check(&[
+            r#"["inc",{"add":{"n":3}},{"rename":{"s":"a\"b"}}]"#,
+            r#"["jump"]"#,
+        ])
+        .expect("a machine to trace");
+    let result = runner.verify(&file, Some(Duration::from_mins(2)));
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let read = read_traces(2, &printed).expect("an answer for each trace");
+    assert_eq!(
+        read[0],
+        Traced::States(vec![
+            serde_json::json!({ "count": 1, "name": "" }),
+            serde_json::json!({ "count": 4, "name": "" }),
+            serde_json::json!({ "count": 4, "name": "a\"b" }),
+        ]),
+        "{}",
+        result.output
+    );
+    assert!(matches!(read[1], Traced::Unread(_)), "{:?}", read[1]);
 }

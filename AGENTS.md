@@ -43,7 +43,7 @@ anything the cache key touches — reaching for `str::lines` or
 Five things decide whether a change is allowed to land. All are data, and none of
 them mention an implementation.
 
-- `tests/conformance/golden/responses.json` — the HTTP surface. 40 steps, status
+- `tests/conformance/golden/responses.json` — the HTTP surface. 42 steps, status
   codes everywhere including the refusals, bodies where formal writes them.
   Driven by `formal-server/tests/conformance.rs`, which can also judge an
   already-running server:
@@ -168,6 +168,10 @@ the depth it finished, and Lean proves a list of
 constructors complete before the walk uses it. A `code:` line on `step` makes `<Namespace>.run` a
 compared function: its inputs are one trace per reached state, from the same walk, and
 the evaluation derives `Lean.ToJson` for the spec's types.
+
+`LeanSpec::trace_check` builds one file that runs `step` from `init` along the actions of each
+trace and prints the states. `check_traces` compares them with the states the trace records,
+and caches the states of each trace.
 
 `LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and
 runs it, and the session runs the interpreter file only when there is no program or the program

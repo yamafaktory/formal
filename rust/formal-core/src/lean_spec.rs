@@ -51,6 +51,29 @@ scoped instance (priority := high) : Lean.ToJson Char := ⟨fun c => Lean.Json.s
 scoped instance (priority := high) : Lean.ToJson (List Char) := ⟨fun s => Lean.Json.str (String.ofList s)⟩
 end FormalCompare";
 
+/// What starts each line the trace check prints, before the states of one trace.
+pub const TRACE_MARK: &str = "formal-trace";
+
+const TRACE_HELPERS: &str = "namespace FormalCompare
+scoped instance (priority := high) : Lean.FromJson Char := ⟨fun j => do
+  let s ← j.getStr?
+  match s.toList with
+  | [c] => pure c
+  | _ => throw s!\"expected one character, got {s}\"⟩
+scoped instance (priority := high) : Lean.FromJson (List Char) := ⟨fun j => (·.toList) <$> j.getStr?⟩
+end FormalCompare
+namespace FormalTrace
+def states {σ α : Type} (init : σ) (step : σ → α → σ) (actions : List α) : List σ :=
+  (actions.foldl (fun (acc : σ × List σ) a => let s := step acc.1 a; (s, s :: acc.2))
+    (init, [])).2.reverse
+def report {σ α : Type} [Lean.ToJson σ] [Lean.FromJson α] (init : σ) (step : σ → α → σ)
+    (text : String) : String :=
+  let answer := match Lean.Json.parse text >>= Lean.fromJson? (α := List α) with
+    | .ok actions => Lean.Json.mkObj [(\"states\", Lean.toJson (states init step actions))]
+    | .error e => Lean.Json.mkObj [(\"unread\", Lean.Json.str e)]
+  s!\"formal-trace {answer.compress}\"
+end FormalTrace";
+
 const SEARCH_IMPORT: &str = "Plausible";
 
 const ALWAYS: &str = "always";
@@ -1654,6 +1677,17 @@ fn evaluation_of(function: &str) -> String {
     )
 }
 
+fn lean_string(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| match c {
+            '\\' => vec!['\\', '\\'],
+            '"' => vec!['\\', '"'],
+            '\n' => vec!['\\', 'n'],
+            c => vec![c],
+        })
+        .collect()
+}
+
 fn blanked(code: &str, imports: &[Import]) -> String {
     let mut kept = String::with_capacity(code.len());
     let mut from = 0;
@@ -1870,6 +1904,67 @@ impl LeanSpec {
         lines.extend(replay);
         lines.extend(functions.iter().map(|function| evaluation_of(function)));
         format!("{}\n", lines.join("\n"))
+    }
+
+    /// Whether a trace can be checked against the spec: it defines `init`, a computable `step`
+    /// and a named action type.
+    #[must_use]
+    pub fn traceable(&self) -> bool {
+        self.machine
+            .as_ref()
+            .is_some_and(|machine| machine.init && machine.computable && machine.action.is_some())
+    }
+
+    fn trace_lines(&self) -> Vec<String> {
+        std::iter::once(TRACE_HELPERS.to_string())
+            .chain(self.deriving(
+                self.machine.as_ref(),
+                &["Lean.ToJson", "Lean.FromJson"],
+                "open FormalCompare in ",
+            ))
+            .collect()
+    }
+
+    fn trace_of(&self, actions: &str) -> String {
+        let namespace = &self.namespace;
+        format!(
+            "#eval IO.println (FormalTrace.report (α := {namespace}.{}) {namespace}.init {namespace}.step \"{}\")",
+            self.machine
+                .as_ref()
+                .and_then(|machine| machine.action.as_deref())
+                .unwrap_or_default(),
+            lean_string(actions)
+        )
+    }
+
+    /// The cache key of the states the spec reaches along `actions`, a JSON list of actions.
+    #[must_use]
+    pub fn trace_key(&self, actions: &str) -> String {
+        let helpers = std::iter::once(ENCODING.to_string())
+            .chain(self.trace_lines())
+            .collect::<Vec<_>>()
+            .join("\n");
+        lean_spec_answers_key(&self.source, &helpers, &self.trace_of(actions))
+    }
+
+    /// The file that runs `step` from `init` along the actions of each trace, and prints the
+    /// states it reaches. Nothing when the spec is not traceable.
+    #[must_use]
+    pub fn trace_check(&self, traces: &[&str]) -> Option<String> {
+        if !self.traceable() {
+            return None;
+        }
+        let spec = self.source.trim_start_matches('\u{feff}');
+        let spec_imports = imports(spec);
+        let mut lines = import_lines(
+            std::iter::once(EVALUATION_IMPORT)
+                .chain(spec_imports.iter().map(|import| import.module.as_str())),
+        );
+        lines.push(blanked(spec, &spec_imports));
+        lines.push(ENCODING.to_string());
+        lines.extend(self.trace_lines());
+        lines.extend(traces.iter().map(|actions| self.trace_of(actions)));
+        Some(format!("{}\n", lines.join("\n")))
     }
 
     /// The cache key of the search for a counterexample to the property `id`.
@@ -3274,6 +3369,50 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
             .collect(),
         issue: issue.to_string(),
     })
+}
+
+/// What the trace check printed for one trace.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Traced {
+    /// The state after each action.
+    States(Vec<serde_json::Value>),
+    /// Why Lean could not read the actions.
+    Unread(String),
+}
+
+/// What the trace check printed, one answer per trace.
+///
+/// # Errors
+///
+/// What is wrong, when the check printed another number of answers than `count`, or an
+/// answer that is not JSON.
+pub fn read_traces(count: usize, printed: &[&str]) -> Result<Vec<Traced>, String> {
+    let mark = format!("{TRACE_MARK} ");
+    let read: Vec<Traced> = printed
+        .iter()
+        .filter_map(|line| line.strip_prefix(&mark))
+        .map(|line| {
+            let answer: serde_json::Value = serde_json::from_str(line.trim_end())
+                .map_err(|e| format!("the trace check printed something else than JSON: {e}"))?;
+            match (answer.get("states"), answer.get("unread")) {
+                (Some(serde_json::Value::Array(states)), None) => {
+                    Ok(Traced::States(states.clone()))
+                }
+                (None, Some(serde_json::Value::String(reason))) => {
+                    Ok(Traced::Unread(reason.clone()))
+                }
+                _ => Err(format!("the trace check printed {answer}")),
+            }
+        })
+        .collect::<Result<_, String>>()?;
+    if read.len() == count {
+        Ok(read)
+    } else {
+        Err(format!(
+            "the trace check printed {} answers for {count} traces",
+            read.len()
+        ))
+    }
 }
 
 /// The answers the evaluation of `compared` printed, one per function.

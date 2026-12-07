@@ -128,8 +128,8 @@
  "guide_machines": {
   "body": {
    "instructions": {
-    "chars": 5470,
-    "sha256": "3f7a33e554a6cbb58b61353555b0133f94a6788ec87213dd301e54d121183df6"
+    "chars": 5922,
+    "sha256": "3f7152a34d0c87974af32b3e1feb74a6656807de1a9865b478d9b314db22ff2f"
    },
    "topic": "machines"
   },
@@ -401,5 +401,17 @@
    "detail": "No such session: 0000000000000000"
   },
   "status": 404
+ },
+ "trace_on_unknown_session": {
+  "body": {
+   "detail": "No such session: 0000000000000000"
+  },
+  "status": 404
+ },
+ "trace_without_machine": {
+  "body": {
+   "detail": "The spec has no machine to check a trace against: it needs `init`, a computable `step` and a named action type"
+  },
+  "status": 400
  }
 }

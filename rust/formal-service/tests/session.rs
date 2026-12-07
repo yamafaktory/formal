@@ -1799,3 +1799,133 @@ mod the_spec_alone {
         }
     }
 }
+
+mod tracing {
+    use std::fs;
+
+    use formal_service::session::{
+        Step,
+        TraceError,
+        check_traces,
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    const SPEC: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .add n => ⟨s.count + n⟩\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";
+
+    fn lean_spec(dir: &TempDir, text: &str) -> LeanSpec {
+        let path = dir.path().join("Counter.lean");
+        fs::write(&path, text).expect("the spec is written");
+        LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads")
+    }
+
+    fn printing(data: &[&str]) -> Fake {
+        let output: Vec<String> = data
+            .iter()
+            .map(|data| json!({ "severity": "information", "data": data }).to_string())
+            .collect();
+        Fake {
+            result: Some(LeanResult {
+                success: true,
+                output: output.join("\n"),
+                errors: Vec::new(),
+                ..LeanResult::default()
+            }),
+            ..Fake::default()
+        }
+    }
+
+    fn step(action: serde_json::Value, count: u32) -> Step {
+        Step {
+            action,
+            state: json!({ "count": count }),
+        }
+    }
+
+    fn traces() -> Vec<Vec<Step>> {
+        vec![
+            vec![step(json!("inc"), 1), step(json!({ "add": { "n": 2 } }), 3)],
+            vec![step(json!("inc"), 1), step(json!("inc"), 3)],
+        ]
+    }
+
+    const PRINTED: [&str; 2] = [
+        "formal-trace {\"states\":[{\"count\":1},{\"count\":3}]}\n",
+        "formal-trace {\"states\":[{\"count\":1},{\"count\":2}]}\n",
+    ];
+
+    #[test]
+    fn a_trace_the_spec_allows_passes_and_one_that_departs_names_its_step() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = printing(&PRINTED);
+        let check = check_traces(&fake, &cache(&dir), &lean_spec(&dir, SPEC), &traces())
+            .expect("Lean read both traces");
+        assert_eq!(check.allowed, [0]);
+        let [departure] = check.departed.as_slice() else {
+            panic!("one departure, got {:?}", check.departed);
+        };
+        assert_eq!(
+            (departure.trace, departure.step, &departure.action),
+            (1, 1, &json!("inc"))
+        );
+        assert_eq!(
+            (&departure.spec, &departure.recorded),
+            (&json!({ "count": 2 }), &json!({ "count": 3 }))
+        );
+        let file = fake.seen.borrow()[0].clone();
+        assert!(
+            file.contains("deriving instance Lean.FromJson for Counter.Action"),
+            "{file}"
+        );
+        assert!(
+            file.contains("[\\\"inc\\\",{\\\"add\\\":{\\\"n\\\":2}}]"),
+            "{file}"
+        );
+    }
+
+    #[test]
+    fn a_checked_trace_runs_lean_once() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir, SPEC);
+        let fake = printing(&PRINTED);
+        let first = check_traces(&fake, &cache, &spec, &traces()).expect("Lean read both");
+        let again = check_traces(&fake, &cache, &spec, &traces()).expect("the cache answers");
+        assert_eq!(first, again);
+        assert_eq!(*fake.calls.borrow(), 1);
+    }
+
+    #[test]
+    fn an_action_lean_cannot_read_names_its_trace() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = printing(&[
+            PRINTED[0],
+            "formal-trace {\"unread\":\"no inductive constructor matched\"}\n",
+        ]);
+        let refused = check_traces(&fake, &cache(&dir), &lean_spec(&dir, SPEC), &traces());
+        let Err(TraceError::Unread { trace, reason }) = refused else {
+            panic!("an unread trace, got {refused:?}");
+        };
+        assert_eq!(
+            (trace, reason.as_str()),
+            (1, "no inductive constructor matched")
+        );
+    }
+
+    #[test]
+    fn a_spec_without_init_has_no_machine_to_check() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = printing(&[]);
+        let spec = lean_spec(
+            &dir,
+            &SPEC.replace(
+                "def init : State := ⟨0⟩\n\n",
+                "def fixed : Prop := ∀ n : Nat, n = n\n\n",
+            ),
+        );
+        let refused = check_traces(&fake, &cache(&dir), &spec, &traces());
+        assert!(matches!(refused, Err(TraceError::NoMachine)), "{refused:?}");
+        assert_eq!(*fake.calls.borrow(), 0);
+    }
+}

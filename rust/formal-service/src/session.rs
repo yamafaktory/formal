@@ -37,10 +37,12 @@ use formal_core::{
         Inductive,
         LeanSpec,
         Refutation,
+        Traced,
         read_evaluation,
         read_exploration,
         read_induction,
         read_search,
+        read_traces,
     },
     proof_cache::sha256_hex,
     property::{
@@ -1190,6 +1192,153 @@ pub fn evaluate<V: Verifier>(
         .into_iter()
         .filter_map(|found| found.or_else(|| read.next()))
         .collect())
+}
+
+/// One step of a trace recorded from the real system.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct Step {
+    /// The action, in the JSON formal prints for the spec's actions.
+    pub action: serde_json::Value,
+    /// The state the system recorded after the action.
+    pub state: serde_json::Value,
+}
+
+/// The first step of a trace where the spec reaches another state than the one recorded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Departure {
+    /// The trace, counted from 0.
+    pub trace: usize,
+    /// The step, counted from 0.
+    pub step: usize,
+    /// The action of that step.
+    pub action: serde_json::Value,
+    /// The state the spec reaches.
+    pub spec: serde_json::Value,
+    /// The state the trace records.
+    pub recorded: serde_json::Value,
+}
+
+/// What came of checking traces against the spec.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TraceCheck {
+    /// The traces whose every state is the one the spec reaches.
+    pub allowed: Vec<usize>,
+    /// The other traces, each with its first departure.
+    pub departed: Vec<Departure>,
+}
+
+/// Why traces could not be checked against the spec.
+#[derive(Clone, Debug, Error)]
+pub enum TraceError {
+    /// The spec has no `init`, no computable `step` or no named action type.
+    #[error(
+        "The spec has no machine to check a trace against: it needs `init`, a computable `step` \
+         and a named action type"
+    )]
+    NoMachine,
+    /// Lean could not read the actions of one trace.
+    #[error("Trace {trace}: Lean could not read its actions: {reason}")]
+    Unread {
+        /// The trace, counted from 0.
+        trace: usize,
+        /// What Lean said.
+        reason: String,
+    },
+    /// Lean did not print the states.
+    #[error("Lean could not run the spec on the traces: {0}")]
+    Evaluation(String),
+    /// formal could not run Lean.
+    #[error("formal could not run Lean on the spec: {0}")]
+    Unrun(String),
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Stepped {
+    states: Vec<serde_json::Value>,
+}
+
+/// Check each trace against the spec: run `step` from `init` along its actions, and compare
+/// each state with the recorded one. The states of each trace are cached, and the traces the
+/// cache misses run in one Lean file.
+///
+/// # Errors
+///
+/// The [`TraceError`] that says why the traces could not be checked.
+pub fn check_traces<V: Verifier>(
+    verifier: &V,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    traces: &[Vec<Step>],
+) -> Result<TraceCheck, TraceError> {
+    if !spec.traceable() {
+        return Err(TraceError::NoMachine);
+    }
+    let actions: Vec<String> = traces
+        .iter()
+        .map(|trace| {
+            serde_json::Value::Array(trace.iter().map(|step| step.action.clone()).collect())
+                .to_string()
+        })
+        .collect();
+    let mut states: Vec<Option<Vec<serde_json::Value>>> = actions
+        .iter()
+        .map(|actions| {
+            cache
+                .load::<Stepped>(&spec.trace_key(actions))
+                .map(|stepped| stepped.states)
+        })
+        .collect();
+    let missing: Vec<usize> = (0..traces.len()).filter(|&i| states[i].is_none()).collect();
+    if !missing.is_empty() {
+        let asked: Vec<&str> = missing.iter().map(|&i| actions[i].as_str()).collect();
+        let file = spec.trace_check(&asked).ok_or(TraceError::NoMachine)?;
+        let result = verifier.verify(&file, None);
+        let printed = result.printed();
+        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+        let read = read_traces(asked.len(), &printed).map_err(|unread| {
+            if result.success {
+                TraceError::Evaluation(unread)
+            } else {
+                result.first_error().map_or_else(
+                    || TraceError::Unrun(result.output.clone()),
+                    |error| TraceError::Evaluation(error.data.clone()),
+                )
+            }
+        })?;
+        for (&i, traced) in missing.iter().zip(read) {
+            match traced {
+                Traced::States(found) => {
+                    cache.save(
+                        &spec.trace_key(&actions[i]),
+                        &Stepped {
+                            states: found.clone(),
+                        },
+                    );
+                    states[i] = Some(found);
+                }
+                Traced::Unread(reason) => return Err(TraceError::Unread { trace: i, reason }),
+            }
+        }
+    }
+    let mut check = TraceCheck::default();
+    for (i, (trace, states)) in traces.iter().zip(states).enumerate() {
+        let states = states.unwrap_or_default();
+        match trace
+            .iter()
+            .zip(&states)
+            .position(|(step, spec)| step.state != *spec)
+        {
+            Some(at) => check.departed.push(Departure {
+                trace: i,
+                step: at,
+                action: trace[at].action.clone(),
+                spec: states[at].clone(),
+                recorded: trace[at].state.clone(),
+            }),
+            None => check.allowed.push(i),
+        }
+    }
+    Ok(check)
 }
 
 /// The open sessions.

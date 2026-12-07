@@ -83,6 +83,11 @@ enum Action {
         /// Write the inputs of each compared function here, as `{"<function>": [inputs]}`.
         #[arg(long)]
         inputs: Option<PathBuf>,
+        #[arg(
+            long,
+            help = "Traces from the real system, as [[{\"action\": ..., \"state\": ...}]], each from init"
+        )]
+        trace: Option<PathBuf>,
     },
 
     #[command(about = "Print how to use formal, for an agent to read")]
@@ -232,6 +237,7 @@ fn main() -> ExitCode {
             proofs,
             answers,
             inputs,
+            trace,
         } => check::run(
             &env,
             &check::Paths {
@@ -239,6 +245,7 @@ fn main() -> ExitCode {
                 proofs: &proofs,
                 answers: answers.as_deref(),
                 inputs: inputs.as_deref(),
+                trace: trace.as_deref(),
             },
         ),
         Action::Guide { topic } => {
