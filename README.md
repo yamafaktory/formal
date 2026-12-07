@@ -1037,7 +1037,7 @@ Three data files decide whether a change may land:
 - `tests/fixtures/cache_keys.toml` pins the digest that files each cached proof.
 - `tests/fixtures/hint_corpus.toml` pins every hint.
 
-See `CLAUDE.md` for how to change them.
+See `AGENTS.md` for how to change them.
 
 ### Updating Lean dependencies
 

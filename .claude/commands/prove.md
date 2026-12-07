@@ -10,7 +10,7 @@ Target for this run: **$ARGUMENTS** — if that is empty, take the first pure fu
 no spec covers yet. **One target per run.** Stop when it is done
 rather than moving on; a long run costs more than two short ones and reviews worse.
 
-Read `README.md` §"Driving formal from an agent" and `CLAUDE.md` first. The guide served
+Read `README.md` §"Driving formal from an agent" and `AGENTS.md` first. The guide served
 over HTTP is the authority on the workflow — this file only says what is already done,
 what to aim at, and what not to break.
 
@@ -18,7 +18,7 @@ what to aim at, and what not to break.
 
 formal's own properties live in Lean specs: `spec/` holds one spec per module, named after
 it, with the proofs in `proofs/<Namespace>/`. Read the spec of your module before you write
-a property, and do not restate one. See `CLAUDE.md` §"Specs".
+a property, and do not restate one. See `AGENTS.md` §"Specs".
 
 ## Running it
 
@@ -84,7 +84,7 @@ filesystem; the sandbox; the server wiring. Not pure, not provable, not the poin
 - **Turn count is the cost** (~$0.11/turn here; context re-reads dominate, not payload).
   Read a file once. Do not re-extract properties you have already written.
 - Before finishing, from `rust/`: `cargo +stable test --workspace --locked`, and the two
-  spec tests in `CLAUDE.md` §"Lean". Nothing you wrote should have touched the Rust, and
+  spec tests in `AGENTS.md` §"Lean". Nothing you wrote should have touched the Rust, and
   this is how you find out that it did.
 - **Do not commit.** Stage the spec and the `.lean` proofs, and hand over a commit
   message — the human commits.

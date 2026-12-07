@@ -89,7 +89,7 @@ partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String))
     return none
   | _ => return none
 
-def together : Nat := 4
+def together : Nat := 5
 
 structure Shape where
   counts : Array Nat

@@ -7,9 +7,13 @@
 //! caller's bill down: a malformed proof must never cost a Mathlib import, and an
 //! outcome must never carry the full Lean output.
 
-use std::time::{
-    Duration,
-    Instant,
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use formal_core::{
@@ -18,6 +22,7 @@ use formal_core::{
         Broken,
         Clauses,
         LeanSpec,
+        Search,
         declared_theorems,
         read_finite,
         read_learned,
@@ -283,6 +288,22 @@ fn answered(result: &LeanResult) -> bool {
         .is_some_and(|error| error.position().0.is_some_and(|line| line > 0))
 }
 
+fn unbroken(search: &Search, result: &LeanResult) -> Vec<String> {
+    let broken: Vec<u32> = result
+        .errors
+        .iter()
+        .filter_map(|error| error.position().0)
+        .collect();
+    let next = |at: usize| search.lines.get(at + 1).map_or(u32::MAX, |(_, line)| *line);
+    search
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(at, (_, start))| !broken.iter().any(|line| line >= start && *line < next(*at)))
+        .map(|(_, (name, _))| name.clone())
+        .collect()
+}
+
 fn induction_timeout(invariants: usize) -> Duration {
     AUTO_TACTIC_TIMEOUT + INVARIANT_TIMEOUT * u32::try_from(invariants).unwrap_or(u32::MAX)
 }
@@ -401,6 +422,7 @@ impl Verifier for formal_lean::run::Runner {
 pub struct Checker<'a, V: Verifier> {
     verifier: &'a V,
     table: &'a Table,
+    assumed: RefCell<HashMap<String, Vec<String>>>,
 }
 
 struct Composing<'a, V: Verifier> {
@@ -471,7 +493,11 @@ impl<'a, V: Verifier> Checker<'a, V> {
     /// A checker over a given verifier and hint table.
     #[must_use]
     pub fn new(verifier: &'a V, table: &'a Table) -> Self {
-        Self { verifier, table }
+        Self {
+            verifier,
+            table,
+            assumed: RefCell::default(),
+        }
     }
 
     /// Check one proof of a property of `spec`, with the spec put before it for Lean.
@@ -542,37 +568,29 @@ impl<'a, V: Verifier> Checker<'a, V> {
     #[must_use]
     pub fn kept(&self, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
         let mut kept: Vec<String> = invariants.iter().map(ToString::to_string).collect();
+        let mut starting = true;
         while !kept.is_empty() {
             let names: Vec<&str> = kept.iter().map(String::as_str).collect();
-            let steps = spec.steps(&names);
+            let search = if starting {
+                spec.starts(&names)
+            } else {
+                spec.steps(&names)
+            };
             let result = self
                 .verifier
-                .verify(&steps.lean_code, Some(induction_timeout(names.len())));
-            if result.success {
-                break;
-            }
-            let broken: Vec<u32> = result
-                .errors
-                .iter()
-                .filter_map(|error| error.position().0)
-                .collect();
-            let next = |at: usize| steps.lines.get(at + 1).map_or(u32::MAX, |(_, line)| *line);
-            let still: Vec<String> = steps
-                .lines
-                .iter()
-                .enumerate()
-                .filter(|(at, (_, start))| {
-                    !broken.iter().any(|line| line >= start && *line < next(*at))
-                })
-                .map(|(_, (name, _))| name.clone())
-                .collect();
-            if still.len() == kept.len() {
+                .verify(&search.lean_code, Some(induction_timeout(names.len())));
+            let still = unbroken(&search, &result);
+            if still.len() == kept.len() && !result.success {
                 return Settled {
                     found: Vec::new(),
                     by_lean: answered(&result),
                 };
             }
+            if still.len() == kept.len() && !starting {
+                break;
+            }
             kept = still;
+            starting = false;
         }
         Settled {
             found: kept,
@@ -676,7 +694,53 @@ impl<'a, V: Verifier> Checker<'a, V> {
             found: Vec::new(),
             by_lean,
         };
-        let program = spec.program(invariants, kind);
+        let mut by_lean = true;
+        let held =
+            |chosen: &[String], by_lean: &mut bool| -> Result<Settled<Vec<String>>, Vec<String>> {
+                let Some((extended, _)) = spec.with_learned(chosen) else {
+                    return Err(Vec::new());
+                };
+                let names = learned_names(&extended, invariants, chosen);
+                let kept = self.kept(&extended, &names);
+                *by_lean &= kept.by_lean;
+                let holds = |name: &&str| kept.found.iter().any(|known| known == name);
+                let found = names
+                    .iter()
+                    .skip(invariants.len())
+                    .zip(chosen)
+                    .filter(|(name, _)| holds(name))
+                    .map(|(_, clause)| clause.clone())
+                    .collect();
+                if invariants.iter().all(holds) {
+                    Ok(Settled {
+                        found,
+                        by_lean: true,
+                    })
+                } else {
+                    Err(found)
+                }
+            };
+        let key = format!("{}\n{}", invariants.join(" "), spec.source);
+        let known = self.assumed.borrow().get(&key).cloned();
+        let assumed = if let Some(assumed) = known {
+            assumed
+        } else {
+            let history = self.ask(spec.history());
+            by_lean &= history.by_lean;
+            match held(&history.found, &mut by_lean) {
+                Ok(proved) => return proved,
+                Err(assumed) => {
+                    if by_lean {
+                        self.assumed.borrow_mut().insert(key, assumed.clone());
+                    }
+                    assumed
+                }
+            }
+        };
+        let extended = spec.with_learned(&assumed);
+        let base = extended.as_ref().map_or(spec, |(extended, _)| extended);
+        let goals = learned_names(base, invariants, &assumed);
+        let program = base.program(&goals, kind);
         let stage = |stage: &str, size: u32, clauses: &str, file: &dyn Fn() -> Option<String>| {
             program
                 .as_ref()
@@ -690,55 +754,29 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 })
                 .unwrap_or_else(|| self.ask(file()))
         };
-        let history = self.ask(spec.history());
-        let mut by_lean = history.by_lean;
-        let history = history.found;
-        let proves = |chosen: &[String], by_lean: &mut bool| -> Option<Settled<Vec<String>>> {
-            let (extended, _) = spec.with_learned(chosen)?;
-            let names = learned_names(&extended, invariants, chosen);
-            let kept = self.kept(&extended, &names);
-            *by_lean &= kept.by_lean;
-            let holds = |name: &&str| kept.found.iter().any(|known| known == name);
-            invariants.iter().all(holds).then(|| Settled {
-                found: names
-                    .iter()
-                    .skip(invariants.len())
-                    .zip(chosen)
-                    .filter(|(name, _)| holds(name))
-                    .map(|(_, clause)| clause.clone())
-                    .collect(),
-                by_lean: true,
-            })
-        };
-        if kind == Clauses::Plain
-            && !history.is_empty()
-            && let Some(found) = proves(&history, &mut by_lean)
-        {
-            return found;
-        }
         let learned = stage("candidates", LEARN_SIZE, "", &|| {
-            spec.candidates(invariants, LEARN_SIZE, kind)
+            base.candidates(&goals, LEARN_SIZE, kind)
         });
         let Some(clauses) = learned.found.first() else {
             return none(learned.by_lean && by_lean);
         };
         let checked = stage("surviving", LEARN_SIZE + 1, clauses, &|| {
-            spec.surviving(invariants, clauses, LEARN_SIZE + 1, kind)
+            base.surviving(&goals, clauses, LEARN_SIZE + 1, kind)
         });
         let Some(clauses) = checked.found.first() else {
             return none(checked.by_lean && by_lean);
         };
         for size in CHOOSE_SIZES {
             let chosen = stage("choosing", size, clauses, &|| {
-                spec.choosing(invariants, clauses, size, kind)
+                base.choosing(&goals, clauses, size, kind)
             });
             by_lean &= chosen.by_lean;
             if chosen.found.is_empty() {
                 continue;
             }
-            let chosen: Vec<String> = chosen.found.into_iter().chain(history.clone()).collect();
-            if let Some(found) = proves(&chosen, &mut by_lean) {
-                return found;
+            let chosen: Vec<String> = chosen.found.into_iter().chain(assumed.clone()).collect();
+            if let Ok(proved) = held(&chosen, &mut by_lean) {
+                return proved;
             }
         }
         none(by_lean)
