@@ -54,7 +54,7 @@ release. The Linux binary is static, so it runs on any distribution.
 
 A release publishes the Linux binaries first. The macOS binaries follow when the
 "macOS binaries" workflow succeeds, and its badge above shows whether it did. Until then
-the script stops on a Mac and says that the binary is not attached yet.
+the script stops on a Mac and says that the macOS binary comes after the Linux ones.
 
 On another platform, or to build from source, you need a Rust toolchain:
 

@@ -37,21 +37,6 @@ jobs:
           archive=formal-${{ matrix.target }}.tar.gz
           tar -C target/${{ matrix.target }}/release -czf "$archive" formal
           shasum -a 256 "$archive" > "$archive.sha256"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: formal-${{ matrix.target }}
-          path: |
-            rust/formal-${{ matrix.target }}.tar.gz
-            rust/formal-${{ matrix.target }}.tar.gz.sha256
-
-  attach:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-      - run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+      - run: gh release upload "$TAG" "formal-${{ matrix.target }}.tar.gz" "formal-${{ matrix.target }}.tar.gz.sha256" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
