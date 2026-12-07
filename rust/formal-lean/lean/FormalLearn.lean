@@ -654,4 +654,123 @@ elab "formal_maybe " c:command : command => do
     if (← get).messages.hasErrors then set saved
   catch _ => set saved
 
+partial def conjuncts (e : Expr) : List Expr :=
+  if e.isAppOfArity ``And 2 then conjuncts e.appFn!.appArg! ++ conjuncts e.appArg! else [e]
+
+def keyEquations (c : Expr) : List (Expr × Expr) :=
+  (conjuncts c).filterMap fun e =>
+    if e.isAppOfArity ``Eq 3 then some (e.appFn!.appArg!, e.appArg!) else none
+
+def mentions (st : Name) (s : Expr) (field : Name) (e : Expr) : Bool :=
+  (e.find? fun x => x.isAppOf (st ++ field) && x.getAppNumArgs ≥ 1 && x.getArg! 0 == s).isSome
+
+def arm (step s act : Expr) : MetaM (Option Expr) := do
+  let e := mkApp2 step s act
+  let some e ← unfoldDefinition? e | return none
+  let e := e.headBeta
+  let .reduced e ← reduceMatcher? e | return some e
+  return some e.headBeta
+
+def shown (e : Expr) : MetaM String :=
+  withOptions (fun o => o.setBool `pp.fullNames true |>.setBool `pp.funBinderTypes true) do
+    return toString (← ppExpr e)
+
+def histories (stName stepName actName initName : Name) : MetaM (Array String) := do
+  let env ← getEnv
+  let some (.inductInfo ind) := env.find? actName | throwError "no inductive {actName}"
+  let fields := getStructureFields env stName
+  let mut out := #[]
+  for ctor in ind.ctors do
+    let cinfo ← getConstInfoCtor ctor
+    let found ← forallTelescope cinfo.type fun xs _ =>
+      withLocalDeclD `s (Lean.mkConst stName) fun s => do
+        let some body ← arm (Lean.mkConst stepName) s (mkAppN (Lean.mkConst ctor) xs) | return #[]
+        let body ← instantiateMVars (← zetaReduce body)
+        unless body.isAppOfArity ``ite 5 do return #[]
+        let guard := body.getArg! 1
+        let updated := body.getArg! 3
+        unless updated.isAppOfArity (stName ++ `mk) fields.size do return #[]
+        let mut writes : Array (Name × Array Expr × Expr) := #[]
+        for h : i in [0:fields.size] do
+          let field := fields[i]
+          let value := updated.getArg! i
+          if (← isDefEq value (← mkAppM (stName ++ field) #[s])) then continue
+          let write ← lambdaTelescope value fun ks inner => do
+            let (equations, v) :=
+              if inner.isAppOfArity ``ite 5 && !ks.isEmpty then
+                (keyEquations (inner.getArg! 1), inner.getArg! 3)
+              else ([], inner)
+            let mut keys := #[]
+            for k in ks do
+              let some (_, t) := equations.find? (·.1 == k) | return none
+              unless t.isFVar && xs.contains t do return none
+              keys := keys.push t
+            if v.containsFVar s.fvarId! || ks.any (v.containsFVar ·.fvarId!) then return none
+            return some (keys, v)
+          if let some (keys, v) := write then writes := writes.push (field, keys, v)
+        let mut acc := #[]
+        for (f, fk, fv) in writes do
+          if xs.any (fv.containsFVar ·.fvarId!) then continue
+          for (g, gk, _) in writes do
+            if g == f || gk.isEmpty || gk.size ≥ fk.size || !gk.all fk.contains then continue
+            let flag ← mkAppM (stName ++ g) (#[s] ++ gk)
+            let guarded ← (conjuncts guard).anyM fun c =>
+              if c.isAppOfArity ``Eq 3 then isDefEq c.appFn!.appArg! flag else pure false
+            unless guarded do continue
+            let rest := (List.range fk.size).filter (!gk.contains fk[·]!)
+            let typed (tag : String) (ks : List Nat) := ks.toArray.mapIdxM fun j p => do
+              return (Name.mkSimple s!"{tag}{j}", ← inferType fk[p]!)
+            let decls := (← typed "k" ((List.range gk.size).map fun j => fk.idxOf gk[j]!)) ++
+              (← typed "a" rest) ++ (← typed "b" rest)
+            let made ← withLocalDeclsDND decls fun vars => do
+              let shared := vars.extract 0 gk.size
+              let left := vars.extract gk.size (gk.size + rest.length)
+              let right := vars.extract (gk.size + rest.length) vars.size
+              let args (side : Array Expr) := (List.range fk.size).toArray.map fun p =>
+                match gk.idxOf? fk[p]!, rest.idxOf? p with
+                | some j, _ => shared[j]!
+                | none, some j => side[j]!
+                | none, none => fk[p]!
+              let premise (side : Array Expr) := do
+                mkEq (← mkAppM (stName ++ f) (#[s] ++ args side)) fv
+              let equal ← (left.zip right).toList.mapM fun (a, b) => mkEq a b
+              shown (← mkForallFVars vars
+                (← mkArrow (← premise left) (← mkArrow (← premise right) (mkAndN equal))))
+            acc := acc.push made
+        let changed := writes.map (·.1)
+        let stable := (conjuncts guard).filter fun c => !changed.any (mentions stName s · c)
+        for (field, keys, v) in writes do
+          let made ← withLocalDeclsDND (← keys.mapIdxM fun j k => do
+              return (Name.mkSimple s!"k{j}", ← inferType k)) fun ks => do
+            let replace (e : Expr) : Expr :=
+              (keys.zip ks).foldl (fun e (t, k) => e.replaceFVar t k) e
+            let start ← whnfD (← mkAppM (stName ++ field) (#[Lean.mkConst initName] ++ ks))
+            if ← isDefEq start (replace v) then return none
+            let others ← (writes.filter (·.1 != field)).mapM fun (g, gk, gv) => do
+              mkEq (← mkAppM (stName ++ g) (#[s] ++ gk)) gv
+            let facts := (stable ++ others.toList).map replace
+            let value := replace v
+            let rest := xs.filter fun x => !keys.contains x
+            let univ := rest.filter fun x => value.containsFVar x.fvarId!
+            let exist := rest.filter fun x =>
+              !univ.contains x && facts.any (·.containsFVar x.fvarId!)
+            let premise ← mkEq (← mkAppM (stName ++ field) (#[s] ++ ks)) value
+            let body ← exist.foldrM (fun x acc => do
+              mkAppM ``Exists #[← mkLambdaFVars #[x] acc]) (mkAndN facts)
+            return some (← shown (← mkForallFVars (ks ++ univ) (← mkArrow premise body)))
+          if let some made := made then acc := acc.push made
+        return acc
+    out := out ++ found
+  return out
+
+open Command in
+elab "#formal_history " mark:str st:ident step:ident act:ident init:ident : command =>
+  liftTermElabM do
+    let stName ← realizeGlobalConstNoOverloadWithInfo st
+    let stepName ← realizeGlobalConstNoOverloadWithInfo step
+    let actName ← realizeGlobalConstNoOverloadWithInfo act
+    let initName ← realizeGlobalConstNoOverloadWithInfo init
+    for c in ← histories stName stepName actName initName do
+      logInfo m!"{mark.getString} {c}"
+
 end FormalLearn

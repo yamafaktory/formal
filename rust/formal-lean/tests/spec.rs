@@ -11,6 +11,7 @@ use formal_core::lean_spec::{
     LeanSpec,
     Refutation,
     read_evaluation,
+    read_learned,
     read_search,
 };
 use formal_lean::run::Runner;
@@ -236,5 +237,31 @@ fn a_false_invariant_of_a_machine_comes_back_with_the_trace_that_breaks_it() {
     assert_eq!(
         refutation.counterexample,
         ["actions := [Bounded.Action.inc, Bounded.Action.inc]"]
+    );
+}
+
+#[test]
+fn the_history_of_a_machine_names_what_held_when_a_step_wrote_a_field() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("Grab.lean");
+    std::fs::write(&path, "namespace Grab\n\nstructure State where\n  owner : Nat → Option Nat\n  taken : Nat → Bool\n  count : Nat\n\ninductive Action where\n  | grab (i j : Nat)\n\ndef init : State := ⟨fun _ => none, fun _ => false, 0⟩\n\ndef step (s : State) : Action → State\n  | .grab i j => if s.taken i = false then\n      { s with owner := fun k => if k = i then some j else s.owner k,\n               taken := fun k => if k = i then true else s.taken k,\n               count := s.count + 1 } else s\n\ndef owned (s : State) : Prop := ∀ k j, s.owner k = some j → s.taken k = true\n\nend Grab\n").expect("written");
+    let spec = LeanSpec::load(&path.to_string_lossy()).expect("the spec loads");
+    let result = runner.verify(
+        &spec.history().expect("a machine"),
+        Some(Duration::from_mins(5)),
+    );
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    assert_eq!(
+        read_learned(&printed),
+        [
+            "∀ (k0 j : Nat), s.owner k0 = Option.some j → s.taken k0 = Bool.true",
+            "∀ (k0 : Nat), s.taken k0 = Bool.true → ∃ (j : Nat), s.owner k0 = Option.some j",
+        ],
+        "{:?}",
+        result.errors
     );
 }

@@ -728,7 +728,7 @@ mod induction {
             let fake = scripted(|code| {
                 if code.contains("FormalLearn.choose all") {
                     says("formal-learned s.n = 0\nformal-learned s.n = 1\n")
-                } else if code.contains("FormalLearn") {
+                } else if code.contains("FormalLearn.lang") {
                     says("formal-learned [[(0, true)]]\n")
                 } else {
                     broken_at(code, "formal_learned_1.formal_step")
@@ -740,6 +740,20 @@ mod induction {
             let want: &[&str] = if keeps { &["s.n = 0"] } else { &[] };
             assert_eq!(settled.found, want);
         }
+    }
+
+    #[test]
+    fn a_history_invariant_that_holds_with_the_property_needs_no_learner() {
+        let fake = scripted(|code| {
+            assert!(!code.contains("FormalLearn.lang"), "the learner ran");
+            if code.contains("#formal_history") {
+                says("formal-learned s.n = 0\n")
+            } else {
+                ok()
+            }
+        });
+        let settled = Checker::new(&fake, table()).learned(&spec(), &["b"], Clauses::Plain);
+        assert_eq!(settled.found, ["s.n = 0"]);
     }
 
     #[test]
@@ -783,7 +797,7 @@ mod induction {
         let fake = scripted(|code| {
             if code.contains("FormalLearn.choose all") {
                 says("formal-learned s.n = 0\n")
-            } else if code.contains("FormalLearn") {
+            } else if code.contains("FormalLearn.lang") {
                 says("formal-learned [[(0, true)]]\n")
             } else {
                 fail("timeout", 0, 0, "noise")

@@ -143,4 +143,18 @@ macro "formal_negate" : tactic => do
      intro $goal:ident
      (try simp only [not_or, not_exists] at $goal:ident)))
 
+theorem majorities_meet {n : Nat} {a b : List Nat} (da : a.Nodup) (db : b.Nodup)
+    (ha : ∀ x ∈ a, x < n) (hb : ∀ x ∈ b, x < n) (la : 2 * a.length > n)
+    (lb : 2 * b.length > n) : ∃ x, x ∈ a ∧ x ∈ b := by
+  apply Classical.byContradiction
+  intro apart
+  have d : (a ++ b).Nodup :=
+    List.nodup_append.mpr ⟨da, db, fun x xa y yb e => apart ⟨x, xa, e ▸ yb⟩⟩
+  have := d.length_le_of_subset (l₂ := List.range n) fun x hx => by
+    rcases List.mem_append.mp hx with h | h
+    · exact List.mem_range.mpr (ha x h)
+    · exact List.mem_range.mpr (hb x h)
+  simp only [List.length_append, List.length_range] at this
+  omega
+
 end FormalGround
