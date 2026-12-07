@@ -163,10 +163,15 @@ as a trace.
 once. The actions are the constructors of the action type, or `<Action>.samples`. formal
 runs it when the session opens. A violation becomes a refutation with a shortest trace,
 an invariant that held becomes a bound, and each answer Lean gave is cached. The walk stops
-after 100,000 states and reports the depth it finished, and Lean proves a list of
+after 2,000,000 states in a native program and after 100,000 in the interpreter, and reports
+the depth it finished, and Lean proves a list of
 constructors complete before the walk uses it. A `code:` line on `step` makes `<Namespace>.run` a
 compared function: its inputs are one trace per reached state, from the same walk, and
 the evaluation derives `Lean.ToJson` for the spec's types.
+
+`LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and
+runs it, and the session runs the interpreter file only when there is no program or the program
+fails. Each walk caches its answers under a key of its own.
 
 `LeanSpec::induction` builds one file that draws states with Plausible, keeps those where
 an invariant holds, and steps each one by every action. It tests each invariant the

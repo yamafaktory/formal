@@ -34,6 +34,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `ConsensusEpr` | Endive `benchmarks/consensus_epr.tla` | Endive |
 | `TokenRing` | `Examples/LivenessMC/TLAPlus/TokenRing.lean` | tlaplus/Examples `specifications/ewd426/TokenRing.tla`, MIT |
 | `TokenRingFewValues` | the same, with 3 values for 6 nodes | formal's own change |
+| `TokenRingSeven` | the same, with 7 nodes and 7 values | formal's own change |
 | `CountUp` | none, and its walk stops at its depth before its stable property holds | formal's own |
 
 What differs from Veil and Endive:

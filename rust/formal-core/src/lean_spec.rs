@@ -61,6 +61,8 @@ const EXPLORATION_MARK: &str = "formal-bounded";
 
 const STATE_BUDGET: u32 = 100_000;
 
+const NATIVE_BUDGET: u32 = 2_000_000;
+
 const INDUCTION_MARK: &str = "formal-inductive";
 
 const INDUCTION_TRIES: u32 = 1_000;
@@ -1318,6 +1320,10 @@ fn reachable(body: &str, namespace: &str) -> Option<Predicate> {
         .then(|| predicate(goal, namespace))?
 }
 
+fn budget(native: bool) -> u32 {
+    if native { NATIVE_BUDGET } else { STATE_BUDGET }
+}
+
 fn stable(name: &str, body: &str, namespace: &str) -> Option<Stable> {
     let words = arguments(body)?;
     let ["Temporal.stable", initial, step, goal] = words.as_slice() else {
@@ -1896,14 +1902,20 @@ impl LeanSpec {
         )
     }
 
-    fn exploration_of(&self, machine: &Machine, actions: &Actions, invariant: &str) -> String {
+    fn exploration_of(
+        &self,
+        machine: &Machine,
+        actions: &Actions,
+        invariant: &str,
+        budget: u32,
+    ) -> String {
         let namespace = &self.namespace;
         let depth = &machine.depth;
         let (instance, decided) = self.decision(invariant);
         format!(
             "{instance}\n\
              #eval IO.println (FormalBounded.report \"{EXPLORATION_MARK}\" \"{namespace}.{invariant}.{ALWAYS}\" \
-             (FormalBounded.explore {namespace}.init {namespace}.step {} {decided} {depth} {STATE_BUDGET}))",
+             (FormalBounded.explore {namespace}.init {namespace}.step {} {decided} {depth} {budget}))",
             actions.expression()
         )
     }
@@ -1918,7 +1930,14 @@ impl LeanSpec {
         }
     }
 
-    fn reach_of(&self, machine: &Machine, actions: &Actions, id: &str, goal: &Predicate) -> String {
+    fn reach_of(
+        &self,
+        machine: &Machine,
+        actions: &Actions,
+        id: &str,
+        goal: &Predicate,
+        budget: u32,
+    ) -> String {
         let namespace = &self.namespace;
         let (instance, decided) = self.decided(goal);
         let meant = match goal {
@@ -1929,18 +1948,18 @@ impl LeanSpec {
         format!(
             "{}\nnamespace {namespace}\n#eval IO.println (FormalReach.report \"{EXPLORATION_MARK}\" \"{id}\" \
              (FormalReach.search (rfl : _root_.{id} = Temporal.reachable _root_.{namespace}.init _root_.{namespace}.step {meant}) \
-             {namespace}.init {namespace}.step {} {every} {decided} {} {STATE_BUDGET}))\nend {namespace}",
+             {namespace}.init {namespace}.step {} {every} {decided} {} {budget}))\nend {namespace}",
             instance.unwrap_or_default(),
             actions.expression(),
             machine.depth
         )
     }
 
-    fn idle_of(&self, machine: &Machine, actions: &Actions) -> String {
+    fn idle_of(&self, machine: &Machine, actions: &Actions, budget: u32) -> String {
         let namespace = &self.namespace;
         format!(
             "#eval IO.println (FormalReach.reportIdle \"{EXPLORATION_MARK}\" \"{namespace}.{IDLE}\" \
-             (FormalReach.idle {namespace}.init {namespace}.step {} {} {STATE_BUDGET}))",
+             (FormalReach.idle {namespace}.init {namespace}.step {} {} {budget}))",
             actions.expression(),
             machine.depth
         )
@@ -2006,7 +2025,13 @@ impl LeanSpec {
             .collect()
     }
 
-    fn lasso_of(&self, machine: &Machine, actions: &Actions, liveness: &Liveness) -> String {
+    fn lasso_of(
+        &self,
+        machine: &Machine,
+        actions: &Actions,
+        liveness: &Liveness,
+        budget: u32,
+    ) -> String {
         let namespace = &self.namespace;
         let mut lines = Vec::new();
         let mut decision = |predicate: &Predicate| {
@@ -2021,7 +2046,7 @@ impl LeanSpec {
         let goal = decision(&liveness.goal);
         lines.push(format!(
             "namespace {namespace}\n#eval IO.println (FormalLasso.report \"{EXPLORATION_MARK}\" \"{namespace}.{}\" \
-             (FormalLasso.search {namespace}.init {namespace}.step {} [{}] {start} {goal} {} {STATE_BUDGET}))\nend {namespace}",
+             (FormalLasso.search {namespace}.init {namespace}.step {} [{}] {start} {goal} {} {budget}))\nend {namespace}",
             liveness.name,
             actions.expression(),
             liveness.fair.join(", "),
@@ -2030,14 +2055,20 @@ impl LeanSpec {
         lines.join("\n")
     }
 
-    fn stable_line(&self, machine: &Machine, actions: &Actions, stable: &Stable) -> String {
+    fn stable_line(
+        &self,
+        machine: &Machine,
+        actions: &Actions,
+        stable: &Stable,
+        budget: u32,
+    ) -> String {
         let namespace = &self.namespace;
         let (initial_instance, initial) = self.decided(&stable.initial);
         let (goal_instance, goal) = self.decided(&stable.goal);
         let mut lines: Vec<String> = initial_instance.into_iter().chain(goal_instance).collect();
         lines.push(format!(
             "namespace {namespace}\n#eval IO.println (FormalLasso.reportStable \"{EXPLORATION_MARK}\" \"{namespace}.{}\" \
-             (FormalLasso.stable (FormalAll.starts {} {initial} {STATE_BUDGET}) {namespace}.step {} {goal} {} {STATE_BUDGET}))\nend {namespace}",
+             (FormalLasso.stable (FormalAll.starts {} {initial} {budget}) {namespace}.step {} {goal} {} {budget}))\nend {namespace}",
             stable.name,
             machine.state,
             actions.complete(),
@@ -2064,27 +2095,30 @@ impl LeanSpec {
             .find(|liveness| liveness.name == name)
     }
 
-    fn exploration_line(&self, id: &str) -> Option<String> {
+    fn exploration_line(&self, id: &str, budget: u32) -> Option<String> {
         let (machine, actions) = self.explored()?;
         if let Some(invariant) = self.invariant_of(id) {
-            return Some(self.exploration_of(machine, actions, invariant));
+            return Some(self.exploration_of(machine, actions, invariant, budget));
         }
         if let Some(goal) = self.reachable_of(id) {
-            return Some(self.reach_of(machine, actions, id, goal));
+            return Some(self.reach_of(machine, actions, id, goal, budget));
         }
         if self.named(id) == Some(IDLE) {
-            return Some(self.idle_of(machine, actions));
+            return Some(self.idle_of(machine, actions, budget));
         }
         if let Some(stable) = self.stable_of(id) {
-            return Some(self.stable_line(machine, actions, stable));
+            return Some(self.stable_line(machine, actions, stable, budget));
         }
-        Some(self.lasso_of(machine, actions, self.liveness_of(id)?))
+        Some(self.lasso_of(machine, actions, self.liveness_of(id)?, budget))
     }
 
-    /// The cache key of the bounded check of the property `id`.
+    /// The cache key of the bounded check of the property `id`, in a native walk or in the
+    /// interpreter.
     #[must_use]
-    pub fn exploration_key(&self, id: &str) -> String {
-        let line = self.exploration_line(id).unwrap_or_default();
+    pub fn exploration_key(&self, id: &str, native: bool) -> String {
+        let line = self
+            .exploration_line(id, budget(native))
+            .unwrap_or_default();
         let helpers = self.exploration_helpers().join("\n");
         lean_spec_search_key(&self.source, &helpers, &format!("bounded:{line}"))
     }
@@ -2143,28 +2177,64 @@ impl LeanSpec {
             .map(|_| format!("{}.{IDLE}", self.namespace))
     }
 
-    /// The file that explores the machine to its depth, once for each property in `ids`.
-    #[must_use]
-    pub fn exploration(&self, ids: &[&str]) -> Exploration {
+    fn exploration_parts(&self, ids: &[&str], budget: u32) -> (Vec<String>, Vec<(String, String)>) {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
-        let mut lines = import_lines(
+        let mut prelude = import_lines(
             std::iter::once(EXPLORATION_IMPORT)
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
-        lines.push(blanked(spec, &spec_imports));
-        lines.extend(self.exploration_helpers());
-        let mut explored = Vec::new();
-        for id in ids {
-            if let Some(line) = self.exploration_line(id) {
+        prelude.push(blanked(spec, &spec_imports));
+        prelude.extend(self.exploration_helpers());
+        let lines = ids
+            .iter()
+            .filter_map(|id| Some(((*id).to_string(), self.exploration_line(id, budget)?)))
+            .collect();
+        (prelude, lines)
+    }
+
+    /// The file that explores the machine to its depth, once for each property in `ids`. A
+    /// native walk may reach more states before it stops.
+    #[must_use]
+    pub fn exploration(&self, ids: &[&str], native: bool) -> Exploration {
+        let (mut lines, explored) = self.exploration_parts(ids, budget(native));
+        let ids = explored
+            .into_iter()
+            .map(|(id, line)| {
                 lines.push(line);
-                explored.push((*id).to_string());
-            }
-        }
+                id
+            })
+            .collect();
         Exploration {
             lean_code: format!("{}\n", lines.join("\n")),
-            ids: explored,
+            ids,
         }
+    }
+
+    /// The program that explores the machine natively, once for each property in `ids`, or
+    /// nothing when the spec exports a symbol.
+    #[must_use]
+    pub fn exploration_program(&self, ids: &[&str]) -> Option<Exploration> {
+        if self.source.contains("export") {
+            return None;
+        }
+        let (mut lines, explored) = self.exploration_parts(ids, NATIVE_BUDGET);
+        let mut printed = Vec::new();
+        let mut found = Vec::new();
+        for (at, (id, line)) in explored.into_iter().enumerate() {
+            lines.push(line.replacen(
+                "#eval IO.println ",
+                &format!("def _root_.formalExplore{at} : String := "),
+                1,
+            ));
+            printed.push(format!("  IO.print (formalExplore{at} ++ \"\\x1e\")"));
+            found.push(id);
+        }
+        lines.push(format!("def main : IO Unit := do\n{}", printed.join("\n")));
+        Some(Exploration {
+            lean_code: format!("{}\n", lines.join("\n")),
+            ids: found,
+        })
     }
 
     fn plausible_prelude(&self, extra: Option<&str>) -> Vec<String> {
@@ -3940,7 +4010,7 @@ mod tests {
         );
         assert_eq!(machine.invariants, Vec::<String>::new());
         assert_eq!(spec.explorable(), ["Flip.settles"]);
-        let line = spec.exploration(&["Flip.settles"]).lean_code;
+        let line = spec.exploration(&["Flip.settles"], false).lean_code;
         assert!(
             line.contains(
                 "(FormalLasso.stable (FormalAll.starts State (fun s => decide ((fun _ => True) s)) 100000) Flip.step (FormalBounded.complete Flip.Action.samples (by intro a; cases a <;> simp [Flip.Action.samples])) (fun s => decide (Flip.done s)) 10 100000)"
@@ -3952,7 +4022,7 @@ mod tests {
     #[test]
     fn an_unstable_run_is_read_back_with_its_start() {
         let spec = parse(FLIP).expect("it parses");
-        let exploration = spec.exploration(&["Flip.settles"]);
+        let exploration = spec.exploration(&["Flip.settles"], false);
         let printed = [
             "formal-bounded Flip.settles unstable\u{1f}[false, true]\u{1f}[]\u{1f}[Flip.Action.fix 1]\n",
         ];
@@ -3966,6 +4036,42 @@ mod tests {
                     cycle: "[Flip.Action.fix 1]".to_string(),
                 }
             )]
+        );
+    }
+
+    #[test]
+    fn a_native_walk_defines_each_answer_and_prints_them_from_main() {
+        let spec = parse(COUNTER).expect("it parses");
+        let ids = ["Counter.count_below_three.always"];
+        let program = spec.exploration_program(&ids).expect("a program");
+        assert_eq!(program.ids, ids);
+        assert!(
+            !program.lean_code.contains("#eval"),
+            "{}",
+            program.lean_code
+        );
+        assert!(
+            program.lean_code.contains(
+                "def _root_.formalExplore0 : String := (FormalBounded.report \"formal-bounded\" \"Counter.count_below_three.always\""
+            ),
+            "{}",
+            program.lean_code
+        );
+        assert!(
+            program.lean_code.contains(" 10 2000000))"),
+            "{}",
+            program.lean_code
+        );
+        assert!(
+            program
+                .lean_code
+                .ends_with("def main : IO Unit := do\n  IO.print (formalExplore0 ++ \"\\x1e\")\n"),
+            "{}",
+            program.lean_code
+        );
+        assert_ne!(
+            spec.exploration_key(ids[0], true),
+            spec.exploration_key(ids[0], false)
         );
     }
 
@@ -4143,8 +4249,10 @@ mod tests {
     fn the_exploration_walks_the_machine_once_per_invariant_and_reads_back() {
         let spec = parse(COUNTER).expect("it parses");
         assert_eq!(spec.explorable(), ["Counter.count_below_three.always"]);
-        let exploration =
-            spec.exploration(&["Counter.count_below_three.always", "Counter.init_is_zero"]);
+        let exploration = spec.exploration(
+            &["Counter.count_below_three.always", "Counter.init_is_zero"],
+            false,
+        );
         assert_eq!(exploration.ids, ["Counter.count_below_three.always"]);
         assert!(
             exploration
@@ -4442,7 +4550,7 @@ mod tests {
             "Live.two_comes",
             "Live.unfair",
         ];
-        let exploration = spec.exploration(&ids);
+        let exploration = spec.exploration(&ids, false);
         assert_eq!(exploration.ids, ids);
         assert!(exploration.lean_code.contains(
             "instance : DecidablePred Live.positive := fun s => by unfold Live.positive; infer_instance\nnamespace Live\n#eval IO.println (FormalLasso.report \"formal-bounded\" \"Live.a_fair_reset_empties_it\" (FormalLasso.search Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) [Action.reset] (some (fun s => decide (Live.positive s))) (fun s => decide ((fun s => s.count = 0) s)) 10 100000))\nend Live"
@@ -4450,7 +4558,10 @@ mod tests {
         assert!(exploration.lean_code.contains(
             "[Action.inc, Action.reset] none (fun s => decide ((fun s => s.count = 2) s))"
         ));
-        assert_ne!(spec.exploration_key(ids[0]), spec.exploration_key(ids[1]));
+        assert_ne!(
+            spec.exploration_key(ids[0], false),
+            spec.exploration_key(ids[1], false)
+        );
         let read = read_exploration(
             &exploration,
             &[
@@ -4934,12 +5045,15 @@ mod tests {
         let ids = ["Live.two", "Live.named", "Live.step"];
         assert_eq!(spec.explorable()[4..], ids[..2]);
         assert_eq!(spec.stepped().as_deref(), Some("Live.step"));
-        let exploration = spec.exploration(&ids);
+        let exploration = spec.exploration(&ids, false);
         assert_eq!(exploration.ids, ids);
         assert!(exploration.lean_code.contains(
             "(FormalReach.search (rfl : _root_.Live.two = Temporal.reachable _root_.Live.init _root_.Live.step (fun s => s.count = 2)) Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) true (fun s => decide ((fun s => s.count = 2) s)) 10 100000))"
         ), "{}", exploration.lean_code);
-        let keys: Vec<String> = ids.iter().map(|id| spec.exploration_key(id)).collect();
+        let keys: Vec<String> = ids
+            .iter()
+            .map(|id| spec.exploration_key(id, false))
+            .collect();
         assert!(keys[0] != keys[1] && keys[1] != keys[2]);
         let read = read_exploration(
             &exploration,

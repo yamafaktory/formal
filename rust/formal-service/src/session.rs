@@ -33,6 +33,7 @@ use formal_core::{
         Compared,
         Difference,
         Evaluated,
+        Exploration,
         Explored,
         Inductive,
         LeanSpec,
@@ -79,6 +80,8 @@ use crate::{
 const LEARNING_BUDGET: Duration = Duration::from_mins(1);
 
 const UNSETTLED_FOR: Duration = Duration::from_hours(1);
+
+const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// How long an idle session survives, and the least it can be set to.
 const DEFAULT_TTL: Duration = Duration::from_hours(1);
@@ -728,6 +731,31 @@ struct Searched {
     refutation: Option<Refutation>,
 }
 
+fn walk<V: Verifier>(
+    verifier: &V,
+    spec: &LeanSpec,
+    missing: &[&str],
+) -> (Exploration, Vec<String>, bool) {
+    let compiled = spec.exploration_program(missing).and_then(|program| {
+        let ran = verifier.compute(&program.lean_code, "", EXPLORATION_TIMEOUT)?;
+        (ran.timed_out || ran.code == Some(0)).then(|| {
+            let printed = ran
+                .stdout
+                .split('\u{1e}')
+                .map(ToString::to_string)
+                .collect();
+            (program, printed)
+        })
+    });
+    let native = compiled.is_some();
+    let (exploration, printed) = compiled.unwrap_or_else(|| {
+        let file = spec.exploration(missing, false);
+        let printed = verifier.verify(&file.lean_code, None).printed();
+        (file, printed)
+    });
+    (exploration, printed, native)
+}
+
 /// What the bounded check found for each invariant, liveness property and reachability
 /// property of `spec`, and its idle actions, from the cache or from Lean.
 ///
@@ -741,9 +769,11 @@ fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Wa
     let mut found: Vec<Option<Explored>> = ids
         .iter()
         .map(|id| {
-            cache
-                .load::<Answered>(&spec.exploration_key(id))
-                .map(|answered| answered.explored)
+            [true, false].into_iter().find_map(|native| {
+                cache
+                    .load::<Answered>(&spec.exploration_key(id, native))
+                    .map(|answered| answered.explored)
+            })
         })
         .collect();
     let missing: Vec<&str> = ids
@@ -753,12 +783,11 @@ fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Wa
         .map(|(id, _)| id.as_str())
         .collect();
     if !missing.is_empty() {
-        let exploration = spec.exploration(&missing);
-        let printed = verifier.verify(&exploration.lean_code, None).printed();
+        let (exploration, printed, native) = walk(verifier, spec, &missing);
         let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
         for (id, explored) in read_exploration(&exploration, &printed) {
             cache.save(
-                &spec.exploration_key(&id),
+                &spec.exploration_key(&id, native),
                 &Answered {
                     explored: explored.clone(),
                 },

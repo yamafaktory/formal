@@ -487,8 +487,8 @@ that held comes back under `bounded`, with the depth and the number of states:
 "bounded": [{"id": "Bounded.count_at_most_two.always", "depth": 10, "states": 3}]
 ```
 
-The check stops after 100,000 states, and `bounded` then gives the last depth it explored
-in full. Lean proves the list of constructors complete before the check uses it, so a
+The check stops after 2,000,000 states when it runs as a native program, and after 100,000
+states in Lean's interpreter, and `bounded` then gives the last depth it explored in full. Lean proves the list of constructors complete before the check uses it, so a
 missed action can only skip the check, never claim a bound. An invariant Lean cannot
 decide is left out of the check. Only a proof settles it.
 
