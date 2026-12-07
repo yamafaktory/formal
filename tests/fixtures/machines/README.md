@@ -1,8 +1,10 @@
 # Machines from other tools
 
 Each spec is written for formal from a machine in Veil v4.35.0
-(https://github.com/verse-lab/veil, Apache-2.0), with `Nat` for its abstract node and
-time types. A row that names no machine in Veil is a machine of formal's own. The text of each model is formal's own. `results.toml` holds what
+(https://github.com/verse-lab/veil, Apache-2.0), or from a protocol in the Endive collection
+at commit `8b6f2abd1988eeb308f965813635e9871f253e2d` (https://github.com/will62794/endive,
+which states no licence), with `Nat` for its abstract node and time types. A row that names
+neither is a machine of formal's own. The text of each model is formal's own. `results.toml` holds what
 `formal check` finds on each one, without a proof file.
 
 | Spec | Machine in Veil | Origin |
@@ -26,8 +28,12 @@ time types. A row that names no machine in Veil is a machine of formal's own. Th
 | `UnguardedSets` | none, and a clause of its proof says that some node is in one of two sets | formal's own |
 | `DieHard` | `Examples/Puzzles/DieHard.lean` | tlaplus/Examples, MIT |
 | `BuggyCircularBuffer` | `Examples/TLA/BuggyCircularBuffer.lean` | konnov/cyclic-buffer-challenge, Apache-2.0 |
+| `Lockserv` | Endive `benchmarks/lockserv.tla` | Endive |
+| `QuorumLeaderElection` | Endive `benchmarks/quorum_leader_election.tla` | Endive |
+| `ShardedKv` | Endive `benchmarks/sharded_kv.tla` | Endive |
+| `ConsensusEpr` | Endive `benchmarks/consensus_epr.tla` | Endive |
 
-What differs from Veil:
+What differs from Veil and Endive:
 
 - `DecentralizedLock` writes the total order on time as `<` on `Nat`. It drops the `max` time,
   and the unused `x` of `take`.
@@ -39,6 +45,14 @@ What differs from Veil:
   `Nat → Nat`. `in_range` is formal's own.
 - `DieHard` states Veil's `not_solved` as the reachability property `solved`.
 - `TwoPhaseCommit` splits Veil's safety clause into three invariants.
+- `QuorumLeaderElection` and `ConsensusEpr` fix 3 nodes, and a quorum is a list of distinct
+  nodes that holds more than half of them. In Endive the nodes and, for `consensus_epr`, the
+  quorums are constants of the model's configuration.
+- `ShardedKv` starts with node `k` owning key `k`. Endive starts from any ownership in which
+  no two nodes own the same key. `Nil` is `none`.
+- `ConsensusEpr` holds the decided value of a node as an `Option`, because a node decides
+  once. Its `sendVote` takes a `Bool` that says whether the request message stays, where
+  Endive lets either happen. It drops the unused node of `Decide`.
 
 The MIT notice of tlaplus/Examples:
 
