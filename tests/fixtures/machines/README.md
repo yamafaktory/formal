@@ -54,6 +54,23 @@ What differs from Veil and Endive:
   once. Its `sendVote` takes a `Bool` that says whether the request message stays, where
   Endive lets either happen. It drops the unused node of `Decide`.
 
+Papers:
+
+- Veil: George Pîrlea, Vladimir Gladshtein, Elad Kinsbruner, Qiyuan Zhao and Ilya Sergey,
+  "Veil: A Framework for Automated and Interactive Verification of Transition Systems",
+  CAV 2025, https://doi.org/10.1007/978-3-031-98682-6_2. It has no arXiv version.
+- Endive: William Schultz, Ian Dardik and Stavros Tripakis, "Plain and Simple Inductive
+  Invariant Inference for Distributed Protocols in TLA+", FMCAD 2022,
+  https://arxiv.org/abs/2205.06360.
+- IC3Syn: Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma,
+  "Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language
+  Models", https://arxiv.org/abs/2605.24619. It reports results for Endive, IC3PO and its own
+  tool on the Endive protocols.
+- DistAI: Jianan Yao, Runzhou Tao, Ronghui Gu, Jason Nieh, Suman Jana and Gabriel Ryan,
+  "DistAI: Data-Driven Automated Invariant Learning for Distributed Protocols", OSDI 2021,
+  https://www.usenix.org/conference/osdi21/presentation/yao. formal's learner takes its
+  ordered variables and its random runs from it.
+
 The MIT notice of tlaplus/Examples:
 
 > Copyright (c) 2016: The TLA+ project and other contributors:
