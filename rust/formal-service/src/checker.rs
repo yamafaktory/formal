@@ -22,6 +22,7 @@ use formal_core::{
         Broken,
         Clauses,
         LeanSpec,
+        Search,
         declared_theorems,
         read_finite,
         read_learned,
@@ -285,6 +286,22 @@ fn answered(result: &LeanResult) -> bool {
     result
         .first_error()
         .is_some_and(|error| error.position().0.is_some_and(|line| line > 0))
+}
+
+fn unbroken(search: &Search, result: &LeanResult) -> Vec<String> {
+    let broken: Vec<u32> = result
+        .errors
+        .iter()
+        .filter_map(|error| error.position().0)
+        .collect();
+    let next = |at: usize| search.lines.get(at + 1).map_or(u32::MAX, |(_, line)| *line);
+    search
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(at, (_, start))| !broken.iter().any(|line| line >= start && *line < next(*at)))
+        .map(|(_, (name, _))| name.clone())
+        .collect()
 }
 
 fn induction_timeout(invariants: usize) -> Duration {
@@ -551,37 +568,29 @@ impl<'a, V: Verifier> Checker<'a, V> {
     #[must_use]
     pub fn kept(&self, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
         let mut kept: Vec<String> = invariants.iter().map(ToString::to_string).collect();
+        let mut starting = true;
         while !kept.is_empty() {
             let names: Vec<&str> = kept.iter().map(String::as_str).collect();
-            let steps = spec.steps(&names);
+            let search = if starting {
+                spec.starts(&names)
+            } else {
+                spec.steps(&names)
+            };
             let result = self
                 .verifier
-                .verify(&steps.lean_code, Some(induction_timeout(names.len())));
-            if result.success {
-                break;
-            }
-            let broken: Vec<u32> = result
-                .errors
-                .iter()
-                .filter_map(|error| error.position().0)
-                .collect();
-            let next = |at: usize| steps.lines.get(at + 1).map_or(u32::MAX, |(_, line)| *line);
-            let still: Vec<String> = steps
-                .lines
-                .iter()
-                .enumerate()
-                .filter(|(at, (_, start))| {
-                    !broken.iter().any(|line| line >= start && *line < next(*at))
-                })
-                .map(|(_, (name, _))| name.clone())
-                .collect();
-            if still.len() == kept.len() {
+                .verify(&search.lean_code, Some(induction_timeout(names.len())));
+            let still = unbroken(&search, &result);
+            if still.len() == kept.len() && !result.success {
                 return Settled {
                     found: Vec::new(),
                     by_lean: answered(&result),
                 };
             }
+            if still.len() == kept.len() && !starting {
+                break;
+            }
             kept = still;
+            starting = false;
         }
         Settled {
             found: kept,

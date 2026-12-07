@@ -648,6 +648,20 @@ mod induction {
     }
 
     #[test]
+    fn an_invariant_false_at_the_start_never_reaches_the_steps() {
+        let fake = scripted(|code| {
+            if code.contains("a.formal_step") {
+                fail("timeout", 0, 0, "noise")
+            } else {
+                broken_at(code, "a.formal_start").unwrap_or_else(ok)
+            }
+        });
+        let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b"]);
+        assert_eq!((kept.found, kept.by_lean), (vec!["b".to_string()], true));
+        assert_eq!(*fake.asked.borrow(), 2);
+    }
+
+    #[test]
     fn an_error_in_the_spec_or_a_timeout_drops_nothing_one_by_one() {
         for (result, by_lean) in [
             (fail("bad spec", 2, 0, "noise"), true),

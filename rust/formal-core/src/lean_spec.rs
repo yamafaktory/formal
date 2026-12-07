@@ -2187,16 +2187,22 @@ impl LeanSpec {
             .join(" ∧ ")
     }
 
-    fn kept_theorems(&self, invariants: &[&str], name: &str) -> String {
+    fn start_theorem(&self, name: &str) -> String {
+        let namespace = &self.namespace;
+        format!(
+            "theorem _root_.{namespace}.{name}.{START} : _root_.{namespace}.{name} _root_.{namespace}.init := by\n  \
+             {}",
+            self.by_cases("", START_FIRST)
+        )
+    }
+
+    fn step_theorem(&self, invariants: &[&str], name: &str) -> String {
         let namespace = &self.namespace;
         let assumed = self.conjunction(invariants, "s");
         let split = obtained(invariants.len());
         format!(
-            "theorem _root_.{namespace}.{name}.{START} : _root_.{namespace}.{name} _root_.{namespace}.init := by\n  \
-             {}\n\
-             theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
+            "theorem _root_.{namespace}.{name}.{STEP} (s : _) (a : _) (h : {assumed}) : _root_.{namespace}.{name} (_root_.{namespace}.step s a) := by\n  \
              {split}{}",
-            self.by_cases("", START_FIRST),
             self.by_cases("cases a", "")
         )
     }
@@ -2205,6 +2211,16 @@ impl LeanSpec {
     /// when all of `invariants` hold, and the line of each.
     #[must_use]
     pub fn steps(&self, invariants: &[&str]) -> Search {
+        self.theorems(invariants, |name| self.step_theorem(invariants, name))
+    }
+
+    /// The file that states, for each invariant, that `init` satisfies it, and the line of each.
+    #[must_use]
+    pub fn starts(&self, invariants: &[&str]) -> Search {
+        self.theorems(invariants, |name| self.start_theorem(name))
+    }
+
+    fn theorems(&self, invariants: &[&str], theorems: impl Fn(&str) -> String) -> Search {
         let mut lines = self.after_spec(&[GROUND]);
         lines.push(format!("set_option maxHeartbeats {INDUCTION_HEARTBEATS}"));
         let mut starts = Vec::new();
@@ -2213,8 +2229,7 @@ impl LeanSpec {
                 (*name).to_string(),
                 u32::try_from(lines.len() + 1).unwrap_or(u32::MAX),
             ));
-            let theorems = self.kept_theorems(invariants, name);
-            lines.extend(theorems.split('\n').map(str::to_string));
+            lines.extend(theorems(name).split('\n').map(str::to_string));
         }
         Search {
             lean_code: format!("{}\n", lines.join("\n")),
@@ -2229,7 +2244,13 @@ impl LeanSpec {
         let count = invariants.len();
         let theorems: Vec<String> = invariants
             .iter()
-            .map(|name| self.kept_theorems(invariants, name))
+            .map(|name| {
+                format!(
+                    "{}\n{}",
+                    self.start_theorem(name),
+                    self.step_theorem(invariants, name)
+                )
+            })
             .collect();
         let each = |suffix: &str| {
             let applied: Vec<String> = invariants
@@ -4445,22 +4466,32 @@ mod tests {
     }
 
     #[test]
-    fn each_invariant_is_two_theorems_from_its_own_line() {
+    fn each_invariant_starts_on_its_own_line_in_the_starts_and_in_the_steps() {
         let spec = parse(COUNTER).expect("it parses");
         assert_eq!(spec.invariants(), ["count_below_three"]);
-        let steps = spec.steps(&["count_below_three"]);
-        let (name, line) = &steps.lines[0];
-        assert_eq!(name, "count_below_three");
-        let at = usize::try_from(*line).expect("a line") - 1;
+        for (search, theorem) in [
+            (spec.starts(&["count_below_three"]), "formal_start"),
+            (spec.steps(&["count_below_three"]), "formal_step"),
+        ] {
+            let (name, line) = &search.lines[0];
+            assert_eq!(name, "count_below_three");
+            let at = usize::try_from(*line).expect("a line") - 1;
+            let shown = format!("theorem _root_.Counter.count_below_three.{theorem}");
+            assert!(
+                search
+                    .lean_code
+                    .lines()
+                    .nth(at)
+                    .is_some_and(|line| line.starts_with(&shown)),
+                "{}",
+                search.lean_code
+            );
+        }
         assert!(
-            steps
+            !spec
+                .steps(&["count_below_three"])
                 .lean_code
-                .lines()
-                .nth(at)
-                .is_some_and(|line| line
-                    .starts_with("theorem _root_.Counter.count_below_three.formal_start")),
-            "{}",
-            steps.lean_code
+                .contains("formal_start")
         );
     }
 
