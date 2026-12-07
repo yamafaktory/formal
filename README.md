@@ -285,6 +285,8 @@ POST /session/{id}/check         {"proofs": {"<id>": "<lean>"}} or {"proof_files
      fix the failures, send only those ids again, repeat
 POST /session/{id}/compare       {"answers": {"<function>": [...]}}
      → {matched, differed}
+POST /session/{id}/trace         {"traces": [[{"action": ..., "state": ...}]]}
+     → {allowed, departed}
 ```
 
 Three things keep the loop cheap:
@@ -312,9 +314,9 @@ exit code is:
 
 - 0 when everything holds.
 - 1 when something does not.
-- 2 when formal cannot run the check: it cannot read the spec or the answers, Lean rejects
-  the spec, the answers name a function the spec does not compare or have the wrong count,
-  or formal cannot run Lean.
+- 2 when formal cannot run the check: it cannot read the spec, the answers or the traces,
+  Lean rejects the spec or cannot read the actions of a trace, the answers name a function
+  the spec does not compare or have the wrong count, or formal cannot run Lean.
 
 On the spec of the [worked example](#a-worked-example), before any proof or answer:
 
@@ -509,6 +511,24 @@ A structure crosses as an object of its fields, and text as a string. A construc
 no argument crosses as its name, one with named arguments as `{"add": {"n": 1}}`, one with
 one anonymous argument as `{"one": 1}`, and one with several as `{"two": [2, false]}`.
 `Option.none` crosses as `null`. A trace of `Char` actions crosses as a string.
+
+A trace recorded from the real system is checked the other way round. Each step holds an
+action and the state the system recorded after it, from `init`. Send the traces to
+`POST /session/{id}/trace`, or pass the file to `formal check --trace`. formal runs `step`
+along the actions in Lean and compares each state with the recorded one. A trace whose every
+state matches comes back under `allowed`. Each other trace comes back under `departed`, with
+the first step where the spec reaches another state, its action, the spec's state and the
+recorded one. The state must be a type Lean can derive JSON for, so it holds no function.
+Each recorded state must be exactly the JSON formal prints, `null` fields included:
+
+```
+$ formal check Counter.lean --trace trace.json
+✓ Counter.even.always  verified by formal's own tactics
+  held in every state up to depth 10 (21 states)
+✓ trace 0  allowed by the spec
+✗ trace 1  departs at step 1, "twice": spec {"count":4}, trace {"count":5}
+1 of 1 properties hold, 1 of 2 traces allowed
+```
 
 formal also tests whether each invariant the checks did not refute is inductive, the
 shape a proof by induction needs. It draws states where the invariant holds, takes every

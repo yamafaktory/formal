@@ -471,6 +471,20 @@ impl Run {
         )
         .await;
         self.step(
+            "trace_without_machine",
+            "POST",
+            &format!("/session/{lean_spec_session}/trace"),
+            Some(json!({ "traces": [[{ "action": "inc", "state": 1 }]] })),
+        )
+        .await;
+        self.step(
+            "trace_on_unknown_session",
+            "POST",
+            &format!("/session/{UNKNOWN_SESSION}/trace"),
+            Some(json!({ "traces": [] })),
+        )
+        .await;
+        self.step(
             "session_open_lean_spec_without_property",
             "POST",
             "/session",
@@ -680,7 +694,7 @@ async fn the_http_surface_still_answers_what_was_recorded() {
     );
     assert_eq!(
         run.recorded.len(),
-        40,
+        42,
         "every step the golden file records was exercised"
     );
 }
@@ -722,7 +736,7 @@ fn a_missing_step_and_an_unexpected_one_are_both_reported() {
 
 #[test]
 fn the_golden_file_still_names_the_whole_surface() {
-    assert_eq!(golden().len(), 40);
+    assert_eq!(golden().len(), 42);
 }
 
 /// The golden file lives outside the crate, so nothing rebuilds when it changes.

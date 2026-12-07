@@ -50,6 +50,9 @@ use formal_service::{
         CompareError,
         Session,
         Sessions,
+        Step,
+        TraceError,
+        check_traces,
         rejection,
     },
 };
@@ -69,6 +72,7 @@ pub use wire::{
     CompareOut,
     CompareRequest,
     CompareResponse,
+    DepartureOut,
     DifferenceOut,
     FailureOut,
     IdleOut,
@@ -80,6 +84,9 @@ pub use wire::{
     RefutationOut,
     SessionRequest,
     SessionResponse,
+    StepIn,
+    TraceRequest,
+    TraceResponse,
 };
 
 const COMPARE_BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -240,6 +247,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(compare_session).layer(DefaultBodyLimit::max(COMPARE_BODY_LIMIT)),
         )
         .route(
+            "/session/{session_id}/trace",
+            post(trace_session).layer(DefaultBodyLimit::max(COMPARE_BODY_LIMIT)),
+        )
+        .route(
             "/session/{session_id}/proof/{*property_id}",
             get(read_proof),
         )
@@ -254,10 +265,10 @@ pub fn router(state: Arc<AppState>) -> Router {
 #[derive(Debug, OpenApi)]
 #[openapi(
     info(title = "formal", version = env!("CARGO_PKG_VERSION")),
-    paths(health, read_guide, read_guide_topic, open_session, read_session, check_session, compare_session, read_proof, close_session),
+    paths(health, read_guide, read_guide_topic, open_session, read_session, check_session, compare_session, trace_session, read_proof, close_session),
     components(schemas(
-        BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest, CompareResponse, Detail, DifferenceOut, FailureOut, IdleOut, NotInductiveOut, ReachedOut, RefutationOut,
-        ProofOut, PropertySpecIn, ProvedOut, SessionRequest, SessionResponse, Status, TopicOut,
+        BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest, CompareResponse, DepartureOut, Detail, DifferenceOut, FailureOut, IdleOut, NotInductiveOut, ReachedOut, RefutationOut,
+        ProofOut, PropertySpecIn, ProvedOut, SessionRequest, SessionResponse, Status, StepIn, TopicOut, TraceRequest, TraceResponse,
     )),
 )]
 pub struct ApiDoc;
@@ -585,6 +596,50 @@ async fn compare_session(
         .compare(&answers)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     Ok(Json(comparison.into()))
+}
+
+#[utoipa::path(
+    post, path = "/session/{session_id}/trace",
+    params(("session_id" = String, Path, description = "The id /session handed back")),
+    request_body = TraceRequest,
+    responses(
+        (status = 200, description = "The traces the spec allows, and the first step of each other one where the spec reaches another state", body = TraceResponse),
+        (status = 400, description = "A session without a machine to trace, or an action Lean cannot read", body = Detail),
+        (status = 404, description = "No such session, or it expired", body = Detail),
+    ),
+)]
+async fn trace_session(
+    State(state): State<Arc<AppState>>,
+    Path(session_id): Path<String>,
+    Json(req): Json<TraceRequest>,
+) -> ApiResult<TraceResponse> {
+    let session = state
+        .sessions
+        .get(&session_id)
+        .ok_or_else(|| ApiError::no_such_session(&session_id))?;
+    let traces: Vec<Vec<Step>> = req
+        .traces
+        .into_iter()
+        .map(|trace| trace.into_iter().map(Step::from).collect())
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        let spec = session
+            .lock()
+            .map_err(|_| poisoned())?
+            .lean_spec
+            .clone()
+            .ok_or_else(|| ApiError::bad_request(TraceError::NoMachine.to_string()))?;
+        let check =
+            check_traces(&state.runner, &state.cache, &spec, &traces).map_err(|e| match e {
+                TraceError::Unrun(_) => {
+                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+                }
+                _ => ApiError::bad_request(e.to_string()),
+            })?;
+        Ok(Json(check.into()))
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
 #[utoipa::path(

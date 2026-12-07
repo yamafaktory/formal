@@ -28,7 +28,11 @@ use formal_service::{
         Comparison,
         Origin,
         Session,
+        Step,
+        TraceCheck,
+        TraceError,
         accepted_key,
+        check_traces,
         refusal,
         rejection,
     },
@@ -58,6 +62,7 @@ pub(crate) struct Paths<'a> {
     pub(crate) proofs: &'a Path,
     pub(crate) answers: Option<&'a Path>,
     pub(crate) inputs: Option<&'a Path>,
+    pub(crate) trace: Option<&'a Path>,
 }
 
 pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
@@ -83,6 +88,7 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
         fs::canonicalize(paths.spec).map_err(|e| format!("{}: {e}", paths.spec.display()))?;
     let spec = LeanSpec::load(&path.to_string_lossy()).map_err(|e| e.to_string())?;
     let answers = paths.answers.map(read_answers).transpose()?;
+    let recorded = paths.trace.map(read_traces).transpose()?;
     let layout: Vec<(String, PathBuf)> = spec
         .properties
         .iter()
@@ -110,6 +116,15 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
     if let Some(file) = paths.inputs {
         write_inputs(&session, file)?;
     }
+    let traced = recorded
+        .map(|recorded| {
+            let spec = session
+                .lean_spec
+                .as_ref()
+                .ok_or_else(|| TraceError::NoMachine.to_string())?;
+            check_traces(&state.runner, &state.cache, spec, &recorded).map_err(|e| e.to_string())
+        })
+        .transpose()?;
 
     let files = proof_files(&session, &layout);
     let submitted: Vec<(String, String)> = files
@@ -150,10 +165,12 @@ fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
             &session,
             &outcomes,
             comparison.as_ref(),
+            traced.as_ref(),
             &files,
             paths.inputs,
         ),
-        passed(&session, comparison.as_ref()),
+        passed(&session, comparison.as_ref())
+            && traced.is_none_or(|check| check.departed.is_empty()),
     ))
 }
 
@@ -176,6 +193,16 @@ fn parse_answers(text: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
             _ => Err(format!("the answers for {function} are not a list")),
         })
         .collect()
+}
+
+fn read_traces(path: &Path) -> Result<Vec<Vec<Step>>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| {
+        format!(
+            "{}: {e}: expected [[{{\"action\": ..., \"state\": ...}}]]",
+            path.display()
+        )
+    })
 }
 
 fn write_inputs(session: &Session, file: &Path) -> Result<(), String> {
@@ -218,6 +245,7 @@ fn render(
     session: &Session,
     outcomes: &[Outcome],
     comparison: Option<&Comparison>,
+    traced: Option<&TraceCheck>,
     files: &[Proof],
     inputs: Option<&Path>,
 ) -> String {
@@ -276,8 +304,34 @@ fn render(
         ));
     }
     compared(session, comparison, inputs, &mut lines);
-    lines.push(summary(session, comparison));
+    if let Some(check) = traced {
+        lines.extend(traced_lines(check));
+    }
+    lines.push(summary(session, comparison, traced));
     lines.join("\n")
+}
+
+fn traced_lines(check: &TraceCheck) -> Vec<String> {
+    let mut lines: Vec<(usize, String)> = check
+        .allowed
+        .iter()
+        .map(|&trace| (trace, format!("✓ trace {trace}  allowed by the spec")))
+        .chain(check.departed.iter().map(|departure| {
+            (
+                departure.trace,
+                format!(
+                    "✗ trace {}  departs at step {}, {}: spec {}, trace {}",
+                    departure.trace,
+                    departure.step,
+                    departure.action,
+                    departure.spec,
+                    departure.recorded
+                ),
+            )
+        }))
+        .collect();
+    lines.sort_by_key(|(trace, _)| *trace);
+    lines.into_iter().map(|(_, line)| line).collect()
 }
 
 fn shown(trace: &str) -> String {
@@ -390,7 +444,11 @@ fn compared(
     }
 }
 
-fn summary(session: &Session, comparison: Option<&Comparison>) -> String {
+fn summary(
+    session: &Session,
+    comparison: Option<&Comparison>,
+    traced: Option<&TraceCheck>,
+) -> String {
     let holding = session.cached_ids().len();
     let total = session.specs.len();
     let mut parts = vec![format!("{holding} of {total} properties hold")];
@@ -401,6 +459,11 @@ fn summary(session: &Session, comparison: Option<&Comparison>) -> String {
     if functions > 0 {
         let matched = comparison.map_or(0, |found| found.matched.len());
         parts.push(format!("{matched} of {functions} functions match the code"));
+    }
+    if let Some(check) = traced {
+        let allowed = check.allowed.len();
+        let total = allowed + check.departed.len();
+        parts.push(format!("{allowed} of {total} traces allowed"));
     }
     parts.join(", ")
 }
@@ -422,6 +485,7 @@ mod tests {
         property::PropertySpec,
     };
     use formal_service::session::{
+        Departure,
         Idle,
         Reached,
     };
@@ -489,7 +553,7 @@ mod tests {
         let mut session = session(&["R.p"]);
         session.verified.insert("R.p".to_string(), String::new());
         assert_eq!(
-            render(&session, &[], None, &[], None),
+            render(&session, &[], None, None, &[], None),
             "✓ R.p  verified\n1 of 1 properties hold"
         );
         assert!(passed(&session, None));
@@ -501,6 +565,7 @@ mod tests {
         let report = render(
             &session,
             &[failure("R.p", "reduce the term first")],
+            None,
             None,
             &[file("R.p", true)],
             None,
@@ -519,6 +584,7 @@ mod tests {
             &session,
             &[failure("R.p", "reduce it"), failure("R.q", "reduce it")],
             None,
+            None,
             &[file("R.p", true), file("R.q", true)],
             None,
         );
@@ -529,7 +595,7 @@ mod tests {
     #[test]
     fn a_missing_proof_names_the_file_and_the_theorem() {
         let session = session(&["R.p"]);
-        let report = render(&session, &[], None, &[file("R.p", false)], None);
+        let report = render(&session, &[], None, None, &[file("R.p", false)], None);
         assert!(
             report.starts_with(
                 "· R.p  no proof: write proofs/R/p.lean declaring `theorem R.p.holds : R.p`"
@@ -546,7 +612,7 @@ mod tests {
             counterexample: vec!["x := 0".to_string()],
             issue: "0 < 0 does not hold".to_string(),
         });
-        let report = render(&session, &[], None, &[], None);
+        let report = render(&session, &[], None, None, &[], None);
         assert!(
             report.starts_with("✗ R.p  refuted: x := 0\n  0 < 0 does not hold"),
             "{report}"
@@ -562,7 +628,14 @@ mod tests {
             depth: 10,
             states: 42,
         });
-        let report = render(&session, &[], None, &[file("R.inv.always", false)], None);
+        let report = render(
+            &session,
+            &[],
+            None,
+            None,
+            &[file("R.inv.always", false)],
+            None,
+        );
         assert!(
             report.contains("\n  held in every state up to depth 10 (42 states)"),
             "{report}"
@@ -587,7 +660,7 @@ mod tests {
             states: 3,
         });
         let files = [file("R.seen", false), file("R.missed", false)];
-        let report = render(&session, &[], None, &files, None);
+        let report = render(&session, &[], None, None, &files, None);
         assert_eq!(shown("[a,\n b]"), "[a, b]");
         assert_eq!(shown(&"x".repeat(600)).chars().count(), LONGEST_TRACE + 1);
         for line in [
@@ -603,7 +676,7 @@ mod tests {
     fn a_function_without_answers_asks_for_them_and_fails_the_run() {
         let mut session = session(&[]);
         session.evaluated.push(wrap());
-        let report = render(&session, &[], None, &[], None);
+        let report = render(&session, &[], None, None, &[], None);
         assert!(
             report.starts_with("· R.wrap  compare: run ring.py wrap on [[7,-3]], then pass --answers <file> holding {\"R.wrap\": [answers]}"),
             "{report}"
@@ -612,12 +685,35 @@ mod tests {
     }
 
     #[test]
+    fn each_trace_is_listed_in_order_with_its_departure() {
+        let session = session(&[]);
+        let check = TraceCheck {
+            allowed: vec![0, 2],
+            departed: vec![Departure {
+                trace: 1,
+                step: 3,
+                action: json!("inc"),
+                spec: json!({ "count": 4 }),
+                recorded: json!({ "count": 5 }),
+            }],
+        };
+        let report = render(&session, &[], None, Some(&check), &[], None);
+        assert_eq!(
+            report,
+            "✓ trace 0  allowed by the spec\n\
+             ✗ trace 1  departs at step 3, \"inc\": spec {\"count\":4}, trace {\"count\":5}\n\
+             ✓ trace 2  allowed by the spec\n\
+             0 of 0 properties hold, 2 of 3 traces allowed"
+        );
+    }
+
+    #[test]
     fn many_inputs_are_counted_rather_than_printed() {
         let mut session = session(&[]);
         let mut many = wrap();
         many.inputs = (0..1000).map(|n| json!([n, 3])).collect();
         session.evaluated.push(many);
-        let report = render(&session, &[], None, &[], None);
+        let report = render(&session, &[], None, None, &[], None);
         assert!(report.len() < 400, "{report}");
         assert!(report.contains("1000 inputs"), "{report}");
     }
@@ -626,7 +722,14 @@ mod tests {
     fn inputs_written_to_a_file_are_named_by_that_file() {
         let mut session = session(&[]);
         session.evaluated.push(wrap());
-        let report = render(&session, &[], None, &[], Some(Path::new("inputs.json")));
+        let report = render(
+            &session,
+            &[],
+            None,
+            None,
+            &[],
+            Some(Path::new("inputs.json")),
+        );
         assert!(
             report
                 .starts_with("· R.wrap  compare: run ring.py wrap on the 1 inputs in inputs.json,"),
@@ -655,6 +758,7 @@ mod tests {
                     proofs: dir.path(),
                     answers: None,
                     inputs: None,
+                    trace: None,
                 },
             )
             .expect_err("Mathlib is not there");
@@ -714,7 +818,7 @@ mod tests {
                 code: json!(-2),
             }],
         };
-        let report = render(&session, &[], Some(&comparison), &[], None);
+        let report = render(&session, &[], Some(&comparison), None, &[], None);
         assert!(
             report.starts_with("✗ R.wrap  differs from ring.py wrap at [7,-3]: spec 1, code -2"),
             "{report}"
@@ -731,7 +835,7 @@ mod tests {
             differed: Vec::new(),
         };
         assert_eq!(
-            render(&session, &[], Some(&comparison), &[], None),
+            render(&session, &[], Some(&comparison), None, &[], None),
             "✓ R.wrap  matches ring.py wrap\n0 of 0 properties hold, 1 of 1 functions match the code"
         );
         assert!(passed(&session, Some(&comparison)));

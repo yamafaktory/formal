@@ -10,6 +10,8 @@ use formal_service::{
     session::{
         Comparison,
         Session,
+        Step,
+        TraceCheck,
     },
 };
 use indexmap::IndexMap;
@@ -235,6 +237,75 @@ impl From<Comparison> for CompareResponse {
                     input: difference.input,
                     spec: difference.spec,
                     code: difference.code,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// One step of a trace recorded from the real system.
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+pub struct StepIn {
+    /// The action, in the JSON formal prints for the spec's actions.
+    pub action: serde_json::Value,
+    /// The state the system recorded after the action.
+    pub state: serde_json::Value,
+}
+
+impl From<StepIn> for Step {
+    fn from(step: StepIn) -> Self {
+        Self {
+            action: step.action,
+            state: step.state,
+        }
+    }
+}
+
+/// Traces recorded from the real system, each a list of steps from the spec's `init`.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+pub struct TraceRequest {
+    /// The traces, in order.
+    #[serde(default)]
+    pub traces: Vec<Vec<StepIn>>,
+}
+
+/// The first step of a trace where the spec reaches another state than the one recorded.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct DepartureOut {
+    /// The trace, counted from 0.
+    pub trace: usize,
+    /// The step, counted from 0.
+    pub step: usize,
+    /// The action of that step.
+    pub action: serde_json::Value,
+    /// The state the spec reaches.
+    pub spec: serde_json::Value,
+    /// The state the trace records.
+    pub recorded: serde_json::Value,
+}
+
+/// What came of checking the traces against the spec.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct TraceResponse {
+    /// The traces whose every state is the one the spec reaches.
+    pub allowed: Vec<usize>,
+    /// The other traces, each with its first departure.
+    pub departed: Vec<DepartureOut>,
+}
+
+impl From<TraceCheck> for TraceResponse {
+    fn from(check: TraceCheck) -> Self {
+        Self {
+            allowed: check.allowed,
+            departed: check
+                .departed
+                .into_iter()
+                .map(|departure| DepartureOut {
+                    trace: departure.trace,
+                    step: departure.step,
+                    action: departure.action,
+                    spec: departure.spec,
+                    recorded: departure.recorded,
                 })
                 .collect(),
         }
