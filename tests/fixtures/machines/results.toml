@@ -160,6 +160,12 @@ refuted = []
 open = ["stab"]
 survives = []
 
+[TokenRingAny]
+proved = ["stab_any"]
+refuted = []
+open = []
+survives = []
+
 [TokenRingFewValues]
 proved = []
 refuted = ["stab"]
