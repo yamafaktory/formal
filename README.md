@@ -1,6 +1,8 @@
 # formal
 
 [![Checks](https://github.com/yamafaktory/formal/actions/workflows/checks.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/checks.yml)
+[![macOS](https://github.com/yamafaktory/formal/actions/workflows/macos.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos.yml)
+[![macOS binaries](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml)
 
 **Property checker for code, backed by Lean 4. Your agent writes the properties and
 the proofs. formal checks them.**
@@ -49,6 +51,10 @@ formal status
 The script checks the SHA-256 of the download and puts `formal` in `~/.local/bin`.
 Set `FORMAL_INSTALL_DIR` to install somewhere else, and `FORMAL_VERSION=v1.0.0` to pin a
 release. The Linux binary is static, so it runs on any distribution.
+
+A release publishes the Linux binaries first. The macOS binaries follow when the
+"macOS binaries" workflow succeeds, and its badge above shows whether it did. Until then
+the script stops on a Mac and says that the macOS binary comes after the Linux ones.
 
 On another platform, or to build from source, you need a Rust toolchain:
 

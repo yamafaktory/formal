@@ -41,8 +41,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 echo "formal: downloading $archive ($version)"
+hint=
+[ "$os" = "apple-darwin" ] &&
+    hint=". A new release attaches the macOS binary after the Linux ones"
 curl --proto '=https' --tlsv1.2 -fsSL "$base/$archive" -o "$tmp/$archive" ||
-    fail "download failed: $base/$archive"
+    fail "download failed: $base/$archive$hint"
 curl --proto '=https' --tlsv1.2 -fsSL "$base/$archive.sha256" -o "$tmp/$archive.sha256" ||
     fail "download failed: $base/$archive.sha256"
 
