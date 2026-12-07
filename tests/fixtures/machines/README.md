@@ -33,6 +33,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `ShardedKv` | Endive `benchmarks/sharded_kv.tla` | Endive |
 | `ConsensusEpr` | Endive `benchmarks/consensus_epr.tla` | Endive |
 | `TokenRing` | `Examples/LivenessMC/TLAPlus/TokenRing.lean` | tlaplus/Examples `specifications/ewd426/TokenRing.tla`, MIT |
+| `TokenRingAny` | the same, for any N ≥ 2 nodes and M ≥ N values | formal's own change |
 | `TokenRingFewValues` | the same, with 3 values for 6 nodes | formal's own change |
 | `TokenRingSeven` | the same, with 7 nodes and 7 values | formal's own change |
 | `CountUp` | none, and its walk stops at its depth before its stable property holds | formal's own |
