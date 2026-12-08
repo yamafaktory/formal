@@ -31,6 +31,10 @@ a {
   color: var(--olive);
 }
 
+b {
+  font-weight: 700;
+}
+
 code {
   font-family: var(--mono);
   font-size: 0.84em;
@@ -137,12 +141,64 @@ h2 {
 
 .install {
   margin: 0 0 2rem;
-  padding: 1rem 1.2rem;
   border-left: 1px solid var(--taupe);
   background: var(--wash);
-  overflow-x: auto;
+  min-width: 0;
+}
+
+.install pre {
+  margin: 0;
+  padding: 0.9rem 1.2rem 1rem;
+  white-space: pre-wrap;
   font-size: 0.8rem;
   line-height: 1.7;
+}
+
+.bar-tabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px dashed var(--rule);
+}
+
+.tabs {
+  display: flex;
+}
+
+.copied {
+  align-self: center;
+  padding-right: 1.2rem;
+  font-size: 0.66rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--olive);
+}
+
+.bar-tabs button {
+  padding: 0.7rem 1.2rem 0.6rem;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--taupe);
+  font: inherit;
+  font-size: 0.66rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.bar-tabs [aria-selected="true"] {
+  color: var(--olive);
+  border-bottom-color: var(--olive);
+}
+
+.bar-tabs .copy {
+  margin-left: auto;
+}
+
+.bar-tabs button:hover,
+.bar-tabs button:focus-visible {
+  color: var(--olive);
 }
 
 .actions {
@@ -322,6 +378,8 @@ figcaption {
 
 .panel code {
   font-size: 1em;
+  background: none;
+  padding: 0;
 }
 
 .k {
@@ -375,7 +433,7 @@ figcaption {
   vertical-align: top;
 }
 
-.refuses {
+.points {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -384,22 +442,55 @@ figcaption {
   gap: 1.5rem 3rem;
 }
 
-.refuses li {
+.points li {
   border-top: 1px solid var(--taupe);
   padding-top: 1rem;
 }
 
-.refuses strong {
+.points strong {
   display: block;
   font-weight: 700;
   margin-bottom: 0.3rem;
 }
 
+.walk {
+  grid-area: panels;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3rem;
+  min-width: 0;
+}
+
+.walk li {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  column-gap: 3rem;
+  align-items: start;
+  border-top: 1px solid var(--taupe);
+  padding-top: 1.2rem;
+}
+
+.say strong {
+  display: block;
+  font-weight: 700;
+}
+
+.say p {
+  margin: 0.5rem 0 0;
+}
+
 .closing {
+  border-bottom: 1px solid var(--rule);
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4.5rem;
   padding: 7rem 0;
+}
+
+main > .chapter:last-child {
+  border-bottom: 0;
 }
 
 .closing .col {
@@ -459,13 +550,37 @@ figcaption {
     padding: 4.5rem 0;
   }
 
+  .say {
+    margin-bottom: 1rem;
+  }
+
+  .points {
+    list-style: disc;
+    padding-left: 1.2rem;
+    gap: 1rem;
+  }
+
+  .points li {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .points strong {
+    display: inline;
+  }
+
+  .foot .mark {
+    flex-basis: 100%;
+  }
+
   .chapter .art {
     max-width: 360px;
     margin: 0 auto;
   }
 
   .chapter .panels,
-  .refuses {
+  .points,
+  .walk li {
     grid-template-columns: 1fr;
   }
 }
