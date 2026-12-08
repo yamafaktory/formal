@@ -84,6 +84,28 @@ fn every_case_prints_what_was_recorded() {
 }
 
 #[test]
+fn a_check_outside_the_sandbox_ends_by_saying_so() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let case = fixtures().join("ring_omega");
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    let output = Command::new(env!("CARGO_BIN_EXE_formal"))
+        .current_dir(&case)
+        .args(["check", "Ring.lean", "--answers", "answers.json"])
+        .env("PROOF_CACHE_DIR", scratch.path().join("cache"))
+        .env("FORMAL_RESULTS_DIR", scratch.path().join("results"))
+        .env("FORMAL_SANDBOX", "off")
+        .output()
+        .expect("formal runs");
+    let printed = String::from_utf8(output.stdout).expect("the output is text");
+    assert!(
+        printed.ends_with("\n! Lean ran outside the sandbox, which FORMAL_SANDBOX turns off.\n"),
+        "{printed}"
+    );
+}
+
+#[test]
 fn the_budget_is_what_every_case_prints_together() {
     let budget: toml::Table = fs::read_to_string(fixtures().join("budget.toml"))
         .expect("the budget is readable")

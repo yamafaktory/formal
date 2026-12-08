@@ -633,6 +633,12 @@ impl Runner {
         }
     }
 
+    /// Why Lean runs outside the sandbox, or nothing when it runs inside.
+    #[must_use]
+    pub fn unconfined(&self) -> Option<&'static str> {
+        self.sandbox.unconfined()
+    }
+
     /// Where Lean will be run.
     #[must_use]
     pub fn paths(&self) -> &Paths {

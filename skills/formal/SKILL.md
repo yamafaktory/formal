@@ -56,6 +56,8 @@ Each line of the answer is one thing to do:
 
 `✗ … differs from the spec approved in <lock>`, with exit code 3, means that the spec changed since a person approved it. Stop and show the change to the user. Never run `formal approve` yourself, and never edit the lock.
 
+`! Lean ran outside the sandbox` means that Lean ran your proofs unconfined. Tell the user, with the reason the line gives.
+
 `Lean rejected the spec` names the place to fix, in the spec or in one it imports. Fix it before you write a proof.
 
 ## 3. Write the proofs that are left

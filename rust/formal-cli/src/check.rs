@@ -177,15 +177,20 @@ fn check(env: &Env, paths: &Paths<'_>, spec: LeanSpec) -> Result<(String, bool),
         }
     }
 
+    let mut report = render(
+        &session,
+        &outcomes,
+        comparison.as_ref(),
+        traced.as_ref(),
+        &files,
+        paths.inputs,
+    );
+    if let Some(unconfined) = state.runner.unconfined() {
+        report.push_str("\n! ");
+        report.push_str(unconfined);
+    }
     Ok((
-        render(
-            &session,
-            &outcomes,
-            comparison.as_ref(),
-            traced.as_ref(),
-            &files,
-            paths.inputs,
-        ),
+        report,
         passed(&session, comparison.as_ref())
             && traced.is_none_or(|check| check.departed.is_empty()),
     ))
