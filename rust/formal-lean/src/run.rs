@@ -512,7 +512,7 @@ pub struct Runner {
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
-    warned: AtomicBool,
+    unconfined: AtomicBool,
     warm: Warm,
     recheck_warm: Warm,
 }
@@ -584,7 +584,7 @@ impl Runner {
             lean_env: OnceLock::new(),
             audit: Mutex::new(None),
             programs: Mutex::default(),
-            warned: AtomicBool::new(false),
+            unconfined: AtomicBool::new(false),
             warm: Warm::new(0),
             recheck_warm: Warm::new(0),
         }
@@ -617,7 +617,7 @@ impl Runner {
         }
         let env = self.audited_env().map_err(|e| e.to_string())?;
         let wrapped = self.sandbox.wrap(&[repl]).map_err(|e| e.to_string())?;
-        self.warn_once(wrapped.warning);
+        self.note_unconfined();
         Ok(Launch {
             argv: wrapped.argv,
             cwd: self.paths.lean_project_dir.clone(),
@@ -625,12 +625,23 @@ impl Runner {
         })
     }
 
-    fn warn_once(&self, warning: Option<&str>) {
-        if let Some(warning) = warning
-            && !self.warned.swap(true, Ordering::Relaxed)
+    fn note_unconfined(&self) {
+        if let Some(reason) = self.sandbox.unconfined()
+            && !self.unconfined.swap(true, Ordering::Relaxed)
+            && !self.sandbox.turned_off()
         {
-            log(Tag::Lean, warning);
+            log(Tag::Lean, reason);
         }
+    }
+
+    /// Why this runner launched Lean outside the sandbox, or nothing when every launch was
+    /// confined or none happened.
+    #[must_use]
+    pub fn unconfined(&self) -> Option<&'static str> {
+        self.unconfined
+            .load(Ordering::Relaxed)
+            .then(|| self.sandbox.unconfined())
+            .flatten()
     }
 
     /// Where Lean will be run.
@@ -873,7 +884,7 @@ impl Runner {
         sweep_stale_temps(&dir);
         let scratch = scratch(&dir, ".lean", cold)?;
         let wrapped = self.sandbox.wrap(&self.lean_command(scratch.path()))?;
-        self.warn_once(wrapped.warning);
+        self.note_unconfined();
         let env = self.audited_env()?;
         let captured = run_command(&wrapped.argv, &self.paths.lean_project_dir, &env, timeout)?;
         Ok((captured, false))
@@ -1026,7 +1037,7 @@ impl Runner {
         told.flush().ok()?;
         let binary = dir.join(BUILDING).join("program");
         let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
-        self.warn_once(wrapped.warning);
+        self.note_unconfined();
         let env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
         run_command(&wrapped.argv, dir, &env, timeout).ok()
     }
@@ -1145,7 +1156,7 @@ impl Runner {
         ];
         for step in steps {
             let wrapped = self.sandbox.wrap_build(&step, &modules, &building)?;
-            self.warn_once(wrapped.warning);
+            self.note_unconfined();
             let captured = run_command(&wrapped.argv, &building, &env, timeout)?;
             if captured.code != Some(0) {
                 return Ok(None);

@@ -115,11 +115,6 @@ impl Mode {
 pub struct Wrapped {
     /// What to actually run.
     pub argv: Vec<OsString>,
-    /// Why it is running unconfined, when that was not what was asked for.
-    ///
-    /// Python kept a module-level flag so this was logged once per process. The
-    /// decision of how often to say it belongs to whoever holds the log, not here.
-    pub warning: Option<&'static str>,
 }
 
 /// How Lean is confined, and everything the confinement needs to name.
@@ -173,13 +168,30 @@ impl Sandbox {
         }
     }
 
+    /// Whether the sandbox was turned off on purpose.
+    pub(crate) fn turned_off(&self) -> bool {
+        self.mode == Mode::Off
+    }
+
+    /// Why Lean runs outside the sandbox, or nothing when it runs inside.
+    #[must_use]
+    pub fn unconfined(&self) -> Option<&'static str> {
+        match (self.mode, &self.confiner) {
+            (Mode::Off, _) => Some("Lean ran outside the sandbox, which FORMAL_SANDBOX turns off."),
+            (Mode::Auto, None) => Some(
+                "Lean ran outside the sandbox, because no sandbox can run here. FORMAL_SANDBOX=bwrap, \
+                 or sandbox-exec on macOS, refuses such a run.",
+            ),
+            _ => None,
+        }
+    }
+
     /// Wrap `cmd` in the confiner, or hand it back when sandboxing is unavailable.
     ///
     /// # Errors
     ///
     /// [`NotInstalled`] when the mode requires a confiner and there is none. Auto
-    /// mode reports the same fact as a warning and runs anyway, which is the
-    /// choice Python made and the reason the warning is carried out of here.
+    /// mode runs anyway, and [`Sandbox::unconfined`] says why.
     pub fn wrap<S: AsRef<std::ffi::OsStr>>(&self, cmd: &[S]) -> Result<Wrapped, NotInstalled> {
         let project = &self.lean_project_dir;
         self.confine(cmd, &[(Access::Read, project)])
@@ -212,28 +224,16 @@ impl Sandbox {
             .map(|part| part.as_ref().to_os_string())
             .collect();
         if self.mode == Mode::Off {
-            return Ok(Wrapped {
-                argv,
-                warning: None,
-            });
+            return Ok(Wrapped { argv });
         }
         let wrapped = match &self.confiner {
             Some(Confiner::Bwrap(bwrap)) => self.bwrap(bwrap, binds),
             Some(Confiner::Seatbelt) => self.seatbelt(binds),
             None if self.mode == Mode::Required => return Err(NotInstalled),
-            None => {
-                return Ok(Wrapped {
-                    argv,
-                    warning: Some(
-                        "no sandbox found — running Lean unsandboxed. Install bubblewrap, or set \
-                         FORMAL_SANDBOX=off to silence this.",
-                    ),
-                });
-            }
+            None => return Ok(Wrapped { argv }),
         };
         Ok(Wrapped {
             argv: wrapped.into_iter().chain(argv).collect(),
-            warning: None,
         })
     }
 
@@ -407,7 +407,6 @@ mod tests {
             .wrap(&CMD)
             .expect("off never fails");
         assert_eq!(result.argv, CMD.map(OsString::from));
-        assert!(result.warning.is_none());
     }
 
     #[test]
@@ -416,7 +415,37 @@ mod tests {
             .wrap(&CMD)
             .expect("auto tolerates the absence");
         assert_eq!(result.argv, CMD.map(OsString::from));
-        assert!(result.warning.is_some_and(|w| w.contains("unsandboxed")));
+    }
+
+    #[test]
+    fn a_confined_run_has_nothing_to_report() {
+        assert_eq!(
+            sandbox(Mode::Auto, Some("/usr/bin/bwrap")).unconfined(),
+            None
+        );
+        assert_eq!(
+            sandbox(Mode::Required, Some("/usr/bin/bwrap")).unconfined(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_run_without_a_confiner_says_how_to_refuse_it() {
+        assert_eq!(
+            sandbox(Mode::Auto, None).unconfined(),
+            Some(
+                "Lean ran outside the sandbox, because no sandbox can run here. FORMAL_SANDBOX=bwrap, \
+                 or sandbox-exec on macOS, refuses such a run."
+            )
+        );
+    }
+
+    #[test]
+    fn a_sandbox_turned_off_says_so() {
+        assert_eq!(
+            sandbox(Mode::Off, Some("/usr/bin/bwrap")).unconfined(),
+            Some("Lean ran outside the sandbox, which FORMAL_SANDBOX turns off.")
+        );
     }
 
     #[test]

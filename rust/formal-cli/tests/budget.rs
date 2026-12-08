@@ -83,6 +83,65 @@ fn every_case_prints_what_was_recorded() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
+fn unconfined(dir: &Path) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_formal"))
+        .current_dir(dir)
+        .args(["check", "S.lean"])
+        .env("PROOF_CACHE_DIR", dir.join("cache"))
+        .env("FORMAL_RESULTS_DIR", dir.join("results"))
+        .env("FORMAL_SANDBOX", "off")
+        .output()
+        .expect("formal runs");
+    String::from_utf8(output.stdout).expect("the output is text")
+}
+
+#[test]
+fn a_check_outside_the_sandbox_ends_by_saying_so_until_the_cache_answers() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef two : Prop := (1 : Nat) + 1 = 2\nend S\n",
+    )
+    .expect("writable");
+    let first = unconfined(dir.path());
+    assert!(
+        first.ends_with("\n! Lean ran outside the sandbox, which FORMAL_SANDBOX turns off.\n"),
+        "{first}"
+    );
+    let again = unconfined(dir.path());
+    assert!(again.starts_with("✓ S.two"), "{again}");
+    assert!(!again.contains("outside the sandbox"), "{again}");
+}
+
+#[test]
+fn a_refused_check_outside_the_sandbox_says_so() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef p : Prop := 1 +\nend S\n",
+    )
+    .expect("writable");
+    let output = Command::new(env!("CARGO_BIN_EXE_formal"))
+        .current_dir(dir.path())
+        .args(["check", "S.lean"])
+        .env("PROOF_CACHE_DIR", dir.path().join("cache"))
+        .env("FORMAL_SANDBOX", "off")
+        .output()
+        .expect("formal runs");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(
+        said.ends_with("! Lean ran outside the sandbox, which FORMAL_SANDBOX turns off.\n"),
+        "{said}"
+    );
+}
+
 #[test]
 fn the_budget_is_what_every_case_prints_together() {
     let budget: toml::Table = fs::read_to_string(fixtures().join("budget.toml"))
