@@ -82,6 +82,7 @@ struct Fake {
     without_mathlib: bool,
     computed: Option<Captured>,
     programs: RefCell<Vec<String>>,
+    told: RefCell<Vec<(String, Duration)>>,
     calls: RefCell<usize>,
     seen: RefCell<Vec<String>>,
 }
@@ -145,8 +146,9 @@ impl Verifier for Fake {
         )
     }
 
-    fn compute(&self, program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
+    fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
         self.programs.borrow_mut().push(program.to_string());
+        self.told.borrow_mut().push((input.to_string(), timeout));
         self.computed.clone()
     }
 
@@ -1259,9 +1261,58 @@ mod exploring {
     const SPEC: &str = "namespace Bounded\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨min (s.count + 1) 2⟩\n  | .reset => ⟨0⟩\n\ndef count_at_most_two : State → Prop := fun s => s.count ≤ 2\n\ndef count_below_two : State → Prop := fun s => s.count < 2\n\nend Bounded\n";
 
     fn lean_spec(dir: &TempDir) -> LeanSpec {
+        written(dir, SPEC)
+    }
+
+    fn written(dir: &TempDir, text: &str) -> LeanSpec {
         let path = dir.path().join("Bounded.lean");
-        fs::write(&path, SPEC).expect("the spec is written");
+        fs::write(&path, text).expect("the spec is written");
         LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads")
+    }
+
+    fn told(fake: &Fake) -> Vec<(String, Duration)> {
+        fake.told.borrow().clone()
+    }
+
+    #[test]
+    fn a_native_walk_stops_at_two_million_states_after_two_minutes() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = compiled("", 1);
+        Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        assert_eq!(
+            told(&fake),
+            [("2000000".to_string(), Duration::from_mins(2))]
+        );
+    }
+
+    #[test]
+    fn a_spec_that_raises_its_states_gets_a_longer_native_walk() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let text = SPEC.replace(
+            "end Bounded",
+            "def states : Nat := 5_000_000\n\nend Bounded",
+        );
+        let fake = compiled("", 1);
+        Sessions::default()
+            .open_spec(&fake, &cache(&dir), written(&dir, &text))
+            .expect("the spec compares nothing");
+        assert_eq!(
+            told(&fake),
+            [("5000000".to_string(), Duration::from_mins(5))]
+        );
+    }
+
+    #[test]
+    fn a_spec_that_lowers_its_states_keeps_two_minutes() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let text = SPEC.replace("end Bounded", "def states : Nat := 1000\n\nend Bounded");
+        let fake = compiled("", 1);
+        Sessions::default()
+            .open_spec(&fake, &cache(&dir), written(&dir, &text))
+            .expect("the spec compares nothing");
+        assert_eq!(told(&fake), [("1000".to_string(), Duration::from_mins(2))]);
     }
 
     fn printing(data: &[&str]) -> Fake {

@@ -36,6 +36,7 @@ use formal_core::{
         Explored,
         Inductive,
         LeanSpec,
+        NATIVE_BUDGET,
         Refutation,
         Traced,
         read_evaluation,
@@ -732,6 +733,12 @@ struct Searched {
     refutation: Option<Refutation>,
 }
 
+fn exploration_timeout(budget: u32) -> Duration {
+    EXPLORATION_TIMEOUT
+        .mul_f64(f64::from(budget) / f64::from(NATIVE_BUDGET))
+        .max(EXPLORATION_TIMEOUT)
+}
+
 fn walk<V: Verifier>(
     verifier: &V,
     spec: &LeanSpec,
@@ -742,7 +749,14 @@ fn walk<V: Verifier>(
     let program = spec.exploration_program(missing);
     let ran = program
         .as_ref()
-        .and_then(|program| verifier.compute(&program.lean_code, "", EXPLORATION_TIMEOUT))
+        .and_then(|program| {
+            let budget = spec.native_budget();
+            verifier.compute(
+                &program.lean_code,
+                &budget.to_string(),
+                exploration_timeout(budget),
+            )
+        })
         .filter(|ran| ran.timed_out || ran.code == Some(0));
     if let (Some(program), Some(ran)) = (&program, ran) {
         let mut records: Vec<&str> = ran.stdout.split('\u{1e}').collect();

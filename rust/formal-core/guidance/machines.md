@@ -4,7 +4,7 @@ formal registers each invariant as `<Namespace>.<name>.always`, which states `âˆ
 
 When the actions of a machine are known, formal also explores every state up to a depth, 10 unless the spec defines `def depth : Nat`. The actions are the constructors of the action type when none takes an argument, else `<Action>.samples`. A violation comes back under refuted with its shortest trace, and an invariant that held comes back under bounded.
 
-The check stops after 2000000 states when it runs as a native program, and after 100000 states in Lean's interpreter. bounded then gives the last depth it explored in full, which can be less than the depth asked for.
+The check stops after 2000000 states when it runs as a native program, and after 100000 states in Lean's interpreter. bounded then gives the last depth it explored in full, which can be less than the depth asked for. A spec sets the native limit with `def states : Nat := <numeral>` in its namespace.
 
 A `code:` line on `step` replays the machine against the code. The session lists `<Namespace>.run` under compare, with one trace of actions per state the bounded walk reached. Replay each trace on the code and send the last state.
 

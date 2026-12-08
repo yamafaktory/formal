@@ -83,7 +83,8 @@ const EXPLORATION_MARK: &str = "formal-bounded";
 
 const STATE_BUDGET: u32 = 100_000;
 
-const NATIVE_BUDGET: u32 = 2_000_000;
+/// How many states a native walk visits when the spec defines no `states`.
+pub const NATIVE_BUDGET: u32 = 2_000_000;
 
 const INDUCTION_MARK: &str = "formal-inductive";
 
@@ -546,6 +547,8 @@ pub struct Machine {
     pub actions: Option<Actions>,
     /// How deep the bounded check explores: the spec's `depth`, or the default.
     pub depth: String,
+    /// How many states a native walk visits: the spec's `states`, or [`NATIVE_BUDGET`].
+    pub states: u32,
     /// Each property written as `Temporal.leadsTo` or `Temporal.eventually` over the
     /// spec's `init` and `step`, under fairness alone, in the spec's order.
     pub liveness: Vec<Liveness>,
@@ -1166,6 +1169,35 @@ fn noncomputable_section_pattern() -> &'static Regex {
     })
 }
 
+fn states_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(r"{COMMAND_START}{DEFINITION}states\s*:\s*Nat\s*:=\s*([^\n]*)")
+    })
+}
+
+fn declared_states(
+    path: &Path,
+    masked: &str,
+    blocks: &[(String, usize, usize)],
+) -> Result<u32, SpecError> {
+    let Some(value) = captured_in_block(states_pattern(), masked, blocks)
+        .into_iter()
+        .next()
+    else {
+        return Ok(NATIVE_BUDGET);
+    };
+    let value = value.trim().to_string();
+    let digits = !value.is_empty() && value.chars().all(|c| c.is_ascii_digit() || c == '_');
+    digits
+        .then(|| value.replace('_', "").parse().ok())
+        .flatten()
+        .ok_or_else(|| SpecError::States {
+            path: path.to_path_buf(),
+            value,
+        })
+}
+
 fn depth_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
@@ -1244,6 +1276,7 @@ fn machine(
         types: captured_in_block(declared_type_pattern(), masked, blocks),
         actions,
         depth,
+        states: NATIVE_BUDGET,
         liveness,
         reachable,
         stable,
@@ -1742,7 +1775,10 @@ impl LeanSpec {
             .map(|(name, _)| format!("{namespace}.{name}"))
             .collect();
         let defined = definitions(&masked, &blocks);
-        let machine = machine(&masked, &code, &blocks, &defined, &namespace, &stated);
+        let mut machine = machine(&masked, &code, &blocks, &defined, &namespace, &stated);
+        if let Some(machine) = machine.as_mut() {
+            machine.states = declared_states(path, &masked, &blocks)?;
+        }
         let running = machine.as_ref().filter(|machine| machine.runs());
         let always: Vec<String> = running
             .iter()
@@ -2200,11 +2236,23 @@ impl LeanSpec {
         Some(self.lasso_of(machine, actions, self.liveness_of(id)?, budget))
     }
 
+    /// How many states a native walk of this spec's machine visits before it stops.
+    #[must_use]
+    pub fn native_budget(&self) -> u32 {
+        self.machine
+            .as_ref()
+            .map_or(NATIVE_BUDGET, |machine| machine.states)
+    }
+
     /// The cache key of the bounded check of the property `id`, in a native walk or in the
     /// interpreter.
     #[must_use]
     pub fn exploration_key(&self, id: &str, native: bool) -> String {
-        let budget = if native { NATIVE_BUDGET } else { STATE_BUDGET };
+        let budget = if native {
+            self.native_budget()
+        } else {
+            STATE_BUDGET
+        };
         let line = self
             .exploration_line(id, &budget.to_string())
             .unwrap_or_default();
@@ -4247,6 +4295,7 @@ mod tests {
                     "[Counter.Action.inc, Counter.Action.reset]".to_string()
                 )),
                 depth: "10".to_string(),
+                states: 2_000_000,
                 liveness: Vec::new(),
                 reachable: Vec::new(),
                 stable: Vec::new(),
@@ -5323,6 +5372,65 @@ mod tests {
             .map(|live| live.name)
             .collect();
         assert_eq!(names, ["one_comes", "two_comes"]);
+    }
+
+    #[test]
+    fn a_machine_walks_two_million_states_natively_unless_its_spec_says_otherwise() {
+        let plain = parse(COUNTER).expect("it parses");
+        let raised = parse(&COUNTER.replace(
+            "end Counter",
+            "def states : Nat := 5_000_000\n\nend Counter",
+        ))
+        .expect("it parses");
+        assert_eq!(
+            (plain.native_budget(), raised.native_budget()),
+            (2_000_000, 5_000_000)
+        );
+    }
+
+    #[test]
+    fn a_machine_may_write_its_states_on_the_next_line() {
+        for written in [
+            "def states : Nat :=\n  5000000",
+            "def states : Nat := -- five million\n  5000000",
+        ] {
+            let spec = parse(&COUNTER.replace("end Counter", &format!("{written}\n\nend Counter")))
+                .expect("it parses");
+            assert_eq!(spec.native_budget(), 5_000_000, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_machine_whose_states_does_not_fit_is_refused_with_the_largest_it_takes() {
+        let refused = parse(&COUNTER.replace(
+            "end Counter",
+            "def states : Nat := 5000000000\n\nend Counter",
+        ));
+        let Err(error @ SpecError::States { .. }) = refused else {
+            panic!("refused for its states, got {refused:?}");
+        };
+        assert!(error.to_string().contains("4294967295"), "{error}");
+    }
+
+    #[test]
+    fn a_machine_whose_states_is_not_a_numeral_is_refused() {
+        let refused = parse(&COUNTER.replace(
+            "end Counter",
+            "def states : Nat := 2 * 1000000\n\nend Counter",
+        ));
+        assert!(
+            matches!(&refused, Err(SpecError::States { value, .. }) if value == "2 * 1000000"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_spec_without_a_machine_may_define_states_as_it_likes() {
+        let spec = parse(
+            "namespace Plain\n\ndef states : Nat := 2 * 3\n\ndef six : Prop := states = 6\n\nend Plain\n",
+        )
+        .expect("it parses");
+        assert_eq!(spec.native_budget(), 2_000_000);
     }
 
     #[test]
