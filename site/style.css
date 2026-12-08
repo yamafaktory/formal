@@ -453,26 +453,11 @@ figcaption {
   margin-bottom: 0.3rem;
 }
 
-ol.points {
-  counter-reset: step;
-}
-
-ol.points li::before {
-  counter-increment: step;
-  content: counter(step, decimal-leading-zero);
-  display: block;
-  margin-bottom: 0.4rem;
-  font-size: 0.68rem;
-  letter-spacing: 0.22em;
-  color: var(--taupe);
-}
-
 .walk {
   grid-area: panels;
   list-style: none;
   margin: 0;
   padding: 0;
-  counter-reset: step;
   display: grid;
   gap: 3rem;
   min-width: 0;
@@ -485,16 +470,6 @@ ol.points li::before {
   align-items: start;
   border-top: 1px solid var(--taupe);
   padding-top: 1.2rem;
-}
-
-.walk li::before {
-  counter-increment: step;
-  content: counter(step, decimal-leading-zero);
-  grid-column: 1 / -1;
-  margin-bottom: 0.4rem;
-  font-size: 0.68rem;
-  letter-spacing: 0.22em;
-  color: var(--taupe);
 }
 
 .say strong {
@@ -572,6 +547,21 @@ ol.points li::before {
 
   .say {
     margin-bottom: 1rem;
+  }
+
+  .points {
+    list-style: disc;
+    padding-left: 1.2rem;
+    gap: 1rem;
+  }
+
+  .points li {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .points strong {
+    display: inline;
   }
 
   .foot .mark {
