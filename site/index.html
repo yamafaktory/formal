@@ -14,6 +14,7 @@
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.min.js" } }
 </script>
 <script type="module" src="geometry.js"></script>
+<script type="module" src="install.js"></script>
 </head>
 <body>
 
@@ -23,6 +24,7 @@
     <a href="#spec">Specs</a>
     <a href="#machines">Machines</a>
     <a href="#temporal">Temporal</a>
+    <a href="#run">One run</a>
     <a href="#trust">Verified</a>
     <a href="https://github.com/yamafaktory/formal">GitHub</a>
   </nav>
@@ -35,12 +37,23 @@
     <p class="label">Lean 4 <span>/</span> Temporal <span>/</span> State machines</p>
     <h1>Formal</h1>
     <p class="lead">Property checker for code, backed by Lean&nbsp;4. Your agent writes the properties and the proofs. formal checks them.</p>
-    <pre class="install"><code>curl -fsSL \
-  https://github.com/yamafaktory/formal/releases/latest/download/install.sh | sh
+    <div class="install">
+      <div class="bar-tabs">
+        <div class="tabs" role="tablist" aria-label="Install">
+          <button type="button" role="tab" aria-selected="true" aria-controls="install-curl" id="tab-curl">Linux, macOS</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="install-cargo" id="tab-cargo" tabindex="-1">From source</button>
+        </div>
+        <button type="button" class="copy">Copy</button>
+        <span class="copied" role="status"></span>
+      </div>
+      <pre role="tabpanel" id="install-curl" aria-labelledby="tab-curl" tabindex="0"><code>curl -fsSL https://github.com/<wbr>yamafaktory/<wbr>formal/<wbr>releases/<wbr>latest/<wbr>download/<wbr>install.sh | sh
 formal setup</code></pre>
+      <pre role="tabpanel" id="install-cargo" aria-labelledby="tab-cargo" tabindex="0" hidden><code>cargo install --git https://github.com/<wbr>yamafaktory/<wbr>formal formal-cli
+formal setup</code></pre>
+    </div>
     <p class="actions">
       <a class="button" href="https://github.com/yamafaktory/formal#quick-start">Quick start</a>
-      <a class="button ghost" href="https://github.com/yamafaktory/formal">Read the README</a>
+      <a class="button ghost" href="https://github.com/yamafaktory/formal#a-worked-example">See an example</a>
     </p>
   </div>
   <figure class="art hero-art"><canvas data-art="torus" aria-hidden="true"></canvas><figcaption>Fig. 00</figcaption></figure>
@@ -249,16 +262,38 @@ end Live</code></pre>
   </div>
 </section>
 
-<section class="chapter flip" id="trust">
-  <figure class="art"><canvas data-art="merkaba" aria-hidden="true"></canvas><figcaption>Fig. 06</figcaption></figure>
+<section class="chapter flip" id="run">
+  <figure class="art"><canvas data-art="sieve" aria-hidden="true"></canvas><figcaption>Fig. 06</figcaption></figure>
   <div class="text">
-    <p class="label">06 <span>/</span> Verified</p>
+    <p class="label">06 <span>/</span> One run</p>
+    <h2>What one run does</h2>
+    <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples, and writes the proofs that no one sent. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer Lean gave.</p>
+  </div>
+  <div class="panels single">
+    <ol class="points">
+      <li><strong>Lean reads the spec.</strong> A spec that Lean rejects stops the run.</li>
+      <li><strong>It compares the code.</strong> Each function with a <code>code:</code> line gives its answers on the spec's inputs, for your code to match.</li>
+      <li><strong>It walks the machine.</strong> It visits each reachable state once, as a native program when the spec compiles. A broken invariant comes back with a shortest trace.</li>
+      <li><strong>It searches for counterexamples.</strong> Plausible tries random values on each property.</li>
+      <li><strong>It tests invariants for induction.</strong> It draws states where an invariant holds and takes every action from them.</li>
+      <li><strong>It replays your traces.</strong> With <code>--trace</code>, it runs <code>step</code> along each recorded trace and compares the states.</li>
+      <li><strong>It checks the proofs you sent.</strong> Lean checks each one, and a second Lean, which runs none of its code, checks each passing proof again.</li>
+      <li><strong>It writes the missing proofs.</strong> It proves the invariants by induction, together, and drops each one Lean rejects. It tries its tactics on each other property.</li>
+      <li><strong>It learns what is missing.</strong> For an invariant still open, it looks for a trace that Lean proves breaks it. Then it learns invariants that Lean proves with it.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="chapter" id="trust">
+  <figure class="art"><canvas data-art="merkaba" aria-hidden="true"></canvas><figcaption>Fig. 07</figcaption></figure>
+  <div class="text">
+    <p class="label">07 <span>/</span> Verified</p>
     <h2>What “verified” means</h2>
     <p>Lean's kernel accepted a proof of a theorem derived from your code, relative to the axioms <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>. That is strong evidence against logical errors, which models make and Lean catches.</p>
     <p>It is not a proof that your source code is correct: the theorem concerns a Lean model of the code, and nothing certifies that the model is faithful.</p>
   </div>
   <div class="panels single">
-    <ul class="refuses">
+    <ul class="points">
       <li><strong>It refuses proofs that can run code.</strong> Code that runs during a check could print a fake verdict.</li>
       <li><strong>It audits the axiomatic dependencies of every declaration.</strong> A declared axiom, a <code>sorry</code> or <code>native_decide</code> fails the check at the line of that declaration.</li>
       <li><strong>It checks every declaration with the kernel again.</strong></li>
@@ -269,7 +304,7 @@ end Live</code></pre>
 
 <section class="closing" id="ci">
   <div class="col">
-    <p class="label">07 <span>/</span> In CI</p>
+    <p class="label">08 <span>/</span> In CI</p>
     <h2>The GitHub Action</h2>
     <p>The repository is also a GitHub Action that runs <code>formal check</code> on each change. It fails when a property is refuted, when a proof no longer holds, or when the code no longer matches its spec.</p>
     <pre class="panel"><span class="file">.github/workflows/specs.yml</span><code>- uses: yamafaktory/formal@&lt;tag&gt;
@@ -277,7 +312,7 @@ end Live</code></pre>
     specs: spec/*.lean</code></pre>
   </div>
   <div class="col">
-    <p class="label">08 <span>/</span> Agents</p>
+    <p class="label">09 <span>/</span> Agents</p>
     <h2>Tell your agent about it</h2>
     <p>formal ships an agent skill: <code>skills/formal/SKILL.md</code>, in the open format that many agents read. Install it in your project with the GitHub CLI:</p>
     <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>

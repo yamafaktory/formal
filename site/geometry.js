@@ -50,8 +50,23 @@ function segments(values, color, opacity) {
 }
 
 function dot(r = 0.03) {
-  return new THREE.Mesh(new THREE.CircleGeometry(r, 24), new THREE.MeshBasicMaterial({ color: OLIVE }));
+  return new THREE.Mesh(
+    new THREE.CircleGeometry(r, 24),
+    new THREE.MeshBasicMaterial({ color: OLIVE, side: THREE.DoubleSide }),
+  );
 }
+
+function trail(group, n = 2) {
+  const geometry = new THREE.BufferGeometry().setFromPoints(Array.from({ length: n }, () => V(0, 0)));
+  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: OLIVE }));
+  group.add(line);
+  return (points) => {
+    geometry.setFromPoints(points);
+    geometry.setDrawRange(0, points.length);
+  };
+}
+
+const ease = (s) => s * s * (3 - 2 * s);
 
 function torus(group) {
   const pen = new Pen();
@@ -65,9 +80,22 @@ function torus(group) {
   pen.circle(V(0, 0, 0), 0.5, true, X, Z);
   pen.line(V(0, -1.2, 0), V(0, 1.2, 0), true);
   group.rotation.x = 0.42;
+  const runner = dot(0.035);
+  const path = trail(group, 49);
+  group.add(runner);
+  const meridian = (k, s) => {
+    const phi = (k / n) * TAU;
+    const u = V(Math.cos(phi), 0, Math.sin(phi));
+    const a = s * TAU;
+    return u.clone().multiplyScalar(0.5 + 0.5 * Math.cos(a)).addScaledVector(Y, 0.5 * Math.sin(a));
+  };
   return {
     pen,
     tick(t) {
+      const k = Math.floor(t / 4) * 5;
+      const s = ease((t / 4) % 1);
+      runner.position.copy(meridian(k, s));
+      path(Array.from({ length: 49 }, (_, i) => meridian(k, (s * i) / 48)));
       group.rotation.y = t * 0.12;
       group.rotation.z = Math.sin(t * 0.2) * 0.08;
     },
@@ -86,9 +114,22 @@ function seed(group) {
     const corners = [0, 1, 2, 3].map((k) => V(Math.cos(offset + (k * TAU) / 3), Math.sin(offset + (k * TAU) / 3)));
     for (let i = 0; i < 3; i++) pen.line(corners[i], corners[i + 1], false);
   }
+  const petals = Array.from({ length: 6 }, (_, k) => {
+    const a = (k / 6) * TAU + Math.PI / 2;
+    return V(0.5 * Math.cos(a), 0.5 * Math.sin(a));
+  });
+  const chord = trail(group, 3);
+  const ends = [dot(), dot()];
+  group.add(...ends);
   return {
     pen,
     tick(t) {
+      const k = Math.floor(t / 1.6) % 6;
+      const a = petals[k];
+      const b = petals[(k + 2) % 6];
+      chord([a, V(0, 0), b]);
+      ends[0].position.copy(a);
+      ends[1].position.copy(b);
       group.rotation.z = t * 0.05;
       group.rotation.x = Math.sin(t * 0.3) * 0.5;
       group.rotation.y = Math.cos(t * 0.23) * 0.4;
@@ -104,19 +145,16 @@ function star(group) {
   for (let k = 0; k < 12; k++) pen.line(points[k], points[(k + 3) % 12], false, 32);
   pen.circle(V(0, 0, 0), Math.cos((5 * Math.PI) / 12), true);
   pen.circle(V(0, 0, 0), Math.cos((3 * Math.PI) / 12), false);
-  const chord = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([points[0], points[5]]),
-    new THREE.LineBasicMaterial({ color: OLIVE }),
-  );
+  const chord = trail(group);
   const ends = [dot(), dot()];
-  group.add(chord, ...ends);
+  group.add(...ends);
   return {
     pen,
     tick(t) {
       const k = Math.floor(t / 1.8) % 12;
       const a = points[k];
       const b = points[(k + 5) % 12];
-      chord.geometry.setFromPoints([a, b]);
+      chord([a, b]);
       ends[0].position.copy(a);
       ends[1].position.copy(b);
       group.rotation.z = -t * 0.04;
@@ -140,8 +178,8 @@ function metatron(group) {
   }
   for (const node of nodes) pen.circle(node, d / 2, true, X, Y, 96);
   const walker = dot(0.04);
-  const edge = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: OLIVE }));
-  group.add(edge, walker);
+  const edge = trail(group);
+  group.add(walker);
   let from = 0;
   let to = 7;
   let leg = 0;
@@ -156,10 +194,8 @@ function metatron(group) {
         do to = Math.floor(Math.random() * nodes.length);
         while (to === from);
       }
-      const s = (t / 1.2) % 1;
-      const eased = s * s * (3 - 2 * s);
-      walker.position.copy(nodes[from]).lerp(nodes[to], eased);
-      edge.geometry.setFromPoints([nodes[from], walker.position]);
+      walker.position.copy(nodes[from]).lerp(nodes[to], ease((t / 1.2) % 1));
+      edge([nodes[from], walker.position]);
       group.rotation.z = t * 0.03;
       group.rotation.x = Math.sin(t * 0.21) * 0.5;
       group.rotation.y = Math.cos(t * 0.17) * 0.35;
@@ -216,9 +252,23 @@ function sierpinski(group) {
   edges(corners, true);
   split(corners, 3);
   group.rotation.x = 0.35;
+  const walker = dot(0.035);
+  const edge = trail(group);
+  group.add(walker);
+  let from = 0;
+  let to = 1;
+  let leg = 0;
   return {
     pen,
     tick(t) {
+      const now = Math.floor(t / 1.4);
+      if (now !== leg) {
+        leg = now;
+        from = to;
+        to = (from + 1 + (leg % 3)) % 4;
+      }
+      walker.position.copy(corners[from]).lerp(corners[to], ease((t / 1.4) % 1));
+      edge([corners[from], walker.position]);
       group.rotation.y = t * 0.15;
       group.rotation.z = Math.sin(t * 0.18) * 0.2;
     },
@@ -238,16 +288,59 @@ function merkaba(group) {
   pen.circle(V(0, 0, 0), 1, false, X, Z);
   pen.circle(V(0, 0, 0), 1, false, Y, Z);
   pen.circle(V(0, 0, 0), 1 / 3, true, X, Z);
+  const pair = [dot(0.035), dot(0.035)];
+  const link = trail(group);
+  group.add(...pair);
   return {
     pen,
     tick(t) {
+      const a = t * 0.6;
+      pair[0].position.set(Math.cos(a), 0, Math.sin(a));
+      pair[1].position.set(Math.cos(-a + Math.PI / 3), 0, Math.sin(-a + Math.PI / 3));
+      link(pair.map((p) => p.position));
       group.rotation.y = t * 0.14;
       group.rotation.x = 0.5 + Math.sin(t * 0.16) * 0.25;
     },
   };
 }
 
-const ARTS = { torus, seed, star, metatron, spiral, sierpinski, merkaba };
+function sieve(group) {
+  const pen = new Pen();
+  const steps = 8;
+  const height = (i) => 0.75 - (1.5 * i) / (steps - 1);
+  const radius = (i) => 0.85 - (0.55 * i) / (steps - 1);
+  for (let i = 0; i < steps; i++) pen.circle(V(0, height(i), 0), radius(i), i === 0 || i === steps - 1, X, Z, 120);
+  pen.line(V(0, 1, 0), V(0, -1, 0), true);
+  const at = (i, a) => V(radius(i) * Math.cos(a), height(i), radius(i) * Math.sin(a));
+  for (let k = 0; k < 6; k++) pen.path(Array.from({ length: steps }, (_, i) => at(i, (k / 6) * TAU)), false);
+  const walker = dot(0.04);
+  const spoke = trail(group);
+  const fall = trail(group);
+  group.add(walker);
+  group.rotation.x = 0.5;
+  return {
+    pen,
+    tick(t) {
+      const cycle = t % (steps * 1.1 + 1.2);
+      const i = Math.min(Math.floor(cycle / 1.1), steps - 1);
+      const s = Math.min((cycle - i * 1.1) / 1.1, 1);
+      const a = i * 1.3;
+      if (i < steps - 1 && s > 0.6) {
+        const d = ease((s - 0.6) / 0.4);
+        walker.position.copy(at(i, a)).lerp(at(i + 1, a + 1.3), d);
+        fall([at(i, a), walker.position]);
+      } else {
+        walker.position.copy(at(i, a));
+        fall([]);
+      }
+      spoke([V(0, walker.position.y, 0), walker.position]);
+      group.rotation.y = t * 0.1;
+      group.rotation.z = Math.sin(t * 0.17) * 0.12;
+    },
+  };
+}
+
+const ARTS = { torus, seed, star, metatron, spiral, sierpinski, merkaba, sieve };
 
 function mount(canvas) {
   let renderer;

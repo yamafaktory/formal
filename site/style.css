@@ -137,12 +137,64 @@ h2 {
 
 .install {
   margin: 0 0 2rem;
-  padding: 1rem 1.2rem;
   border-left: 1px solid var(--taupe);
   background: var(--wash);
-  overflow-x: auto;
+  min-width: 0;
+}
+
+.install pre {
+  margin: 0;
+  padding: 0.9rem 1.2rem 1rem;
+  white-space: pre-wrap;
   font-size: 0.8rem;
   line-height: 1.7;
+}
+
+.bar-tabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px dashed var(--rule);
+}
+
+.tabs {
+  display: flex;
+}
+
+.copied {
+  align-self: center;
+  padding-right: 1.2rem;
+  font-size: 0.66rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--olive);
+}
+
+.bar-tabs button {
+  padding: 0.7rem 1.2rem 0.6rem;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--taupe);
+  font: inherit;
+  font-size: 0.66rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.bar-tabs [aria-selected="true"] {
+  color: var(--olive);
+  border-bottom-color: var(--olive);
+}
+
+.bar-tabs .copy {
+  margin-left: auto;
+}
+
+.bar-tabs button:hover,
+.bar-tabs button:focus-visible {
+  color: var(--olive);
 }
 
 .actions {
@@ -375,7 +427,7 @@ figcaption {
   vertical-align: top;
 }
 
-.refuses {
+.points {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -384,15 +436,29 @@ figcaption {
   gap: 1.5rem 3rem;
 }
 
-.refuses li {
+.points li {
   border-top: 1px solid var(--taupe);
   padding-top: 1rem;
 }
 
-.refuses strong {
+.points strong {
   display: block;
   font-weight: 700;
   margin-bottom: 0.3rem;
+}
+
+ol.points {
+  counter-reset: step;
+}
+
+ol.points li::before {
+  counter-increment: step;
+  content: counter(step, decimal-leading-zero);
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.22em;
+  color: var(--taupe);
 }
 
 .closing {
@@ -465,7 +531,7 @@ figcaption {
   }
 
   .chapter .panels,
-  .refuses {
+  .points {
     grid-template-columns: 1fr;
   }
 }

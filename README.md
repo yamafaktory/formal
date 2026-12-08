@@ -342,6 +342,31 @@ $ formal check Ring.lean --answers answers.json
   `{"<function>": [inputs]}`. A function with many inputs prints only their count.
 - A hint that already appeared in the run appears again as `hint: as above`.
 
+A run does more than check proofs, in this order:
+
+1. Lean reads the spec. A spec that Lean rejects stops the run, with exit code 2.
+2. Each function with a `code:` line gives the spec's answers on its inputs. formal compares
+   them with the answers you pass with `--answers`.
+3. formal walks the machine and visits each reachable state once. The walk starts from
+   `init`, or from each state where `initial` holds for a stable property. It runs as a
+   native program when the spec compiles. A broken invariant comes back with a shortest
+   trace.
+4. Plausible searches each property for a counterexample.
+5. formal tests each invariant that the walk held and nothing refuted for induction. It
+   draws states where the invariant holds and takes every action from them.
+6. With `--trace`, formal runs `step` along each recorded trace and compares the states.
+7. Lean checks each proof file. A proof that fails goes through formal's tactics. A second
+   Lean, which runs none of the proof's code, checks each passing proof again.
+8. For each property without a proof file, formal proves the invariants by induction,
+   together. It drops each invariant Lean rejects until the rest hold. It tries its tactics
+   on each other property, and on a reachability property it tries the walk's trace first.
+9. For an invariant still open, formal looks for a trace that Lean proves breaks it, when
+   the walk did not bound the invariant. Then it learns invariants that Lean proves together
+   with it. When none suffice, it proves that the invariant holds for a number of actions.
+
+Most steps run Lean, and the last two run it many times, so a spec takes seconds. The
+cache keeps each answer Lean gave, so a second run is faster.
+
 ### In CI: the GitHub Action
 
 The repository is also a GitHub Action that runs `formal check` on each change. It
