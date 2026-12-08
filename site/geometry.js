@@ -490,14 +490,24 @@ function hilbert(group) {
 
 const ARTS = { knot, loxodrome, hilbert, klein, star, coral, lasso, sierpinski, mobius, hopf };
 
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+} catch {
+  renderer = null;
+}
+const ratio = Math.min(devicePixelRatio, 2);
+const buffer = { w: 1, h: 1 };
+
+function grow(w, h) {
+  if (w <= buffer.w && h <= buffer.h) return;
+  buffer.w = Math.max(buffer.w, w);
+  buffer.h = Math.max(buffer.h, h);
+  renderer.setSize(buffer.w, buffer.h, false);
+}
+
 function mount(canvas) {
-  let renderer;
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  } catch {
-    return null;
-  }
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const context = canvas.getContext("2d");
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
   camera.position.z = 4.7;
@@ -507,21 +517,13 @@ function mount(canvas) {
   const taupe = segments(art.pen.taupe, TAUPE, art.opacity ?? 0.4);
   const olive = segments(art.pen.olive, OLIVE, 1);
   group.add(taupe, olive);
-  const resize = () => {
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    if (!w || !h) return;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  };
-  new ResizeObserver(resize).observe(canvas);
-  resize();
-  return {
+  const view = {
     canvas,
     visible: false,
     born: null,
     frame(now) {
+      const { width: w, height: h } = canvas;
+      if (!w || !h) return;
       if (this.born === null) this.born = now;
       const age = (now - this.born) / 1000;
       const drawn = still ? 1 : 1 - Math.pow(1 - Math.min(age / 3.2, 1), 3);
@@ -529,12 +531,27 @@ function mount(canvas) {
         lines.geometry.setDrawRange(0, Math.floor((lines.userData.total * drawn) / 2) * 2);
       }
       art.tick(still ? 6 : age);
+      grow(w, h);
+      renderer.setViewport(0, 0, w, h);
       renderer.render(scene, camera);
+      context.clearRect(0, 0, w, h);
+      context.drawImage(renderer.domElement, 0, buffer.h - h, w, h, 0, 0, w, h);
     },
   };
+  new ResizeObserver(() => {
+    const w = Math.round(canvas.clientWidth * ratio);
+    const h = Math.round(canvas.clientHeight * ratio);
+    if (!w || !h) return;
+    canvas.width = w;
+    canvas.height = h;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (still && view.visible) view.frame(performance.now());
+  }).observe(canvas);
+  return view;
 }
 
-const views = [...document.querySelectorAll("canvas[data-art]")].map(mount).filter(Boolean);
+const views = renderer ? [...document.querySelectorAll("canvas[data-art]")].map(mount) : [];
 
 const watch = new IntersectionObserver((entries) => {
   for (const entry of entries) {
