@@ -12,8 +12,8 @@ non-negative price and every rate, the result lies between 0 and the price. Your
 states this property as a Lean theorem and writes a proof. **formal** has Lean check the proof and
 returns the verdict: verified, or rejected with Lean's first error and a hint.
 
-**formal** calls no model and needs no API key. Your agent reads the code and writes the
-specification and its proofs in Lean. **formal** does every step that needs no model:
+Your agent writes the specification and its proofs in Lean. **formal** does the rest,
+with no model and no API key:
 
 - it checks proofs, in Lean processes that keep Mathlib loaded between checks,
 - it retries a rejected proof with an automatic tactic chain, then a Mathlib premise
