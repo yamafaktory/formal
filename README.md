@@ -658,8 +658,8 @@ pairs and the types the spec defines. A type that a guard compares needs
 `deriving DecidableEq`. The search may be wrong about the real machine, so formal
 reports a trace only when Lean proves that the invariant breaks on it. When it finds none, it
 shows up to how many actions, at most 10, it could
-prove the invariant, whatever their arguments. The invariant may hold for longer. `tests/fixtures/machines/` holds protocols from other
-tools, with what formal finds on each one.
+prove the invariant, whatever their arguments. The invariant may hold for longer.
+[Protocols from other tools](#protocols-from-other-tools) compares formal with other tools.
 
 The library is core Lean, in `rust/formal-core/lean/Temporal.lean`. To compile a spec
 without formal, paste the file in place of the import. formal refuses any other `Formal.`
@@ -702,6 +702,70 @@ search cannot test refutes nothing, and its proof decides it. Random values rare
 rare input, so a spec can list values for a type, as `def <Type>.samples : List <Type>`.
 The search then draws half of the values of that type from that list. `spec/Pystr.lean`
 lists its `alphabet` as `Char.samples`.
+
+### Protocols from other tools
+
+`tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
+from Veil, four from the Endive collection, and TokenRing from Veil's liveness examples.
+formal proves every property of each one with its own tactics, except TokenRing. An agent
+wrote the TokenRing proof, and formal checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is one `formal check` with an empty
+cache, on formal 2.13.0 and Lean 4.35.0, on an Intel i9-13900H.
+
+| Protocol | Source | formal | Time | Other tools, as published |
+|---|---|---|---|---|
+| RicartAgrawala | Veil, ivybench | 3 of 3 proved | 5 s | Veil 0.41 s, Ivy 0.18 s |
+| DecentralizedLock | Veil, ivybench | 4 of 4 proved | 9 s | Veil 0.80 s, Ivy 1.28 s |
+| TwoPhaseCommit | Veil, ivybench | 11 of 11 proved | 7 s | Veil 2.55 s, Ivy 0.21 s |
+| Ring | Veil, as a ring that nodes join | 9 of 9 proved | 53 s | Veil 0.67 s, Ivy 1.29 s |
+| DieHard | Veil, tlaplus | 2 of 2 proved | 13 s | none |
+| BuggyCircularBuffer | Veil, Konnov | 1 proved, 1 refuted | 5 s | none |
+| Lockserv | Endive `pyv-lockserv` | 1 of 1 proved | 18 s | Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s |
+| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 10 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
+| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 35 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
+| ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 13 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
+| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 10 s | none |
+
+Read the last column with care:
+
+- The other times come from other machines. The Veil paper ran on an Apple M4, and the
+  IC3Syn paper on an Apple M4 Pro.
+- The Veil and Ivy times are from Fig. 5 of the Veil paper. Veil and Ivy check the
+  invariants that a person added to each file. formal proves the same properties, and those
+  invariants are among them. formal's Ring starts empty and adds five properties of its own.
+- The Endive, IC3PO, SWISS, DistAI and IC3Syn times are from Table 1 of the IC3Syn paper.
+  Each of those tools infers an inductive invariant on a small instance, and the paper
+  then proves it for any number of nodes. formal fixes 3 nodes in QuorumLeaderElection and
+  ConsensusEpr, and proves Lockserv and ShardedKv for any number.
+- No paper reports a time for DieHard, BuggyCircularBuffer or TokenRing.
+- An agent wrote the TokenRing proof, in `TokenRingAny`, for any ring of N ≥ 2 nodes and
+  M ≥ N values. `formal check` verifies it. Without that proof, formal leaves the property
+  open. Its walk also visits all 46,656 states of the ring
+  of 6 nodes in 8 s, and all 823,543 states of the ring of 7 in 16 s. That walk runs as a
+  native program.
+
+`tests/fixtures/machines/README.md` says how each model differs from its source.
+
+Papers:
+
+- George Pîrlea, Vladimir Gladshtein, Elad Kinsbruner, Qiyuan Zhao and Ilya Sergey, "Veil: A
+  Framework for Automated and Interactive Verification of Transition Systems", CAV 2025,
+  https://doi.org/10.1007/978-3-031-98682-6_2. It has no arXiv version.
+- Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma,
+  "Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language
+  Models", https://arxiv.org/abs/2605.24619.
+- William Schultz, Ian Dardik and Stavros Tripakis, "Plain and Simple Inductive Invariant
+  Inference for Distributed Protocols in TLA+", FMCAD 2022, https://arxiv.org/abs/2205.06360.
+- Aman Goel and Karem A. Sakallah, "On Symmetry and Quantification: A New Approach to Verify
+  Distributed Protocols", NFM 2021, https://arxiv.org/abs/2103.14831.
+- Travis Hance, Marijn Heule, Ruben Martins and Bryan Parno, "Finding Invariants of
+  Distributed Systems: It's a Small (Enough) World After All", NSDI 2021,
+  https://www.usenix.org/conference/nsdi21/presentation/hance. It has no arXiv version.
+- Jianan Yao, Runzhou Tao, Ronghui Gu, Jason Nieh, Suman Jana and Gabriel Ryan, "DistAI:
+  Data-Driven Automated Invariant Learning for Distributed Protocols", OSDI 2021,
+  https://www.usenix.org/conference/osdi21/presentation/yao. It has no arXiv version.
+- Oded Padon, Kenneth L. McMillan, Aurojit Panda, Mooly Sagiv and Sharon Shoham, "Ivy:
+  Safety Verification by Interactive Generalization", PLDI 2016,
+  https://doi.org/10.1145/2908080.2908118. It has no arXiv version.
 
 ### Stale properties
 

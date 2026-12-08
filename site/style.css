@@ -469,3 +469,10 @@ figcaption {
     grid-template-columns: 1fr;
   }
 }
+
+.sources {
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}

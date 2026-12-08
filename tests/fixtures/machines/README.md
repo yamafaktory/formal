@@ -73,8 +73,8 @@ Papers:
   https://arxiv.org/abs/2205.06360.
 - IC3Syn: Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma,
   "Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language
-  Models", https://arxiv.org/abs/2605.24619. It reports results for Endive, IC3PO and its own
-  tool on the Endive protocols.
+  Models", https://arxiv.org/abs/2605.24619. It reports results for Endive, IC3PO, SWISS, DistAI
+  and its own tool on the Endive protocols.
 - DistAI: Jianan Yao, Runzhou Tao, Ronghui Gu, Jason Nieh, Suman Jana and Gabriel Ryan,
   "DistAI: Data-Driven Automated Invariant Learning for Distributed Protocols", OSDI 2021,
   https://www.usenix.org/conference/osdi21/presentation/yao. formal's learner takes its
