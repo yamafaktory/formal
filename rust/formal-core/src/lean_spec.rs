@@ -1172,7 +1172,7 @@ fn noncomputable_section_pattern() -> &'static Regex {
 fn states_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
-        format!(r"{COMMAND_START}{DEFINITION}states\s*:\s*Nat\s*:=([^\n]*)")
+        format!(r"{COMMAND_START}{DEFINITION}states\s*:\s*Nat\s*:=\s*([^\n]*)")
     })
 }
 
@@ -5386,6 +5386,30 @@ mod tests {
             (plain.native_budget(), raised.native_budget()),
             (2_000_000, 5_000_000)
         );
+    }
+
+    #[test]
+    fn a_machine_may_write_its_states_on_the_next_line() {
+        for written in [
+            "def states : Nat :=\n  5000000",
+            "def states : Nat := -- five million\n  5000000",
+        ] {
+            let spec = parse(&COUNTER.replace("end Counter", &format!("{written}\n\nend Counter")))
+                .expect("it parses");
+            assert_eq!(spec.native_budget(), 5_000_000, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_machine_whose_states_does_not_fit_is_refused_with_the_largest_it_takes() {
+        let refused = parse(&COUNTER.replace(
+            "end Counter",
+            "def states : Nat := 5000000000\n\nend Counter",
+        ));
+        let Err(error @ SpecError::States { .. }) = refused else {
+            panic!("refused for its states, got {refused:?}");
+        };
+        assert!(error.to_string().contains("4294967295"), "{error}");
     }
 
     #[test]

@@ -522,7 +522,9 @@ The walk stops after 2,000,000 states as a native program and after 100,000 stat
 Lean's interpreter. `bounded` then gives the last depth it explored in full. A spec raises or
 lowers the native limit with `def states : Nat := 5000000` in its namespace, written as a
 numeral. The native walk then gets 2 minutes for each 2,000,000 states, and never less than 2
-minutes. Each state the walk keeps costs memory, so a high limit needs the memory to match. Lean proves
+minutes. Each state the walk keeps costs memory, so a high limit needs the memory to match. A
+limit below 100,000 only shortens the walk, because the native answer then stands in for the
+interpreter's. Lean proves
 the list of constructors complete before the walk uses it, so a missed action can only
 skip the walk, never claim a bound. An invariant Lean cannot
 decide is left out of the check. Only a proof settles it.

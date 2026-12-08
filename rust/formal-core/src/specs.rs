@@ -177,7 +177,7 @@ pub enum SpecError {
 
     /// A Lean spec with a state machine defines `states` as something other than a numeral.
     #[error(
-        "{path} defines `states` as `{value}`: write the number of states the walk may visit as a numeral, such as `def states : Nat := 5000000`"
+        "{path} defines `states` as `{value}`: write the number of states the walk may visit as a numeral of at most 4294967295, such as `def states : Nat := 5000000`"
     )]
     States {
         /// The spec that defines it.
