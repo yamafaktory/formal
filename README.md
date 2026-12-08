@@ -775,6 +775,29 @@ The last column compares unlike measurements:
   of 6 nodes in 8 s, and all 823,543 states of the ring of 7 in 16 s. That walk runs as a
   native program.
 
+The times measure different work, so a longer time does not mean a slower check of the
+same thing:
+
+- **Lean's kernel checks every proof.** Veil sends each verification condition to an SMT
+  solver, cvc5 or Z3, and accepts the goal when the solver succeeds. Its proof
+  reconstruction is off by default (Sect. 2 of the Veil paper), so the solver's answer is
+  trusted. Ivy also trusts Z3. **formal** trusts no solver: a bug in a solver cannot give a
+  wrong `✓`.
+- **One run does more than prove.** Each **formal** time covers the whole run of
+  `formal check` with an empty cache: Lean reads the spec, the walk explores the reachable
+  states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction
+  tests run before any proof. A second run reuses each cached answer.
+- **Ring is a larger model.** In **formal**'s Ring, nodes join a ring that starts empty, and
+  the spec adds five properties of its own. The 53 s and the 0.67 s therefore measure
+  different models.
+- **Where every tool infers invariants, the times are close.** Endive, IC3PO, SWISS, DistAI
+  and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes 13 s,
+  and the others take 26 to 207 s or fail. On ShardedKv, it is faster than Endive and
+  IC3Syn. It calls no language model, and IC3Syn does. **formal** fixes 3 nodes in
+  ConsensusEpr and QuorumLeaderElection.
+
+We have not measured how a **formal** run splits its time across these steps.
+
 `tests/fixtures/machines/README.md` says how each model differs from its source.
 
 Papers:

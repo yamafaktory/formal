@@ -21,13 +21,13 @@
 <header class="bar">
   <a class="mark" href="#top">formal</a>
   <nav>
-    <a href="#quick-start">Quick start</a>
-    <a href="#example">Example</a>
     <a href="#spec">Specs</a>
     <a href="#machines">Machines</a>
     <a href="#temporal">Temporal</a>
     <a href="#run">Pipeline</a>
     <a href="#trust">Verified</a>
+    <a href="#example">Example</a>
+    <a href="#quick-start">Install</a>
     <a href="https://github.com/yamafaktory/formal">GitHub</a>
   </nav>
 </header>
@@ -65,36 +65,257 @@ formal setup</code></pre>
   <p>Your agent writes the specification and its proofs in Lean. <b>formal</b> does the rest, with no model and no API key. It searches for counterexamples, explores the reachable states, writes the proofs it can and has Lean check each one.</p>
 </section>
 
-<section class="chapter" id="quick-start">
-  <figure class="art"><canvas data-art="vesica" aria-hidden="true"></canvas><figcaption>Fig. 01</figcaption></figure>
+<section class="chapter" id="spec">
+  <figure class="art"><canvas data-art="seed" aria-hidden="true"></canvas><figcaption>Fig. 01</figcaption></figure>
   <div class="text">
-    <p class="label">01 <span>/</span> Quick start</p>
-    <h2>Installation</h2>
-    <p>The prebuilt binary runs on Linux and macOS, on x86_64 and arm64. The install script checks the SHA-256 of the download and puts <code>formal</code> in <code>~/.local/bin</code>. The Linux binary is static and runs on any distribution.</p>
-    <p><code>formal setup</code> installs <a href="https://github.com/leanprover/elan">elan</a>, the pinned Lean version and <a href="https://github.com/leanprover-community/plausible">Plausible</a>, a counterexample search for Lean. It needs <code>git</code>. This setup is enough for a spec and its proofs in core Lean, as in the <a href="#example">worked example</a>.</p>
+    <p class="label">01 <span>/</span> Specs</p>
+    <h2>Specifications in Lean</h2>
+    <p>Two proofs can model the same function differently. A Lean spec fixes one model for all of them. It defines the model in one namespace and states each property as <code>def &lt;name&gt; : Prop</code>.</p>
+    <p>A spec also holds the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment. <code>def &lt;name&gt;.inputs</code> lists the inputs for the comparison.</p>
   </div>
   <div class="panels">
+    <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
+
+/-- code: ring.py wrap -/
+def wrap (input : Int × Int) : Int := input.1 % input.2
+
+def wrap.inputs : List (Int × Int) :=
+  [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
+
+def in_range : Prop :=
+  ∀ index size : Int, 0 &lt; size → 0 ≤ wrap (index, size) ∧ wrap (index, size) &lt; size
+
+end Ring</code></pre>
+    <pre class="panel out"><span class="file">formal check</span><code>$ formal check Ring.lean --answers answers.json
+✓ Ring.in_range  verified
+✓ Ring.wrap  matches ring.py wrap
+1 of 1 properties hold, 1 of 1 functions match the code</code></pre>
+  </div>
+</section>
+
+<section class="chapter flip" id="refuted">
+  <figure class="art"><canvas data-art="star" aria-hidden="true"></canvas><figcaption>Fig. 02</figcaption></figure>
+  <div class="text">
+    <p class="label">02 <span>/</span> Counterexamples</p>
+    <h2>Refutation by counterexample search</h2>
+    <p>When a session opens, <b>formal</b> searches each property for a counterexample with Plausible. A false property comes back as <code>refuted</code>, with the value of each variable and the statement that fails.</p>
+  </div>
+  <div class="panels">
+    <pre class="panel"><span class="file">Lists.lean</span><code class="lean">namespace Lists
+
+def reverse_keeps : Prop :=
+  ∀ l : List Nat, l.reverse = l
+
+end Lists</code></pre>
+    <pre class="panel out"><span class="file">formal check</span><code>✗ Lists.reverse_keeps  refuted: l := [0, 1]
+  [1, 0] = [0, 1] does not hold
+0 of 1 properties hold, 1 refuted</code></pre>
+  </div>
+</section>
+
+<section class="chapter" id="machines">
+  <figure class="art"><canvas data-art="metatron" aria-hidden="true"></canvas><figcaption>Fig. 03</figcaption></figure>
+  <div class="text">
+    <p class="label">03 <span>/</span> State machines</p>
+    <h2>Bounded exploration of state machines</h2>
+    <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
+    <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
+    <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 16&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
+    <p>A trace recorded from the real system is checked in the other direction. <b>formal</b> runs <code>step</code> along the recorded actions and compares each state with the recorded one. A trace that departs from the spec comes back with its first wrong step.</p>
+  </div>
+  <div class="panels">
+    <pre class="panel"><span class="file">DieHard.lean</span><code class="lean">import Formal.Temporal
+
+namespace DieHard
+structure State where
+  big : Nat
+  small : Nat
+inductive Action where
+  | fillSmall
+  | fillBig
+  | emptySmall
+  | emptyBig
+  | smallToBig
+  | bigToSmall
+def init : State := ⟨0, 0⟩
+def step (s : State) : Action → State
+  | .fillSmall => { s with small := 3 }
+  | .fillBig => { s with big := 5 }
+  | .emptySmall => { s with small := 0 }
+  | .emptyBig => { s with big := 0 }
+  | .smallToBig => let b := if s.big + s.small &lt; 5 then s.big + s.small else 5; ⟨b, s.small - (b - s.big)⟩
+  | .bigToSmall => let m := if s.big + s.small &lt; 3 then s.big + s.small else 3; ⟨s.big - (m - s.small), m⟩
+def typeOK (s : State) : Prop := s.small ≤ 3 ∧ s.big ≤ 5
+def solved : Prop := Temporal.reachable init step (fun s => s.big = 4)
+
+end DieHard</code></pre>
     <div class="stack">
-      <pre class="panel"><span class="file">Linux, macOS</span><code>curl -fsSL https://github.com/yamafaktory/formal/releases/latest/download/install.sh | sh
-formal setup
-formal status</code></pre>
-      <pre class="panel"><span class="file">From source, with a Rust toolchain</span><code>cargo install --git https://github.com/yamafaktory/formal formal-cli</code></pre>
-      <p class="note"><code>FORMAL_INSTALL_DIR</code> sets another install directory, and <code>FORMAL_VERSION=v1.0.0</code> pins a release. <b>formal</b> uses an elan already on the system and leaves the shell configuration unchanged.</p>
-    </div>
-    <div class="stack">
-      <pre class="panel"><span class="file">Mathlib</span><code>formal setup --mathlib</code></pre>
-      <p class="note">A spec or a proof that imports Mathlib needs one more step. This step downloads Mathlib's prebuilt oleans, the compiled Lean modules (several GB). It also builds the <a href="https://github.com/leanprover-community/repl">Lean REPL</a>, which keeps Mathlib loaded. Both commands are safe to run again: they skip the steps already done.</p>
-      <pre class="panel"><span class="file">Start the server</span><code>formal serve --background   # returns once the server answers, or at once if it already runs
-formal status               # … server  http://127.0.0.1:1337 (running)
-formal stop</code></pre>
+      <pre class="panel out"><span class="file">formal check DieHard.lean</span><code>✓ DieHard.solved  verified by formal's own tactics
+  reached by [DieHard.Action.fillBig, DieHard.Action.bigToSmall, DieHard.Action.emptySmall, DieHard.Action.bigToSmall, DieHard.Action.fillBig, DieHard.Action.bigToSmall]
+✓ DieHard.typeOK.always  verified by formal's own tactics
+  held in every state up to depth 10 (16 states)
+2 of 2 properties hold</code></pre>
+      <pre class="panel out"><span class="file">formal check BuggyCircularBuffer.lean</span><code>✓ BuggyCircularBuffer.in_range.always  verified by formal's own tactics
+✗ BuggyCircularBuffer.safe.always  refuted: actions := [BuggyCircularBuffer.Action.put 0, BuggyCircularBuffer.Action.put 0, BuggyCircularBuffer.Action.put 0]
+  3 ≤ 2 does not hold
+1 of 2 properties hold, 1 refuted</code></pre>
+      <pre class="panel out"><span class="file">formal check Counter.lean --trace trace.json</span><code>✓ Counter.even.always  verified by formal's own tactics
+  held in every state up to depth 10 (21 states)
+✓ trace 0  allowed by the spec
+✗ trace 1  departs at step 1, "twice": spec {"count":4}, trace {"count":5}
+1 of 1 properties hold, 1 of 2 traces allowed</code></pre>
     </div>
   </div>
 </section>
 
-<section class="chapter flip" id="example">
-  <figure class="art"><canvas data-art="sphere" aria-hidden="true"></canvas><figcaption>Fig. 02</figcaption></figure>
+<section class="chapter flip" id="temporal">
+  <figure class="art"><canvas data-art="spiral" aria-hidden="true"></canvas><figcaption>Fig. 04</figcaption></figure>
   <div class="text">
-    <p class="label">02 <span>/</span> A worked example</p>
+    <p class="label">04 <span>/</span> Temporal</p>
+    <h2>Liveness and temporal properties</h2>
+    <p>A liveness property states that something good eventually happens. <code>import Formal.Temporal</code> gives a spec <b>formal</b>'s temporal library. The library defines these operators over a machine's <code>init</code> and <code>step</code>:</p>
+    <ul class="ops">
+      <li><code>Temporal.always init step p</code>: <code>p</code> holds in every state the machine reaches.</li>
+      <li><code>Temporal.eventually init step assumed p</code>: every run that satisfies <code>assumed</code> reaches a state where <code>p</code> holds.</li>
+      <li><code>Temporal.leadsTo init step assumed p q</code>: in every run that satisfies <code>assumed</code>, each state where <code>p</code> holds is followed by a state where <code>q</code> holds, or is one.</li>
+      <li><code>Temporal.fair a</code>: the run takes the action <code>a</code> infinitely often.</li>
+    </ul>
+    <p>On the states that the bounded walk reaches, a violation is a loop that takes every fair action and never reaches <code>q</code>.</p>
+  </div>
+  <div class="panels">
+    <pre class="panel"><span class="file">Live.lean</span><code class="lean">import Formal.Temporal
+
+namespace Live
+
+inductive Action where
+  | inc
+  | reset
+
+structure State where
+  count : Nat
+
+def init : State := ⟨0⟩
+
+def step (s : State) : Action → State
+  | .inc => ⟨min (s.count + 1) 2⟩
+  | .reset => ⟨0⟩
+
+def a_fair_reset_empties_it : Prop :=
+  Temporal.leadsTo init step (Temporal.fair Action.reset)
+    (fun s => 0 &lt; s.count) (fun s => s.count = 0)
+
+def unfair : Prop :=
+  Temporal.leadsTo init step (fun _ => True)
+    (fun s => 0 &lt; s.count) (fun s => s.count = 0)
+
+end Live</code></pre>
+    <div class="stack">
+      <pre class="panel"><span class="file">proofs/Live/a_fair_reset_empties_it.lean</span><code class="lean">theorem Live.a_fair_reset_empties_it.holds : Live.a_fair_reset_empties_it :=
+  Temporal.leadsTo_of_fair_step Live.Action.reset (fun _ h => h)
+    ⟨_, Temporal.fair_constant Live.Action.reset⟩ Temporal.always_true
+    (fun _ _ _ hp _ => by cases ‹Live.Action› &lt;;&gt; simp_all [Live.step] &lt;;&gt; omega)
+    (fun _ _ _ _ => rfl)</code></pre>
+      <pre class="panel out"><span class="file">formal check Live.lean</span><code>✓ Live.a_fair_reset_empties_it  verified
+  held in every state up to depth 10 (3 states)
+✗ Live.unfair  refuted: actions := [Live.Action.inc, Live.Action.inc], then forever := [Live.Action.inc]
+  on this fair run, what the property promises never comes
+1 of 2 properties hold, 1 refuted</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="chapter" id="induction">
+  <figure class="art"><canvas data-art="sierpinski" aria-hidden="true"></canvas><figcaption>Fig. 05</figcaption></figure>
+  <div class="text">
+    <p class="label">05 <span>/</span> Induction</p>
+    <h2>Invariants proved by induction</h2>
+    <p><code>formal check</code> proves the invariants of a machine on its own. It inducts on the list of actions, with all invariants together, by case on the action. It needs no external solver, and Lean's kernel checks each proof.</p>
+    <p>An invariant that is not inductive needs supporting invariants. <b>formal</b> learns them, and Lean proves them together with the invariant. A wrong guess therefore costs time, never a wrong <code>✓</code>.</p>
+  </div>
+  <div class="panels single">
+    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory). The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
+    <div class="scroll">
+      <table class="results">
+        <thead><tr><th>Protocol</th><th>Source</th><th><b>formal</b></th><th>Time</th><th>Other tools, as published</th></tr></thead>
+        <tbody>
+          <tr><td>RicartAgrawala</td><td>Veil, ivybench</td><td>3 of 3 proved</td><td>5 s</td><td>Veil 0.41 s, Ivy 0.18 s</td></tr>
+          <tr><td>DecentralizedLock</td><td>Veil, ivybench</td><td>4 of 4 proved</td><td>9 s</td><td>Veil 0.80 s, Ivy 1.28 s</td></tr>
+          <tr><td>TwoPhaseCommit</td><td>Veil, ivybench</td><td>11 of 11 proved</td><td>7 s</td><td>Veil 2.55 s, Ivy 0.21 s</td></tr>
+          <tr><td>Ring</td><td>Veil, as a ring that nodes join</td><td>9 of 9 proved</td><td>53 s</td><td>Veil 0.67 s, Ivy 1.29 s</td></tr>
+          <tr><td>DieHard</td><td>Veil, tlaplus</td><td>2 of 2 proved</td><td>13 s</td><td>none</td></tr>
+          <tr><td>BuggyCircularBuffer</td><td>Veil, Konnov</td><td>1 proved, 1 refuted</td><td>5 s</td><td>none</td></tr>
+          <tr><td>Lockserv</td><td>Endive</td><td>1 of 1 proved</td><td>18 s</td><td>Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s</td></tr>
+          <tr><td>QuorumLeaderElection</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>10 s</td><td>Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s</td></tr>
+          <tr><td>ShardedKv</td><td>Endive</td><td>1 of 1 proved</td><td>35 s</td><td>Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s</td></tr>
+          <tr><td>ConsensusEpr</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>13 s</td><td>Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s</td></tr>
+          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved, any ring, the agent's proof</td><td>10 s</td><td>none</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note"><strong>Why the times differ.</strong> The times measure different work, so a longer time does not mean a slower check of the same thing.</p>
+    <ul class="points">
+      <li><strong>Lean's kernel checks every proof.</strong> Veil sends each verification condition to an SMT solver, cvc5 or Z3, and accepts the goal when the solver succeeds. Its proof reconstruction is off by default, so the solver's answer is trusted. Ivy also trusts Z3. <b>formal</b> trusts no solver: a bug in a solver cannot give a wrong <code>✓</code>.</li>
+      <li><strong>One run does more than prove.</strong> Each <b>formal</b> time covers the <a href="#run">whole pipeline</a> with an empty cache: Lean reads the spec, the walk explores the reachable states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction tests run before any proof. A second run reuses each cached answer.</li>
+      <li><strong>Ring is a larger model.</strong> In <b>formal</b>'s Ring, nodes join a ring that starts empty, and the spec adds five properties of its own. The 53&nbsp;s and the 0.67&nbsp;s therefore measure different models.</li>
+      <li><strong>Where every tool infers invariants, the times are close.</strong> Endive, IC3PO, SWISS, DistAI and IC3Syn infer an invariant, as <b>formal</b> does. On ConsensusEpr, <b>formal</b> takes 13&nbsp;s, and the others take 26 to 207&nbsp;s or fail. On ShardedKv, it is faster than Endive and IC3Syn. It calls no language model, and IC3Syn does. <b>formal</b> fixes 3 nodes in ConsensusEpr and QuorumLeaderElection.</li>
+    </ul>
+    <p class="note">We have not measured how a <b>formal</b> run splits its time across these steps.</p>
+    <ul class="note sources">
+      <li>George Pîrlea, Vladimir Gladshtein, Elad Kinsbruner, Qiyuan Zhao and Ilya Sergey, “Veil: A Framework for Automated and Interactive Verification of Transition Systems”, CAV 2025, <a href="https://doi.org/10.1007/978-3-031-98682-6_2">doi:10.1007/978-3-031-98682-6_2</a>. It has no arXiv version.</li>
+      <li>Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, “Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language Models”, <a href="https://arxiv.org/abs/2605.24619">arXiv:2605.24619</a>.</li>
+      <li>William Schultz, Ian Dardik and Stavros Tripakis, “Plain and Simple Inductive Invariant Inference for Distributed Protocols in TLA+”, FMCAD 2022, <a href="https://arxiv.org/abs/2205.06360">arXiv:2205.06360</a>.</li>
+      <li>Aman Goel and Karem A. Sakallah, “On Symmetry and Quantification: A New Approach to Verify Distributed Protocols”, NFM 2021, <a href="https://arxiv.org/abs/2103.14831">arXiv:2103.14831</a>.</li>
+      <li>Travis Hance, Marijn Heule, Ruben Martins and Bryan Parno, “Finding Invariants of Distributed Systems: It’s a Small (Enough) World After All”, NSDI 2021, <a href="https://www.usenix.org/conference/nsdi21/presentation/hance">usenix.org</a>. It has no arXiv version.</li>
+      <li>Jianan Yao, Runzhou Tao, Ronghui Gu, Jason Nieh, Suman Jana and Gabriel Ryan, “DistAI: Data-Driven Automated Invariant Learning for Distributed Protocols”, OSDI 2021, <a href="https://www.usenix.org/conference/osdi21/presentation/yao">usenix.org</a>. It has no arXiv version.</li>
+      <li>Oded Padon, Kenneth L. McMillan, Aurojit Panda, Mooly Sagiv and Sharon Shoham, “Ivy: Safety Verification by Interactive Generalization”, PLDI 2016, <a href="https://doi.org/10.1145/2908080.2908118">doi:10.1145/2908080.2908118</a>. It has no arXiv version.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="chapter flip" id="run">
+  <figure class="art"><canvas data-art="sieve" aria-hidden="true"></canvas><figcaption>Fig. 06</figcaption></figure>
+  <div class="text">
+    <p class="label">06 <span>/</span> Pipeline</p>
+    <h2>The verification pipeline</h2>
+    <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer from Lean.</p>
+  </div>
+  <div class="panels single">
+    <ol class="points">
+      <li><strong>Lean reads the spec.</strong> A spec that Lean rejects stops the run.</li>
+      <li><strong>It compares the code.</strong> Each function with a <code>code:</code> line gives its answers on the spec's inputs, and your code must match them.</li>
+      <li><strong>It walks the machine.</strong> It visits each reachable state once, as a native program when the spec compiles. A broken invariant comes back with a shortest trace.</li>
+      <li><strong>It searches for counterexamples.</strong> Plausible tries random values on each property.</li>
+      <li><strong>It tests invariants for induction.</strong> It draws states where an invariant holds and takes every action from them.</li>
+      <li><strong>It replays your traces.</strong> With <code>--trace</code>, it runs <code>step</code> along each recorded trace and compares the states.</li>
+      <li><strong>It checks the proofs you sent.</strong> Lean checks each one. A second Lean, which runs none of the proof's code, checks each passing proof again.</li>
+      <li><strong>It writes the missing proofs.</strong> It proves the invariants by induction, together, and drops each one Lean rejects. It tries its tactics on each other property.</li>
+      <li><strong>It learns what is missing.</strong> For an invariant still open, it searches for a trace that Lean proves breaks it. Without one, it learns supporting invariants that Lean proves with it.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="chapter" id="trust">
+  <figure class="art"><canvas data-art="merkaba" aria-hidden="true"></canvas><figcaption>Fig. 07</figcaption></figure>
+  <div class="text">
+    <p class="label">07 <span>/</span> Verified</p>
+    <h2>The meaning of “verified”</h2>
+    <p>Lean's kernel accepted a proof of a theorem derived from your code, relative to the axioms <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>. This is strong evidence against logical errors, which models make and Lean catches.</p>
+    <p>It does not prove your source code correct. The theorem concerns a Lean model of the code, and nothing certifies that the model is faithful. The <code>code:</code> comparison tests the model on the listed inputs only.</p>
+  </div>
+  <div class="panels single">
+    <ul class="points">
+      <li><strong>It refuses proofs that can run code.</strong> Code that runs during a check could print a fake verdict.</li>
+      <li><strong>It audits the axioms behind every declaration.</strong> A declared axiom, a <code>sorry</code> or <code>native_decide</code> fails the check at the line of that declaration.</li>
+      <li><strong>The kernel checks every declaration again.</strong></li>
+      <li><strong>A second Lean checks every passing proof again and runs none of its code.</strong> Code in the first Lean can print any verdict, but it cannot make the second Lean accept a false proof.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="chapter flip" id="example">
+  <figure class="art"><canvas data-art="sphere" aria-hidden="true"></canvas><figcaption>Fig. 08</figcaption></figure>
+  <div class="text">
+    <p class="label">08 <span>/</span> A worked example</p>
     <h2>A worked example: one verification session</h2>
     <p>Every response below comes from <b>formal</b> itself.</p>
     <p>The comparison and the proof check different things. The comparison holds the model to the code, on the listed inputs. The proof holds the property to the model, for every input.</p>
@@ -220,242 +441,29 @@ end Ring</code></pre>
   </ol>
 </section>
 
-<section class="chapter" id="spec">
-  <figure class="art"><canvas data-art="seed" aria-hidden="true"></canvas><figcaption>Fig. 03</figcaption></figure>
+<section class="chapter" id="quick-start">
+  <figure class="art"><canvas data-art="vesica" aria-hidden="true"></canvas><figcaption>Fig. 09</figcaption></figure>
   <div class="text">
-    <p class="label">03 <span>/</span> Specs</p>
-    <h2>Specifications in Lean</h2>
-    <p>Two proofs can model the same function differently. A Lean spec fixes one model for all of them. It defines the model in one namespace and states each property as <code>def &lt;name&gt; : Prop</code>.</p>
-    <p>A spec also holds the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment. <code>def &lt;name&gt;.inputs</code> lists the inputs for the comparison.</p>
+    <p class="label">09 <span>/</span> Quick start</p>
+    <h2>Installation</h2>
+    <p>The prebuilt binary runs on Linux and macOS, on x86_64 and arm64. The install script checks the SHA-256 of the download and puts <code>formal</code> in <code>~/.local/bin</code>. The Linux binary is static and runs on any distribution.</p>
+    <p><code>formal setup</code> installs <a href="https://github.com/leanprover/elan">elan</a>, the pinned Lean version and <a href="https://github.com/leanprover-community/plausible">Plausible</a>, a counterexample search for Lean. It needs <code>git</code>. This setup is enough for a spec and its proofs in core Lean, as in the <a href="#example">worked example</a>.</p>
   </div>
   <div class="panels">
-    <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
-
-/-- code: ring.py wrap -/
-def wrap (input : Int × Int) : Int := input.1 % input.2
-
-def wrap.inputs : List (Int × Int) :=
-  [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
-
-def in_range : Prop :=
-  ∀ index size : Int, 0 &lt; size → 0 ≤ wrap (index, size) ∧ wrap (index, size) &lt; size
-
-end Ring</code></pre>
-    <pre class="panel out"><span class="file">formal check</span><code>$ formal check Ring.lean --answers answers.json
-✓ Ring.in_range  verified
-✓ Ring.wrap  matches ring.py wrap
-1 of 1 properties hold, 1 of 1 functions match the code</code></pre>
-  </div>
-</section>
-
-<section class="chapter flip" id="refuted">
-  <figure class="art"><canvas data-art="star" aria-hidden="true"></canvas><figcaption>Fig. 04</figcaption></figure>
-  <div class="text">
-    <p class="label">04 <span>/</span> Counterexamples</p>
-    <h2>Refutation by counterexample search</h2>
-    <p>When a session opens, <b>formal</b> searches each property for a counterexample with Plausible. A false property comes back as <code>refuted</code>, with the value of each variable and the statement that fails.</p>
-  </div>
-  <div class="panels">
-    <pre class="panel"><span class="file">Lists.lean</span><code class="lean">namespace Lists
-
-def reverse_keeps : Prop :=
-  ∀ l : List Nat, l.reverse = l
-
-end Lists</code></pre>
-    <pre class="panel out"><span class="file">formal check</span><code>✗ Lists.reverse_keeps  refuted: l := [0, 1]
-  [1, 0] = [0, 1] does not hold
-0 of 1 properties hold, 1 refuted</code></pre>
-  </div>
-</section>
-
-<section class="chapter" id="machines">
-  <figure class="art"><canvas data-art="metatron" aria-hidden="true"></canvas><figcaption>Fig. 05</figcaption></figure>
-  <div class="text">
-    <p class="label">05 <span>/</span> State machines</p>
-    <h2>Bounded exploration of state machines</h2>
-    <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
-    <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
-    <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 16&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
-    <p>A trace recorded from the real system is checked in the other direction. <b>formal</b> runs <code>step</code> along the recorded actions and compares each state with the recorded one. A trace that departs from the spec comes back with its first wrong step.</p>
-  </div>
-  <div class="panels">
-    <pre class="panel"><span class="file">DieHard.lean</span><code class="lean">import Formal.Temporal
-
-namespace DieHard
-structure State where
-  big : Nat
-  small : Nat
-inductive Action where
-  | fillSmall
-  | fillBig
-  | emptySmall
-  | emptyBig
-  | smallToBig
-  | bigToSmall
-def init : State := ⟨0, 0⟩
-def step (s : State) : Action → State
-  | .fillSmall => { s with small := 3 }
-  | .fillBig => { s with big := 5 }
-  | .emptySmall => { s with small := 0 }
-  | .emptyBig => { s with big := 0 }
-  | .smallToBig => let b := if s.big + s.small &lt; 5 then s.big + s.small else 5; ⟨b, s.small - (b - s.big)⟩
-  | .bigToSmall => let m := if s.big + s.small &lt; 3 then s.big + s.small else 3; ⟨s.big - (m - s.small), m⟩
-def typeOK (s : State) : Prop := s.small ≤ 3 ∧ s.big ≤ 5
-def solved : Prop := Temporal.reachable init step (fun s => s.big = 4)
-
-end DieHard</code></pre>
     <div class="stack">
-      <pre class="panel out"><span class="file">formal check DieHard.lean</span><code>✓ DieHard.solved  verified by formal's own tactics
-  reached by [DieHard.Action.fillBig, DieHard.Action.bigToSmall, DieHard.Action.emptySmall, DieHard.Action.bigToSmall, DieHard.Action.fillBig, DieHard.Action.bigToSmall]
-✓ DieHard.typeOK.always  verified by formal's own tactics
-  held in every state up to depth 10 (16 states)
-2 of 2 properties hold</code></pre>
-      <pre class="panel out"><span class="file">formal check BuggyCircularBuffer.lean</span><code>✓ BuggyCircularBuffer.in_range.always  verified by formal's own tactics
-✗ BuggyCircularBuffer.safe.always  refuted: actions := [BuggyCircularBuffer.Action.put 0, BuggyCircularBuffer.Action.put 0, BuggyCircularBuffer.Action.put 0]
-  3 ≤ 2 does not hold
-1 of 2 properties hold, 1 refuted</code></pre>
-      <pre class="panel out"><span class="file">formal check Counter.lean --trace trace.json</span><code>✓ Counter.even.always  verified by formal's own tactics
-  held in every state up to depth 10 (21 states)
-✓ trace 0  allowed by the spec
-✗ trace 1  departs at step 1, "twice": spec {"count":4}, trace {"count":5}
-1 of 1 properties hold, 1 of 2 traces allowed</code></pre>
+      <pre class="panel"><span class="file">Linux, macOS</span><code>curl -fsSL https://github.com/yamafaktory/formal/releases/latest/download/install.sh | sh
+formal setup
+formal status</code></pre>
+      <pre class="panel"><span class="file">From source, with a Rust toolchain</span><code>cargo install --git https://github.com/yamafaktory/formal formal-cli</code></pre>
+      <p class="note"><code>FORMAL_INSTALL_DIR</code> sets another install directory, and <code>FORMAL_VERSION=v1.0.0</code> pins a release. <b>formal</b> uses an elan already on the system and leaves the shell configuration unchanged.</p>
     </div>
-  </div>
-</section>
-
-<section class="chapter flip" id="temporal">
-  <figure class="art"><canvas data-art="spiral" aria-hidden="true"></canvas><figcaption>Fig. 06</figcaption></figure>
-  <div class="text">
-    <p class="label">06 <span>/</span> Temporal</p>
-    <h2>Liveness and temporal properties</h2>
-    <p>A liveness property states that something good eventually happens. <code>import Formal.Temporal</code> gives a spec <b>formal</b>'s temporal library. The library defines these operators over a machine's <code>init</code> and <code>step</code>:</p>
-    <ul class="ops">
-      <li><code>Temporal.always init step p</code>: <code>p</code> holds in every state the machine reaches.</li>
-      <li><code>Temporal.eventually init step assumed p</code>: every run that satisfies <code>assumed</code> reaches a state where <code>p</code> holds.</li>
-      <li><code>Temporal.leadsTo init step assumed p q</code>: in every run that satisfies <code>assumed</code>, each state where <code>p</code> holds is followed by a state where <code>q</code> holds, or is one.</li>
-      <li><code>Temporal.fair a</code>: the run takes the action <code>a</code> infinitely often.</li>
-    </ul>
-    <p>On the states that the bounded walk reaches, a violation is a loop that takes every fair action and never reaches <code>q</code>.</p>
-  </div>
-  <div class="panels">
-    <pre class="panel"><span class="file">Live.lean</span><code class="lean">import Formal.Temporal
-
-namespace Live
-
-inductive Action where
-  | inc
-  | reset
-
-structure State where
-  count : Nat
-
-def init : State := ⟨0⟩
-
-def step (s : State) : Action → State
-  | .inc => ⟨min (s.count + 1) 2⟩
-  | .reset => ⟨0⟩
-
-def a_fair_reset_empties_it : Prop :=
-  Temporal.leadsTo init step (Temporal.fair Action.reset)
-    (fun s => 0 &lt; s.count) (fun s => s.count = 0)
-
-def unfair : Prop :=
-  Temporal.leadsTo init step (fun _ => True)
-    (fun s => 0 &lt; s.count) (fun s => s.count = 0)
-
-end Live</code></pre>
     <div class="stack">
-      <pre class="panel"><span class="file">proofs/Live/a_fair_reset_empties_it.lean</span><code class="lean">theorem Live.a_fair_reset_empties_it.holds : Live.a_fair_reset_empties_it :=
-  Temporal.leadsTo_of_fair_step Live.Action.reset (fun _ h => h)
-    ⟨_, Temporal.fair_constant Live.Action.reset⟩ Temporal.always_true
-    (fun _ _ _ hp _ => by cases ‹Live.Action› &lt;;&gt; simp_all [Live.step] &lt;;&gt; omega)
-    (fun _ _ _ _ => rfl)</code></pre>
-      <pre class="panel out"><span class="file">formal check Live.lean</span><code>✓ Live.a_fair_reset_empties_it  verified
-  held in every state up to depth 10 (3 states)
-✗ Live.unfair  refuted: actions := [Live.Action.inc, Live.Action.inc], then forever := [Live.Action.inc]
-  on this fair run, what the property promises never comes
-1 of 2 properties hold, 1 refuted</code></pre>
+      <pre class="panel"><span class="file">Mathlib</span><code>formal setup --mathlib</code></pre>
+      <p class="note">A spec or a proof that imports Mathlib needs one more step. This step downloads Mathlib's prebuilt oleans, the compiled Lean modules (several GB). It also builds the <a href="https://github.com/leanprover-community/repl">Lean REPL</a>, which keeps Mathlib loaded. Both commands are safe to run again: they skip the steps already done.</p>
+      <pre class="panel"><span class="file">Start the server</span><code>formal serve --background   # returns once the server answers, or at once if it already runs
+formal status               # … server  http://127.0.0.1:1337 (running)
+formal stop</code></pre>
     </div>
-  </div>
-</section>
-
-<section class="chapter" id="induction">
-  <figure class="art"><canvas data-art="sierpinski" aria-hidden="true"></canvas><figcaption>Fig. 07</figcaption></figure>
-  <div class="text">
-    <p class="label">07 <span>/</span> Induction</p>
-    <h2>Invariants proved by induction</h2>
-    <p><code>formal check</code> proves the invariants of a machine on its own. It inducts on the list of actions, with all invariants together, by case on the action. It needs no external solver, and Lean's kernel checks each proof.</p>
-    <p>An invariant that is not inductive needs supporting invariants. <b>formal</b> learns them, and Lean proves them together with the invariant. A wrong guess therefore costs time, never a wrong <code>✓</code>.</p>
-  </div>
-  <div class="panels single">
-    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory). The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
-    <div class="scroll">
-      <table class="results">
-        <thead><tr><th>Protocol</th><th>Source</th><th><b>formal</b></th><th>Time</th><th>Other tools, as published</th></tr></thead>
-        <tbody>
-          <tr><td>RicartAgrawala</td><td>Veil, ivybench</td><td>3 of 3 proved</td><td>5 s</td><td>Veil 0.41 s, Ivy 0.18 s</td></tr>
-          <tr><td>DecentralizedLock</td><td>Veil, ivybench</td><td>4 of 4 proved</td><td>9 s</td><td>Veil 0.80 s, Ivy 1.28 s</td></tr>
-          <tr><td>TwoPhaseCommit</td><td>Veil, ivybench</td><td>11 of 11 proved</td><td>7 s</td><td>Veil 2.55 s, Ivy 0.21 s</td></tr>
-          <tr><td>Ring</td><td>Veil, as a ring that nodes join</td><td>9 of 9 proved</td><td>53 s</td><td>Veil 0.67 s, Ivy 1.29 s</td></tr>
-          <tr><td>DieHard</td><td>Veil, tlaplus</td><td>2 of 2 proved</td><td>13 s</td><td>none</td></tr>
-          <tr><td>BuggyCircularBuffer</td><td>Veil, Konnov</td><td>1 proved, 1 refuted</td><td>5 s</td><td>none</td></tr>
-          <tr><td>Lockserv</td><td>Endive</td><td>1 of 1 proved</td><td>18 s</td><td>Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s</td></tr>
-          <tr><td>QuorumLeaderElection</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>10 s</td><td>Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s</td></tr>
-          <tr><td>ShardedKv</td><td>Endive</td><td>1 of 1 proved</td><td>35 s</td><td>Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s</td></tr>
-          <tr><td>ConsensusEpr</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>13 s</td><td>Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s</td></tr>
-          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved, any ring, the agent's proof</td><td>10 s</td><td>none</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <ul class="note sources">
-      <li>George Pîrlea, Vladimir Gladshtein, Elad Kinsbruner, Qiyuan Zhao and Ilya Sergey, “Veil: A Framework for Automated and Interactive Verification of Transition Systems”, CAV 2025, <a href="https://doi.org/10.1007/978-3-031-98682-6_2">doi:10.1007/978-3-031-98682-6_2</a>. It has no arXiv version.</li>
-      <li>Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, “Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language Models”, <a href="https://arxiv.org/abs/2605.24619">arXiv:2605.24619</a>.</li>
-      <li>William Schultz, Ian Dardik and Stavros Tripakis, “Plain and Simple Inductive Invariant Inference for Distributed Protocols in TLA+”, FMCAD 2022, <a href="https://arxiv.org/abs/2205.06360">arXiv:2205.06360</a>.</li>
-      <li>Aman Goel and Karem A. Sakallah, “On Symmetry and Quantification: A New Approach to Verify Distributed Protocols”, NFM 2021, <a href="https://arxiv.org/abs/2103.14831">arXiv:2103.14831</a>.</li>
-      <li>Travis Hance, Marijn Heule, Ruben Martins and Bryan Parno, “Finding Invariants of Distributed Systems: It’s a Small (Enough) World After All”, NSDI 2021, <a href="https://www.usenix.org/conference/nsdi21/presentation/hance">usenix.org</a>. It has no arXiv version.</li>
-      <li>Jianan Yao, Runzhou Tao, Ronghui Gu, Jason Nieh, Suman Jana and Gabriel Ryan, “DistAI: Data-Driven Automated Invariant Learning for Distributed Protocols”, OSDI 2021, <a href="https://www.usenix.org/conference/osdi21/presentation/yao">usenix.org</a>. It has no arXiv version.</li>
-      <li>Oded Padon, Kenneth L. McMillan, Aurojit Panda, Mooly Sagiv and Sharon Shoham, “Ivy: Safety Verification by Interactive Generalization”, PLDI 2016, <a href="https://doi.org/10.1145/2908080.2908118">doi:10.1145/2908080.2908118</a>. It has no arXiv version.</li>
-    </ul>
-  </div>
-</section>
-
-<section class="chapter flip" id="run">
-  <figure class="art"><canvas data-art="sieve" aria-hidden="true"></canvas><figcaption>Fig. 08</figcaption></figure>
-  <div class="text">
-    <p class="label">08 <span>/</span> Pipeline</p>
-    <h2>The verification pipeline</h2>
-    <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer from Lean.</p>
-  </div>
-  <div class="panels single">
-    <ol class="points">
-      <li><strong>Lean reads the spec.</strong> A spec that Lean rejects stops the run.</li>
-      <li><strong>It compares the code.</strong> Each function with a <code>code:</code> line gives its answers on the spec's inputs, and your code must match them.</li>
-      <li><strong>It walks the machine.</strong> It visits each reachable state once, as a native program when the spec compiles. A broken invariant comes back with a shortest trace.</li>
-      <li><strong>It searches for counterexamples.</strong> Plausible tries random values on each property.</li>
-      <li><strong>It tests invariants for induction.</strong> It draws states where an invariant holds and takes every action from them.</li>
-      <li><strong>It replays your traces.</strong> With <code>--trace</code>, it runs <code>step</code> along each recorded trace and compares the states.</li>
-      <li><strong>It checks the proofs you sent.</strong> Lean checks each one. A second Lean, which runs none of the proof's code, checks each passing proof again.</li>
-      <li><strong>It writes the missing proofs.</strong> It proves the invariants by induction, together, and drops each one Lean rejects. It tries its tactics on each other property.</li>
-      <li><strong>It learns what is missing.</strong> For an invariant still open, it searches for a trace that Lean proves breaks it. Without one, it learns supporting invariants that Lean proves with it.</li>
-    </ol>
-  </div>
-</section>
-
-<section class="chapter" id="trust">
-  <figure class="art"><canvas data-art="merkaba" aria-hidden="true"></canvas><figcaption>Fig. 09</figcaption></figure>
-  <div class="text">
-    <p class="label">09 <span>/</span> Verified</p>
-    <h2>The meaning of “verified”</h2>
-    <p>Lean's kernel accepted a proof of a theorem derived from your code, relative to the axioms <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>. This is strong evidence against logical errors, which models make and Lean catches.</p>
-    <p>It does not prove your source code correct. The theorem concerns a Lean model of the code, and nothing certifies that the model is faithful. The <code>code:</code> comparison tests the model on the listed inputs only.</p>
-  </div>
-  <div class="panels single">
-    <ul class="points">
-      <li><strong>It refuses proofs that can run code.</strong> Code that runs during a check could print a fake verdict.</li>
-      <li><strong>It audits the axioms behind every declaration.</strong> A declared axiom, a <code>sorry</code> or <code>native_decide</code> fails the check at the line of that declaration.</li>
-      <li><strong>The kernel checks every declaration again.</strong></li>
-      <li><strong>A second Lean checks every passing proof again and runs none of its code.</strong> Code in the first Lean can print any verdict, but it cannot make the second Lean accept a false proof.</li>
-    </ul>
   </div>
 </section>
 
