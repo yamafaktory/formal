@@ -513,6 +513,9 @@ const COUNTEREXAMPLE_MARK: &str = "Found a counter-example!";
 /// A Lean file that defines the code's model and states its properties.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LeanSpec {
+    /// The spec's file, then each spec file it imports, in the order formal reads them. formal's
+    /// own library is not among them.
+    pub files: Vec<PathBuf>,
     /// What Lean reads, which is also what the cache keys digest: the specs it
     /// imports, then the spec, under one header of their imports. The spec as it
     /// was read when it imports no spec.
@@ -1287,7 +1290,7 @@ fn machine(
     })
 }
 
-pub(crate) fn declaration(code: &str, from: usize) -> &str {
+fn declaration(code: &str, from: usize) -> &str {
     let rest = &code[from..];
     let first = rest.find('\n').map_or(rest.len(), |index| index + 1);
     let body: usize = rest[first..]
@@ -1571,9 +1574,24 @@ pub fn declared_theorems(lean_code: &str) -> Vec<String> {
 }
 
 fn qualified(blank: &str, declaration: &Regex) -> Vec<String> {
+    qualified_at(blank, declaration)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Each declaration `pattern` finds in `blank`, under the name Lean gives it, with the offset of
+/// the line it starts on.
+fn qualified_at(blank: &str, declaration: &Regex) -> Vec<(String, usize)> {
     let mut open: Vec<String> = Vec::new();
     let mut found = Vec::new();
-    for line in without_strings(&without_comments(blank.trim_start_matches('\u{feff}'))).lines() {
+    let body = blank.trim_start_matches('\u{feff}');
+    let mut at = blank.len() - body.len();
+    for line in without_strings(&without_comments(body)).split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
         if let Some(opened) = namespace_pattern().captures(line.trim_end()) {
             open.push(opened[1].to_string());
         } else if let Some(closed) = scope_end_pattern().captures(line.trim_end()) {
@@ -1583,7 +1601,7 @@ fn qualified(blank: &str, declaration: &Regex) -> Vec<String> {
         } else {
             for declared in declaration.captures_iter(line) {
                 let name = &declared[1];
-                found.push(name.strip_prefix("_root_.").map_or_else(
+                let name = name.strip_prefix("_root_.").map_or_else(
                     || {
                         open.iter()
                             .map(String::as_str)
@@ -1592,11 +1610,34 @@ fn qualified(blank: &str, declaration: &Regex) -> Vec<String> {
                             .join(".")
                     },
                     str::to_string,
-                ));
+                );
+                found.push((name, start));
             }
         }
     }
     found
+}
+
+fn named_declaration_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(
+            r"{COMMAND_START}(?:(?:private|protected|noncomputable|partial|unsafe)\s+)*(?:def|abbrev|theorem|lemma|structure|inductive|class|instance|axiom|opaque)\s+({IDENTIFIER}(?:\.{IDENTIFIER})*)"
+        )
+    })
+}
+
+/// Each named declaration in `text`, under the name Lean gives it, with the text it spans.
+#[must_use]
+pub fn named_declarations(text: &str) -> Vec<(String, &str)> {
+    let blank = blank_comments(text);
+    qualified_at(&blank, named_declaration_pattern())
+        .into_iter()
+        .map(|(name, at)| {
+            let span = declaration(&blank, at).trim_end().len();
+            (name, text.get(at..at + span).unwrap_or_default())
+        })
+        .collect()
 }
 
 fn visit(
@@ -1817,7 +1858,16 @@ impl LeanSpec {
                 .flat_map(|(_, text)| qualified_definitions(text)),
         );
         definitions.sort();
+        let files = std::iter::once(path.to_path_buf())
+            .chain(
+                imported
+                    .iter()
+                    .map(|(imported, _)| imported.clone())
+                    .filter(|imported| !imported.starts_with(LIBRARY_PATH)),
+            )
+            .collect();
         Ok(Self {
+            files,
             source,
             namespace,
             properties,

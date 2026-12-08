@@ -1,22 +1,18 @@
 //! The record of a spec a person approved, and how a spec differs from it.
 
-use std::{
-    collections::BTreeMap,
-    sync::OnceLock,
-};
-
-use regex::Regex;
+use std::collections::BTreeMap;
 
 use crate::{
-    lean_spec::declaration,
+    lean_spec::named_declarations,
     proof_cache::sha256_hex,
 };
 
 /// What `formal approve` records: the digest of the spec as Lean reads it, and of each
 /// named declaration in it.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Lock {
-    /// The digest of [`crate::lean_spec::LeanSpec::source`].
+    /// The digest of the spec's file and of each spec file it imports, as
+    /// [`crate::lean_spec::LeanSpec::files`] lists them.
     pub spec: String,
     /// The digest of each named declaration, under its name with its namespace.
     pub declarations: BTreeMap<String, String>,
@@ -34,14 +30,21 @@ pub struct Drift {
 }
 
 impl Lock {
-    /// The lock of a spec, from the text Lean reads.
+    /// The lock of a spec, from the text of its file and of each spec file it imports.
     #[must_use]
-    pub fn of(source: &str) -> Self {
+    pub fn of(texts: &[&str]) -> Self {
+        let digests: Vec<String> = texts.iter().map(|text| sha256_hex(text)).collect();
+        let mut spans: BTreeMap<String, String> = BTreeMap::new();
+        for text in texts {
+            for (name, span) in named_declarations(text) {
+                spans.entry(name).or_default().push_str(span);
+            }
+        }
         Self {
-            spec: sha256_hex(source),
-            declarations: declarations(source)
+            spec: sha256_hex(&digests.join("\n")),
+            declarations: spans
                 .into_iter()
-                .map(|(name, text)| (name, sha256_hex(&text)))
+                .map(|(name, span)| (name, sha256_hex(&span)))
                 .collect(),
         }
     }
@@ -52,21 +55,26 @@ impl Lock {
         if self.spec == now.spec {
             return None;
         }
-        let named = |from: &Self, to: &Self, kept: bool| -> Vec<String> {
-            from.declarations
-                .iter()
-                .filter(|(name, digest)| {
-                    to.declarations
-                        .get(*name)
-                        .map_or(!kept, |other| kept && other != *digest)
-                })
-                .map(|(name, _)| name.clone())
+        let names = |kept: &Self, gone: &Self| -> Vec<String> {
+            kept.declarations
+                .keys()
+                .filter(|name| !gone.declarations.contains_key(*name))
+                .cloned()
                 .collect()
         };
         Some(Drift {
-            changed: named(self, now, true),
-            added: named(now, self, false),
-            removed: named(self, now, false),
+            changed: self
+                .declarations
+                .iter()
+                .filter(|(name, digest)| {
+                    now.declarations
+                        .get(*name)
+                        .is_some_and(|other| other != *digest)
+                })
+                .map(|(name, _)| name.clone())
+                .collect(),
+            added: names(now, self),
+            removed: names(self, now),
         })
     }
 
@@ -90,55 +98,18 @@ impl Lock {
     }
 }
 
-fn declaration_pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| {
-        Regex::new(
-            r"^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|partial|unsafe)\s+)*(?:def|abbrev|theorem|lemma|structure|inductive|class|instance|axiom|opaque)\s+([^\s:({\[⟨]+)",
-        )
-        .expect("the pattern is a literal")
-    })
-}
-
-fn declarations(source: &str) -> BTreeMap<String, String> {
-    let mut found: BTreeMap<String, String> = BTreeMap::new();
-    let mut namespaces: Vec<&str> = Vec::new();
-    let mut at = 0;
-    for line in source.split_inclusive('\n') {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        match words.as_slice() {
-            ["namespace", name] => namespaces.push(name),
-            ["end", name] if namespaces.last() == Some(name) => {
-                namespaces.pop();
-            }
-            _ => {
-                if let Some(name) = declaration_pattern().captures(line) {
-                    let qualified = namespaces
-                        .iter()
-                        .copied()
-                        .chain(std::iter::once(&name[1]))
-                        .collect::<Vec<_>>()
-                        .join(".");
-                    found
-                        .entry(qualified)
-                        .or_default()
-                        .push_str(declaration(source, at).trim_end());
-                }
-            }
-        }
-        at += line.len();
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SPEC: &str = "namespace Ring\n\ndef wrap (input : Int × Int) : Int := Int.fmod input.1 input.2\n\ndef wrap.inputs : List (Int × Int) :=\n  [(7, 3), (-7, 3)]\n\ndef in_range : Prop :=\n  ∀ index size : Int, 0 < size → 0 ≤ wrap (index, size)\n\nend Ring\n";
+    const SPEC: &str = "namespace Ring\n\n/-- code: ring.py wrap -/\ndef wrap (input : Int × Int) : Int := Int.fmod input.1 input.2\n\ndef wrap.inputs : List (Int × Int) :=\n  [(7, 3), (-7, 3)]\n\ndef in_range : Prop :=\n  ∀ index size : Int, 0 < size → 0 ≤ wrap (index, size)\n\nend Ring\n";
 
     fn drift(before: &str, after: &str) -> Option<Drift> {
-        Lock::of(before).drift(&Lock::of(after))
+        Lock::of(&[before]).drift(&Lock::of(&[after]))
+    }
+
+    fn names(lock: Lock) -> Vec<String> {
+        lock.declarations.into_keys().collect()
     }
 
     #[test]
@@ -148,8 +119,10 @@ mod tests {
 
     #[test]
     fn each_named_declaration_is_recorded_under_its_namespace() {
-        let names: Vec<String> = Lock::of(SPEC).declarations.into_keys().collect();
-        assert_eq!(names, ["Ring.in_range", "Ring.wrap", "Ring.wrap.inputs"]);
+        assert_eq!(
+            names(Lock::of(&[SPEC])),
+            ["Ring.in_range", "Ring.wrap", "Ring.wrap.inputs"]
+        );
     }
 
     #[test]
@@ -195,16 +168,39 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_of_the_same_length_that_names_other_code_drifts() {
+        let after = SPEC.replace("code: ring.py wrap", "code: ring.py Xrap");
+        assert!(drift(SPEC, &after).is_some());
+    }
+
+    #[test]
     fn the_same_name_in_two_namespaces_is_two_declarations() {
         let two = format!("{SPEC}\nnamespace Other\n\ndef wrap : Nat := 1\n\nend Other\n");
-        let names: Vec<String> = Lock::of(&two).declarations.into_keys().collect();
+        let names = names(Lock::of(&[&two]));
         assert!(names.contains(&"Other.wrap".to_string()), "{names:?}");
         assert!(names.contains(&"Ring.wrap".to_string()), "{names:?}");
     }
 
     #[test]
+    fn a_root_declaration_is_named_as_lean_names_it() {
+        let rooted = SPEC.replace("end Ring", "def _root_.top : Nat := 1\n\nend Ring");
+        assert!(names(Lock::of(&[&rooted])).contains(&"top".to_string()));
+    }
+
+    #[test]
+    fn an_imported_spec_is_part_of_the_lock() {
+        let imported = "namespace Base\n\ndef limit : Nat := 3\n\nend Base\n";
+        let before = Lock::of(&[SPEC, imported]);
+        let after = Lock::of(&[SPEC, &imported.replace('3', "0")]);
+        assert_eq!(
+            before.drift(&after).map(|drift| drift.changed),
+            Some(vec!["Base.limit".to_string()])
+        );
+    }
+
+    #[test]
     fn a_lock_reads_back_what_it_wrote() {
-        let lock = Lock::of(SPEC);
+        let lock = Lock::of(&[SPEC]);
         assert_eq!(Lock::read(&lock.written()), Ok(lock));
     }
 }

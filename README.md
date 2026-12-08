@@ -385,24 +385,27 @@ formal approve spec/Ring.lean
 ```
 
 The command writes `spec/Ring.lock` next to the spec. The lock holds the SHA-256 of the
-text Lean reads, with the specs it imports, and one digest per named declaration. When a
-lock exists, `formal check` compares the spec with it before it runs Lean. A spec that
-differs is not checked, and the run exits with code 3:
+spec file and of each spec file it imports, byte for byte, and one digest per named
+declaration. `Formal.Temporal` is not part of it, because the **formal** binary pins that
+library. When a lock exists, `formal check` compares the spec with it before it runs Lean.
+A spec that differs is not checked, and the run exits with code 3:
 
 ```
-✗ Ring.lean differs from the spec approved in Ring.lock
+✗ spec/Ring.lean differs from the spec approved in spec/Ring.lock
   changed: Ring.in_range
   added: Ring.extra
-Show the change to whoever approves the spec. Once they approve it, `formal approve Ring.lean` records it.
+Show the change to whoever approves the spec. Once they approve it, `formal approve spec/Ring.lean` records it.
 ```
 
 The lock covers helper definitions too, since a changed helper can weaken a property that
-uses it. Comments are not part of the text Lean reads, so an edit to a comment needs no new
-approval. A spec without a lock is checked as before.
+uses it. It covers comments as well: the `code:` line of a doc comment chooses the code a
+function is compared with. A change outside every named declaration, such as an import, a
+`notation` or an `instance` without a name, also fails the check, and the report then says
+`changed: text outside the named declarations`. A spec without a lock is checked as before.
 
-The lock cannot stop an agent that runs `formal approve` itself. It makes the approval
-visible: the lock file changes in the diff, and CI fails on any spec that changed without
-one. The idea comes from Anneal, which pins its specifications the same way
+The lock cannot stop an agent that runs `formal approve` itself, or that deletes the lock.
+It makes either visible: the lock file changes in the diff. CI fails on any locked spec
+that changed without a new approval. The idea comes from Anneal, which pins its specifications the same way
 ([threat model](https://github.com/google/anneal/blob/main/THREAT_MODEL.md)).
 
 ### In CI: the GitHub Action
