@@ -734,7 +734,8 @@ lists its `alphabet` as `Char.samples`.
 from Veil, four from the Endive collection, and TokenRing from Veil's liveness examples.
 formal proves every property of each one with its own tactics, except TokenRing. An agent
 wrote the TokenRing proof, and formal checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is one `formal check` with an empty
-cache, on formal 2.13.0 and Lean 4.35.0, on an Intel i9-13900H.
+cache, on formal 2.13.0 and Lean 4.35.0, on an Intel i9-13900H laptop with 14 cores,
+20 threads and 64 GB of memory.
 
 | Protocol | Source | formal | Time | Other tools, as published |
 |---|---|---|---|---|

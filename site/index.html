@@ -275,7 +275,7 @@ end Lists</code></pre>
     <h2>Every reachable state, up to a depth</h2>
     <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
     <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
-    <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 16&nbsp;s.</p>
+    <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 16&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
     <p>A trace recorded from the real system is checked in the other direction. <b>formal</b> runs <code>step</code> along the recorded actions and compares each state with the recorded one. A trace that departs from the spec comes back with its first wrong step.</p>
   </div>
   <div class="panels">
@@ -388,7 +388,7 @@ end Live</code></pre>
     <p>An invariant that is not inductive needs supporting invariants. <b>formal</b> learns them, and Lean proves them together with the invariant. A wrong guess therefore costs time, never a wrong <code>✓</code>.</p>
   </div>
   <div class="panels single">
-    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H. The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
+    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory). The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
     <div class="scroll">
       <table class="results">
         <thead><tr><th>Protocol</th><th>Source</th><th><b>formal</b></th><th>Time</th><th>Other tools, as published</th></tr></thead>
