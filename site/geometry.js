@@ -180,42 +180,55 @@ function star(group) {
   };
 }
 
-function metatron(group) {
+function tesseract(group) {
   const pen = new Pen();
-  const d = 0.42;
-  const nodes = [V(0, 0)];
-  for (const ring of [1, 2]) {
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * TAU + Math.PI / 2;
-      nodes.push(V(ring * d * Math.cos(a), ring * d * Math.sin(a)));
-    }
+  const corners = Array.from({ length: 16 }, (_, i) => [0, 1, 2, 3].map((b) => ((i >> b) & 1 ? 1 : -1)));
+  const depth = (i) => [0, 1, 2, 3].filter((b) => (i >> b) & 1).length;
+  const edges = [];
+  for (let i = 0; i < 16; i++) {
+    for (let b = 0; b < 4; b++) if (!((i >> b) & 1)) edges.push([i, i | (1 << b)]);
   }
-  for (let i = 0; i < nodes.length; i++) {
-    for (let j = i + 1; j < nodes.length; j++) pen.line(nodes[i], nodes[j], false, 16);
-  }
-  for (const node of nodes) pen.circle(node, d / 2, true, X, Y, 96);
-  const walker = dot(0.04);
-  const edge = trail(group);
-  group.add(walker);
-  let from = 0;
-  let to = 7;
-  let leg = 0;
+  const lines = (color, opacity) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(edges.length * 6), 3));
+    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity })));
+    return geometry;
+  };
+  const all = lines(TAUPE, 0.7);
+  const walked = lines(OLIVE, 1);
+  const states = corners.map(() => dot(0.032));
+  group.add(...states);
+  const project = (c, a, b) => {
+    const x = c[0] * Math.cos(a) - c[3] * Math.sin(a);
+    const w = c[0] * Math.sin(a) + c[3] * Math.cos(a);
+    const y = c[1] * Math.cos(b) - c[2] * Math.sin(b);
+    const z = c[1] * Math.sin(b) + c[2] * Math.cos(b);
+    return V(x, y, z).multiplyScalar(1.3 / (3 - w));
+  };
+  const put = (geometry, k, p, q) => {
+    const array = geometry.attributes.position.array;
+    array.set([p.x, p.y, p.z, q.x, q.y, q.z], k * 6);
+  };
   return {
     pen,
-    opacity: 0.55,
     tick(t) {
-      const now = Math.floor(t / 1.2);
-      if (now !== leg) {
-        leg = now;
-        from = to;
-        do to = Math.floor(Math.random() * nodes.length);
-        while (to === from);
-      }
-      walker.position.copy(nodes[from]).lerp(nodes[to], ease((t / 1.2) % 1));
-      edge([nodes[from], walker.position]);
-      group.rotation.z = t * 0.03;
-      group.rotation.x = Math.sin(t * 0.21) * 0.5;
-      group.rotation.y = Math.cos(t * 0.17) * 0.35;
+      const points = corners.map((c) => project(c, t * 0.25, t * 0.13));
+      const front = Math.min(t % 9, 6.5) / 1.3;
+      let shown = 0;
+      edges.forEach(([i, j], k) => {
+        put(all, k, points[i], points[j]);
+        const p = Math.min(1, Math.max(0, front - depth(i)));
+        if (p > 0) put(walked, shown++, points[i], points[i].clone().lerp(points[j], ease(p)));
+      });
+      all.attributes.position.needsUpdate = true;
+      walked.attributes.position.needsUpdate = true;
+      walked.setDrawRange(0, shown * 2);
+      states.forEach((state, i) => {
+        state.position.copy(points[i]);
+        state.visible = depth(i) <= front;
+      });
+      group.rotation.x = 0.4 + Math.sin(t * 0.15) * 0.2;
+      group.rotation.y = t * 0.08;
     },
   };
 }
@@ -449,7 +462,7 @@ function net(group) {
   };
 }
 
-const ARTS = { torus, vesica, net, seed, star, metatron, spiral, sierpinski, mobius, hopf };
+const ARTS = { torus, vesica, net, seed, star, tesseract, spiral, sierpinski, mobius, hopf };
 
 function mount(canvas) {
   let renderer;
