@@ -488,6 +488,14 @@ figcaption {
   padding: 7rem 0;
 }
 
+.closing {
+  border-bottom: 1px solid var(--rule);
+}
+
+main > .chapter:last-child {
+  border-bottom: 0;
+}
+
 .closing .col {
   min-width: 0;
 }

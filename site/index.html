@@ -441,10 +441,28 @@ end Ring</code></pre>
   </ol>
 </section>
 
+<section class="closing" id="ci">
+  <div class="col">
+    <p class="label">09 <span>/</span> In CI</p>
+    <h2>Continuous integration</h2>
+    <p>The repository is also a GitHub Action that runs <code>formal check</code> on each change. The job fails when a property is refuted, when a proof no longer holds or when the code no longer matches its spec.</p>
+    <pre class="panel"><span class="file">.github/workflows/specs.yml</span><code>- uses: yamafaktory/formal@&lt;tag&gt;
+  with:
+    specs: spec/*.lean</code></pre>
+  </div>
+  <div class="col">
+    <p class="label">10 <span>/</span> Agents</p>
+    <h2>Integration with coding agents</h2>
+    <p><b>formal</b> ships an agent skill, <code>skills/formal/SKILL.md</code>, in the open format that many agents read. The GitHub CLI installs it in your project:</p>
+    <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
+    <p>For an agent that does not read skills, <code>formal guide</code> prints the same text.</p>
+  </div>
+</section>
+
 <section class="chapter" id="quick-start">
   <figure class="art"><canvas data-art="vesica" aria-hidden="true"></canvas><figcaption>Fig. 09</figcaption></figure>
   <div class="text">
-    <p class="label">09 <span>/</span> Quick start</p>
+    <p class="label">11 <span>/</span> Installation</p>
     <h2>Installation</h2>
     <p>The prebuilt binary runs on Linux and macOS, on x86_64 and arm64. The install script checks the SHA-256 of the download and puts <code>formal</code> in <code>~/.local/bin</code>. The Linux binary is static and runs on any distribution.</p>
     <p><code>formal setup</code> installs <a href="https://github.com/leanprover/elan">elan</a>, the pinned Lean version and <a href="https://github.com/leanprover-community/plausible">Plausible</a>, a counterexample search for Lean. It needs <code>git</code>. This setup is enough for a spec and its proofs in core Lean, as in the <a href="#example">worked example</a>.</p>
@@ -464,24 +482,6 @@ formal status</code></pre>
 formal status               # … server  http://127.0.0.1:1337 (running)
 formal stop</code></pre>
     </div>
-  </div>
-</section>
-
-<section class="closing" id="ci">
-  <div class="col">
-    <p class="label">10 <span>/</span> In CI</p>
-    <h2>Continuous integration</h2>
-    <p>The repository is also a GitHub Action that runs <code>formal check</code> on each change. The job fails when a property is refuted, when a proof no longer holds or when the code no longer matches its spec.</p>
-    <pre class="panel"><span class="file">.github/workflows/specs.yml</span><code>- uses: yamafaktory/formal@&lt;tag&gt;
-  with:
-    specs: spec/*.lean</code></pre>
-  </div>
-  <div class="col">
-    <p class="label">11 <span>/</span> Agents</p>
-    <h2>Integration with coding agents</h2>
-    <p><b>formal</b> ships an agent skill, <code>skills/formal/SKILL.md</code>, in the open format that many agents read. The GitHub CLI installs it in your project:</p>
-    <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
-    <p>For an agent that does not read skills, <code>formal guide</code> prints the same text.</p>
   </div>
 </section>
 
