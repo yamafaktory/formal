@@ -163,8 +163,10 @@ as a trace.
 once. The actions are the constructors of the action type, or `<Action>.samples`. formal
 runs it when the session opens. A violation becomes a refutation with a shortest trace,
 an invariant that held becomes a bound, and each answer Lean gave is cached. The walk stops
-after 2,000,000 states in a native program and after 100,000 in the interpreter, and reports
-the depth it finished, and Lean proves a list of
+after 2,000,000 states in a native program, or after the numeral in the spec's
+`def states : Nat`, and after 100,000 in the interpreter. It reports the depth it finished.
+The native walk gets 2 minutes for each 2,000,000 states, and never less than 2 minutes.
+`LeanSpec::native_budget` is the limit, and the exploration key holds it. Lean proves a list of
 constructors complete before the walk uses it. A `code:` line on `step` makes `<Namespace>.run` a
 compared function: its inputs are one trace per reached state, from the same walk, and
 the evaluation derives `Lean.ToJson` for the spec's types.

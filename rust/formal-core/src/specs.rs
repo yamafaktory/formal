@@ -175,6 +175,17 @@ pub enum SpecError {
     )]
     MachineRun(PathBuf),
 
+    /// A Lean spec with a state machine defines `states` as something other than a numeral.
+    #[error(
+        "{path} defines `states` as `{value}`: write the number of states the walk may visit as a numeral, such as `def states : Nat := 5000000`"
+    )]
+    States {
+        /// The spec that defines it.
+        path: PathBuf,
+        /// What it defines `states` as.
+        value: String,
+    },
+
     /// A Lean spec names the code of its machine's `step`, and formal can list no actions to replay.
     #[error(
         "{0} names the code of `step`, and formal can list no actions to replay on it: declare the action type in this spec with constructors that take no argument, or define `<Action>.samples`"
