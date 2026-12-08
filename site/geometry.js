@@ -497,13 +497,11 @@ try {
   renderer = null;
 }
 const ratio = Math.min(devicePixelRatio, 2);
-const buffer = { w: 1, h: 1 };
+const target = renderer?.domElement;
 
 function grow(w, h) {
-  if (w <= buffer.w && h <= buffer.h) return;
-  buffer.w = Math.max(buffer.w, w);
-  buffer.h = Math.max(buffer.h, h);
-  renderer.setSize(buffer.w, buffer.h, false);
+  if (w <= target.width && h <= target.height) return;
+  renderer.setSize(Math.max(target.width, w), Math.max(target.height, h), false);
 }
 
 function mount(canvas) {
@@ -523,7 +521,6 @@ function mount(canvas) {
     born: null,
     frame(now) {
       const { width: w, height: h } = canvas;
-      if (!w || !h) return;
       if (this.born === null) this.born = now;
       const age = (now - this.born) / 1000;
       const drawn = still ? 1 : 1 - Math.pow(1 - Math.min(age / 3.2, 1), 3);
@@ -535,7 +532,7 @@ function mount(canvas) {
       renderer.setViewport(0, 0, w, h);
       renderer.render(scene, camera);
       context.clearRect(0, 0, w, h);
-      context.drawImage(renderer.domElement, 0, buffer.h - h, w, h, 0, 0, w, h);
+      context.drawImage(target, 0, target.height - h, w, h, 0, 0, w, h);
     },
   };
   new ResizeObserver(() => {
@@ -546,7 +543,7 @@ function mount(canvas) {
     canvas.height = h;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    if (still && view.visible) view.frame(performance.now());
+    if (view.visible) view.frame(performance.now());
   }).observe(canvas);
   return view;
 }
