@@ -1190,14 +1190,15 @@ input written by a model. So **formal** also runs Lean inside
 Install bubblewrap (`pacman -S bubblewrap`, `apt install bubblewrap`) to turn it on.
 Without it, Lean runs outside a sandbox and **formal** warns once per run.
 `FORMAL_SANDBOX=bwrap` makes a missing bubblewrap an error, and `off` turns the sandbox
-off. `formal status` shows which one applies. A `formal check` that ran Lean outside the
-sandbox ends its answer with a line that says so and why:
+off. `formal status` shows which one applies. A `formal check` that launched Lean outside
+the sandbox ends its answer with a line that says so and why, after a refusal too:
 
 ```
-! Lean ran outside the sandbox, because none is installed. FORMAL_SANDBOX=bwrap refuses such a run.
+! Lean ran outside the sandbox, because no sandbox can run here. FORMAL_SANDBOX=bwrap, or sandbox-exec on macOS, refuses such a run.
 ```
 
-The line does not change the exit code. Set `FORMAL_SANDBOX=bwrap` in CI to make an
+A run that takes every answer from the cache launches no Lean and prints no such line. The
+line does not change the exit code. Set `FORMAL_SANDBOX=bwrap` in CI to make an
 unconfined run fail instead. The idea comes from Anneal, which marks a result as tainted
 when it ran without its sandbox
 ([threat model](https://github.com/google/anneal/blob/main/THREAT_MODEL.md)).

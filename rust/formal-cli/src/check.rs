@@ -86,23 +86,41 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
             return ExitCode::from(REFUSED);
         }
     };
-    match check(env, paths, spec) {
+    let state = match AppState::resolve(env) {
+        Ok(state) => state,
+        Err(e) => {
+            eprintln!("formal: {e}");
+            return ExitCode::from(REFUSED);
+        }
+    };
+    let checked = check(env, &state, paths, spec);
+    let unconfined = state
+        .runner
+        .unconfined()
+        .map(|reason| format!("\n! {reason}"))
+        .unwrap_or_default();
+    match checked {
         Ok((report, true)) => {
-            println!("{report}");
+            println!("{report}{unconfined}");
             ExitCode::SUCCESS
         }
         Ok((report, false)) => {
-            println!("{report}");
+            println!("{report}{unconfined}");
             ExitCode::from(FAILED)
         }
         Err(refusal) => {
-            eprintln!("formal: {refusal}");
+            eprintln!("formal: {refusal}{unconfined}");
             ExitCode::from(REFUSED)
         }
     }
 }
 
-fn check(env: &Env, paths: &Paths<'_>, spec: LeanSpec) -> Result<(String, bool), String> {
+fn check(
+    env: &Env,
+    state: &AppState,
+    paths: &Paths<'_>,
+    spec: LeanSpec,
+) -> Result<(String, bool), String> {
     let path = spec.files[0].clone();
     let answers = paths.answers.map(read_answers).transpose()?;
     let recorded = paths.trace.map(read_traces).transpose()?;
@@ -114,7 +132,6 @@ fn check(env: &Env, paths: &Paths<'_>, spec: LeanSpec) -> Result<(String, bool),
     let source = spec.source.clone();
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", paths.spec.display()))?;
     let text = blank_comments(&text);
-    let state = AppState::resolve(env).map_err(|e| e.to_string())?;
     let session = state
         .sessions
         .open_spec(&state.runner, &state.cache, spec)
@@ -177,20 +194,15 @@ fn check(env: &Env, paths: &Paths<'_>, spec: LeanSpec) -> Result<(String, bool),
         }
     }
 
-    let mut report = render(
-        &session,
-        &outcomes,
-        comparison.as_ref(),
-        traced.as_ref(),
-        &files,
-        paths.inputs,
-    );
-    if let Some(unconfined) = state.runner.unconfined() {
-        report.push_str("\n! ");
-        report.push_str(unconfined);
-    }
     Ok((
-        report,
+        render(
+            &session,
+            &outcomes,
+            comparison.as_ref(),
+            traced.as_ref(),
+            &files,
+            paths.inputs,
+        ),
         passed(&session, comparison.as_ref())
             && traced.is_none_or(|check| check.departed.is_empty()),
     ))
@@ -775,6 +787,7 @@ mod tests {
             .expect("the spec is written");
             let refusal = check(
                 &env,
+                &AppState::resolve(&env).expect("the configuration resolves"),
                 &super::Paths {
                     spec: &spec,
                     proofs: dir.path(),
