@@ -141,6 +141,13 @@ code from anyone else and is not checked again. The cache keeps a verified proof
 stamp is checked again. `FormalCheck` declares no keyword but its two commands, because every
 check imports it.
 
+`formal approve <spec>` writes `<Spec>.lock` next to the spec: the digest of each file in
+`LeanSpec::files`, byte for byte, and of each named declaration in them (`formal_core::spec_lock`).
+formal's own library and the definitions it adds to a machine stay out, so a new formal moves no
+lock. When a lock exists, `formal check`
+compares the spec with it before it runs Lean, and a spec that differs exits with code 3 and the
+declarations that changed. `scripts/check-specs.sh` stops at any exit code from 2 up.
+
 A spec function that names its code in a `code:` line of its doc comment is compared
 with that code. `def <name>.inputs` lists the inputs, and a spec without it is refused.
 `LeanSpec::evaluation` builds one file that prints the inputs and the spec's answers.

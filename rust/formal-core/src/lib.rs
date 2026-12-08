@@ -12,4 +12,5 @@ pub mod prompts;
 pub mod proof_cache;
 pub mod property;
 pub mod pystr;
+pub mod spec_lock;
 pub mod specs;

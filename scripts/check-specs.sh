@@ -27,7 +27,7 @@ for spec in $specs; do
         export FORMAL_ANSWERS="$scratch/answers.json"
         rm -f "$FORMAL_INPUTS" "$FORMAL_ANSWERS"
         "$formal" "$@" --inputs "$FORMAL_INPUTS" >"$report" 2>&1
-        if [ $? -eq 2 ]; then
+        if [ $? -ge 2 ]; then
             publish "$spec"
             failed=1
             continue

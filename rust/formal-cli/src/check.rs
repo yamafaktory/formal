@@ -43,8 +43,10 @@ use serde_json::{
 };
 
 use crate::{
+    DIFFERS,
     FAILED,
     REFUSED,
+    approve,
 };
 
 struct Proof {
@@ -67,7 +69,24 @@ pub(crate) struct Paths<'a> {
 
 pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
     logger::silence();
-    match check(env, paths) {
+    let gated = approve::load(paths.spec).and_then(|spec| {
+        Ok(match approve::drift(paths.spec, &spec)? {
+            Some(report) => Err(report),
+            None => Ok(spec),
+        })
+    });
+    let spec = match gated {
+        Ok(Ok(spec)) => spec,
+        Ok(Err(report)) => {
+            println!("{report}");
+            return ExitCode::from(DIFFERS);
+        }
+        Err(refusal) => {
+            eprintln!("formal: {refusal}");
+            return ExitCode::from(REFUSED);
+        }
+    };
+    match check(env, paths, spec) {
         Ok((report, true)) => {
             println!("{report}");
             ExitCode::SUCCESS
@@ -83,10 +102,8 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
     }
 }
 
-fn check(env: &Env, paths: &Paths<'_>) -> Result<(String, bool), String> {
-    let path =
-        fs::canonicalize(paths.spec).map_err(|e| format!("{}: {e}", paths.spec.display()))?;
-    let spec = LeanSpec::load(&path.to_string_lossy()).map_err(|e| e.to_string())?;
+fn check(env: &Env, paths: &Paths<'_>, spec: LeanSpec) -> Result<(String, bool), String> {
+    let path = spec.files[0].clone();
     let answers = paths.answers.map(read_answers).transpose()?;
     let recorded = paths.trace.map(read_traces).transpose()?;
     let layout: Vec<(String, PathBuf)> = spec
@@ -760,6 +777,7 @@ mod tests {
                     inputs: None,
                     trace: None,
                 },
+                approve::load(&spec).expect("the spec loads"),
             )
             .expect_err("Mathlib is not there");
             assert!(refusal.contains("formal setup --mathlib"), "{refusal}");
