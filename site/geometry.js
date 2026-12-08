@@ -235,55 +235,45 @@ function tesseract(group) {
 
 function lasso(group) {
   const pen = new Pen();
-  const goal = V(0, 0.8, 0);
-  pen.line(V(0, -1, 0), V(0, 1, 0), false);
-  pen.circle(goal, 0.28, true, X, Z, 120);
-  pen.circle(V(0, -0.9, 0), 0.75, false, X, Z, 120);
-  const climb = Array.from({ length: 241 }, (_, i) => {
-    const s = i / 240;
-    const r = 0.75 - 0.47 * s;
-    const a = s * 3 * TAU;
-    return V(r * Math.cos(a), -0.9 + 1.7 * s, r * Math.sin(a));
-  });
-  pen.path(climb, false);
-  const hub = V(-0.5, 0.05, 0.35);
-  const loopU = V(1, 0, 0);
-  const loopV = V(0, 0.55, 0.83).normalize();
-  const cycle = (a) => hub.clone().addScaledVector(loopU, 0.32 * Math.cos(a)).addScaledVector(loopV, 0.32 * Math.sin(a));
-  const start = V(0.2, -0.9, -0.73);
-  const entry = cycle(-Math.PI / 2);
-  const prefix = Array.from({ length: 41 }, (_, i) => {
-    const s = i / 40;
-    return start.clone().lerp(entry, s).add(V(0, 0, 0.25 * Math.sin(s * Math.PI)));
-  });
-  pen.path(prefix, false);
-  pen.path(Array.from({ length: 121 }, (_, i) => cycle((i / 120) * TAU)), false);
+  const R = 0.74;
+  const r = 0.3;
+  const at = (u, v, tube = r) =>
+    V((R + tube * Math.cos(v)) * Math.cos(u), tube * Math.sin(v), (R + tube * Math.cos(v)) * Math.sin(u));
+  const meridian = (u, tube = r) => Array.from({ length: 81 }, (_, i) => at(u, (i / 80) * TAU, tube));
+  for (let k = 0; k < 20; k++) pen.path(meridian((k / 20) * TAU), false);
+  for (let k = 0; k < 6; k++) {
+    const v = (k / 6) * TAU;
+    pen.path(Array.from({ length: 161 }, (_, i) => at((i / 160) * TAU, v)), false);
+  }
+  pen.path(meridian(0), true);
+  const init = Math.PI;
+  const trap = Math.PI * 0.62;
+  const fair = (s) => at(init + s * Math.PI, s * 6 * TAU);
+  const unfair = (s) => (s < 1 ? at(init - s * (init - trap), s * 1.5 * TAU) : at(trap, s * 1.5 * TAU));
   const good = dot(0.04);
   const bad = dot(0.035);
-  const goodTrail = trail(group, 50);
-  const badTrail = trail(group, 40, OLIVE, 0.6);
-  const pulse = trail(group, 121, OLIVE, 0.6);
-  group.add(good, bad);
-  const onClimb = (s) => climb[Math.min(240, Math.max(0, Math.round(s * 240)))];
-  const onLasso = (u) => {
-    if (u < 1) return prefix[Math.round(u * 40)];
-    return cycle(-Math.PI / 2 + (u - 1) * TAU);
-  };
+  const start = dot(0.03);
+  start.position.copy(at(init, 0));
+  group.add(good, bad, start);
+  const goodTrail = trail(group, 400);
+  const badTrail = trail(group, 200, OLIVE, 0.75);
+  const pulse = trail(group, 81, OLIVE, 0.7);
+  group.rotation.x = 0.7;
   return {
     pen,
-    opacity: 0.6,
+    opacity: 0.28,
     tick(t) {
-      const phase = t % 9;
-      const s = ease(Math.min(phase / 6, 1));
-      good.position.copy(onClimb(s));
-      goodTrail(Array.from({ length: 50 }, (_, i) => onClimb(s - 0.12 + (0.12 * i) / 49)));
-      const grow = phase > 6 ? (phase - 6) / 3 : 0;
-      pulse(ring(goal, 0.28 + 0.45 * grow, X, Z));
-      const lap = t * 0.45 < 1 ? t * 0.45 : 1 + ((t * 0.45 - 1) % 1);
-      bad.position.copy(onLasso(lap));
-      badTrail(Array.from({ length: 40 }, (_, i) => onLasso(Math.max(0, lap - 0.25 + (0.25 * i) / 39))));
-      group.rotation.x = 0.25 + Math.sin(t * 0.15) * 0.1;
-      group.rotation.y = t * 0.12;
+      const phase = t % 10;
+      const s = ease(Math.min(phase / 7, 1));
+      good.position.copy(fair(s));
+      goodTrail(Array.from({ length: 400 }, (_, i) => fair((s * i) / 399)));
+      const grow = phase > 7 ? (phase - 7) / 3 : 0;
+      pulse(meridian(0, r * (1 + 1.4 * grow)));
+      const w = (phase / 10) * 3;
+      bad.position.copy(unfair(w));
+      badTrail(Array.from({ length: 200 }, (_, i) => unfair((Math.min(w, 1.7) * i) / 199)));
+      group.rotation.y = t * 0.1;
+      group.rotation.z = Math.sin(t * 0.17) * 0.12;
     },
   };
 }
