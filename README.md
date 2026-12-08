@@ -707,8 +707,8 @@ lists its `alphabet` as `Char.samples`.
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
 from Veil, four from the Endive collection, and TokenRing from Veil's liveness examples.
-formal settles every property of each one on its own, except TokenRing, which needs a
-written proof. One property of BuggyCircularBuffer is false and comes back refuted. Each time is one `formal check` with an empty
+formal proves every property of each one with its own tactics, except TokenRing. An agent
+wrote the TokenRing proof, and formal checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is one `formal check` with an empty
 cache, on formal 2.13.0 and Lean 4.35.0, on an Intel i9-13900H.
 
 | Protocol | Source | formal | Time | Other tools, as published |
@@ -723,7 +723,7 @@ cache, on formal 2.13.0 and Lean 4.35.0, on an Intel i9-13900H.
 | QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 10 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
 | ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 35 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
 | ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 13 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
-| TokenRing | Veil, tlaplus | 1 of 1 proved with a written proof, any ring | 10 s | none |
+| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 10 s | none |
 
 Read the last column with care:
 
@@ -737,8 +737,9 @@ Read the last column with care:
   then proves it for any number of nodes. formal fixes 3 nodes in QuorumLeaderElection and
   ConsensusEpr, and proves Lockserv and ShardedKv for any number.
 - No paper reports a time for DieHard, BuggyCircularBuffer or TokenRing.
-- A person wrote the TokenRing proof, in `TokenRingAny`, for any ring of N ≥ 2 nodes and
-  M ≥ N values. `formal check` verifies it. On its own, formal leaves the property open. Its walk also visits all 46,656 states of the ring
+- An agent wrote the TokenRing proof, in `TokenRingAny`, for any ring of N ≥ 2 nodes and
+  M ≥ N values. `formal check` verifies it. Without that proof, formal leaves the property
+  open. Its walk also visits all 46,656 states of the ring
   of 6 nodes in 8 s, and all 823,543 states of the ring of 7 in 16 s. That walk runs as a
   native program.
 

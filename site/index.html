@@ -218,7 +218,7 @@ end Live</code></pre>
     <p>An invariant that is not inductive needs others beside it. formal learns them. Lean then proves them together with the invariant, so a wrong guess can cost time, and never a wrong <code>✓</code>.</p>
   </div>
   <div class="panels single">
-    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H. The other times are from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines. Veil and Ivy check invariants that a person wrote. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. formal settles each protocol on its own, except TokenRing, whose proof a person wrote. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
+    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H. The other times are from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines. Veil and Ivy check invariants that a person wrote. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. formal proves each protocol with its own tactics, except TokenRing. An agent wrote the TokenRing proof, and formal checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
     <div class="scroll">
       <table class="results">
         <thead><tr><th>Protocol</th><th>Source</th><th>formal</th><th>Time</th><th>Other tools, as published</th></tr></thead>
@@ -233,7 +233,7 @@ end Live</code></pre>
           <tr><td>QuorumLeaderElection</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>10 s</td><td>Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s</td></tr>
           <tr><td>ShardedKv</td><td>Endive</td><td>1 of 1 proved</td><td>35 s</td><td>Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s</td></tr>
           <tr><td>ConsensusEpr</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>13 s</td><td>Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s</td></tr>
-          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved with a written proof, any ring</td><td>10 s</td><td>none</td></tr>
+          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved, any ring, the agent's proof</td><td>10 s</td><td>none</td></tr>
         </tbody>
       </table>
     </div>
