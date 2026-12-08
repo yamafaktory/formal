@@ -233,36 +233,57 @@ function tesseract(group) {
   };
 }
 
-function spiral(group) {
+function lasso(group) {
   const pen = new Pen();
-  const b = Math.log((1 + Math.sqrt(5)) / 2) / (Math.PI / 2);
-  const arm = (turn) => {
-    const points = [];
-    for (let i = 0; i <= 900; i++) {
-      const theta = -6 * Math.PI * (1 - i / 900);
-      const r = Math.exp(b * theta);
-      points.push(V(r * Math.cos(theta + turn), r * Math.sin(theta + turn)));
-    }
-    return points;
+  const goal = V(0, 0.8, 0);
+  pen.line(V(0, -1, 0), V(0, 1, 0), false);
+  pen.circle(goal, 0.28, true, X, Z, 120);
+  pen.circle(V(0, -0.9, 0), 0.75, false, X, Z, 120);
+  const climb = Array.from({ length: 241 }, (_, i) => {
+    const s = i / 240;
+    const r = 0.75 - 0.47 * s;
+    const a = s * 3 * TAU;
+    return V(r * Math.cos(a), -0.9 + 1.7 * s, r * Math.sin(a));
+  });
+  pen.path(climb, false);
+  const hub = V(-0.5, 0.05, 0.35);
+  const loopU = V(1, 0, 0);
+  const loopV = V(0, 0.55, 0.83).normalize();
+  const cycle = (a) => hub.clone().addScaledVector(loopU, 0.32 * Math.cos(a)).addScaledVector(loopV, 0.32 * Math.sin(a));
+  const start = V(0.2, -0.9, -0.73);
+  const entry = cycle(-Math.PI / 2);
+  const prefix = Array.from({ length: 41 }, (_, i) => {
+    const s = i / 40;
+    return start.clone().lerp(entry, s).add(V(0, 0, 0.25 * Math.sin(s * Math.PI)));
+  });
+  pen.path(prefix, false);
+  pen.path(Array.from({ length: 121 }, (_, i) => cycle((i / 120) * TAU)), false);
+  const good = dot(0.04);
+  const bad = dot(0.035);
+  const goodTrail = trail(group, 50);
+  const badTrail = trail(group, 40, OLIVE, 0.6);
+  const pulse = trail(group, 121, OLIVE, 0.6);
+  group.add(good, bad);
+  const onClimb = (s) => climb[Math.min(240, Math.max(0, Math.round(s * 240)))];
+  const onLasso = (u) => {
+    if (u < 1) return prefix[Math.round(u * 40)];
+    return cycle(-Math.PI / 2 + (u - 1) * TAU);
   };
-  const first = arm(0);
-  pen.path(first, true);
-  pen.path(arm(Math.PI), false);
-  pen.circle(V(0, 0, 0), 1, true);
-  for (let k = 1; k <= 5; k++) pen.circle(V(0, 0, 0), Math.exp(-b * (Math.PI / 2) * k), false);
-  for (let k = 0; k < 4; k++) {
-    const a = (k / 4) * TAU;
-    pen.line(V(0, 0), V(Math.cos(a), Math.sin(a)), false);
-  }
-  const walker = dot(0.035);
-  group.add(walker);
   return {
     pen,
+    opacity: 0.6,
     tick(t) {
-      const s = (t / 7) % 1;
-      walker.position.copy(first[Math.floor((1 - s) * (first.length - 1))]);
-      group.rotation.z = -t * 0.18;
-      group.rotation.x = Math.sin(t * 0.2) * 0.35;
+      const phase = t % 9;
+      const s = ease(Math.min(phase / 6, 1));
+      good.position.copy(onClimb(s));
+      goodTrail(Array.from({ length: 50 }, (_, i) => onClimb(s - 0.12 + (0.12 * i) / 49)));
+      const grow = phase > 6 ? (phase - 6) / 3 : 0;
+      pulse(ring(goal, 0.28 + 0.45 * grow, X, Z));
+      const lap = t * 0.45 < 1 ? t * 0.45 : 1 + ((t * 0.45 - 1) % 1);
+      bad.position.copy(onLasso(lap));
+      badTrail(Array.from({ length: 40 }, (_, i) => onLasso(Math.max(0, lap - 0.25 + (0.25 * i) / 39))));
+      group.rotation.x = 0.25 + Math.sin(t * 0.15) * 0.1;
+      group.rotation.y = t * 0.12;
     },
   };
 }
@@ -462,7 +483,7 @@ function net(group) {
   };
 }
 
-const ARTS = { torus, vesica, net, seed, star, tesseract, spiral, sierpinski, mobius, hopf };
+const ARTS = { torus, vesica, net, seed, star, tesseract, lasso, sierpinski, mobius, hopf };
 
 function mount(canvas) {
   let renderer;
