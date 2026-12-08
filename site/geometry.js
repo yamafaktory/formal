@@ -340,7 +340,86 @@ function sieve(group) {
   };
 }
 
-const ARTS = { torus, seed, star, metatron, spiral, sierpinski, merkaba, sieve };
+function vesica(group) {
+  const pen = new Pen();
+  const r = 2 / 3;
+  const left = V(-r / 2, 0);
+  const right = V(r / 2, 0);
+  pen.circle(left, r, false);
+  pen.circle(right, r, false);
+  pen.circle(V(0, 0, 0), 1, true);
+  pen.line(V(0, (-r * Math.sqrt(3)) / 2), V(0, (r * Math.sqrt(3)) / 2), true);
+  pen.line(V(-1, 0), V(1, 0), false);
+  for (const c of [left, right]) pen.circle(c, r / 2, false, X, Y, 96);
+  const runner = dot(0.035);
+  const radii = trail(group, 3);
+  group.add(runner);
+  const lens = (s) => {
+    const a = (s * 4 * Math.PI) / 3;
+    const [c, phi] = a < (2 * Math.PI) / 3 ? [left, a - Math.PI / 3] : [right, a];
+    return V(c.x + r * Math.cos(phi), r * Math.sin(phi));
+  };
+  return {
+    pen,
+    tick(t) {
+      const s = (t / 6) % 1;
+      runner.position.copy(lens(s));
+      radii([left, runner.position, right]);
+      group.rotation.y = Math.sin(t * 0.2) * 0.5;
+      group.rotation.x = Math.cos(t * 0.17) * 0.35;
+    },
+  };
+}
+
+function sphere(group) {
+  const pen = new Pen();
+  for (let k = 1; k < 6; k++) {
+    const y = Math.cos((k * Math.PI) / 6);
+    pen.circle(V(0, y, 0), Math.sqrt(1 - y * y), k === 3, X, Z, 120);
+  }
+  for (let k = 0; k < 6; k++) {
+    const a = (k * Math.PI) / 6;
+    pen.circle(V(0, 0, 0), 1, false, V(Math.cos(a), 0, Math.sin(a)), Y, 120);
+  }
+  const stops = Array.from({ length: 7 }, (_, k) => {
+    const a = (k * TAU) / 7;
+    const y = 0.75 - (1.5 * k) / 6;
+    const r = Math.sqrt(1 - y * y);
+    return V(r * Math.cos(a), y, r * Math.sin(a));
+  });
+  const marks = stops.map((stop) => {
+    const mark = dot(0.025);
+    mark.position.copy(stop);
+    return mark;
+  });
+  const walker = dot(0.04);
+  const arc = trail(group, 33);
+  group.add(walker, ...marks);
+  const between = (a, b, s) => {
+    const angle = a.angleTo(b);
+    const sin = Math.sin(angle);
+    return a.clone().multiplyScalar(Math.sin((1 - s) * angle) / sin).addScaledVector(b, Math.sin(s * angle) / sin);
+  };
+  return {
+    pen,
+    opacity: 0.6,
+    tick(t) {
+      const leg = Math.floor(t / 1.5) % 7;
+      const a = stops[leg];
+      const b = stops[(leg + 1) % 7];
+      const s = ease((t / 1.5) % 1);
+      walker.position.copy(between(a, b, s));
+      arc(Array.from({ length: 33 }, (_, i) => between(a, b, (s * i) / 32)));
+      marks.forEach((mark, i) => {
+        mark.visible = i <= leg;
+      });
+      group.rotation.y = t * 0.12;
+      group.rotation.x = 0.35 + Math.sin(t * 0.15) * 0.15;
+    },
+  };
+}
+
+const ARTS = { torus, vesica, sphere, seed, star, metatron, spiral, sierpinski, merkaba, sieve };
 
 function mount(canvas) {
   let renderer;

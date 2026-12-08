@@ -31,6 +31,10 @@ a {
   color: var(--olive);
 }
 
+b {
+  font-weight: 700;
+}
+
 code {
   font-family: var(--mono);
   font-size: 0.84em;
@@ -374,6 +378,8 @@ figcaption {
 
 .panel code {
   font-size: 1em;
+  background: none;
+  padding: 0;
 }
 
 .k {
@@ -461,6 +467,45 @@ ol.points li::before {
   color: var(--taupe);
 }
 
+.walk {
+  grid-area: panels;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+  display: grid;
+  gap: 3rem;
+  min-width: 0;
+}
+
+.walk li {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  column-gap: 3rem;
+  align-items: start;
+  border-top: 1px solid var(--taupe);
+  padding-top: 1.2rem;
+}
+
+.walk li::before {
+  counter-increment: step;
+  content: counter(step, decimal-leading-zero);
+  grid-column: 1 / -1;
+  margin-bottom: 0.4rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.22em;
+  color: var(--taupe);
+}
+
+.say strong {
+  display: block;
+  font-weight: 700;
+}
+
+.say p {
+  margin: 0.5rem 0 0;
+}
+
 .closing {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -525,13 +570,22 @@ ol.points li::before {
     padding: 4.5rem 0;
   }
 
+  .say {
+    margin-bottom: 1rem;
+  }
+
+  .foot .mark {
+    flex-basis: 100%;
+  }
+
   .chapter .art {
     max-width: 360px;
     margin: 0 auto;
   }
 
   .chapter .panels,
-  .points {
+  .points,
+  .walk li {
     grid-template-columns: 1fr;
   }
 }
