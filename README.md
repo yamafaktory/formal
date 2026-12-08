@@ -49,8 +49,8 @@ formal setup
 formal status
 ```
 
-The script checks the SHA-256 of the download and puts `formal` in `~/.local/bin`.
-`FORMAL_INSTALL_DIR` sets another install directory, and `FORMAL_VERSION=v1.0.0` pins a
+The script checks the SHA-256 of the download and puts `formal` in `~/.local/bin`. It
+warns when that directory is not on your `PATH`. `FORMAL_INSTALL_DIR` sets another install directory, and `FORMAL_VERSION=v1.0.0` pins a
 release. The Linux binary is static and runs on any distribution.
 
 A release publishes the Linux binaries first. The macOS binaries follow when the
@@ -154,7 +154,7 @@ curl -s -X POST localhost:1337/session/$SID/compare -H 'content-type: applicatio
 { "matched": [], "differed": [{ "function": "Ring.wrap", "input": [7, -3], "spec": 1, "code": -2 }] }
 ```
 
-One answer differs, so the model is wrong. Python's `%` takes the sign of the divisor.
+Two answers differ, and **formal** names the first, so the model is wrong. Python's `%` takes the sign of the divisor.
 Lean's `%` on `Int` is non-negative whenever the divisor is not zero. A proof about this
 model would hold and say nothing about `ring.py`. The agent changes the model to
 `Int.fmod`, Lean's floor modulo, which matches Python:
@@ -347,28 +347,28 @@ $ formal check Ring.lean --answers answers.json
 
 A run does more than check proofs, in this order:
 
-1. Lean reads the spec. A spec that Lean rejects stops the run, with exit code 2.
-2. Each function with a `code:` line gives the spec's answers on its inputs. **formal** compares
+1. Each function with a `code:` line gives the spec's answers on its inputs. **formal** compares
    them with the answers you pass with `--answers`.
-3. **formal** walks the machine and visits each reachable state once. The walk starts from
+2. **formal** walks the machine and visits each reachable state once. The walk starts from
    `init`, or from each state where `initial` holds for a stable property. It runs as a
    native program when the spec compiles. A broken invariant comes back with a shortest
    trace.
-4. Plausible searches each property for a counterexample.
-5. **formal** tests each invariant that the walk held and nothing refuted for induction. It
+3. Plausible searches each property for a counterexample.
+4. **formal** tests each invariant that the walk held and nothing refuted for induction. It
    draws states where the invariant holds and takes every action from them.
-6. With `--trace`, **formal** runs `step` along each recorded trace and compares the states.
-7. Lean checks each proof file. A proof that fails goes through **formal**'s tactics. A second
+5. With `--trace`, **formal** runs `step` along each recorded trace and compares the states.
+6. Lean checks each proof file. A proof that fails goes through **formal**'s tactics. A second
    Lean, which runs none of the proof's code, checks each passing proof again.
-8. For each property without a proof file, **formal** proves the invariants by induction,
+7. For each property without a proof file, **formal** proves the invariants by induction,
    together. It drops each invariant Lean rejects until the rest hold. It tries its tactics
    on each other property, and on a reachability property it tries the walk's trace first.
-9. For an invariant still open, **formal** searches for a trace that Lean proves breaks it, when
+8. For an invariant still open, **formal** searches for a trace that Lean proves breaks it, when
    the walk did not bound the invariant. Then it learns invariants that Lean proves together
    with it. When none suffice, it proves that the invariant holds for a number of actions.
 
-Most steps run Lean, and the last two run it many times, so a spec takes seconds. The
-cache keeps each answer Lean gave, so a second run is faster.
+A spec that Lean rejects ends the run with exit code 2. Most steps run Lean, and the last
+two run it many times, so a spec takes seconds. The cache keeps each answer Lean gave, so a
+second run is faster.
 
 ### In CI: the GitHub Action
 
@@ -781,7 +781,7 @@ same thing:
 
 - **Lean's kernel checks every proof.** Veil sends each verification condition to an SMT
   solver, cvc5 or Z3, and accepts the goal when the solver succeeds. Its proof
-  reconstruction is off by default (Sect. 2 of the Veil paper), so the solver's answer is
+  reconstruction is off by default (footnote 1 of the Veil paper), so the solver's answer is
   trusted. Ivy also trusts Z3. **formal** trusts no solver: a bug in a solver cannot give a
   wrong `✓`.
 - **One run does more than prove.** Each **formal** time covers the whole run of
@@ -791,11 +791,12 @@ same thing:
 - **Ring is a larger model.** In **formal**'s Ring, nodes join a ring that starts empty, and
   the spec adds five properties of its own. The 53 s and the 0.67 s therefore measure
   different models.
-- **Where every tool infers invariants, the times are close.** Endive, IC3PO, SWISS, DistAI
-  and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes 13 s,
-  and the others take 26 to 207 s or fail. On ShardedKv, it is faster than Endive and
-  IC3Syn. It calls no language model, and IC3Syn does. **formal** fixes 3 nodes in
-  ConsensusEpr and QuorumLeaderElection.
+- **Where every tool infers invariants, the results are mixed.** Endive, IC3PO, SWISS,
+  DistAI and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes
+  13 s, and the others take 26 to 207 s or fail. On ShardedKv, it is faster than Endive and
+  IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and QuorumLeaderElection. It
+  calls no language model, and IC3Syn does. **formal** fixes 3 nodes in ConsensusEpr and
+  QuorumLeaderElection.
 
 We have not measured how a **formal** run splits its time across these steps.
 

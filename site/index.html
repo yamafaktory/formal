@@ -79,6 +79,7 @@ formal setup</code></pre>
 formal setup
 formal status</code></pre>
       <pre class="panel"><span class="file">From source, with a Rust toolchain</span><code>cargo install --git https://github.com/yamafaktory/formal formal-cli</code></pre>
+      <p class="note">The script warns when <code>~/.local/bin</code> is not on your <code>PATH</code>. Add it there before you run <code>formal setup</code>.</p>
       <p class="note"><code>FORMAL_INSTALL_DIR</code> sets another install directory, and <code>FORMAL_VERSION=v1.0.0</code> pins a release. <b>formal</b> uses an elan already on the system and leaves the shell configuration unchanged.</p>
     </div>
     <div class="stack">
@@ -103,7 +104,7 @@ formal stop</code></pre>
     <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
 
 /-- code: ring.py wrap -/
-def wrap (input : Int × Int) : Int := input.1 % input.2
+def wrap (input : Int × Int) : Int := Int.fmod input.1 input.2
 
 def wrap.inputs : List (Int × Int) :=
   [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
@@ -283,7 +284,7 @@ end Live</code></pre>
       <li><strong>Lean's kernel checks every proof.</strong> Veil sends each verification condition to an SMT solver, cvc5 or Z3, and accepts the goal when the solver succeeds. Its proof reconstruction is off by default, so the solver's answer is trusted. Ivy also trusts Z3. <b>formal</b> trusts no solver: a bug in a solver cannot give a wrong <code>✓</code>.</li>
       <li><strong>One run does more than prove.</strong> Each <b>formal</b> time covers the <a href="#run">whole pipeline</a> with an empty cache: Lean reads the spec, the walk explores the reachable states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction tests run before any proof. A second run reuses each cached answer.</li>
       <li><strong>Ring is a larger model.</strong> In <b>formal</b>'s Ring, nodes join a ring that starts empty, and the spec adds five properties of its own. The 53&nbsp;s and the 0.67&nbsp;s therefore measure different models.</li>
-      <li><strong>Where every tool infers invariants, the times are close.</strong> Endive, IC3PO, SWISS, DistAI and IC3Syn infer an invariant, as <b>formal</b> does. On ConsensusEpr, <b>formal</b> takes 13&nbsp;s, and the others take 26 to 207&nbsp;s or fail. On ShardedKv, it is faster than Endive and IC3Syn. It calls no language model, and IC3Syn does. <b>formal</b> fixes 3 nodes in ConsensusEpr and QuorumLeaderElection.</li>
+      <li><strong>Where every tool infers invariants, the results are mixed.</strong> Endive, IC3PO, SWISS, DistAI and IC3Syn infer an invariant, as <b>formal</b> does. On ConsensusEpr, <b>formal</b> takes 13&nbsp;s, and the others take 26 to 207&nbsp;s or fail. On ShardedKv, it is faster than Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and QuorumLeaderElection. It calls no language model, and IC3Syn does. <b>formal</b> fixes 3 nodes in ConsensusEpr and QuorumLeaderElection.</li>
     </ul>
     <p class="note">We have not measured how a <b>formal</b> run splits its time across these steps.</p>
     <ul class="note sources">
@@ -307,7 +308,6 @@ end Live</code></pre>
   </div>
   <div class="panels single">
     <ol class="points">
-      <li><strong>Lean reads the spec.</strong> A spec that Lean rejects stops the run.</li>
       <li><strong>It compares the code.</strong> Each function with a <code>code:</code> line gives its answers on the spec's inputs, and your code must match them.</li>
       <li><strong>It walks the machine.</strong> It visits each reachable state once, as a native program when the spec compiles. A broken invariant comes back with a shortest trace.</li>
       <li><strong>It searches for counterexamples.</strong> Plausible tries random values on each property.</li>
@@ -317,6 +317,7 @@ end Live</code></pre>
       <li><strong>It writes the missing proofs.</strong> It proves the invariants by induction, together, and drops each one Lean rejects. It tries its tactics on each other property.</li>
       <li><strong>It learns what is missing.</strong> For an invariant still open, it searches for a trace that Lean proves breaks it. Without one, it learns supporting invariants that Lean proves with it.</li>
     </ol>
+    <p class="note">A spec that Lean rejects ends the run with exit code 2.</p>
   </div>
 </section>
 
@@ -412,7 +413,7 @@ end Ring</code></pre>
     <li>
       <div class="say">
         <strong>The comparison.</strong>
-        <p>The agent runs <code>wrap</code> from <code>ring.py</code> on each input and sends the answers. One answer differs, so the model is wrong.</p>
+        <p>The agent runs <code>wrap</code> from <code>ring.py</code> on each input and sends the answers. Two answers differ, and <b>formal</b> names the first, so the model is wrong.</p>
         <p>Python's <code>%</code> takes the sign of the divisor. Lean's <code>%</code> on <code>Int</code> is non-negative whenever the divisor is not zero. A proof about this model would hold and say nothing about <code>ring.py</code>.</p>
         <p>The agent changes the model to <code>Int.fmod</code>, Lean's floor modulo, which matches Python. In a new session, the same answers match.</p>
       </div>

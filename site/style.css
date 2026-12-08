@@ -482,14 +482,11 @@ figcaption {
 }
 
 .closing {
+  border-bottom: 1px solid var(--rule);
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4.5rem;
   padding: 7rem 0;
-}
-
-.closing {
-  border-bottom: 1px solid var(--rule);
 }
 
 main > .chapter:last-child {

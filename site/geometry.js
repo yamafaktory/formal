@@ -57,17 +57,24 @@ function dot(r = 0.03) {
   );
 }
 
-function trail(group, n = 2, color = OLIVE, opacity = 1) {
-  const geometry = new THREE.BufferGeometry().setFromPoints(Array.from({ length: n }, () => V(0, 0)));
-  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
-  group.add(line);
+function trail(group, color = OLIVE, opacity = 1) {
+  const geometry = new THREE.BufferGeometry();
+  group.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity })));
   return (points) => {
+    if ((geometry.attributes.position?.count ?? 0) < points.length) {
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(points.length * 3), 3));
+    }
     geometry.setFromPoints(points);
     geometry.setDrawRange(0, points.length);
   };
 }
 
 const ease = (s) => s * s * (3 - 2 * s);
+
+const lcg = (seed) => () => {
+  seed = (seed * 16807) % 2147483647;
+  return seed / 2147483647;
+};
 
 const wave = (t, period, hold) => {
   const phase = (t % period) / period;
@@ -78,21 +85,16 @@ const wave = (t, period, hold) => {
   return 0;
 };
 
-const ring = (center, r, u, v, n = 120) =>
-  Array.from({ length: n + 1 }, (_, i) => {
-    const a = (i / n) * TAU;
-    return center.clone().addScaledVector(u, r * Math.cos(a)).addScaledVector(v, r * Math.sin(a));
-  });
 
 function knot(group) {
   const pen = new Pen();
   const R = 0.66;
   const at = (u, v, r) => V((R + r * Math.cos(v)) * Math.cos(u), r * Math.sin(v), (R + r * Math.cos(v)) * Math.sin(u));
-  const meridians = Array.from({ length: 30 }, () => trail(group, 49, TAUPE, 0.3));
-  const parallels = Array.from({ length: 8 }, () => trail(group, 121, TAUPE, 0.3));
+  const meridians = Array.from({ length: 30 }, () => trail(group, TAUPE, 0.3));
+  const parallels = Array.from({ length: 8 }, () => trail(group, TAUPE, 0.3));
   const n = 700;
-  const strand = trail(group, n + 1);
-  const ghost = trail(group, n + 1, OLIVE, 0.35);
+  const strand = trail(group);
+  const ghost = trail(group, OLIVE, 0.35);
   const runner = dot(0.04);
   group.add(runner);
   return {
@@ -134,8 +136,8 @@ function klein(group) {
   const at = (u, v) => raw(u, v).sub(middle).multiplyScalar(fit);
   for (let k = 0; k < 36; k++) pen.path(Array.from({ length: 49 }, (_, j) => at((k / 36) * Math.PI, (j / 48) * TAU)), false);
   for (let k = 0; k < 10; k++) pen.path(Array.from({ length: 121 }, (_, i) => at((i / 120) * Math.PI, (k / 10) * TAU)), false);
-  const section = trail(group, 61);
-  const thread = trail(group, 121, OLIVE, 0.5);
+  const section = trail(group);
+  const thread = trail(group, OLIVE, 0.5);
   const runner = dot(0.04);
   group.add(runner);
   return {
@@ -159,8 +161,8 @@ function star(group) {
   pen.circle(V(0, 0, 0), 1, true);
   for (let k = 0; k < 12; k++) pen.line(flat[k], flat[(k + 5) % 12], false, 32);
   const n = 600;
-  const knot = trail(group, n + 1, TAUPE, 0.6);
-  const path = trail(group, 120);
+  const knot = trail(group, TAUPE, 0.6);
+  const path = trail(group);
   const runner = dot(0.04);
   group.add(runner);
   return {
@@ -184,11 +186,7 @@ function star(group) {
 
 function coral(group) {
   const pen = new Pen();
-  let seed = 7;
-  const random = () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
+  const random = lcg(7);
   const jitter = () => V(random() - 0.5, random() - 0.5, random() - 0.5);
   const nodes = [{ p: V(0, -0.95, 0), dir: V(0, 1, 0), depth: 0 }];
   const edges = [];
@@ -216,14 +214,13 @@ function coral(group) {
   const place = (p) => p.sub(middle).multiplyScalar(fit);
   for (const node of nodes) place(node.p);
   for (const { curve } of edges) curve.forEach(place);
-  const segments = (color, opacity) => {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(edges.length * 12 * 6), 3));
-    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity })));
-    return geometry;
+  const lines = (color, opacity) => {
+    const made = segments(new Float32Array(edges.length * 72), color, opacity);
+    group.add(made);
+    return made.geometry;
   };
-  const skeleton = segments(TAUPE, 0.3);
-  const grown = segments(OLIVE, 1);
+  const skeleton = lines(TAUPE, 0.3);
+  const grown = lines(OLIVE, 1);
   const states = nodes.map(() => dot(0.022));
   group.add(...states);
   const sway = (p, t) => {
@@ -282,9 +279,9 @@ function lasso(group) {
   const start = dot(0.03);
   start.position.copy(at(init, 0));
   group.add(good, bad, start);
-  const goodTrail = trail(group, 400);
-  const badTrail = trail(group, 200, OLIVE, 0.75);
-  const pulse = trail(group, 81, OLIVE, 0.7);
+  const goodTrail = trail(group);
+  const badTrail = trail(group, OLIVE, 0.75);
+  const pulse = trail(group, OLIVE, 0.7);
   group.rotation.x = 0.7;
   return {
     pen,
@@ -325,13 +322,10 @@ function sierpinski(group) {
   cloud.setDrawRange(0, 0);
   group.add(new THREE.Points(cloud, new THREE.PointsMaterial({ color: OLIVE, size: 3, sizeAttenuation: false })));
   const walker = dot(0.035);
-  const pull = trail(group, 2, OLIVE, 0.45);
+  const pull = trail(group, OLIVE, 0.45);
   group.add(walker);
-  let seed = 11;
-  const pick = () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed % 4;
-  };
+  const random = lcg(11);
+  const pick = () => Math.floor(random() * 4);
   let from = V(0, 0, 0);
   let to = from.clone().add(corners[0]).multiplyScalar(0.5);
   let toward = 0;
@@ -377,9 +371,9 @@ function hopf(group) {
     { eta: Math.PI / 3, n: 6, color: TAUPE, opacity: 0.25 },
   ];
   const fibers = sets.flatMap(({ eta, n, color, opacity }) =>
-    Array.from({ length: n }, (_, k) => ({ eta, a: (k / n) * Math.PI, draw: trail(group, 161, color, opacity) })),
+    Array.from({ length: n }, (_, k) => ({ eta, a: (k / n) * Math.PI, draw: trail(group, color, opacity) })),
   );
-  const bold = trail(group, 161);
+  const bold = trail(group);
   const runner = dot(0.04);
   group.add(runner);
   return {
@@ -411,8 +405,8 @@ function mobius(group) {
   const stages = 9;
   for (let k = 0; k < stages; k++) pen.line(at((k / stages) * TAU, -w), at((k / stages) * TAU, w), false, 8);
   const runner = dot(0.04);
-  const lit = trail(group, 2);
-  const path = trail(group, 30);
+  const lit = trail(group);
+  const path = trail(group);
   group.add(runner);
   group.rotation.x = -1.0;
   return {
@@ -446,7 +440,7 @@ function loxodrome(group) {
     return V(Math.cos(phi) * Math.cos(lambda), Math.sin(phi), Math.cos(phi) * Math.sin(lambda));
   };
   const n = 300;
-  const curves = [0, Math.PI].map((turn, k) => ({ turn, draw: trail(group, n + 1, OLIVE, k ? 0.45 : 1) }));
+  const curves = [0, Math.PI].map((turn, k) => ({ turn, draw: trail(group, OLIVE, k ? 0.45 : 1) }));
   const runner = dot(0.04);
   group.add(runner);
   return {
@@ -472,7 +466,7 @@ function hilbert(group) {
     for (let j = i + 1; j < 8; j++) if (corners[i].distanceTo(corners[j]) < 1.6) pen.line(corners[i], corners[j], false, 8);
   }
   pen.path(path, false);
-  const drawn = trail(group, path.length + 1);
+  const drawn = trail(group);
   const runner = dot(0.04);
   group.add(runner);
   const along = (x) => {
@@ -534,7 +528,7 @@ function mount(canvas) {
       for (const lines of [taupe, olive]) {
         lines.geometry.setDrawRange(0, Math.floor((lines.userData.total * drawn) / 2) * 2);
       }
-      art.tick(still ? 0 : age);
+      art.tick(still ? 6 : age);
       renderer.render(scene, camera);
     },
   };
