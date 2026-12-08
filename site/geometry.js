@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { hilbert3D } from "three/addons/utils/GeometryUtils.js";
 
 const TAUPE = new THREE.Color("#a29587");
 const OLIVE = new THREE.Color("#846c5b");
@@ -83,88 +84,71 @@ const ring = (center, r, u, v, n = 120) =>
     return center.clone().addScaledVector(u, r * Math.cos(a)).addScaledVector(v, r * Math.sin(a));
   });
 
-function trefoil(group) {
+function knot(group) {
   const pen = new Pen();
-  const n = 360;
-  const core = (t) => V(Math.sin(t) + 2 * Math.sin(2 * t), Math.cos(t) - 2 * Math.cos(2 * t), -Math.sin(3 * t)).multiplyScalar(0.3);
-  const frames = Array.from({ length: n + 1 }, (_, i) => {
-    const t = (i / n) * TAU;
-    const h = 1e-3;
-    const p = core(t);
-    const d1 = core(t + h).sub(core(t - h));
-    const d2 = core(t + h).add(core(t - h)).sub(p.clone().multiplyScalar(2));
-    const T = d1.clone().normalize();
-    const B = d1.clone().cross(d2).normalize();
-    const N = B.clone().cross(T);
-    return { p, N, B };
-  });
-  const tube = 0.13;
-  const on = (i, a) => {
-    const { p, N, B } = frames[((i % n) + n) % n];
-    return p.clone().addScaledVector(N, tube * Math.cos(a)).addScaledVector(B, tube * Math.sin(a));
-  };
-  for (let i = 0; i < n; i += 4) pen.path(Array.from({ length: 25 }, (_, k) => on(i, (k / 24) * TAU)), false);
-  pen.path(frames.map((f) => f.p), true);
-  const threads = [0, Math.PI].map(() => trail(group, n + 1, OLIVE, 0.75));
+  const R = 0.66;
+  const at = (u, v, r) => V((R + r * Math.cos(v)) * Math.cos(u), r * Math.sin(v), (R + r * Math.cos(v)) * Math.sin(u));
+  const meridians = Array.from({ length: 30 }, () => trail(group, 49, TAUPE, 0.3));
+  const parallels = Array.from({ length: 8 }, () => trail(group, 121, TAUPE, 0.3));
+  const n = 700;
+  const strand = trail(group, n + 1);
+  const ghost = trail(group, n + 1, OLIVE, 0.35);
   const runner = dot(0.04);
-  const path = trail(group, 40);
+  group.add(runner);
+  return {
+    pen,
+    tick(t) {
+      const r = 0.3 + 0.04 * Math.sin(t * 0.5);
+      meridians.forEach((draw, k) => draw(Array.from({ length: 49 }, (_, i) => at((k / 30) * TAU, (i / 48) * TAU, r))));
+      parallels.forEach((draw, k) => draw(Array.from({ length: 121 }, (_, i) => at((i / 120) * TAU, (k / 8) * TAU, r))));
+      const flow = t * 0.35;
+      const on = (s, p, q, shift) => at(p * s + shift, q * s + flow, r);
+      strand(Array.from({ length: n + 1 }, (_, i) => on((i / n) * TAU, 3, 7, 0)));
+      ghost(Array.from({ length: n + 1 }, (_, i) => on((i / n) * TAU, 2, 5, Math.PI / 5)));
+      runner.position.copy(on((t * 0.06) % TAU, 3, 7, 0));
+      group.rotation.x = 0.6 + Math.sin(t * 0.13) * 0.15;
+      group.rotation.y = t * 0.08;
+    },
+  };
+}
+
+function klein(group) {
+  const pen = new Pen();
+  const raw = (u, v) => {
+    const c = Math.cos(u);
+    const s = Math.sin(u);
+    const x = (-2 / 15) * c * (3 * Math.cos(v) - 30 * s + 90 * c ** 4 * s - 60 * c ** 6 * s + 5 * c * s * Math.cos(v));
+    const y =
+      (-1 / 15) *
+      s *
+      (3 * Math.cos(v) - 3 * c ** 2 * Math.cos(v) - 48 * c ** 4 * Math.cos(v) + 48 * c ** 6 * Math.cos(v) - 60 * s +
+        5 * c * s * Math.cos(v) - 5 * c ** 3 * s * Math.cos(v) - 80 * c ** 5 * s * Math.cos(v) + 80 * c ** 7 * s * Math.cos(v));
+    const z = (2 / 15) * (3 + 5 * c * s) * Math.sin(v);
+    return V(x, y, z);
+  };
+  const samples = [];
+  for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) samples.push(raw((i / 40) * Math.PI, (j / 40) * TAU));
+  const box = new THREE.Box3().setFromPoints(samples);
+  const middle = box.getCenter(V(0, 0, 0));
+  const fit = 1.95 / Math.max(...box.getSize(V(0, 0, 0)).toArray());
+  const at = (u, v) => raw(u, v).sub(middle).multiplyScalar(fit);
+  for (let k = 0; k < 36; k++) pen.path(Array.from({ length: 49 }, (_, j) => at((k / 36) * Math.PI, (j / 48) * TAU)), false);
+  for (let k = 0; k < 10; k++) pen.path(Array.from({ length: 121 }, (_, i) => at((i / 120) * Math.PI, (k / 10) * TAU)), false);
+  const section = trail(group, 61);
+  const thread = trail(group, 121, OLIVE, 0.5);
+  const runner = dot(0.04);
   group.add(runner);
   return {
     pen,
     opacity: 0.3,
     tick(t) {
-      threads.forEach((thread, k) =>
-        thread(Array.from({ length: n + 1 }, (_, i) => on(i, (i / n) * 4 * TAU + k * Math.PI + t * 0.6))),
-      );
-      const i = Math.floor(t * 30) % n;
-      runner.position.copy(frames[i].p);
-      path(Array.from({ length: 40 }, (_, k) => frames[(i - 39 + k + n) % n].p));
-      group.rotation.x = Math.sin(t * 0.15) * 0.4;
+      const u = ((t * 0.08) % 1) * Math.PI;
+      section(Array.from({ length: 61 }, (_, j) => at(u, (j / 60) * TAU)));
+      const v = t * 0.9;
+      thread(Array.from({ length: 121 }, (_, i) => at(Math.max(0, u - 0.6 + (0.6 * i) / 120), v - 1.2 + (1.2 * i) / 120)));
+      runner.position.copy(at(u, v));
+      group.rotation.x = -0.3 + Math.sin(t * 0.15) * 0.3;
       group.rotation.y = t * 0.12;
-      group.rotation.z = t * 0.05;
-    },
-  };
-}
-
-function dual(group) {
-  const pen = new Pen();
-  const g = (1 + Math.sqrt(5)) / 2;
-  const icosa = [];
-  for (const a of [-1, 1]) for (const b of [-g, g]) icosa.push(V(0, a, b), V(a, b, 0), V(b, 0, a));
-  icosa.forEach((v) => v.normalize());
-  const edge = Math.min(...icosa.slice(1).map((v) => v.distanceTo(icosa[0])));
-  const near = (u, v) => Math.abs(u.distanceTo(v) - edge) < 1e-6;
-  const faces = [];
-  for (let i = 0; i < 12; i++)
-    for (let j = i + 1; j < 12; j++)
-      for (let k = j + 1; k < 12; k++)
-        if (near(icosa[i], icosa[j]) && near(icosa[j], icosa[k]) && near(icosa[i], icosa[k])) faces.push([i, j, k]);
-  for (let i = 0; i < 12; i++) for (let j = i + 1; j < 12; j++) if (near(icosa[i], icosa[j])) pen.line(icosa[i], icosa[j], false, 12);
-  const centers = faces.map((f) => f.reduce((c, i) => c.add(icosa[i]), V(0, 0, 0)).normalize());
-  const edges = [];
-  for (let a = 0; a < faces.length; a++)
-    for (let b = a + 1; b < faces.length; b++)
-      if (faces[a].filter((i) => faces[b].includes(i)).length === 2) edges.push([a, b]);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(edges.length * 6), 3));
-  group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: OLIVE })));
-  const corners = centers.map(() => dot(0.028));
-  group.add(...corners);
-  return {
-    pen,
-    opacity: 0.32,
-    tick(t) {
-      const r = 0.62 + 0.5 * wave(t, 9, 0.25);
-      const array = geometry.attributes.position.array;
-      edges.forEach(([a, b], k) => {
-        const p = centers[a].clone().multiplyScalar(r);
-        const q = centers[b].clone().multiplyScalar(r);
-        array.set([p.x, p.y, p.z, q.x, q.y, q.z], k * 6);
-      });
-      geometry.attributes.position.needsUpdate = true;
-      corners.forEach((c, i) => c.position.copy(centers[i]).multiplyScalar(r));
-      group.rotation.x = 0.3 + Math.sin(t * 0.17) * 0.25;
-      group.rotation.y = t * 0.14;
     },
   };
 }
@@ -228,43 +212,50 @@ function coral(group) {
   }
   const box = new THREE.Box3().setFromPoints(nodes.map((node) => node.p));
   const middle = box.getCenter(V(0, 0, 0));
-  const fit = 1.9 / Math.max(...box.getSize(V(0, 0, 0)).toArray());
+  const fit = 2.25 / Math.max(...box.getSize(V(0, 0, 0)).toArray());
   const place = (p) => p.sub(middle).multiplyScalar(fit);
   for (const node of nodes) place(node.p);
   for (const { curve } of edges) curve.forEach(place);
-  for (const { curve } of edges) pen.path(curve, false);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(edges.length * 12 * 6), 3));
-  group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: OLIVE })));
-  const states = nodes.map(({ p }) => {
-    const state = dot(0.022);
-    state.position.copy(p);
-    return state;
-  });
+  const segments = (color, opacity) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(edges.length * 12 * 6), 3));
+    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity })));
+    return geometry;
+  };
+  const skeleton = segments(TAUPE, 0.3);
+  const grown = segments(OLIVE, 1);
+  const states = nodes.map(() => dot(0.022));
   group.add(...states);
+  const sway = (p, t) => {
+    const h = (p.y + 1.1) / 2.2;
+    return V(p.x + 0.09 * h * h * Math.sin(t * 0.9 + p.z * 2), p.y, p.z + 0.07 * h * h * Math.cos(t * 0.7 + p.x * 2));
+  };
   return {
     pen,
-    opacity: 0.3,
     tick(t) {
       const front = Math.min(t % 11, 8) / 1.2;
-      const array = geometry.attributes.position.array;
+      const all = skeleton.attributes.position.array;
+      const lit = grown.attributes.position.array;
+      let k = 0;
       let shown = 0;
       for (const { curve, depth } of edges) {
+        const moved = curve.map((p) => sway(p, t));
         const steps = Math.round(12 * ease(Math.min(1, Math.max(0, front - depth))));
-        for (let k = 0; k < steps; k++) {
-          const a = curve[k];
-          const b = curve[k + 1];
-          array.set([a.x, a.y, a.z, b.x, b.y, b.z], shown * 6);
-          shown++;
+        for (let i = 0; i < 12; i++) {
+          const a = moved[i];
+          const b = moved[i + 1];
+          all.set([a.x, a.y, a.z, b.x, b.y, b.z], k++ * 6);
+          if (i < steps) lit.set([a.x, a.y, a.z, b.x, b.y, b.z], shown++ * 6);
         }
       }
-      geometry.attributes.position.needsUpdate = true;
-      geometry.setDrawRange(0, shown * 2);
+      skeleton.attributes.position.needsUpdate = true;
+      grown.attributes.position.needsUpdate = true;
+      grown.setDrawRange(0, shown * 2);
       states.forEach((state, i) => {
+        state.position.copy(sway(nodes[i].p, t));
         state.visible = nodes[i].depth <= front;
       });
       group.rotation.y = t * 0.12;
-      group.rotation.z = Math.sin(t * 0.2) * 0.06;
     },
   };
 }
@@ -328,24 +319,41 @@ function sierpinski(group) {
   };
   edges(corners, true);
   split(corners, 3);
-  group.rotation.x = 0.35;
+  const most = 600;
+  const cloud = new THREE.BufferGeometry();
+  cloud.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(most * 3), 3));
+  cloud.setDrawRange(0, 0);
+  group.add(new THREE.Points(cloud, new THREE.PointsMaterial({ color: OLIVE, size: 3, sizeAttenuation: false })));
   const walker = dot(0.035);
-  const edge = trail(group);
+  const pull = trail(group, 2, OLIVE, 0.45);
   group.add(walker);
-  let from = 0;
-  let to = 1;
+  let seed = 11;
+  const pick = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed % 4;
+  };
+  let from = V(0, 0, 0);
+  let to = from.clone().add(corners[0]).multiplyScalar(0.5);
+  let toward = 0;
   let leg = 0;
+  let landed = 0;
   return {
     pen,
     tick(t) {
-      const now = Math.floor(t / 1.4);
-      if (now !== leg) {
-        leg = now;
+      const now = Math.floor(t / 0.35);
+      while (leg < now) {
+        leg++;
         from = to;
-        to = (from + 1 + (leg % 3)) % 4;
+        cloud.attributes.position.array.set([from.x, from.y, from.z], (landed % most) * 3);
+        landed++;
+        toward = pick();
+        to = from.clone().add(corners[toward]).multiplyScalar(0.5);
       }
-      walker.position.copy(corners[from]).lerp(corners[to], ease((t / 1.4) % 1));
-      edge([corners[from], walker.position]);
+      cloud.attributes.position.needsUpdate = true;
+      cloud.setDrawRange(0, Math.min(landed, most));
+      walker.position.copy(from).lerp(to, ease((t / 0.35) % 1));
+      pull([walker.position, corners[toward]]);
+      group.rotation.x = 0.35;
       group.rotation.y = t * 0.15;
       group.rotation.z = Math.sin(t * 0.18) * 0.2;
     },
@@ -454,63 +462,39 @@ function loxodrome(group) {
   };
 }
 
-function net(group) {
+function hilbert(group) {
   const pen = new Pen();
-  const s = 0.58;
-  const square = (color, opacity) => {
-    const points = [V(-s / 2, 0), V(s / 2, 0), V(s / 2, s), V(-s / 2, s), V(-s / 2, 0)];
-    const line = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(points),
-      new THREE.LineBasicMaterial({ color, transparent: true, opacity }),
-    );
-    const cross = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([V(-s / 2, 0), V(s / 2, s), V(-s / 2, s), V(s / 2, 0)]),
-      new THREE.LineBasicMaterial({ color: TAUPE, transparent: true, opacity: 0.15 }),
-    );
-    const face = new THREE.Group();
-    face.add(line, cross);
-    return face;
-  };
-  const base = new THREE.Group();
-  const floor = square(OLIVE, 1);
-  floor.position.y = -s / 2;
-  base.add(floor);
-  const hinges = [];
-  for (let k = 0; k < 4; k++) {
-    const hinge = new THREE.Group();
-    const arm = new THREE.Group();
-    arm.rotation.z = (k * Math.PI) / 2;
-    hinge.position.y = s / 2;
-    hinge.add(square(TAUPE, 0.45));
-    arm.add(hinge);
-    base.add(arm);
-    hinges.push(hinge);
+  const path = hilbert3D(V(0, 0, 0), 1, 1);
+  const box = new THREE.Box3().setFromPoints(path);
+  path.forEach((p) => p.multiplyScalar(1.3 / box.getSize(V(0, 0, 0)).x));
+  const corners = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => V(x, y, z).multiplyScalar(0.78))));
+  for (let i = 0; i < 8; i++) {
+    for (let j = i + 1; j < 8; j++) if (corners[i].distanceTo(corners[j]) < 1.6) pen.line(corners[i], corners[j], false, 8);
   }
-  const lid = new THREE.Group();
-  lid.position.y = s;
-  lid.add(square(TAUPE, 0.45));
-  hinges[0].add(lid);
-  hinges.push(lid);
-  base.position.y = (-s / 2) * 1.2;
-  group.add(base);
-  const corner = dot(0.035);
-  lid.add(corner);
-  corner.position.set(s / 2, s, 0);
+  pen.path(path, false);
+  const drawn = trail(group, path.length + 1);
+  const runner = dot(0.04);
+  group.add(runner);
+  const along = (x) => {
+    const i = Math.min(Math.floor(x), path.length - 2);
+    return path[i].clone().lerp(path[i + 1], x - i);
+  };
   return {
     pen,
+    opacity: 0.3,
     tick(t) {
-      const fold = wave(t, 14, 0.3);
-      hinges.forEach((hinge, k) => {
-        hinge.rotation.x = (-Math.PI / 2) * ease(Math.min(1, Math.max(0, fold * 5 - k)));
-      });
-      group.rotation.x = -0.9 + Math.sin(t * 0.15) * 0.2;
-      group.rotation.z = t * 0.12;
-      group.position.z = (-s / 2) * fold;
+      const x = wave(t, 14, 0.2) * (path.length - 1);
+      const points = path.slice(0, Math.floor(x) + 1);
+      points.push(along(x));
+      drawn(points);
+      runner.position.copy(along(x));
+      group.rotation.x = 0.5 + Math.sin(t * 0.15) * 0.2;
+      group.rotation.y = t * 0.12;
     },
   };
 }
 
-const ARTS = { trefoil, loxodrome, net, dual, star, coral, lasso, sierpinski, mobius, hopf };
+const ARTS = { knot, loxodrome, hilbert, klein, star, coral, lasso, sierpinski, mobius, hopf };
 
 function mount(canvas) {
   let renderer;
