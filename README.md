@@ -251,7 +251,8 @@ open format that many agents read. The GitHub CLI installs it in your project:
 gh skill install yamafaktory/formal formal --agent <agent>
 ```
 
-The command needs a recent GitHub CLI. Version 2.106 works. `gh skill install --help` lists the
+The command needs a recent GitHub CLI. Version 2.106 works. GitHub marks `gh skill` as a preview: the
+command may change without notice. `gh skill install --help` lists the
 agents. Codex, Cursor, Gemini CLI and others share
 `.agents/skills/`.
 

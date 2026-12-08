@@ -21,13 +21,13 @@
 <header class="bar">
   <a class="mark" href="#top">formal</a>
   <nav>
+    <a href="#quick-start">Install</a>
     <a href="#spec">Specs</a>
     <a href="#machines">Machines</a>
     <a href="#temporal">Temporal</a>
     <a href="#run">Pipeline</a>
     <a href="#trust">Verified</a>
     <a href="#example">Example</a>
-    <a href="#quick-start">Install</a>
     <a href="https://github.com/yamafaktory/formal">GitHub</a>
   </nav>
 </header>
@@ -65,10 +65,36 @@ formal setup</code></pre>
   <p>Your agent writes the specification and its proofs in Lean. <b>formal</b> does the rest, with no model and no API key. It searches for counterexamples, explores the reachable states, writes the proofs it can and has Lean check each one.</p>
 </section>
 
-<section class="chapter" id="spec">
-  <figure class="art"><canvas data-art="seed" aria-hidden="true"></canvas><figcaption>Fig. 01</figcaption></figure>
+<section class="chapter" id="quick-start">
+  <figure class="art"><canvas data-art="vesica" aria-hidden="true"></canvas><figcaption>Fig. 01</figcaption></figure>
   <div class="text">
-    <p class="label">01 <span>/</span> Specs</p>
+    <p class="label">01 <span>/</span> Installation</p>
+    <h2>Installation</h2>
+    <p>The prebuilt binary runs on Linux and macOS, on x86_64 and arm64. The install script checks the SHA-256 of the download and puts <code>formal</code> in <code>~/.local/bin</code>. The Linux binary is static and runs on any distribution.</p>
+    <p><code>formal setup</code> installs <a href="https://github.com/leanprover/elan">elan</a>, the pinned Lean version and <a href="https://github.com/leanprover-community/plausible">Plausible</a>, a counterexample search for Lean. It needs <code>git</code>. This setup is enough for a spec and its proofs in core Lean, as in the <a href="#example">worked example</a>.</p>
+  </div>
+  <div class="panels">
+    <div class="stack">
+      <pre class="panel"><span class="file">Linux, macOS</span><code>curl -fsSL https://github.com/yamafaktory/formal/releases/latest/download/install.sh | sh
+formal setup
+formal status</code></pre>
+      <pre class="panel"><span class="file">From source, with a Rust toolchain</span><code>cargo install --git https://github.com/yamafaktory/formal formal-cli</code></pre>
+      <p class="note"><code>FORMAL_INSTALL_DIR</code> sets another install directory, and <code>FORMAL_VERSION=v1.0.0</code> pins a release. <b>formal</b> uses an elan already on the system and leaves the shell configuration unchanged.</p>
+    </div>
+    <div class="stack">
+      <pre class="panel"><span class="file">Mathlib</span><code>formal setup --mathlib</code></pre>
+      <p class="note">A spec or a proof that imports Mathlib needs one more step. This step downloads Mathlib's prebuilt oleans, the compiled Lean modules (several GB). It also builds the <a href="https://github.com/leanprover-community/repl">Lean REPL</a>, which keeps Mathlib loaded. Both commands are safe to run again: they skip the steps already done.</p>
+      <pre class="panel"><span class="file">Start the server</span><code>formal serve --background   # returns once the server answers, or at once if it already runs
+formal status               # … server  http://127.0.0.1:1337 (running)
+formal stop</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="chapter flip" id="spec">
+  <figure class="art"><canvas data-art="seed" aria-hidden="true"></canvas><figcaption>Fig. 02</figcaption></figure>
+  <div class="text">
+    <p class="label">02 <span>/</span> Specs</p>
     <h2>Specifications in Lean</h2>
     <p>Two proofs can model the same function differently. A Lean spec fixes one model for all of them. It defines the model in one namespace and states each property as <code>def &lt;name&gt; : Prop</code>.</p>
     <p>A spec also holds the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment. <code>def &lt;name&gt;.inputs</code> lists the inputs for the comparison.</p>
@@ -93,10 +119,10 @@ end Ring</code></pre>
   </div>
 </section>
 
-<section class="chapter flip" id="refuted">
-  <figure class="art"><canvas data-art="star" aria-hidden="true"></canvas><figcaption>Fig. 02</figcaption></figure>
+<section class="chapter" id="refuted">
+  <figure class="art"><canvas data-art="star" aria-hidden="true"></canvas><figcaption>Fig. 03</figcaption></figure>
   <div class="text">
-    <p class="label">02 <span>/</span> Counterexamples</p>
+    <p class="label">03 <span>/</span> Counterexamples</p>
     <h2>Refutation by counterexample search</h2>
     <p>When a session opens, <b>formal</b> searches each property for a counterexample with Plausible. A false property comes back as <code>refuted</code>, with the value of each variable and the statement that fails.</p>
   </div>
@@ -113,10 +139,10 @@ end Lists</code></pre>
   </div>
 </section>
 
-<section class="chapter" id="machines">
-  <figure class="art"><canvas data-art="metatron" aria-hidden="true"></canvas><figcaption>Fig. 03</figcaption></figure>
+<section class="chapter flip" id="machines">
+  <figure class="art"><canvas data-art="metatron" aria-hidden="true"></canvas><figcaption>Fig. 04</figcaption></figure>
   <div class="text">
-    <p class="label">03 <span>/</span> State machines</p>
+    <p class="label">04 <span>/</span> State machines</p>
     <h2>Bounded exploration of state machines</h2>
     <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
     <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
@@ -168,10 +194,10 @@ end DieHard</code></pre>
   </div>
 </section>
 
-<section class="chapter flip" id="temporal">
-  <figure class="art"><canvas data-art="spiral" aria-hidden="true"></canvas><figcaption>Fig. 04</figcaption></figure>
+<section class="chapter" id="temporal">
+  <figure class="art"><canvas data-art="spiral" aria-hidden="true"></canvas><figcaption>Fig. 05</figcaption></figure>
   <div class="text">
-    <p class="label">04 <span>/</span> Temporal</p>
+    <p class="label">05 <span>/</span> Temporal</p>
     <h2>Liveness and temporal properties</h2>
     <p>A liveness property states that something good eventually happens. <code>import Formal.Temporal</code> gives a spec <b>formal</b>'s temporal library. The library defines these operators over a machine's <code>init</code> and <code>step</code>:</p>
     <ul class="ops">
@@ -224,10 +250,10 @@ end Live</code></pre>
   </div>
 </section>
 
-<section class="chapter" id="induction">
-  <figure class="art"><canvas data-art="sierpinski" aria-hidden="true"></canvas><figcaption>Fig. 05</figcaption></figure>
+<section class="chapter flip" id="induction">
+  <figure class="art"><canvas data-art="sierpinski" aria-hidden="true"></canvas><figcaption>Fig. 06</figcaption></figure>
   <div class="text">
-    <p class="label">05 <span>/</span> Induction</p>
+    <p class="label">06 <span>/</span> Induction</p>
     <h2>Invariants proved by induction</h2>
     <p><code>formal check</code> proves the invariants of a machine on its own. It inducts on the list of actions, with all invariants together, by case on the action. It needs no external solver, and Lean's kernel checks each proof.</p>
     <p>An invariant that is not inductive needs supporting invariants. <b>formal</b> learns them, and Lean proves them together with the invariant. A wrong guess therefore costs time, never a wrong <code>✓</code>.</p>
@@ -272,10 +298,10 @@ end Live</code></pre>
   </div>
 </section>
 
-<section class="chapter flip" id="run">
-  <figure class="art"><canvas data-art="sieve" aria-hidden="true"></canvas><figcaption>Fig. 06</figcaption></figure>
+<section class="chapter" id="run">
+  <figure class="art"><canvas data-art="sieve" aria-hidden="true"></canvas><figcaption>Fig. 07</figcaption></figure>
   <div class="text">
-    <p class="label">06 <span>/</span> Pipeline</p>
+    <p class="label">07 <span>/</span> Pipeline</p>
     <h2>The verification pipeline</h2>
     <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer from Lean.</p>
   </div>
@@ -294,10 +320,10 @@ end Live</code></pre>
   </div>
 </section>
 
-<section class="chapter" id="trust">
-  <figure class="art"><canvas data-art="merkaba" aria-hidden="true"></canvas><figcaption>Fig. 07</figcaption></figure>
+<section class="chapter flip" id="trust">
+  <figure class="art"><canvas data-art="merkaba" aria-hidden="true"></canvas><figcaption>Fig. 08</figcaption></figure>
   <div class="text">
-    <p class="label">07 <span>/</span> Verified</p>
+    <p class="label">08 <span>/</span> Verified</p>
     <h2>The meaning of “verified”</h2>
     <p>Lean's kernel accepted a proof of a theorem derived from your code, relative to the axioms <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>. This is strong evidence against logical errors, which models make and Lean catches.</p>
     <p>It does not prove your source code correct. The theorem concerns a Lean model of the code, and nothing certifies that the model is faithful. The <code>code:</code> comparison tests the model on the listed inputs only.</p>
@@ -312,10 +338,29 @@ end Live</code></pre>
   </div>
 </section>
 
-<section class="chapter flip" id="example">
-  <figure class="art"><canvas data-art="sphere" aria-hidden="true"></canvas><figcaption>Fig. 08</figcaption></figure>
+<section class="closing" id="ci">
+  <div class="col">
+    <p class="label">09 <span>/</span> In CI</p>
+    <h2>Continuous integration</h2>
+    <p>The repository is also a GitHub Action that runs <code>formal check</code> on each change. The job fails when a property is refuted, when a proof no longer holds or when the code no longer matches its spec.</p>
+    <pre class="panel"><span class="file">.github/workflows/specs.yml</span><code>- uses: yamafaktory/formal@&lt;tag&gt;
+  with:
+    specs: spec/*.lean</code></pre>
+  </div>
+  <div class="col">
+    <p class="label">10 <span>/</span> Agents</p>
+    <h2>Integration with coding agents</h2>
+    <p><b>formal</b> ships an agent skill, <code>skills/formal/SKILL.md</code>, in the open format that many agents read. The GitHub CLI installs it in your project:</p>
+    <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
+    <p>GitHub marks <code>gh skill</code> as a preview: the command may change without notice.</p>
+    <p>For an agent that does not read skills, <code>formal guide</code> prints the same text.</p>
+  </div>
+</section>
+
+<section class="chapter" id="example">
+  <figure class="art"><canvas data-art="sphere" aria-hidden="true"></canvas><figcaption>Fig. 09</figcaption></figure>
   <div class="text">
-    <p class="label">08 <span>/</span> A worked example</p>
+    <p class="label">11 <span>/</span> A worked example</p>
     <h2>A worked example: one verification session</h2>
     <p>Every response below comes from <b>formal</b> itself.</p>
     <p>The comparison and the proof check different things. The comparison holds the model to the code, on the listed inputs. The proof holds the property to the model, for every input.</p>
@@ -439,50 +484,6 @@ end Ring</code></pre>
 }</code></pre>
     </li>
   </ol>
-</section>
-
-<section class="closing" id="ci">
-  <div class="col">
-    <p class="label">09 <span>/</span> In CI</p>
-    <h2>Continuous integration</h2>
-    <p>The repository is also a GitHub Action that runs <code>formal check</code> on each change. The job fails when a property is refuted, when a proof no longer holds or when the code no longer matches its spec.</p>
-    <pre class="panel"><span class="file">.github/workflows/specs.yml</span><code>- uses: yamafaktory/formal@&lt;tag&gt;
-  with:
-    specs: spec/*.lean</code></pre>
-  </div>
-  <div class="col">
-    <p class="label">10 <span>/</span> Agents</p>
-    <h2>Integration with coding agents</h2>
-    <p><b>formal</b> ships an agent skill, <code>skills/formal/SKILL.md</code>, in the open format that many agents read. The GitHub CLI installs it in your project:</p>
-    <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
-    <p>For an agent that does not read skills, <code>formal guide</code> prints the same text.</p>
-  </div>
-</section>
-
-<section class="chapter" id="quick-start">
-  <figure class="art"><canvas data-art="vesica" aria-hidden="true"></canvas><figcaption>Fig. 09</figcaption></figure>
-  <div class="text">
-    <p class="label">11 <span>/</span> Installation</p>
-    <h2>Installation</h2>
-    <p>The prebuilt binary runs on Linux and macOS, on x86_64 and arm64. The install script checks the SHA-256 of the download and puts <code>formal</code> in <code>~/.local/bin</code>. The Linux binary is static and runs on any distribution.</p>
-    <p><code>formal setup</code> installs <a href="https://github.com/leanprover/elan">elan</a>, the pinned Lean version and <a href="https://github.com/leanprover-community/plausible">Plausible</a>, a counterexample search for Lean. It needs <code>git</code>. This setup is enough for a spec and its proofs in core Lean, as in the <a href="#example">worked example</a>.</p>
-  </div>
-  <div class="panels">
-    <div class="stack">
-      <pre class="panel"><span class="file">Linux, macOS</span><code>curl -fsSL https://github.com/yamafaktory/formal/releases/latest/download/install.sh | sh
-formal setup
-formal status</code></pre>
-      <pre class="panel"><span class="file">From source, with a Rust toolchain</span><code>cargo install --git https://github.com/yamafaktory/formal formal-cli</code></pre>
-      <p class="note"><code>FORMAL_INSTALL_DIR</code> sets another install directory, and <code>FORMAL_VERSION=v1.0.0</code> pins a release. <b>formal</b> uses an elan already on the system and leaves the shell configuration unchanged.</p>
-    </div>
-    <div class="stack">
-      <pre class="panel"><span class="file">Mathlib</span><code>formal setup --mathlib</code></pre>
-      <p class="note">A spec or a proof that imports Mathlib needs one more step. This step downloads Mathlib's prebuilt oleans, the compiled Lean modules (several GB). It also builds the <a href="https://github.com/leanprover-community/repl">Lean REPL</a>, which keeps Mathlib loaded. Both commands are safe to run again: they skip the steps already done.</p>
-      <pre class="panel"><span class="file">Start the server</span><code>formal serve --background   # returns once the server answers, or at once if it already runs
-formal status               # … server  http://127.0.0.1:1337 (running)
-formal stop</code></pre>
-    </div>
-  </div>
 </section>
 
 </main>
