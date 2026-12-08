@@ -30,6 +30,7 @@ use formal_lean::{
 };
 use formal_server::AppState;
 
+mod approve;
 mod check;
 mod setup;
 mod status;
@@ -68,6 +69,12 @@ enum Action {
     Setup {
         #[arg(long, help = "Also download Mathlib, which takes several GB")]
         mathlib: bool,
+    },
+
+    /// Record a Lean spec as approved, in a lock file next to it.
+    Approve {
+        /// The Lean spec.
+        spec: PathBuf,
     },
 
     /// Check a Lean spec in one run: search, compare and prove, then exit.
@@ -112,6 +119,9 @@ pub(crate) const FAILED: u8 = 1;
 
 /// The exit code for a refusal that is the caller's to fix.
 pub(crate) const REFUSED: u8 = 2;
+
+/// The exit code for a spec that differs from the one its lock records.
+pub(crate) const DIFFERS: u8 = 3;
 
 fn endpoint(env: &Env, host: Option<String>, port: Option<u16>) -> Endpoint {
     let resolved = Endpoint::resolve(env);
@@ -232,6 +242,7 @@ fn main() -> ExitCode {
             background,
         } => cmd_serve(&env, host, port, background),
         Action::Setup { mathlib } => cmd_setup(&env, mathlib),
+        Action::Approve { spec } => approve::run(&spec),
         Action::Check {
             spec,
             proofs,

@@ -25,6 +25,7 @@ while [ $# -gt 0 ]; do
 done
 case "$spec" in
     refused.lean) echo "refused: no such spec" >&2; exit 2 ;;
+    moved.lean) echo "moved.lean differs from the spec approved in moved.lock"; exit 3 ;;
 esac
 if [ -n "$inputs" ]; then
     case "$spec" in
@@ -61,6 +62,10 @@ run "plain.lean failing.lean" && fail "a failing spec passes"
 
 run "refused.lean plain.lean" && fail "a refused spec passes"
 grep -q "refused: no such spec" "$work/summary.md" || fail "the summary misses the refusal"
+
+run "moved.lean plain.lean" "$answer" && fail "a spec that moved from its lock passes"
+[ ! -s "$work/answered" ] || fail "the answers ran for a spec that moved: $(cat "$work/answered")"
+grep -q "differs from the spec approved" "$work/summary.md" || fail "the summary misses the moved spec"
 
 run "compares.lean" "exit 3" && fail "a failing answers command passes"
 grep -q "compares.lean" "$work/summary.md" || fail "the summary misses the failed answers"

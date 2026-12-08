@@ -317,9 +317,12 @@ exit code is:
 
 - 0 when everything holds.
 - 1 when something does not.
-- 2 when **formal** cannot run the check: it cannot read the spec, the answers or the traces,
-  Lean rejects the spec or cannot read the actions of a trace, the answers name a function
-  the spec does not compare or have the wrong count, or **formal** cannot run Lean.
+- 2 when **formal** cannot run the check: it cannot read the spec, the answers, the traces or
+  the spec's lock, Lean rejects the spec or cannot read the actions of a trace, the answers
+  name a function the spec does not compare or have the wrong count, or **formal** cannot run
+  Lean.
+- 3 when the spec differs from the one its lock records. See
+  [Approving a spec](#approving-a-spec).
 
 On the spec of the [worked example](#a-worked-example), before any proof or answer:
 
@@ -370,11 +373,43 @@ A spec that Lean rejects ends the run with exit code 2. Most steps run Lean, and
 two run it many times, so a spec takes seconds. The cache keeps each answer Lean gave, so a
 second run is faster.
 
+### Approving a spec
+
+The agent writes the spec, and the agent proves it. An agent that cannot prove a property
+can weaken it instead, and the check then passes. A proof says nothing about whether the
+spec states what you meant, so a person has to read the spec. `formal approve` records
+what that person read:
+
+```sh
+formal approve spec/Ring.lean
+```
+
+The command writes `spec/Ring.lock` next to the spec. The lock holds the SHA-256 of the
+text Lean reads, with the specs it imports, and one digest per named declaration. When a
+lock exists, `formal check` compares the spec with it before it runs Lean. A spec that
+differs is not checked, and the run exits with code 3:
+
+```
+✗ Ring.lean differs from the spec approved in Ring.lock
+  changed: Ring.in_range
+  added: Ring.extra
+Show the change to whoever approves the spec. Once they approve it, `formal approve Ring.lean` records it.
+```
+
+The lock covers helper definitions too, since a changed helper can weaken a property that
+uses it. Comments are not part of the text Lean reads, so an edit to a comment needs no new
+approval. A spec without a lock is checked as before.
+
+The lock cannot stop an agent that runs `formal approve` itself. It makes the approval
+visible: the lock file changes in the diff, and CI fails on any spec that changed without
+one. The idea comes from Anneal, which pins its specifications the same way
+([threat model](https://github.com/google/anneal/blob/main/THREAT_MODEL.md)).
+
 ### In CI: the GitHub Action
 
 The repository is also a GitHub Action that runs `formal check` on each change. The job
-fails when a property is refuted, when a proof no longer holds or when the code no longer
-matches its spec. Each spec's output goes to the job summary. **formal**'s own CI
+fails when a property is refuted, when a proof no longer holds, when the code no longer
+matches its spec or when a spec differs from its lock. Each spec's output goes to the job summary. **formal**'s own CI
 runs it on `spec/` like this:
 
 ```yaml

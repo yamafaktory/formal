@@ -54,6 +54,8 @@ Each line of the answer is one thing to do:
 - `✗ trace … departs at step` means that the real system took a step the model does not allow. Correct the model, or report the bug in the code. Never edit the recorded trace.
 - `held in every state`, `not reached`, `never changes a state`, `not inductive` and `inductive together` concern a state machine: `formal guide machines` explains them.
 
+`✗ … differs from the spec approved in <lock>`, with exit code 3, means that the spec changed since a person approved it. Stop and show the change to the user. Never run `formal approve` yourself, and never edit the lock.
+
 `Lean rejected the spec` names the place to fix, in the spec or in one it imports. Fix it before you write a proof.
 
 ## 3. Write the proofs that are left
@@ -74,7 +76,7 @@ formal runs Lean for you. Do not run `lean` or `lake` beside it.
 
 ## 4. Report
 
-Exit code 0 means that everything holds, 1 that something does not, and 2 that formal could not run the check.
+Exit code 0 means that everything holds, 1 that something does not, 2 that formal could not run the check, and 3 that the spec differs from the one a person approved.
 
 Say "verified" of the code only when formal printed `✓` for the property, and `✓ … matches` for each function the property uses. Otherwise the property holds for the model only. A match covers the listed inputs and no others. Lean checks the theorem you wrote, not what you meant. So give the user each property in plain words, its preconditions, and what the model leaves out. Report a refuted or unproved property as such.
 

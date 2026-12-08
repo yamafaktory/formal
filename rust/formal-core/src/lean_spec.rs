@@ -1287,7 +1287,7 @@ fn machine(
     })
 }
 
-fn declaration(code: &str, from: usize) -> &str {
+pub(crate) fn declaration(code: &str, from: usize) -> &str {
     let rest = &code[from..];
     let first = rest.find('\n').map_or(rest.len(), |index| index + 1);
     let body: usize = rest[first..]

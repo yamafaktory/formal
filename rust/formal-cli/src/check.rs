@@ -43,8 +43,10 @@ use serde_json::{
 };
 
 use crate::{
+    DIFFERS,
     FAILED,
     REFUSED,
+    approve,
 };
 
 struct Proof {
@@ -67,6 +69,17 @@ pub(crate) struct Paths<'a> {
 
 pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
     logger::silence();
+    match approve::drift(paths.spec) {
+        Ok(None) => {}
+        Ok(Some(report)) => {
+            println!("{report}");
+            return ExitCode::from(DIFFERS);
+        }
+        Err(refusal) => {
+            eprintln!("formal: {refusal}");
+            return ExitCode::from(REFUSED);
+        }
+    }
     match check(env, paths) {
         Ok((report, true)) => {
             println!("{report}");
