@@ -1008,10 +1008,55 @@ checked. **formal** closes both gaps:
 
   A warm Lean, apart from the one that checks proofs, does the second check of a Mathlib proof
   in about 0.15 s. Cold, it takes about as long as the first check.
+- **A kernel written apart from Lean's checks every passing proof once more.** See
+  [An independent kernel](#an-independent-kernel).
 
 The audit takes imported Mathlib declarations as built, the same trust Lean extends to
 them. **formal** compiles the audit once for each version of **formal** and of Lean, which takes about
 a second.
+
+### An independent kernel
+
+Lean's kernel checks each proof twice: once in the Lean that runs the check, and once in a
+second Lean that runs none of the proof's code. Both use the same kernel, so a bug in it would
+pass both. **formal** therefore replays each passing proof in con-ron, a kernel that the Lean
+FRO wrote apart from Lean's, in Rust.
+
+```mermaid
+flowchart LR
+  P[proof] --> A["Lean<br/>runs the check"]
+  A -->|declarations| B["second Lean<br/>reads the spec alone"]
+  B -->|full export| C["con-ron<br/>a kernel apart from Lean's"]
+  C --> V[verified]
+```
+
+- **The second Lean writes the full export.** The export holds the proof and each declaration
+  it rests on, down to Lean's prelude, in Lean's export format. It holds the spec's own
+  statement, because the second Lean read the spec alone. Code in the first Lean cannot change
+  it.
+- **con-ron checks each declaration of the export again.** It ships with the Lean toolchain
+  that `formal setup` installs, so **formal** installs nothing more.
+- **A proof is verified only when con-ron accepts it too.** When con-ron refuses it, the check
+  fails with con-ron's reason.
+
+`tests/fixtures/replay/` holds the export of `theorem Small.two : 2 + 2 = 4 := rfl`, and a copy
+whose statement was changed by hand to `2 + 2 = 5`. con-ron refuses the copy:
+
+```text
+con-ron: rejected: type mismatch in theorem [at theorem Small.two, fold position 31] (--verified) t=0.041s
+```
+
+The replay costs little next to a check. These times come from four proofs that Lean
+accepts, with Lean 4.35.0:
+
+| Proof | Declarations | Full export | con-ron |
+|---|---|---|---|
+| `Sum.total_append`, in core Lean | 1273 | 1.0 s | 0.2 s |
+| `Pystr.strip_ends_are_not_space` | 931 | 0.6 s | 0.2 s |
+| `ProofCache.normalise_code_length_non_increasing` | 2490 | 2.0 s | 0.3 s |
+| `ProofCache.framed_shifting_a_boundary_changes_the_payload` | 3527 | 4.8 s | 0.5 s |
+
+The cache keeps each proof that passed, so a proof pays this once.
 
 ### Check the statement yourself
 

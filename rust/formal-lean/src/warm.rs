@@ -318,6 +318,15 @@ impl Warm {
         }
     }
 
+    /// The same Leans, each started again after `max_commands` checks.
+    #[must_use]
+    pub fn with_max_commands(self, max_commands: u32) -> Self {
+        Self {
+            max_commands,
+            ..self
+        }
+    }
+
     /// Whether checks may still be sent here.
     #[must_use]
     pub fn enabled(&self) -> bool {
@@ -697,8 +706,7 @@ mod tests {
 
         #[test]
         fn a_session_is_replaced_after_its_quota_of_commands() {
-            let mut warm = Warm::new(1);
-            warm.max_commands = 2;
+            let warm = Warm::new(1).with_max_commands(2);
             replied(warm.check("ok", SECOND, || Ok(fake())));
             replied(warm.check("ok", SECOND, || Ok(fake())));
             assert!(

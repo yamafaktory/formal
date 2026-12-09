@@ -135,7 +135,11 @@ proofs. Without a spec it replays, reads axioms and prints each confirmed theore
 with the proof's own constants it names (`uses`), which `Outcome::proved` and the `proved` field
 of the check answer carry. A printed statement pins nothing when `uses` is not empty. `check_batch` fails a
 proof that declares a theorem the second Lean did not confirm. In a batch it answers once for each
-`Batch<n>`, with a replay of its own. A proof that formal writes from the spec alone holds no
+`Batch<n>`, with a replay of its own. When the second Lean confirms a scope, it prints the full
+export of what it confirmed, down to the prelude (`fullExport`). `Runner::independent` replays
+that text in con-ron, from the `bin` of Lean's toolchain, and a proof passes only when con-ron
+accepts it too. The warm REPL keeps each export it printed, so the recheck Lean starts again
+after 20 checks. A batch gets one second check timeout for each `Batch<n>`. A proof that formal writes from the spec alone holds no
 code from anyone else and is not checked again. The cache keeps a verified proof under
 `ProofCache::save_trusted`, stamped with the digest of `FormalCheck`, and a proof without that
 stamp is checked again. `FormalCheck` declares no keyword but its two commands, because every

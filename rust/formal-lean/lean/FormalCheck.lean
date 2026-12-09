@@ -6,11 +6,14 @@ open Lean Elab Command
 
 namespace FormalCheck
 
+def exportedAlways : List Name :=
+  [``Nat, ``Char.ofNat, ``String.ofList, ``Eq, `Quot, ``Quot.mk, ``Quot.lift, ``Quot.ind]
+
 elab "#formal_export " nonce:str : command => do
   let env ← getEnv
   let locals := env.constants.map₂.toList
   let imported (n : Name) := (env.getModuleIdxFor? n).isSome
-  let literals := [``Nat, ``Char.ofNat, ``String.ofList].filter imported
+  let literals := exportedAlways.filter imported
   let seen : NameHashSet := locals.foldl (init := literals.foldl NameHashSet.insert {})
     fun seen (_, info) =>
       info.getUsedConstantsAsSet.toList.foldl (init := seen) fun seen n =>
@@ -169,6 +172,48 @@ def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment
             ("uses", Json.arr (uses.map (Json.str ∘ user)))]
     return shown
 
+def recursorsOf (env : Environment) (roots : List Name) : NameMap NameSet := Id.run do
+  let mut seen : NameSet := {}
+  let mut found : NameMap NameSet := {}
+  let mut todo := roots ++ exportedAlways
+  repeat
+    match todo with
+    | [] => break
+    | name :: rest =>
+      todo := rest
+      if seen.contains name then continue
+      seen := seen.insert name
+      let some info := env.find? name | continue
+      todo := info.getUsedConstantsAsSet.toList ++ todo
+      match info with
+      | .inductInfo v =>
+        let mut recs : NameSet := {}
+        for i in v.all do
+          recs := recs.insert (i ++ `rec)
+          let mut n := 1
+          while env.contains (i ++ .mkSimple s!"rec_{n}") do
+            recs := recs.insert (i ++ .mkSimple s!"rec_{n}")
+            n := n + 1
+        for i in v.all do found := found.insert i recs
+        todo := v.all ++ v.ctors ++ recs.toList ++ todo
+      | .ctorInfo v => todo := v.induct :: todo
+      | .recInfo v =>
+        todo := v.rules.foldl (fun acc r => r.rhs.getUsedConstants.toList ++ acc) v.all ++ todo
+      | _ => pure ()
+  return found
+
+def fullExport (checked : Kernel.Environment) (roots : List Name) : IO String := do
+  let env := Environment.ofKernelEnv checked
+  let buffer ← IO.mkRef {}
+  let dump : LeanExport.M Unit := do
+    modify fun st => { st with recursorMap := recursorsOf env roots }
+    LeanExport.dumpMetadata
+    for name in roots do
+      modify fun st => { st with noMDataExprs := {} }
+      LeanExport.dumpConstant name
+  IO.withStdout (IO.FS.Stream.ofBuffer buffer) (LeanExport.M.run env dump)
+  return String.fromUTF8! (← buffer.get).data
+
 syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* : command
 
 @[command_elab formalRecheck] def elabRecheck : CommandElab := fun stx => do
@@ -186,7 +231,10 @@ syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* :
   for (scope, prefix?) in scopes do
     let (found, replayed) ← problems env fresh order prefix? (named.map (·.toName)) properties
     let shown ← match replayed with
-      | some (checked, vouched) => proved fresh checked vouched
+      | some (checked, vouched) =>
+        if found.isEmpty then
+          logInfo m!"formal-replay {nonce} {scope}\n{← fullExport checked vouched}"
+        proved fresh checked vouched
       | none => pure #[]
     verdicts := verdicts.push
       (scope, Json.mkObj [("problems", Json.arr (found.map Json.str)), ("proved", Json.arr shown)])
