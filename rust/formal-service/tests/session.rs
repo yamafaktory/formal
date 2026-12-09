@@ -1054,6 +1054,18 @@ mod comparing {
     }
 
     #[test]
+    fn a_spec_lean_rejects_says_so_though_its_evaluation_fails_too() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let refused =
+            Sessions::default().open_spec(&Fake::rejecting(), &cache(&dir), lean_spec(&dir));
+        assert!(
+            matches!(refused, Err(CompareError::Rejected(_))),
+            "{:?}",
+            refused.map(|_| ())
+        );
+    }
+
+    #[test]
     fn a_spec_lean_cannot_evaluate_opens_no_session() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
