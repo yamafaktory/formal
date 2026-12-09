@@ -516,6 +516,24 @@ main > .chapter:last-child {
   margin-right: auto;
 }
 
+@media (min-width: 861px) and (max-height: 760px) {
+  .hero {
+    padding-top: 1rem;
+  }
+
+  .label {
+    margin-bottom: 0.8rem;
+  }
+
+  .lead {
+    margin: 1rem 0 1.5rem;
+  }
+
+  .install {
+    margin-bottom: 1.5rem;
+  }
+}
+
 @media (max-width: 860px) {
   .bar nav {
     gap: 1rem;

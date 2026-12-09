@@ -71,15 +71,20 @@ fn con_ron_accepts_a_true_export_and_refuses_a_changed_one() {
     let replay = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/replay");
     let read = |name: &str| fs::read_to_string(replay.join(name)).expect("the fixture is readable");
     let timeout = Duration::from_secs(30);
-    assert_eq!(runner.independent(&read("two.ndjson"), timeout), None);
-    let refused = runner
-        .independent(&read("five.ndjson"), timeout)
-        .expect("con-ron refuses 2 + 2 = 5");
-    assert!(
-        refused.starts_with("con-ron, a kernel written apart from Lean's, refuses it: ")
-            && refused.contains("Small.two"),
-        "{refused}"
-    );
+    for (true_export, changed, at) in [
+        ("two.ndjson", "five.ndjson", "Small.two"),
+        ("projection.ndjson", "other.ndjson", "Other.n"),
+    ] {
+        assert_eq!(runner.independent(&read(true_export), timeout), None);
+        let refused = runner
+            .independent(&read(changed), timeout)
+            .expect("con-ron refuses the changed export");
+        assert!(
+            refused.starts_with("con-ron, a kernel written apart from Lean's, refuses it: ")
+                && refused.contains(at),
+            "{refused}"
+        );
+    }
 }
 
 #[test]

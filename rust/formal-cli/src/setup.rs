@@ -290,7 +290,7 @@ pub(crate) fn install_lean(
         build_repl(paths, toolchain, prompt);
         return true;
     }
-    paths.has_mathlib() || build_plausible(paths, toolchain, prompt)
+    paths.has_mathlib() || build_core(paths, toolchain, prompt)
 }
 
 fn has_warmup(paths: &Paths) -> bool {
@@ -319,11 +319,46 @@ pub(crate) fn pinned(manifest: &str, package: &str) -> Option<(String, String)> 
     ))
 }
 
-fn build_plausible(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) -> bool {
+struct Package {
+    name: &'static str,
+    target: &'static str,
+    purpose: &'static str,
+}
+
+const PLAUSIBLE: Package = Package {
+    name: "plausible",
+    target: "Plausible",
+    purpose: "Building Plausible, which searches for counterexamples...",
+};
+
+const REPL: Package = Package {
+    name: "REPL",
+    target: "repl",
+    purpose: "Building the Lean REPL, which keeps Lean loaded between checks...",
+};
+
+fn build_core(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) -> bool {
+    if !build_package(paths, toolchain, prompt, &PLAUSIBLE) {
+        return false;
+    }
+    if !repl_bin(&paths.lean_project_dir).is_file()
+        && !build_package(paths, toolchain, prompt, &REPL)
+    {
+        prompt.say("  The Lean REPL is not built — proofs will be checked cold, which is slower.");
+    }
+    true
+}
+
+fn build_package(
+    paths: &Paths,
+    toolchain: &Toolchain,
+    prompt: &dyn Prompt,
+    package: &Package,
+) -> bool {
     let project = &paths.lean_project_dir;
     let manifest = fs::read_to_string(project.join("lake-manifest.json")).unwrap_or_default();
-    let Some((url, rev)) = pinned(&manifest, "plausible") else {
-        prompt.say("lake-manifest.json pins no plausible.");
+    let Some((url, rev)) = pinned(&manifest, package.name) else {
+        prompt.say(&format!("lake-manifest.json pins no {}.", package.name));
         return false;
     };
     let Some(git) = toolchain.which("git") else {
@@ -335,8 +370,9 @@ fn build_plausible(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) ->
         return false;
     };
 
-    prompt.say("Building Plausible, which searches for counterexamples...");
-    let package = project.join(".lake/packages/plausible");
+    prompt.say(package.purpose);
+    let target = package.target;
+    let package = project.join(".lake/packages").join(package.name);
     let destination = package.to_string_lossy();
     if !package.join(".git").exists()
         && !run(
@@ -357,7 +393,7 @@ fn build_plausible(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) ->
     }
     let mut build = Command::new(lake);
     build
-        .args(["build", "Plausible"])
+        .args(["build", target])
         .current_dir(&package)
         .env_clear()
         .envs(toolchain.env());
@@ -365,7 +401,7 @@ fn build_plausible(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt) ->
         build.env("ELAN_TOOLCHAIN", version);
     }
     if !build.status().is_ok_and(|status| status.success()) {
-        prompt.say("  Failed: lake build Plausible");
+        prompt.say(&format!("  Failed: lake build {target}"));
         return false;
     }
     true
@@ -760,14 +796,28 @@ mod tests {
         }
 
         #[test]
-        fn a_plain_setup_builds_plausible_and_nothing_else() {
+        fn a_plain_setup_builds_plausible_and_the_repl_and_nothing_else() {
             let machine = Machine::with_lake("exit 0");
             assert!(machine.install(false));
             let ran = machine.ran();
-            let lake: Vec<&str> = ran.lines().filter(|l| l.starts_with("lake")).collect();
-            assert_eq!(lake.len(), 1, "{ran}");
-            assert!(lake[0].starts_with("lake build Plausible"), "{ran}");
-            assert!(ran.contains("git clone"), "{ran}");
+            let lake: Vec<&str> = ran
+                .lines()
+                .filter(|l| l.starts_with("lake"))
+                .map(str::trim_end)
+                .collect();
+            assert_eq!(lake, ["lake build Plausible", "lake build repl"], "{ran}");
+            assert_eq!(ran.matches("git clone").count(), 2, "{ran}");
+        }
+
+        #[test]
+        fn a_repl_that_does_not_build_leaves_the_proofs_to_a_cold_lean() {
+            let machine = Machine::with_lake("[ \"$2\" != repl ]");
+            assert!(machine.install(false));
+            assert!(
+                machine.ran().contains("lake build repl"),
+                "{}",
+                machine.ran()
+            );
         }
 
         #[test]

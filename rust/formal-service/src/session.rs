@@ -16,6 +16,7 @@ use std::{
         Arc,
         Mutex,
     },
+    thread,
     time::{
         Duration,
         Instant,
@@ -481,7 +482,7 @@ impl Session {
 
     /// Prove each property in `ids` that has no accepted proof with formal's own
     /// tactics, and keep what they prove.
-    pub fn prove<V: Verifier>(
+    pub fn prove<V: Verifier + Sync>(
         &mut self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
@@ -564,7 +565,7 @@ impl Session {
         None
     }
 
-    fn settle<V: Verifier>(
+    fn settle<V: Verifier + Sync>(
         &self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
@@ -572,57 +573,59 @@ impl Session {
         candidates: &[&str],
         open: &[&str],
     ) -> Settling {
-        let explored = |name: &str| {
+        let (explored, unexplored): (Vec<&str>, Vec<&str>) = open.iter().partition(|name| {
             let id = spec.always(name);
             self.bounded.iter().any(|bound| bound.id == id)
+        });
+        let (refuted, guessed, waited) = thread::scope(|scope| {
+            let search = scope.spawn(|| refutations(checker, cache, spec, &unexplored));
+            let guessed = learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET);
+            let learned_at = Instant::now();
+            let refuted = search
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (refuted, guessed, learned_at.elapsed())
+        });
+        let refuted_names: Vec<&str> = refuted.iter().map(|(name, _)| *name).collect();
+        let Learning {
+            proved,
+            learned,
+            waiting,
+            until,
+            skipped,
+        } = if refuted.is_empty() {
+            Learning {
+                until: guessed.until + waited,
+                ..guessed
+            }
+        } else {
+            checker.resume_learning();
+            learning(
+                checker,
+                cache,
+                spec,
+                candidates,
+                open,
+                &refuted_names,
+                LEARNING_BUDGET,
+            )
         };
-        let refuted: Vec<Refutation> = open
-            .iter()
-            .filter(|name| !explored(name))
-            .filter_map(|name| Some((*name, broken_by(checker, cache, spec, name)?)))
+        for key in &skipped {
+            unsettled(cache, key);
+        }
+        let symbolic = waiting
+            .into_iter()
+            .filter(|name| !explored.contains(name))
+            .filter_map(|name| survived(checker, cache, spec, name, until))
+            .collect();
+        let refuted = refuted
+            .into_iter()
             .map(|(name, found)| Refutation {
                 id: spec.always(name),
                 counterexample: vec![format!("actions := {}", found.trace)],
                 issue: "Lean proves that the invariant does not hold after these actions"
                     .to_string(),
             })
-            .collect();
-        let stands = |name: &&str| refuted.iter().all(|found| found.id != spec.always(name));
-        let standing: Vec<&str> = candidates.iter().copied().filter(stands).collect();
-        let mut waiting: Vec<&str> = open.iter().copied().filter(stands).collect();
-        let mut groups: Vec<Vec<&str>> = std::iter::once(standing)
-            .chain(waiting.iter().map(|name| vec![*name]))
-            .collect();
-        groups.dedup();
-        let until = Instant::now() + LEARNING_BUDGET;
-        let mut proved: Vec<Outcome> = Vec::new();
-        let mut learned = Vec::new();
-        let tries = [Clauses::Plain, Clauses::Existential]
-            .into_iter()
-            .flat_map(|kind| {
-                let until = Instant::now() + LEARNING_BUDGET;
-                groups.iter().map(move |group| (kind, group, until))
-            });
-        for (kind, group, until) in tries {
-            if !group.iter().any(|name| waiting.contains(name)) {
-                continue;
-            }
-            let (outcomes, helpers) = by_learning(checker, cache, spec, group, kind, until);
-            for outcome in outcomes {
-                let before = waiting.len();
-                waiting.retain(|name| spec.always(name) != outcome.id);
-                if waiting.len() < before {
-                    proved.push(outcome);
-                }
-            }
-            learned.extend(helpers);
-            learned.sort();
-            learned.dedup();
-        }
-        let symbolic = waiting
-            .into_iter()
-            .filter(|name| !explored(name))
-            .filter_map(|name| survived(checker, cache, spec, name, until))
             .collect();
         Settling {
             proved,
@@ -962,6 +965,85 @@ pub fn induct<V: Verifier>(
     (not_inductive, together)
 }
 
+fn refutations<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    names: &[&'a str],
+) -> Vec<(&'a str, Broken)> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let found = broken_by(checker, cache, spec, name)?;
+            checker.stop_learning();
+            Some((*name, found))
+        })
+        .collect()
+}
+
+struct Learning<'a> {
+    proved: Vec<Outcome>,
+    learned: Vec<String>,
+    waiting: Vec<&'a str>,
+    until: Instant,
+    skipped: Vec<String>,
+}
+
+fn learning<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    candidates: &[&'a str],
+    open: &[&'a str],
+    refuted: &[&str],
+    budget: Duration,
+) -> Learning<'a> {
+    let stands = |name: &&str| !refuted.contains(name);
+    let standing: Vec<&str> = candidates.iter().copied().filter(stands).collect();
+    let mut waiting: Vec<&str> = open.iter().copied().filter(stands).collect();
+    let mut groups: Vec<Vec<&str>> = std::iter::once(standing)
+        .chain(waiting.iter().map(|name| vec![*name]))
+        .collect();
+    groups.dedup();
+    let until = Instant::now() + budget;
+    let mut proved: Vec<Outcome> = Vec::new();
+    let mut learned = Vec::new();
+    let mut skipped = Vec::new();
+    let tries = [Clauses::Plain, Clauses::Existential]
+        .into_iter()
+        .flat_map(|kind| {
+            let until = Instant::now() + budget;
+            groups.iter().map(move |group| (kind, group, until))
+        });
+    for (kind, group, until) in tries {
+        if checker.learning_stopped() {
+            break;
+        }
+        if !group.iter().any(|name| waiting.contains(name)) {
+            continue;
+        }
+        let (outcomes, helpers) =
+            by_learning(checker, cache, spec, group, kind, until, &mut skipped);
+        for outcome in outcomes {
+            let before = waiting.len();
+            waiting.retain(|name| spec.always(name) != outcome.id);
+            if waiting.len() < before {
+                proved.push(outcome);
+            }
+        }
+        learned.extend(helpers);
+        learned.sort();
+        learned.dedup();
+    }
+    Learning {
+        proved,
+        learned,
+        waiting,
+        until,
+        skipped,
+    }
+}
+
 fn broken_by<V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
@@ -1009,18 +1091,24 @@ fn by_learning<V: Verifier>(
     invariants: &[&str],
     kind: Clauses,
     until: Instant,
+    skipped: &mut Vec<String>,
 ) -> (Vec<Outcome>, Vec<String>) {
     let what = format!("learned {kind:?}");
     let key = versioned(spec, &what, &invariants.join(" "));
-    let learned = remembered(cache, &key, || {
-        if Instant::now() > until {
-            return Settled {
-                found: Vec::new(),
-                by_lean: false,
-            };
+    let learned = match fresh(cache, &key) {
+        Some(found) => found,
+        None if Instant::now() > until => {
+            skipped.push(key);
+            Vec::new()
         }
-        checker.learned(spec, invariants, kind)
-    });
+        None => {
+            let settled = checker.learned(spec, invariants, kind);
+            if checker.learning_stopped() {
+                return (Vec::new(), Vec::new());
+            }
+            kept(cache, &key, settled)
+        }
+    };
     let Some((extended, definitions)) = spec.with_learned(&learned) else {
         return (Vec::new(), Vec::new());
     };
@@ -1054,16 +1142,32 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+fn unsettled(cache: &ProofCache, key: &str) {
+    let entry = Remembered {
+        found: Vec::<String>::new(),
+        until: Some(now() + UNSETTLED_FOR.as_secs()),
+    };
+    cache.save(key, &entry);
+}
+
+fn fresh<T: serde::de::DeserializeOwned>(cache: &ProofCache, key: &str) -> Option<T> {
+    cache
+        .load::<Remembered<T>>(key)
+        .filter(|known| known.until.is_none_or(|until| now() < until))
+        .map(|known| known.found)
+}
+
 fn remembered<T>(cache: &ProofCache, key: &str, ask: impl FnOnce() -> Settled<T>) -> T
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
-    if let Some(known) = cache.load::<Remembered<T>>(key)
-        && known.until.is_none_or(|until| now() < until)
-    {
-        return known.found;
+    if let Some(found) = fresh(cache, key) {
+        return found;
     }
-    let settled = ask();
+    kept(cache, key, ask())
+}
+
+fn kept<T: serde::Serialize>(cache: &ProofCache, key: &str, settled: Settled<T>) -> T {
     let entry = Remembered {
         found: settled.found,
         until: (!settled.by_lean).then(|| now() + UNSETTLED_FOR.as_secs()),
@@ -1641,5 +1745,106 @@ impl Sessions {
 impl Default for Sessions {
     fn default() -> Self {
         Self::new(DEFAULT_TTL)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const MACHINE: &str = "namespace M\n\ninductive Action where\n  | up\n\nstructure State where\n  n : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .up => ⟨s.n + 1⟩\n\ndef a (s : State) : Prop := 0 ≤ s.n\n\ndef b (s : State) : Prop := s.n < 5\n\nend M\n";
+
+    #[derive(Default)]
+    struct Failing {
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Verifier for Failing {
+        fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+            self.asked
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            LeanResult::default()
+        }
+
+        fn verify_batch(
+            &self,
+            _entries: &mut [formal_lean::verifier::BatchEntry],
+            _timeout: Option<Duration>,
+        ) -> Option<Vec<(String, LeanResult)>> {
+            None
+        }
+
+        fn recheck(
+            &self,
+            result: LeanResult,
+            _lean_code: &str,
+            _spec: Option<(&str, &str)>,
+            _timeout: Option<Duration>,
+        ) -> LeanResult {
+            result
+        }
+
+        fn recheck_batch(
+            &self,
+            results: Vec<(String, LeanResult)>,
+            _timeout: Option<Duration>,
+        ) -> Vec<(String, LeanResult)> {
+            results
+        }
+    }
+
+    fn machine(dir: &TempDir) -> (LeanSpec, ProofCache) {
+        let path = dir.path().join("M.lean");
+        std::fs::write(&path, MACHINE).expect("writable");
+        let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+        (spec, cache)
+    }
+
+    fn table() -> &'static formal_core::hints::Table {
+        formal_core::hints::Table::shipped().expect("the shipped table is valid")
+    }
+
+    #[test]
+    fn a_stopped_learning_asks_lean_nothing_and_caches_nothing() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (spec, cache) = machine(&dir);
+        let failing = Failing::default();
+        let checker = Checker::new(&failing, table());
+        checker.stop_learning();
+        let names = ["a", "b"];
+        let learned = learning(
+            &checker,
+            &cache,
+            &spec,
+            &names,
+            &names,
+            &[],
+            LEARNING_BUDGET,
+        );
+        assert_eq!(failing.asked.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(learned.waiting, names);
+        assert_eq!(learned.skipped, Vec::<String>::new());
+        let key = versioned(&spec, "learned Plain", "a b");
+        assert!(cache.load::<Remembered<Vec<String>>>(&key).is_none());
+    }
+
+    #[test]
+    fn a_learning_past_its_budget_leaves_the_cache_to_the_caller() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (spec, cache) = machine(&dir);
+        let failing = Failing::default();
+        let checker = Checker::new(&failing, table());
+        let names = ["a", "b"];
+        let learned = learning(&checker, &cache, &spec, &names, &names, &[], Duration::ZERO);
+        assert_eq!(learned.skipped.len(), 6, "{:?}", learned.skipped);
+        for key in &learned.skipped {
+            assert!(
+                cache.load::<Remembered<Vec<String>>>(key).is_none(),
+                "{key}"
+            );
+        }
     }
 }

@@ -367,8 +367,10 @@ A run does more than check proofs, in this order:
    together. It drops each invariant Lean rejects until the rest hold. It tries its tactics
    on each other property, and on a reachability property it tries the walk's trace first.
 8. For an invariant still open, **formal** searches for a trace that Lean proves breaks it, when
-   the walk did not bound the invariant. Then it learns invariants that Lean proves together
-   with it. When none suffice, it proves that the invariant holds for a number of actions.
+   the walk did not bound the invariant. At the same time, it learns invariants that Lean
+   proves together with it. When the search breaks an invariant, **formal** stops that
+   learning, throws it away and learns again without the broken invariant. When no learned invariant suffices, it proves
+   that the invariant holds for a number of actions.
 
 A spec that Lean rejects ends the run with exit code 2. Most steps run Lean, and the last
 two run it many times, so a spec takes seconds. The cache keeps each answer Lean gave, so a
@@ -1144,7 +1146,7 @@ reads.
 | `SESSION_TTL_MINUTES` | How long an idle session lives (default `60`) |
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
-| `FORMAL_WARM` | How many Lean processes keep Mathlib loaded: `on` or unset for one, a number for more, `off` for none |
+| `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |
@@ -1172,14 +1174,32 @@ Measured on one machine (Mathlib v4.29.0, 20 cores):
 | `exact?` premise search | 7.0 s every time | 5 s once, then about 25 ms |
 | One `POST /check`: three proofs, one recovered | 13.9 to 16.7 s | 1.2 s (5.9 s on the first request) |
 
-A warm process takes a proof only when its sole import is `import Mathlib`. Any other
-proof runs cold, as before. Warm checks share a process, so code run by one proof could
-write a false answer for the next. That is one more reason **formal** refuses proofs that can
-run code. Every warm check starts from the same Mathlib environment, so declarations do
-not carry over from one check to the next.
+A warm process reads one header, and takes a proof only when the proof has that header.
+There are five headers: `import Mathlib`, no import, and one import of a module that
+**formal** imports in the files it writes: `FormalGround`, `FormalLearn` or `Plausible`.
+Any other header runs cold, and so does any file that runs code. Warm checks share a
+process, so code run by one proof could write a false answer for the next. That is one more
+reason **formal** refuses proofs that can run code. Every warm check starts from the same
+environment, so declarations do not carry over from one check to the next.
 
-A warm process runs one check at a time. `FORMAL_WARM=3` keeps three, and each check
-takes a free one. When all of them are busy, the check runs cold instead of waiting. In a
+The server starts the processes for `import Mathlib` at once, and those for any other header
+on first use. `formal check` on a spec without imports starts the processes for its own files
+in the background at its first Lean run. A check that needs a process before it is ready
+starts it itself. A cached run starts none. A warm process elaborates the theorems of a file
+in parallel, as a cold Lean does.
+
+Measured on the machines of `tests/fixtures/machines/`, without the cache, Lean 4.35.0 on
+20 cores:
+
+| Spec | Every file cold | Warm |
+|---|---|---|
+| Lockserv | 17.0 s | 13.4 s |
+| ShardedKv | 34.0 s | 28.7 s |
+| TwoPhaseCommit | 6.9 s | 6.7 s |
+| RicartAgrawala | 4.9 s | 2.7 s |
+
+A warm process runs one check at a time. `FORMAL_WARM=3` keeps three for each header, and
+each check takes a free one. When all of them are busy, the check runs cold instead of waiting. In a
 test with three requests at the same moment, one process sent one request cold (2.9 s).
 Three processes kept all three warm (0.12 s or less).
 
@@ -1192,10 +1212,11 @@ Three processes kept all three warm (0.12 s or less).
   replaces it after 1,000 checks.
 
 `formal status` shows whether warm checking is on. Without the REPL, **formal** says so once
-and checks everything cold. `formal setup --mathlib` builds the REPL. For a Lean project that an
-older **formal** created, setup first adds the REPL to `lakefile.toml`, at the tag that
-matches the project's `lean-toolchain`. It changes nothing else and downloads nothing from
-Mathlib.
+for each header and checks everything cold. `formal setup` builds the REPL, with or without
+`--mathlib`. Without Mathlib, it clones the REPL at the tag the manifest pins and builds it
+there, as it does Plausible. For a Lean project that an older **formal** created,
+`formal setup --mathlib` first adds the REPL to `lakefile.toml`, at the tag that matches the
+project's `lean-toolchain`. It changes nothing else and downloads nothing from Mathlib.
 
 ### Proof cache
 

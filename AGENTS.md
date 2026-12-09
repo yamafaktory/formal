@@ -242,8 +242,12 @@ For an invariant left unproved and unexplored, `LeanSpec::finite` searches a sof
 the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. In that copy each `def` is an
 `abbrev`, so that Lean can decide a guard that uses a helper predicate. The search file assumes
 those instances with an axiom of its own, so the search is only a guess: `LeanSpec::refuted_by` states the
-negation over the real spec, and the trace counts only when Lean proves it. When none does,
-formal learns invariants for it. Before the learner, `LeanSpec::history` reads `step` through
+negation over the real spec, and the trace counts only when Lean proves it. The learner runs at
+the same time, as if the search refutes nothing. When the search refutes an invariant, it stops
+the learner at its next Lean run (`Checker::stop_learning`). `Session::settle` then drops what
+the learner found and learns again without that invariant. A stopped learner caches nothing,
+and a learner past its budget leaves its cache entries to `settle`, which writes those of the
+result it keeps. When the search refutes none, formal keeps what the learner found. Before the learner, `LeanSpec::history` reads `step` through
 `#formal_history` in `FormalLearn`. It proposes that a field holds what a step wrote only when the
 step's guard held, and that a step guarded by a flag it sets writes once. `Checker::learned` keeps
 the ones Lean proves by induction together with the invariant, and stops when the invariant holds.
