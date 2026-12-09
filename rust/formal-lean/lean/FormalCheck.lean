@@ -169,10 +169,13 @@ def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment
             ("uses", Json.arr (uses.map (Json.str ∘ user)))]
     return shown
 
+def exportedAlways : List Name :=
+  [``Nat, ``Char.ofNat, ``String.ofList, ``Eq, `Quot, ``Quot.mk, ``Quot.lift, ``Quot.ind]
+
 def recursorsOf (env : Environment) (roots : List Name) : NameMap NameSet := Id.run do
   let mut seen : NameSet := {}
   let mut found : NameMap NameSet := {}
-  let mut todo := roots
+  let mut todo := roots ++ exportedAlways
   repeat
     match todo with
     | [] => break
@@ -228,10 +231,11 @@ syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* :
   for (scope, prefix?) in scopes do
     let (found, replayed) ← problems env fresh order prefix? (named.map (·.toName)) properties
     let shown ← match replayed with
-      | some (checked, vouched) => proved fresh checked vouched
+      | some (checked, vouched) =>
+        if found.isEmpty then
+          logInfo m!"formal-replay {nonce} {scope}\n{← fullExport checked vouched}"
+        proved fresh checked vouched
       | none => pure #[]
-    if let (true, some (checked, vouched)) := (found.isEmpty, replayed) then
-      logInfo m!"formal-replay {nonce} {scope}\n{← fullExport checked vouched}"
     verdicts := verdicts.push
       (scope, Json.mkObj [("problems", Json.arr (found.map Json.str)), ("proved", Json.arr shown)])
   logInfo m!"formal-recheck {nonce} {(Json.mkObj verdicts.toList).compress}"

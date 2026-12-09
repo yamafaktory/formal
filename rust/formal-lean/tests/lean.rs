@@ -40,6 +40,30 @@ fn runner() -> Option<Runner> {
 }
 
 #[test]
+fn the_full_export_is_the_one_lean_s_exporter_writes() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let compared = runner.verify(
+        "import FormalCheck\n\n\
+         theorem Small.two : 2 + 2 = 4 := rfl\n\
+         theorem Small.quot : Nonempty (Quot (fun (_ _ : Nat) => True)) := ⟨Quot.mk _ 3⟩\n\
+         theorem Small.text : \"ab\".length = 2 := by decide\n\
+         open Lean Elab Command in\n\
+         #eval show CommandElabM Unit from do\n  \
+           let env ← getEnv\n  \
+           for root in [`Small.two, `Small.quot, `Small.text] do\n    \
+             let ours ← FormalCheck.fullExport env.toKernelEnv [root]\n    \
+             let buffer ← IO.mkRef {}\n    \
+             IO.withStdout (IO.FS.Stream.ofBuffer buffer) (LeanExport.dumpEnv env (some [root]))\n    \
+             unless ours == String.fromUTF8! (← buffer.get).data do\n      \
+               throwError s!\"{root} differs\"\n",
+        None,
+    );
+    assert!(compared.success, "{:?}", compared.errors);
+}
+
+#[test]
 fn con_ron_accepts_a_true_export_and_refuses_a_changed_one() {
     let Some(runner) = runner() else {
         return;

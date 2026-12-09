@@ -124,7 +124,11 @@ const UNEXPORTED: &str = "the check reported no declarations to check again";
 
 const KERNEL: &str = "con-ron";
 
+const RECHECK_COMMANDS: u32 = 20;
+
 const KERNEL_REFUSED: &str = "con-ron, a kernel written apart from Lean's, refuses it: ";
+
+const KERNEL_UNREAD: &str = "con-ron could not read the export of this proof: ";
 
 const NO_KERNEL: &str = "the toolchain has no con-ron to replay the proof in — run: formal setup";
 
@@ -165,6 +169,21 @@ impl Verdict {
     }
 }
 
+fn kernel_problem(ran: &Captured, timeout: Duration) -> Option<String> {
+    let said = format!("{}\n{}", ran.stdout, ran.stderr);
+    let reason = said
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("no reason given");
+    match ran.code {
+        _ if ran.timed_out => Some(format!("{KERNEL} took more than {}s", timeout.as_secs())),
+        Some(0) => None,
+        Some(1) => Some(format!("{KERNEL_REFUSED}{reason}")),
+        _ => Some(format!("{KERNEL_UNREAD}{reason}")),
+    }
+}
+
 fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Verdict> {
     let marker = format!("formal-recheck {nonce} ");
     let replay = format!("formal-replay {nonce} ");
@@ -172,7 +191,7 @@ fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Verdict
         .lines()
         .filter_map(|line| serde_json::from_str::<audit::Message>(line).ok());
     let mut verdicts: Option<BTreeMap<String, Verdict>> = None;
-    let mut exports = BTreeMap::new();
+    let mut exports: BTreeMap<String, String> = BTreeMap::new();
     let mut errors = Vec::new();
     for message in messages {
         match message.severity.as_str() {
@@ -197,7 +216,7 @@ fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Verdict
         .map(|scope| match &verdicts {
             _ if !errors.is_empty() => Verdict::failed(errors.clone()),
             Some(verdicts) => verdicts.get(scope).map_or_else(silent, |verdict| Verdict {
-                export: exports.get(scope).cloned(),
+                export: exports.remove(scope),
                 ..verdict.clone()
             }),
             None => silent(),
@@ -618,7 +637,7 @@ impl Runner {
     #[must_use]
     pub fn with_warm(mut self, processes: usize) -> Self {
         self.warm = Warm::new(processes);
-        self.recheck_warm = Warm::new(processes.min(1));
+        self.recheck_warm = Warm::new(processes.min(1)).with_max_commands(RECHECK_COMMANDS);
         self
     }
 
@@ -1001,7 +1020,8 @@ impl Runner {
         scopes: &[String],
         timeout: Option<Duration>,
     ) -> Vec<Verdict> {
-        let timeout = timeout.unwrap_or(self.timeout);
+        let each = u32::try_from(scopes.len()).unwrap_or(u32::MAX).max(1);
+        let timeout = timeout.unwrap_or(self.timeout).saturating_mul(each);
         let ran = self.try_problems(exported, spec, scopes, timeout);
         ran.unwrap_or_else(|e| vec![Verdict::failed(vec![e.to_string()]); scopes.len()])
     }
@@ -1131,10 +1151,13 @@ impl Runner {
             env,
             LEAN_ENV_TIMEOUT,
         )?;
-        Ok(self
-            .prefix
-            .get_or_init(|| PathBuf::from(asked.stdout.trim()))
-            .clone())
+        let prefix = asked.stdout.trim();
+        if asked.code != Some(0) || prefix.is_empty() {
+            return Err(RunError::NoAudit(
+                "lean could not name its toolchain".into(),
+            ));
+        }
+        Ok(self.prefix.get_or_init(|| PathBuf::from(prefix)).clone())
     }
 
     /// Why con-ron, a kernel written apart from Lean's, refuses `export`, or nothing when it
@@ -1157,18 +1180,7 @@ impl Runner {
             .wrap_program(&[kernel.as_os_str(), told.path().as_os_str()], &dir)?;
         self.note_unconfined();
         let ran = run_command(&wrapped.argv, &dir, &BTreeMap::new(), timeout)?;
-        Ok(if ran.timed_out {
-            Some(format!("{KERNEL} took more than {}s", timeout.as_secs()))
-        } else if ran.code == Some(0) {
-            None
-        } else {
-            let said = format!("{}\n{}", ran.stdout, ran.stderr);
-            let last = said.lines().rev().find(|line| !line.trim().is_empty());
-            Some(format!(
-                "{KERNEL_REFUSED}{}",
-                last.unwrap_or("no reason given")
-            ))
-        })
+        Ok(kernel_problem(&ran, timeout))
     }
 
     fn build(&self, program: &str, timeout: Duration) -> Result<Option<Program>, RunError> {
@@ -1306,6 +1318,36 @@ mod tests {
                 vec!["unknown constant".to_string()],
                 vec!["unknown constant".to_string()]
             ]
+        );
+    }
+
+    #[test]
+    fn con_ron_s_exit_code_says_whether_it_refused_or_could_not_read() {
+        let ran = |code: Option<i32>, timed_out: bool| Captured {
+            code,
+            stdout: "con-ron: rejected: type mismatch in theorem t\n".to_string(),
+            stderr: String::new(),
+            timed_out,
+        };
+        let timeout = Duration::from_secs(30);
+        assert_eq!(kernel_problem(&ran(Some(0), false), timeout), None);
+        assert_eq!(
+            kernel_problem(&ran(Some(1), false), timeout).as_deref(),
+            Some(
+                "con-ron, a kernel written apart from Lean's, refuses it: \
+                 con-ron: rejected: type mismatch in theorem t"
+            )
+        );
+        assert_eq!(
+            kernel_problem(&ran(Some(2), false), timeout).as_deref(),
+            Some(
+                "con-ron could not read the export of this proof: \
+                 con-ron: rejected: type mismatch in theorem t"
+            )
+        );
+        assert_eq!(
+            kernel_problem(&ran(None, true), timeout).as_deref(),
+            Some("con-ron took more than 30s")
         );
     }
 

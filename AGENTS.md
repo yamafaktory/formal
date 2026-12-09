@@ -138,7 +138,8 @@ proof that declares a theorem the second Lean did not confirm. In a batch it ans
 `Batch<n>`, with a replay of its own. When the second Lean confirms a scope, it prints the full
 export of what it confirmed, down to the prelude (`fullExport`). `Runner::independent` replays
 that text in con-ron, from the `bin` of Lean's toolchain, and a proof passes only when con-ron
-accepts it too. A proof that formal writes from the spec alone holds no
+accepts it too. The warm REPL keeps each export it printed, so the recheck Lean starts again
+after 20 checks. A batch gets one second check timeout for each `Batch<n>`. A proof that formal writes from the spec alone holds no
 code from anyone else and is not checked again. The cache keeps a verified proof under
 `ProofCache::save_trusted`, stamped with the digest of `FormalCheck`, and a proof without that
 stamp is checked again. `FormalCheck` declares no keyword but its two commands, because every
