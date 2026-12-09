@@ -162,7 +162,7 @@ fn warm_lean(env: &Env, paths: &Paths) -> String {
             format!("on ({processes} processes per header)")
         }
     } else {
-        "REPL not built — run: formal setup --mathlib".to_string()
+        "REPL not built — run: formal setup".to_string()
     }
 }
 
@@ -228,10 +228,7 @@ mod tests {
         };
         assert_eq!(by_name("home"), "/srv/formal");
         assert_eq!(by_name("lean sandbox"), "off (FORMAL_SANDBOX)");
-        assert_eq!(
-            by_name("warm lean"),
-            "REPL not built — run: formal setup --mathlib"
-        );
+        assert_eq!(by_name("warm lean"), "REPL not built — run: formal setup");
     }
 
     #[test]

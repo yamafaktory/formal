@@ -666,7 +666,7 @@ impl Runner {
         let repl = repl_bin(&self.paths.lean_project_dir);
         if !repl.is_file() {
             return Err(format!(
-                "{} is not built — run: formal setup --mathlib",
+                "{} is not built — run: formal setup",
                 repl.display()
             ));
         }

@@ -1210,10 +1210,11 @@ Three processes kept all three warm (0.12 s or less).
   replaces it after 1,000 checks.
 
 `formal status` shows whether warm checking is on. Without the REPL, **formal** says so once
-and checks everything cold. `formal setup --mathlib` builds the REPL. For a Lean project that an
-older **formal** created, setup first adds the REPL to `lakefile.toml`, at the tag that
-matches the project's `lean-toolchain`. It changes nothing else and downloads nothing from
-Mathlib.
+for each header and checks everything cold. `formal setup` builds the REPL, with or without
+`--mathlib`. Without Mathlib, it clones the REPL at the tag the manifest pins and builds it
+there, as it does Plausible. For a Lean project that an older **formal** created,
+`formal setup --mathlib` first adds the REPL to `lakefile.toml`, at the tag that matches the
+project's `lean-toolchain`. It changes nothing else and downloads nothing from Mathlib.
 
 ### Proof cache
 

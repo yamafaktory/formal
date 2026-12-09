@@ -57,6 +57,7 @@ jobs:
           workspaces: rust
       - run: cargo +stable build --locked -p formal-cli --manifest-path rust/Cargo.toml
       - run: rust/target/debug/formal setup < /dev/null
+      - run: test -x "$FORMAL_HOME/lean_project/.lake/packages/REPL/.lake/build/bin/repl"
       - run: rust/target/debug/formal status | grep -E 'lean sandbox +sandbox-exec'
         shell: bash
       - run: rust/target/debug/formal check tests/fixtures/lean_spec/Demo.lean
