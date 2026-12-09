@@ -9,7 +9,10 @@ use std::{
 
 use formal_core::{
     lean_spec::LeanSpec,
-    lean_text::blank_comments,
+    lean_text::{
+        blank_comments,
+        imports,
+    },
 };
 use formal_lean::{
     env::Env,
@@ -93,6 +96,12 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
             return ExitCode::from(REFUSED);
         }
     };
+    if imports(&spec.source)
+        .iter()
+        .all(|import| import.module != "Mathlib")
+    {
+        state.runner.start_formal_leans();
+    }
     let checked = check(env, &state, paths, spec);
     let unconfined = state
         .runner

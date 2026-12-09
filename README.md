@@ -1172,11 +1172,28 @@ Measured on one machine (Mathlib v4.29.0, 20 cores):
 | `exact?` premise search | 7.0 s every time | 5 s once, then about 25 ms |
 | One `POST /check`: three proofs, one recovered | 13.9 to 16.7 s | 1.2 s (5.9 s on the first request) |
 
-A warm process takes a proof only when its sole import is `import Mathlib`. Any other
-proof runs cold, as before. Warm checks share a process, so code run by one proof could
-write a false answer for the next. That is one more reason **formal** refuses proofs that can
-run code. Every warm check starts from the same Mathlib environment, so declarations do
-not carry over from one check to the next.
+A warm process reads one header, and takes a proof only when the proof has that header.
+A header may import `Mathlib`, and the modules **formal** imports in the files it writes:
+`FormalGround`, `FormalLearn` and `Plausible`. A file with no import has a warm process of
+its own too. Any other header, and any file that runs code, runs cold. Warm checks share a
+process, so code run by one proof could write a false answer for the next. That is one more
+reason **formal** refuses proofs that can run code. Every warm check starts from the same
+environment, so declarations do not carry over from one check to the next.
+
+The server starts the processes for `import Mathlib` at once, and any other header on its
+first use. `formal check` on a spec without Mathlib starts the processes for its own files in
+the background at its first Lean run, so no check waits for them. A cached run never starts
+one. A warm process elaborates the theorems of a file in parallel, as a cold Lean does.
+
+Measured on the machines of `tests/fixtures/machines/`, without the cache, Lean 4.35.0 on
+20 cores:
+
+| Spec | Every file cold | Warm |
+|---|---|---|
+| Lockserv | 17.0 s | 13.4 s |
+| ShardedKv | 34.0 s | 28.7 s |
+| TwoPhaseCommit | 6.9 s | 6.7 s |
+| RicartAgrawala | 4.9 s | 2.7 s |
 
 A warm process runs one check at a time. `FORMAL_WARM=3` keeps three, and each check
 takes a free one. When all of them are busy, the check runs cold instead of waiting. In a

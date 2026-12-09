@@ -66,6 +66,14 @@ const CASES: &[&str] = &[
     "import Mathlib\n\ndef clamp (x : ℚ) : ℚ := max 0 (min 1 x)\n\ntheorem t (x : ℚ) : 0 ≤ clamp x := le_max_left _ _\n",
     "import Mathlib\n\ntheorem t : 1 = 1 := by exact not_a_lemma\n",
     "\nimport Mathlib\ntheorem t : 3 ∣ 12 := by decide\n",
+    "theorem t : True := trivial\n",
+    "theorem t : (1 : Nat) = 2 := by rfl\n",
+    "theorem t : (1 : Nat) = 1 := by sorry\n",
+    "theorem bad (n : Nat) : n + 1 = n := by omega\n",
+    "import FormalGround\n\ntheorem t (n : Nat) : n + 0 = n := by omega\n",
+    "import FormalGround\n\ntheorem t : (2 : Nat) = 3 := by decide\n",
+    "import FormalLearn\n\ntheorem t : True := trivial\n",
+    "import Plausible\n\ntheorem t : 1 = 2 := by exact not_a_lemma\n",
 ];
 
 #[test]
@@ -94,6 +102,28 @@ fn a_warm_check_does_not_pay_for_the_import() {
     };
     let code = "import Mathlib\n\ntheorem t (a b : ℕ) : a + b = b + a := by omega\n";
     warm.warm_up();
+
+    let started = Instant::now();
+    assert!(cold.verify(code, None).success);
+    let cold_took = started.elapsed();
+
+    let started = Instant::now();
+    assert!(warm.verify(code, None).success);
+    let warm_took = started.elapsed();
+
+    assert!(
+        warm_took * 4 < cold_took,
+        "warm {warm_took:?}, cold {cold_took:?}"
+    );
+}
+
+#[test]
+fn a_file_without_mathlib_does_not_pay_for_starting_lean_either() {
+    let Some((warm, cold)) = runners() else {
+        return;
+    };
+    let code = "import FormalGround\n\ntheorem t (a b : Nat) : a + b = b + a := by omega\n";
+    assert!(warm.verify(code, None).success);
 
     let started = Instant::now();
     assert!(cold.verify(code, None).success);

@@ -88,8 +88,10 @@ use crate::{
         sweep_stale_temps,
     },
     warm::{
+        FORMAL_HEADERS,
         Launch,
-        Warm,
+        Pools,
+        WARM_IMPORT,
         Warmed,
         repl_bin,
         warm_command,
@@ -554,8 +556,8 @@ pub struct Runner {
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
     unconfined: AtomicBool,
-    warm: Warm,
-    recheck_warm: Warm,
+    warm: Pools,
+    recheck_warm: Pools,
 }
 
 type Slot = Arc<OnceLock<Option<Arc<Program>>>>;
@@ -627,8 +629,8 @@ impl Runner {
             audit: Mutex::new(None),
             programs: Mutex::default(),
             unconfined: AtomicBool::new(false),
-            warm: Warm::new(0),
-            recheck_warm: Warm::new(0),
+            warm: Pools::new(0),
+            recheck_warm: Pools::new(0),
         }
     }
 
@@ -636,16 +638,28 @@ impl Runner {
     /// can use one.
     #[must_use]
     pub fn with_warm(mut self, processes: usize) -> Self {
-        self.warm = Warm::new(processes);
-        self.recheck_warm = Warm::new(processes.min(1)).with_max_commands(RECHECK_COMMANDS);
+        self.warm = Pools::new(processes);
+        self.recheck_warm = Pools::new(processes.min(1)).with_max_commands(RECHECK_COMMANDS);
         self
+    }
+
+    /// Start the warm Leans for the files formal writes for a spec in core Lean, in the
+    /// background, at the first Lean run this runner makes.
+    pub fn start_formal_leans(&self) {
+        self.warm.arm();
     }
 
     /// Start the warm Lean now rather than on the first check.
     pub fn warm_up(&self) {
         thread::scope(|scope| {
-            scope.spawn(|| self.warm.warm_up(|| self.warm_launch()));
-            self.recheck_warm.warm_up(|| self.warm_launch());
+            scope.spawn(|| {
+                self.warm
+                    .reading(WARM_IMPORT)
+                    .warm_up(|| self.warm_launch());
+            });
+            self.recheck_warm
+                .reading(WARM_IMPORT)
+                .warm_up(|| self.warm_launch());
         });
     }
 
@@ -877,7 +891,8 @@ impl Runner {
         }
 
         let effective = timeout.unwrap_or(self.timeout);
-        let warm = warm_command(lean_code).map(|command| audit.called_after(&command));
+        let warm =
+            warm_command(lean_code).map(|(header, command)| (header, audit.called_after(&command)));
         let (captured, warmed) =
             self.lean_on(&self.warm, warm, &audit.cold_file(lean_code), effective)?;
         if captured.timed_out {
@@ -900,13 +915,14 @@ impl Runner {
 
     fn lean_on(
         &self,
-        pool: &Warm,
-        warm: Option<String>,
+        pool: &Pools,
+        warm: Option<(String, String)>,
         cold: &str,
         timeout: Duration,
     ) -> Result<(Captured, bool), RunError> {
-        if let Some(command) = warm
-            && let Some(warmed) = pool.check(&command, timeout, || self.warm_launch())
+        self.warm.start_once(&FORMAL_HEADERS, || self.warm_launch());
+        if let Some((header, command)) = warm
+            && let Some(warmed) = pool.check(&header, &command, timeout, || self.warm_launch())
         {
             let captured = match warmed {
                 Warmed::Replied(captured) => captured,
@@ -1049,7 +1065,8 @@ impl Runner {
             || exported.header.clone(),
             |(trusted, _)| format!("{trusted}\n\n"),
         );
-        let warm = warm_command(&trusted).map(|command| format!("{command}{call}"));
+        let warm =
+            warm_command(&trusted).map(|(header, command)| (header, format!("{command}{call}")));
         let cold = format!("import {}\n{trusted}{call}", audit::CHECK_MODULE);
         let each = u32::try_from(scopes.len()).unwrap_or(u32::MAX).max(1);
         let batch = timeout.saturating_mul(each);
