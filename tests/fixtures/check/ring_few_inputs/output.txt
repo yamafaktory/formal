@@ -1,0 +1,5 @@
+· Ring.in_range  no proof: write proofs/Ring/in_range.lean declaring `theorem Ring.in_range.holds : Ring.in_range`
+✓ Ring.wrap  matches ring.py wrap
+  `%` with no guard that the divisor is not 0
+  inputs too few: `Int.fmod` for `%` gives the same answers
+0 of 1 properties hold, 1 of 1 functions match the code

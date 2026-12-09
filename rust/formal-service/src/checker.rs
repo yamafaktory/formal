@@ -289,7 +289,7 @@ fn refused(lean_code: &str) -> Option<LeanResult> {
     })
 }
 
-fn answered(result: &LeanResult) -> bool {
+pub(crate) fn answered(result: &LeanResult) -> bool {
     result
         .first_error()
         .is_some_and(|error| error.position().0.is_some_and(|line| line > 0))

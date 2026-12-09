@@ -27,6 +27,7 @@ use formal_service::{
         Status,
     },
     session::{
+        Advice,
         CompareError,
         Comparison,
         Origin,
@@ -303,6 +304,7 @@ fn render(
                 "  maybe vacuous: on each input the search drew, a hypothesis failed".to_string(),
             );
         }
+        advise(&session.too_weak, id, &mut lines);
         if let Some(bound) = session.bounded.iter().find(|bound| bound.id == id) {
             lines.push(format!(
                 "  held in every state up to depth {} ({} states)",
@@ -490,7 +492,18 @@ fn compared(
                 "· {name}  compare: {what}, then pass --answers <file> holding {{\"{name}\": [answers]}}"
             ));
         }
+        advise(&session.lints, name, lines);
+        advise(&session.too_few, name, lines);
     }
+}
+
+fn advise(advice: &[Advice], subject: &str, lines: &mut Vec<String>) {
+    lines.extend(
+        advice
+            .iter()
+            .filter(|advice| advice.subject == subject)
+            .map(|advice| format!("  {}", advice.said)),
+    );
 }
 
 fn summary(
@@ -585,6 +598,9 @@ mod tests {
             unreached: Vec::new(),
             symbolic: Vec::new(),
             learned: Vec::new(),
+            too_few: Vec::new(),
+            too_weak: Vec::new(),
+            lints: Vec::new(),
         }
     }
 
@@ -904,6 +920,43 @@ mod tests {
             "{report}"
         );
         assert!(!passed(&session, Some(&comparison)));
+    }
+
+    #[test]
+    fn advice_sits_under_its_function_and_its_property_and_fails_nothing() {
+        let mut session = session(&["R.p"]);
+        session.evaluated.push(wrap());
+        let advice = |subject: &str, said: &str| Advice {
+            subject: subject.to_string(),
+            said: said.to_string(),
+        };
+        session.lints.push(advice(
+            "R.wrap",
+            "`%` with no guard that the divisor is not 0",
+        ));
+        session.too_few.push(advice(
+            "R.wrap",
+            "inputs too few: `Int.fmod` for `%` gives the same answers",
+        ));
+        session.too_weak.push(advice(
+            "R.p",
+            "too weak: holds when R.wrap uses `Int.fmod` for `%`",
+        ));
+        session.verified.insert("R.p".to_string(), String::new());
+        let comparison = Comparison {
+            matched: vec!["R.wrap".to_string()],
+            differed: Vec::new(),
+        };
+        let report = render(&session, &[], Some(&comparison), None, &[], None);
+        assert!(
+            report.contains(
+                "\n  too weak: holds when R.wrap uses `Int.fmod` for `%`\n✓ R.wrap  matches ring.py \
+                 wrap\n  `%` with no guard that the divisor is not 0\n  inputs too few: `Int.fmod` \
+                 for `%` gives the same answers\n"
+            ),
+            "{report}"
+        );
+        assert!(passed(&session, Some(&comparison)));
     }
 
     #[test]

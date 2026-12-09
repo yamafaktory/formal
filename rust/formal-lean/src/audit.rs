@@ -70,10 +70,11 @@ fn unaudited_error() -> LeanError {
 
 pub(crate) const COMPILED: [&str; 2] = ["FormalFinite", "FormalLearn"];
 
-pub(crate) const MODULES: [(&str, &str); 5] = [
+pub(crate) const MODULES: [(&str, &str); 6] = [
     (MODULE, MODULE_SOURCE),
     (CHECK_MODULE, CHECK_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),
+    ("FormalMutate", include_str!("../lean/FormalMutate.lean")),
     ("FormalFinite", include_str!("../lean/FormalFinite.lean")),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
 ];

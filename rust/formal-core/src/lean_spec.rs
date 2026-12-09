@@ -46,6 +46,12 @@ pub const COMPARE_MARK: &str = "formal-compare";
 
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
+const MUTATION_IMPORT: &str = "FormalMutate";
+
+const MUTANT_MARK: &str = "formal-mutant ";
+
+const LINT_MARK: &str = "formal-lint ";
+
 const ENCODING: &str = "namespace FormalCompare
 scoped instance (priority := high) : Lean.ToJson Char := ⟨fun c => Lean.Json.str (String.singleton c)⟩
 scoped instance (priority := high) : Lean.ToJson (List Char) := ⟨fun s => Lean.Json.str (String.ofList s)⟩
@@ -832,6 +838,37 @@ pub struct Evaluated {
     pub inputs: Vec<serde_json::Value>,
     /// The spec's answer to each input, in the same order.
     pub answers: Vec<serde_json::Value>,
+}
+
+/// A compared function with one operation or numeral changed, and its answers on the inputs.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Mutant {
+    /// The function, as `<namespace>.<name>`.
+    pub function: String,
+    /// Which change, counted from 0 in the function.
+    pub index: u32,
+    /// The change, such as "`Int.fmod` for `%`".
+    pub said: String,
+    /// The answer of the changed function to each input.
+    pub answers: Vec<serde_json::Value>,
+}
+
+/// An operation of a compared function that Lean defines where the code may not.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Lint {
+    /// The function, as `<namespace>.<name>`.
+    pub function: String,
+    /// What the operation does.
+    pub said: String,
+}
+
+/// What the mutation file printed.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Mutation {
+    /// Each mutant that ran, in the order Lean printed them.
+    pub mutants: Vec<Mutant>,
+    /// Each lint.
+    pub lints: Vec<Lint>,
 }
 
 /// The first input on which the code and the spec disagree.
@@ -1984,6 +2021,73 @@ impl LeanSpec {
         lines.extend(replay);
         lines.extend(functions.iter().map(|function| evaluation_of(function)));
         format!("{}\n", lines.join("\n"))
+    }
+
+    /// The compared functions formal can change: each one but the machine's `run`.
+    #[must_use]
+    pub fn mutable(&self) -> Vec<&str> {
+        let run = format!("{}.run", self.namespace);
+        self.compared
+            .iter()
+            .map(|compared| compared.function.as_str())
+            .filter(|function| *function != run)
+            .collect()
+    }
+
+    /// The file that changes one operation or numeral of each of `functions` at a time and
+    /// prints the answers of each change on the function's inputs, then the lints of each.
+    #[must_use]
+    pub fn mutation(&self, functions: &[&str]) -> String {
+        let spec = self.source.trim_start_matches('\u{feff}');
+        let spec_imports = imports(spec);
+        let mut lines = import_lines(
+            [EVALUATION_IMPORT, MUTATION_IMPORT]
+                .into_iter()
+                .chain(spec_imports.iter().map(|import| import.module.as_str())),
+        );
+        lines.push(blanked(spec, &spec_imports));
+        lines.push(ENCODING.to_string());
+        lines.extend(
+            functions
+                .iter()
+                .map(|function| format!("#formal_mutate {function}")),
+        );
+        format!("{}\n", lines.join("\n"))
+    }
+
+    /// The property `id` with `function` replaced by its mutant `index`.
+    #[must_use]
+    pub fn weak_id(id: &str, function: &str, index: u32) -> String {
+        let name = function.rsplit('.').next().unwrap_or(function);
+        format!("{id}.formal_weak_{name}_{index}")
+    }
+
+    /// The file that searches each property of `ids` that is not an invariant again, with each
+    /// function of `mutants` replaced by the mutant of that index.
+    ///
+    /// Each search is for [`LeanSpec::weak_id`]. A property that does not name the function
+    /// gets no definition, so Lean gives no answer for it.
+    #[must_use]
+    pub fn weak_search(&self, mutants: &[(&str, u32)], ids: &[&str]) -> Search {
+        let ids: Vec<&str> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.invariant_of(id).is_none())
+            .collect();
+        let mut lines = self.plausible_prelude(Some(MUTATION_IMPORT));
+        let mut searched = Vec::new();
+        for (function, index) in mutants {
+            lines.push(format!("#formal_weak {function} {index} {}", ids.join(" ")));
+            for id in &ids {
+                let weak = Self::weak_id(id, function, *index);
+                lines.push(search_of(&weak, &format!("_root_.{weak}")));
+                searched.push((weak, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
+            }
+        }
+        Search {
+            lean_code: format!("{}\n", lines.join("\n")),
+            lines: searched,
+        }
     }
 
     /// Whether a trace can be checked against the spec: it defines `init`, a computable `step`
@@ -3544,6 +3648,37 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
         .collect()
 }
 
+/// The mutants and the lints that the mutation file printed.
+#[must_use]
+pub fn read_mutation(printed: &[&str]) -> Mutation {
+    let mutants = printed
+        .iter()
+        .filter_map(|line| {
+            let rest = line.strip_prefix(MUTANT_MARK)?;
+            let (function, rest) = rest.split_once(' ')?;
+            let (index, rest) = rest.split_once(' ')?;
+            let (said, answers) = rest.split_once('\u{1f}')?;
+            Some(Mutant {
+                function: function.to_string(),
+                index: index.parse().ok()?,
+                said: said.to_string(),
+                answers: serde_json::from_str(answers.trim_end()).ok()?,
+            })
+        })
+        .collect();
+    let lints = printed
+        .iter()
+        .filter_map(|line| {
+            let (function, said) = line.strip_prefix(LINT_MARK)?.split_once(' ')?;
+            Some(Lint {
+                function: function.to_string(),
+                said: said.trim_end().to_string(),
+            })
+        })
+        .collect();
+    Mutation { mutants, lints }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -3553,6 +3688,80 @@ mod tests {
     use super::*;
 
     const DEMO: &str = include_str!("../../../tests/fixtures/lean_spec/Demo.lean");
+
+    const RING: &str = include_str!("../../../tests/fixtures/check/ring_differs/Ring.lean");
+
+    #[test]
+    fn the_mutation_file_reads_formal_mutate_and_changes_each_function_but_run() {
+        let spec = parse(RING).expect("it parses");
+        assert_eq!(spec.mutable(), ["Ring.wrap"]);
+        let file = spec.mutation(&spec.mutable());
+        assert!(
+            file.starts_with("import Lean.Data.Json\nimport FormalMutate\n"),
+            "{file}"
+        );
+        assert!(file.ends_with("#formal_mutate Ring.wrap\n"), "{file}");
+    }
+
+    #[test]
+    fn mutants_and_lints_are_read_from_what_lean_printed() {
+        let printed = [
+            "formal-lint Ring.wrap `%` with no guard that the divisor is not 0",
+            "formal-mutant Ring.wrap 0 `Int.fmod` for `%`\u{1f}[1,2,0,-2,-1]\n",
+            "formal-mutant Ring.wrap 1 `Int.tmod` for `%`\u{1f}[1,-1,0,1,-1]",
+            "formal-mutant Ring.wrap 2 broken",
+            "something else",
+        ];
+        let read = read_mutation(&printed);
+        assert_eq!(
+            read.lints,
+            [Lint {
+                function: "Ring.wrap".to_string(),
+                said: "`%` with no guard that the divisor is not 0".to_string(),
+            }]
+        );
+        let said: Vec<(u32, &str)> = read
+            .mutants
+            .iter()
+            .map(|mutant| (mutant.index, mutant.said.as_str()))
+            .collect();
+        assert_eq!(said, [(0, "`Int.fmod` for `%`"), (1, "`Int.tmod` for `%`")]);
+        assert_eq!(
+            read.mutants[0].answers,
+            serde_json::json!([1, 2, 0, -2, -1])
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn the_weak_search_points_each_line_at_a_mutated_property_and_skips_invariants() {
+        let spec = parse(RING).expect("it parses");
+        let search = spec.weak_search(&[("Ring.wrap", 0), ("Ring.wrap", 3)], &["Ring.in_range"]);
+        let lines: Vec<&str> = search.lean_code.lines().collect();
+        assert_eq!(
+            search
+                .lines
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Ring.in_range.formal_weak_wrap_0",
+                "Ring.in_range.formal_weak_wrap_3"
+            ]
+        );
+        for (id, line) in &search.lines {
+            let at = lines[usize::try_from(*line).expect("a line") - 1];
+            assert!(at.contains(&format!("example : _root_.{id}")), "{at}");
+        }
+        assert!(
+            search
+                .lean_code
+                .contains("#formal_weak Ring.wrap 3 Ring.in_range\n")
+        );
+        assert!(search.lean_code.contains("import FormalMutate\n"));
+    }
 
     fn parse(text: &str) -> Result<LeanSpec, SpecError> {
         LeanSpec::parse(&PathBuf::from("/specs/Demo.lean"), text)
