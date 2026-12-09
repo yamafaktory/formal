@@ -796,14 +796,28 @@ mod tests {
         }
 
         #[test]
-        fn a_plain_setup_builds_plausible_and_nothing_else() {
+        fn a_plain_setup_builds_plausible_and_the_repl_and_nothing_else() {
             let machine = Machine::with_lake("exit 0");
             assert!(machine.install(false));
             let ran = machine.ran();
-            let lake: Vec<&str> = ran.lines().filter(|l| l.starts_with("lake")).collect();
-            assert_eq!(lake.len(), 1, "{ran}");
-            assert!(lake[0].starts_with("lake build Plausible"), "{ran}");
-            assert!(ran.contains("git clone"), "{ran}");
+            let lake: Vec<&str> = ran
+                .lines()
+                .filter(|l| l.starts_with("lake"))
+                .map(str::trim_end)
+                .collect();
+            assert_eq!(lake, ["lake build Plausible", "lake build repl"], "{ran}");
+            assert_eq!(ran.matches("git clone").count(), 2, "{ran}");
+        }
+
+        #[test]
+        fn a_repl_that_does_not_build_leaves_the_proofs_to_a_cold_lean() {
+            let machine = Machine::with_lake("[ \"$2\" != repl ]");
+            assert!(machine.install(false));
+            assert!(
+                machine.ran().contains("lake build repl"),
+                "{}",
+                machine.ran()
+            );
         }
 
         #[test]
