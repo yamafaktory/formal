@@ -488,43 +488,37 @@ function hilbert(group) {
   };
 }
 
-function link(group) {
+function villarceau(group) {
   const pen = new Pen();
-  const R = 0.62;
-  const r = 0.14;
-  const rings = [
-    { c: V(-R / 2, 0, 0), e1: X, e2: Y, n: Z },
-    { c: V(R / 2, 0, 0), e1: X, e2: Z, n: Y },
-  ];
-  const core = ({ c, e1, e2 }, u) =>
-    c.clone().addScaledVector(e1, R * Math.cos(u)).addScaledVector(e2, R * Math.sin(u));
-  const tube = (ring, u, v) => {
-    const out = ring.e1.clone().multiplyScalar(Math.cos(u)).addScaledVector(ring.e2, Math.sin(u));
-    return core(ring, u).addScaledVector(out, r * Math.cos(v)).addScaledVector(ring.n, r * Math.sin(v));
+  const R = 0.78;
+  const r = 0.34;
+  const alpha = Math.asin(r / R);
+  const torus = (u, v) => V((R + r * Math.cos(v)) * Math.cos(u), (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v));
+  const loop = (f, m) => Array.from({ length: m + 1 }, (_, i) => f((i / m) * TAU));
+  for (let k = 0; k < 36; k++) pen.path(loop((v) => torus((k / 36) * TAU, v), 24), false);
+  const circle = (phi, side) => (t) => {
+    const e1 = V(Math.cos(alpha), 0, side * Math.sin(alpha));
+    const p = V(0, r, 0).addScaledVector(e1, R * Math.cos(t)).addScaledVector(Y, R * Math.sin(t));
+    return p.applyAxisAngle(Z, phi);
   };
-  const loop = (f, n) => Array.from({ length: n + 1 }, (_, i) => f((i / n) * TAU));
-  for (const ring of rings) {
-    for (let k = 0; k < 28; k++) pen.path(loop((v) => tube(ring, (k / 28) * TAU, v), 24), false);
-    for (const v of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) pen.path(loop((u) => tube(ring, u, v), 160), false);
-  }
-  pen.path(loop((u) => core(rings[0], u), 160), true);
-  const drawn = trail(group);
+  const families = [1, -1].map((side) => ({ side, draw: trail(group, side > 0 ? OLIVE : TAUPE, side > 0 ? 1 : 0.7) }));
+  for (let k = 0; k < 12; k++) pen.path(loop(circle((k / 12) * TAU, -1), 120), false);
   const runner = dot(0.04);
   group.add(runner);
   return {
     pen,
-    opacity: 0.3,
+    opacity: 0.22,
     tick(t) {
-      const grow = wave(t, 12, 0.3);
-      drawn(loop((u) => core(rings[1], grow * u), 160));
-      runner.position.copy(core(rings[1], grow * TAU));
-      group.rotation.x = 0.6 + Math.sin(t * 0.15) * 0.2;
-      group.rotation.y = t * 0.12;
+      const phi = t * 0.25;
+      for (const { side, draw } of families) draw(loop(circle(side * phi, side), 160));
+      runner.position.copy(circle(phi, 1)(t * 0.9));
+      group.rotation.x = -0.9 + Math.sin(t * 0.15) * 0.2;
+      group.rotation.z = t * 0.08;
     },
   };
 }
 
-const ARTS = { knot, loxodrome, hilbert, klein, star, coral, lasso, sierpinski, mobius, hopf, link };
+const ARTS = { knot, loxodrome, hilbert, klein, star, coral, lasso, sierpinski, mobius, hopf, villarceau };
 
 let renderer;
 try {
