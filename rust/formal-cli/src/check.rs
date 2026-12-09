@@ -70,6 +70,10 @@ pub(crate) struct Paths<'a> {
     pub(crate) trace: Option<&'a Path>,
 }
 
+fn writes_core_files(source: &str) -> bool {
+    imports(source).is_empty()
+}
+
 pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
     logger::silence();
     let gated = approve::load(paths.spec).and_then(|spec| {
@@ -96,10 +100,7 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
             return ExitCode::from(REFUSED);
         }
     };
-    if imports(&spec.source)
-        .iter()
-        .all(|import| import.module != "Mathlib")
-    {
+    if writes_core_files(&spec.source) {
         state.runner.start_formal_leans();
     }
     let checked = check(env, &state, paths, spec);
@@ -539,6 +540,21 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn the_leans_for_formal_files_start_only_for_a_spec_without_imports() {
+        assert!(writes_core_files("namespace Demo\ndef p : Prop := True\n"));
+        for header in [
+            "import Mathlib",
+            "import Mathlib.Tactic",
+            "import Std.Data.HashSet",
+        ] {
+            assert!(
+                !writes_core_files(&format!("{header}\nnamespace Demo\n")),
+                "{header}"
+            );
+        }
+    }
 
     fn session(ids: &[&str]) -> Session {
         Session {

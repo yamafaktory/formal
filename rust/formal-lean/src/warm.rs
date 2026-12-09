@@ -63,10 +63,6 @@ use crate::{
 /// The header of a proof that uses Mathlib, the one warm Lean the server starts at once.
 pub const WARM_IMPORT: &str = "import Mathlib";
 
-/// The modules a header may import and still be checked warm: Mathlib, and those formal
-/// imports in the files it writes.
-const WARM_MODULES: [&str; 4] = ["Mathlib", "FormalGround", "FormalLearn", "Plausible"];
-
 /// The headers of the files formal writes for a spec in core Lean.
 pub const FORMAL_HEADERS: [&str; 4] = [
     "",
@@ -91,18 +87,19 @@ pub fn warm_command(lean_code: &str) -> Option<(String, String)> {
     if runs_code(lean_code).is_some() {
         return None;
     }
+    let lean_code = lean_code.trim_start_matches('\u{feff}');
     let mut command = String::with_capacity(lean_code.len());
-    let mut header: Vec<&str> = Vec::new();
+    let mut header = "";
     let mut in_header = true;
     for segment in lean_code.split_inclusive('\n') {
         let line = segment.trim_end_matches(['\n', '\r']);
         let trimmed = line.trim();
         if trimmed.starts_with("import") {
-            let module = trimmed.strip_prefix("import ")?;
-            if !in_header || !WARM_MODULES.contains(&module) || header.contains(&trimmed) {
+            let known = trimmed == WARM_IMPORT || FORMAL_HEADERS.contains(&trimmed);
+            if !in_header || !header.is_empty() || !known {
                 return None;
             }
-            header.push(trimmed);
+            header = trimmed;
             command.push_str(&segment[line.len()..]);
             continue;
         }
@@ -111,7 +108,7 @@ pub fn warm_command(lean_code: &str) -> Option<(String, String)> {
         }
         command.push_str(segment);
     }
-    Some((header.join("\n"), command))
+    Some((header.to_string(), command))
 }
 
 #[derive(Deserialize)]
@@ -325,13 +322,6 @@ pub struct Warm {
 type Slot<'a> = std::sync::MutexGuard<'a, Option<Session>>;
 
 impl Warm {
-    /// Up to `processes` warm Leans that read Mathlib, each started on first use; none when
-    /// zero.
-    #[must_use]
-    pub fn new(processes: usize) -> Self {
-        Self::reading(WARM_IMPORT, processes)
-    }
-
     /// The same, for Leans that read `header`.
     #[must_use]
     pub fn reading(header: &str, processes: usize) -> Self {
@@ -449,7 +439,7 @@ pub struct Pools {
     processes: usize,
     max_commands: u32,
     by_header: Mutex<HashMap<String, Arc<Warm>>>,
-    started: AtomicBool,
+    armed: AtomicBool,
 }
 
 impl Pools {
@@ -460,7 +450,7 @@ impl Pools {
             processes,
             max_commands: MAX_COMMANDS,
             by_header: Mutex::default(),
-            started: AtomicBool::new(true),
+            armed: AtomicBool::new(false),
         }
     }
 
@@ -485,21 +475,21 @@ impl Pools {
         }))
     }
 
-    /// Let [`Pools::start_once`] start them, which it does not until asked.
+    /// Let [`Pools::start_once`] start the Leans, which it does not until asked.
     pub fn arm(&self) {
-        self.started.store(false, Ordering::Relaxed);
+        self.armed.store(true, Ordering::Relaxed);
     }
 
-    /// Once armed, start the Leans for each of `headers` in the background, the first time
-    /// only. No one waits for them: a check that finds one still starting runs cold.
-    pub fn start_once(&self, headers: &[&str], launch: impl FnOnce() -> Result<Launch, String>) {
-        if self.processes == 0 || self.started.swap(true, Ordering::Relaxed) {
+    /// Once armed, start the Leans for each of [`FORMAL_HEADERS`] on threads of their own, the
+    /// first time only.
+    pub fn start_once(&self, launch: impl FnOnce() -> Result<Launch, String>) {
+        if self.processes == 0 || !self.armed.swap(false, Ordering::Relaxed) {
             return;
         }
         let Ok(launch) = launch() else {
             return;
         };
-        for header in headers {
+        for header in FORMAL_HEADERS {
             let warm = self.reading(header);
             let launch = launch.clone();
             thread::spawn(move || warm.warm_up(|| Ok(launch.clone())));
@@ -590,20 +580,28 @@ mod tests {
 
         #[test]
         fn the_modules_formal_writes_files_with_are_checked_warm_under_their_header() {
-            assert_eq!(
-                warm_command("import FormalGround\nimport Mathlib\ntheorem t : True := trivial"),
-                Some((
-                    "import FormalGround\nimport Mathlib".to_string(),
-                    "\n\ntheorem t : True := trivial".to_string()
-                ))
-            );
-            for module in ["FormalLearn", "Plausible"] {
+            for module in ["FormalGround", "FormalLearn", "Plausible"] {
                 let header = format!("import {module}");
                 assert_eq!(
                     warm_command(&format!("{header}\ntheorem t : True := trivial")).map(|w| w.0),
                     Some(header),
                 );
             }
+        }
+
+        #[test]
+        fn a_byte_order_mark_is_dropped_as_the_cold_file_drops_it() {
+            assert_eq!(
+                warm_command("\u{feff}import Plausible\ntheorem t : True := trivial"),
+                Some((
+                    "import Plausible".to_string(),
+                    "\ntheorem t : True := trivial".to_string()
+                ))
+            );
+            assert_eq!(
+                warm_command("\u{feff}theorem t : True := trivial").map(|w| w.1),
+                Some("theorem t : True := trivial".to_string())
+            );
         }
 
         #[test]
@@ -615,6 +613,8 @@ mod tests {
                 "import Mathlib\nimport Mathlib\ntheorem t : True := trivial",
                 "import FormalFinite\ntheorem t : True := trivial",
                 "import Std.Data.HashSet\ntheorem t : True := trivial",
+                "import FormalGround\nimport Mathlib\ntheorem t : True := trivial",
+                "import Plausible\nimport FormalLearn\ntheorem t : True := trivial",
             ] {
                 assert_eq!(warm_command(code), None, "{code}");
             }
@@ -739,7 +739,7 @@ mod tests {
 
         #[test]
         fn a_command_is_answered_and_the_session_is_kept() {
-            let warm = Warm::new(1);
+            let warm = Warm::reading(WARM_IMPORT, 1);
             assert_eq!(
                 replied(warm.check("ok", SECOND, || Ok(fake()))).code,
                 Some(0)
@@ -754,7 +754,7 @@ mod tests {
 
         #[test]
         fn an_overrun_is_killed_and_the_next_check_starts_afresh() {
-            let warm = Warm::new(1);
+            let warm = Warm::reading(WARM_IMPORT, 1);
             let started = Instant::now();
             assert!(matches!(
                 warm.check("slow", Duration::from_millis(200), || Ok(fake())),
@@ -769,7 +769,7 @@ mod tests {
 
         #[test]
         fn a_repl_that_dies_or_misanswers_hands_the_check_back() {
-            let warm = Warm::new(1);
+            let warm = Warm::reading(WARM_IMPORT, 1);
             assert!(warm.check("crash", SECOND, || Ok(fake())).is_none());
             assert!(warm.check("broken", SECOND, || Ok(fake())).is_none());
             assert!(warm.enabled());
@@ -781,14 +781,14 @@ mod tests {
 
         #[test]
         fn a_busy_session_hands_the_check_back_rather_than_queueing() {
-            let warm = Warm::new(1);
+            let warm = Warm::reading(WARM_IMPORT, 1);
             let _held = warm.sessions[0].lock().expect("an unpoisoned lock");
             assert!(warm.check("ok", SECOND, || Ok(fake())).is_none());
         }
 
         #[test]
         fn a_second_lean_takes_the_check_the_first_is_too_busy_for() {
-            let warm = Warm::new(2);
+            let warm = Warm::reading(WARM_IMPORT, 2);
             replied(warm.check("ok", SECOND, || Ok(fake())));
             let _held = warm.sessions[0].lock().expect("an unpoisoned lock");
             replied(warm.check("ok", SECOND, || Ok(fake())));
@@ -802,7 +802,7 @@ mod tests {
 
         #[test]
         fn a_running_lean_is_preferred_to_starting_another() {
-            let warm = Warm::new(3);
+            let warm = Warm::reading(WARM_IMPORT, 3);
             replied(warm.check("ok", SECOND, || Ok(fake())));
             replied(warm.check("ok", SECOND, || panic!("one is already running")));
         }
@@ -821,7 +821,7 @@ mod tests {
                 launch.argv = argv;
                 Ok(launch)
             };
-            let warm = Warm::new(1);
+            let warm = Warm::reading(WARM_IMPORT, 1);
             thread::scope(|scope| {
                 scope.spawn(|| warm.warm_up(dies_with_its_parent));
             });
@@ -833,7 +833,7 @@ mod tests {
 
         #[test]
         fn warming_up_starts_every_lean_at_once() {
-            let warm = Warm::new(3);
+            let warm = Warm::reading(WARM_IMPORT, 3);
             warm.warm_up(|| Ok(fake()));
             for slot in &warm.sessions {
                 assert!(slot.lock().expect("an unpoisoned lock").is_some());
@@ -842,7 +842,7 @@ mod tests {
 
         #[test]
         fn a_session_is_replaced_after_its_quota_of_commands() {
-            let warm = Warm::new(1).with_max_commands(2);
+            let warm = Warm::reading(WARM_IMPORT, 1).with_max_commands(2);
             replied(warm.check("ok", SECOND, || Ok(fake())));
             replied(warm.check("ok", SECOND, || Ok(fake())));
             assert!(
@@ -855,7 +855,7 @@ mod tests {
 
         #[test]
         fn a_launch_that_fails_turns_warm_checking_off() {
-            let warm = Warm::new(1);
+            let warm = Warm::reading(WARM_IMPORT, 1);
             assert!(
                 warm.check("ok", SECOND, || Err("no REPL".to_string()))
                     .is_none()
@@ -867,11 +867,11 @@ mod tests {
         #[test]
         fn the_headers_start_once_and_in_the_background() {
             let pools = Pools::new(1);
-            pools.start_once(&["", "import Plausible"], || panic!("not armed yet"));
+            pools.start_once(|| panic!("not armed yet"));
             pools.arm();
-            pools.start_once(&["", "import Plausible"], || Ok(fake()));
-            pools.start_once(&["", "import Plausible"], || panic!("started once already"));
-            for header in ["", "import Plausible"] {
+            pools.start_once(|| Ok(fake()));
+            pools.start_once(|| panic!("started once already"));
+            for header in FORMAL_HEADERS {
                 let warm = pools.reading(header);
                 let started = Instant::now();
                 while warm.sessions[0]
@@ -886,7 +886,7 @@ mod tests {
 
         #[test]
         fn switched_off_it_never_launches() {
-            let warm = Warm::new(0);
+            let warm = Warm::reading(WARM_IMPORT, 0);
             assert!(
                 warm.check("ok", SECOND, || panic!("nothing to launch"))
                     .is_none()

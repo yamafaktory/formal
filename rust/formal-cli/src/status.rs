@@ -159,7 +159,7 @@ fn warm_lean(env: &Env, paths: &Paths) -> String {
         if processes == 1 {
             "on".to_string()
         } else {
-            format!("on ({processes} processes)")
+            format!("on ({processes} processes per header)")
         }
     } else {
         "REPL not built — run: formal setup --mathlib".to_string()

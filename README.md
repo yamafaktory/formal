@@ -1144,7 +1144,7 @@ reads.
 | `SESSION_TTL_MINUTES` | How long an idle session lives (default `60`) |
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
-| `FORMAL_WARM` | How many Lean processes keep Mathlib loaded: `on` or unset for one, a number for more, `off` for none |
+| `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |
@@ -1173,17 +1173,18 @@ Measured on one machine (Mathlib v4.29.0, 20 cores):
 | One `POST /check`: three proofs, one recovered | 13.9 to 16.7 s | 1.2 s (5.9 s on the first request) |
 
 A warm process reads one header, and takes a proof only when the proof has that header.
-A header may import `Mathlib`, and the modules **formal** imports in the files it writes:
-`FormalGround`, `FormalLearn` and `Plausible`. A file with no import has a warm process of
-its own too. Any other header, and any file that runs code, runs cold. Warm checks share a
+There are five headers: `import Mathlib`, no import, and one import of a module that
+**formal** imports in the files it writes: `FormalGround`, `FormalLearn` or `Plausible`.
+Any other header runs cold, and so does any file that runs code. Warm checks share a
 process, so code run by one proof could write a false answer for the next. That is one more
 reason **formal** refuses proofs that can run code. Every warm check starts from the same
 environment, so declarations do not carry over from one check to the next.
 
-The server starts the processes for `import Mathlib` at once, and any other header on its
-first use. `formal check` on a spec without Mathlib starts the processes for its own files in
-the background at its first Lean run, so no check waits for them. A cached run never starts
-one. A warm process elaborates the theorems of a file in parallel, as a cold Lean does.
+The server starts the processes for `import Mathlib` at once, and those for any other header
+on first use. `formal check` on a spec without imports starts the processes for its own files
+in the background at its first Lean run. A check that needs a process before it is ready
+starts it itself. A cached run starts none. A warm process elaborates the theorems of a file
+in parallel, as a cold Lean does.
 
 Measured on the machines of `tests/fixtures/machines/`, without the cache, Lean 4.35.0 on
 20 cores:
@@ -1195,8 +1196,8 @@ Measured on the machines of `tests/fixtures/machines/`, without the cache, Lean 
 | TwoPhaseCommit | 6.9 s | 6.7 s |
 | RicartAgrawala | 4.9 s | 2.7 s |
 
-A warm process runs one check at a time. `FORMAL_WARM=3` keeps three, and each check
-takes a free one. When all of them are busy, the check runs cold instead of waiting. In a
+A warm process runs one check at a time. `FORMAL_WARM=3` keeps three for each header, and
+each check takes a free one. When all of them are busy, the check runs cold instead of waiting. In a
 test with three requests at the same moment, one process sent one request cold (2.9 s).
 Three processes kept all three warm (0.12 s or less).
 

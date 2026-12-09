@@ -88,7 +88,6 @@ use crate::{
         sweep_stale_temps,
     },
     warm::{
-        FORMAL_HEADERS,
         Launch,
         Pools,
         WARM_IMPORT,
@@ -920,7 +919,7 @@ impl Runner {
         cold: &str,
         timeout: Duration,
     ) -> Result<(Captured, bool), RunError> {
-        self.warm.start_once(&FORMAL_HEADERS, || self.warm_launch());
+        self.warm.start_once(|| self.warm_launch());
         if let Some((header, command)) = warm
             && let Some(warmed) = pool.check(&header, &command, timeout, || self.warm_launch())
         {

@@ -74,6 +74,8 @@ const CASES: &[&str] = &[
     "import FormalGround\n\ntheorem t : (2 : Nat) = 3 := by decide\n",
     "import FormalLearn\n\ntheorem t : True := trivial\n",
     "import Plausible\n\ntheorem t : 1 = 2 := by exact not_a_lemma\n",
+    "\u{feff}theorem t : (1 : Nat) = 1 := rfl\n",
+    "\u{feff}import FormalGround\n\ntheorem t : (2 : Nat) = 3 := by decide\n",
 ];
 
 #[test]
