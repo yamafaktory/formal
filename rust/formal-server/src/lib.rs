@@ -368,6 +368,7 @@ fn describe(session: &Session) -> SessionResponse {
                 inputs: evaluated.inputs.clone(),
             })
             .collect(),
+        vacuous: session.vacuous.clone(),
         bounded: session.bounded.iter().map(bound_out).collect(),
         not_inductive: session
             .not_inductive

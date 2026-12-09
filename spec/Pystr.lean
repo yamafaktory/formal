@@ -57,7 +57,7 @@ def rstrip_removes_only_a_suffix_of_space : Prop :=
   ∀ s, ∃ z, s = rstrip s ++ z ∧ ∀ c ∈ z, isSpace c = true
 
 def rstrip_never_ends_in_space : Prop :=
-  ∀ s t c, rstrip s = t ++ [c] → isSpace c = false
+  ∀ s, ((rstrip s).getLast?.all fun c => !isSpace c) = true
 
 def rstrip_idempotent : Prop :=
   ∀ s, rstrip (rstrip s) = rstrip s
@@ -67,8 +67,8 @@ def strip_removes_a_prefix_and_a_suffix_of_space : Prop :=
     (∀ c ∈ pre, isSpace c = true) ∧ (∀ c ∈ suf, isSpace c = true)
 
 def strip_ends_are_not_space : Prop :=
-  ∀ s, (∀ c t, strip s = c :: t → isSpace c = false) ∧
-    (∀ t c, strip s = t ++ [c] → isSpace c = false)
+  ∀ s, ((strip s).head?.all fun c => !isSpace c) = true ∧
+    ((strip s).getLast?.all fun c => !isSpace c) = true
 
 def strip_idempotent : Prop :=
   ∀ s, strip (strip s) = strip s

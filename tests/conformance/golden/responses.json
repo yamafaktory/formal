@@ -54,8 +54,8 @@
  "guide_formalize": {
   "body": {
    "instructions": {
-    "chars": 12655,
-    "sha256": "3f74510c222a07080ffb1c27ea26e2578429636e4b466c35f55bda9823b9f59c"
+    "chars": 12866,
+    "sha256": "37df009d1e0062b11f0063c374c48637febc0a43cb66d7123f1132426f0c5c3d"
    },
    "topic": "formalize"
   },
@@ -207,6 +207,7 @@
    "session_id": "<session>",
    "stale": [],
    "unreached": [],
+   "vacuous": [],
    "work": [
     "reverse/involutive",
     "reverse/length"
@@ -240,6 +241,7 @@
    "session_id": "<lean-spec-session>",
    "stale": [],
    "unreached": [],
+   "vacuous": [],
    "work": [
     "Demo.double_even",
     "Demo.double_mono"
@@ -261,6 +263,7 @@
    "session_id": "<importing-session>",
    "stale": [],
    "unreached": [],
+   "vacuous": [],
    "work": [
     "Uses.twice_even"
    ]
@@ -281,6 +284,7 @@
    "session_id": "<machine-session>",
    "stale": [],
    "unreached": [],
+   "vacuous": [],
    "work": [
     "Bounded.count_at_most_two.always"
    ]
@@ -303,6 +307,7 @@
     "gone/stale"
    ],
    "unreached": [],
+   "vacuous": [],
    "work": [
     "identity/fixed"
    ]
@@ -383,6 +388,7 @@
    "session_id": "<session>",
    "stale": [],
    "unreached": [],
+   "vacuous": [],
    "work": [
     "reverse/involutive",
     "reverse/length"

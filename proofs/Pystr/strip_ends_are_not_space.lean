@@ -39,7 +39,18 @@ theorem strip_head (s : List Char) (c : Char) (t : List Char) (h : strip s = c :
     rw [hsuf, h, List.cons_append]
   exact dropWhile_head s c (t ++ suf) hx
 
-theorem strip_ends_are_not_space.holds : strip_ends_are_not_space :=
-  fun s => ⟨strip_head s, fun t c h => rstrip_last (s.dropWhile isSpace) t c h⟩
+theorem strip_ends_are_not_space.holds : strip_ends_are_not_space := by
+  intro s
+  constructor
+  · cases h : (strip s).head? with
+    | none => rfl
+    | some c =>
+      obtain ⟨t, ht⟩ := List.head?_eq_some_iff.mp h
+      simp [strip_head s c t ht]
+  · cases h : (strip s).getLast? with
+    | none => rfl
+    | some c =>
+      obtain ⟨t, ht⟩ := List.getLast?_eq_some_iff.mp h
+      simp [rstrip_last (s.dropWhile isSpace) t c ht]
 
 end Pystr

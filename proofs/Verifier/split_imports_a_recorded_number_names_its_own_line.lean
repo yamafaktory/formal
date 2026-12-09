@@ -53,6 +53,6 @@ theorem names_its_own_line (isImport : List Char → Bool) :
 
 theorem split_imports_a_recorded_number_names_its_own_line.holds :
     split_imports_a_recorded_number_names_its_own_line :=
-  fun isImport => names_its_own_line isImport
+  fun isImport lines n entry found => names_its_own_line isImport lines n entry.1 entry.2 found
 
 end Verifier

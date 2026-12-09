@@ -115,9 +115,9 @@ def split_imports_a_recorded_number_is_in_range : Prop :=
     n ≤ number ∧ number < n + lines.length
 
 def split_imports_a_recorded_number_names_its_own_line : Prop :=
-  ∀ isImport lines n number line,
-    (number, line) ∈ List.zip (split isImport lines n).2.2 (split isImport lines n).2.1 →
-    lines[number - n]? = some line
+  ∀ isImport lines n,
+    ∀ entry ∈ List.zip (split isImport lines n).2.2 (split isImport lines n).2.1,
+      lines[entry.1 - n]? = some entry.2
 
 def build_batch_an_entry_spans_exactly_its_body : Prop :=
   ∀ before body, 0 < body → lastLine before body + 1 - firstLine before = body
@@ -149,11 +149,11 @@ def check_syntax_a_word_that_merely_contains_a_keyword_is_accepted : Prop :=
     (checkSyntax screen "-- important note".toList).1 = true
 
 def replace_proof_the_statement_is_never_rewritten : Prop :=
-  ∀ code tactic result, replaceProof code tactic = some result →
-    (splitOnce marker code).1 <+: result
+  ∀ before after tactic, ∀ result ∈ (replaceProof (before ++ marker ++ after) tactic).toList,
+    (splitOnce marker (before ++ marker ++ after)).1 <+: result
 
 def replace_proof_nothing_of_the_old_proof_survives : Prop :=
-  ∀ code tactic result, replaceProof code tactic = some result →
+  ∀ before after tactic, ∀ result ∈ (replaceProof (before ++ marker ++ after) tactic).toList,
     marker ++ ' ' :: tactic ++ ['\n'] <:+ result
 
 def suggested_tactic_only_the_first_line_of_a_suggestion_is_taken : Prop :=

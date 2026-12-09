@@ -1194,6 +1194,43 @@ mod searching {
     }
 
     #[test]
+    fn a_search_that_never_met_the_hypotheses_marks_the_property_vacuous_and_keeps_it_work() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let fake = answering(
+            &spec,
+            &[
+                ("Demo.double_odd", "Unable to find a counter-example"),
+                (
+                    "Demo.double_mono",
+                    "Gave up after failing to generate values that fulfill the preconditions 100 times.",
+                ),
+            ],
+        );
+        let sessions = Sessions::default();
+        for _ in 0..2 {
+            let session = sessions
+                .open_spec(&fake, &cache, spec.clone())
+                .expect("the spec compares nothing");
+            let session = session.lock().expect("a fresh session");
+            assert_eq!(session.vacuous, ["Demo.double_mono"]);
+            assert_eq!(session.refuted, []);
+            assert_eq!(session.work_ids(), ["Demo.double_odd", "Demo.double_mono"]);
+        }
+        let search_file = spec
+            .search(&["Demo.double_odd", "Demo.double_mono"])
+            .lean_code;
+        let searches = fake
+            .seen
+            .borrow()
+            .iter()
+            .filter(|code| **code == search_file)
+            .count();
+        assert_eq!(searches, 1);
+    }
+
+    #[test]
     fn a_search_lean_answered_is_not_run_again() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
@@ -1377,6 +1414,43 @@ mod exploring {
 
     fn programs(fake: &Fake) -> usize {
         fake.programs.borrow().len()
+    }
+
+    #[test]
+    fn an_invariant_the_walk_held_is_not_called_vacuous_by_the_search() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = lean_spec(&dir);
+        let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+        let line = spec
+            .search(&ids)
+            .lines
+            .into_iter()
+            .find(|(id, _)| id == "Bounded.count_at_most_two.always")
+            .map(|(_, line)| line)
+            .expect("the invariant is searched");
+        let gave_up = json!({
+            "severity": "warning",
+            "data": "Gave up after failing to generate values that fulfill the preconditions 100 times.",
+            "pos": { "line": line, "column": 0 },
+        });
+        let fake = Fake {
+            result: Some(LeanResult {
+                success: true,
+                output: gave_up.to_string(),
+                errors: Vec::new(),
+                ..LeanResult::default()
+            }),
+            ..compiled(
+                "formal-bounded Bounded.count_at_most_two.always bounded 10 3\u{1e}",
+                0,
+            )
+        };
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), spec)
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(session.bounded.len(), 1);
+        assert_eq!(session.vacuous, Vec::<String>::new());
     }
 
     #[test]

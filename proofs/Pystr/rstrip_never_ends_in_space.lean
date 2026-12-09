@@ -20,7 +20,12 @@ theorem rstrip_last (s t : List Char) (c : Char) (h : rstrip s = t ++ [c]) :
     simpa [rstrip] using congrArg List.reverse h
   exact dropWhile_head s.reverse c t.reverse h2
 
-theorem rstrip_never_ends_in_space.holds : rstrip_never_ends_in_space :=
-  rstrip_last
+theorem rstrip_never_ends_in_space.holds : rstrip_never_ends_in_space := by
+  intro s
+  cases h : (rstrip s).getLast? with
+  | none => rfl
+  | some c =>
+    obtain ⟨t, ht⟩ := List.getLast?_eq_some_iff.mp h
+    simp [rstrip_last s t c ht]
 
 end Pystr

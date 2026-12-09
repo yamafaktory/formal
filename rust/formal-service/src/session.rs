@@ -298,6 +298,8 @@ pub struct Session {
     pub evaluated: Vec<Evaluated>,
     /// The properties of the Lean spec the search found a counterexample to.
     pub refuted: Vec<Refutation>,
+    /// The properties of the Lean spec where a hypothesis failed on each input the search drew.
+    pub vacuous: Vec<String>,
     /// The invariants the bounded check found to hold in every state up to its depth, and the
     /// liveness properties that held on a walk that reached every state.
     pub bounded: Vec<Bound>,
@@ -363,6 +365,7 @@ pub struct NotInductive {
 struct Checked {
     evaluated: Vec<Evaluated>,
     refuted: Vec<Refutation>,
+    vacuous: Vec<String>,
     not_inductive: Vec<NotInductive>,
     inductive_together: Vec<String>,
     walked: Walked,
@@ -728,9 +731,13 @@ impl Session {
 #[derive(serde::Deserialize, serde::Serialize)]
 struct Unproved {}
 
-#[derive(serde::Deserialize, serde::Serialize)]
-struct Searched {
-    refutation: Option<Refutation>,
+/// What the search found over the properties of a spec.
+#[derive(Debug, Default)]
+pub struct Found {
+    /// The properties it found a counterexample to.
+    pub refuted: Vec<Refutation>,
+    /// The properties where a hypothesis failed on each input it drew.
+    pub vacuous: Vec<String>,
 }
 
 fn exploration_timeout(budget: u32) -> Duration {
@@ -1102,12 +1109,13 @@ struct Answered {
     explored: Explored,
 }
 
-/// The properties of `spec` that have a counterexample, from the cache or from Lean.
+/// The properties of `spec` that have a counterexample, and those where a hypothesis failed on
+/// each input the search drew, from the cache or from Lean.
 ///
 /// The search only advises: a property it cannot test, or a Lean that never
 /// ran, refutes nothing, and only a search Lean answered is cached.
-pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Vec<Refutation> {
-    let mut found: Vec<Option<Searched>> = spec
+pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Found {
+    let mut found: Vec<Option<Answer>> = spec
         .properties
         .iter()
         .map(|id| cache.load(&spec.search_key(id)))
@@ -1129,20 +1137,22 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
             .zip(&mut found)
             .filter(|(_, slot)| slot.is_none());
         for (id, slot) in unsearched {
-            let refutation = match read.next() {
-                Some(Answer::Refuted(refutation)) => Some(refutation),
-                Some(Answer::Unrefuted) => None,
-                Some(Answer::Silent) | None => continue,
+            let Some(answer) = read.next().filter(|answer| *answer != Answer::Silent) else {
+                continue;
             };
-            let searched = Searched { refutation };
-            cache.save(&spec.search_key(id), &searched);
-            *slot = Some(searched);
+            cache.save(&spec.search_key(id), &answer);
+            *slot = Some(answer);
         }
     }
-    found
-        .into_iter()
-        .filter_map(|found| found?.refutation)
-        .collect()
+    let mut answer = Found::default();
+    for (id, found) in spec.properties.iter().zip(found) {
+        match found {
+            Some(Answer::Refuted(refutation)) => answer.refuted.push(refutation),
+            Some(Answer::Vacuous) => answer.vacuous.push(id.clone()),
+            _ => {}
+        }
+    }
+    answer
 }
 
 /// The inputs of each function `spec` compares, and the spec's answer to each.
@@ -1443,11 +1453,20 @@ impl Sessions {
         let evaluated = evaluate(verifier, cache, &spec)?;
         let mut walked = explore(verifier, cache, &spec);
         let falsified = std::mem::take(&mut walked.refuted);
-        let searched: Vec<Refutation> = search(verifier, cache, &spec)
+        let Found {
+            refuted: searched,
+            vacuous,
+        } = search(verifier, cache, &spec);
+        let searched: Vec<Refutation> = searched
             .into_iter()
             .filter(|found| falsified.iter().all(|known| known.id != found.id))
             .collect();
         let refuted: Vec<Refutation> = falsified.into_iter().chain(searched).collect();
+        let vacuous: Vec<String> = vacuous
+            .into_iter()
+            .filter(|id| refuted.iter().all(|known| known.id != *id))
+            .filter(|id| walked.bounded.iter().all(|held| held.id != *id))
+            .collect();
         let (not_inductive, inductive_together) =
             induct(verifier, cache, &spec, &walked.bounded, &refuted);
         let keys = spec
@@ -1466,6 +1485,7 @@ impl Sessions {
                 Checked {
                     evaluated,
                     refuted,
+                    vacuous,
                     not_inductive,
                     inductive_together,
                     walked,
@@ -1506,6 +1526,7 @@ impl Sessions {
         let Checked {
             evaluated,
             refuted,
+            vacuous,
             not_inductive,
             inductive_together,
             walked,
@@ -1524,6 +1545,7 @@ impl Sessions {
             lean_spec,
             evaluated,
             refuted,
+            vacuous,
             bounded: walked.bounded,
             not_inductive,
             inductive_together,
