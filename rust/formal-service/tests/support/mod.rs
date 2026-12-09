@@ -14,11 +14,7 @@ impl<T> From<T> for Shared<T> {
 }
 
 impl<T> Shared<T> {
-    pub(crate) fn borrow(&self) -> MutexGuard<'_, T> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, T> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn borrow_mut(&self) -> MutexGuard<'_, T> {
-        self.borrow()
     }
 }

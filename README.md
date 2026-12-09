@@ -368,8 +368,8 @@ A run does more than check proofs, in this order:
    on each other property, and on a reachability property it tries the walk's trace first.
 8. For an invariant still open, **formal** searches for a trace that Lean proves breaks it, when
    the walk did not bound the invariant. At the same time, it learns invariants that Lean
-   proves together with it. When the search breaks an invariant, **formal** throws that
-   learning away and learns again without it. When no learned invariant suffices, it proves
+   proves together with it. When the search breaks an invariant, **formal** stops that
+   learning, throws it away and learns again without the broken invariant. When no learned invariant suffices, it proves
    that the invariant holds for a number of actions.
 
 A spec that Lean rejects ends the run with exit code 2. Most steps run Lean, and the last

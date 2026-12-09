@@ -139,8 +139,8 @@ impl Verifier for Fake {
     }
 
     fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-        *self.calls.borrow_mut() += 1;
-        self.seen.borrow_mut().push(lean_code.to_string());
+        *self.calls.lock() += 1;
+        self.seen.lock().push(lean_code.to_string());
         let answered = self.answers.iter().find(|(code, _)| code == lean_code);
         answered.map_or_else(
             || self.result.clone().unwrap_or_default(),
@@ -149,8 +149,8 @@ impl Verifier for Fake {
     }
 
     fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
-        self.programs.borrow_mut().push(program.to_string());
-        self.told.borrow_mut().push((input.to_string(), timeout));
+        self.programs.lock().push(program.to_string());
+        self.told.lock().push((input.to_string(), timeout));
         self.computed.clone()
     }
 
@@ -166,9 +166,9 @@ impl Verifier for Fake {
         entries: &mut [BatchEntry],
         _timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>> {
-        *self.calls.borrow_mut() += 1;
+        *self.calls.lock() += 1;
         self.seen
-            .borrow_mut()
+            .lock()
             .extend(entries.iter().map(|entry| entry.lean_code.clone()));
         let result = self.result.clone().unwrap_or_default();
         Some(
@@ -286,7 +286,7 @@ mod checking {
             error.to_string(),
             "Not registered in this session: also, nope"
         );
-        assert_eq!(*fake.calls.borrow(), 0);
+        assert_eq!(*fake.calls.lock(), 0);
     }
 
     #[test]
@@ -301,14 +301,14 @@ mod checking {
         session
             .check(&checker, &cache, &proofs(&["p1"]))
             .expect("p1 is registered");
-        let after_first = *fake.calls.borrow();
+        let after_first = *fake.calls.lock();
         let again = session
             .check(&checker, &cache, &proofs(&["p1"]))
             .expect("p1 is registered");
 
         assert!(again.is_empty(), "nothing was left to check");
         assert_eq!(
-            *fake.calls.borrow(),
+            *fake.calls.lock(),
             after_first,
             "and so Lean was not asked again"
         );
@@ -325,7 +325,7 @@ mod checking {
             .check(&Checker::new(&fake, table()), &cache, &[])
             .expect("nothing is unregistered");
         assert_eq!(outcomes, []);
-        assert_eq!(*fake.calls.borrow(), 0);
+        assert_eq!(*fake.calls.lock(), 0);
     }
 
     #[test]
@@ -720,7 +720,7 @@ mod on_a_lean_spec {
         let source = lean_spec(&dir, SPEC).source;
         let alone = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| **code == source)
             .count();
@@ -750,7 +750,7 @@ mod on_a_lean_spec {
         );
         let tried = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .any(|code| code.starts_with("import Mathlib\n"));
         assert!(!tried);
@@ -769,7 +769,7 @@ mod on_a_lean_spec {
         }
         let alone = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| **code == source)
             .count();
@@ -800,7 +800,7 @@ mod on_a_lean_spec {
             .check(&Checker::new(&fake, table()), &cache, &proof())
             .expect("the property is registered");
 
-        let seen = fake.seen.borrow();
+        let seen = fake.seen.lock();
         let code = seen.first().expect("Lean was asked");
         assert!(
             code.starts_with("import Mathlib\nnamespace Demo\n"),
@@ -846,7 +846,7 @@ mod on_a_lean_spec {
         let dir = TempDir::new().expect("a temporary directory");
         let fake = rejecting_at(5);
         proving(&dir, &cache(&dir), &fake);
-        let seen = fake.seen.borrow();
+        let seen = fake.seen.lock();
         let code = seen.first().expect("Lean was asked");
         assert!(code.contains("simp only [Demo.double,"), "{code}");
         assert!(!code.contains("linarith"), "{code}");
@@ -872,7 +872,7 @@ mod on_a_lean_spec {
         let fake = rejecting_at(attempt_line(&dir));
         assert_eq!(proving(&dir, &cache, &fake), Vec::<String>::new());
         assert_eq!(proving(&dir, &cache, &fake), Vec::<String>::new());
-        assert_eq!(*fake.calls.borrow(), 1);
+        assert_eq!(*fake.calls.lock(), 1);
     }
 
     #[test]
@@ -882,7 +882,7 @@ mod on_a_lean_spec {
         let fake = rejecting_at(1);
         proving(&dir, &cache, &fake);
         proving(&dir, &cache, &fake);
-        assert_eq!(*fake.calls.borrow(), 2);
+        assert_eq!(*fake.calls.lock(), 2);
     }
 
     #[test]
@@ -892,7 +892,7 @@ mod on_a_lean_spec {
         let fake = Fake::default();
         proving(&dir, &cache, &fake);
         proving(&dir, &cache, &fake);
-        assert_eq!(*fake.calls.borrow(), 2);
+        assert_eq!(*fake.calls.lock(), 2);
     }
 
     #[test]
@@ -1020,7 +1020,7 @@ mod comparing {
         let session = session.lock().expect("a fresh session");
         assert_eq!(session.evaluated.len(), 1);
         assert_eq!(session.evaluated[0].inputs, [json!(0), json!(1), json!(2)]);
-        let seen = fake.seen.borrow();
+        let seen = fake.seen.lock();
         assert!(
             seen.iter()
                 .any(|code| code.contains("#eval IO.println (\"formal-compare Demo.double \"")),
@@ -1042,7 +1042,7 @@ mod comparing {
             .expect("the cache answers");
         let evaluations = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| code.contains("formal-compare"))
             .count();
@@ -1237,7 +1237,7 @@ mod searching {
             .lean_code;
         let searches = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| **code == search_file)
             .count();
@@ -1268,7 +1268,7 @@ mod searching {
             .expect("the spec compares nothing");
         let searches = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| **code == search_file)
             .count();
@@ -1294,7 +1294,7 @@ mod searching {
             .expect("the spec compares nothing");
         let searches = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| **code == search_file)
             .count();
@@ -1322,7 +1322,7 @@ mod exploring {
     }
 
     fn told(fake: &Fake) -> Vec<(String, Duration)> {
-        fake.told.borrow().clone()
+        fake.told.lock().clone()
     }
 
     #[test]
@@ -1384,7 +1384,7 @@ mod exploring {
 
     fn explorations(fake: &Fake) -> usize {
         fake.seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| code.contains("FormalBounded.explore"))
             .count()
@@ -1427,7 +1427,7 @@ mod exploring {
     }
 
     fn programs(fake: &Fake) -> usize {
-        fake.programs.borrow().len()
+        fake.programs.lock().len()
     }
 
     #[test]
@@ -1649,7 +1649,7 @@ mod inducting {
 
     fn inductions(fake: &Fake) -> usize {
         fake.seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| code.contains("FormalInductive.search"))
             .count()
@@ -1712,7 +1712,7 @@ mod inducting {
             assert_eq!(session.inductive_together, Vec::<String>::new());
         }
         assert_eq!(inductions(&fake), 1);
-        let seen = fake.seen.borrow();
+        let seen = fake.seen.lock();
         let induction = seen
             .iter()
             .find(|code| code.contains("FormalInductive.search"))
@@ -1845,7 +1845,7 @@ mod lasso {
         }
         let explorations = fake
             .seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|code| code.contains("FormalLasso.search Live"))
             .count();
@@ -2012,7 +2012,7 @@ mod tracing {
             (&departure.spec, &departure.recorded),
             (&json!({ "count": 2 }), &json!({ "count": 3 }))
         );
-        let file = fake.seen.borrow()[0].clone();
+        let file = fake.seen.lock()[0].clone();
         assert!(
             file.contains("deriving instance Lean.FromJson for Counter.Action"),
             "{file}"
@@ -2032,7 +2032,7 @@ mod tracing {
         let first = check_traces(&fake, &cache, &spec, &traces()).expect("Lean read both");
         let again = check_traces(&fake, &cache, &spec, &traces()).expect("the cache answers");
         assert_eq!(first, again);
-        assert_eq!(*fake.calls.borrow(), 1);
+        assert_eq!(*fake.calls.lock(), 1);
     }
 
     #[test]
@@ -2065,6 +2065,6 @@ mod tracing {
         );
         let refused = check_traces(&fake, &cache(&dir), &spec, &traces());
         assert!(matches!(refused, Err(TraceError::NoMachine)), "{refused:?}");
-        assert_eq!(*fake.calls.borrow(), 0);
+        assert_eq!(*fake.calls.lock(), 0);
     }
 }

@@ -113,11 +113,11 @@ impl Fake {
     }
 
     fn verify_calls(&self) -> usize {
-        self.verified.borrow().len()
+        self.verified.lock().len()
     }
 
     fn batch_calls(&self) -> usize {
-        self.batched.borrow().len()
+        self.batched.lock().len()
     }
 }
 
@@ -141,7 +141,7 @@ impl Verifier for Fake {
     }
 
     fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-        self.verified.borrow_mut().push(lean_code.to_string());
+        self.verified.lock().push(lean_code.to_string());
         self.single.clone().unwrap_or_else(ok)
     }
 
@@ -151,7 +151,7 @@ impl Verifier for Fake {
         _timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>> {
         self.batched
-            .borrow_mut()
+            .lock()
             .push(entries.iter().map(|entry| entry.key.clone()).collect());
         self.batch.clone()
     }
@@ -335,7 +335,7 @@ mod recovery {
         }
 
         fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-            self.seen.borrow_mut().push(lean_code.to_string());
+            self.seen.lock().push(lean_code.to_string());
             if lean_code.contains("first |") {
                 ok()
             } else {
@@ -377,7 +377,7 @@ mod recovery {
         }
 
         fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-            self.seen.borrow_mut().push(lean_code.to_string());
+            self.seen.lock().push(lean_code.to_string());
             LeanResult {
                 output: "{\"severity\":\"information\",\"data\":\"Try this: run_tac f\"}".into(),
                 ..rejected()
@@ -401,7 +401,7 @@ mod recovery {
             .check_batch(&[Submission::new("p1", proof)], None)
             .remove(0);
         assert!(!outcome.verified());
-        let seen = fake.seen.borrow();
+        let seen = fake.seen.lock();
         assert!(seen.iter().any(|code| code.contains("exact?")), "{seen:?}");
         assert!(
             !seen.iter().any(|code| code.contains("run_tac")),
@@ -415,7 +415,7 @@ mod recovery {
         let proof = "-- -/ #eval 41\ntheorem t : True := trivial /- b -/";
         let _ = Checker::new(&fake, table()).check_batch(&[Submission::new("p1", proof)], None);
         assert_eq!(
-            fake.seen.borrow()[0],
+            fake.seen.lock()[0],
             format!(
                 "{}\ntheorem t : True := trivial {}",
                 " ".repeat(14),
@@ -443,7 +443,7 @@ mod recovery {
     fn recovery_is_not_attempted_on_success() {
         let fake = Fake::answering(ok());
         let outcome = check(&fake, &subs(&["p1"])).remove(0);
-        assert_eq!(fake.verify_calls(), 1, "{:?}", fake.verified.borrow());
+        assert_eq!(fake.verify_calls(), 1, "{:?}", fake.verified.lock());
         assert!(!outcome.recovered);
     }
 
@@ -583,7 +583,7 @@ mod induction {
         }
 
         fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-            *self.asked.borrow_mut() += 1;
+            *self.asked.lock() += 1;
             (self.answer)(lean_code)
         }
 
@@ -637,7 +637,7 @@ mod induction {
                 by_lean: true
             }
         );
-        assert_eq!(*fake.asked.borrow(), 3);
+        assert_eq!(*fake.asked.lock(), 3);
     }
 
     #[test]
@@ -658,7 +658,7 @@ mod induction {
         });
         let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b"]);
         assert_eq!((kept.found, kept.by_lean), (vec!["b".to_string()], true));
-        assert_eq!(*fake.asked.borrow(), 2);
+        assert_eq!(*fake.asked.lock(), 2);
     }
 
     #[test]
@@ -671,7 +671,7 @@ mod induction {
             let fake = scripted(|_| result.clone());
             let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b"]);
             assert_eq!((kept.found, kept.by_lean), (Vec::new(), by_lean));
-            assert_eq!(*fake.asked.borrow(), 1);
+            assert_eq!(*fake.asked.lock(), 1);
         }
     }
 
@@ -777,7 +777,7 @@ mod induction {
             if code.contains("#formal_history") {
                 says("formal-learned s.n = 1\n")
             } else if code.contains("FormalLearn.choose all") {
-                *assumed.borrow_mut() =
+                *assumed.lock() =
                     code.contains("formal_learned_0 (s : _root_.M.State) : Prop := s.n = 1");
                 says("formal-learned s.n = 0\n")
             } else if code.contains("FormalLearn.lang") {
@@ -790,7 +790,7 @@ mod induction {
         });
         let settled = Checker::new(&fake, table()).learned(&spec(), &["b"], Clauses::Plain);
         assert_eq!(settled.found, ["s.n = 0", "s.n = 1"]);
-        assert!(*assumed.borrow());
+        assert!(*assumed.lock());
     }
 
     #[test]
@@ -798,7 +798,7 @@ mod induction {
         let histories = Shared::from(0);
         let fake = scripted(|code| {
             if code.contains("#formal_history") {
-                *histories.borrow_mut() += 1;
+                *histories.lock() += 1;
                 says("formal-learned s.n = 1\n")
             } else if code.contains("FormalLearn.lang") {
                 says("")
@@ -813,7 +813,7 @@ mod induction {
                 Vec::<String>::new()
             );
         }
-        assert_eq!(*histories.borrow(), 1);
+        assert_eq!(*histories.lock(), 1);
     }
 
     #[test]
@@ -877,7 +877,7 @@ mod induction {
                 return ok();
             }
             if code.contains("FormalLearn.clauses") {
-                kinds.borrow_mut().push(code.contains("2 1 from"));
+                kinds.lock().push(code.contains("2 1 from"));
             }
             let line = code.trim_end().lines().count().saturating_sub(2);
             fail(
@@ -895,7 +895,7 @@ mod induction {
             .lock()
             .expect("a fresh session")
             .prove(&Checker::new(&fake, table()), &cache, &ids);
-        let learned: Vec<bool> = kinds.borrow().iter().copied().take(6).collect();
+        let learned: Vec<bool> = kinds.lock().iter().copied().take(6).collect();
         assert_eq!(learned, [false, false, false, true, true, true]);
     }
 
@@ -968,13 +968,13 @@ mod induction {
             let session = formal_service::session::Sessions::default()
                 .open_spec(&fake, &cache, spec)
                 .expect("it compares nothing");
-            let before = *fake.asked.borrow();
+            let before = *fake.asked.lock();
             session.lock().expect("a fresh session").prove(
                 &Checker::new(&fake, table()),
                 &cache,
                 &["M.b.always".to_string()],
             );
-            asked.push(*fake.asked.borrow() - before);
+            asked.push(*fake.asked.lock() - before);
         }
         assert!(asked[0] > 0, "{asked:?}");
         assert_eq!(asked[1], 0, "{asked:?}");
@@ -996,7 +996,7 @@ mod induction {
             2,
         );
         assert!(outcomes.iter().all(Outcome::verified));
-        assert_eq!(*fake.asked.borrow(), 1);
+        assert_eq!(*fake.asked.lock(), 1);
     }
 }
 
@@ -1039,7 +1039,7 @@ mod recheck {
             spec: Option<(&str, &str)>,
             _timeout: Option<Duration>,
         ) -> LeanResult {
-            self.asked.borrow_mut().push((
+            self.asked.lock().push((
                 lean_code.to_string(),
                 spec.map(|(trusted, id)| (trusted.to_string(), id.to_string())),
             ));
@@ -1067,7 +1067,7 @@ mod recheck {
         let outcomes =
             Checker::new(&fake, table()).check_against(&spec, &Submission::new("S.p", PROOF), None);
         assert!(outcomes[0].verified(), "{outcomes:?}");
-        let asked = fake.asked.borrow();
+        let asked = fake.asked.lock();
         let [(lean_code, Some((trusted, id)))] = asked.as_slice() else {
             panic!("one recheck with the spec, got {asked:?}");
         };
@@ -1082,7 +1082,7 @@ mod recheck {
         let outcomes =
             Checker::new(&fake, table()).check_batch(&[Submission::new("t", PROOF)], None);
         assert!(outcomes[0].verified(), "{outcomes:?}");
-        assert_eq!(*fake.asked.borrow(), [(PROOF.to_string(), None)]);
+        assert_eq!(*fake.asked.lock(), [(PROOF.to_string(), None)]);
     }
 }
 
