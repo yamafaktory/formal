@@ -6,11 +6,14 @@ open Lean Elab Command
 
 namespace FormalCheck
 
+def exportedAlways : List Name :=
+  [``Nat, ``Char.ofNat, ``String.ofList, ``Eq, `Quot, ``Quot.mk, ``Quot.lift, ``Quot.ind]
+
 elab "#formal_export " nonce:str : command => do
   let env ← getEnv
   let locals := env.constants.map₂.toList
   let imported (n : Name) := (env.getModuleIdxFor? n).isSome
-  let literals := [``Nat, ``Char.ofNat, ``String.ofList].filter imported
+  let literals := exportedAlways.filter imported
   let seen : NameHashSet := locals.foldl (init := literals.foldl NameHashSet.insert {})
     fun seen (_, info) =>
       info.getUsedConstantsAsSet.toList.foldl (init := seen) fun seen n =>
@@ -168,9 +171,6 @@ def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment
             ("statement", s!"{statement}"),
             ("uses", Json.arr (uses.map (Json.str ∘ user)))]
     return shown
-
-def exportedAlways : List Name :=
-  [``Nat, ``Char.ofNat, ``String.ofList, ``Eq, `Quot, ``Quot.mk, ``Quot.lift, ``Quot.ind]
 
 def recursorsOf (env : Environment) (roots : List Name) : NameMap NameSet := Id.run do
   let mut seen : NameSet := {}

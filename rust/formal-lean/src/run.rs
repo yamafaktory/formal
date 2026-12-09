@@ -1020,8 +1020,7 @@ impl Runner {
         scopes: &[String],
         timeout: Option<Duration>,
     ) -> Vec<Verdict> {
-        let each = u32::try_from(scopes.len()).unwrap_or(u32::MAX).max(1);
-        let timeout = timeout.unwrap_or(self.timeout).saturating_mul(each);
+        let timeout = timeout.unwrap_or(self.timeout);
         let ran = self.try_problems(exported, spec, scopes, timeout);
         ran.unwrap_or_else(|e| vec![Verdict::failed(vec![e.to_string()]); scopes.len()])
     }
@@ -1052,9 +1051,11 @@ impl Runner {
         );
         let warm = warm_command(&trusted).map(|command| format!("{command}{call}"));
         let cold = format!("import {}\n{trusted}{call}", audit::CHECK_MODULE);
-        let (captured, _) = self.lean_on(&self.recheck_warm, warm, &cold, timeout)?;
+        let each = u32::try_from(scopes.len()).unwrap_or(u32::MAX).max(1);
+        let batch = timeout.saturating_mul(each);
+        let (captured, _) = self.lean_on(&self.recheck_warm, warm, &cold, batch)?;
         if captured.timed_out {
-            let late = format!("the second check took more than {}s", timeout.as_secs());
+            let late = format!("the second check took more than {}s", batch.as_secs());
             return Ok(vec![Verdict::failed(vec![late]); scopes.len()]);
         }
         let mut verdicts = recheck_verdicts(&captured.stdout, &nonce, scopes);
