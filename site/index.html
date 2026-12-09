@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Formal</title>
-<meta name="description" content="Lean 4 specs for any code, written by your coding agent. formal finds counterexamples, walks state machines, checks and writes proofs, and replays each proof in an independent kernel. No model, no API key.">
+<meta name="description" content="Lean 4 specs for any code, written by your coding agent. formal finds counterexamples, walks state machines, checks and writes proofs, and replays each proof your agent sends in an independent kernel. No model, no API key.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&display=swap">
@@ -39,7 +39,7 @@
   <div class="hero-text">
     <p class="label">Lean 4 <span>/</span> Temporal <span>/</span> State machines</p>
     <h1>Formal</h1>
-    <p class="lead">Lean&nbsp;4 specs for any code, written by your coding agent. <b>formal</b> finds counterexamples, walks state machines, checks and writes proofs, and replays each proof in an independent kernel. No model, no API key.</p>
+    <p class="lead">Lean&nbsp;4 specs for any code, written by your coding agent. <b>formal</b> finds counterexamples, walks state machines, checks and writes proofs, and replays each proof your agent sends in an independent kernel. No model, no API key.</p>
     <div class="install">
       <div class="bar-tabs">
         <div class="tabs" role="tablist" aria-label="Install">
@@ -346,7 +346,7 @@ end Live</code></pre>
   <div class="text">
     <p class="label">09 <span>/</span> Kernel</p>
     <h2>Replay in an independent kernel</h2>
-    <p>Lean's kernel checks each proof twice: once in the Lean that runs the check, and once in a second Lean that runs none of the proof's code. Both use the same kernel, so a bug in it would pass both. <b>formal</b> therefore replays each passing proof in <a href="https://lean-lang.org/doc/reference/latest/External-Kernels/">con-ron</a>, a kernel that the Lean FRO wrote apart from Lean's, in Rust.</p>
+    <p>Lean's kernel checks each proof your agent sends twice: once in the Lean that runs the check, and once in a second Lean that runs none of the proof's code. Both use the same kernel, so a bug in it would pass both. <b>formal</b> therefore replays each of those proofs that passes in <a href="https://lean-lang.org/doc/reference/latest/External-Kernels/">con-ron</a>, a kernel that the Lean FRO wrote apart from Lean's, in Rust.</p>
     <p>The replay costs little next to a check: 0.6 to 4.8 s for the export and 0.2 to 0.5 s for con-ron, on four proofs with Lean 4.35.0. The cache keeps each proof that passed, so a proof pays this once.</p>
   </div>
   <div class="panels single">

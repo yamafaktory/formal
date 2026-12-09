@@ -5,8 +5,8 @@
 [![macOS binaries](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml)
 
 **Lean 4 specs for any code, written by your coding agent. **formal** finds counterexamples,
-walks state machines, checks and writes proofs, and replays each proof in an independent
-kernel. No model, no API key.**
+walks state machines, checks and writes proofs, and replays each proof your agent sends in an
+independent kernel. No model, no API key.**
 
 Consider a function that applies a discount. One property states that, for every
 non-negative price and every rate, the result lies between 0 and the price. Your agent
@@ -1018,10 +1018,11 @@ a second.
 
 ### An independent kernel
 
-Lean's kernel checks each proof twice: once in the Lean that runs the check, and once in a
-second Lean that runs none of the proof's code. Both use the same kernel, so a bug in it would
-pass both. **formal** therefore replays each passing proof in con-ron, a kernel that the Lean
-FRO wrote apart from Lean's, in Rust.
+Lean's kernel checks each proof your agent sends twice: once in the Lean that runs the check,
+and once in a second Lean that runs none of the proof's code. Both use the same kernel, so a
+bug in it would pass both. **formal** therefore replays each of those proofs that passes in
+con-ron, a kernel that the Lean FRO wrote apart from Lean's, in Rust. A proof that **formal**
+writes from the spec alone holds no code from anyone else, and Lean checks it once.
 
 ```mermaid
 flowchart LR
