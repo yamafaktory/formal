@@ -1417,6 +1417,43 @@ mod exploring {
     }
 
     #[test]
+    fn an_invariant_the_walk_held_is_not_called_vacuous_by_the_search() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = lean_spec(&dir);
+        let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+        let line = spec
+            .search(&ids)
+            .lines
+            .into_iter()
+            .find(|(id, _)| id == "Bounded.count_at_most_two.always")
+            .map(|(_, line)| line)
+            .expect("the invariant is searched");
+        let gave_up = json!({
+            "severity": "warning",
+            "data": "Gave up after failing to generate values that fulfill the preconditions 100 times.",
+            "pos": { "line": line, "column": 0 },
+        });
+        let fake = Fake {
+            result: Some(LeanResult {
+                success: true,
+                output: gave_up.to_string(),
+                errors: Vec::new(),
+                ..LeanResult::default()
+            }),
+            ..compiled(
+                "formal-bounded Bounded.count_at_most_two.always bounded 10 3\u{1e}",
+                0,
+            )
+        };
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), spec)
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(session.bounded.len(), 1);
+        assert_eq!(session.vacuous, Vec::<String>::new());
+    }
+
+    #[test]
     fn a_native_walk_answers_and_the_interpreter_never_runs() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);

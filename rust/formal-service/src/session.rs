@@ -1465,6 +1465,7 @@ impl Sessions {
         let vacuous: Vec<String> = vacuous
             .into_iter()
             .filter(|id| refuted.iter().all(|known| known.id != *id))
+            .filter(|id| walked.bounded.iter().all(|held| held.id != *id))
             .collect();
         let (not_inductive, inductive_together) =
             induct(verifier, cache, &spec, &walked.bounded, &refuted);
