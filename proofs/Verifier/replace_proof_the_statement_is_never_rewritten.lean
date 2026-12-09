@@ -4,7 +4,8 @@ namespace Verifier
 
 theorem replace_proof_the_statement_is_never_rewritten.holds :
     replace_proof_the_statement_is_never_rewritten := by
-  intro code tactic result h
+  intro before after tactic result h
+  simp only [Option.mem_toList] at h
   unfold replaceProof at h
   split_ifs at h
   obtain rfl := Option.some.inj h

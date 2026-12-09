@@ -48,6 +48,7 @@ Each line of the answer is one thing to do:
 
 - `✓` holds. Leave it.
 - `✗ … refuted` comes with a counterexample. Run it on the real code. Either the code is wrong, or the spec is. Never weaken a property only to make it pass.
+- `maybe vacuous` means that the search drew no input that meets the property's hypotheses. Name one input that meets them all. If you find none, a proof of the property proves nothing: correct the property.
 - `· … no proof` names the file and the theorem to write.
 - `· … compare` gives the inputs. Run the real code on each one, in order, and save the answers as `{"Ring.wrap": [1, 2, 0, -2, -1]}`. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json` on each run: formal does not remember it. `--inputs <file>` writes the inputs to a file.
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.

@@ -1,0 +1,4 @@
+✓ Lists.short_palindrome  verified by formal's own tactics
+  maybe vacuous: no input the search drew meets its hypotheses
+· Lists.total_append  no proof: write proofs/Lists/total_append.lean declaring `theorem Lists.total_append.holds : Lists.total_append`
+1 of 2 properties hold

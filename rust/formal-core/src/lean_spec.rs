@@ -510,6 +510,9 @@ end FormalRefute";
 
 const COUNTEREXAMPLE_MARK: &str = "Found a counter-example!";
 
+const GAVE_UP_MARK: &str =
+    "Gave up after failing to generate values that fulfill the preconditions";
+
 /// A Lean file that defines the code's model and states its properties.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LeanSpec {
@@ -787,7 +790,8 @@ pub struct Refutation {
 }
 
 /// What Lean said on the line of one search.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "answer")]
 pub enum Answer {
     /// Lean said nothing, because the search never ran.
     Silent,
@@ -795,6 +799,8 @@ pub enum Answer {
     Unrefuted,
     /// The search found a counterexample.
     Refuted(Refutation),
+    /// The search drew no input that meets the property's hypotheses.
+    Vacuous,
 }
 
 /// The file that searches properties for a counterexample, and the line of each search.
@@ -3411,13 +3417,20 @@ pub fn read_search(search: &Search, said: &[(u32, String)]) -> Vec<Answer> {
         .lines
         .iter()
         .map(|(id, line)| {
-            let mut on_line = said.iter().filter(|(at, _)| at == line).peekable();
-            if on_line.peek().is_none() {
-                return Answer::Silent;
+            let on_line: Vec<&str> = said
+                .iter()
+                .filter(|(at, _)| at == line)
+                .map(|(_, data)| data.as_str())
+                .collect();
+            if let Some(found) = on_line.iter().find_map(|data| refutation(id, data)) {
+                Answer::Refuted(found)
+            } else if on_line.iter().any(|data| data.starts_with(GAVE_UP_MARK)) {
+                Answer::Vacuous
+            } else if on_line.is_empty() {
+                Answer::Silent
+            } else {
+                Answer::Unrefuted
             }
-            on_line
-                .find_map(|(_, data)| refutation(id, data))
-                .map_or(Answer::Unrefuted, Answer::Refuted)
         })
         .collect()
 }
@@ -4225,6 +4238,26 @@ mod tests {
         assert_eq!(
             read_search(&search, &said[1..3]),
             [Answer::Silent, Answer::Unrefuted, Answer::Silent]
+        );
+    }
+
+    #[test]
+    fn a_search_that_never_met_the_hypotheses_is_read_as_vacuous() {
+        let spec = parse(SEARCHED).expect("it parses");
+        let search = spec.search(&["Demo.double_mono", "Demo.double_odd"]);
+        let line = |at: usize| search.lines[at].1;
+        let said = [
+            (
+                line(0),
+                "Gave up after failing to generate values that fulfill the preconditions 100 times."
+                    .to_string(),
+            ),
+            (line(0), "declaration uses `sorry`".to_string()),
+            (line(1), "Unable to find a counter-example".to_string()),
+        ];
+        assert_eq!(
+            read_search(&search, &said),
+            [Answer::Vacuous, Answer::Unrefuted]
         );
     }
 

@@ -288,6 +288,10 @@ fn render(
     for spec in &session.specs {
         let id = spec.id.as_str();
         property(session, outcomes, files, id, &mut hints, &mut lines);
+        if session.vacuous.iter().any(|vacuous| vacuous == id) {
+            lines
+                .push("  maybe vacuous: no input the search drew meets its hypotheses".to_string());
+        }
         if let Some(bound) = session.bounded.iter().find(|bound| bound.id == id) {
             lines.push(format!(
                 "  held in every state up to depth {} ({} states)",
@@ -546,6 +550,7 @@ mod tests {
             lean_spec: None,
             evaluated: Vec::new(),
             refuted: Vec::new(),
+            vacuous: Vec::new(),
             bounded: Vec::new(),
             not_inductive: Vec::new(),
             inductive_together: Vec::new(),
@@ -652,6 +657,19 @@ mod tests {
             "{report}"
         );
         assert!(!passed(&session, None));
+    }
+
+    #[test]
+    fn a_verified_property_the_search_never_met_is_marked_and_still_passes() {
+        let mut session = session(&["R.p"]);
+        session.verified.insert("R.p".to_string(), String::new());
+        session.vacuous.push("R.p".to_string());
+        assert_eq!(
+            render(&session, &[], None, None, &[], None),
+            "✓ R.p  verified\n  maybe vacuous: no input the search drew meets its hypotheses\n\
+             1 of 1 properties hold"
+        );
+        assert!(passed(&session, None));
     }
 
     #[test]

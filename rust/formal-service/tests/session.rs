@@ -1194,6 +1194,43 @@ mod searching {
     }
 
     #[test]
+    fn a_search_that_never_met_the_hypotheses_marks_the_property_vacuous_and_keeps_it_work() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let fake = answering(
+            &spec,
+            &[
+                ("Demo.double_odd", "Unable to find a counter-example"),
+                (
+                    "Demo.double_mono",
+                    "Gave up after failing to generate values that fulfill the preconditions 100 times.",
+                ),
+            ],
+        );
+        let sessions = Sessions::default();
+        for _ in 0..2 {
+            let session = sessions
+                .open_spec(&fake, &cache, spec.clone())
+                .expect("the spec compares nothing");
+            let session = session.lock().expect("a fresh session");
+            assert_eq!(session.vacuous, ["Demo.double_mono"]);
+            assert_eq!(session.refuted, []);
+            assert_eq!(session.work_ids(), ["Demo.double_odd", "Demo.double_mono"]);
+        }
+        let search_file = spec
+            .search(&["Demo.double_odd", "Demo.double_mono"])
+            .lean_code;
+        let searches = fake
+            .seen
+            .borrow()
+            .iter()
+            .filter(|code| **code == search_file)
+            .count();
+        assert_eq!(searches, 1);
+    }
+
+    #[test]
     fn a_search_lean_answered_is_not_run_again() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);

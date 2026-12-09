@@ -778,6 +778,11 @@ rare input, so a spec can list values for a type, as `def <Type>.samples : List 
 The search then draws half of the values of that type from that list. `spec/Pystr.lean`
 lists its `alphabet` as `Char.samples`.
 
+The search can also draw no input that meets a property's hypotheses. The session then
+names the property under `vacuous`, and `formal check` prints `maybe vacuous` under it.
+Hypotheses that contradict each other prove anything, so a proof of such a property proves
+nothing. A rare input gives the same answer, so the line is advice and fails nothing.
+
 ### Protocols from other tools
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
