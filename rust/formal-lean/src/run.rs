@@ -122,6 +122,14 @@ const RECHECK_FAILED: &str = "formal checked this proof again, in a Lean that ra
 
 const UNEXPORTED: &str = "the check reported no declarations to check again";
 
+const KERNEL: &str = "con-ron";
+
+const KERNEL_REFUSED: &str = "con-ron, a kernel written apart from Lean's, refuses it: ";
+
+const NO_KERNEL: &str = "the toolchain has no con-ron to replay the proof in — run: formal setup";
+
+const UNREPLAYED: &str = "the second check gave no export for con-ron to replay";
+
 fn refused(result: LeanResult, problems: Vec<String>) -> LeanResult {
     if problems.is_empty() {
         return result;
@@ -144,29 +152,39 @@ fn refused(result: LeanResult, problems: Vec<String>) -> LeanResult {
 struct Verdict {
     problems: Vec<String>,
     proved: Vec<Proved>,
+    #[serde(skip)]
+    export: Option<String>,
 }
 
 impl Verdict {
     fn failed(problems: Vec<String>) -> Self {
         Self {
             problems,
-            proved: Vec::new(),
+            ..Self::default()
         }
     }
 }
 
 fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Verdict> {
     let marker = format!("formal-recheck {nonce} ");
+    let replay = format!("formal-replay {nonce} ");
     let messages = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<audit::Message>(line).ok());
     let mut verdicts: Option<BTreeMap<String, Verdict>> = None;
+    let mut exports = BTreeMap::new();
     let mut errors = Vec::new();
     for message in messages {
         match message.severity.as_str() {
             "information" => {
                 if let Some(found) = message.data.strip_prefix(&marker) {
                     verdicts = serde_json::from_str(found).ok();
+                } else if let Some((scope, export)) = message
+                    .data
+                    .strip_prefix(&replay)
+                    .and_then(|found| found.split_once('\n'))
+                {
+                    exports.insert(scope.to_string(), export.to_string());
                 }
             }
             "error" => errors.push(message.data),
@@ -178,7 +196,10 @@ fn recheck_verdicts(stdout: &str, nonce: &str, scopes: &[String]) -> Vec<Verdict
         .iter()
         .map(|scope| match &verdicts {
             _ if !errors.is_empty() => Verdict::failed(errors.clone()),
-            Some(verdicts) => verdicts.get(scope).cloned().unwrap_or_else(silent),
+            Some(verdicts) => verdicts.get(scope).map_or_else(silent, |verdict| Verdict {
+                export: exports.get(scope).cloned(),
+                ..verdict.clone()
+            }),
             None => silent(),
         })
         .collect()
@@ -510,6 +531,7 @@ pub struct Runner {
     /// once and calling `lean` directly saves about 100ms a run. Absent means the
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
+    prefix: OnceLock<PathBuf>,
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
     unconfined: AtomicBool,
@@ -582,6 +604,7 @@ impl Runner {
             sandbox,
             timeout,
             lean_env: OnceLock::new(),
+            prefix: OnceLock::new(),
             audit: Mutex::new(None),
             programs: Mutex::default(),
             unconfined: AtomicBool::new(false),
@@ -1014,7 +1037,18 @@ impl Runner {
             let late = format!("the second check took more than {}s", timeout.as_secs());
             return Ok(vec![Verdict::failed(vec![late]); scopes.len()]);
         }
-        Ok(recheck_verdicts(&captured.stdout, &nonce, scopes))
+        let mut verdicts = recheck_verdicts(&captured.stdout, &nonce, scopes);
+        for verdict in verdicts
+            .iter_mut()
+            .filter(|verdict| verdict.problems.is_empty())
+        {
+            let problem = match verdict.export.take() {
+                Some(export) => self.independent(&export, timeout),
+                None => Some(UNREPLAYED.to_string()),
+            };
+            verdict.problems.extend(problem);
+        }
+        Ok(verdicts)
     }
 
     /// Compile `program` once, then run it where Lean runs: in the sandbox, or outside it
@@ -1083,20 +1117,64 @@ impl Runner {
         Ok(())
     }
 
-    fn build(&self, program: &str, timeout: Duration) -> Result<Option<Program>, RunError> {
-        let (env, modules) = self.audited()?;
-        let project = &self.paths.lean_project_dir;
+    fn prefix(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
+        if let Some(prefix) = self.prefix.get() {
+            return Ok(prefix.clone());
+        }
         let lean = self
             .toolchain
             .which("lean")
-            .ok_or_else(|| RunError::NoAudit("no lean to compile it with".into()))?;
+            .ok_or_else(|| RunError::NoAudit("no lean to ask for its toolchain".into()))?;
         let asked = run_command(
             &[lean.into(), "--print-prefix".into()],
-            project,
-            &env,
+            &self.paths.lean_project_dir,
+            env,
             LEAN_ENV_TIMEOUT,
         )?;
-        let prefix = PathBuf::from(asked.stdout.trim());
+        Ok(self
+            .prefix
+            .get_or_init(|| PathBuf::from(asked.stdout.trim()))
+            .clone())
+    }
+
+    /// Why con-ron, a kernel written apart from Lean's, refuses `export`, or nothing when it
+    /// accepts it.
+    #[must_use]
+    pub fn independent(&self, export: &str, timeout: Duration) -> Option<String> {
+        self.try_independent(export, timeout)
+            .unwrap_or_else(|e| Some(e.to_string()))
+    }
+
+    fn try_independent(&self, export: &str, timeout: Duration) -> Result<Option<String>, RunError> {
+        let kernel = self.prefix(&self.audited_env()?)?.join("bin").join(KERNEL);
+        if !kernel.is_file() {
+            return Ok(Some(NO_KERNEL.to_string()));
+        }
+        let dir = self.paths.verify_dir();
+        let told = scratch(&dir, ".ndjson", export)?;
+        let wrapped = self
+            .sandbox
+            .wrap_program(&[kernel.as_os_str(), told.path().as_os_str()], &dir)?;
+        self.note_unconfined();
+        let ran = run_command(&wrapped.argv, &dir, &BTreeMap::new(), timeout)?;
+        Ok(if ran.timed_out {
+            Some(format!("{KERNEL} took more than {}s", timeout.as_secs()))
+        } else if ran.code == Some(0) {
+            None
+        } else {
+            let said = format!("{}\n{}", ran.stdout, ran.stderr);
+            let last = said.lines().rev().find(|line| !line.trim().is_empty());
+            Some(format!(
+                "{KERNEL_REFUSED}{}",
+                last.unwrap_or("no reason given")
+            ))
+        })
+    }
+
+    fn build(&self, program: &str, timeout: Duration) -> Result<Option<Program>, RunError> {
+        let (env, modules) = self.audited()?;
+        let project = &self.paths.lean_project_dir;
+        let prefix = self.prefix(&env)?;
         let leanc = prefix.join("bin/leanc");
         let libraries = prefix.join("lib/lean");
         self.compile_modules(&leanc, &env, &modules)?;
@@ -1228,6 +1306,28 @@ mod tests {
                 vec!["unknown constant".to_string()],
                 vec!["unknown constant".to_string()]
             ]
+        );
+    }
+
+    #[test]
+    fn each_scope_takes_the_full_export_the_second_check_gave_for_it() {
+        let scopes = ["Batch0".to_string(), "Batch1".to_string()];
+        let verdict = r#"formal-recheck n0nce {"Batch0":{"problems":[],"proved":[]},"Batch1":{"problems":[],"proved":[]}}"#;
+        let lines = [
+            said(
+                "information",
+                "formal-replay n0nce Batch0\n{\"meta\":{}}\n{\"in\":1}\n",
+            ),
+            said("information", "formal-replay other Batch1\n{\"meta\":{}}\n"),
+            said("information", verdict),
+        ];
+        let found = recheck_verdicts(&lines.join("\n"), "n0nce", &scopes);
+        assert_eq!(
+            found
+                .iter()
+                .map(|verdict| verdict.export.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("{\"meta\":{}}\n{\"in\":1}\n"), None]
         );
     }
 

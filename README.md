@@ -1008,6 +1008,17 @@ checked. **formal** closes both gaps:
 
   A warm Lean, apart from the one that checks proofs, does the second check of a Mathlib proof
   in about 0.15 s. Cold, it takes about as long as the first check.
+- **A kernel written apart from Lean's checks every passing proof once more.** When the second
+  Lean confirms a proof, it writes the proof and each declaration it rests on, down to Lean's
+  prelude, in Lean's export format. con-ron reads that text. It is the Lean FRO's kernel in
+  Rust, and it ships with the Lean toolchain that `formal setup` installs. A bug in Lean's own
+  kernel would pass both Leans, but con-ron must accept the proof too, or the check fails. The
+  second Lean writes the text, so it holds the spec's own statement, not one that code in the
+  first Lean made up.
+
+  The full export takes about 1 s for a proof in core Lean and up to 5 s for a proof that uses
+  Mathlib. con-ron then takes under 0.6 s. The cache keeps each proof that passed, so a proof
+  pays this once.
 
 The audit takes imported Mathlib declarations as built, the same trust Lean extends to
 them. **formal** compiles the audit once for each version of **formal** and of Lean, which takes about

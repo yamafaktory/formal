@@ -335,6 +335,7 @@ end Live</code></pre>
       <li><strong>It audits the axioms behind every declaration.</strong> A declared axiom, a <code>sorry</code> or <code>native_decide</code> fails the check at the line of that declaration.</li>
       <li><strong>The kernel checks every declaration again.</strong></li>
       <li><strong>A second Lean checks every passing proof again and runs none of its code.</strong> Code in the first Lean can print any verdict, but it cannot make the second Lean accept a false proof.</li>
+      <li><strong>A kernel written apart from Lean's checks every passing proof once more.</strong> con-ron, which ships with Lean, replays the proof and each declaration it rests on. A bug in Lean's own kernel cannot pass both.</li>
     </ul>
   </div>
 </section>
