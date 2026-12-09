@@ -123,7 +123,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [formal-lean, spec_sessions, budget, action]
+        include:
+          - suite: formal-lean
+            run: >-
+              cargo +stable test --locked -p formal-lean
+              --test lean --test warm --test audit --test guide_lemmas --test confinement --test spec
+              -- --test-threads=1
+          - suite: spec_sessions
+            run: cargo +stable test --locked -p formal-service --test spec_sessions -- --test-threads=1
+          - suite: budget
+            run: cargo +stable test --locked -p formal-cli --test budget -- --test-threads=1
+          - suite: action
+            run: >-
+              cargo +stable build --locked -p formal-cli &&
+              cargo +stable build --locked -p formal-lean --example answers
     name: lean (${{ matrix.suite }})
     env:
       FORMAL_SANDBOX: bwrap
@@ -150,19 +163,7 @@ jobs:
         with:
           workspaces: rust
           key: ${{ matrix.suite }}
-      - if: matrix.suite == 'formal-lean'
-        run: >-
-          cargo +stable test --locked -p formal-lean
-          --test lean --test warm --test audit --test guide_lemmas --test confinement --test spec
-          -- --test-threads=1
-      - if: matrix.suite == 'spec_sessions'
-        run: cargo +stable test --locked -p formal-service --test spec_sessions -- --test-threads=1
-      - if: matrix.suite == 'budget'
-        run: cargo +stable test --locked -p formal-cli --test budget -- --test-threads=1
-      - if: matrix.suite == 'action'
-        run: |
-          cargo +stable build --locked -p formal-cli
-          cargo +stable build --locked -p formal-lean --example answers
+      - run: ${{ matrix.run }}
       - if: matrix.suite == 'action'
         uses: ./
         with:
@@ -174,6 +175,9 @@ jobs:
     needs: [changes, lean-suite]
     if: always() && needs.changes.outputs.core != 'false'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
     steps:
       - run: test "${{ needs.lean-suite.result }}" = success
 
