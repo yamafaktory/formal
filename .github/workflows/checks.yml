@@ -60,8 +60,8 @@ jobs:
           workspaces: rust
       # The tests that need Lean do nothing when there is none, so this is the rest:
       # the frozen cache keys, the hint corpus, the guide digests, and the HTTP
-      # surface against tests/conformance/golden/responses.json. The lean job runs
-      # the ones that need Lean.
+      # surface against tests/conformance/golden/responses.json. The lean-suite jobs
+      # run the ones that need Lean.
       - run: cargo +stable test --workspace --locked
 
   installer:
@@ -116,10 +116,15 @@ jobs:
           diff output.txt "$RUNNER_TEMP/report"
         working-directory: tests/fixtures/check/lists_refuted
 
-  lean:
+  lean-suite:
     needs: changes
     if: needs.changes.outputs.core != 'false'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [formal-lean, spec_sessions, budget, action]
+    name: lean (${{ matrix.suite }})
     env:
       FORMAL_SANDBOX: bwrap
     steps:
@@ -144,20 +149,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-      - run: >-
+          key: ${{ matrix.suite }}
+      - if: matrix.suite == 'formal-lean'
+        run: >-
           cargo +stable test --locked -p formal-lean
           --test lean --test warm --test audit --test guide_lemmas --test confinement --test spec
           -- --test-threads=1
-      - run: cargo +stable test --locked -p formal-service --test spec_sessions -- --test-threads=1
-      - run: cargo +stable test --locked -p formal-cli --test budget -- --test-threads=1
-      - run: |
+      - if: matrix.suite == 'spec_sessions'
+        run: cargo +stable test --locked -p formal-service --test spec_sessions -- --test-threads=1
+      - if: matrix.suite == 'budget'
+        run: cargo +stable test --locked -p formal-cli --test budget -- --test-threads=1
+      - if: matrix.suite == 'action'
+        run: |
           cargo +stable build --locked -p formal-cli
           cargo +stable build --locked -p formal-lean --example answers
-      - uses: ./
+      - if: matrix.suite == 'action'
+        uses: ./
         with:
           formal: rust/target/debug/formal
           specs: spec/*.lean
           answers: rust/target/debug/examples/answers "$FORMAL_SPEC" "$FORMAL_INPUTS" "$FORMAL_ANSWERS"
+
+  lean:
+    needs: [changes, lean-suite]
+    if: always() && needs.changes.outputs.core != 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.lean-suite.result }}" = success
 
   msrv:
     runs-on: ubuntu-latest
