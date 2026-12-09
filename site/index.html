@@ -27,6 +27,7 @@
     <a href="#temporal">Temporal</a>
     <a href="#run">Pipeline</a>
     <a href="#trust">Verified</a>
+    <a href="#kernel">Kernel</a>
     <a href="#example">Example</a>
     <a href="https://github.com/yamafaktory/formal">GitHub</a>
   </nav>
@@ -313,7 +314,7 @@ end Live</code></pre>
       <li><strong>It searches for counterexamples.</strong> Plausible tries random values on each property.</li>
       <li><strong>It tests invariants for induction.</strong> It draws states where an invariant holds and takes every action from them.</li>
       <li><strong>It replays your traces.</strong> With <code>--trace</code>, it runs <code>step</code> along each recorded trace and compares the states.</li>
-      <li><strong>It checks the proofs you sent.</strong> Lean checks each one. A second Lean, which runs none of the proof's code, checks each passing proof again.</li>
+      <li><strong>It checks the proofs you sent.</strong> Lean checks each one. A second Lean, which runs none of the proof's code, checks each passing proof again, and con-ron, a kernel written apart from Lean's, replays it.</li>
       <li><strong>It writes the missing proofs.</strong> It proves the invariants by induction, together, and drops each one Lean rejects. It tries its tactics on each other property.</li>
       <li><strong>It learns what is missing.</strong> For an invariant still open, it searches for a trace that Lean proves breaks it. Without one, it learns supporting invariants that Lean proves with it.</li>
     </ol>
@@ -335,14 +336,32 @@ end Live</code></pre>
       <li><strong>It audits the axioms behind every declaration.</strong> A declared axiom, a <code>sorry</code> or <code>native_decide</code> fails the check at the line of that declaration.</li>
       <li><strong>The kernel checks every declaration again.</strong></li>
       <li><strong>A second Lean checks every passing proof again and runs none of its code.</strong> Code in the first Lean can print any verdict, but it cannot make the second Lean accept a false proof.</li>
-      <li><strong>A kernel written apart from Lean's checks every passing proof once more.</strong> con-ron, which ships with Lean, replays the proof and each declaration it rests on. A bug in Lean's own kernel cannot pass both.</li>
+      <li><strong>A kernel written apart from Lean's checks every passing proof once more.</strong> The <a href="#kernel">next section</a> explains it.</li>
     </ul>
+  </div>
+</section>
+
+<section class="chapter" id="kernel">
+  <figure class="art"><canvas data-art="link" aria-hidden="true"></canvas><figcaption>Fig. 09</figcaption></figure>
+  <div class="text">
+    <p class="label">09 <span>/</span> Kernel</p>
+    <h2>Replay in an independent kernel</h2>
+    <p>Lean's kernel checks each proof twice: once in the Lean that runs the check, and once in a second Lean that runs none of the proof's code. Both use the same kernel, so a bug in it would pass both. <b>formal</b> therefore replays each passing proof in <a href="https://lean-lang.org/doc/reference/latest/External-Kernels/">con-ron</a>, a kernel that the Lean FRO wrote apart from Lean's, in Rust.</p>
+    <p>The replay costs little next to a check: 0.6 to 4.8 s for the export and 0.2 to 0.5 s for con-ron, on four proofs with Lean 4.35.0. The cache keeps each proof that passed, so a proof pays this once.</p>
+  </div>
+  <div class="panels single">
+    <ol class="points">
+      <li><strong>The second Lean writes the full export.</strong> The export holds the proof and each declaration it rests on, down to Lean's prelude. It holds the spec's own statement, because the second Lean read the spec alone.</li>
+      <li><strong>con-ron checks each declaration of the export again.</strong> It ships with the Lean toolchain that <code>formal setup</code> installs.</li>
+      <li><strong>A proof is verified only when con-ron accepts it too.</strong> When con-ron refuses it, the check fails with con-ron's reason.</li>
+    </ol>
+    <pre class="panel"><span class="file">con-ron on 2 + 2 = 5, changed by hand from a real export</span><code>con-ron: rejected: type mismatch in theorem [at theorem Small.two, fold position 31] (--verified) t=0.041s</code></pre>
   </div>
 </section>
 
 <section class="closing" id="ci">
   <div class="col">
-    <p class="label">09 <span>/</span> In CI</p>
+    <p class="label">10 <span>/</span> In CI</p>
     <h2>Continuous integration</h2>
     <p>The repository is also a GitHub Action that runs <code>formal check</code> on each change. The job fails when a property is refuted, when a proof no longer holds or when the code no longer matches its spec.</p>
     <pre class="panel"><span class="file">.github/workflows/specs.yml</span><code>- uses: yamafaktory/formal@&lt;tag&gt;
@@ -350,7 +369,7 @@ end Live</code></pre>
     specs: spec/*.lean</code></pre>
   </div>
   <div class="col">
-    <p class="label">10 <span>/</span> Agents</p>
+    <p class="label">11 <span>/</span> Agents</p>
     <h2>Integration with coding agents</h2>
     <p><b>formal</b> ships an agent skill, <code>skills/formal/SKILL.md</code>, in the open format that many agents read. The GitHub CLI installs it in your project:</p>
     <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
@@ -360,9 +379,9 @@ end Live</code></pre>
 </section>
 
 <section class="chapter" id="example">
-  <figure class="art"><canvas data-art="hilbert" aria-hidden="true"></canvas><figcaption>Fig. 09</figcaption></figure>
+  <figure class="art"><canvas data-art="hilbert" aria-hidden="true"></canvas><figcaption>Fig. 10</figcaption></figure>
   <div class="text">
-    <p class="label">11 <span>/</span> A worked example</p>
+    <p class="label">12 <span>/</span> A worked example</p>
     <h2>A worked example: one verification session</h2>
     <p>Every response below comes from <b>formal</b> itself.</p>
     <p>The comparison and the proof check different things. The comparison holds the model to the code, on the listed inputs. The proof holds the property to the model, for every input.</p>
