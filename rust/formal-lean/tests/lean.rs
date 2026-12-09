@@ -80,6 +80,14 @@ fn con_ron_accepts_a_true_export_and_refuses_a_changed_one() {
             && refused.contains("Small.two"),
         "{refused}"
     );
+    assert_eq!(
+        runner.independent(&read("projection.ndjson"), timeout),
+        None
+    );
+    let refused = runner
+        .independent(&read("other.ndjson"), timeout)
+        .expect("con-ron refuses a projection that names another structure");
+    assert!(refused.contains("Other.n"), "{refused}");
 }
 
 #[test]
