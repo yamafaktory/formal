@@ -16,6 +16,7 @@ use std::{
         Arc,
         Mutex,
     },
+    thread,
     time::{
         Duration,
         Instant,
@@ -481,7 +482,7 @@ impl Session {
 
     /// Prove each property in `ids` that has no accepted proof with formal's own
     /// tactics, and keep what they prove.
-    pub fn prove<V: Verifier>(
+    pub fn prove<V: Verifier + Sync>(
         &mut self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
@@ -564,7 +565,7 @@ impl Session {
         None
     }
 
-    fn settle<V: Verifier>(
+    fn settle<V: Verifier + Sync>(
         &self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
@@ -572,57 +573,46 @@ impl Session {
         candidates: &[&str],
         open: &[&str],
     ) -> Settling {
-        let explored = |name: &str| {
-            let id = spec.always(name);
-            self.bounded.iter().any(|bound| bound.id == id)
-        };
-        let refuted: Vec<Refutation> = open
+        let explored: Vec<&str> = open
             .iter()
-            .filter(|name| !explored(name))
-            .filter_map(|name| Some((*name, broken_by(checker, cache, spec, name)?)))
+            .copied()
+            .filter(|name| {
+                let id = spec.always(name);
+                self.bounded.iter().any(|bound| bound.id == id)
+            })
+            .collect();
+        let unexplored: Vec<&str> = open
+            .iter()
+            .copied()
+            .filter(|name| !explored.contains(name))
+            .collect();
+        let (refuted, guessed) = thread::scope(|scope| {
+            let search = scope.spawn(|| refutations(checker, cache, spec, &unexplored));
+            let guessed = learning(checker, cache, spec, candidates, open, &[]);
+            let refuted = search
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (refuted, guessed)
+        });
+        let refuted_names: Vec<&str> = refuted.iter().map(|(name, _)| *name).collect();
+        let (proved, learned, waiting, until) = if refuted.is_empty() {
+            guessed
+        } else {
+            learning(checker, cache, spec, candidates, open, &refuted_names)
+        };
+        let symbolic = waiting
+            .into_iter()
+            .filter(|name| !explored.contains(name))
+            .filter_map(|name| survived(checker, cache, spec, name, until))
+            .collect();
+        let refuted = refuted
+            .into_iter()
             .map(|(name, found)| Refutation {
                 id: spec.always(name),
                 counterexample: vec![format!("actions := {}", found.trace)],
                 issue: "Lean proves that the invariant does not hold after these actions"
                     .to_string(),
             })
-            .collect();
-        let stands = |name: &&str| refuted.iter().all(|found| found.id != spec.always(name));
-        let standing: Vec<&str> = candidates.iter().copied().filter(stands).collect();
-        let mut waiting: Vec<&str> = open.iter().copied().filter(stands).collect();
-        let mut groups: Vec<Vec<&str>> = std::iter::once(standing)
-            .chain(waiting.iter().map(|name| vec![*name]))
-            .collect();
-        groups.dedup();
-        let until = Instant::now() + LEARNING_BUDGET;
-        let mut proved: Vec<Outcome> = Vec::new();
-        let mut learned = Vec::new();
-        let tries = [Clauses::Plain, Clauses::Existential]
-            .into_iter()
-            .flat_map(|kind| {
-                let until = Instant::now() + LEARNING_BUDGET;
-                groups.iter().map(move |group| (kind, group, until))
-            });
-        for (kind, group, until) in tries {
-            if !group.iter().any(|name| waiting.contains(name)) {
-                continue;
-            }
-            let (outcomes, helpers) = by_learning(checker, cache, spec, group, kind, until);
-            for outcome in outcomes {
-                let before = waiting.len();
-                waiting.retain(|name| spec.always(name) != outcome.id);
-                if waiting.len() < before {
-                    proved.push(outcome);
-                }
-            }
-            learned.extend(helpers);
-            learned.sort();
-            learned.dedup();
-        }
-        let symbolic = waiting
-            .into_iter()
-            .filter(|name| !explored(name))
-            .filter_map(|name| survived(checker, cache, spec, name, until))
             .collect();
         Settling {
             proved,
@@ -960,6 +950,63 @@ pub fn induct<V: Verifier>(
         together.clear();
     }
     (not_inductive, together)
+}
+
+fn refutations<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    names: &[&'a str],
+) -> Vec<(&'a str, Broken)> {
+    names
+        .iter()
+        .filter_map(|name| Some((*name, broken_by(checker, cache, spec, name)?)))
+        .collect()
+}
+
+type Learning<'a> = (Vec<Outcome>, Vec<String>, Vec<&'a str>, Instant);
+
+fn learning<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    candidates: &[&'a str],
+    open: &[&'a str],
+    refuted: &[&str],
+) -> Learning<'a> {
+    let stands = |name: &&str| !refuted.contains(name);
+    let standing: Vec<&str> = candidates.iter().copied().filter(stands).collect();
+    let mut waiting: Vec<&str> = open.iter().copied().filter(stands).collect();
+    let mut groups: Vec<Vec<&str>> = std::iter::once(standing)
+        .chain(waiting.iter().map(|name| vec![*name]))
+        .collect();
+    groups.dedup();
+    let until = Instant::now() + LEARNING_BUDGET;
+    let mut proved: Vec<Outcome> = Vec::new();
+    let mut learned = Vec::new();
+    let tries = [Clauses::Plain, Clauses::Existential]
+        .into_iter()
+        .flat_map(|kind| {
+            let until = Instant::now() + LEARNING_BUDGET;
+            groups.iter().map(move |group| (kind, group, until))
+        });
+    for (kind, group, until) in tries {
+        if !group.iter().any(|name| waiting.contains(name)) {
+            continue;
+        }
+        let (outcomes, helpers) = by_learning(checker, cache, spec, group, kind, until);
+        for outcome in outcomes {
+            let before = waiting.len();
+            waiting.retain(|name| spec.always(name) != outcome.id);
+            if waiting.len() < before {
+                proved.push(outcome);
+            }
+        }
+        learned.extend(helpers);
+        learned.sort();
+        learned.dedup();
+    }
+    (proved, learned, waiting, until)
 }
 
 fn broken_by<V: Verifier>(

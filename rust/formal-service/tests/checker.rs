@@ -6,10 +6,9 @@
 //! the return value — so both are asserted on what the verifier was asked, not on
 //! what came back.
 
-use std::{
-    cell::RefCell,
-    time::Duration,
-};
+mod support;
+
+use std::time::Duration;
 
 use formal_core::{
     hints::Table,
@@ -33,6 +32,7 @@ use formal_service::checker::{
     can_cache,
     fmt_elapsed,
 };
+use support::Shared;
 
 const PROOF: &str = "import Mathlib\ntheorem t : True := by trivial";
 
@@ -87,9 +87,9 @@ struct Fake {
     single: Option<LeanResult>,
     batch: Option<Vec<(String, LeanResult)>>,
     /// Every proof handed to `verify`, in order.
-    verified: RefCell<Vec<String>>,
+    verified: Shared<Vec<String>>,
     /// Every set of keys handed to `verify_batch`, in order.
-    batched: RefCell<Vec<Vec<String>>>,
+    batched: Shared<Vec<Vec<String>>>,
 }
 
 impl Fake {
@@ -312,7 +312,7 @@ mod recovery {
     /// A verifier that rejects the submission and accepts the tactic chain.
     #[derive(Default)]
     struct Recovering {
-        seen: RefCell<Vec<String>>,
+        seen: Shared<Vec<String>>,
     }
 
     impl Verifier for Recovering {
@@ -354,7 +354,7 @@ mod recovery {
 
     #[derive(Default)]
     struct Suggesting {
-        seen: RefCell<Vec<String>>,
+        seen: Shared<Vec<String>>,
     }
 
     impl Verifier for Suggesting {
@@ -560,7 +560,7 @@ mod induction {
 
     struct Scripted<F: Fn(&str) -> LeanResult> {
         answer: F,
-        asked: RefCell<usize>,
+        asked: Shared<usize>,
     }
 
     impl<F: Fn(&str) -> LeanResult> Verifier for Scripted<F> {
@@ -599,7 +599,7 @@ mod induction {
     fn scripted<F: Fn(&str) -> LeanResult>(answer: F) -> Scripted<F> {
         Scripted {
             answer,
-            asked: RefCell::new(0),
+            asked: Shared::from(0),
         }
     }
 
@@ -772,7 +772,7 @@ mod induction {
 
     #[test]
     fn the_learner_assumes_the_history_invariants_lean_kept() {
-        let assumed = RefCell::new(false);
+        let assumed = Shared::from(false);
         let fake = scripted(|code| {
             if code.contains("#formal_history") {
                 says("formal-learned s.n = 1\n")
@@ -795,7 +795,7 @@ mod induction {
 
     #[test]
     fn the_existential_pass_reuses_the_history_invariants_the_plain_pass_kept() {
-        let histories = RefCell::new(0);
+        let histories = Shared::from(0);
         let fake = scripted(|code| {
             if code.contains("#formal_history") {
                 *histories.borrow_mut() += 1;
@@ -817,13 +817,60 @@ mod induction {
     }
 
     #[test]
+    fn an_invariant_the_search_refutes_is_never_proved_by_the_learner_beside_it() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = formal_service::cache::ProofCache::new(
+            dir.path().join("cache"),
+            Duration::from_hours(1),
+        );
+        let source = spec().source;
+        let fake = scripted(|code| {
+            if code == source || code.contains("formal_learned_0") {
+                return ok();
+            }
+            if code.contains("#formal_history") {
+                return says("formal-learned s.n = 1\n");
+            }
+            if code.contains("FormalFinite") {
+                return says("formal-finite b broken \u{1f}[M.Action.up]\n");
+            }
+            if code.contains("[M.Action.up]") {
+                return ok();
+            }
+            let line = code.trim_end().lines().count().saturating_sub(2);
+            fail(
+                "unsolved goals",
+                u32::try_from(line).expect("a line"),
+                0,
+                "noise",
+            )
+        });
+        let session = formal_service::session::Sessions::default()
+            .open_spec(&fake, &cache, spec())
+            .expect("it compares nothing");
+        let ids = ["M.a.always", "M.b.always", "M.c.always"].map(str::to_string);
+        let outcomes = session.lock().expect("a fresh session").prove(
+            &Checker::new(&fake, table()),
+            &cache,
+            &ids,
+        );
+        let proved: Vec<&str> = outcomes
+            .iter()
+            .filter(|outcome| outcome.verified())
+            .map(|outcome| outcome.id.as_str())
+            .collect();
+        assert!(proved.contains(&"M.a.always"), "{outcomes:?}");
+        assert!(!proved.contains(&"M.b.always"), "{outcomes:?}");
+    }
+
+    #[test]
     fn existential_clauses_wait_until_the_plain_ones_failed_for_every_group() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = formal_service::cache::ProofCache::new(
             dir.path().join("cache"),
             Duration::from_hours(1),
         );
-        let kinds = RefCell::new(Vec::new());
+        let kinds = Shared::from(Vec::new());
         let source = spec().source;
         let fake = scripted(|code| {
             if code == source {
@@ -962,7 +1009,7 @@ mod recheck {
 
     #[derive(Default)]
     struct Recording {
-        asked: RefCell<Vec<Asked>>,
+        asked: Shared<Vec<Asked>>,
     }
 
     impl Verifier for Recording {

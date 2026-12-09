@@ -4,8 +4,9 @@
 //! session must be a cache hit in the next, and a proof Lean never actually saw
 //! must never become one.
 
+mod support;
+
 use std::{
-    cell::RefCell,
     sync::Arc,
     time::Duration,
 };
@@ -40,6 +41,7 @@ use formal_service::{
         accepted_key,
     },
 };
+use support::Shared;
 use tempfile::TempDir;
 
 const PROOF: &str = "import Mathlib\ntheorem t : True := by trivial";
@@ -81,10 +83,10 @@ struct Fake {
     answers: Vec<(String, LeanResult)>,
     without_mathlib: bool,
     computed: Option<Captured>,
-    programs: RefCell<Vec<String>>,
-    told: RefCell<Vec<(String, Duration)>>,
-    calls: RefCell<usize>,
-    seen: RefCell<Vec<String>>,
+    programs: Shared<Vec<String>>,
+    told: Shared<Vec<(String, Duration)>>,
+    calls: Shared<usize>,
+    seen: Shared<Vec<String>>,
 }
 
 impl Fake {

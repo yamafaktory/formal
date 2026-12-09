@@ -8,8 +8,11 @@
 //! outcome must never carry the full Lean output.
 
 use std::{
-    cell::RefCell,
     collections::HashMap,
+    sync::{
+        Mutex,
+        PoisonError,
+    },
     time::{
         Duration,
         Instant,
@@ -422,7 +425,7 @@ impl Verifier for formal_lean::run::Runner {
 pub struct Checker<'a, V: Verifier> {
     verifier: &'a V,
     table: &'a Table,
-    assumed: RefCell<HashMap<String, Vec<String>>>,
+    assumed: Mutex<HashMap<String, Vec<String>>>,
 }
 
 struct Composing<'a, V: Verifier> {
@@ -496,7 +499,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         Self {
             verifier,
             table,
-            assumed: RefCell::default(),
+            assumed: Mutex::default(),
         }
     }
 
@@ -721,7 +724,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 }
             };
         let key = format!("{}\n{}", invariants.join(" "), spec.source);
-        let known = self.assumed.borrow().get(&key).cloned();
+        let known = self
+            .assumed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned();
         let assumed = if let Some(assumed) = known {
             assumed
         } else {
@@ -731,7 +739,10 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 Ok(proved) => return proved,
                 Err(assumed) => {
                     if by_lean {
-                        self.assumed.borrow_mut().insert(key, assumed.clone());
+                        self.assumed
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(key, assumed.clone());
                     }
                     assumed
                 }
