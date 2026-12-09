@@ -799,7 +799,7 @@ pub enum Answer {
     Unrefuted,
     /// The search found a counterexample.
     Refuted(Refutation),
-    /// The search drew no input that meets the property's hypotheses.
+    /// A hypothesis failed on each input the search drew.
     Vacuous,
 }
 

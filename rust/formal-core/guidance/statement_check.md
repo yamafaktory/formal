@@ -14,8 +14,9 @@ will see it, or it should not be in the signature.
 
 Is it vacuous? Hypotheses that cannot all hold at once prove anything at all.
 Name one concrete input that satisfies them; if you cannot, the theorem is empty.
-On a Lean spec, `vacuous` names each property whose hypotheses no input of the
-search met. A rare input can cause that too, so treat it as the question, not the answer.
+On a Lean spec, `vacuous` names each property where a hypothesis failed on each
+input of the search. A rare input or a case split joined with `∧` can cause that too.
+So treat it as the question, not the answer.
 
 Is it trivially true? If both sides reduce to the same expression and `rfl`
 closes the goal, you restated the definition rather than a property of it. Real

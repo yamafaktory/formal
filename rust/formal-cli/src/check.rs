@@ -289,8 +289,9 @@ fn render(
         let id = spec.id.as_str();
         property(session, outcomes, files, id, &mut hints, &mut lines);
         if session.vacuous.iter().any(|vacuous| vacuous == id) {
-            lines
-                .push("  maybe vacuous: no input the search drew meets its hypotheses".to_string());
+            lines.push(
+                "  maybe vacuous: on each input the search drew, a hypothesis failed".to_string(),
+            );
         }
         if let Some(bound) = session.bounded.iter().find(|bound| bound.id == id) {
             lines.push(format!(
@@ -666,7 +667,7 @@ mod tests {
         session.vacuous.push("R.p".to_string());
         assert_eq!(
             render(&session, &[], None, None, &[], None),
-            "✓ R.p  verified\n  maybe vacuous: no input the search drew meets its hypotheses\n\
+            "✓ R.p  verified\n  maybe vacuous: on each input the search drew, a hypothesis failed\n\
              1 of 1 properties hold"
         );
         assert!(passed(&session, None));

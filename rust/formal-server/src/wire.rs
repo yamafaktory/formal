@@ -113,8 +113,8 @@ pub struct SessionResponse {
     pub compare: Vec<CompareOut>,
     /// The properties of the Lean spec the search found a counterexample to.
     pub refuted: Vec<RefutationOut>,
-    /// The properties of the Lean spec whose hypotheses no input the search drew meets. A proof
-    /// of one may prove nothing.
+    /// The properties of the Lean spec where a hypothesis failed on each input the search drew.
+    /// A part of one that no input reaches proves nothing.
     pub vacuous: Vec<String>,
     /// The invariants that held in every state the bounded check reached, and the liveness
     /// properties that held on a walk that reached every state.

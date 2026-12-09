@@ -298,7 +298,7 @@ pub struct Session {
     pub evaluated: Vec<Evaluated>,
     /// The properties of the Lean spec the search found a counterexample to.
     pub refuted: Vec<Refutation>,
-    /// The properties of the Lean spec whose hypotheses no input the search drew meets.
+    /// The properties of the Lean spec where a hypothesis failed on each input the search drew.
     pub vacuous: Vec<String>,
     /// The invariants the bounded check found to hold in every state up to its depth, and the
     /// liveness properties that held on a walk that reached every state.
@@ -736,7 +736,7 @@ struct Unproved {}
 pub struct Found {
     /// The properties it found a counterexample to.
     pub refuted: Vec<Refutation>,
-    /// The properties whose hypotheses no input it drew meets.
+    /// The properties where a hypothesis failed on each input it drew.
     pub vacuous: Vec<String>,
 }
 
@@ -1109,8 +1109,8 @@ struct Answered {
     explored: Explored,
 }
 
-/// The properties of `spec` that have a counterexample, and those whose hypotheses the search
-/// never met, from the cache or from Lean.
+/// The properties of `spec` that have a counterexample, and those where a hypothesis failed on
+/// each input the search drew, from the cache or from Lean.
 ///
 /// The search only advises: a property it cannot test, or a Lean that never
 /// ran, refutes nothing, and only a search Lean answered is cached.
