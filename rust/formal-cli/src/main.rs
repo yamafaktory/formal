@@ -39,7 +39,7 @@ use status::Status;
 
 const SKILL: &str = include_str!("../../../skills/formal/SKILL.md");
 
-/// Property checker for code, backed by Lean 4. Agents start with `formal guide`.
+/// Lean 4 specs for any code, written by your coding agent. Agents start with `formal guide`.
 #[derive(Debug, Parser)]
 #[command(name = "formal", version, about, long_about = None)]
 struct Cli {
