@@ -299,11 +299,13 @@ cargo test -p formal-service --test spec_sessions  # every proof of the spec hol
 cargo test -p formal-cli --test budget             # formal check prints what was recorded
 ```
 
-CI runs all eight in the `lean` job, sandboxed, and fails before them if Lean or
-the REPL is missing, so none of them can pass by skipping.
+CI runs all eight sandboxed, in the four parallel jobs of `lean-suite`: the six `formal-lean`
+suites, `spec_sessions`, `budget` and the GitHub Action. Each job fails before its tests if Lean
+or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
+requires, passes only when all four passed.
 
-A pull request that changes only `site/` and the version line skips the `lean`, `setup`
-and `action` jobs, and the `test-macos` and `setup-macos` jobs of `macos.yml`.
+A pull request that changes only `site/` and the version line skips the `lean-suite`, `lean`,
+`setup` and `action` jobs, and the `test-macos` and `setup-macos` jobs of `macos.yml`.
 `scripts/touches-core.sh` decides, and `scripts/touches-core.test.sh` tests it in the
 `installer` job. A push to `main`, a release and a failed script run every job.
 
@@ -314,7 +316,7 @@ tag and attaches them to the same release. When it fails, run it again by hand w
 Until it succeeds, `install.sh` on a Mac fails its download and says that the macOS binary
 comes after the Linux ones. `scripts/install.test.sh` tests that message in the `installer` job.
 
-The `lean` job then runs the GitHub Action in `action.yml` on `spec/`, with a formal
+The `lean (action)` job runs the GitHub Action in `action.yml` on `spec/`, with a formal
 built from the checkout. The `action` job runs it the way another repository would: it
 installs the latest release, sets up Lean through the action's cache, and checks
 `tests/fixtures/lean_spec/Demo.lean`, whose properties formal proves on its own. The
