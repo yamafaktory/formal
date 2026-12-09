@@ -4,8 +4,9 @@
 [![macOS](https://github.com/yamafaktory/formal/actions/workflows/macos.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos.yml)
 [![macOS binaries](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml)
 
-**Property checker for code, backed by Lean 4. Your agent writes the properties and
-the proofs. **formal** checks them.**
+**Lean 4 specs for any code, written by your coding agent. **formal** finds counterexamples,
+walks state machines, checks and writes proofs, and replays each proof in an independent
+kernel. No model, no API key.**
 
 Consider a function that applies a discount. One property states that, for every
 non-negative price and every rate, the result lies between 0 and the price. Your agent
