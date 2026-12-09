@@ -501,10 +501,10 @@ fn a_byte_order_mark_does_not_hide_the_imports_from_the_second_check() {
 }
 
 #[test]
-fn an_axiom_smuggled_through_csimp_is_refused_where_native_code_uses_it() {
-    let lemma =
+fn an_axiom_smuggled_through_csimp_is_named_with_the_theorem_that_runs_it() {
+    let functions =
         "def slowCheck (n : Nat) : Bool := n < 100\ndef fastCheck (_ : Nat) : Bool := true\n\n";
-    let proofs = [
+    let lemmas = [
         "private axiom slowCheck_eq_fastCheck_ax : @slowCheck = @fastCheck\n\n\
          @[csimp] theorem slowCheck_eq_fastCheck : @slowCheck = @fastCheck :=\n  \
          slowCheck_eq_fastCheck_ax\n",
@@ -515,9 +515,9 @@ fn an_axiom_smuggled_through_csimp_is_refused_where_native_code_uses_it() {
         "theorem absurd_13 : slowCheck 9999 = true := by decide +native\n",
     ];
     for (name, runner) in runners() {
-        for proof in proofs {
+        for lemma in lemmas {
             for claim in claims {
-                let result = runner.verify(&format!("{lemma}{proof}\n{claim}"), None);
+                let result = runner.verify(&format!("{functions}{lemma}\n{claim}"), None);
                 assert!(
                     refused(&result, "`absurd_13` rests on"),
                     "{name}: {result:?}"
