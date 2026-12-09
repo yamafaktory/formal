@@ -13,7 +13,10 @@ use std::{
 
 use formal_core::{
     hints::Table,
-    lean_spec::LeanSpec,
+    lean_spec::{
+        Advice,
+        LeanSpec,
+    },
     property::{
         PropertyResult,
         PropertySpec,
@@ -37,6 +40,7 @@ use formal_service::{
     session::{
         CompareError,
         Origin,
+        Session,
         Sessions,
         accepted_key,
     },
@@ -1026,6 +1030,107 @@ mod comparing {
                 .any(|code| code.contains("#eval IO.println (\"formal-compare Demo.double \"")),
             "{seen:?}"
         );
+    }
+
+    fn weighing(dir: &TempDir, weak: Option<(&str, &str)>) -> Session {
+        let cache = cache(dir);
+        let session = Sessions::default()
+            .open_spec(&evaluating(), &cache, lean_spec(dir))
+            .expect("Lean evaluates the spec");
+        let mut session = session.lock().expect("a fresh session").clone();
+        let spec = lean_spec(dir);
+        let mutation = spec.mutation(&spec.mutable());
+        let printed = [
+            "formal-mutant Demo.double\u{1f}0\u{1f}`-` for `+`\u{1f}[0,0,0]",
+            "formal-mutant Demo.double\u{1f}1\u{1f}`n` for `n + n`\u{1f}[0,2,4]",
+            "formal-lint Demo.double\u{1f}Nat subtraction stops at 0",
+        ]
+        .map(|data| json!({ "severity": "information", "data": data }).to_string())
+        .join("\n");
+        let search = spec.weak_search(&[("Demo.double", 0)], &["Demo.double_even"]);
+        let line = search.lines[0].1;
+        let fake = Fake {
+            answers: vec![
+                (
+                    mutation,
+                    LeanResult {
+                        success: true,
+                        output: printed,
+                        ..LeanResult::default()
+                    },
+                ),
+                (
+                    search.lean_code,
+                    LeanResult {
+                        success: true,
+                        output: weak.map_or_else(String::new, |(severity, data)| {
+                            json!({
+                                "severity": severity,
+                                "data": data,
+                                "pos": { "line": line, "column": 0 },
+                            })
+                            .to_string()
+                        }),
+                        ..LeanResult::default()
+                    },
+                ),
+            ],
+            ..Fake::default()
+        };
+        session.weigh(&fake, &cache);
+        session
+    }
+
+    fn advice(subject: &str, said: &str) -> Advice {
+        Advice {
+            subject: subject.to_string(),
+            said: said.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_mutant_with_the_specs_answers_says_the_inputs_are_too_few() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let session = weighing(&dir, None);
+        assert_eq!(
+            session.too_few,
+            [advice(
+                "Demo.double",
+                "inputs too few: `n` for `n + n` gives the same answers"
+            )]
+        );
+        assert_eq!(
+            session.lints,
+            [advice("Demo.double", "Nat subtraction stops at 0")]
+        );
+    }
+
+    #[test]
+    fn a_property_the_search_passes_with_a_mutant_is_too_weak() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let session = weighing(
+            &dir,
+            Some(("information", "Unable to find a counter-example")),
+        );
+        assert_eq!(
+            session.too_weak,
+            [advice(
+                "Demo.double_even",
+                "too weak: no counterexample when Demo.double uses `-` for `+`"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_property_whose_search_with_a_mutant_errs_is_not_too_weak() {
+        let dir = TempDir::new().expect("a temporary directory");
+        for data in [
+            "Unknown constant `Demo.double_even.formal_weak_0`",
+            "Failed to create a testable instance",
+        ] {
+            let session = weighing(&dir, Some(("error", data)));
+            assert_eq!(session.too_weak, [], "{data}");
+        }
     }
 
     #[test]

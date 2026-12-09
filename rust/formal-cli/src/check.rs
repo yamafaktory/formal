@@ -8,7 +8,10 @@ use std::{
 };
 
 use formal_core::{
-    lean_spec::LeanSpec,
+    lean_spec::{
+        Advice,
+        LeanSpec,
+    },
     lean_text::{
         blank_comments,
         imports,
@@ -27,7 +30,6 @@ use formal_service::{
         Status,
     },
     session::{
-        Advice,
         CompareError,
         Comparison,
         Origin,
@@ -153,6 +155,7 @@ fn check(
     let mut session = session
         .lock()
         .map_err(|_| "the session lock is poisoned".to_string())?;
+    session.weigh(&state.runner, &state.cache);
 
     let comparison = answers
         .map(|answers| session.compare(&answers))
@@ -940,7 +943,7 @@ mod tests {
         ));
         session.too_weak.push(advice(
             "R.p",
-            "too weak: holds when R.wrap uses `Int.fmod` for `%`",
+            "too weak: no counterexample when R.wrap uses `Int.fmod` for `%`",
         ));
         session.verified.insert("R.p".to_string(), String::new());
         let comparison = Comparison {
@@ -950,7 +953,7 @@ mod tests {
         let report = render(&session, &[], Some(&comparison), None, &[], None);
         assert!(
             report.contains(
-                "\n  too weak: holds when R.wrap uses `Int.fmod` for `%`\n✓ R.wrap  matches ring.py \
+                "\n  too weak: no counterexample when R.wrap uses `Int.fmod` for `%`\n✓ R.wrap  matches ring.py \
                  wrap\n  `%` with no guard that the divisor is not 0\n  inputs too few: `Int.fmod` \
                  for `%` gives the same answers\n"
             ),

@@ -159,15 +159,17 @@ formal runs it when the session opens and caches the answers per spec text. The 
 runs its code and sends the answers to `POST /session/{id}/compare`. The evaluation
 prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 
-`LeanSpec::mutation` builds one more file, which imports `FormalMutate`
-(`formal-lean/lean/FormalMutate.lean`) and runs `#formal_mutate` on each compared function but
-a machine's `run`. The command changes one operation or numeral of the elaborated definition at
+`formal check` calls `Session::weigh`, and an HTTP session does not. `LeanSpec::mutation` builds
+one more file, which imports `FormalMutate` (`formal-lean/lean/FormalMutate.lean`) and runs
+`#formal_mutate` on each compared function but a machine's `run`. The command changes one operation or numeral of the elaborated definition at
 a time, defines each change as `<f>.formal_mutant_<k>`, and prints its answers on the inputs. It
 also prints the lints: `/` or `%` on `Nat` or `Int` with an unguarded divisor, and Nat
-subtraction. A mutant with the spec's answers is `inputs too few`. `LeanSpec::weak_search`
+subtraction. A divisor known to be positive gets no floor mutant, because floor and Euclidean
+division agree on it. A mutant with the spec's answers is `inputs too few`. `LeanSpec::weak_search`
 searches each property that is not an invariant again with a mutant the inputs tell apart, through
-`#formal_weak`, and a property that passes is `too weak`. All three are advice in `Session` and
-fail nothing. A recursive function gets no mutant, because its compiled form cannot be changed.
+`#formal_weak`, and a property that passes is `too weak`. A search line where Lean reports an
+error counts as no search. All three are advice in `Session` and fail nothing. The kernel rejects
+most mutants of a recursive function, and those print nothing.
 
 A spec with `def init : <State>`, `def step`, and at least one invariant, liveness or
 reachability property in its namespace describes a state machine. When the machine has an invariant,

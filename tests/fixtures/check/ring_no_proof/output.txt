@@ -1,5 +1,5 @@
 · Ring.in_range  no proof: write proofs/Ring/in_range.lean declaring `theorem Ring.in_range.holds : Ring.in_range`
-  too weak: holds when Ring.wrap uses `Int.fmod` for `%`
+  too weak: no counterexample when Ring.wrap uses `Int.fmod` for `%`
 · Ring.wrap  compare: run ring.py wrap on [[7,3],[-7,3],[0,3],[7,-3],[-7,-3]], then pass --answers <file> holding {"Ring.wrap": [answers]}
   `%` with no guard that the divisor is not 0
 0 of 1 properties hold, 0 of 1 functions match the code

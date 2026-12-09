@@ -789,24 +789,25 @@ proves nothing. A rare input gives the same answer, and so does a case split joi
 
 ### How much the spec pins down
 
-A spec can pass every check and still say too little. **formal** looks for that in three
-ways when a session opens on a spec with a `code:` function. Each finding is a line under
+A spec can pass every check and still say too little. `formal check` looks for that in three
+ways on a spec with a `code:` function. Each finding is a line under
 its function or property, and none of them fails the check.
 
 - **Inputs too few.** **formal** changes one operation or numeral of the function at a time:
-  `%` and `/` on `Int` become their floor and truncating forms, `<` and `≤` trade places,
+  `%` and `/` on `Int` become their floor and truncating forms (the floor form only when the
+  divisor may be negative), `<` and `≤` trade places,
   `+` and `-` trade places, and a numeral grows by 1. When such a mutant gives the same
   answers on every input, the inputs cannot tell the code from that wrong model.
   `formal check` prints `inputs too few: <change> gives the same answers`.
 - **Too weak.** For each mutant that the inputs do tell apart, **formal** searches each
   property again with the mutant in place of the function. When no counterexample turns
-  up, the property does not pin the function down. `formal check` prints
-  `too weak: holds when <function> uses <change>` under the property.
+  up, the property may not pin the function down. `formal check` prints
+  `too weak: no counterexample when <function> uses <change>` under the property.
 - **Totalization.** Lean defines `n / 0` and `n % 0` as values, and Nat subtraction stops
   at 0. The code may raise an error or go negative instead. `formal check` prints
   `` `%` with no guard that the divisor is not 0 `` or `Nat subtraction stops at 0` under
   the function. A divisor counts as guarded when an enclosing `if` names it, or when it is
-  a positive numeral or a sum with one.
+  a positive numeral, or a sum on `Nat` with one.
 
 The `FormalMutate` module makes the mutants and the lints in one Lean run, from the
 elaborated definition. The search of the mutants is a second run. Both run only when the

@@ -3,6 +3,13 @@ import Lean
 namespace FormalMutate
 open Lean Meta Elab Command
 
+partial def positive (e : Expr) : Bool :=
+  match e.getAppFn.constName?, e.getAppArgs with
+  | some ``OfNat.ofNat, #[_, .lit (.natVal n), _] => n > 0
+  | some ``Nat.succ, #[_] => true
+  | some ``HAdd.hAdd, #[t, _, _, _, _, k] => t.isConstOf ``Nat && positive k
+  | _, _ => false
+
 def options (e : Expr) : MetaM (Array (String × Expr)) := do
   let fn := e.getAppFn
   let args := e.getAppArgs
@@ -10,11 +17,15 @@ def options (e : Expr) : MetaM (Array (String × Expr)) := do
   let int (t : Expr) := t.isConstOf ``Int
   match name, args with
   | ``HMod.hMod, #[t, _, _, _, a, b] =>
+    if int t && positive b then
+      return #[("`Int.tmod` for `%`", mkApp2 (mkConst ``Int.tmod) a b)]
     if int t then
       return #[("`Int.fmod` for `%`", mkApp2 (mkConst ``Int.fmod) a b),
         ("`Int.tmod` for `%`", mkApp2 (mkConst ``Int.tmod) a b)]
     return #[]
   | ``HDiv.hDiv, #[t, _, _, _, a, b] =>
+    if int t && positive b then
+      return #[("`Int.tdiv` for `/`", mkApp2 (mkConst ``Int.tdiv) a b)]
     if int t then
       return #[("`Int.fdiv` for `/`", mkApp2 (mkConst ``Int.fdiv) a b),
         ("`Int.tdiv` for `/`", mkApp2 (mkConst ``Int.tdiv) a b)]
@@ -70,13 +81,6 @@ def define (f : Name) (k : Nat) : CommandElabM Bool := do
       return true
     catch _ => return false
 
-partial def positive (e : Expr) : Bool :=
-  match e.getAppFn.constName?, e.getAppArgs with
-  | some ``OfNat.ofNat, #[_, .lit (.natVal n), _] => n > 0
-  | some ``Nat.succ, #[_] => true
-  | some ``HAdd.hAdd, #[_, _, _, _, _, k] => positive k
-  | _, _ => false
-
 partial def lint (guards : List Expr) (e : Expr) : MetaM (Array String) := do
   let guarded (b : Expr) := guards.any fun c => (c.find? (· == b)).isSome
   match e with
@@ -94,8 +98,9 @@ partial def lint (guards : List Expr) (e : Expr) : MetaM (Array String) := do
     | _, _ => pure ()
     let mut found := #[]
     match e.getAppFn.constName?, args with
-    | some ``HSub.hSub, #[t, _, _, _, _, b] =>
-      if t.isConstOf ``Nat && !guarded b then found := found.push "Nat subtraction stops at 0"
+    | some ``HSub.hSub, #[t, _, _, _, a, b] =>
+      if t.isConstOf ``Nat && !guarded a && !guarded b then
+        found := found.push "Nat subtraction stops at 0"
     | some op@``HDiv.hDiv, #[t, _, _, _, _, b] | some op@``HMod.hMod, #[t, _, _, _, _, b] =>
       if (t.isConstOf ``Nat || t.isConstOf ``Int) && !positive b && !guarded b then
         let sign := if op == ``HDiv.hDiv then "/" else "%"
@@ -114,10 +119,10 @@ syntax (name := formalMutate) "#formal_mutate " ident : command
   let (sites, _) ← liftTermElabM (mutate value none)
   let lints ← liftTermElabM (lint [] value)
   for said in lints.toList.eraseDups do
-    logInfo m!"formal-lint {f} {said}"
+    logInfo m!"formal-lint {f}\x1f{said}"
   for h : k in [0:sites.size] do
     unless ← define f k do continue
-    let label := s!"formal-mutant {f} {k} {sites[k]}\x1f"
+    let label := s!"formal-mutant {f}\x1f{k}\x1f{sites[k]}\x1f"
     let inputs := mkIdent (`_root_ ++ f ++ `inputs)
     let mutant := mkIdent (`_root_ ++ mutantName f k)
     try
@@ -126,23 +131,23 @@ syntax (name := formalMutate) "#formal_mutate " ident : command
         #eval IO.println ($(quote label) ++ (Lean.toJson (($inputs).map $mutant)).compress)))
     catch _ => pure ()
 
-def weakName (p f : Name) (k : Nat) : Name :=
-  p ++ Name.mkSimple s!"formal_weak_{f.getString!}_{k}"
+def weakName (p : Name) (n : Nat) : Name := p ++ Name.mkSimple s!"formal_weak_{n}"
 
-syntax (name := formalWeak) "#formal_weak " ident num ident* : command
+syntax (name := formalWeak) "#formal_weak " ident num num ident* : command
 
 @[command_elab formalWeak] def elabWeak : CommandElab := fun stx => do
   let f := stx[1].getId
   let some k := stx[2].isNatLit? | throwError "no mutant"
+  let some n := stx[3].isNatLit? | throwError "no position"
   unless ← define f k do return
-  for p in stx[3].getArgs.map (·.getId) do
+  for p in stx[4].getArgs.map (·.getId) do
     let some ci := (← getEnv).find? p | continue
     let some value := ci.value? | continue
     unless (value.find? (·.isConstOf f)).isSome do continue
     let mutant := mkConst (mutantName f k)
     let weak := value.replace fun e => if e.isConstOf f then some mutant else none
     liftCoreM <| addDecl <| .defnDecl {
-      name := weakName p f k, levelParams := ci.levelParams, type := ci.type, value := weak,
+      name := weakName p n, levelParams := ci.levelParams, type := ci.type, value := weak,
       hints := .abbrev, safety := .safe }
 
 end FormalMutate

@@ -27,6 +27,7 @@ use std::{
 
 use formal_core::{
     lean_spec::{
+        Advice,
         Answer,
         Bound,
         Broken,
@@ -330,22 +331,6 @@ pub struct Session {
     pub lints: Vec<Advice>,
 }
 
-/// Advice about one function or property of the spec, which fails nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Advice {
-    /// The function or the property.
-    pub subject: String,
-    /// What formal found.
-    pub said: String,
-}
-
-#[derive(Default)]
-struct Strength {
-    too_few: Vec<Advice>,
-    too_weak: Vec<Advice>,
-    lints: Vec<Advice>,
-}
-
 const MUTANTS_SEARCHED: usize = 8;
 
 /// An invariant that holds after any few actions.
@@ -398,7 +383,6 @@ struct Checked {
     not_inductive: Vec<NotInductive>,
     inductive_together: Vec<String>,
     walked: Walked,
-    strength: Strength,
 }
 
 #[derive(Default)]
@@ -411,6 +395,29 @@ struct Walked {
 }
 
 impl Session {
+    /// Advise on how much the spec pins its compared functions down: the inputs that cannot
+    /// tell a changed function from the spec's, the properties that still pass the search with
+    /// one, and the operations Lean defines where the code may not. The advice fails nothing.
+    pub fn weigh<V: Verifier>(&mut self, verifier: &V, cache: &ProofCache) {
+        let Some(spec) = &self.lean_spec else {
+            return;
+        };
+        let Some(mutation) = mutation(verifier, cache, spec) else {
+            return;
+        };
+        let (too_few, differing) = sort_mutants(&mutation, &self.evaluated);
+        let standing: Vec<&str> = spec
+            .properties
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.refuted.iter().all(|known| known.id != *id))
+            .filter(|id| !self.vacuous.iter().any(|vacuous| vacuous == id))
+            .collect();
+        self.too_weak = weak(verifier, cache, spec, &differing, &standing);
+        self.too_few = too_few;
+        self.lints = mutation.lints;
+    }
+
     fn spec(&self, property_id: &str) -> Option<&PropertySpec> {
         self.specs.iter().find(|spec| spec.id == property_id)
     }
@@ -1288,16 +1295,10 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     answer
 }
 
-fn strength<V: Verifier>(
-    verifier: &V,
-    cache: &ProofCache,
-    spec: &LeanSpec,
-    evaluated: &[Evaluated],
-    standing: &[&str],
-) -> Strength {
+fn mutation<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Option<Mutation> {
     let functions = spec.mutable();
     if functions.is_empty() {
-        return Strength::default();
+        return None;
     }
     let file = spec.mutation(&functions);
     let mutation: Mutation = remembered(cache, &versioned(spec, "mutation", &file), || {
@@ -1306,10 +1307,20 @@ fn strength<V: Verifier>(
         let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
         let found = read_mutation(&printed);
         Settled {
-            by_lean: !found.mutants.is_empty() || answered(&result),
+            by_lean: result.success || !found.mutants.is_empty() || answered(&result),
             found,
         }
     });
+    Some(mutation)
+}
+
+/// The mutants whose answers on the inputs equal the spec's, one per function, and the mutants
+/// the inputs tell apart, at most [`MUTANTS_SEARCHED`] of them.
+#[must_use]
+pub fn sort_mutants<'a>(
+    mutation: &'a Mutation,
+    evaluated: &[Evaluated],
+) -> (Vec<Advice>, Vec<&'a Mutant>) {
     let answers = |function: &str| {
         evaluated
             .iter()
@@ -1334,19 +1345,7 @@ fn strength<V: Verifier>(
         }
     }
     differing.truncate(MUTANTS_SEARCHED);
-    let lints = mutation
-        .lints
-        .iter()
-        .map(|lint| Advice {
-            subject: lint.function.clone(),
-            said: lint.said.clone(),
-        })
-        .collect();
-    Strength {
-        too_few,
-        too_weak: weak(verifier, cache, spec, &differing, standing),
-        lints,
-    }
+    (too_few, differing)
 }
 
 fn weak<V: Verifier>(
@@ -1369,11 +1368,17 @@ fn weak<V: Verifier>(
         let result = verifier.verify(&search.lean_code, None);
         let read = read_search(&search, &result.said());
         let by_lean = answered(&result) || read.iter().any(|answer| *answer != Answer::Silent);
+        let erred: Vec<u32> = result
+            .messages()
+            .into_iter()
+            .filter(|message| message.severity == "error")
+            .filter_map(|message| message.position().0)
+            .collect();
         let found = search
             .lines
             .iter()
             .zip(read)
-            .filter(|(_, answer)| *answer == Answer::Unrefuted)
+            .filter(|((_, line), answer)| *answer == Answer::Unrefuted && !erred.contains(line))
             .map(|((id, _), _)| id.clone())
             .collect();
         Settled { found, by_lean }
@@ -1381,13 +1386,13 @@ fn weak<V: Verifier>(
     standing
         .iter()
         .filter_map(|id| {
-            let mutant = mutants.iter().find(|mutant| {
-                passed.contains(&LeanSpec::weak_id(id, &mutant.function, mutant.index))
-            })?;
+            let mutant = (0..mutants.len())
+                .find(|position| passed.contains(&LeanSpec::weak_id(id, *position)))
+                .map(|position| mutants[position])?;
             Some(Advice {
                 subject: (*id).to_string(),
                 said: format!(
-                    "too weak: holds when {} uses {}",
+                    "too weak: no counterexample when {} uses {}",
                     mutant.function, mutant.said
                 ),
             })
@@ -1709,14 +1714,6 @@ impl Sessions {
             .collect();
         let (not_inductive, inductive_together) =
             induct(verifier, cache, &spec, &walked.bounded, &refuted);
-        let standing: Vec<&str> = spec
-            .properties
-            .iter()
-            .map(String::as_str)
-            .filter(|id| refuted.iter().all(|known| known.id != *id))
-            .filter(|id| !vacuous.iter().any(|vacuous| vacuous == id))
-            .collect();
-        let strength = strength(verifier, cache, &spec, &evaluated, &standing);
         let keys = spec
             .properties
             .iter()
@@ -1737,7 +1734,6 @@ impl Sessions {
                     not_inductive,
                     inductive_together,
                     walked,
-                    strength,
                 },
             )),
         ))
@@ -1779,7 +1775,6 @@ impl Sessions {
             not_inductive,
             inductive_together,
             walked,
-            strength,
         } = checked;
 
         let mut session = Session {
@@ -1804,9 +1799,9 @@ impl Sessions {
             unreached: walked.unreached,
             symbolic: Vec::new(),
             learned: Vec::new(),
-            too_few: strength.too_few,
-            too_weak: strength.too_weak,
-            lints: strength.lints,
+            too_few: Vec::new(),
+            too_weak: Vec::new(),
+            lints: Vec::new(),
         };
 
         for spec in session.specs.clone() {

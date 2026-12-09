@@ -50,7 +50,7 @@ Each line of the answer is one thing to do:
 - `✗ … refuted` comes with a counterexample. Run it on the real code. Either the code is wrong, or the spec is. Never weaken a property only to make it pass.
 - `maybe vacuous` means that a hypothesis failed on each input the search drew. For each part of the property that has hypotheses, name one input that meets them. The parts of a case split need different inputs. A part that no input reaches proves nothing: correct that part.
 - `inputs too few` names a change to the model that gives the same answers on every input. Add an input where that change answers differently.
-- `too weak` names a change to the model that the property still accepts. Strengthen the property until it rules that change out, or explain why the change is correct too.
+- `too weak` names a change to the model for which the search finds no counterexample to the property. Strengthen the property until it rules that change out, or explain why the change is correct too.
 - `` `%` with no guard ``, `` `/` with no guard `` and `Nat subtraction stops at 0` mark operations that Lean totalizes. Check what the code does there, and guard the operation or add an input that reaches it.
 - `· … no proof` names the file and the theorem to write.
 - `· … compare` gives the inputs. Run the real code on each one, in order, and save the answers as `{"Ring.wrap": [1, 2, 0, -2, -1]}`. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json` on each run: formal does not remember it. `--inputs <file>` writes the inputs to a file.
