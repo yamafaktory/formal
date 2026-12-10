@@ -16,6 +16,7 @@ use std::{
             AtomicBool,
             Ordering,
         },
+        mpsc,
     },
     thread,
     time::{
@@ -509,6 +510,7 @@ pub struct Checker<'a, V: Verifier> {
     table: &'a Table,
     assumed: Mutex<HashMap<String, Vec<String>>>,
     stopped: AtomicBool,
+    widened: AtomicBool,
     kept_runs: Mutex<HashMap<String, LeanResult>>,
 }
 
@@ -585,6 +587,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
             table,
             assumed: Mutex::default(),
             stopped: AtomicBool::new(false),
+            widened: AtomicBool::new(false),
             kept_runs: Mutex::default(),
         }
     }
@@ -892,7 +895,9 @@ impl<'a, V: Verifier> Checker<'a, V> {
             .is_none()
             .then(|| spec.program(&learned_names(spec, invariants, &[]), kind))
             .flatten();
+        let widen = kind == Clauses::Plain && !self.widened.swap(true, Ordering::Relaxed);
         let abandoned = AtomicBool::new(false);
+        let proved = AtomicBool::new(false);
         thread::scope(|scope| {
             if let Some(program) = &early {
                 scope.spawn(|| {
@@ -900,12 +905,26 @@ impl<'a, V: Verifier> Checker<'a, V> {
                     self.verifier.prepare(program, LEARN_TIMEOUT, &stop);
                 });
             }
-            let settled = self.learning(spec, invariants, kind, known, key, &|program| {
+            let (handoff, waiting) = mpsc::channel::<String>();
+            if widen {
+                let proved = &proved;
+                scope.spawn(move || {
+                    let stop = || proved.load(Ordering::Relaxed) || self.learning_stopped();
+                    for program in waiting {
+                        self.verifier.prepare(&program, LEARN_TIMEOUT, &stop);
+                    }
+                });
+            }
+            let settled = self.learning(spec, invariants, kind, known, key, &|program, wide| {
                 if program != early.as_deref() {
                     abandoned.store(true, Ordering::Relaxed);
                 }
+                if let Some(wide) = wide.filter(|_| widen) {
+                    let _ = handoff.send(wide);
+                }
             });
             abandoned.store(true, Ordering::Relaxed);
+            proved.store(!settled.found.is_empty(), Ordering::Relaxed);
             settled
         })
     }
@@ -917,7 +936,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         kind: Clauses,
         known: Option<Vec<String>>,
         key: String,
-        chosen: &dyn Fn(Option<&str>),
+        chosen: &dyn Fn(Option<&str>, Option<String>),
     ) -> Settled<Vec<String>> {
         let none = |by_lean| Settled {
             found: Vec::new(),
@@ -946,7 +965,10 @@ impl<'a, V: Verifier> Checker<'a, V> {
         let base = extended.as_ref().map_or(spec, |(extended, _)| extended);
         let goals = learned_names(base, invariants, &assumed);
         let program = base.program(&goals, kind);
-        chosen(program.as_deref());
+        chosen(
+            program.as_deref(),
+            base.program(&goals, Clauses::Existential),
+        );
         let stage = |stage: &str, size: u32, clauses: &str, file: &dyn Fn() -> Option<String>| {
             if self.learning_stopped() {
                 return none(false);

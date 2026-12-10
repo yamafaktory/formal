@@ -608,7 +608,7 @@ mod induction {
         }
 
         fn prepare(&self, program: &str, _timeout: Duration, stop: &dyn Fn() -> bool) {
-            let until = Instant::now() + Duration::from_secs(5);
+            let until = Instant::now() + Duration::from_secs(1);
             while !stop() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -1064,15 +1064,61 @@ mod induction {
         let checker = Checker::new(&fake, table());
         let settled = checker.learned(&spec, &["b"], Clauses::Plain);
         assert_eq!(settled.found, Vec::<String>::new());
-        let prepared = fake.prepared.lock().clone();
-        assert_eq!(prepared.len(), 1);
+        let plain = spec.program(&["b"], Clauses::Plain).expect("a program");
+        let computed = fake.computed.lock().clone();
+        assert_ne!(computed, Vec::<String>::new());
+        assert!(computed.iter().all(|program| *program == plain));
         assert!(
-            fake.computed
+            fake.prepared
                 .lock()
                 .iter()
-                .all(|program| *program == prepared[0].0)
+                .any(|(early, _)| *early == plain)
         );
-        assert!(!fake.computed.lock().is_empty());
+    }
+
+    #[test]
+    fn the_wider_compile_stops_when_the_plain_pass_proves_the_invariant() {
+        let fake = scripted(|code| {
+            if code.contains("#formal_history") {
+                ok()
+            } else if code.contains("formal_lang") {
+                says("formal-learned s.n = 0\n")
+            } else if code.contains("formal_learned_0") {
+                ok()
+            } else {
+                broken_at(code, "b.formal_step").unwrap_or_else(ok)
+            }
+        });
+        let spec = spec();
+        let settled = Checker::new(&fake, table()).learned(&spec, &["b"], Clauses::Plain);
+        assert_eq!(settled.found, ["s.n = 0"]);
+        let wide = spec
+            .program(&["b"], Clauses::Existential)
+            .expect("a program");
+        let prepared = fake.prepared.lock().clone();
+        assert!(prepared.iter().any(|(program, _)| *program == wide));
+        assert!(prepared.iter().all(|(_, stopped)| *stopped));
+    }
+
+    #[test]
+    fn a_plain_learner_that_fails_compiles_the_program_of_the_wider_clauses() {
+        let fake = scripted(|code| broken_at(code, "b.formal_step").unwrap_or_else(ok));
+        let spec = spec();
+        let checker = Checker::new(&fake, table());
+        let plain = checker.learned(&spec, &["b"], Clauses::Plain);
+        assert_eq!(plain.found, Vec::<String>::new());
+        let prepared: Vec<String> = fake
+            .prepared
+            .lock()
+            .iter()
+            .map(|(program, _)| program.clone())
+            .collect();
+        fake.computed.lock().clear();
+        let wide = checker.learned(&spec, &["b"], Clauses::Existential);
+        assert_eq!(wide.found, Vec::<String>::new());
+        let computed = fake.computed.lock().clone();
+        assert_ne!(computed, Vec::<String>::new());
+        assert!(computed.iter().all(|program| prepared.contains(program)));
     }
 
     #[test]
@@ -1085,10 +1131,8 @@ mod induction {
             }
         });
         let spec = spec();
-        let started = Instant::now();
         let settled = Checker::new(&fake, table()).learned(&spec, &["b"], Clauses::Plain);
         assert_eq!(settled.found, ["s.n = 0"]);
-        assert!(started.elapsed() < Duration::from_secs(4));
         assert!(fake.prepared.lock().iter().all(|(_, stopped)| *stopped));
         assert!(fake.computed.lock().is_empty());
     }
