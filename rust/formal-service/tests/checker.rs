@@ -8,7 +8,10 @@
 
 mod support;
 
-use std::time::Duration;
+use std::{
+    sync::atomic::AtomicBool,
+    time::Duration,
+};
 
 use formal_core::{
     hints::Table,
@@ -17,11 +20,14 @@ use formal_core::{
         LeanSpec,
     },
 };
-use formal_lean::verifier::{
-    BatchEntry,
-    LeanError,
-    LeanResult,
-    Pos,
+use formal_lean::{
+    run::Captured,
+    verifier::{
+        BatchEntry,
+        LeanError,
+        LeanResult,
+        Pos,
+    },
 };
 use formal_service::checker::{
     Checker,
@@ -562,12 +568,14 @@ mod induction {
 
     const MACHINE: &str = "namespace M\n\ninductive Action where\n  | up\n\nstructure State where\n  n : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .up => ⟨s.n + 1⟩\n\ndef a (s : State) : Prop := 0 ≤ s.n\n\ndef b (s : State) : Prop := s.n < 5\n\ndef c (s : State) : Prop := s.n < 6\n\nend M\n";
 
-    struct Scripted<F: Fn(&str) -> LeanResult> {
+    struct Scripted<F: Fn(&str) -> LeanResult + Sync> {
         answer: F,
         asked: Shared<usize>,
+        prepared: Shared<Vec<String>>,
+        computed: Shared<Vec<String>>,
     }
 
-    impl<F: Fn(&str) -> LeanResult> Verifier for Scripted<F> {
+    impl<F: Fn(&str) -> LeanResult + Sync> Verifier for Scripted<F> {
         fn recheck(
             &self,
             result: LeanResult,
@@ -598,12 +606,23 @@ mod induction {
         ) -> Option<Vec<(String, LeanResult)>> {
             None
         }
+
+        fn prepare(&self, program: &str, _timeout: Duration, _stop: &AtomicBool) {
+            self.prepared.lock().push(program.to_string());
+        }
+
+        fn compute(&self, program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
+            self.computed.lock().push(program.to_string());
+            None
+        }
     }
 
-    fn scripted<F: Fn(&str) -> LeanResult>(answer: F) -> Scripted<F> {
+    fn scripted<F: Fn(&str) -> LeanResult + Sync>(answer: F) -> Scripted<F> {
         Scripted {
             answer,
             asked: Shared::from(0),
+            prepared: Shared::from(Vec::new()),
+            computed: Shared::from(Vec::new()),
         }
     }
 
@@ -1026,6 +1045,24 @@ mod induction {
         let proof = learned_together(&spec, &["b"], &settled.found).expect("a proof");
         assert!(checker.prove_together(&proof).iter().all(Outcome::verified));
         assert_eq!(*fake.asked.lock(), asked);
+    }
+
+    #[test]
+    fn the_learner_compiles_while_lean_checks_the_history_and_runs_what_it_compiled() {
+        let fake = scripted(|code| broken_at(code, "b.formal_step").unwrap_or_else(ok));
+        let spec = spec();
+        let checker = Checker::new(&fake, table());
+        let settled = checker.learned(&spec, &["b"], Clauses::Plain);
+        assert_eq!(settled.found, Vec::<String>::new());
+        let prepared = fake.prepared.lock().clone();
+        assert_eq!(prepared.len(), 1);
+        assert!(
+            fake.computed
+                .lock()
+                .iter()
+                .all(|program| *program == prepared[0])
+        );
+        assert!(!fake.computed.lock().is_empty());
     }
 
     #[test]

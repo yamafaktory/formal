@@ -17,6 +17,7 @@ use std::{
             Ordering,
         },
     },
+    thread,
     time::{
         Duration,
         Instant,
@@ -309,6 +310,17 @@ pub(crate) fn learned_names<'a>(
         .collect()
 }
 
+fn learning_program(
+    spec: &LeanSpec,
+    invariants: &[&str],
+    assumed: &[String],
+    kind: Clauses,
+) -> Option<String> {
+    let extended = spec.with_learned(assumed);
+    let base = extended.as_ref().map_or(spec, |(extended, _)| extended);
+    base.program(&learned_names(base, invariants, assumed), kind)
+}
+
 fn confirmed(result: LeanResult, lean_code: &str) -> LeanResult {
     let Some(proved) = result.proved.as_ref().filter(|_| result.success) else {
         return result;
@@ -377,7 +389,7 @@ fn induction_timeout(invariants: usize) -> Duration {
 /// A trait so the policy above can be tested without one. Python reached for
 /// module-level functions and its tests patched them; the seam is the same, it is
 /// just written down.
-pub trait Verifier {
+pub trait Verifier: Sync {
     /// Check one proof.
     fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult;
 
@@ -403,6 +415,10 @@ pub trait Verifier {
     fn compute(&self, _program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
         None
     }
+
+    /// Compile the native program `program` now, so that a later `compute` finds it compiled.
+    /// Once `stop` is set, the compile ends and leaves nothing behind.
+    fn prepare(&self, _program: &str, _timeout: Duration, _stop: &AtomicBool) {}
 
     /// The proof with the tactic chain in place of its own, or nothing if that would mean guessing.
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
@@ -447,6 +463,10 @@ impl Verifier for formal_lean::run::Runner {
 
     fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
         Self::compute(self, program, input, timeout)
+    }
+
+    fn prepare(&self, program: &str, timeout: Duration, stop: &AtomicBool) {
+        Self::prepare(self, program, timeout, stop);
     }
 
     fn recheck(
@@ -858,7 +878,6 @@ impl<'a, V: Verifier> Checker<'a, V> {
             found: Vec::new(),
             by_lean,
         };
-        let mut by_lean = true;
         let key = format!("{}\n{}", invariants.join(" "), spec.source);
         let known = self
             .assumed
@@ -869,6 +888,33 @@ impl<'a, V: Verifier> Checker<'a, V> {
         if self.learning_stopped() {
             return none(false);
         }
+        let early = known
+            .is_none()
+            .then(|| learning_program(spec, invariants, &[], kind))
+            .flatten();
+        thread::scope(|scope| {
+            if let Some(program) = &early {
+                scope.spawn(|| {
+                    self.verifier.prepare(program, LEARN_TIMEOUT, &self.stopped);
+                });
+            }
+            self.learning(spec, invariants, kind, known, key)
+        })
+    }
+
+    fn learning(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+        kind: Clauses,
+        known: Option<Vec<String>>,
+        key: String,
+    ) -> Settled<Vec<String>> {
+        let none = |by_lean| Settled {
+            found: Vec::new(),
+            by_lean,
+        };
+        let mut by_lean = true;
         let assumed = if let Some(assumed) = known {
             assumed
         } else {
@@ -890,7 +936,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         let extended = spec.with_learned(&assumed);
         let base = extended.as_ref().map_or(spec, |(extended, _)| extended);
         let goals = learned_names(base, invariants, &assumed);
-        let program = base.program(&goals, kind);
+        let program = learning_program(spec, invariants, &assumed, kind);
         let stage = |stage: &str, size: u32, clauses: &str, file: &dyn Fn() -> Option<String>| {
             if self.learning_stopped() {
                 return none(false);

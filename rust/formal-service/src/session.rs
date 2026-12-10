@@ -519,7 +519,7 @@ impl Session {
 
     /// Prove each property in `ids` that has no accepted proof with formal's own
     /// tactics, and keep what they prove.
-    pub fn prove<V: Verifier + Sync>(
+    pub fn prove<V: Verifier>(
         &mut self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
@@ -602,7 +602,7 @@ impl Session {
         None
     }
 
-    fn settle<V: Verifier + Sync>(
+    fn settle<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,

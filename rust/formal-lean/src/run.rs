@@ -284,6 +284,16 @@ pub fn run_command(
     env: &BTreeMap<OsString, OsString>,
     timeout: Duration,
 ) -> std::io::Result<Captured> {
+    run_command_until(argv, cwd, env, timeout, &AtomicBool::new(false))
+}
+
+fn run_command_until(
+    argv: &[OsString],
+    cwd: &Path,
+    env: &BTreeMap<OsString, OsString>,
+    timeout: Duration,
+    stop: &AtomicBool,
+) -> std::io::Result<Captured> {
     let (program, rest) = argv.split_first().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -319,7 +329,7 @@ pub fn run_command(
             Err(_) => break None,
             Ok(None) => {}
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || stop.load(Ordering::Relaxed) {
             kill_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
@@ -559,7 +569,7 @@ pub struct Runner {
     recheck_warm: Pools,
 }
 
-type Slot = Arc<OnceLock<Option<Arc<Program>>>>;
+type Slot = Arc<Mutex<Option<Option<Arc<Program>>>>>;
 
 #[derive(Debug)]
 struct Program {
@@ -1091,17 +1101,7 @@ impl Runner {
     /// Compile `program` once, then run it where Lean runs: in the sandbox, or outside it
     /// with the same warning.
     pub fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
-        let slot = {
-            let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
-            let digest = sha256_hex(program);
-            if programs.len() >= MOST_PROGRAMS && !programs.contains_key(&digest) {
-                programs.clear();
-            }
-            Arc::clone(programs.entry(digest).or_default())
-        };
-        let built = slot
-            .get_or_init(|| self.build(program, timeout).ok().flatten().map(Arc::new))
-            .as_ref()?;
+        let built = self.built(program, timeout, &AtomicBool::new(false))?;
         let dir = built.dir.path();
         let mut told = Builder::new().prefix("input-").tempfile_in(dir).ok()?;
         told.write_all(input.as_bytes()).ok()?;
@@ -1111,6 +1111,36 @@ impl Runner {
         self.note_unconfined();
         let env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
         run_command(&wrapped.argv, dir, &env, timeout).ok()
+    }
+
+    /// Compile `program` now, so that [`Runner::compute`] finds it compiled. Once `stop` is
+    /// set, the compile ends and leaves nothing behind.
+    pub fn prepare(&self, program: &str, timeout: Duration, stop: &AtomicBool) {
+        self.built(program, timeout, stop);
+    }
+
+    fn built(&self, program: &str, timeout: Duration, stop: &AtomicBool) -> Option<Arc<Program>> {
+        let slot = {
+            let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+            let digest = sha256_hex(program);
+            if programs.len() >= MOST_PROGRAMS && !programs.contains_key(&digest) {
+                programs.clear();
+            }
+            Arc::clone(programs.entry(digest).or_default())
+        };
+        let mut built = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = built.as_ref() {
+            return known.clone();
+        }
+        let made = self
+            .build(program, timeout, stop)
+            .ok()
+            .flatten()
+            .map(Arc::new);
+        if !stop.load(Ordering::Relaxed) {
+            *built = Some(made.clone());
+        }
+        made
     }
 
     fn compile_modules(
@@ -1200,7 +1230,12 @@ impl Runner {
         Ok(kernel_problem(&ran, timeout))
     }
 
-    fn build(&self, program: &str, timeout: Duration) -> Result<Option<Program>, RunError> {
+    fn build(
+        &self,
+        program: &str,
+        timeout: Duration,
+        stop: &AtomicBool,
+    ) -> Result<Option<Program>, RunError> {
         let (env, modules) = self.audited()?;
         let project = &self.paths.lean_project_dir;
         let prefix = self.prefix(&env)?;
@@ -1264,7 +1299,7 @@ impl Runner {
         for step in steps {
             let wrapped = self.sandbox.wrap_build(&step, &modules, &building)?;
             self.note_unconfined();
-            let captured = run_command(&wrapped.argv, &building, &env, timeout)?;
+            let captured = run_command_until(&wrapped.argv, &building, &env, timeout, stop)?;
             if captured.code != Some(0) {
                 return Ok(None);
             }
