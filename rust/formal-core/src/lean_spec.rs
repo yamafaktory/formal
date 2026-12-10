@@ -478,7 +478,9 @@ const INDUCTION_HEARTBEATS: u32 = 2_000_000;
 
 const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
-const CLOSE: &str = "assumption | (grind; done) | (omega; done) | (intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done) | (intros; grind [FormalGround.majorities_meet]; done)";
+const CHEAP: &str = "assumption | (grind; done) | (omega; done)";
+
+const HEAVY: &str = "(intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done) | (intros; grind [FormalGround.majorities_meet]; done)";
 
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
@@ -2733,7 +2735,7 @@ impl LeanSpec {
         let own = Self::opened(own);
         let every = Self::opened(self.definitions.iter().cloned());
         format!(
-            "(try {own}) <;> (repeat' split) <;> first | {first}{CLOSE} | ({every} <;> (repeat' split) <;> first | {first}{CLOSE})"
+            "(try {own}) <;> (repeat' split) <;> first | {first}{CHEAP} | ({every} <;> (repeat' split) <;> first | {first}{CHEAP} | {HEAVY}) | {HEAVY}"
         )
     }
 
