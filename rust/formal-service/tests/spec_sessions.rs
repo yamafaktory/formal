@@ -392,7 +392,7 @@ fn a_native_program_prints_what_the_interpreter_prints() {
         let program = spec.program(&[invariant], kind).expect("a machine");
         let native = |stage: &str, size: u32, clauses: &str| {
             let input = format!("{stage} {size}\n{clauses}");
-            let printed = runner.compute(&program, &input, limit);
+            let printed = runner.compute(&program, &input, limit, &|| false);
             let ran = printed.expect("a native program");
             assert_eq!(ran.code, Some(0), "{ran:?}");
             read_learned(&[&ran.stdout])

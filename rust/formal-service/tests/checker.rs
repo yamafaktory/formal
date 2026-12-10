@@ -8,7 +8,10 @@
 
 mod support;
 
-use std::time::Duration;
+use std::time::{
+    Duration,
+    Instant,
+};
 
 use formal_core::{
     hints::Table,
@@ -17,11 +20,14 @@ use formal_core::{
         LeanSpec,
     },
 };
-use formal_lean::verifier::{
-    BatchEntry,
-    LeanError,
-    LeanResult,
-    Pos,
+use formal_lean::{
+    run::Captured,
+    verifier::{
+        BatchEntry,
+        LeanError,
+        LeanResult,
+        Pos,
+    },
 };
 use formal_service::checker::{
     Checker,
@@ -551,19 +557,25 @@ mod caching {
 }
 
 mod induction {
-    use formal_service::checker::Settled;
+    use formal_service::checker::{
+        Settled,
+        inductive_together,
+        learned_together,
+    };
     use tempfile::TempDir;
 
     use super::*;
 
     const MACHINE: &str = "namespace M\n\ninductive Action where\n  | up\n\nstructure State where\n  n : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .up => ⟨s.n + 1⟩\n\ndef a (s : State) : Prop := 0 ≤ s.n\n\ndef b (s : State) : Prop := s.n < 5\n\ndef c (s : State) : Prop := s.n < 6\n\nend M\n";
 
-    struct Scripted<F: Fn(&str) -> LeanResult> {
+    struct Scripted<F: Fn(&str) -> LeanResult + Sync> {
         answer: F,
         asked: Shared<usize>,
+        prepared: Shared<Vec<(String, bool)>>,
+        computed: Shared<Vec<String>>,
     }
 
-    impl<F: Fn(&str) -> LeanResult> Verifier for Scripted<F> {
+    impl<F: Fn(&str) -> LeanResult + Sync> Verifier for Scripted<F> {
         fn recheck(
             &self,
             result: LeanResult,
@@ -594,12 +606,33 @@ mod induction {
         ) -> Option<Vec<(String, LeanResult)>> {
             None
         }
+
+        fn prepare(&self, program: &str, _timeout: Duration, stop: &dyn Fn() -> bool) {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !stop() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.prepared.lock().push((program.to_string(), stop()));
+        }
+
+        fn compute(
+            &self,
+            program: &str,
+            _input: &str,
+            _timeout: Duration,
+            _stop: &dyn Fn() -> bool,
+        ) -> Option<Captured> {
+            self.computed.lock().push(program.to_string());
+            None
+        }
     }
 
-    fn scripted<F: Fn(&str) -> LeanResult>(answer: F) -> Scripted<F> {
+    fn scripted<F: Fn(&str) -> LeanResult + Sync>(answer: F) -> Scripted<F> {
         Scripted {
             answer,
             asked: Shared::from(0),
+            prepared: Shared::from(Vec::new()),
+            computed: Shared::from(Vec::new()),
         }
     }
 
@@ -608,6 +641,12 @@ mod induction {
         let path = dir.path().join("M.lean");
         std::fs::write(&path, MACHINE).expect("writable");
         LeanSpec::load(&path.to_string_lossy()).expect("it loads")
+    }
+
+    fn kept(fake: &impl Verifier, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
+        Checker::new(fake, table()).kept(spec, invariants, &|left| {
+            Some(inductive_together(spec, left))
+        })
     }
 
     fn broken_at(code: &str, theorem: &str) -> Option<LeanResult> {
@@ -629,7 +668,7 @@ mod induction {
                 .or_else(|| broken_at(code, "b.formal_start"))
                 .unwrap_or_else(ok)
         });
-        let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b", "c"]);
+        let kept = kept(&fake, &spec(), &["a", "b", "c"]);
         assert_eq!(
             kept,
             Settled {
@@ -643,7 +682,7 @@ mod induction {
     #[test]
     fn dropping_every_invariant_is_an_answer_lean_gave() {
         let fake = scripted(|code| broken_at(code, "a.formal_step").unwrap_or_else(ok));
-        let kept = Checker::new(&fake, table()).kept(&spec(), &["a"]);
+        let kept = kept(&fake, &spec(), &["a"]);
         assert_eq!((kept.found, kept.by_lean), (Vec::new(), true));
     }
 
@@ -656,7 +695,7 @@ mod induction {
                 broken_at(code, "a.formal_start").unwrap_or_else(ok)
             }
         });
-        let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b"]);
+        let kept = kept(&fake, &spec(), &["a", "b"]);
         assert_eq!((kept.found, kept.by_lean), (vec!["b".to_string()], true));
         assert_eq!(*fake.asked.lock(), 2);
     }
@@ -669,7 +708,7 @@ mod induction {
             (LeanResult::default(), false),
         ] {
             let fake = scripted(|_| result.clone());
-            let kept = Checker::new(&fake, table()).kept(&spec(), &["a", "b"]);
+            let kept = kept(&fake, &spec(), &["a", "b"]);
             assert_eq!((kept.found, kept.by_lean), (Vec::new(), by_lean));
             assert_eq!(*fake.asked.lock(), 1);
         }
@@ -981,6 +1020,123 @@ mod induction {
     }
 
     #[test]
+    fn the_run_that_keeps_the_invariants_is_the_proof_of_them() {
+        let fake = scripted(|code| broken_at(code, "c.formal_step").unwrap_or_else(ok));
+        let spec = spec();
+        let checker = Checker::new(&fake, table());
+        let kept = checker.kept(&spec, &["a", "b", "c"], &|left| {
+            Some(inductive_together(&spec, left))
+        });
+        assert_eq!(kept.found, ["a", "b"]);
+        let asked = *fake.asked.lock();
+        let proof = inductive_together(&spec, &["a", "b"]);
+        let outcomes = checker.prove_together(&proof);
+        assert!(outcomes.iter().all(Outcome::verified));
+        assert_eq!(*fake.asked.lock(), asked);
+        let again = checker.prove_together(&proof);
+        assert!(again.iter().all(Outcome::verified));
+        assert_eq!(*fake.asked.lock(), asked + 1);
+    }
+
+    #[test]
+    fn the_proof_of_the_learned_invariants_is_the_run_that_kept_them() {
+        let fake = scripted(|code| {
+            if code.contains("#formal_history") {
+                says("formal-learned s.n = 0\n")
+            } else {
+                ok()
+            }
+        });
+        let spec = spec();
+        let checker = Checker::new(&fake, table());
+        let settled = checker.learned(&spec, &["b"], Clauses::Plain);
+        assert_eq!(settled.found, ["s.n = 0"]);
+        let asked = *fake.asked.lock();
+        let proof = learned_together(&spec, &["b"], &settled.found).expect("a proof");
+        assert!(checker.prove_together(&proof).iter().all(Outcome::verified));
+        assert_eq!(*fake.asked.lock(), asked);
+    }
+
+    #[test]
+    fn the_learner_compiles_while_lean_checks_the_history_and_runs_what_it_compiled() {
+        let fake = scripted(|code| broken_at(code, "b.formal_step").unwrap_or_else(ok));
+        let spec = spec();
+        let checker = Checker::new(&fake, table());
+        let settled = checker.learned(&spec, &["b"], Clauses::Plain);
+        assert_eq!(settled.found, Vec::<String>::new());
+        let prepared = fake.prepared.lock().clone();
+        assert_eq!(prepared.len(), 1);
+        assert!(
+            fake.computed
+                .lock()
+                .iter()
+                .all(|program| *program == prepared[0].0)
+        );
+        assert!(!fake.computed.lock().is_empty());
+    }
+
+    #[test]
+    fn a_learner_the_history_settles_stops_its_compile_rather_than_wait_for_it() {
+        let fake = scripted(|code| {
+            if code.contains("#formal_history") {
+                says("formal-learned s.n = 0\n")
+            } else {
+                ok()
+            }
+        });
+        let spec = spec();
+        let started = Instant::now();
+        let settled = Checker::new(&fake, table()).learned(&spec, &["b"], Clauses::Plain);
+        assert_eq!(settled.found, ["s.n = 0"]);
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(fake.prepared.lock().iter().all(|(_, stopped)| *stopped));
+        assert!(fake.computed.lock().is_empty());
+    }
+
+    #[test]
+    fn the_lines_of_a_learned_proof_are_those_of_its_theorems() {
+        let spec = spec();
+        let proof = learned_together(&spec, &["b"], &["s.n = 0".to_string()]).expect("a proof");
+        let line = |at: u32| {
+            let at = usize::try_from(at).expect("a line") - 1;
+            proof
+                .proof
+                .lean_code
+                .lines()
+                .nth(at)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let heads: Vec<String> = proof.proof.starts.iter().map(|at| line(*at)).collect();
+        assert!(
+            heads[0].starts_with("theorem _root_.M.b.formal_start "),
+            "{heads:?}"
+        );
+        assert!(
+            heads[1].starts_with("theorem _root_.M.formal_learned_0.formal_start "),
+            "{heads:?}"
+        );
+        assert!(line(proof.proof.results).starts_with("theorem _root_.M.b.always.holds "));
+    }
+
+    #[test]
+    fn an_error_in_the_proof_of_a_property_drops_no_invariant() {
+        let fake = scripted(|code| {
+            let at = code.lines().position(|line| line.contains(".holds : "));
+            at.map_or_else(ok, |at| {
+                fail(
+                    "type mismatch",
+                    u32::try_from(at + 2).expect("a line"),
+                    0,
+                    "noise",
+                )
+            })
+        });
+        let kept = kept(&fake, &spec(), &["a", "b"]);
+        assert_eq!((kept.found, kept.by_lean), (Vec::new(), true));
+    }
+
+    #[test]
     fn the_invariants_are_proved_in_one_run_that_states_each_of_them() {
         let fake = scripted(|code| {
             assert!(code.contains("#formal_holds \"M.a.always\""), "{code}");
@@ -988,13 +1144,8 @@ mod induction {
             ok()
         });
         let spec = spec();
-        let proof = spec.inductive_proof(&["a", "b"], 2);
-        let outcomes = Checker::new(&fake, table()).prove_together(
-            &spec,
-            &["M.a.always", "M.b.always"],
-            &proof,
-            2,
-        );
+        let outcomes =
+            Checker::new(&fake, table()).prove_together(&inductive_together(&spec, &["a", "b"]));
         assert!(outcomes.iter().all(Outcome::verified));
         assert_eq!(*fake.asked.lock(), 1);
     }

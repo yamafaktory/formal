@@ -231,7 +231,7 @@ fn a_native_program_reads_its_input_and_writes_nothing() {
         paths.join(", ")
     );
     for input in ["one", "two"] {
-        let printed = runner.compute(&program, input, Duration::from_mins(1));
+        let printed = runner.compute(&program, input, Duration::from_mins(1), &|| false);
         let printed = printed.map(|ran| ran.stdout);
         assert_eq!(printed, Some(format!("input {input}\n")));
     }
@@ -254,7 +254,7 @@ fn a_link_planted_while_a_program_builds_redirects_nothing() {
          IO.print (← IO.FS.readFile path)\n",
         victim.to_string_lossy()
     );
-    let printed = runner.compute(&program, "told", Duration::from_mins(1));
+    let printed = runner.compute(&program, "told", Duration::from_mins(1), &|| false);
     let left = std::fs::read_to_string(&victim).expect("readable");
     assert_eq!(left, "keep");
     assert_eq!(printed.map(|ran| ran.stdout).as_deref(), Some("told"));
@@ -264,11 +264,11 @@ fn a_link_planted_while_a_program_builds_redirects_nothing() {
 fn a_program_that_does_not_compile_is_none_and_one_that_does_not_end_times_out() {
     let Some(runner) = native() else { return };
     let limit = Duration::from_secs(20);
-    let broken = runner.compute("def main : IO Unit := nonsense\n", "", limit);
+    let broken = runner.compute("def main : IO Unit := nonsense\n", "", limit, &|| false);
     assert_eq!(broken, None);
     let endless = "partial def spin (n : Nat) : IO Unit := do\n  if n == 1 then return\n  spin (n + 2)\n\ndef main : IO Unit := spin 0\n";
     let ran = runner
-        .compute(endless, "", Duration::from_secs(5))
+        .compute(endless, "", Duration::from_secs(5), &|| false)
         .expect("it compiles");
     assert!(ran.timed_out && ran.code.is_none(), "{ran:?}");
 }

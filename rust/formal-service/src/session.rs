@@ -81,7 +81,8 @@ use crate::{
         Verifier,
         answered,
         can_cache,
-        learned_names,
+        inductive_together,
+        learned_together,
     },
 };
 
@@ -518,7 +519,7 @@ impl Session {
 
     /// Prove each property in `ids` that has no accepted proof with formal's own
     /// tactics, and keep what they prove.
-    pub fn prove<V: Verifier + Sync>(
+    pub fn prove<V: Verifier>(
         &mut self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
@@ -601,7 +602,7 @@ impl Session {
         None
     }
 
-    fn settle<V: Verifier + Sync>(
+    fn settle<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
@@ -801,6 +802,7 @@ fn walk<V: Verifier>(
                 &program.lean_code,
                 &budget.to_string(),
                 exploration_timeout(budget),
+                &|| false,
             )
         })
         .filter(|ran| ran.timed_out || ran.code == Some(0));
@@ -1145,16 +1147,11 @@ fn by_learning<V: Verifier>(
             kept(cache, &key, settled)
         }
     };
-    let Some((extended, definitions)) = spec.with_learned(&learned) else {
+    let Some(together) = learned_together(spec, invariants, &learned) else {
         return (Vec::new(), Vec::new());
     };
-    let names = learned_names(&extended, invariants, &learned);
-    let proof = extended.inductive_proof(&names, invariants.len());
-    let proof = proof.replacen("\n\n", &format!("\n\n{definitions}\n\n"), 1);
-    let ids: Vec<String> = invariants.iter().map(|name| spec.always(name)).collect();
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let proved: Vec<Outcome> = checker
-        .prove_together(spec, &ids, &proof, names.len())
+        .prove_together(&together)
         .into_iter()
         .filter(Outcome::verified)
         .collect();
@@ -1224,16 +1221,17 @@ fn by_induction<V: Verifier>(
     candidates: &[&str],
 ) -> Vec<Outcome> {
     let key = versioned(spec, "inductive set", &spec.steps(candidates).lean_code);
-    let kept = remembered(cache, &key, || checker.kept(spec, candidates));
+    let kept = remembered(cache, &key, || {
+        checker.kept(spec, candidates, &|left| {
+            Some(inductive_together(spec, left))
+        })
+    });
     if kept.is_empty() {
         return Vec::new();
     }
     let names: Vec<&str> = kept.iter().map(String::as_str).collect();
-    let ids: Vec<String> = names.iter().map(|name| spec.always(name)).collect();
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let proof = spec.inductive_proof(&names, names.len());
     checker
-        .prove_together(spec, &ids, &proof, names.len())
+        .prove_together(&inductive_together(spec, &names))
         .into_iter()
         .filter(Outcome::verified)
         .collect()

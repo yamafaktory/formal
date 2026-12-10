@@ -248,7 +248,7 @@ fn a_native_program_runs_where_lean_runs_unconfined() {
                    let some path ← IO.getEnv \"FORMAL_INPUT\" | return\n  \
                    IO.print (← IO.FS.readFile path)\n";
     let run = |mode| {
-        let printed = without(mode).compute(program, "told", Duration::from_mins(1));
+        let printed = without(mode).compute(program, "told", Duration::from_mins(1), &|| false);
         printed.map(|ran| ran.stdout)
     };
     assert_eq!(run(Mode::Auto).as_deref(), Some("told"));
@@ -281,7 +281,7 @@ fn a_native_walk_answers_every_kind_of_property() {
     );
     let program = spec.exploration_program(&ids).expect("a program");
     let ran = runner
-        .compute(&program.lean_code, "", Duration::from_mins(2))
+        .compute(&program.lean_code, "", Duration::from_mins(2), &|| false)
         .expect("the program builds");
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     let records: Vec<&str> = ran.stdout.split('\u{1e}').collect();

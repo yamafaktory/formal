@@ -17,6 +17,7 @@ use std::{
             Ordering,
         },
     },
+    thread,
     time::{
         Duration,
         Instant,
@@ -28,6 +29,7 @@ use formal_core::{
     lean_spec::{
         Broken,
         Clauses,
+        InductiveProof,
         LeanSpec,
         Search,
         declared_theorems,
@@ -238,6 +240,62 @@ pub struct Settled<T> {
     pub by_lean: bool,
 }
 
+/// The proof by induction of the properties `ids`, and the spec it follows.
+#[derive(Clone, Debug)]
+pub struct Together<'a> {
+    /// The spec the proof follows.
+    pub spec: &'a LeanSpec,
+    /// The properties the proof proves.
+    pub ids: Vec<String>,
+    /// The proof.
+    pub proof: InductiveProof,
+}
+
+impl Together<'_> {
+    fn ids(&self) -> Vec<&str> {
+        self.ids.iter().map(String::as_str).collect()
+    }
+}
+
+/// The proof by induction of the `.always` of each of `invariants`.
+#[must_use]
+pub fn inductive_together<'a>(spec: &'a LeanSpec, invariants: &[&str]) -> Together<'a> {
+    Together {
+        spec,
+        ids: invariants.iter().map(|name| spec.always(name)).collect(),
+        proof: spec.inductive_proof(invariants, invariants.len()),
+    }
+}
+
+/// The proof by induction of the `.always` of each of `invariants`, with the definitions of
+/// the clauses `learned` in it.
+#[must_use]
+pub fn learned_together<'a>(
+    spec: &'a LeanSpec,
+    invariants: &[&str],
+    learned: &[String],
+) -> Option<Together<'a>> {
+    let (extended, definitions) = spec.with_learned(learned)?;
+    let names = learned_names(&extended, invariants, learned);
+    let proof = extended.inductive_proof(&names, invariants.len());
+    let shift = u32::try_from(definitions.lines().count() + 1).unwrap_or(u32::MAX);
+    Some(Together {
+        spec,
+        ids: invariants.iter().map(|name| spec.always(name)).collect(),
+        proof: InductiveProof {
+            lean_code: proof
+                .lean_code
+                .replacen("\n\n", &format!("\n\n{definitions}\n\n"), 1),
+            starts: proof
+                .starts
+                .iter()
+                .map(|at| at.saturating_add(shift))
+                .collect(),
+            results: proof.results.saturating_add(shift),
+        },
+    })
+}
+
 pub(crate) fn learned_names<'a>(
     extended: &'a LeanSpec,
     invariants: &[&'a str],
@@ -295,13 +353,13 @@ pub(crate) fn answered(result: &LeanResult) -> bool {
         .is_some_and(|error| error.position().0.is_some_and(|line| line > 0))
 }
 
-fn unbroken(search: &Search, result: &LeanResult) -> Vec<String> {
+fn unbroken(search: &Search, end: u32, result: &LeanResult) -> Vec<String> {
     let broken: Vec<u32> = result
         .errors
         .iter()
         .filter_map(|error| error.position().0)
         .collect();
-    let next = |at: usize| search.lines.get(at + 1).map_or(u32::MAX, |(_, line)| *line);
+    let next = |at: usize| search.lines.get(at + 1).map_or(end, |(_, line)| *line);
     search
         .lines
         .iter()
@@ -320,7 +378,7 @@ fn induction_timeout(invariants: usize) -> Duration {
 /// A trait so the policy above can be tested without one. Python reached for
 /// module-level functions and its tests patched them; the seam is the same, it is
 /// just written down.
-pub trait Verifier {
+pub trait Verifier: Sync {
     /// Check one proof.
     fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult;
 
@@ -342,10 +400,20 @@ pub trait Verifier {
     }
 
     /// What the native program `program` prints for `input`, or nothing when there is no native
-    /// program.
-    fn compute(&self, _program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
+    /// program. Once `stop` holds, the compile and the run end.
+    fn compute(
+        &self,
+        _program: &str,
+        _input: &str,
+        _timeout: Duration,
+        _stop: &dyn Fn() -> bool,
+    ) -> Option<Captured> {
         None
     }
+
+    /// Compile the native program `program` now, so that a later `compute` finds it compiled.
+    /// Once `stop` holds, the compile ends and leaves nothing behind.
+    fn prepare(&self, _program: &str, _timeout: Duration, _stop: &dyn Fn() -> bool) {}
 
     /// The proof with the tactic chain in place of its own, or nothing if that would mean guessing.
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
@@ -388,8 +456,18 @@ impl Verifier for formal_lean::run::Runner {
         Self::verify_batch(self, entries, timeout)
     }
 
-    fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
-        Self::compute(self, program, input, timeout)
+    fn compute(
+        &self,
+        program: &str,
+        input: &str,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Captured> {
+        Self::compute(self, program, input, timeout, stop)
+    }
+
+    fn prepare(&self, program: &str, timeout: Duration, stop: &dyn Fn() -> bool) {
+        Self::prepare(self, program, timeout, stop);
     }
 
     fn recheck(
@@ -431,6 +509,7 @@ pub struct Checker<'a, V: Verifier> {
     table: &'a Table,
     assumed: Mutex<HashMap<String, Vec<String>>>,
     stopped: AtomicBool,
+    kept_runs: Mutex<HashMap<String, LeanResult>>,
 }
 
 struct Composing<'a, V: Verifier> {
@@ -506,6 +585,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
             table,
             assumed: Mutex::default(),
             stopped: AtomicBool::new(false),
+            kept_runs: Mutex::default(),
         }
     }
 
@@ -590,7 +670,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
 
     /// The invariants that a step keeps together, after dropping those Lean rejects.
     #[must_use]
-    pub fn kept(&self, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
+    pub fn kept<'s>(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+        together: &dyn Fn(&[&str]) -> Option<Together<'s>>,
+    ) -> Settled<Vec<String>> {
         let mut kept: Vec<String> = invariants.iter().map(ToString::to_string).collect();
         let mut starting = true;
         while !kept.is_empty() {
@@ -601,15 +686,21 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 };
             }
             let names: Vec<&str> = kept.iter().map(String::as_str).collect();
-            let search = if starting {
-                spec.starts(&names)
-            } else {
-                spec.steps(&names)
-            };
-            let result = self
-                .verifier
-                .verify(&search.lean_code, Some(induction_timeout(names.len())));
-            let still = unbroken(&search, &result);
+            let (search, end, result) =
+                if let Some(proof) = (!starting).then(|| together(&names)).flatten() {
+                    self.confirming(&names, proof)
+                } else {
+                    let search = if starting {
+                        spec.starts(&names)
+                    } else {
+                        spec.steps(&names)
+                    };
+                    let result = self
+                        .verifier
+                        .verify(&search.lean_code, Some(induction_timeout(names.len())));
+                    (search, u32::MAX, result)
+                };
+            let still = unbroken(&search, end, &result);
             if still.len() == kept.len() && !result.success {
                 return Settled {
                     found: Vec::new(),
@@ -626,6 +717,26 @@ impl<'a, V: Verifier> Checker<'a, V> {
             found: kept,
             by_lean: true,
         }
+    }
+
+    fn confirming(&self, names: &[&str], proof: Together) -> (Search, u32, LeanResult) {
+        let (code, result) = self.together(&proof);
+        if result.success {
+            self.kept_runs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(code, result.clone());
+        }
+        let lines = names
+            .iter()
+            .map(ToString::to_string)
+            .zip(proof.proof.starts)
+            .collect();
+        let search = Search {
+            lean_code: proof.proof.lean_code,
+            lines,
+        };
+        (search, proof.proof.results, result)
     }
 
     /// The trace that Lean proves the invariant `name` breaks on.
@@ -723,7 +834,20 @@ impl<'a, V: Verifier> Checker<'a, V> {
             return Err(Vec::new());
         };
         let names = learned_names(&extended, invariants, chosen);
-        let kept = self.kept(&extended, &names);
+        let together = |left: &[&str]| {
+            if !invariants.iter().all(|name| left.contains(name)) {
+                return None;
+            }
+            let clauses: Vec<String> = names
+                .iter()
+                .skip(invariants.len())
+                .zip(chosen)
+                .filter(|(name, _)| left.contains(name))
+                .map(|(_, clause)| clause.clone())
+                .collect();
+            learned_together(spec, invariants, &clauses)
+        };
+        let kept = self.kept(&extended, &names, &together);
         *by_lean &= kept.by_lean;
         let holds = |name: &&str| kept.found.iter().any(|known| known == name);
         let found = names
@@ -751,11 +875,6 @@ impl<'a, V: Verifier> Checker<'a, V> {
         invariants: &[&str],
         kind: Clauses,
     ) -> Settled<Vec<String>> {
-        let none = |by_lean| Settled {
-            found: Vec::new(),
-            by_lean,
-        };
-        let mut by_lean = true;
         let key = format!("{}\n{}", invariants.join(" "), spec.source);
         let known = self
             .assumed
@@ -764,8 +883,47 @@ impl<'a, V: Verifier> Checker<'a, V> {
             .get(&key)
             .cloned();
         if self.learning_stopped() {
-            return none(false);
+            return Settled {
+                found: Vec::new(),
+                by_lean: false,
+            };
         }
+        let early = known
+            .is_none()
+            .then(|| spec.program(&learned_names(spec, invariants, &[]), kind))
+            .flatten();
+        let abandoned = AtomicBool::new(false);
+        thread::scope(|scope| {
+            if let Some(program) = &early {
+                scope.spawn(|| {
+                    let stop = || abandoned.load(Ordering::Relaxed) || self.learning_stopped();
+                    self.verifier.prepare(program, LEARN_TIMEOUT, &stop);
+                });
+            }
+            let settled = self.learning(spec, invariants, kind, known, key, &|program| {
+                if program != early.as_deref() {
+                    abandoned.store(true, Ordering::Relaxed);
+                }
+            });
+            abandoned.store(true, Ordering::Relaxed);
+            settled
+        })
+    }
+
+    fn learning(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+        kind: Clauses,
+        known: Option<Vec<String>>,
+        key: String,
+        chosen: &dyn Fn(Option<&str>),
+    ) -> Settled<Vec<String>> {
+        let none = |by_lean| Settled {
+            found: Vec::new(),
+            by_lean,
+        };
+        let mut by_lean = true;
         let assumed = if let Some(assumed) = known {
             assumed
         } else {
@@ -788,6 +946,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         let base = extended.as_ref().map_or(spec, |(extended, _)| extended);
         let goals = learned_names(base, invariants, &assumed);
         let program = base.program(&goals, kind);
+        chosen(program.as_deref());
         let stage = |stage: &str, size: u32, clauses: &str, file: &dyn Fn() -> Option<String>| {
             if self.learning_stopped() {
                 return none(false);
@@ -796,13 +955,22 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 .as_ref()
                 .and_then(|program| {
                     let input = format!("{stage} {size}\n{clauses}");
-                    let ran = self.verifier.compute(program, &input, LEARN_TIMEOUT)?;
+                    let stop = || self.learning_stopped();
+                    let ran = self
+                        .verifier
+                        .compute(program, &input, LEARN_TIMEOUT, &stop)?;
                     (ran.timed_out || ran.code == Some(0)).then(|| Settled {
                         found: read_learned(&[&ran.stdout]),
                         by_lean: !ran.timed_out,
                     })
                 })
-                .unwrap_or_else(|| self.ask(file()))
+                .unwrap_or_else(|| {
+                    if self.learning_stopped() {
+                        none(false)
+                    } else {
+                        self.ask(file())
+                    }
+                })
         };
         let learned = stage("candidates", LEARN_SIZE, "", &|| {
             base.candidates(&goals, LEARN_SIZE, kind)
@@ -834,22 +1002,32 @@ impl<'a, V: Verifier> Checker<'a, V> {
 
     /// Check one proof that proves each property in `ids`.
     #[must_use]
-    pub fn prove_together(
-        &self,
-        spec: &LeanSpec,
-        ids: &[&str],
-        proof: &str,
-        from: usize,
-    ) -> Vec<Outcome> {
-        let composed = spec.compose_all(ids, &blank_comments(proof));
-        let result = refused(proof).unwrap_or_else(|| {
+    pub fn prove_together(&self, together: &Together) -> Vec<Outcome> {
+        let (_, result) = self.together(together);
+        together
+            .ids()
+            .into_iter()
+            .map(|id| self.to_outcome(id, &together.proof.lean_code, &result, true))
+            .collect()
+    }
+
+    fn together(&self, together: &Together) -> (String, LeanResult) {
+        let proof = &together.proof.lean_code;
+        let from = together.proof.starts.len();
+        let composed = together
+            .spec
+            .compose_all(&together.ids(), &blank_comments(proof));
+        let kept = self
+            .kept_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&composed.lean_code);
+        let result = refused(proof).or(kept).unwrap_or_else(|| {
             self.verifier
                 .verify(&composed.lean_code, Some(induction_timeout(from)))
                 .map_lines(|line| composed.proof_line(line))
         });
-        ids.iter()
-            .map(|id| self.to_outcome(id, proof, &result, true))
-            .collect()
+        (composed.lean_code, result)
     }
 
     /// Check the proof [`Checker::attempt`] wrote for a property of `spec`.

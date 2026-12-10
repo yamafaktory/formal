@@ -152,7 +152,13 @@ impl Verifier for Fake {
         )
     }
 
-    fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
+    fn compute(
+        &self,
+        program: &str,
+        input: &str,
+        timeout: Duration,
+        _stop: &dyn Fn() -> bool,
+    ) -> Option<Captured> {
         self.programs.lock().push(program.to_string());
         self.told.lock().push((input.to_string(), timeout));
         self.computed.clone()
