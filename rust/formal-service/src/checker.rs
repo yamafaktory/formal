@@ -28,6 +28,7 @@ use formal_core::{
     lean_spec::{
         Broken,
         Clauses,
+        InductiveProof,
         LeanSpec,
         Search,
         declared_theorems,
@@ -238,6 +239,62 @@ pub struct Settled<T> {
     pub by_lean: bool,
 }
 
+/// The proof by induction of the properties `ids`, and the spec it follows.
+#[derive(Clone, Debug)]
+pub struct Together<'a> {
+    /// The spec the proof follows.
+    pub spec: &'a LeanSpec,
+    /// The properties the proof proves.
+    pub ids: Vec<String>,
+    /// The proof.
+    pub proof: InductiveProof,
+}
+
+impl Together<'_> {
+    fn ids(&self) -> Vec<&str> {
+        self.ids.iter().map(String::as_str).collect()
+    }
+}
+
+/// The proof by induction of the `.always` of each of `invariants`.
+#[must_use]
+pub fn inductive_together<'a>(spec: &'a LeanSpec, invariants: &[&str]) -> Together<'a> {
+    Together {
+        spec,
+        ids: invariants.iter().map(|name| spec.always(name)).collect(),
+        proof: spec.inductive_proof(invariants, invariants.len()),
+    }
+}
+
+/// The proof by induction of the `.always` of each of `invariants`, with the definitions of
+/// the clauses `learned` in it.
+#[must_use]
+pub fn learned_together<'a>(
+    spec: &'a LeanSpec,
+    invariants: &[&str],
+    learned: &[String],
+) -> Option<Together<'a>> {
+    let (extended, definitions) = spec.with_learned(learned)?;
+    let names = learned_names(&extended, invariants, learned);
+    let proof = extended.inductive_proof(&names, invariants.len());
+    let shift = u32::try_from(definitions.lines().count() + 1).unwrap_or(u32::MAX);
+    Some(Together {
+        spec,
+        ids: invariants.iter().map(|name| spec.always(name)).collect(),
+        proof: InductiveProof {
+            lean_code: proof
+                .lean_code
+                .replacen("\n\n", &format!("\n\n{definitions}\n\n"), 1),
+            starts: proof
+                .starts
+                .iter()
+                .map(|at| at.saturating_add(shift))
+                .collect(),
+            results: proof.results.saturating_add(shift),
+        },
+    })
+}
+
 pub(crate) fn learned_names<'a>(
     extended: &'a LeanSpec,
     invariants: &[&'a str],
@@ -295,13 +352,13 @@ pub(crate) fn answered(result: &LeanResult) -> bool {
         .is_some_and(|error| error.position().0.is_some_and(|line| line > 0))
 }
 
-fn unbroken(search: &Search, result: &LeanResult) -> Vec<String> {
+fn unbroken(search: &Search, end: u32, result: &LeanResult) -> Vec<String> {
     let broken: Vec<u32> = result
         .errors
         .iter()
         .filter_map(|error| error.position().0)
         .collect();
-    let next = |at: usize| search.lines.get(at + 1).map_or(u32::MAX, |(_, line)| *line);
+    let next = |at: usize| search.lines.get(at + 1).map_or(end, |(_, line)| *line);
     search
         .lines
         .iter()
@@ -431,6 +488,7 @@ pub struct Checker<'a, V: Verifier> {
     table: &'a Table,
     assumed: Mutex<HashMap<String, Vec<String>>>,
     stopped: AtomicBool,
+    kept_runs: Mutex<HashMap<String, LeanResult>>,
 }
 
 struct Composing<'a, V: Verifier> {
@@ -506,6 +564,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
             table,
             assumed: Mutex::default(),
             stopped: AtomicBool::new(false),
+            kept_runs: Mutex::default(),
         }
     }
 
@@ -590,7 +649,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
 
     /// The invariants that a step keeps together, after dropping those Lean rejects.
     #[must_use]
-    pub fn kept(&self, spec: &LeanSpec, invariants: &[&str]) -> Settled<Vec<String>> {
+    pub fn kept<'s>(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+        together: &dyn Fn(&[&str]) -> Option<Together<'s>>,
+    ) -> Settled<Vec<String>> {
         let mut kept: Vec<String> = invariants.iter().map(ToString::to_string).collect();
         let mut starting = true;
         while !kept.is_empty() {
@@ -601,15 +665,21 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 };
             }
             let names: Vec<&str> = kept.iter().map(String::as_str).collect();
-            let search = if starting {
-                spec.starts(&names)
-            } else {
-                spec.steps(&names)
-            };
-            let result = self
-                .verifier
-                .verify(&search.lean_code, Some(induction_timeout(names.len())));
-            let still = unbroken(&search, &result);
+            let (search, end, result) =
+                if let Some(proof) = (!starting).then(|| together(&names)).flatten() {
+                    self.confirming(&names, proof)
+                } else {
+                    let search = if starting {
+                        spec.starts(&names)
+                    } else {
+                        spec.steps(&names)
+                    };
+                    let result = self
+                        .verifier
+                        .verify(&search.lean_code, Some(induction_timeout(names.len())));
+                    (search, u32::MAX, result)
+                };
+            let still = unbroken(&search, end, &result);
             if still.len() == kept.len() && !result.success {
                 return Settled {
                     found: Vec::new(),
@@ -626,6 +696,26 @@ impl<'a, V: Verifier> Checker<'a, V> {
             found: kept,
             by_lean: true,
         }
+    }
+
+    fn confirming(&self, names: &[&str], proof: Together) -> (Search, u32, LeanResult) {
+        let (code, result) = self.together(&proof);
+        if result.success {
+            self.kept_runs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(code, result.clone());
+        }
+        let lines = names
+            .iter()
+            .map(ToString::to_string)
+            .zip(proof.proof.starts)
+            .collect();
+        let search = Search {
+            lean_code: proof.proof.lean_code,
+            lines,
+        };
+        (search, proof.proof.results, result)
     }
 
     /// The trace that Lean proves the invariant `name` breaks on.
@@ -723,7 +813,20 @@ impl<'a, V: Verifier> Checker<'a, V> {
             return Err(Vec::new());
         };
         let names = learned_names(&extended, invariants, chosen);
-        let kept = self.kept(&extended, &names);
+        let together = |left: &[&str]| {
+            if !invariants.iter().all(|name| left.contains(name)) {
+                return None;
+            }
+            let clauses: Vec<String> = names
+                .iter()
+                .skip(invariants.len())
+                .zip(chosen)
+                .filter(|(name, _)| left.contains(name))
+                .map(|(_, clause)| clause.clone())
+                .collect();
+            learned_together(spec, invariants, &clauses)
+        };
+        let kept = self.kept(&extended, &names, &together);
         *by_lean &= kept.by_lean;
         let holds = |name: &&str| kept.found.iter().any(|known| known == name);
         let found = names
@@ -834,22 +937,32 @@ impl<'a, V: Verifier> Checker<'a, V> {
 
     /// Check one proof that proves each property in `ids`.
     #[must_use]
-    pub fn prove_together(
-        &self,
-        spec: &LeanSpec,
-        ids: &[&str],
-        proof: &str,
-        from: usize,
-    ) -> Vec<Outcome> {
-        let composed = spec.compose_all(ids, &blank_comments(proof));
-        let result = refused(proof).unwrap_or_else(|| {
+    pub fn prove_together(&self, together: &Together) -> Vec<Outcome> {
+        let (_, result) = self.together(together);
+        together
+            .ids()
+            .into_iter()
+            .map(|id| self.to_outcome(id, &together.proof.lean_code, &result, true))
+            .collect()
+    }
+
+    fn together(&self, together: &Together) -> (String, LeanResult) {
+        let proof = &together.proof.lean_code;
+        let from = together.proof.starts.len();
+        let composed = together
+            .spec
+            .compose_all(&together.ids(), &blank_comments(proof));
+        let kept = self
+            .kept_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&composed.lean_code);
+        let result = refused(proof).or(kept).unwrap_or_else(|| {
             self.verifier
                 .verify(&composed.lean_code, Some(induction_timeout(from)))
                 .map_lines(|line| composed.proof_line(line))
         });
-        ids.iter()
-            .map(|id| self.to_outcome(id, proof, &result, true))
-            .collect()
+        (composed.lean_code, result)
     }
 
     /// Check the proof [`Checker::attempt`] wrote for a property of `spec`.

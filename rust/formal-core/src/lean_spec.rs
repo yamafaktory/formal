@@ -809,6 +809,17 @@ pub enum Answer {
     Vacuous,
 }
 
+/// A proof by induction, and the lines where its theorems start.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InductiveProof {
+    /// The proof, without the spec.
+    pub lean_code: String,
+    /// The line where the theorems of each invariant start.
+    pub starts: Vec<u32>,
+    /// The line where the proofs of the properties start.
+    pub results: u32,
+}
+
 /// The file that searches properties for a counterexample, and the line of each search.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Search {
@@ -2808,7 +2819,7 @@ impl LeanSpec {
 
     /// The proof of the `.always` of each of `invariants`, by induction on the actions.
     #[must_use]
-    pub fn inductive_proof(&self, invariants: &[&str], proved: usize) -> String {
+    pub fn inductive_proof(&self, invariants: &[&str], proved: usize) -> InductiveProof {
         let namespace = &self.namespace;
         let count = invariants.len();
         let theorems: Vec<String> = invariants
@@ -2853,11 +2864,21 @@ impl LeanSpec {
                 )
             })
             .collect();
-        format!(
-            "import {GROUND}\n\nset_option maxHeartbeats {INDUCTION_HEARTBEATS}\n{}\n{}\n",
-            theorems.join("\n"),
-            results.join("\n")
-        )
+        let head = format!("import {GROUND}\n\nset_option maxHeartbeats {INDUCTION_HEARTBEATS}");
+        let mut line = head.lines().count() + 1;
+        let starts = theorems
+            .iter()
+            .map(|theorem| {
+                let start = line;
+                line += theorem.lines().count();
+                u32::try_from(start).unwrap_or(u32::MAX)
+            })
+            .collect();
+        InductiveProof {
+            lean_code: format!("{head}\n{}\n{}\n", theorems.join("\n"), results.join("\n")),
+            starts,
+            results: u32::try_from(line).unwrap_or(u32::MAX),
+        }
     }
 
     fn state(&self) -> Option<String> {
@@ -5353,7 +5374,27 @@ mod tests {
     #[test]
     fn an_inductive_proof_proves_every_invariant_it_assumes() {
         let spec = parse(COUNTER).expect("it parses");
-        let proof = spec.inductive_proof(&["count_below_three"], 1);
+        let inductive = spec.inductive_proof(&["count_below_three"], 1);
+        let line = |at: u32| {
+            let at = usize::try_from(at).expect("a line") - 1;
+            inductive
+                .lean_code
+                .lines()
+                .nth(at)
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(
+            line(inductive.starts[0])
+                .starts_with("theorem _root_.Counter.count_below_three.formal_start "),
+            "{inductive:?}"
+        );
+        assert!(
+            line(inductive.results)
+                .starts_with("theorem _root_.Counter.count_below_three.always.holds "),
+            "{inductive:?}"
+        );
+        let proof = inductive.lean_code;
         assert!(proof.starts_with("import FormalGround\n"), "{proof}");
         assert!(
             proof.contains("theorem _root_.Counter.count_below_three.always.holds"),
