@@ -802,6 +802,7 @@ fn walk<V: Verifier>(
                 &program.lean_code,
                 &budget.to_string(),
                 exploration_timeout(budget),
+                &|| false,
             )
         })
         .filter(|ran| ran.timed_out || ran.code == Some(0));

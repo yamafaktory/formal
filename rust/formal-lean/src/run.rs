@@ -284,7 +284,7 @@ pub fn run_command(
     env: &BTreeMap<OsString, OsString>,
     timeout: Duration,
 ) -> std::io::Result<Captured> {
-    run_command_until(argv, cwd, env, timeout, &AtomicBool::new(false))
+    run_command_until(argv, cwd, env, timeout, &|| false)
 }
 
 fn run_command_until(
@@ -292,7 +292,7 @@ fn run_command_until(
     cwd: &Path,
     env: &BTreeMap<OsString, OsString>,
     timeout: Duration,
-    stop: &AtomicBool,
+    stop: &dyn Fn() -> bool,
 ) -> std::io::Result<Captured> {
     let (program, rest) = argv.split_first().ok_or_else(|| {
         std::io::Error::new(
@@ -329,7 +329,7 @@ fn run_command_until(
             Err(_) => break None,
             Ok(None) => {}
         }
-        if Instant::now() >= deadline || stop.load(Ordering::Relaxed) {
+        if Instant::now() >= deadline || stop() {
             kill_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
@@ -1100,8 +1100,16 @@ impl Runner {
 
     /// Compile `program` once, then run it where Lean runs: in the sandbox, or outside it
     /// with the same warning.
-    pub fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
-        let built = self.built(program, timeout, &AtomicBool::new(false))?;
+    /// Once `stop` holds, the compile and the run end, and a compile left unfinished leaves
+    /// nothing behind.
+    pub fn compute(
+        &self,
+        program: &str,
+        input: &str,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Captured> {
+        let built = self.built(program, timeout, stop)?;
         let dir = built.dir.path();
         let mut told = Builder::new().prefix("input-").tempfile_in(dir).ok()?;
         told.write_all(input.as_bytes()).ok()?;
@@ -1110,16 +1118,21 @@ impl Runner {
         let wrapped = self.sandbox.wrap_program(&[binary], dir).ok()?;
         self.note_unconfined();
         let env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
-        run_command(&wrapped.argv, dir, &env, timeout).ok()
+        run_command_until(&wrapped.argv, dir, &env, timeout, stop).ok()
     }
 
     /// Compile `program` now, so that [`Runner::compute`] finds it compiled. Once `stop` is
     /// set, the compile ends and leaves nothing behind.
-    pub fn prepare(&self, program: &str, timeout: Duration, stop: &AtomicBool) {
+    pub fn prepare(&self, program: &str, timeout: Duration, stop: &dyn Fn() -> bool) {
         self.built(program, timeout, stop);
     }
 
-    fn built(&self, program: &str, timeout: Duration, stop: &AtomicBool) -> Option<Arc<Program>> {
+    fn built(
+        &self,
+        program: &str,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Arc<Program>> {
         let slot = {
             let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
             let digest = sha256_hex(program);
@@ -1137,7 +1150,7 @@ impl Runner {
             .ok()
             .flatten()
             .map(Arc::new);
-        if !stop.load(Ordering::Relaxed) {
+        if !stop() {
             *built = Some(made.clone());
         }
         made
@@ -1234,7 +1247,7 @@ impl Runner {
         &self,
         program: &str,
         timeout: Duration,
-        stop: &AtomicBool,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Option<Program>, RunError> {
         let (env, modules) = self.audited()?;
         let project = &self.paths.lean_project_dir;

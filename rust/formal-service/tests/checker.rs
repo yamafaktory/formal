@@ -8,9 +8,9 @@
 
 mod support;
 
-use std::{
-    sync::atomic::AtomicBool,
-    time::Duration,
+use std::time::{
+    Duration,
+    Instant,
 };
 
 use formal_core::{
@@ -571,7 +571,7 @@ mod induction {
     struct Scripted<F: Fn(&str) -> LeanResult + Sync> {
         answer: F,
         asked: Shared<usize>,
-        prepared: Shared<Vec<String>>,
+        prepared: Shared<Vec<(String, bool)>>,
         computed: Shared<Vec<String>>,
     }
 
@@ -607,11 +607,21 @@ mod induction {
             None
         }
 
-        fn prepare(&self, program: &str, _timeout: Duration, _stop: &AtomicBool) {
-            self.prepared.lock().push(program.to_string());
+        fn prepare(&self, program: &str, _timeout: Duration, stop: &dyn Fn() -> bool) {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !stop() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.prepared.lock().push((program.to_string(), stop()));
         }
 
-        fn compute(&self, program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
+        fn compute(
+            &self,
+            program: &str,
+            _input: &str,
+            _timeout: Duration,
+            _stop: &dyn Fn() -> bool,
+        ) -> Option<Captured> {
             self.computed.lock().push(program.to_string());
             None
         }
@@ -1060,9 +1070,27 @@ mod induction {
             fake.computed
                 .lock()
                 .iter()
-                .all(|program| *program == prepared[0])
+                .all(|program| *program == prepared[0].0)
         );
         assert!(!fake.computed.lock().is_empty());
+    }
+
+    #[test]
+    fn a_learner_the_history_settles_stops_its_compile_rather_than_wait_for_it() {
+        let fake = scripted(|code| {
+            if code.contains("#formal_history") {
+                says("formal-learned s.n = 0\n")
+            } else {
+                ok()
+            }
+        });
+        let spec = spec();
+        let started = Instant::now();
+        let settled = Checker::new(&fake, table()).learned(&spec, &["b"], Clauses::Plain);
+        assert_eq!(settled.found, ["s.n = 0"]);
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(fake.prepared.lock().iter().all(|(_, stopped)| *stopped));
+        assert!(fake.computed.lock().is_empty());
     }
 
     #[test]

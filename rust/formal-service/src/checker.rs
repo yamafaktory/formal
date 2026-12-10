@@ -310,17 +310,6 @@ pub(crate) fn learned_names<'a>(
         .collect()
 }
 
-fn learning_program(
-    spec: &LeanSpec,
-    invariants: &[&str],
-    assumed: &[String],
-    kind: Clauses,
-) -> Option<String> {
-    let extended = spec.with_learned(assumed);
-    let base = extended.as_ref().map_or(spec, |(extended, _)| extended);
-    base.program(&learned_names(base, invariants, assumed), kind)
-}
-
 fn confirmed(result: LeanResult, lean_code: &str) -> LeanResult {
     let Some(proved) = result.proved.as_ref().filter(|_| result.success) else {
         return result;
@@ -411,14 +400,20 @@ pub trait Verifier: Sync {
     }
 
     /// What the native program `program` prints for `input`, or nothing when there is no native
-    /// program.
-    fn compute(&self, _program: &str, _input: &str, _timeout: Duration) -> Option<Captured> {
+    /// program. Once `stop` holds, the compile and the run end.
+    fn compute(
+        &self,
+        _program: &str,
+        _input: &str,
+        _timeout: Duration,
+        _stop: &dyn Fn() -> bool,
+    ) -> Option<Captured> {
         None
     }
 
     /// Compile the native program `program` now, so that a later `compute` finds it compiled.
-    /// Once `stop` is set, the compile ends and leaves nothing behind.
-    fn prepare(&self, _program: &str, _timeout: Duration, _stop: &AtomicBool) {}
+    /// Once `stop` holds, the compile ends and leaves nothing behind.
+    fn prepare(&self, _program: &str, _timeout: Duration, _stop: &dyn Fn() -> bool) {}
 
     /// The proof with the tactic chain in place of its own, or nothing if that would mean guessing.
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
@@ -461,11 +456,17 @@ impl Verifier for formal_lean::run::Runner {
         Self::verify_batch(self, entries, timeout)
     }
 
-    fn compute(&self, program: &str, input: &str, timeout: Duration) -> Option<Captured> {
-        Self::compute(self, program, input, timeout)
+    fn compute(
+        &self,
+        program: &str,
+        input: &str,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Captured> {
+        Self::compute(self, program, input, timeout, stop)
     }
 
-    fn prepare(&self, program: &str, timeout: Duration, stop: &AtomicBool) {
+    fn prepare(&self, program: &str, timeout: Duration, stop: &dyn Fn() -> bool) {
         Self::prepare(self, program, timeout, stop);
     }
 
@@ -874,10 +875,6 @@ impl<'a, V: Verifier> Checker<'a, V> {
         invariants: &[&str],
         kind: Clauses,
     ) -> Settled<Vec<String>> {
-        let none = |by_lean| Settled {
-            found: Vec::new(),
-            by_lean,
-        };
         let key = format!("{}\n{}", invariants.join(" "), spec.source);
         let known = self
             .assumed
@@ -886,19 +883,30 @@ impl<'a, V: Verifier> Checker<'a, V> {
             .get(&key)
             .cloned();
         if self.learning_stopped() {
-            return none(false);
+            return Settled {
+                found: Vec::new(),
+                by_lean: false,
+            };
         }
         let early = known
             .is_none()
-            .then(|| learning_program(spec, invariants, &[], kind))
+            .then(|| spec.program(&learned_names(spec, invariants, &[]), kind))
             .flatten();
+        let abandoned = AtomicBool::new(false);
         thread::scope(|scope| {
             if let Some(program) = &early {
                 scope.spawn(|| {
-                    self.verifier.prepare(program, LEARN_TIMEOUT, &self.stopped);
+                    let stop = || abandoned.load(Ordering::Relaxed) || self.learning_stopped();
+                    self.verifier.prepare(program, LEARN_TIMEOUT, &stop);
                 });
             }
-            self.learning(spec, invariants, kind, known, key)
+            let settled = self.learning(spec, invariants, kind, known, key, &|program| {
+                if program != early.as_deref() {
+                    abandoned.store(true, Ordering::Relaxed);
+                }
+            });
+            abandoned.store(true, Ordering::Relaxed);
+            settled
         })
     }
 
@@ -909,6 +917,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         kind: Clauses,
         known: Option<Vec<String>>,
         key: String,
+        chosen: &dyn Fn(Option<&str>),
     ) -> Settled<Vec<String>> {
         let none = |by_lean| Settled {
             found: Vec::new(),
@@ -936,7 +945,8 @@ impl<'a, V: Verifier> Checker<'a, V> {
         let extended = spec.with_learned(&assumed);
         let base = extended.as_ref().map_or(spec, |(extended, _)| extended);
         let goals = learned_names(base, invariants, &assumed);
-        let program = learning_program(spec, invariants, &assumed, kind);
+        let program = base.program(&goals, kind);
+        chosen(program.as_deref());
         let stage = |stage: &str, size: u32, clauses: &str, file: &dyn Fn() -> Option<String>| {
             if self.learning_stopped() {
                 return none(false);
@@ -945,13 +955,22 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 .as_ref()
                 .and_then(|program| {
                     let input = format!("{stage} {size}\n{clauses}");
-                    let ran = self.verifier.compute(program, &input, LEARN_TIMEOUT)?;
+                    let stop = || self.learning_stopped();
+                    let ran = self
+                        .verifier
+                        .compute(program, &input, LEARN_TIMEOUT, &stop)?;
                     (ran.timed_out || ran.code == Some(0)).then(|| Settled {
                         found: read_learned(&[&ran.stdout]),
                         by_lean: !ran.timed_out,
                     })
                 })
-                .unwrap_or_else(|| self.ask(file()))
+                .unwrap_or_else(|| {
+                    if self.learning_stopped() {
+                        none(false)
+                    } else {
+                        self.ask(file())
+                    }
+                })
         };
         let learned = stage("candidates", LEARN_SIZE, "", &|| {
             base.candidates(&goals, LEARN_SIZE, kind)
