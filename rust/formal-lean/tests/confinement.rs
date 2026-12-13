@@ -8,7 +8,6 @@
 //! to give on a machine that cannot sandbox in the first place.
 
 use std::{
-    ffi::OsString,
     path::{
         Path,
         PathBuf,
@@ -38,13 +37,14 @@ fn lean_project_dir() -> PathBuf {
 fn confined(argv: &[&str]) -> Option<std::process::Output> {
     let confiner = Confiner::find(&Env::process())?;
     let paths = Paths::under(lean_project_dir().parent()?.to_path_buf());
-    let toolchain = Toolchain::new(
-        std::env::var_os("HOME").map(PathBuf::from)?.join(".elan"),
-        &std::env::var_os("PATH").unwrap_or_else(|| OsString::from("/usr/bin")),
-    );
-    let wrapped = Sandbox::new(Mode::Required, Some(confiner), &paths, &toolchain)
-        .wrap(argv)
-        .expect("a confiner was found");
+    let wrapped = Sandbox::new(
+        Mode::Required,
+        Some(confiner),
+        &paths,
+        &Toolchain::from_env(),
+    )
+    .wrap(argv)
+    .expect("a confiner was found");
     let mut command = Command::new(&wrapped.argv[0]);
     command
         .args(&wrapped.argv[1..])
@@ -119,50 +119,49 @@ fn the_lean_project_is_readable() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("leanprover"));
 }
 
+/// The probes a confined process could make, or nothing when there is no confiner.
+///
+/// Each probe that exists on the host afterwards is removed, so that a failure leaves nothing.
+fn escaped(probes: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let made: Vec<String> = probes
+        .iter()
+        .map(|probe| format!("mkdir -p '{}'", probe.display()))
+        .collect();
+    let output = confined(&["sh", "-c", &format!("{}; true", made.join("; "))])?;
+    assert!(output.status.success(), "{output:?}");
+    let escaped: Vec<PathBuf> = probes
+        .iter()
+        .filter(|probe| probe.exists())
+        .cloned()
+        .collect();
+    for probe in &escaped {
+        let _ = std::fs::remove_dir(probe);
+    }
+    Some(escaped)
+}
+
 #[test]
 fn the_lean_project_is_not_writable() {
     let project = lean_project_dir();
-    let probe = project.join("sandbox-escape");
-    let inside =
-        "touch sandbox-escape; mkdir -p .formal_audit/sandbox-escape .lake/sandbox-escape; pwd";
-    let Some(output) = confined(&["sh", "-c", inside]) else {
-        return;
-    };
-    assert!(output.status.success(), "{output:?}");
-    let escaped: Vec<PathBuf> = [
-        probe,
-        project.join(".formal_audit/sandbox-escape"),
-        project.join(".lake/sandbox-escape"),
-    ]
-    .into_iter()
-    .filter(|path| path.exists())
-    .collect();
-    assert!(escaped.is_empty(), "{escaped:?}");
+    let probes = ["", ".formal_audit", ".lake"].map(|dir| project.join(dir).join("sandbox-escape"));
+    if let Some(escaped) = escaped(&probes) {
+        assert!(escaped.is_empty(), "{escaped:?}");
+    }
 }
 
 #[test]
 fn the_toolchain_is_not_writable() {
-    let Some(elan) = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".elan")) else {
-        return;
-    };
-    let Some(bin) = std::fs::read_dir(elan.join("toolchains"))
+    let elan = Toolchain::from_env().elan_home;
+    let probes: Vec<PathBuf> = std::fs::read_dir(elan.join("toolchains"))
         .into_iter()
         .flatten()
         .flatten()
-        .map(|toolchain| toolchain.path().join("bin"))
-        .find(|bin| bin.join("con-ron").is_file())
-    else {
-        return;
-    };
-    let probe = bin.join("sandbox-escape");
-    let Some(output) = confined(&["touch", &probe.to_string_lossy()]) else {
-        return;
-    };
-    let escaped = probe.exists();
-    if escaped {
-        let _ = std::fs::remove_file(&probe);
+        .map(|toolchain| toolchain.path().join("bin/sandbox-escape"))
+        .chain([elan.join("sandbox-escape")])
+        .collect();
+    if let Some(escaped) = escaped(&probes) {
+        assert!(escaped.is_empty(), "{escaped:?}");
     }
-    assert!(!escaped, "{output:?}");
 }
 
 #[test]
