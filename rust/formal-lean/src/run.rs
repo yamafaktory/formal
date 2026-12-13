@@ -522,6 +522,39 @@ fn with_audit_on_lean_path(
     env
 }
 
+/// The one Lean a runner uses: the toolchain held to the pin the project had when it was
+/// first asked, and the version that Lean gave.
+#[derive(Debug)]
+struct PinnedLean {
+    toolchain: Toolchain,
+    paths: Paths,
+    pin: OnceLock<Option<String>>,
+    version: OnceLock<String>,
+}
+
+impl PinnedLean {
+    fn env(&self) -> BTreeMap<OsString, OsString> {
+        self.toolchain
+            .pinned_env(self.pin.get_or_init(|| self.paths.pinned_lean()).as_deref())
+    }
+
+    fn version(&self) -> Option<String> {
+        if let Some(version) = self.version.get() {
+            return Some(version.clone());
+        }
+        let lean = self.toolchain.which("lean")?;
+        let asked = run_command(
+            &[lean.into(), "--version".into()],
+            &self.paths.lean_project_dir,
+            &self.env(),
+            LEAN_ENV_TIMEOUT,
+        )
+        .ok()?;
+        (asked.code == Some(0) && !asked.timed_out)
+            .then(|| self.version.get_or_init(|| asked.stdout).clone())
+    }
+}
+
 fn timed_out(after: Duration) -> LeanResult {
     LeanResult {
         success: false,
@@ -561,6 +594,7 @@ pub struct Runner {
     /// once and calling `lean` directly saves about 100ms a run. Absent means the
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
+    lean: Arc<PinnedLean>,
     prefix: OnceLock<PathBuf>,
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
@@ -628,12 +662,19 @@ impl Runner {
     /// A runner told what to use rather than asked to find it.
     #[must_use]
     pub fn new(paths: Paths, toolchain: Toolchain, sandbox: Sandbox, timeout: Duration) -> Self {
+        let lean = Arc::new(PinnedLean {
+            toolchain: toolchain.clone(),
+            paths: paths.clone(),
+            pin: OnceLock::new(),
+            version: OnceLock::new(),
+        });
         Self {
             paths,
             toolchain,
             sandbox,
             timeout,
             lean_env: OnceLock::new(),
+            lean,
             prefix: OnceLock::new(),
             audit: Mutex::new(None),
             programs: Mutex::default(),
@@ -723,7 +764,7 @@ impl Runner {
 
     fn lean_env(&self) -> Option<BTreeMap<OsString, OsString>> {
         if self.paths.core_only() {
-            let mut env = self.toolchain.env();
+            let mut env = self.lean.env();
             env.insert(
                 "LEAN_PATH".into(),
                 self.paths.package_lib("plausible").into(),
@@ -734,17 +775,18 @@ impl Runner {
             .get_or_init(|| {
                 let lake = self.toolchain.which("lake")?;
                 let argv = vec![lake.into(), OsString::from("env"), OsString::from("env")];
+                let pinned = self.lean.env();
                 let captured = run_command(
                     &argv,
                     &self.paths.lean_project_dir,
-                    &self.toolchain.env(),
+                    &pinned,
                     LEAN_ENV_TIMEOUT,
                 )
                 .ok()?;
                 if captured.code != Some(0) {
                     return None;
                 }
-                let mut env = self.toolchain.env();
+                let mut env = pinned;
                 for line in pystr::splitlines(&captured.stdout) {
                     if let Some((key, value)) = line.split_once('=') {
                         env.insert(OsString::from(key), OsString::from(value));
@@ -782,6 +824,27 @@ impl Runner {
         Ok((with_audit_on_lean_path(env, &dir), dir))
     }
 
+    /// What the Lean that checks proofs in the project says it is, or nothing when there is no
+    /// Lean or it did not answer. Only an answer is kept, so a failure is asked again.
+    #[must_use]
+    pub fn lean_version(&self) -> Option<String> {
+        self.lean.version()
+    }
+
+    /// What names the Lean and the packages of the project, asked when it is first called: the
+    /// version Lean gives and the project's `lake-manifest.json`. It shares what the runner
+    /// learns, so the runner and the caller name the same Lean.
+    pub fn lean_identity(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {
+        let lean = Arc::clone(&self.lean);
+        move || {
+            let version = lean.version()?;
+            let packages =
+                std::fs::read_to_string(lean.paths.lean_project_dir.join("lake-manifest.json"))
+                    .unwrap_or_default();
+            Some(format!("{version}{packages}"))
+        }
+    }
+
     fn compile_audit(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
         let project = &self.paths.lean_project_dir;
         let lean: OsString = self
@@ -789,13 +852,10 @@ impl Runner {
             .which("lean")
             .ok_or_else(|| RunError::NoAudit("no lean to compile it with".into()))?
             .into();
-        let version = run_command(
-            &[lean.clone(), "--version".into()],
-            project,
-            env,
-            LEAN_ENV_TIMEOUT,
-        )?;
-        let dir = audit_dir(project, &version.stdout);
+        let version = self
+            .lean_version()
+            .ok_or_else(|| RunError::NoAudit("lean did not say which version it is".into()))?;
+        let dir = audit_dir(project, &version);
         let olean = |dir: &Path| dir.join(format!("{}.olean", audit::MODULE));
         if olean(&dir).is_file() {
             return Ok(dir);
@@ -1780,6 +1840,22 @@ mod tests {
                 env[&OsString::from("LEAN_PATH")],
                 runner.paths().package_lib("plausible").into_os_string()
             );
+        }
+
+        #[test]
+        fn a_runner_keeps_the_lean_the_project_pinned_first() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let runner = runner(dir.path());
+            fake_olean(&runner, "plausible", "Plausible.olean");
+            let toolchain = runner.paths().lean_project_dir.join("lean-toolchain");
+            let pinned = |runner: &Runner| {
+                runner.lean_env().expect("no lake is needed")[&OsString::from("ELAN_TOOLCHAIN")]
+                    .clone()
+            };
+            std::fs::write(&toolchain, "leanprover/lean4:v4.36.0\n").expect("writable");
+            let first = pinned(&runner);
+            std::fs::write(&toolchain, "leanprover/lean4:v4.37.0\n").expect("writable");
+            assert_eq!(pinned(&runner), first);
         }
 
         #[test]

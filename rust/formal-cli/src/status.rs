@@ -65,7 +65,6 @@ impl Status {
         let server = Server::new(formal_lean::process::Endpoint::resolve(env), &paths);
 
         let lake = toolchain.which("lake");
-        let toolchain_file = paths.lean_project_dir.join("lean-toolchain");
         let plausible = paths.has_plausible();
         let ready = lake.is_some() && plausible;
 
@@ -88,8 +87,13 @@ impl Status {
             ),
             (
                 "lean toolchain".to_string(),
-                std::fs::read_to_string(&toolchain_file)
-                    .map_or_else(|_| "missing".to_string(), |text| text.trim().to_string()),
+                paths.pinned_lean().map_or_else(
+                    || "missing".to_string(),
+                    |pinned| match crate::setup::behind(&pinned, &paths.lean_project_dir) {
+                        Some(advice) => format!("{pinned} — {advice}"),
+                        None => pinned,
+                    },
+                ),
             ),
             (
                 "plausible".to_string(),
@@ -287,6 +291,34 @@ mod tests {
                 .contains("not installed — run: formal setup --mathlib"),
             "{}",
             status.render()
+        );
+    }
+
+    #[test]
+    fn a_project_on_another_lean_says_what_this_formal_ships() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let paths = Paths::under(dir.path().to_path_buf());
+        std::fs::create_dir_all(&paths.lean_project_dir).expect("writable");
+        let env = Env::from_pairs([("FORMAL_HOME", dir.path().to_str().expect("utf-8"))]);
+        let row = |toolchain: &str| {
+            std::fs::write(paths.lean_project_dir.join("lean-toolchain"), toolchain)
+                .expect("writable");
+            let status = Status::read(&env, &[]);
+            status
+                .rows
+                .into_iter()
+                .find(|(name, _)| name == "lean toolchain")
+                .map(|(_, value)| value)
+                .unwrap_or_default()
+        };
+        let shipped = crate::setup::TOOLCHAIN.trim();
+        assert_eq!(row(shipped), shipped);
+        let behind = row("leanprover/lean4:v4.29.0\n");
+        assert!(
+            behind.starts_with("leanprover/lean4:v4.29.0 — ")
+                && behind.contains(shipped)
+                && behind.contains("formal setup"),
+            "{behind}"
         );
     }
 

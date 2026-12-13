@@ -149,6 +149,15 @@ impl Paths {
             .is_file()
     }
 
+    /// The Lean the project pins, if it says.
+    #[must_use]
+    pub fn pinned_lean(&self) -> Option<String> {
+        std::fs::read_to_string(self.lean_project_dir.join("lean-toolchain"))
+            .ok()
+            .map(|text| text.trim().to_string())
+            .filter(|version| !version.is_empty())
+    }
+
     /// Whether `formal setup` ran here without Mathlib.
     #[must_use]
     pub fn core_only(&self) -> bool {

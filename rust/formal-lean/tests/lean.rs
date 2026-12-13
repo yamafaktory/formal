@@ -88,6 +88,27 @@ fn con_ron_accepts_a_true_export_and_refuses_a_changed_one() {
 }
 
 #[test]
+fn the_lean_version_is_the_one_the_project_pins() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let pinned = runner
+        .paths()
+        .pinned_lean()
+        .expect("the project pins a Lean");
+    let release = pinned
+        .trim()
+        .rsplit(":v")
+        .next()
+        .expect("the pin names a release");
+    let version = runner.lean_version().unwrap_or_default();
+    assert!(
+        version.starts_with(&format!("Lean (version {release}")),
+        "{version}"
+    );
+}
+
+#[test]
 fn lean_accepts_a_true_theorem_and_rejects_a_false_one() {
     let Some(runner) = runner() else {
         return;

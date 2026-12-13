@@ -13,12 +13,17 @@ use std::{
         Path,
         PathBuf,
     },
+    sync::{
+        Arc,
+        OnceLock,
+    },
     time::{
         Duration,
         SystemTime,
     },
 };
 
+use formal_core::proof_cache::sha256_hex;
 use formal_lean::{
     audit,
     env::Env,
@@ -36,7 +41,8 @@ use serde::{
 /// How long an entry survives without being rewritten.
 const DEFAULT_TTL: Duration = Duration::from_hours(24 * 7);
 
-/// Marks an entry accepted after Lean audited the axioms its proof rests on.
+/// Marks an entry accepted after Lean audited the axioms its proof rests on. Its value names
+/// the audit, and for a pinned cache the Lean and the packages the answer came from.
 ///
 /// Entries saved before the audit are not trusted: one of them may be a proof
 /// that `#exit` or an axiom let through, and nothing in the entry says which.
@@ -44,33 +50,67 @@ const AUDITED: &str = "axioms_audited";
 
 const TRUSTED: &str = "trusted";
 
+/// What names the Lean and the packages an answer comes from, or nothing when they cannot be
+/// named yet.
+type Identity = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Where accepted proofs are kept, and for how long.
-#[derive(Clone, Debug, Eq, PartialEq)]
+///
+/// An entry holds only under the Lean and the packages that gave it. A cache that cannot name
+/// them keeps nothing, and asks again on its next load or save.
+#[derive(Clone)]
 pub struct ProofCache {
     dir: PathBuf,
     ttl: Duration,
+    lean: Identity,
+    stamp: Arc<OnceLock<String>>,
+}
+
+impl std::fmt::Debug for ProofCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProofCache")
+            .field("dir", &self.dir)
+            .field("ttl", &self.ttl)
+            .field("stamp", &self.stamp.get())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ProofCache {
-    /// A cache in a stated directory with a stated lifetime.
+    /// A cache in a stated directory with a stated lifetime, for the Lean that `lean` names.
     #[must_use]
-    pub fn new(dir: PathBuf, ttl: Duration) -> Self {
-        Self { dir, ttl }
+    pub fn new(
+        dir: PathBuf,
+        ttl: Duration,
+        lean: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            dir,
+            ttl,
+            lean: Arc::new(lean),
+            stamp: Arc::default(),
+        }
     }
 
     /// The cache this process would use, `PROOF_CACHE_TTL_DAYS` included.
     #[must_use]
-    pub fn from_env(paths: &Paths) -> Self {
-        Self::resolve(&Env::process(), paths)
-    }
-
-    /// The same, from configuration that was collected rather than read.
-    #[must_use]
-    pub fn resolve(env: &Env, paths: &Paths) -> Self {
+    pub fn resolve(
+        env: &Env,
+        paths: &Paths,
+        lean: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
         let ttl = env
             .number::<u64>("PROOF_CACHE_TTL_DAYS")
             .map_or(DEFAULT_TTL, |days| Duration::from_hours(days * 24));
-        Self::new(paths.proof_cache_dir.clone(), ttl)
+        Self::new(paths.proof_cache_dir.clone(), ttl, lean)
+    }
+
+    fn stamp(&self) -> Option<String> {
+        if let Some(stamp) = self.stamp.get() {
+            return Some(stamp.clone());
+        }
+        let stamp = sha256_hex(&format!("{}{}", audit::module_digest(), (self.lean)()?));
+        Some(self.stamp.get_or_init(|| stamp).clone())
     }
 
     /// Where the entry for `key` would be.
@@ -102,7 +142,8 @@ impl ProofCache {
         let fields = entry.as_object_mut()?;
         let audited = fields.remove(AUDITED);
         let stamp = fields.remove(TRUSTED);
-        if audited != Some(serde_json::Value::String(audit::module_digest())) {
+        let want = self.stamp()?;
+        if audited.as_ref().and_then(serde_json::Value::as_str) != Some(want.as_str()) {
             return None;
         }
         if trusted && stamp != Some(serde_json::Value::String(audit::check_digest())) {
@@ -135,13 +176,13 @@ impl ProofCache {
     }
 
     fn try_save<T: Serialize>(&self, key: &str, result: &T, trusted: bool) -> std::io::Result<()> {
+        let Some(stamp) = self.stamp() else {
+            return Ok(());
+        };
         fs::create_dir_all(&self.dir)?;
         let mut entry = serde_json::to_value(result).map_err(std::io::Error::other)?;
         if let Some(fields) = entry.as_object_mut() {
-            fields.insert(
-                AUDITED.to_string(),
-                serde_json::Value::String(audit::module_digest()),
-            );
+            fields.insert(AUDITED.to_string(), serde_json::Value::String(stamp));
             if trusted {
                 fields.insert(
                     TRUSTED.to_string(),
@@ -222,7 +263,9 @@ mod tests {
     }
 
     fn cache(dir: &TempDir) -> ProofCache {
-        ProofCache::new(dir.path().join("cache"), DEFAULT_TTL)
+        ProofCache::new(dir.path().join("cache"), DEFAULT_TTL, || {
+            Some("Lean".to_string())
+        })
     }
 
     fn age(path: &Path, days: u64) {
@@ -356,7 +399,11 @@ mod tests {
     #[test]
     fn a_longer_lifetime_keeps_the_same_entry() {
         let dir = TempDir::new().expect("a temporary directory");
-        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(365 * 24));
+        let cache = ProofCache::new(
+            dir.path().join("cache"),
+            Duration::from_hours(365 * 24),
+            || Some("Lean".to_string()),
+        );
         cache.save("old", &result("p1"));
         age(&cache.path("old"), 8);
         cache.save("new", &result("p2"));
@@ -397,7 +444,10 @@ mod tests {
         permissions.set_readonly(true);
         fs::set_permissions(&locked, permissions).expect("the mode is settable");
 
-        ProofCache::new(locked.join("cache"), DEFAULT_TTL).save("abc", &result("p1"));
+        ProofCache::new(locked.join("cache"), DEFAULT_TTL, || {
+            Some("Lean".to_string())
+        })
+        .save("abc", &result("p1"));
     }
 
     #[test]
@@ -414,7 +464,11 @@ mod tests {
     #[test]
     fn a_stated_lifetime_is_read_in_days() {
         let paths = formal_lean::paths::Paths::under(PathBuf::from("/srv/formal"));
-        let cache = ProofCache::resolve(&Env::from_pairs([("PROOF_CACHE_TTL_DAYS", "3")]), &paths);
+        let cache = ProofCache::resolve(
+            &Env::from_pairs([("PROOF_CACHE_TTL_DAYS", "3")]),
+            &paths,
+            || Some("Lean".to_string()),
+        );
         assert_eq!(cache.ttl, Duration::from_hours(3 * 24));
         assert_eq!(cache.dir, Path::new("/srv/formal/results/cache"));
     }
@@ -425,8 +479,52 @@ mod tests {
         let cache = ProofCache::resolve(
             &Env::from_pairs([("PROOF_CACHE_TTL_DAYS", "a while")]),
             &paths,
+            || Some("Lean".to_string()),
         );
         assert_eq!(cache.ttl, DEFAULT_TTL);
+    }
+
+    #[test]
+    fn an_entry_saved_under_another_lean_is_nothing() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let named = |identity: &'static str| {
+            ProofCache::new(dir.path().join("cache"), DEFAULT_TTL, move || {
+                Some(identity.to_string())
+            })
+        };
+        named("Lean 4.35.0, mathlib v4.35.0").save_trusted("abc", &result("p1"));
+        assert_eq!(
+            named("Lean 4.35.0, mathlib v4.35.0").load_trusted::<PropertyResult>("abc"),
+            Some(result("p1"))
+        );
+        for other in [
+            "Lean 4.36.0, mathlib v4.35.0",
+            "Lean 4.35.0, mathlib v4.36.0",
+        ] {
+            assert_eq!(named(other).load::<PropertyResult>("abc"), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_cache_keeps_nothing_until_it_can_name_its_lean() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let answers = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cache = {
+            let answers = Arc::clone(&answers);
+            ProofCache::new(dir.path().join("cache"), DEFAULT_TTL, move || {
+                answers
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then(|| "Lean".to_string())
+            })
+        };
+        cache.save_trusted("abc", &result("p1"));
+        assert!(!cache.path("abc").exists());
+        answers.store(true, std::sync::atomic::Ordering::SeqCst);
+        cache.save_trusted("abc", &result("p1"));
+        assert_eq!(
+            cache.load_trusted::<PropertyResult>("abc"),
+            Some(result("p1"))
+        );
     }
 
     #[test]

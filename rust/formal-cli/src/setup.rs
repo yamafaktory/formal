@@ -33,16 +33,16 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_mins(2);
 
 const REPL_GIT: &str = "https://github.com/leanprover-community/repl";
 
+/// The Lean this formal ships.
+pub(crate) const TOOLCHAIN: &str = include_str!("../../../lean_project/lean-toolchain");
+
 /// The Lean project formal ships, for when it is not running from a checkout.
 const TEMPLATE: &[(&str, &str)] = &[
     (
         "lakefile.toml",
         include_str!("../../../lean_project/lakefile.toml"),
     ),
-    (
-        "lean-toolchain",
-        include_str!("../../../lean_project/lean-toolchain"),
-    ),
+    ("lean-toolchain", TOOLCHAIN),
     (
         "lake-manifest.json",
         include_str!("../../../lean_project/lake-manifest.json"),
@@ -100,19 +100,28 @@ pub(crate) fn names_the_version(listing: &str, version: &str) -> bool {
         .any(|first| first == version)
 }
 
-/// The Lean version the project pins, if it says.
+/// What to do when the project at `project` pins `pinned`, a Lean other than the one this
+/// formal ships.
 #[must_use]
-pub(crate) fn lean_version(paths: &Paths) -> Option<String> {
-    fs::read_to_string(paths.lean_project_dir.join("lean-toolchain"))
-        .ok()
-        .map(|text| text.trim().to_string())
-        .filter(|version| !version.is_empty())
+pub(crate) fn behind(pinned: &str, project: &Path) -> Option<String> {
+    let shipped = TOOLCHAIN.trim();
+    (pinned != shipped).then(|| {
+        format!(
+            "this formal ships {shipped}: move {} away and run: formal setup",
+            project.display()
+        )
+    })
 }
 
 /// Copy the bundled Lean project into place when running outside a checkout.
 pub(crate) fn materialize_lean_project(paths: &Paths, prompt: &dyn Prompt) -> bool {
     let project = &paths.lean_project_dir;
     if project.join("lakefile.toml").is_file() {
+        if let Some(pinned) = paths.pinned_lean()
+            && let Some(advice) = behind(&pinned, project)
+        {
+            prompt.say(&format!("The Lean project pins {pinned} — {advice}"));
+        }
         return true;
     }
 
@@ -242,7 +251,7 @@ pub(crate) fn ensure_toolchain(paths: &Paths, toolchain: &Toolchain, prompt: &dy
         return toolchain.which("lake").is_some();
     };
 
-    let Some(version) = lean_version(paths) else {
+    let Some(version) = paths.pinned_lean() else {
         prompt.say(&format!(
             "Missing {} — cannot tell which Lean version to install.",
             paths.lean_project_dir.join("lean-toolchain").display()
@@ -396,10 +405,7 @@ fn build_package(
         .args(["build", target])
         .current_dir(&package)
         .env_clear()
-        .envs(toolchain.env());
-    if let Some(version) = lean_version(paths) {
-        build.env("ELAN_TOOLCHAIN", version);
-    }
+        .envs(toolchain.pinned_env(paths.pinned_lean().as_deref()));
     if !build.status().is_ok_and(|status| status.success()) {
         prompt.say(&format!("  Failed: lake build {target}"));
         return false;
@@ -447,7 +453,9 @@ fn add_repl_dependency(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt
     if requires_repl(&current) {
         return true;
     }
-    let Some(rev) = lean_version(paths).and_then(|version| repl_rev(&version).map(str::to_string))
+    let Some(rev) = paths
+        .pinned_lean()
+        .and_then(|version| repl_rev(&version).map(str::to_string))
     else {
         prompt.say("  Could not tell which REPL matches the pinned Lean.");
         return false;
@@ -610,7 +618,7 @@ mod tests {
         #[test]
         fn a_project_that_pins_nothing_has_no_version() {
             let dir = TempDir::new().expect("a temporary directory");
-            assert_eq!(lean_version(&Paths::under(dir.path().to_path_buf())), None);
+            assert_eq!(Paths::under(dir.path().to_path_buf()).pinned_lean(), None);
         }
 
         #[test]
@@ -624,7 +632,7 @@ mod tests {
             )
             .expect("writable");
             assert_eq!(
-                lean_version(&paths).as_deref(),
+                paths.pinned_lean().as_deref(),
                 Some("leanprover/lean4:v4.29.0")
             );
         }
@@ -714,7 +722,7 @@ mod tests {
             let dir = TempDir::new().expect("a temporary directory");
             let paths = Paths::under(dir.path().to_path_buf());
             materialize_lean_project(&paths, &Scripted::refusing());
-            assert_eq!(lean_version(&paths), lean_version(&Paths::from_env()));
+            assert_eq!(paths.pinned_lean(), Paths::from_env().pinned_lean());
         }
 
         #[test]
@@ -731,6 +739,42 @@ mod tests {
                 "mine"
             );
             assert_eq!(prompt.transcript(), "", "and nothing was said about it");
+        }
+
+        #[test]
+        fn only_another_lean_than_the_one_shipped_is_behind() {
+            let project = Path::new("/srv/formal/lean_project");
+            assert_eq!(behind(TOOLCHAIN.trim(), project), None);
+            let advice = behind("leanprover/lean4:v4.29.0", project).expect("an older pin");
+            assert!(
+                advice.contains(TOOLCHAIN.trim()) && advice.contains("/srv/formal/lean_project"),
+                "{advice}"
+            );
+        }
+
+        #[test]
+        fn an_existing_project_on_another_lean_is_kept_and_named() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let paths = Paths::under(dir.path().to_path_buf());
+            let project = &paths.lean_project_dir;
+            fs::create_dir_all(project).expect("writable");
+            fs::write(project.join("lakefile.toml"), "mine").expect("writable");
+            fs::write(project.join("lean-toolchain"), "leanprover/lean4:v4.29.0\n")
+                .expect("writable");
+
+            let prompt = Scripted::refusing();
+            assert!(materialize_lean_project(&paths, &prompt));
+            assert_eq!(
+                paths.pinned_lean().as_deref(),
+                Some("leanprover/lean4:v4.29.0")
+            );
+            let said = prompt.transcript();
+            assert!(
+                said.contains("leanprover/lean4:v4.29.0")
+                    && said.contains(TOOLCHAIN.trim())
+                    && said.contains("formal setup"),
+                "{said}"
+            );
         }
 
         #[test]

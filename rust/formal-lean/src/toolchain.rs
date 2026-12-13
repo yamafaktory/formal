@@ -96,6 +96,18 @@ impl Toolchain {
         merged.insert(OsString::from("PATH"), self.search_path.clone());
         merged
     }
+
+    /// The same environment, held to the Lean `pin` names. An `ELAN_TOOLCHAIN` the process
+    /// already has wins, as it does in Lake.
+    #[must_use]
+    pub fn pinned_env(&self, pin: Option<&str>) -> BTreeMap<OsString, OsString> {
+        let mut env = self.env();
+        if let Some(pin) = pin {
+            env.entry("ELAN_TOOLCHAIN".into())
+                .or_insert_with(|| pin.into());
+        }
+        env
+    }
 }
 
 fn is_executable(path: &Path) -> bool {
