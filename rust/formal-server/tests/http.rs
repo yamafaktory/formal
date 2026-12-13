@@ -82,7 +82,11 @@ fn app(dir: &TempDir) -> Router {
     let runner = Runner::new(paths, toolchain, sandbox, Duration::from_secs(5));
     let state = AppState::new(
         Sessions::default(),
-        ProofCache::new(dir.path().join("cache"), Duration::from_hours(24 * 7)),
+        ProofCache::new(
+            dir.path().join("cache"),
+            Duration::from_hours(24 * 7),
+            || Some("Lean".to_string()),
+        ),
         runner,
     )
     .expect("the shipped hint table is valid");

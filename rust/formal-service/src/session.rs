@@ -1941,7 +1941,9 @@ mod tests {
         let path = dir.path().join("M.lean");
         std::fs::write(&path, MACHINE).expect("writable");
         let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
-        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+            Some("Lean".to_string())
+        });
         (spec, cache)
     }
 

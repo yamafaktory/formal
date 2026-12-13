@@ -861,6 +861,7 @@ mod induction {
         let cache = formal_service::cache::ProofCache::new(
             dir.path().join("cache"),
             Duration::from_hours(1),
+            || Some("Lean".to_string()),
         );
         let source = spec().source;
         let fake = scripted(|code| {
@@ -908,6 +909,7 @@ mod induction {
         let cache = formal_service::cache::ProofCache::new(
             dir.path().join("cache"),
             Duration::from_hours(1),
+            || Some("Lean".to_string()),
         );
         let kinds = Shared::from(Vec::new());
         let source = spec().source;
@@ -985,6 +987,7 @@ mod induction {
         let cache = formal_service::cache::ProofCache::new(
             dir.path().join("cache"),
             Duration::from_hours(1),
+            || Some("Lean".to_string()),
         );
         let path = dir.path().join("M.lean");
         std::fs::write(&path, MACHINE).expect("writable");

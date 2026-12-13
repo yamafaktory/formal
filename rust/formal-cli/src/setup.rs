@@ -405,10 +405,7 @@ fn build_package(
         .args(["build", target])
         .current_dir(&package)
         .env_clear()
-        .envs(toolchain.env());
-    if let Some(version) = paths.pinned_lean() {
-        build.env("ELAN_TOOLCHAIN", version);
-    }
+        .envs(toolchain.pinned_env(paths.pinned_lean().as_deref()));
     if !build.status().is_ok_and(|status| status.success()) {
         prompt.say(&format!("  Failed: lake build {target}"));
         return false;
@@ -742,6 +739,17 @@ mod tests {
                 "mine"
             );
             assert_eq!(prompt.transcript(), "", "and nothing was said about it");
+        }
+
+        #[test]
+        fn only_another_lean_than_the_one_shipped_is_behind() {
+            let project = Path::new("/srv/formal/lean_project");
+            assert_eq!(behind(TOOLCHAIN.trim(), project), None);
+            let advice = behind("leanprover/lean4:v4.29.0", project).expect("an older pin");
+            assert!(
+                advice.contains(TOOLCHAIN.trim()) && advice.contains("/srv/formal/lean_project"),
+                "{advice}"
+            );
         }
 
         #[test]

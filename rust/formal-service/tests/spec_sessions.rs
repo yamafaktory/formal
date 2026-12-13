@@ -65,7 +65,9 @@ struct Checked {
 }
 
 fn check(runner: &Runner, dir: &TempDir, spec: LeanSpec, proofs: &[(String, String)]) -> Checked {
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let table = Table::shipped().expect("the shipped table is valid");
     let session = Sessions::default()
         .open_spec(runner, &cache, spec)
@@ -282,7 +284,9 @@ fn formal_proves_a_property_without_a_proof_and_leaves_the_rest_as_work() {
         return;
     };
     let dir = TempDir::new().expect("a temporary directory");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let table = Table::shipped().expect("the shipped table is valid");
     let spec = demo_with(
         &dir,
@@ -308,7 +312,9 @@ fn a_definition_named_after_sorry_does_not_fail_the_tactics() {
         return;
     };
     let dir = TempDir::new().expect("a temporary directory");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let table = Table::shipped().expect("the shipped table is valid");
     let spec = demo_with(&dir, "def a_sorry_warning : Nat := 1");
     let session = Sessions::default()
@@ -494,7 +500,9 @@ fn reach(text: &str, check: impl Fn(&formal_service::session::Session, &[String]
     let dir = TempDir::new().expect("a temporary directory");
     let path = dir.path().join("Lock.lean");
     fs::write(&path, text).expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let table = Table::shipped().expect("the table parses");
     for _ in 0..2 {
         let session = Sessions::default()
@@ -609,7 +617,9 @@ fn opening_a_session_on_a_machine_explores_it_to_its_depth() {
     let dir = TempDir::new().expect("a temporary directory");
     let path = dir.path().join("Bounded.lean");
     fs::write(&path, BOUNDED).expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let session = Sessions::default()
         .open_spec(&runner, &cache, load(&path))
         .expect("the spec compares nothing");
@@ -642,7 +652,9 @@ fn explored(runner: &Runner, text: &str) -> (Bounds, Refutations) {
     let dir = TempDir::new().expect("a temporary directory");
     let path = dir.path().join("Explored.lean");
     fs::write(&path, text).expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let session = Sessions::default()
         .open_spec(runner, &cache, load(&path))
         .expect("the spec compares nothing");
@@ -735,7 +747,9 @@ fn the_code_of_a_machine_replays_one_trace_per_state_and_a_difference_names_it()
         ),
     )
     .expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let session = Sessions::default()
         .open_spec(&runner, &cache, load(&path))
         .expect("Lean evaluates the traces");
@@ -786,7 +800,9 @@ fn a_replayed_machine_with_text_in_its_state_and_an_unrelated_type_still_opens()
         "namespace Typed\n\ninductive Action where\n  | a\n  | clear\n\nstructure State where\n  text : List Char\n\nstructure Config where\n  pick : Nat → Nat\n\ndef init : State := ⟨[]⟩\n\n/-- code: src/typed.rs step -/\ndef step (s : State) : Action → State\n  | .a => ⟨if s.text.length < 2 then 'a' :: s.text else s.text⟩\n  | .clear => ⟨[]⟩\n\ndef short : State → Prop := fun s => s.text.length ≤ 2\n\nend Typed\n",
     )
     .expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let session = Sessions::default()
         .open_spec(&runner, &cache, load(&path))
         .expect("the unrelated type does not refuse the session");
@@ -814,7 +830,9 @@ fn an_invariant_a_step_breaks_from_an_unreachable_state_comes_back_with_that_sta
     let dir = TempDir::new().expect("a temporary directory");
     let path = dir.path().join("Cycle.lean");
     fs::write(&path, CYCLE).expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let session = Sessions::default()
         .open_spec(&runner, &cache, load(&path))
         .expect("the spec compares nothing");
@@ -957,7 +975,9 @@ fn liveness_answers(
     let dir = TempDir::new().expect("a temporary directory");
     let path = dir.path().join(format!("{name}.lean"));
     fs::write(&path, spec).expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let session = Sessions::default()
         .open_spec(runner, &cache, load(&path))
         .expect("the spec compares nothing");
@@ -1067,7 +1087,11 @@ fn a_spec_lean_rejects_opens_no_session_and_says_where() {
     fs::write(&path, text).expect("writable");
     let spec = load(&path);
     let source = spec.source.clone();
-    let cache = ProofCache::new(dir.path().join("cache"), std::time::Duration::from_hours(1));
+    let cache = ProofCache::new(
+        dir.path().join("cache"),
+        std::time::Duration::from_hours(1),
+        || Some("Lean".to_string()),
+    );
     let opened = Sessions::default().open_spec(&runner, &cache, spec);
     let Err(CompareError::Rejected(error)) = opened else {
         panic!("Lean rejected the spec, got {:?}", opened.map(|_| ()));
@@ -1121,7 +1145,9 @@ fn formal_proves_a_property_whose_definitions_come_from_an_imported_spec() {
         "import Spec.Base\n\nnamespace Uses\n\ndef double_even : Prop := ∀ n : Nat, Base.double n % 2 = 0\n\nend Uses\n",
     )
     .expect("written");
-    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1));
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
     let table = Table::shipped().expect("the shipped table is valid");
     let session = Sessions::default()
         .open_spec(&runner, &cache, load(&path))

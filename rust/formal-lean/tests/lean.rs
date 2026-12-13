@@ -92,7 +92,9 @@ fn the_lean_version_is_the_one_the_project_pins() {
     let Some(runner) = runner() else {
         return;
     };
-    let pinned = fs::read_to_string(runner.paths().lean_project_dir.join("lean-toolchain"))
+    let pinned = runner
+        .paths()
+        .pinned_lean()
         .expect("the project pins a Lean");
     let release = pinned
         .trim()

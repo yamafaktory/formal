@@ -522,6 +522,35 @@ fn with_audit_on_lean_path(
     env
 }
 
+/// The toolchain's environment, held to the Lean the project pinned when it was first asked.
+fn pinned_env(
+    toolchain: &Toolchain,
+    paths: &Paths,
+    pin: &OnceLock<Option<String>>,
+) -> BTreeMap<OsString, OsString> {
+    toolchain.pinned_env(pin.get_or_init(|| paths.pinned_lean()).as_deref())
+}
+
+fn lean_version(
+    toolchain: &Toolchain,
+    paths: &Paths,
+    pin: &OnceLock<Option<String>>,
+    known: &OnceLock<String>,
+) -> Option<String> {
+    if let Some(version) = known.get() {
+        return Some(version.clone());
+    }
+    let lean = toolchain.which("lean")?;
+    let asked = run_command(
+        &[lean.into(), "--version".into()],
+        &paths.lean_project_dir,
+        &pinned_env(toolchain, paths, pin),
+        LEAN_ENV_TIMEOUT,
+    )
+    .ok()?;
+    (asked.code == Some(0) && !asked.timed_out).then(|| known.get_or_init(|| asked.stdout).clone())
+}
+
 fn timed_out(after: Duration) -> LeanResult {
     LeanResult {
         success: false,
@@ -562,8 +591,8 @@ pub struct Runner {
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
     /// The Lean the project pinned at first use, which the runner keeps for its life.
-    pin: OnceLock<Option<String>>,
-    version: OnceLock<Option<String>>,
+    pin: Arc<OnceLock<Option<String>>>,
+    version: Arc<OnceLock<String>>,
     prefix: OnceLock<PathBuf>,
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
@@ -637,8 +666,8 @@ impl Runner {
             sandbox,
             timeout,
             lean_env: OnceLock::new(),
-            pin: OnceLock::new(),
-            version: OnceLock::new(),
+            pin: Arc::default(),
+            version: Arc::default(),
             prefix: OnceLock::new(),
             audit: Mutex::new(None),
             programs: Mutex::default(),
@@ -726,15 +755,8 @@ impl Runner {
         &self.sandbox
     }
 
-    /// The toolchain's environment, held to the Lean the project pinned when the runner first
-    /// asked. An `ELAN_TOOLCHAIN` the process already has wins, as it does in Lake.
     fn pinned_env(&self) -> BTreeMap<OsString, OsString> {
-        let mut env = self.toolchain.env();
-        if let Some(pin) = self.pin.get_or_init(|| self.paths.pinned_lean()) {
-            env.entry("ELAN_TOOLCHAIN".into())
-                .or_insert_with(|| pin.into());
-        }
-        env
+        pinned_env(&self.toolchain, &self.paths, &self.pin)
     }
 
     fn lean_env(&self) -> Option<BTreeMap<OsString, OsString>> {
@@ -799,23 +821,26 @@ impl Runner {
         Ok((with_audit_on_lean_path(env, &dir), dir))
     }
 
-    /// What the Lean that checks proofs in the project says it is, asked once, or nothing when
-    /// there is no Lean or it did not answer.
+    /// What the Lean that checks proofs in the project says it is, or nothing when there is no
+    /// Lean or it did not answer. Only an answer is kept, so a failure is asked again.
     #[must_use]
     pub fn lean_version(&self) -> Option<String> {
-        self.version
-            .get_or_init(|| {
-                let lean = self.toolchain.which("lean")?;
-                let asked = run_command(
-                    &[lean.into(), "--version".into()],
-                    &self.paths.lean_project_dir,
-                    &self.pinned_env(),
-                    LEAN_ENV_TIMEOUT,
-                )
-                .ok()?;
-                (asked.code == Some(0) && !asked.timed_out).then_some(asked.stdout)
-            })
-            .clone()
+        lean_version(&self.toolchain, &self.paths, &self.pin, &self.version)
+    }
+
+    /// What names the Lean and the packages of the project, asked when it is first called: the
+    /// version Lean gives and the project's `lake-manifest.json`. It shares what the runner
+    /// learns, so the runner and the caller name the same Lean.
+    pub fn lean_identity(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {
+        let (toolchain, paths) = (self.toolchain.clone(), self.paths.clone());
+        let (pin, version) = (Arc::clone(&self.pin), Arc::clone(&self.version));
+        move || {
+            let version = lean_version(&toolchain, &paths, &pin, &version)?;
+            let packages =
+                std::fs::read_to_string(paths.lean_project_dir.join("lake-manifest.json"))
+                    .unwrap_or_default();
+            Some(format!("{version}{packages}"))
+        }
     }
 
     fn compile_audit(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
@@ -1826,9 +1851,9 @@ mod tests {
                     .clone()
             };
             std::fs::write(&toolchain, "leanprover/lean4:v4.36.0\n").expect("writable");
-            assert_eq!(pinned(&runner), "leanprover/lean4:v4.36.0");
+            let first = pinned(&runner);
             std::fs::write(&toolchain, "leanprover/lean4:v4.37.0\n").expect("writable");
-            assert_eq!(pinned(&runner), "leanprover/lean4:v4.36.0");
+            assert_eq!(pinned(&runner), first);
         }
 
         #[test]

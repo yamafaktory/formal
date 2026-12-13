@@ -191,7 +191,11 @@ impl Verifier for Fake {
 }
 
 fn cache(dir: &TempDir) -> ProofCache {
-    ProofCache::new(dir.path().join("cache"), Duration::from_hours(24 * 7))
+    ProofCache::new(
+        dir.path().join("cache"),
+        Duration::from_hours(24 * 7),
+        || Some("Lean".to_string()),
+    )
 }
 
 mod opening {

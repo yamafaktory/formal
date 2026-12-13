@@ -145,8 +145,8 @@ code from anyone else and is not checked again. The cache keeps a verified proof
 stamp is checked again. `FormalCheck` declares no keyword but its two commands, because every
 check imports it. Every entry is also stamped with the audit module, what `lean --version` says
 and the project's `lake-manifest.json`, so an answer holds only under the Lean and the packages
-that gave it. A `Runner` keeps the Lean the project pinned when it first asked, and a cache whose
-Lean gave no version keeps nothing.
+that gave it. A `Runner` keeps the Lean the project pinned when it first asked. The cache asks
+`Runner::lean_identity` on its first load or save, and keeps nothing until Lean gives a version.
 
 `formal approve <spec>` writes `<Spec>.lock` next to the spec: the digest of each file in
 `LeanSpec::files`, byte for byte, and of each named declaration in them (`formal_core::spec_lock`).

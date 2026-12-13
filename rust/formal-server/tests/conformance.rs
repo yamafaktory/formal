@@ -649,7 +649,11 @@ async fn serving(workspace: &TempDir) -> (String, tokio::task::JoinHandle<()>) {
         &std::ffi::OsString::from("/nonexistent"),
     );
     let sandbox = Sandbox::new(Mode::Off, None, &paths, &toolchain);
-    let cache = ProofCache::new(paths.proof_cache_dir.clone(), Duration::from_hours(24 * 7));
+    let cache = ProofCache::new(
+        paths.proof_cache_dir.clone(),
+        Duration::from_hours(24 * 7),
+        || Some("Lean".to_string()),
+    );
     let runner = Runner::new(paths, toolchain, sandbox, Duration::from_secs(5));
     let state = std::sync::Arc::new(
         AppState::new(Sessions::default(), cache, runner).expect("the shipped hint table is valid"),
