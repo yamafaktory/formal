@@ -33,16 +33,16 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_mins(2);
 
 const REPL_GIT: &str = "https://github.com/leanprover-community/repl";
 
+/// The Lean this formal ships.
+pub(crate) const TOOLCHAIN: &str = include_str!("../../../lean_project/lean-toolchain");
+
 /// The Lean project formal ships, for when it is not running from a checkout.
 const TEMPLATE: &[(&str, &str)] = &[
     (
         "lakefile.toml",
         include_str!("../../../lean_project/lakefile.toml"),
     ),
-    (
-        "lean-toolchain",
-        include_str!("../../../lean_project/lean-toolchain"),
-    ),
+    ("lean-toolchain", TOOLCHAIN),
     (
         "lake-manifest.json",
         include_str!("../../../lean_project/lake-manifest.json"),
@@ -109,10 +109,27 @@ pub(crate) fn lean_version(paths: &Paths) -> Option<String> {
         .filter(|version| !version.is_empty())
 }
 
+/// What to do when the project pins a Lean other than the one this formal ships.
+#[must_use]
+pub(crate) fn behind(paths: &Paths) -> Option<String> {
+    let shipped = TOOLCHAIN.trim();
+    lean_version(paths)
+        .filter(|pinned| pinned != shipped)
+        .map(|_| {
+            format!(
+                "this formal ships {shipped}: move {} away and run: formal setup",
+                paths.lean_project_dir.display()
+            )
+        })
+}
+
 /// Copy the bundled Lean project into place when running outside a checkout.
 pub(crate) fn materialize_lean_project(paths: &Paths, prompt: &dyn Prompt) -> bool {
     let project = &paths.lean_project_dir;
     if project.join("lakefile.toml").is_file() {
+        if let (Some(pinned), Some(advice)) = (lean_version(paths), behind(paths)) {
+            prompt.say(&format!("The Lean project pins {pinned} — {advice}"));
+        }
         return true;
     }
 
@@ -731,6 +748,31 @@ mod tests {
                 "mine"
             );
             assert_eq!(prompt.transcript(), "", "and nothing was said about it");
+        }
+
+        #[test]
+        fn an_existing_project_on_another_lean_is_kept_and_named() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let paths = Paths::under(dir.path().to_path_buf());
+            let project = &paths.lean_project_dir;
+            fs::create_dir_all(project).expect("writable");
+            fs::write(project.join("lakefile.toml"), "mine").expect("writable");
+            fs::write(project.join("lean-toolchain"), "leanprover/lean4:v4.29.0\n")
+                .expect("writable");
+
+            let prompt = Scripted::refusing();
+            assert!(materialize_lean_project(&paths, &prompt));
+            assert_eq!(
+                lean_version(&paths).as_deref(),
+                Some("leanprover/lean4:v4.29.0")
+            );
+            let said = prompt.transcript();
+            assert!(
+                said.contains("leanprover/lean4:v4.29.0")
+                    && said.contains(TOOLCHAIN.trim())
+                    && said.contains("formal setup"),
+                "{said}"
+            );
         }
 
         #[test]
