@@ -141,6 +141,31 @@ fn the_lean_project_is_not_writable() {
 }
 
 #[test]
+fn the_toolchain_is_not_writable() {
+    let Some(elan) = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".elan")) else {
+        return;
+    };
+    let Some(bin) = std::fs::read_dir(elan.join("toolchains"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|toolchain| toolchain.path().join("bin"))
+        .find(|bin| bin.join("con-ron").is_file())
+    else {
+        return;
+    };
+    let probe = bin.join("sandbox-escape");
+    let Some(output) = confined(&["touch", &probe.to_string_lossy()]) else {
+        return;
+    };
+    let escaped = probe.exists();
+    if escaped {
+        let _ = std::fs::remove_file(&probe);
+    }
+    assert!(!escaped, "{output:?}");
+}
+
+#[test]
 fn the_sockets_of_the_host_are_unreachable() {
     let connect = "import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])";
     let sockets = [
