@@ -143,8 +143,7 @@ impl AppState {
         let runner = Runner::resolve(env);
         Ok(Self {
             sessions: Sessions::resolve(env),
-            cache: ProofCache::resolve(env, &paths)
-                .pinned_to(&runner.lean_version(), &paths.lean_project_dir),
+            cache: ProofCache::resolve(env, &paths, runner.lean_version().as_deref()),
             runner,
             table: Table::shipped()?,
         })

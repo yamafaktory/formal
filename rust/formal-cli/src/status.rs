@@ -65,7 +65,6 @@ impl Status {
         let server = Server::new(formal_lean::process::Endpoint::resolve(env), &paths);
 
         let lake = toolchain.which("lake");
-        let toolchain_file = paths.lean_project_dir.join("lean-toolchain");
         let plausible = paths.has_plausible();
         let ready = lake.is_some() && plausible;
 
@@ -88,11 +87,11 @@ impl Status {
             ),
             (
                 "lean toolchain".to_string(),
-                std::fs::read_to_string(&toolchain_file).map_or_else(
-                    |_| "missing".to_string(),
-                    |text| match crate::setup::behind(text.trim(), &paths.lean_project_dir) {
-                        Some(advice) => format!("{} — {advice}", text.trim()),
-                        None => text.trim().to_string(),
+                paths.pinned_lean().map_or_else(
+                    || "missing".to_string(),
+                    |pinned| match crate::setup::behind(&pinned, &paths.lean_project_dir) {
+                        Some(advice) => format!("{pinned} — {advice}"),
+                        None => pinned,
                     },
                 ),
             ),

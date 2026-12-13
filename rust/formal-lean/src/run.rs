@@ -561,9 +561,9 @@ pub struct Runner {
     /// once and calling `lean` directly saves about 100ms a run. Absent means the
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
-    /// The Lean the project pinned at first use, which a project without Mathlib keeps for the
-    /// life of the runner, as `lean_env` keeps it for a project with Mathlib.
+    /// The Lean the project pinned at first use, which the runner keeps for its life.
     pin: OnceLock<Option<String>>,
+    version: OnceLock<Option<String>>,
     prefix: OnceLock<PathBuf>,
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
@@ -638,6 +638,7 @@ impl Runner {
             timeout,
             lean_env: OnceLock::new(),
             pin: OnceLock::new(),
+            version: OnceLock::new(),
             prefix: OnceLock::new(),
             audit: Mutex::new(None),
             programs: Mutex::default(),
@@ -725,38 +726,42 @@ impl Runner {
         &self.sandbox
     }
 
+    /// The toolchain's environment, held to the Lean the project pinned when the runner first
+    /// asked. An `ELAN_TOOLCHAIN` the process already has wins, as it does in Lake.
+    fn pinned_env(&self) -> BTreeMap<OsString, OsString> {
+        let mut env = self.toolchain.env();
+        if let Some(pin) = self.pin.get_or_init(|| self.paths.pinned_lean()) {
+            env.entry("ELAN_TOOLCHAIN".into())
+                .or_insert_with(|| pin.into());
+        }
+        env
+    }
+
     fn lean_env(&self) -> Option<BTreeMap<OsString, OsString>> {
         if self.paths.core_only() {
-            let mut env = self.toolchain.env();
+            let mut env = self.pinned_env();
             env.insert(
                 "LEAN_PATH".into(),
                 self.paths.package_lib("plausible").into(),
             );
-            let pin = self.pin.get_or_init(|| {
-                std::fs::read_to_string(self.paths.lean_project_dir.join("lean-toolchain"))
-                    .ok()
-                    .map(|text| text.trim().to_string())
-            });
-            if let Some(pin) = pin {
-                env.insert("ELAN_TOOLCHAIN".into(), pin.into());
-            }
             return Some(env);
         }
         self.lean_env
             .get_or_init(|| {
                 let lake = self.toolchain.which("lake")?;
                 let argv = vec![lake.into(), OsString::from("env"), OsString::from("env")];
+                let pinned = self.pinned_env();
                 let captured = run_command(
                     &argv,
                     &self.paths.lean_project_dir,
-                    &self.toolchain.env(),
+                    &pinned,
                     LEAN_ENV_TIMEOUT,
                 )
                 .ok()?;
                 if captured.code != Some(0) {
                     return None;
                 }
-                let mut env = self.toolchain.env();
+                let mut env = pinned;
                 for line in pystr::splitlines(&captured.stdout) {
                     if let Some((key, value)) = line.split_once('=') {
                         env.insert(OsString::from(key), OsString::from(value));
@@ -794,28 +799,23 @@ impl Runner {
         Ok((with_audit_on_lean_path(env, &dir), dir))
     }
 
-    fn version(
-        &self,
-        lean: &OsString,
-        env: &BTreeMap<OsString, OsString>,
-    ) -> Result<String, RunError> {
-        let asked = run_command(
-            &[lean.clone(), "--version".into()],
-            &self.paths.lean_project_dir,
-            env,
-            LEAN_ENV_TIMEOUT,
-        )?;
-        Ok(asked.stdout)
-    }
-
-    /// What the Lean that checks proofs in the project says it is, or nothing when there is no
-    /// Lean to ask.
+    /// What the Lean that checks proofs in the project says it is, asked once, or nothing when
+    /// there is no Lean or it did not answer.
     #[must_use]
-    pub fn lean_version(&self) -> String {
-        let lean = self.toolchain.which("lean");
-        lean.zip(self.lean_env())
-            .and_then(|(lean, env)| self.version(&lean.into(), &env).ok())
-            .unwrap_or_default()
+    pub fn lean_version(&self) -> Option<String> {
+        self.version
+            .get_or_init(|| {
+                let lean = self.toolchain.which("lean")?;
+                let asked = run_command(
+                    &[lean.into(), "--version".into()],
+                    &self.paths.lean_project_dir,
+                    &self.pinned_env(),
+                    LEAN_ENV_TIMEOUT,
+                )
+                .ok()?;
+                (asked.code == Some(0) && !asked.timed_out).then_some(asked.stdout)
+            })
+            .clone()
     }
 
     fn compile_audit(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
@@ -825,7 +825,10 @@ impl Runner {
             .which("lean")
             .ok_or_else(|| RunError::NoAudit("no lean to compile it with".into()))?
             .into();
-        let dir = audit_dir(project, &self.version(&lean, env)?);
+        let version = self
+            .lean_version()
+            .ok_or_else(|| RunError::NoAudit("lean did not say which version it is".into()))?;
+        let dir = audit_dir(project, &version);
         let olean = |dir: &Path| dir.join(format!("{}.olean", audit::MODULE));
         if olean(&dir).is_file() {
             return Ok(dir);
@@ -1810,6 +1813,22 @@ mod tests {
                 env[&OsString::from("LEAN_PATH")],
                 runner.paths().package_lib("plausible").into_os_string()
             );
+        }
+
+        #[test]
+        fn a_runner_keeps_the_lean_the_project_pinned_first() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let runner = runner(dir.path());
+            fake_olean(&runner, "plausible", "Plausible.olean");
+            let toolchain = runner.paths().lean_project_dir.join("lean-toolchain");
+            let pinned = |runner: &Runner| {
+                runner.lean_env().expect("no lake is needed")[&OsString::from("ELAN_TOOLCHAIN")]
+                    .clone()
+            };
+            std::fs::write(&toolchain, "leanprover/lean4:v4.36.0\n").expect("writable");
+            assert_eq!(pinned(&runner), "leanprover/lean4:v4.36.0");
+            std::fs::write(&toolchain, "leanprover/lean4:v4.37.0\n").expect("writable");
+            assert_eq!(pinned(&runner), "leanprover/lean4:v4.36.0");
         }
 
         #[test]

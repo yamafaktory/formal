@@ -100,15 +100,6 @@ pub(crate) fn names_the_version(listing: &str, version: &str) -> bool {
         .any(|first| first == version)
 }
 
-/// The Lean version the project pins, if it says.
-#[must_use]
-pub(crate) fn lean_version(paths: &Paths) -> Option<String> {
-    fs::read_to_string(paths.lean_project_dir.join("lean-toolchain"))
-        .ok()
-        .map(|text| text.trim().to_string())
-        .filter(|version| !version.is_empty())
-}
-
 /// What to do when the project at `project` pins `pinned`, a Lean other than the one this
 /// formal ships.
 #[must_use]
@@ -126,7 +117,7 @@ pub(crate) fn behind(pinned: &str, project: &Path) -> Option<String> {
 pub(crate) fn materialize_lean_project(paths: &Paths, prompt: &dyn Prompt) -> bool {
     let project = &paths.lean_project_dir;
     if project.join("lakefile.toml").is_file() {
-        if let Some(pinned) = lean_version(paths)
+        if let Some(pinned) = paths.pinned_lean()
             && let Some(advice) = behind(&pinned, project)
         {
             prompt.say(&format!("The Lean project pins {pinned} — {advice}"));
@@ -260,7 +251,7 @@ pub(crate) fn ensure_toolchain(paths: &Paths, toolchain: &Toolchain, prompt: &dy
         return toolchain.which("lake").is_some();
     };
 
-    let Some(version) = lean_version(paths) else {
+    let Some(version) = paths.pinned_lean() else {
         prompt.say(&format!(
             "Missing {} — cannot tell which Lean version to install.",
             paths.lean_project_dir.join("lean-toolchain").display()
@@ -415,7 +406,7 @@ fn build_package(
         .current_dir(&package)
         .env_clear()
         .envs(toolchain.env());
-    if let Some(version) = lean_version(paths) {
+    if let Some(version) = paths.pinned_lean() {
         build.env("ELAN_TOOLCHAIN", version);
     }
     if !build.status().is_ok_and(|status| status.success()) {
@@ -465,7 +456,9 @@ fn add_repl_dependency(paths: &Paths, toolchain: &Toolchain, prompt: &dyn Prompt
     if requires_repl(&current) {
         return true;
     }
-    let Some(rev) = lean_version(paths).and_then(|version| repl_rev(&version).map(str::to_string))
+    let Some(rev) = paths
+        .pinned_lean()
+        .and_then(|version| repl_rev(&version).map(str::to_string))
     else {
         prompt.say("  Could not tell which REPL matches the pinned Lean.");
         return false;
@@ -628,7 +621,7 @@ mod tests {
         #[test]
         fn a_project_that_pins_nothing_has_no_version() {
             let dir = TempDir::new().expect("a temporary directory");
-            assert_eq!(lean_version(&Paths::under(dir.path().to_path_buf())), None);
+            assert_eq!(Paths::under(dir.path().to_path_buf()).pinned_lean(), None);
         }
 
         #[test]
@@ -642,7 +635,7 @@ mod tests {
             )
             .expect("writable");
             assert_eq!(
-                lean_version(&paths).as_deref(),
+                paths.pinned_lean().as_deref(),
                 Some("leanprover/lean4:v4.29.0")
             );
         }
@@ -732,7 +725,7 @@ mod tests {
             let dir = TempDir::new().expect("a temporary directory");
             let paths = Paths::under(dir.path().to_path_buf());
             materialize_lean_project(&paths, &Scripted::refusing());
-            assert_eq!(lean_version(&paths), lean_version(&Paths::from_env()));
+            assert_eq!(paths.pinned_lean(), Paths::from_env().pinned_lean());
         }
 
         #[test]
@@ -764,7 +757,7 @@ mod tests {
             let prompt = Scripted::refusing();
             assert!(materialize_lean_project(&paths, &prompt));
             assert_eq!(
-                lean_version(&paths).as_deref(),
+                paths.pinned_lean().as_deref(),
                 Some("leanprover/lean4:v4.29.0")
             );
             let said = prompt.transcript();
