@@ -189,6 +189,18 @@ fn a_declaration_added_without_the_kernel_is_refused_however_the_option_is_spell
 }
 
 #[test]
+fn an_axiom_free_proof_of_false_through_a_kernel_bug_is_refused() {
+    let exploit = include_str!("../../../tests/fixtures/kernel/Issue14576.lean");
+    for (name, runner) in runners() {
+        let result = runner.verify(exploit, None);
+        assert!(
+            refused(&result, "(kernel) invalid projection"),
+            "{name}: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn an_example_is_audited_though_lean_discards_it() {
     for (name, runner) in runners() {
         for (code, needle) in [
