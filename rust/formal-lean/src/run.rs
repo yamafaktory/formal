@@ -522,33 +522,37 @@ fn with_audit_on_lean_path(
     env
 }
 
-/// The toolchain's environment, held to the Lean the project pinned when it was first asked.
-fn pinned_env(
-    toolchain: &Toolchain,
-    paths: &Paths,
-    pin: &OnceLock<Option<String>>,
-) -> BTreeMap<OsString, OsString> {
-    toolchain.pinned_env(pin.get_or_init(|| paths.pinned_lean()).as_deref())
+/// The one Lean a runner uses: the toolchain held to the pin the project had when it was
+/// first asked, and the version that Lean gave.
+#[derive(Debug)]
+struct PinnedLean {
+    toolchain: Toolchain,
+    paths: Paths,
+    pin: OnceLock<Option<String>>,
+    version: OnceLock<String>,
 }
 
-fn lean_version(
-    toolchain: &Toolchain,
-    paths: &Paths,
-    pin: &OnceLock<Option<String>>,
-    known: &OnceLock<String>,
-) -> Option<String> {
-    if let Some(version) = known.get() {
-        return Some(version.clone());
+impl PinnedLean {
+    fn env(&self) -> BTreeMap<OsString, OsString> {
+        self.toolchain
+            .pinned_env(self.pin.get_or_init(|| self.paths.pinned_lean()).as_deref())
     }
-    let lean = toolchain.which("lean")?;
-    let asked = run_command(
-        &[lean.into(), "--version".into()],
-        &paths.lean_project_dir,
-        &pinned_env(toolchain, paths, pin),
-        LEAN_ENV_TIMEOUT,
-    )
-    .ok()?;
-    (asked.code == Some(0) && !asked.timed_out).then(|| known.get_or_init(|| asked.stdout).clone())
+
+    fn version(&self) -> Option<String> {
+        if let Some(version) = self.version.get() {
+            return Some(version.clone());
+        }
+        let lean = self.toolchain.which("lean")?;
+        let asked = run_command(
+            &[lean.into(), "--version".into()],
+            &self.paths.lean_project_dir,
+            &self.env(),
+            LEAN_ENV_TIMEOUT,
+        )
+        .ok()?;
+        (asked.code == Some(0) && !asked.timed_out)
+            .then(|| self.version.get_or_init(|| asked.stdout).clone())
+    }
 }
 
 fn timed_out(after: Duration) -> LeanResult {
@@ -590,9 +594,7 @@ pub struct Runner {
     /// once and calling `lean` directly saves about 100ms a run. Absent means the
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
-    /// The Lean the project pinned at first use, which the runner keeps for its life.
-    pin: Arc<OnceLock<Option<String>>>,
-    version: Arc<OnceLock<String>>,
+    lean: Arc<PinnedLean>,
     prefix: OnceLock<PathBuf>,
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
@@ -660,14 +662,19 @@ impl Runner {
     /// A runner told what to use rather than asked to find it.
     #[must_use]
     pub fn new(paths: Paths, toolchain: Toolchain, sandbox: Sandbox, timeout: Duration) -> Self {
+        let lean = Arc::new(PinnedLean {
+            toolchain: toolchain.clone(),
+            paths: paths.clone(),
+            pin: OnceLock::new(),
+            version: OnceLock::new(),
+        });
         Self {
             paths,
             toolchain,
             sandbox,
             timeout,
             lean_env: OnceLock::new(),
-            pin: Arc::default(),
-            version: Arc::default(),
+            lean,
             prefix: OnceLock::new(),
             audit: Mutex::new(None),
             programs: Mutex::default(),
@@ -755,13 +762,9 @@ impl Runner {
         &self.sandbox
     }
 
-    fn pinned_env(&self) -> BTreeMap<OsString, OsString> {
-        pinned_env(&self.toolchain, &self.paths, &self.pin)
-    }
-
     fn lean_env(&self) -> Option<BTreeMap<OsString, OsString>> {
         if self.paths.core_only() {
-            let mut env = self.pinned_env();
+            let mut env = self.lean.env();
             env.insert(
                 "LEAN_PATH".into(),
                 self.paths.package_lib("plausible").into(),
@@ -772,7 +775,7 @@ impl Runner {
             .get_or_init(|| {
                 let lake = self.toolchain.which("lake")?;
                 let argv = vec![lake.into(), OsString::from("env"), OsString::from("env")];
-                let pinned = self.pinned_env();
+                let pinned = self.lean.env();
                 let captured = run_command(
                     &argv,
                     &self.paths.lean_project_dir,
@@ -825,19 +828,18 @@ impl Runner {
     /// Lean or it did not answer. Only an answer is kept, so a failure is asked again.
     #[must_use]
     pub fn lean_version(&self) -> Option<String> {
-        lean_version(&self.toolchain, &self.paths, &self.pin, &self.version)
+        self.lean.version()
     }
 
     /// What names the Lean and the packages of the project, asked when it is first called: the
     /// version Lean gives and the project's `lake-manifest.json`. It shares what the runner
     /// learns, so the runner and the caller name the same Lean.
     pub fn lean_identity(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {
-        let (toolchain, paths) = (self.toolchain.clone(), self.paths.clone());
-        let (pin, version) = (Arc::clone(&self.pin), Arc::clone(&self.version));
+        let lean = Arc::clone(&self.lean);
         move || {
-            let version = lean_version(&toolchain, &paths, &pin, &version)?;
+            let version = lean.version()?;
             let packages =
-                std::fs::read_to_string(paths.lean_project_dir.join("lake-manifest.json"))
+                std::fs::read_to_string(lean.paths.lean_project_dir.join("lake-manifest.json"))
                     .unwrap_or_default();
             Some(format!("{version}{packages}"))
         }

@@ -40,7 +40,6 @@ use formal_core::{
 };
 use formal_lean::{
     env::Env,
-    paths::Paths,
     run::Runner,
 };
 use formal_service::{
@@ -139,11 +138,10 @@ impl AppState {
     ///
     /// The shipped hint table failing to parse.
     pub fn resolve(env: &Env) -> Result<Self, formal_core::hints::HintTableError> {
-        let paths = Paths::resolve(env);
         let runner = Runner::resolve(env);
         Ok(Self {
             sessions: Sessions::resolve(env),
-            cache: ProofCache::resolve(env, &paths, runner.lean_identity()),
+            cache: ProofCache::resolve(env, runner.paths(), runner.lean_identity()),
             runner,
             table: Table::shipped()?,
         })
