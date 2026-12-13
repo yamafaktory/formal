@@ -140,10 +140,12 @@ impl AppState {
     /// The shipped hint table failing to parse.
     pub fn resolve(env: &Env) -> Result<Self, formal_core::hints::HintTableError> {
         let paths = Paths::resolve(env);
+        let runner = Runner::resolve(env);
         Ok(Self {
             sessions: Sessions::resolve(env),
-            cache: ProofCache::resolve(env, &paths),
-            runner: Runner::resolve(env),
+            cache: ProofCache::resolve(env, &paths)
+                .pinned_to(&runner.lean_version(), &paths.lean_project_dir),
+            runner,
             table: Table::shipped()?,
         })
     }

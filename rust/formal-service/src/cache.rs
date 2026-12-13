@@ -37,7 +37,8 @@ use serde::{
 /// How long an entry survives without being rewritten.
 const DEFAULT_TTL: Duration = Duration::from_hours(24 * 7);
 
-/// Marks an entry accepted after Lean audited the axioms its proof rests on.
+/// Marks an entry accepted after Lean audited the axioms its proof rests on. Its value names
+/// the audit, and for a pinned cache the Lean and the packages the answer came from.
 ///
 /// Entries saved before the audit are not trusted: one of them may be a proof
 /// that `#exit` or an axiom let through, and nothing in the entry says which.
@@ -50,7 +51,7 @@ const TRUSTED: &str = "trusted";
 pub struct ProofCache {
     dir: PathBuf,
     ttl: Duration,
-    audited: String,
+    stamp: String,
 }
 
 impl ProofCache {
@@ -60,19 +61,16 @@ impl ProofCache {
         Self {
             dir,
             ttl,
-            audited: audit::module_digest(),
+            stamp: audit::module_digest(),
         }
     }
 
-    /// The same cache, whose entries hold only under the Lean and the packages that the
-    /// project at `project` pins.
+    /// The same cache, whose entries hold only under the Lean that says it is `lean` and the
+    /// packages that the project at `project` pins.
     #[must_use]
-    pub fn pinned_to(mut self, project: &Path) -> Self {
-        let pins: String = ["lean-toolchain", "lake-manifest.json"]
-            .iter()
-            .map(|name| fs::read_to_string(project.join(name)).unwrap_or_default())
-            .collect();
-        self.audited = sha256_hex(&format!("{}{pins}", self.audited));
+    pub fn pinned_to(mut self, lean: &str, project: &Path) -> Self {
+        let packages = fs::read_to_string(project.join("lake-manifest.json")).unwrap_or_default();
+        self.stamp = sha256_hex(&format!("{}{lean}{packages}", self.stamp));
         self
     }
 
@@ -88,7 +86,7 @@ impl ProofCache {
         let ttl = env
             .number::<u64>("PROOF_CACHE_TTL_DAYS")
             .map_or(DEFAULT_TTL, |days| Duration::from_hours(days * 24));
-        Self::new(paths.proof_cache_dir.clone(), ttl).pinned_to(&paths.lean_project_dir)
+        Self::new(paths.proof_cache_dir.clone(), ttl)
     }
 
     /// Where the entry for `key` would be.
@@ -120,7 +118,7 @@ impl ProofCache {
         let fields = entry.as_object_mut()?;
         let audited = fields.remove(AUDITED);
         let stamp = fields.remove(TRUSTED);
-        if audited.as_ref().and_then(serde_json::Value::as_str) != Some(self.audited.as_str()) {
+        if audited.as_ref().and_then(serde_json::Value::as_str) != Some(self.stamp.as_str()) {
             return None;
         }
         if trusted && stamp != Some(serde_json::Value::String(audit::check_digest())) {
@@ -158,7 +156,7 @@ impl ProofCache {
         if let Some(fields) = entry.as_object_mut() {
             fields.insert(
                 AUDITED.to_string(),
-                serde_json::Value::String(self.audited.clone()),
+                serde_json::Value::String(self.stamp.clone()),
             );
             if trusted {
                 fields.insert(
@@ -450,29 +448,27 @@ mod tests {
     #[test]
     fn an_entry_saved_under_another_lean_is_nothing() {
         let dir = TempDir::new().expect("a temporary directory");
-        let paths = formal_lean::paths::Paths::under(dir.path().to_path_buf());
-        let project = &paths.lean_project_dir;
-        fs::create_dir_all(project).expect("the project is creatable");
-        let pin = |toolchain: &str, mathlib: &str| {
-            fs::write(project.join("lean-toolchain"), toolchain).expect("writable");
+        let project = dir.path().join("lean_project");
+        fs::create_dir_all(&project).expect("the project is creatable");
+        let pin = |lean: &str, mathlib: &str| {
             fs::write(project.join("lake-manifest.json"), mathlib).expect("writable");
-            ProofCache::resolve(&Env::from_pairs::<&str, &str>([]), &paths)
+            cache(&dir).pinned_to(lean, &project)
         };
-        pin("leanprover/lean4:v4.35.0", "mathlib v4.35.0").save_trusted("abc", &result("p1"));
-        let same = pin("leanprover/lean4:v4.35.0", "mathlib v4.35.0");
+        pin("Lean (version 4.35.0)", "mathlib v4.35.0").save_trusted("abc", &result("p1"));
+        let same = pin("Lean (version 4.35.0)", "mathlib v4.35.0");
         assert_eq!(
             same.load_trusted::<PropertyResult>("abc"),
             Some(result("p1"))
         );
-        for (toolchain, mathlib) in [
-            ("leanprover/lean4:v4.36.0", "mathlib v4.35.0"),
-            ("leanprover/lean4:v4.35.0", "mathlib v4.36.0"),
+        for (lean, mathlib) in [
+            ("Lean (version 4.36.0)", "mathlib v4.35.0"),
+            ("Lean (version 4.35.0)", "mathlib v4.36.0"),
         ] {
-            let moved = pin(toolchain, mathlib);
+            let moved = pin(lean, mathlib);
             assert_eq!(
                 moved.load::<PropertyResult>("abc"),
                 None,
-                "{toolchain} {mathlib}"
+                "{lean} {mathlib}"
             );
         }
     }

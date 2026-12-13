@@ -561,6 +561,9 @@ pub struct Runner {
     /// once and calling `lean` directly saves about 100ms a run. Absent means the
     /// question could not be answered and every call goes through lake instead.
     lean_env: OnceLock<Option<BTreeMap<OsString, OsString>>>,
+    /// The Lean the project pinned at first use, which a project without Mathlib keeps for the
+    /// life of the runner, as `lean_env` keeps it for a project with Mathlib.
+    pin: OnceLock<Option<String>>,
     prefix: OnceLock<PathBuf>,
     audit: Mutex<Option<PathBuf>>,
     programs: Mutex<HashMap<String, Slot>>,
@@ -634,6 +637,7 @@ impl Runner {
             sandbox,
             timeout,
             lean_env: OnceLock::new(),
+            pin: OnceLock::new(),
             prefix: OnceLock::new(),
             audit: Mutex::new(None),
             programs: Mutex::default(),
@@ -728,6 +732,14 @@ impl Runner {
                 "LEAN_PATH".into(),
                 self.paths.package_lib("plausible").into(),
             );
+            let pin = self.pin.get_or_init(|| {
+                std::fs::read_to_string(self.paths.lean_project_dir.join("lean-toolchain"))
+                    .ok()
+                    .map(|text| text.trim().to_string())
+            });
+            if let Some(pin) = pin {
+                env.insert("ELAN_TOOLCHAIN".into(), pin.into());
+            }
             return Some(env);
         }
         self.lean_env
@@ -782,6 +794,30 @@ impl Runner {
         Ok((with_audit_on_lean_path(env, &dir), dir))
     }
 
+    fn version(
+        &self,
+        lean: &OsString,
+        env: &BTreeMap<OsString, OsString>,
+    ) -> Result<String, RunError> {
+        let asked = run_command(
+            &[lean.clone(), "--version".into()],
+            &self.paths.lean_project_dir,
+            env,
+            LEAN_ENV_TIMEOUT,
+        )?;
+        Ok(asked.stdout)
+    }
+
+    /// What the Lean that checks proofs in the project says it is, or nothing when there is no
+    /// Lean to ask.
+    #[must_use]
+    pub fn lean_version(&self) -> String {
+        let lean = self.toolchain.which("lean");
+        lean.zip(self.lean_env())
+            .and_then(|(lean, env)| self.version(&lean.into(), &env).ok())
+            .unwrap_or_default()
+    }
+
     fn compile_audit(&self, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, RunError> {
         let project = &self.paths.lean_project_dir;
         let lean: OsString = self
@@ -789,13 +825,7 @@ impl Runner {
             .which("lean")
             .ok_or_else(|| RunError::NoAudit("no lean to compile it with".into()))?
             .into();
-        let version = run_command(
-            &[lean.clone(), "--version".into()],
-            project,
-            env,
-            LEAN_ENV_TIMEOUT,
-        )?;
-        let dir = audit_dir(project, &version.stdout);
+        let dir = audit_dir(project, &self.version(&lean, env)?);
         let olean = |dir: &Path| dir.join(format!("{}.olean", audit::MODULE));
         if olean(&dir).is_file() {
             return Ok(dir);

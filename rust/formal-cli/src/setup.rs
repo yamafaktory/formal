@@ -109,25 +109,26 @@ pub(crate) fn lean_version(paths: &Paths) -> Option<String> {
         .filter(|version| !version.is_empty())
 }
 
-/// What to do when the project pins a Lean other than the one this formal ships.
+/// What to do when the project at `project` pins `pinned`, a Lean other than the one this
+/// formal ships.
 #[must_use]
-pub(crate) fn behind(paths: &Paths) -> Option<String> {
+pub(crate) fn behind(pinned: &str, project: &Path) -> Option<String> {
     let shipped = TOOLCHAIN.trim();
-    lean_version(paths)
-        .filter(|pinned| pinned != shipped)
-        .map(|_| {
-            format!(
-                "this formal ships {shipped}: move {} away and run: formal setup",
-                paths.lean_project_dir.display()
-            )
-        })
+    (pinned != shipped).then(|| {
+        format!(
+            "this formal ships {shipped}: move {} away and run: formal setup",
+            project.display()
+        )
+    })
 }
 
 /// Copy the bundled Lean project into place when running outside a checkout.
 pub(crate) fn materialize_lean_project(paths: &Paths, prompt: &dyn Prompt) -> bool {
     let project = &paths.lean_project_dir;
     if project.join("lakefile.toml").is_file() {
-        if let (Some(pinned), Some(advice)) = (lean_version(paths), behind(paths)) {
+        if let Some(pinned) = lean_version(paths)
+            && let Some(advice) = behind(&pinned, project)
+        {
             prompt.say(&format!("The Lean project pins {pinned} — {advice}"));
         }
         return true;

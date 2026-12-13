@@ -85,10 +85,11 @@ The binary carries its own Lean project and creates it under `~/.local/share/for
 do not need to clone this repository. A binary built from a clone keeps its Lean project
 and results inside the clone instead.
 
-formal never rewrites a Lean project that exists. When the project pins a Lean other than
-the one the binary ships, `formal setup` and `formal status` name both versions. To move
-the project, move it away and run `formal setup` again. The proof cache keeps an answer
-only for the Lean and the packages that it was checked under.
+`formal setup` keeps the Lean that an existing project pins. When that Lean is not the one
+the binary ships, `formal setup` and `formal status` name both versions. To move the
+project, move it away and run `formal setup` again, then restart a running server. A
+server keeps the Lean it started with. The proof cache keeps an answer only for the Lean
+and the packages that it was checked under.
 
 **formal** uses an elan already on the system and leaves the shell configuration unchanged.
 

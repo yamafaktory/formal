@@ -88,6 +88,53 @@ fn con_ron_accepts_a_true_export_and_refuses_a_changed_one() {
 }
 
 #[test]
+fn the_lean_version_is_the_one_the_project_pins() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let pinned = fs::read_to_string(runner.paths().lean_project_dir.join("lean-toolchain"))
+        .expect("the project pins a Lean");
+    let release = pinned
+        .trim()
+        .rsplit(":v")
+        .next()
+        .expect("the pin names a release");
+    let version = runner.lean_version();
+    assert!(
+        version.starts_with(&format!("Lean (version {release}")),
+        "{version}"
+    );
+}
+
+#[test]
+fn a_runner_keeps_its_lean_when_the_project_moves_to_another() {
+    let Some(checkout) = runner() else {
+        return;
+    };
+    let pinned = fs::read_to_string(checkout.paths().lean_project_dir.join("lean-toolchain"))
+        .expect("the project pins a Lean");
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let paths = formal_lean::paths::Paths::under(home.path().to_path_buf());
+    let plausible = paths.package_lib("plausible");
+    fs::create_dir_all(&plausible).expect("writable");
+    fs::write(plausible.join("Plausible.olean"), "").expect("writable");
+    fs::write(paths.lean_project_dir.join("lean-toolchain"), &pinned).expect("writable");
+    assert!(paths.core_only());
+    let toolchain = Toolchain::resolve(&Env::process());
+    let sandbox = Sandbox::new(Mode::Off, None, &paths, &toolchain);
+    let runner = Runner::new(paths.clone(), toolchain, sandbox, Duration::from_mins(1));
+
+    let before = runner.lean_version();
+    assert!(before.starts_with("Lean (version "), "{before}");
+    fs::write(
+        paths.lean_project_dir.join("lean-toolchain"),
+        "leanprover/lean4:v4.0.0-none\n",
+    )
+    .expect("writable");
+    assert_eq!(runner.lean_version(), before);
+}
+
+#[test]
 fn lean_accepts_a_true_theorem_and_rejects_a_false_one() {
     let Some(runner) = runner() else {
         return;

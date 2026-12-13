@@ -90,7 +90,7 @@ impl Status {
                 "lean toolchain".to_string(),
                 std::fs::read_to_string(&toolchain_file).map_or_else(
                     |_| "missing".to_string(),
-                    |text| match crate::setup::behind(&paths) {
+                    |text| match crate::setup::behind(text.trim(), &paths.lean_project_dir) {
                         Some(advice) => format!("{} — {advice}", text.trim()),
                         None => text.trim().to_string(),
                     },
