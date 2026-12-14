@@ -306,11 +306,12 @@ fn a_native_walk_answers_every_kind_of_property() {
         .expect("the program builds");
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     let records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
-    let answered: Vec<String> = read_exploration(&program, &records)
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect();
+    let read = read_exploration(&program, &records);
+    let answered: Vec<&str> = read.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(answered, ids, "{}", ran.stdout);
+    let progress: Vec<&str> = ran.stderr.lines().rev().collect();
+    let last = read_exploration(&program, &progress);
+    assert_eq!(last, read[..1], "{}", ran.stderr);
 }
 
 const COUNTER: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n  name : List Char\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n  | rename (s : List Char)\n\ndef init : State := ⟨0, []⟩\n\ndef step (s : State) : Action → State\n  | .inc => { s with count := s.count + 1 }\n  | .add n => { s with count := s.count + n }\n  | .rename t => { s with name := t }\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";

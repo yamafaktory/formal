@@ -314,6 +314,13 @@ fn render(
                 bound.depth, bound.states
             ));
         }
+        lines.extend(
+            session
+                .stopped
+                .iter()
+                .filter(|stopped| stopped.id == id)
+                .map(|stopped| format!("  {}", stopped.stop)),
+        );
         if let Some(symbolic) = session.symbolic.iter().find(|found| found.id == id) {
             lines.push(format!(
                 "  proved for any {} actions or fewer, whatever their arguments",
@@ -517,6 +524,15 @@ fn summary(
     let holding = session.cached_ids().len();
     let total = session.specs.len();
     let mut parts = vec![format!("{holding} of {total} properties hold")];
+    let open = session.work_ids();
+    let bounded = session
+        .bounded
+        .iter()
+        .filter(|bound| bound.id.ends_with(".always") && open.contains(&bound.id.as_str()))
+        .count();
+    if bounded > 0 {
+        parts.push(format!("{bounded} held only up to a depth"));
+    }
     if !session.refuted.is_empty() {
         parts.push(format!("{} refuted", session.refuted.len()));
     }
@@ -552,7 +568,11 @@ mod tests {
     use formal_service::session::{
         Departure,
         Idle,
+        Interpreted,
+        Native,
         Reached,
+        Stop,
+        Stopped,
     };
 
     use super::*;
@@ -599,6 +619,7 @@ mod tests {
             idle: Vec::new(),
             reached: Vec::new(),
             unreached: Vec::new(),
+            stopped: Vec::new(),
             symbolic: Vec::new(),
             learned: Vec::new(),
             too_few: Vec::new(),
@@ -719,11 +740,38 @@ mod tests {
 
     #[test]
     fn a_bound_is_shown_under_its_property() {
+        let mut session = session(&["R.inv.always", "R.live"]);
+        for id in ["R.inv.always", "R.live"] {
+            session.bounded.push(Bound {
+                id: id.to_string(),
+                depth: 10,
+                states: 42,
+            });
+        }
+        let report = render(
+            &session,
+            &[],
+            None,
+            None,
+            &[file("R.inv.always", false), file("R.live", false)],
+            None,
+        );
+        assert!(
+            report.contains("\n  held in every state up to depth 10 (42 states)"),
+            "{report}"
+        );
+        assert!(
+            report.ends_with("\n0 of 2 properties hold, 1 held only up to a depth"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_walk_that_stopped_says_why_under_its_property() {
         let mut session = session(&["R.inv.always"]);
-        session.bounded.push(Bound {
+        session.stopped.push(Stopped {
             id: "R.inv.always".to_string(),
-            depth: 10,
-            states: 42,
+            stop: Stop::Unwalked(Native::Unbuilt, Interpreted::Time),
         });
         let report = render(
             &session,
@@ -734,7 +782,10 @@ mod tests {
             None,
         );
         assert!(
-            report.contains("\n  held in every state up to depth 10 (42 states)"),
+            report.contains(
+                "\n  not walked: the native program did not build, and the interpreter ran out of \
+                 time\n"
+            ),
             "{report}"
         );
     }

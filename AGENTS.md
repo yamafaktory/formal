@@ -89,6 +89,9 @@ not in Rust. `hints.rs` is only the matcher. When adding a rule:
 - Add a sample to `tests/fixtures/hint_corpus.toml` that reaches it. A rule with
   no sample fails `every_rule_answers_at_least_one_sample`, which is the only
   thing standing between the table and a rule nobody can ever trigger.
+- A rule marked `spec = true` answers only a spec that Lean rejects: `rejection` adds
+  its hint to the refusal, and a failed proof never gets it. Its corpus samples say
+  `spec = true` too. A refusal that no such rule claims gets no hint.
 
 Lean words a tactic failure differently from tactic to tactic and from version to
 version. `[handler.tactic_failed] patterns` lists the wordings it recognises, and
@@ -192,6 +195,10 @@ an invariant that held becomes a bound, and each answer Lean gave is cached. The
 after 2,000,000 states in a native program, or after the numeral in the spec's
 `def states : Nat`, and after 100,000 in the interpreter. It reports the depth it finished.
 The native walk gets 2 minutes for each 2,000,000 states, and never less than 2 minutes.
+After each depth, the native walk of an invariant writes a `bounded` line to stderr. When the
+walk runs out of time, the last line becomes the bound, and the cache keeps no such answer.
+`Session::stopped` says why a walk stopped, or why no walk answered, and `formal check`
+prints it under the property.
 `LeanSpec::native_budget` is the limit, and the exploration key holds it. Lean proves a list of
 constructors complete before the walk uses it. A `code:` line on `step` makes `<Namespace>.run` a
 compared function: its inputs are one trace per reached state, from the same walk, and

@@ -1652,6 +1652,168 @@ mod exploring {
         assert_eq!((programs(&fake), explorations(&fake)), (1, 1));
     }
 
+    fn said(session: &Session, id: &str) -> Vec<String> {
+        session
+            .stopped
+            .iter()
+            .filter(|stopped| stopped.id == id)
+            .map(|stopped| stopped.stop.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_native_walk_out_of_time_keeps_the_last_depth_it_finished_and_says_why() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let mut fake = printing(&[]);
+        fake.computed = Some(Captured {
+            code: None,
+            stdout: String::new(),
+            stderr: "formal-bounded Bounded.count_at_most_two.always bounded 1 2\nformal-bounded Bounded.count_at_most_two.always bounded 2 3\n".to_string(),
+            timed_out: true,
+        });
+        let sessions = Sessions::default();
+        let session = sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        {
+            let session = session.lock().expect("a fresh session");
+            let bounded: Vec<(&str, u32, u32)> = session
+                .bounded
+                .iter()
+                .map(|bound| (bound.id.as_str(), bound.depth, bound.states))
+                .collect();
+            assert_eq!(bounded, [("Bounded.count_at_most_two.always", 2, 3)]);
+            assert_eq!(
+                said(&session, "Bounded.count_at_most_two.always"),
+                ["stopped: the native walk ran out of its 2 minutes"]
+            );
+        }
+        sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        assert_eq!(programs(&fake), 2);
+    }
+
+    #[test]
+    fn an_interpreter_that_walks_deeper_than_a_cut_native_walk_gives_the_answer() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let mut fake = printing(&[
+            "formal-bounded Bounded.count_at_most_two.always bounded 10 3\n",
+            "formal-bounded Bounded.count_below_two.always falsified [Bounded.Action.inc, Bounded.Action.inc]\n",
+            "formal-bounded Bounded.step idle 10 3\n",
+        ]);
+        fake.computed = Some(Captured {
+            code: None,
+            stdout: String::new(),
+            stderr: "formal-bounded Bounded.count_at_most_two.always bounded 1 2\n".to_string(),
+            timed_out: true,
+        });
+        let sessions = Sessions::default();
+        let session = sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        {
+            let session = session.lock().expect("a fresh session");
+            let depths: Vec<u32> = session.bounded.iter().map(|bound| bound.depth).collect();
+            assert_eq!(depths, [10]);
+            assert_eq!(
+                said(&session, "Bounded.count_at_most_two.always"),
+                Vec::<String>::new()
+            );
+        }
+        sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("the spec compares nothing");
+        assert_eq!(explorations(&fake), 1);
+    }
+
+    #[test]
+    fn a_walk_cut_at_its_state_limit_says_so() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake =
+            printing(&["formal-bounded Bounded.count_at_most_two.always bounded 3 100001\n"]);
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(
+            said(&session, "Bounded.count_at_most_two.always"),
+            ["stopped: the walk reached its limit of 100000 states"]
+        );
+    }
+
+    #[test]
+    fn a_walk_that_gives_no_answer_says_why() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let mut fake = Fake {
+            result: Some(LeanResult {
+                success: false,
+                output: "Lean verification timed out after 120s".to_string(),
+                errors: vec![LeanError {
+                    severity: "error".to_string(),
+                    data: "timeout".to_string(),
+                    ..LeanError::default()
+                }],
+                ..LeanResult::default()
+            }),
+            ..Fake::default()
+        };
+        fake.computed = Some(Captured {
+            code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            timed_out: true,
+        });
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(session.bounded, []);
+        assert_eq!(
+            said(&session, "Bounded.count_below_two.always"),
+            [
+                "not walked: the native walk ran out of its 2 minutes, and the interpreter ran out of time"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_walk_without_a_program_names_the_interpreter_error() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = lean_spec(&dir);
+        let mut ids = spec.explorable();
+        ids.extend(spec.stepped());
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let fake = Fake {
+            answers: vec![(
+                spec.exploration(&ids).lean_code,
+                LeanResult {
+                    success: false,
+                    output: String::new(),
+                    errors: vec![LeanError {
+                        severity: "error".to_string(),
+                        data: "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>`".to_string(),
+                        ..LeanError::default()
+                    }],
+                    ..LeanResult::default()
+                },
+            )],
+            ..printing(&[])
+        };
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(
+            said(&session, "Bounded.count_at_most_two.always"),
+            [
+                "not walked: the native program did not build, and the interpreter stopped on an error: maximum recursion depth has been reached"
+            ]
+        );
+    }
+
     #[test]
     fn an_answer_the_interpreter_budget_cut_gives_way_to_a_native_walk() {
         let dir = TempDir::new().expect("a temporary directory");
@@ -2032,6 +2194,21 @@ mod the_spec_alone {
         assert_eq!(
             refusal.as_deref(),
             Some("Lean rejected the spec: S.lean or a spec it imports\nboom")
+        );
+    }
+
+    #[test]
+    fn a_keyword_used_as_a_name_comes_with_its_hint() {
+        let error = "unexpected token 'at'; expected command";
+        let refusal = told(&said(error, 2, ""), "a\nb\n", "a\nb\n");
+        assert_eq!(
+            refusal.as_deref(),
+            Some(
+                "Lean rejected the spec: S.lean:2:4\nunexpected token 'at'; expected command\n\
+                 hint: The token in the error is a Lean keyword. A keyword such as `at`, `from`, \
+                 `have`, `show`, `by`, `fun`, `end`, `in`, `do`, `with` or `where` cannot name a \
+                 field, a parameter or a constructor argument. When you chose it as a name, rename it."
+            )
         );
     }
 

@@ -26,6 +26,7 @@ use std::{
 };
 
 use formal_core::{
+    hints::Table,
     lean_spec::{
         Advice,
         Answer,
@@ -42,6 +43,7 @@ use formal_core::{
         Mutation,
         NATIVE_BUDGET,
         Refutation,
+        STATE_BUDGET,
         Traced,
         read_evaluation,
         read_exploration,
@@ -63,6 +65,7 @@ use formal_lean::{
         Tag,
         log,
     },
+    run::Captured,
     verifier::{
         LeanError,
         LeanResult,
@@ -187,7 +190,12 @@ pub fn rejection(error: &LeanError, source: &str, text: &str, spec: &Path) -> St
         .chars()
         .take(LONGEST_REJECTION)
         .collect();
-    format!("Lean rejected the spec: {place}\n{what}")
+    let hint = Table::shipped()
+        .ok()
+        .and_then(|table| table.spec_hint_for(&error.data))
+        .map(|hint| format!("\nhint: {hint}"))
+        .unwrap_or_default();
+    format!("Lean rejected the spec: {place}\n{what}{hint}")
 }
 
 fn accepted<V: Verifier>(
@@ -320,6 +328,8 @@ pub struct Session {
     pub reached: Vec<Reached>,
     /// The reachability properties the walk did not settle.
     pub unreached: Vec<Bound>,
+    /// The properties whose walk stopped before its depth or gave no answer, and why.
+    pub stopped: Vec<Stopped>,
     /// The invariants left unproved, and how many actions each survives.
     pub symbolic: Vec<Symbolic>,
     /// The invariants formal learned, when a proof needed them.
@@ -393,6 +403,7 @@ struct Walked {
     idle: Vec<Idle>,
     reached: Vec<Reached>,
     unreached: Vec<Bound>,
+    stopped: Vec<Stopped>,
 }
 
 impl Session {
@@ -610,10 +621,9 @@ impl Session {
         candidates: &[&str],
         open: &[&str],
     ) -> Settling {
-        let (explored, unexplored): (Vec<&str>, Vec<&str>) = open.iter().partition(|name| {
-            let id = spec.always(name);
-            self.bounded.iter().any(|bound| bound.id == id)
-        });
+        let (explored, unexplored): (Vec<&str>, Vec<&str>) = open
+            .iter()
+            .partition(|name| walked_in_full(&self.bounded, &self.stopped, &spec.always(name)));
         let (refuted, guessed, waited) = thread::scope(|scope| {
             let search = scope.spawn(|| refutations(checker, cache, spec, &unexplored));
             let guessed = learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET);
@@ -786,43 +796,249 @@ fn exploration_timeout(budget: u32) -> Duration {
         .max(EXPLORATION_TIMEOUT)
 }
 
-fn walk<V: Verifier>(
-    verifier: &V,
-    spec: &LeanSpec,
-    missing: &[&str],
-) -> Vec<(String, Explored, bool)> {
-    let mut answered = Vec::new();
+/// A property whose walk stopped before its depth, or gave no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stopped {
+    /// The property, as `<namespace>.<name>.always` for an invariant.
+    pub id: String,
+    /// Why.
+    pub stop: Stop,
+}
+
+/// Why a walk stopped before its depth, or why no walk answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The native walk ran out of its time, and the bound is the last depth it finished.
+    Time(Duration),
+    /// The walk visited more states than its limit, and the bound is the last depth it
+    /// finished.
+    States(u32),
+    /// No walk answered: what stopped the native walk, then the interpreter.
+    Unwalked(Native, Interpreted),
+}
+
+/// What stopped the native walk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Native {
+    /// The spec cannot become a native program.
+    Uncompiled,
+    /// The native program did not build.
+    Unbuilt,
+    /// It ran out of its time before it answered.
+    Time(Duration),
+    /// It exited with this code.
+    Exited(i32),
+    /// Something killed it.
+    Killed,
+}
+
+/// What stopped the walk in the interpreter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Interpreted {
+    /// It ran out of its time.
+    Time,
+    /// Lean stopped on this error.
+    Error(String),
+    /// Lean printed no answer.
+    Silent,
+}
+
+fn lasting(span: Duration) -> String {
+    let seconds = span.as_secs();
+    match (seconds / 60, seconds % 60) {
+        (1, 0) => "1 minute".to_string(),
+        (minutes, 0) => format!("{minutes} minutes"),
+        _ => format!("{seconds} seconds"),
+    }
+}
+
+impl std::fmt::Display for Native {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Uncompiled => write!(f, "the spec cannot run as a native program"),
+            Self::Unbuilt => write!(f, "the native program did not build"),
+            Self::Time(span) => write!(f, "the native walk ran out of its {}", lasting(*span)),
+            Self::Exited(code) => write!(f, "the native walk exited with code {code}"),
+            Self::Killed => write!(f, "the native walk was killed"),
+        }
+    }
+}
+
+impl std::fmt::Display for Interpreted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Time => write!(f, "ran out of time"),
+            Self::Error(error) => write!(f, "stopped on an error: {error}"),
+            Self::Silent => write!(f, "printed no answer"),
+        }
+    }
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Time(span) => {
+                write!(f, "stopped: {}", Native::Time(*span))
+            }
+            Self::States(limit) => {
+                write!(f, "stopped: the walk reached its limit of {limit} states")
+            }
+            Self::Unwalked(native, interpreted) => {
+                write!(f, "not walked: {native}, and the interpreter {interpreted}")
+            }
+        }
+    }
+}
+
+/// Where the cache keeps an answer of the walk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Native,
+    Interpreter,
+    Not,
+}
+
+struct WalkAnswer {
+    id: String,
+    explored: Explored,
+    kept: Kept,
+}
+
+#[derive(Default)]
+struct Walk {
+    answers: Vec<WalkAnswer>,
+    stopped: Vec<Stopped>,
+}
+
+/// Whether a walk answered `id` without a time limit cutting it short. The finite search
+/// leaves such an invariant alone.
+fn walked_in_full(bounded: &[Bound], stopped: &[Stopped], id: &str) -> bool {
+    let timed = |stopped: &Stopped| stopped.id == id && matches!(stopped.stop, Stop::Time(_));
+    bounded.iter().any(|bound| bound.id == id) && !stopped.iter().any(timed)
+}
+
+fn deeper(cut: &Explored, interpreted: &Explored) -> bool {
+    match (cut, interpreted) {
+        (Explored::Bounded { depth: native, .. }, Explored::Bounded { depth, .. }) => {
+            depth > native
+        }
+        _ => true,
+    }
+}
+
+fn walk<V: Verifier>(verifier: &V, spec: &LeanSpec, missing: &[&str]) -> Walk {
+    let mut walk = Walk::default();
     let mut left = missing.to_vec();
-    let program = spec.exploration_program(missing);
-    let ran = program
-        .as_ref()
-        .and_then(|program| {
-            let budget = spec.native_budget();
-            verifier.compute(
-                &program.lean_code,
-                &budget.to_string(),
-                exploration_timeout(budget),
-                &|| false,
-            )
+    let mut cut = Vec::new();
+    let budget = spec.native_budget();
+    let timeout = exploration_timeout(budget);
+    let native = match spec.exploration_program(missing) {
+        None => Native::Uncompiled,
+        Some(program) => {
+            match verifier.compute(&program.lean_code, &budget.to_string(), timeout, &|| false) {
+                None => Native::Unbuilt,
+                Some(ran) if ran.timed_out || ran.code == Some(0) => {
+                    let mut records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
+                    records.pop();
+                    for (id, explored) in read_exploration(&program, &records) {
+                        walk.answers.push(WalkAnswer {
+                            id,
+                            explored,
+                            kept: Kept::Native,
+                        });
+                    }
+                    let answered = |id: &str| walk.answers.iter().any(|answer| answer.id == id);
+                    if !ran.timed_out {
+                        return walk;
+                    }
+                    let progress: Vec<&str> = ran.stderr.lines().rev().collect();
+                    cut = read_exploration(&program, &progress)
+                        .into_iter()
+                        .filter(|(id, _)| !answered(id))
+                        .collect();
+                    left.retain(|id| !answered(id));
+                    Native::Time(timeout)
+                }
+                Some(Captured {
+                    code: Some(code), ..
+                }) => Native::Exited(code),
+                Some(_) => Native::Killed,
+            }
+        }
+    };
+    if left.is_empty() {
+        return walk;
+    }
+    let file = spec.exploration(&left);
+    let result = verifier.verify(&file.lean_code, None);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let interpreted = read_exploration(&file, &printed);
+    for (id, explored) in cut {
+        let better = interpreted
+            .iter()
+            .any(|(done, answer)| *done == id && deeper(&explored, answer));
+        if !better {
+            walk.stopped.push(Stopped {
+                id: id.clone(),
+                stop: Stop::Time(timeout),
+            });
+            walk.answers.push(WalkAnswer {
+                id,
+                explored,
+                kept: Kept::Not,
+            });
+        }
+    }
+    for (id, explored) in interpreted {
+        if !walk.answers.iter().any(|answer| answer.id == id) {
+            walk.answers.push(WalkAnswer {
+                id,
+                explored,
+                kept: Kept::Interpreter,
+            });
+        }
+    }
+    let why = match result.first_error() {
+        Some(error) if error.data == "timeout" => Interpreted::Time,
+        Some(error) => {
+            Interpreted::Error(error.data.lines().next().unwrap_or_default().to_string())
+        }
+        None => Interpreted::Silent,
+    };
+    for id in left {
+        if !walk.answers.iter().any(|answer| answer.id == id) {
+            walk.stopped.push(Stopped {
+                id: id.to_string(),
+                stop: Stop::Unwalked(native.clone(), why.clone()),
+            });
+        }
+    }
+    walk
+}
+
+/// The answer the cache keeps for the walk of each of `ids`, and under which key. An answer
+/// the interpreter's state budget cut gives way to a native walk.
+fn remembered_walks(
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    ids: &[String],
+) -> Vec<Option<(Explored, Kept)>> {
+    let compiles = spec.compiles();
+    ids.iter()
+        .map(|id| {
+            let interpreted = || {
+                cache
+                    .load::<Answered>(&spec.exploration_key(id, false))
+                    .filter(|answered| !(compiles && answered.explored.cut()))
+                    .map(|answered| (answered.explored, Kept::Interpreter))
+            };
+            cache
+                .load::<Answered>(&spec.exploration_key(id, true))
+                .map(|answered| (answered.explored, Kept::Native))
+                .or_else(interpreted)
         })
-        .filter(|ran| ran.timed_out || ran.code == Some(0));
-    if let (Some(program), Some(ran)) = (&program, ran) {
-        let mut records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
-        records.pop();
-        for (id, explored) in read_exploration(program, &records) {
-            answered.push((id, explored, true));
-        }
-        left.retain(|id| ran.timed_out && !answered.iter().any(|(done, _, _)| done == id));
-    }
-    if !left.is_empty() {
-        let file = spec.exploration(&left);
-        let printed = verifier.verify(&file.lean_code, None).printed();
-        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
-        for (id, explored) in read_exploration(&file, &printed) {
-            answered.push((id, explored, false));
-        }
-    }
-    answered
+        .collect()
 }
 
 /// What the bounded check found for each invariant, liveness property and reachability
@@ -830,48 +1046,42 @@ fn walk<V: Verifier>(
 ///
 /// A falsified invariant comes back as a refutation with its shortest trace, and a broken
 /// liveness property with its lasso. A property that held comes back as a bound. A property
-/// Lean cannot decide, or a Lean that never ran, gives neither, and only an answer Lean gave
-/// is cached.
+/// Lean cannot decide, or a Lean that never ran, gives neither, and says why. Only an answer
+/// Lean gave in full is cached: a native walk the time limit cut short is walked again.
 fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Walked {
     let mut ids = spec.explorable();
     ids.extend(spec.stepped());
-    let compiles = spec.compiles();
-    let mut found: Vec<Option<Explored>> = ids
-        .iter()
-        .map(|id| {
-            let interpreted = || {
-                cache
-                    .load::<Answered>(&spec.exploration_key(id, false))
-                    .filter(|answered| !(compiles && answered.explored.cut()))
-            };
-            cache
-                .load::<Answered>(&spec.exploration_key(id, true))
-                .or_else(interpreted)
-                .map(|answered| answered.explored)
-        })
-        .collect();
+    let mut found = remembered_walks(cache, spec, &ids);
     let missing: Vec<&str> = ids
         .iter()
         .zip(&found)
         .filter(|(_, found)| found.is_none())
         .map(|(id, _)| id.as_str())
         .collect();
+    let mut walked = Walked::default();
     if !missing.is_empty() {
-        for (id, explored, native) in walk(verifier, spec, &missing) {
-            cache.save(
-                &spec.exploration_key(&id, native),
-                &Answered {
-                    explored: explored.clone(),
-                },
-            );
+        let Walk { answers, stopped } = walk(verifier, spec, &missing);
+        walked.stopped = stopped;
+        for WalkAnswer { id, explored, kept } in answers {
+            if kept != Kept::Not {
+                cache.save(
+                    &spec.exploration_key(&id, kept == Kept::Native),
+                    &Answered {
+                        explored: explored.clone(),
+                    },
+                );
+            }
             if let Some(slot) = ids.iter().position(|known| *known == id) {
-                found[slot] = Some(explored);
+                found[slot] = Some((explored, kept));
             }
         }
     }
-    let mut walked = Walked::default();
-    for (id, explored) in ids.into_iter().zip(found) {
-        match explored {
+    for (id, found) in ids.into_iter().zip(found) {
+        let limit = match found.as_ref().map(|(_, kept)| *kept) {
+            Some(Kept::Native) => spec.native_budget(),
+            _ => STATE_BUDGET,
+        };
+        match found.map(|(explored, _)| explored) {
             Some(Explored::Reached(trace)) => walked.reached.push(Reached { id, trace }),
             Some(Explored::Unreached {
                 settled: true,
@@ -921,6 +1131,12 @@ fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Wa
                 id,
             }),
             Some(Explored::Bounded { depth, states }) => {
+                if states > limit {
+                    walked.stopped.push(Stopped {
+                        id: id.clone(),
+                        stop: Stop::States(limit),
+                    });
+                }
                 walked.bounded.push(Bound { id, depth, states });
             }
             Some(Explored::Unsettled) | None => {}
@@ -1795,6 +2011,7 @@ impl Sessions {
             idle: walked.idle,
             reached: walked.reached,
             unreached: walked.unreached,
+            stopped: walked.stopped,
             symbolic: Vec::new(),
             learned: Vec::new(),
             too_few: Vec::new(),
@@ -1949,6 +2166,30 @@ mod tests {
 
     fn table() -> &'static formal_core::hints::Table {
         formal_core::hints::Table::shipped().expect("the shipped table is valid")
+    }
+
+    #[test]
+    fn only_a_bound_the_time_limit_cut_leaves_an_invariant_to_the_finite_search() {
+        let id = "M.inv.always";
+        let bounded = [Bound {
+            id: id.to_string(),
+            depth: 1,
+            states: 9,
+        }];
+        let stopped = |stop: Stop| {
+            vec![Stopped {
+                id: id.to_string(),
+                stop,
+            }]
+        };
+        assert!(walked_in_full(&bounded, &[], id));
+        assert!(walked_in_full(&bounded, &stopped(Stop::States(8)), id));
+        assert!(!walked_in_full(
+            &bounded,
+            &stopped(Stop::Time(Duration::from_mins(2))),
+            id
+        ));
+        assert!(!walked_in_full(&[], &[], id));
     }
 
     #[test]
