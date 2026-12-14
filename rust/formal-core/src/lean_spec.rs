@@ -18,6 +18,7 @@ use crate::{
         blank_comments,
         ends_open,
         imports,
+        key_text,
         names_code,
         runs_code,
         without_comments,
@@ -2176,10 +2177,17 @@ impl LeanSpec {
         )
     }
 
+    /// What a cache key digests of the spec: its source without plain comments, trailing
+    /// spaces or blank lines, so that an edit Lean cannot see moves no key.
+    #[must_use]
+    pub fn key_source(&self) -> String {
+        key_text(&self.source)
+    }
+
     /// The cache key of `attempt`, a proof formal's own tactics wrote for a property.
     #[must_use]
     pub fn attempt_key(&self, id: &str, attempt: &str) -> String {
-        lean_spec_attempt_key(&self.source, id, attempt)
+        lean_spec_attempt_key(&self.key_source(), id, &key_text(attempt))
     }
 
     /// Where the proof of a property lives under `root`: `<root>/<Namespace>/<name>.lean`.
@@ -2194,7 +2202,7 @@ impl LeanSpec {
     /// The cache key of a property, which covers the whole spec.
     #[must_use]
     pub fn key(&self, id: &str) -> String {
-        lean_spec_key(&self.source, id)
+        lean_spec_key(&self.key_source(), id)
     }
 
     /// The cache key of the spec's answers for a compared function.
@@ -2204,7 +2212,7 @@ impl LeanSpec {
             .chain(self.replay_lines(function))
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_answers_key(&self.source, ENCODING, &command)
+        lean_spec_answers_key(&self.key_source(), ENCODING, &command)
     }
 
     fn replay_lines(&self, function: &str) -> Vec<String> {
@@ -2355,7 +2363,7 @@ impl LeanSpec {
             .chain(self.trace_lines())
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_answers_key(&self.source, &helpers, &self.trace_of(actions))
+        lean_spec_answers_key(&self.key_source(), &helpers, &self.trace_of(actions))
     }
 
     /// The file that runs `step` from `init` along the actions of each trace, and prints the
@@ -2392,7 +2400,7 @@ impl LeanSpec {
             .chain(self.derived())
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_search_key(&self.source, &helpers, line)
+        lean_spec_search_key(&self.key_source(), &helpers, line)
     }
 
     /// The file that checks `proof` against the property `id` and prints each coercion and
@@ -2805,7 +2813,7 @@ impl LeanSpec {
             .exploration_line(id, &budget.to_string(), native)
             .unwrap_or_default();
         let helpers = self.exploration_helpers().join("\n");
-        lean_spec_search_key(&self.source, &helpers, &format!("bounded:{line}"))
+        lean_spec_search_key(&self.key_source(), &helpers, &format!("bounded:{line}"))
     }
 
     fn invariant_of<'a>(&self, id: &'a str) -> Option<&'a str> {
@@ -2995,7 +3003,7 @@ impl LeanSpec {
             .map(|(_, actions)| self.induction_of(actions, &invariants, &ids.join(",")))
             .unwrap_or_default();
         lean_spec_search_key(
-            &self.source,
+            &self.key_source(),
             &format!(
                 "{SEARCH_HELPERS}\n{EXPLORATION_HELPERS}\n{INDUCTION_HELPERS}\n{}",
                 self.derived().join("\n")
@@ -4337,15 +4345,27 @@ mod tests {
     }
 
     #[test]
-    fn any_edit_to_the_spec_moves_every_key() {
+    fn any_edit_lean_can_see_moves_every_key() {
         let original = demo();
-        for edited in [
-            DEMO.replace("n + n", "2 * n"),
-            DEMO.replace("n + n", "n + n   "),
+        let tagged = |tag: &str| {
+            DEMO.replace(
+                "namespace Demo\n",
+                &format!("namespace Demo\n\ndef tag : String := \"{tag}\"\n"),
+            )
+        };
+        for (before, after) in [
+            (DEMO.to_string(), DEMO.replace("n + n", "2 * n")),
+            (tagged("a b"), tagged("a  b")),
+            (tagged("a\n\nb"), tagged("a\nb")),
+            (
+                DEMO.to_string(),
+                DEMO.replace("  ∀ n, double n % 2 = 0", "    ∀ n, double n % 2 = 0"),
+            ),
         ] {
-            let edited = parse(&edited).expect("it parses");
+            let before = parse(&before).expect("it parses");
+            let after = parse(&after).expect("it parses");
             for id in &original.properties {
-                assert_ne!(original.key(id), edited.key(id));
+                assert_ne!(before.key(id), after.key(id));
             }
         }
         assert_ne!(
@@ -5249,12 +5269,6 @@ mod tests {
         assert!(evaluation.contains(
             "def _root_.Counter.run.inputs := FormalBounded.traces Counter.init Counter.step (FormalBounded.complete [Counter.Action.inc, Counter.Action.reset] (by intro a; cases a <;> simp)) 10 100000"
         ));
-        assert_ne!(
-            spec.answers_key("Counter.run"),
-            parse(COUNTER)
-                .expect("it parses")
-                .answers_key("Counter.run")
-        );
         let unlisted = parse(
             &COUNTER
                 .replace(
@@ -5495,6 +5509,52 @@ mod tests {
             spec.decidable("positive")
                 .ends_with("first | (split <;> infer_instance) | infer_instance")
         );
+    }
+
+    #[test]
+    fn an_edit_lean_cannot_see_moves_no_key_and_any_other_does() {
+        let keys = |text: &str| {
+            let spec = parse(text).expect("it parses");
+            let id = "Live.a_fair_reset_empties_it";
+            (
+                spec.key(id),
+                spec.attempt_key(id, &format!("{}\nexact rfl", spec.source)),
+                spec.exploration_key(id, true),
+                spec.induction_key(&["Live.positive.always"]),
+                spec.answers_key("Live.step"),
+            )
+        };
+        let base = keys(LIVE);
+        let imported = |text: &str| {
+            let spec = parse(&format!("import Mathlib\n{text}")).expect("it parses");
+            let id = "Live.a_fair_reset_empties_it";
+            let file = spec.compose(id, "exact rfl").lean_code;
+            (spec.key(id), spec.attempt_key(id, &file))
+        };
+        assert_eq!(
+            imported(&LIVE.replace("def init", "-- where it starts\ndef init")),
+            imported(LIVE)
+        );
+        let unseen = [
+            LIVE.replace("def init", "/-- where it starts -/\ndef init"),
+            LIVE.replace("def init : State := ⟨0⟩", "def init : State := ⟨0⟩   "),
+            LIVE.replace("namespace Live", "-- the counter\nnamespace Live\n\n"),
+            LIVE.replace("def init", "/- where it starts\n   -/\ndef init"),
+            LIVE.replace("end Live", "end Live   \n\n-- done\n"),
+        ];
+        for text in &unseen {
+            assert_eq!(keys(text), base, "{text}");
+        }
+        let seen = [
+            LIVE.replace("namespace Live", "namespace Live\ndef extra : Nat := 1"),
+            LIVE.replace("def init : State :=", "def init : State :=\n "),
+        ];
+        for text in &seen {
+            let moved = keys(text);
+            assert_ne!(moved.0, base.0, "{text}");
+            assert_ne!(moved.1, base.1, "{text}");
+            assert_ne!(moved.2, base.2, "{text}");
+        }
     }
 
     #[test]

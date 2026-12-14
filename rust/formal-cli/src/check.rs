@@ -144,6 +144,7 @@ fn check(
         .map(|id| (id.clone(), spec.proof_path(paths.proofs, id)))
         .collect();
     let source = spec.source.clone();
+    let accepted = accepted_key(&spec.key_source());
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", paths.spec.display()))?;
     let text = blank_comments(&text);
     let session = state
@@ -201,16 +202,15 @@ fn check(
         .collect();
     outcomes.extend(session.prove(&checker, &state.cache, &missing));
     if !session.work_ids().is_empty() && !outcomes.iter().any(reached_the_proof) {
-        let key = accepted_key(&source);
         let known = outcomes.is_empty()
             && Toolchain::resolve(env).which("lake").is_some()
-            && state.cache.load::<Value>(&key).is_some();
+            && state.cache.load::<Value>(&accepted).is_some();
         if !known {
             let alone = state.runner.verify(&source, None);
             if let Some(refused) = refusal(&alone, &source, &text, paths.spec) {
                 return Err(refused);
             }
-            state.cache.save(&key, &json!({ "accepted": true }));
+            state.cache.save(&accepted, &json!({ "accepted": true }));
         }
     }
 

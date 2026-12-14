@@ -56,7 +56,10 @@ use formal_core::{
         read_search,
         read_traces,
     },
-    lean_text::runs_code,
+    lean_text::{
+        key_text,
+        runs_code,
+    },
     proof_cache::sha256_hex,
     property::{
         PropertyResult,
@@ -216,7 +219,10 @@ fn accepted<V: Verifier>(
     spec: &LeanSpec,
 ) -> Result<(), CompareError> {
     let imported = format!("import Mathlib\n{}", spec.source);
-    let keys = [accepted_key(&spec.source), accepted_key(&imported)];
+    let keys = [
+        accepted_key(&spec.key_source()),
+        accepted_key(&key_text(&imported)),
+    ];
     if keys
         .iter()
         .any(|key| cache.load::<serde_json::Value>(key).is_some())
@@ -1659,7 +1665,7 @@ fn typed_goals<V: Verifier>(
     outcome: &Outcome,
 ) -> Option<String> {
     let file = spec.typed_goals(&outcome.id, &outcome.lean_code);
-    let key = sha256_hex(&format!("lean-spec-typed-goals:{file}"));
+    let key = sha256_hex(&format!("lean-spec-typed-goals:{}", key_text(&file)));
     if let Some(typed) = cache.load::<Typed>(&key) {
         return Some(typed.unsolved);
     }

@@ -110,8 +110,54 @@ pub(crate) fn names_code(text: &str) -> bool {
 /// `lean_code` with each comment blanked in place, up to the first text that can be read two ways.
 #[must_use]
 pub fn blank_comments(lean_code: &str) -> String {
+    scanned(lean_code, false).kept
+}
+
+/// What a cache key digests of `lean_code`: its plain comments blanked, then its trailing spaces
+/// and its blank lines dropped, except inside a string or a doc comment and after
+/// the first text that can be read two ways. A space is the one blank Lean ignores anywhere, and
+/// a carriage return only before a line feed: Lean refuses a tab and a lone carriage return.
+#[must_use]
+pub fn key_text(lean_code: &str) -> String {
+    let Scanned {
+        kept,
+        strings,
+        verbatim,
+    } = scanned(lean_code, true);
+    let in_string =
+        |from: usize, to: usize| strings.iter().any(|&(start, end)| start < to && from < end);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for line in kept.split_inclusive('\n') {
+        let end = start + line.len();
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let ended = line.ends_with('\n');
+        let trimmed = body
+            .strip_suffix('\r')
+            .filter(|_| ended)
+            .unwrap_or(body)
+            .trim_end_matches(' ');
+        let sure = end <= verbatim && !in_string(start + trimmed.len(), end);
+        if !sure {
+            lines.push(body);
+        } else if !trimmed.is_empty() {
+            lines.push(trimmed);
+        }
+        start = end;
+    }
+    lines.join("\n")
+}
+
+struct Scanned {
+    kept: String,
+    strings: Vec<(usize, usize)>,
+    verbatim: usize,
+}
+
+fn scanned(lean_code: &str, keep_docs: bool) -> Scanned {
     let code = lean_code;
     let mut kept = String::with_capacity(code.len());
+    let mut strings = Vec::new();
     let mut index = 0;
     while let Some(c) = code[index..].chars().next() {
         let rest = &code[index..];
@@ -134,10 +180,19 @@ pub fn blank_comments(lean_code: &str) -> String {
             _ => (Some(c.len_utf8()), false),
         };
         let Some(len) = len else {
+            let verbatim = kept.len();
             kept.push_str(rest);
-            return kept;
+            return Scanned {
+                kept,
+                strings,
+                verbatim,
+            };
         };
-        if comment {
+        let doc = comment && keep_docs && (rest.starts_with("/--") || rest.starts_with("/-!"));
+        if c == '"' || doc {
+            strings.push((kept.len(), kept.len() + len));
+        }
+        if comment && !doc {
             kept.extend(
                 rest[..len]
                     .chars()
@@ -148,7 +203,12 @@ pub fn blank_comments(lean_code: &str) -> String {
         }
         index += len;
     }
-    kept
+    let verbatim = kept.len();
+    Scanned {
+        kept,
+        strings,
+        verbatim,
+    }
 }
 
 /// Whether `lean_code` ends inside a comment or a string.
@@ -336,6 +396,48 @@ pub fn imports(code: &str) -> Vec<Import> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_text_drops_comments_trailing_spaces_and_blank_lines_outside_strings() {
+        let code = "-- a note\ndef a := 1   \n\n  \n/- a block\n   comment -/\ndef b := 2 -- why\r\n \r\ndef c := 3\n";
+        assert_eq!(key_text(code), "def a := 1\ndef b := 2\ndef c := 3");
+        let doc = "/-- code: f -/\ndef f := 1\n";
+        assert_eq!(key_text(doc), doc.trim_end());
+        assert_ne!(key_text(doc), key_text(&doc.replace("/--", "/- ")));
+        let indented = "theorem t : True := by\n  trivial\n";
+        assert_eq!(key_text(indented), "theorem t : True := by\n  trivial");
+    }
+
+    #[test]
+    fn a_key_text_keeps_the_blanks_lean_refuses() {
+        for code in [
+            "def a := 1\t\n",
+            "def a := 1\n\t\n",
+            "def a := 1\r  \n",
+            "def a := 1\r",
+        ] {
+            assert_ne!(key_text(code), key_text("def a := 1\n"), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_text_keeps_a_string_after_a_comment_with_wide_characters() {
+        let wide = |inner: &str| key_text(&format!("/- →→→→→→ -/\ndef s := \"{inner}\"\n"));
+        assert_ne!(wide("a\n\nb"), wide("a\nb"));
+    }
+
+    #[test]
+    fn a_key_text_keeps_every_space_inside_a_string() {
+        let code = "def s := \"a  \n\n  b \"  \ndef t := 1\n";
+        assert_eq!(key_text(code), "def s := \"a  \n\n  b \"\ndef t := 1");
+        let raw = "def r := r#\"x\n\n\"#\n\n-- after\n";
+        assert_eq!(
+            key_text(raw),
+            "def r := r#\"x\n\n\"#\n\n-- after\n".trim_end_matches('\n')
+        );
+        let other = "def u := 1\u{a0}\n";
+        assert_eq!(key_text(other), "def u := 1\u{a0}");
+    }
 
     #[test]
     fn an_import_inside_a_comment_is_not_one() {

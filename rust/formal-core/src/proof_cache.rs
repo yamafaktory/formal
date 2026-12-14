@@ -154,8 +154,8 @@ pub fn cache_key(function_code: &str, kind: &str, formal: &str) -> String {
 ///
 /// A key from [`cache_key`] digests a framed payload, which starts with a
 /// digit. This payload starts with a word, so no inline property can claim the
-/// key of a spec property. The spec is digested as written, since a space
-/// inside a Lean string is meaning.
+/// key of a spec property. The spec comes as `LeanSpec::key_source` gives it,
+/// which keeps every space inside a Lean string, since that space is meaning.
 #[must_use]
 pub fn lean_spec_key(spec: &str, id: &str) -> String {
     sha256_hex(&format!("lean-spec:{}", framed(&[spec, id])))
