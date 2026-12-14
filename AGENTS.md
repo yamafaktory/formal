@@ -301,6 +301,14 @@ defines a `Testable` instance for `∀ x ∈ l`, and draws half of the values of
 the spec lists `<Type>.samples` for from that list. formal runs it when the session
 opens and caches each answer Lean gave. A refuted property stays work.
 
+`formal check` also searches the goals a failed proof leaves. Lean's text of a goal drops the types
+of its coercions and numerals, so `LeanSpec::typed_goals` runs the proof again with both printed.
+`formal_core::goals` reads the goals from that `unsolved goals` error and binds each hypothesis in
+front of the goal. `LeanSpec::goal_search` searches them all in one file, with `autoImplicit` off,
+so a name the proof defines makes the line fail rather than become a variable. A goal that Plausible refutes becomes a
+`DeadEnd` on `Session::dead_ends`, and `formal check` prints it in place of the hint. A goal whose
+text the screen flags is not searched.
+
 `formal-service/tests/spec_sessions.rs` checks every proof of every spec in `spec/`
 through a session, and holds the check to proofs that try to cheat.
 `formal-lean/tests/spec.rs` runs that evaluation on each spec and compares the Rust with

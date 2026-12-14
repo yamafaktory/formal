@@ -4,6 +4,7 @@
 //! that can be held to a fixture, and the fixtures it is held to were recorded
 //! from the Python implementation this replaces.
 
+pub mod goals;
 pub mod guide;
 pub mod hints;
 pub mod lean_spec;

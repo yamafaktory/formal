@@ -35,6 +35,7 @@ use formal_service::{
     cache::ProofCache,
     checker::{
         Checker,
+        Outcome,
         Verifier,
     },
     session::{
@@ -43,6 +44,7 @@ use formal_service::{
         Session,
         Sessions,
         accepted_key,
+        dead_ends,
     },
 };
 use support::Shared;
@@ -1296,6 +1298,124 @@ mod searching {
             }),
             ..Fake::default()
         }
+    }
+
+    const SPLIT: &str =
+        "unsolved goals\ncase left\nn : Nat\n⊢ double n % 2 = 0\n\ncase right\nn : Nat\n⊢ n = 5";
+
+    fn goals_answering(spec: &LeanSpec, said: &[(&str, &str)]) -> Fake {
+        let goals: Vec<&str> = said.iter().map(|(goal, _)| *goal).collect();
+        let search = spec.goal_search(&goals);
+        let output: Vec<String> = said
+            .iter()
+            .zip(&search.lines)
+            .map(|((_, data), (_, line))| {
+                json!({ "severity": "error", "data": data, "pos": { "line": line, "column": 0 } })
+                    .to_string()
+            })
+            .collect();
+        Fake {
+            answers: vec![(
+                search.lean_code,
+                LeanResult {
+                    output: output.join("\n"),
+                    ..LeanResult::default()
+                },
+            )],
+            ..Fake::default()
+        }
+    }
+
+    fn rerunning(mut fake: Fake, spec: &LeanSpec, failed: &[Outcome]) -> Fake {
+        fake.answers.extend(failed.iter().map(|outcome| {
+            (
+                spec.typed_goals(&outcome.id, &outcome.lean_code),
+                LeanResult {
+                    errors: vec![LeanError {
+                        severity: "error".to_string(),
+                        data: outcome.error.clone(),
+                        ..LeanError::default()
+                    }],
+                    ..LeanResult::default()
+                },
+            )
+        }));
+        fake
+    }
+
+    #[test]
+    fn a_false_goal_a_failed_proof_leaves_is_a_dead_end_and_the_answer_is_kept() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let fake = goals_answering(
+            &spec,
+            &[
+                (
+                    "∀ (n : Nat), double n % 2 = 0",
+                    "Unable to find a counter-example",
+                ),
+                ("∀ (n : Nat), n = 5", FOUND),
+            ],
+        );
+        let failed = [Outcome::rejected("Demo.double_odd", "", SPLIT, "")];
+        let fake = rerunning(fake, &spec, &failed);
+        let found = dead_ends(&fake, &cache, &spec, &failed);
+        let [dead] = found.as_slice() else {
+            panic!("one dead end, got {found:?}");
+        };
+        assert_eq!(dead.id, "Demo.double_odd");
+        assert_eq!(
+            dead.to_string(),
+            "dead end: case right fails for n := 0 (0 = 1 does not hold). No tactic proves it, so go back to the step that made it."
+        );
+        let again = Fake::default();
+        assert_eq!(dead_ends(&again, &cache, &spec, &failed), found);
+        assert_eq!(*again.calls.lock(), 0);
+    }
+
+    #[test]
+    fn goals_without_a_case_are_named_by_their_place() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = lean_spec(&dir);
+        let fake = goals_answering(
+            &spec,
+            &[
+                ("∀ (n : Nat), n = 4", FOUND),
+                ("∀ (n : Nat), n = 5", FOUND),
+                ("∀ (n : Nat), n = 6", FOUND),
+            ],
+        );
+        let two = "unsolved goals\nn : Nat\n⊢ n = 4\n\nn : Nat\n⊢ n = 5";
+        let one = "unsolved goals\nn : Nat\n⊢ n = 6";
+        let failed = [
+            Outcome::rejected("Demo.double_odd", "", two, ""),
+            Outcome::rejected("Demo.double_mono", "", one, ""),
+        ];
+        let fake = rerunning(fake, &spec, &failed);
+        let goals: Vec<String> = dead_ends(&fake, &cache(&dir), &spec, &failed)
+            .into_iter()
+            .map(|dead| format!("{} {}", dead.id, dead.goal))
+            .collect();
+        assert_eq!(
+            goals,
+            [
+                "Demo.double_odd goal 1",
+                "Demo.double_odd goal 2",
+                "Demo.double_mono the goal"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_goal_whose_text_runs_code_is_never_searched() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = lean_spec(&dir);
+        let error = "unsolved goals\n⊢ IO.println \"x\" = pure ()";
+        let failed = [Outcome::rejected("Demo.double_odd", "", error, "")];
+        let fake = rerunning(Fake::default(), &spec, &failed);
+        assert_eq!(dead_ends(&fake, &cache(&dir), &spec, &failed), []);
+        assert_eq!(*fake.seen.lock(), [spec.typed_goals("Demo.double_odd", "")]);
     }
 
     #[test]

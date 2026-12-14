@@ -52,6 +52,7 @@ Each line of the answer is one thing to do:
 - `inputs too few` names a change to the model that gives the same answers on every input. Add an input where that change answers differently.
 - `too weak` names a change to the model that the property still accepts. The inputs tell that change apart, so the comparison with the code already rejects it on those inputs. Strengthen the property only when it must rule the change out on every input. Otherwise leave it.
 - `` `%` with no guard ``, `` `/` with no guard `` and `Nat subtraction stops at 0` mark operations that Lean totalizes. Check what the code does there, and guard the operation or add an input that reaches it.
+- `dead end` under a failed proof names a goal it leaves and values that make the goal false. No tactic proves a false goal. Go back to the step that made it, such as the wrong side of an `∨`, a wrong witness or a lemma that does not fit.
 - `· … no proof` names the file and the theorem to write.
 - `· … compare` gives the inputs. Run the real code on each one, in order, and save the answers as `{"Ring.wrap": [1, 2, 0, -2, -1]}`. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json` on each run: formal does not remember it. `--inputs <file>` writes the inputs to a file.
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.

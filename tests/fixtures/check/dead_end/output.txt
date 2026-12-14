@@ -1,0 +1,6 @@
+✗ Pick.doubled_or_empty  proofs/Pick/doubled_or_empty.lean:1:63
+    unsolved goals
+    l : List Nat
+    ⊢ l = []
+  dead end: the goal fails for l := [0] ([0] = [] does not hold). No tactic proves it, so go back to the step that made it.
+0 of 1 properties hold

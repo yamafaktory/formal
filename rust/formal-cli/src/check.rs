@@ -39,6 +39,7 @@ use formal_service::{
         TraceError,
         accepted_key,
         check_traces,
+        dead_ends,
         refusal,
         rejection,
     },
@@ -188,6 +189,11 @@ fn check(
     let mut outcomes = session
         .check(&checker, &state.cache, &submitted)
         .map_err(|e| e.to_string())?;
+    session.dead_ends = session
+        .lean_spec
+        .as_ref()
+        .map(|spec| dead_ends(&state.runner, &state.cache, spec, &outcomes))
+        .unwrap_or_default();
     let missing: Vec<String> = files
         .iter()
         .filter(|proof| !proof.found)
@@ -450,7 +456,15 @@ fn property<'a>(
     };
     lines.push(format!("✗ {id}  {place}"));
     lines.extend(failed.error.lines().map(|line| format!("    {line}")));
-    if failed.hint.is_empty() {
+    let before = lines.len();
+    lines.extend(
+        session
+            .dead_ends
+            .iter()
+            .filter(|dead| dead.id == id)
+            .map(|dead| format!("  {dead}")),
+    );
+    if failed.hint.is_empty() || lines.len() > before {
         return;
     }
     if hints.contains(&failed.hint.as_str()) {
@@ -566,6 +580,7 @@ mod tests {
         property::PropertySpec,
     };
     use formal_service::session::{
+        DeadEnd,
         Departure,
         Idle,
         Interpreted,
@@ -620,6 +635,7 @@ mod tests {
             reached: Vec::new(),
             unreached: Vec::new(),
             stopped: Vec::new(),
+            dead_ends: Vec::new(),
             symbolic: Vec::new(),
             learned: Vec::new(),
             too_few: Vec::new(),
@@ -764,6 +780,30 @@ mod tests {
             report.ends_with("\n0 of 2 properties hold, 1 held only up to a depth"),
             "{report}"
         );
+    }
+
+    #[test]
+    fn a_dead_end_is_shown_under_its_failed_proof() {
+        let mut session = session(&["R.p"]);
+        session.dead_ends.push(DeadEnd {
+            id: "R.p".to_string(),
+            goal: "case right".to_string(),
+            refutation: Refutation {
+                id: "∀ (l : List Nat), l = []".to_string(),
+                counterexample: vec!["l := [0]".to_string()],
+                issue: "[0] = [] does not hold".to_string(),
+            },
+        });
+        let failed = Outcome::rejected("R.p", "", "unsolved goals", "Close each one.");
+        let report = render(&session, &[failed], None, None, &[file("R.p", true)], None);
+        assert!(
+            report.contains(
+                "\n    unsolved goals\n  dead end: case right fails for l := [0] ([0] = [] does \
+                 not hold). No tactic proves it, so go back to the step that made it.\n"
+            ),
+            "{report}"
+        );
+        assert!(!report.contains("Close each one."), "{report}");
     }
 
     #[test]

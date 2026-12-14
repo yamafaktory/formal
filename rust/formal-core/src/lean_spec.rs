@@ -99,6 +99,11 @@ const INDUCTION_TRIES: u32 = 1_000;
 
 const SEED: u32 = 0;
 
+const TYPED_GOALS: [&str; 2] = [
+    "set_option pp.numericTypes true",
+    "set_option pp.coercions.types true",
+];
+
 const INDUCTION_HELPERS: &str = "namespace FormalInductive
 
 def search {σ α : Type} (draw : Plausible.Gen σ) (step : σ → α → σ) (actions : List α)
@@ -2165,11 +2170,42 @@ impl LeanSpec {
     /// The cache key of the search for a counterexample to the property `id`.
     #[must_use]
     pub fn search_key(&self, id: &str) -> String {
+        self.line_key(&self.search_line(id))
+    }
+
+    /// The cache key of the search for a counterexample to a goal a failed proof leaves.
+    #[must_use]
+    pub fn goal_key(&self, goal: &str) -> String {
+        self.line_key(&self.goal_line(goal))
+    }
+
+    fn line_key(&self, line: &str) -> String {
         let helpers = std::iter::once(SEARCH_HELPERS.to_string())
             .chain(self.derived())
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_search_key(&self.source, &helpers, &self.search_line(id))
+        lean_spec_search_key(&self.source, &helpers, line)
+    }
+
+    /// The file that checks `proof` against the property `id` and prints each coercion and
+    /// numeral with its type, so that a goal the proof leaves reads back as the same goal.
+    #[must_use]
+    pub fn typed_goals(&self, id: &str, proof: &str) -> String {
+        let composed = self.compose(id, proof);
+        let mut lines: Vec<&str> = composed.lean_code.split('\n').collect();
+        let at = usize::try_from(composed.offset)
+            .unwrap_or(usize::MAX)
+            .min(lines.len());
+        lines.splice(at..at, TYPED_GOALS);
+        lines.join("\n")
+    }
+
+    fn goal_line(&self, goal: &str) -> String {
+        format!(
+            "set_option autoImplicit false in open FormalRefute in open {} in example : {goal} := by \
+             plausible (config := {{ randomSeed := some {SEED} }})",
+            self.namespace
+        )
     }
 
     fn search_line(&self, id: &str) -> String {
@@ -2682,14 +2718,29 @@ impl LeanSpec {
     /// those samples. Each search is one line, and Lean answers it on that line.
     #[must_use]
     pub fn search(&self, ids: &[&str]) -> Search {
+        self.searching(
+            ids.iter()
+                .map(|id| ((*id).to_string(), self.search_line(id))),
+        )
+    }
+
+    /// The file that searches each goal for a counterexample, one goal per line. Each goal is
+    /// a proposition, which also names its line.
+    #[must_use]
+    pub fn goal_search(&self, goals: &[&str]) -> Search {
+        self.searching(
+            goals
+                .iter()
+                .map(|goal| ((*goal).to_string(), self.goal_line(goal))),
+        )
+    }
+
+    fn searching(&self, commands: impl Iterator<Item = (String, String)>) -> Search {
         let mut lines = self.plausible_prelude(None);
         let mut searched = Vec::new();
-        for id in ids {
-            lines.push(self.search_line(id));
-            searched.push((
-                (*id).to_string(),
-                u32::try_from(lines.len()).unwrap_or(u32::MAX),
-            ));
+        for (id, line) in commands {
+            lines.push(line);
+            searched.push((id, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
         }
         Search {
             lean_code: format!("{}\n", lines.join("\n")),
