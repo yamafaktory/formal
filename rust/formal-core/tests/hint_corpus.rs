@@ -35,7 +35,7 @@ const FALLBACK: &str = "unmatched";
 /// branches have an internal fallback for the shape they could not parse.
 /// Anything else sharing a hint means a sample is being answered by the wrong
 /// branch, which is how a reordering hides a bug.
-const EXPECTED_GROUPS: [&[&str]; 6] = [
+const EXPECTED_GROUPS: [&[&str]; 7] = [
     &["app_mismatch_bare", "app_mismatch_option_same_inner"],
     &[
         "forward_pattern",
@@ -53,6 +53,7 @@ const EXPECTED_GROUPS: [&[&str]; 6] = [
         "unknown_identifier_unquoted",
         "unknown_tactic",
     ],
+    &["keyword_as_field_name", "keyword_as_parameter_name"],
     &["simp_no_progress", "simp_no_progress_in_backticks"],
 ];
 
@@ -63,6 +64,19 @@ struct Case {
     error: Option<String>,
     /// What the advice said when this was recorded.
     hint: String,
+    /// Whether Lean gave the diagnostic on a spec, which only a rule marked `spec` answers.
+    #[serde(default)]
+    spec: bool,
+}
+
+impl Case {
+    fn advised(&self, table: &Table, error: &str) -> String {
+        if self.spec {
+            table.spec_hint_for(error).unwrap_or_default()
+        } else {
+            table.hint_for(error)
+        }
+    }
 }
 
 fn corpus() -> BTreeMap<String, Case> {
@@ -78,7 +92,7 @@ fn table() -> &'static Table {
 
 #[test]
 fn the_corpus_is_the_size_it_was_measured_at() {
-    assert_eq!(corpus().len(), 61);
+    assert_eq!(corpus().len(), 63);
 }
 
 #[test]
@@ -90,7 +104,7 @@ fn every_recorded_error_still_produces_its_recorded_hint() {
         .filter(|(_, case)| {
             case.error
                 .as_ref()
-                .is_some_and(|error| table.hint_for(error) != case.hint)
+                .is_some_and(|error| case.advised(table, error) != case.hint)
         })
         .map(|(name, _)| name)
         .collect();

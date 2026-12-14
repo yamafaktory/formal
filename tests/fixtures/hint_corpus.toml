@@ -438,3 +438,15 @@ hint = '''Mathlib, or a package that comes with it, is not installed here. Run `
 [unknown_tactic]
 error = 'unknown tactic'
 hint = 'That name does not exist in what the file imports. If it comes from Mathlib, as `norm_num` and `not_lt` do, it needs `import Mathlib` at the top. Otherwise do not guess lemma names. Instead prove the goal with `simp`, `omega`, `decide`, `rfl`, or by unfolding the definition and casing on the structure.'
+
+[keyword_as_field_name]
+# Lean 4.36.0 on `structure S where` with the fields `day : Nat` and `at : Nat`.
+spec = true
+error = "unexpected token 'at'; expected command"
+hint = '''The token in the error is a Lean keyword. A keyword such as `at`, `from`, `have`, `show`, `by`, `fun`, `end`, `in`, `do`, `with` or `where` cannot name a field, a parameter or a constructor argument. When you chose it as a name, rename it.'''
+
+[keyword_as_parameter_name]
+# Lean 4.36.0 on `def f (from : Nat) : Nat := 0`.
+spec = true
+error = "unexpected token 'from'; expected '_' or identifier"
+hint = '''The token in the error is a Lean keyword. A keyword such as `at`, `from`, `have`, `show`, `by`, `fun`, `end`, `in`, `do`, `with` or `where` cannot name a field, a parameter or a constructor argument. When you chose it as a name, rename it.'''

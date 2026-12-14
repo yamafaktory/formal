@@ -104,6 +104,12 @@ all = ["the axiom check formal appends"]
 hint = '''Lean stopped before the end of the file, so nothing after that point was checked. Remove `#exit`, close every `/-` comment, and do not end the file with `set_option ... in` or `open ... in` without a declaration after it.'''
 
 [[rule]]
+id = "keyword_as_name"
+spec = true
+any = [["unexpected token 'at'"], ["unexpected token 'from'"], ["unexpected token 'have'"], ["unexpected token 'show'"], ["unexpected token 'by'"], ["unexpected token 'fun'"], ["unexpected token 'end'"], ["unexpected token 'in'"], ["unexpected token 'do'"], ["unexpected token 'then'"], ["unexpected token 'else'"], ["unexpected token 'if'"], ["unexpected token 'let'"], ["unexpected token 'match'"], ["unexpected token 'with'"], ["unexpected token 'where'"], ["unexpected token 'open'"], ["unexpected token 'export'"], ["unexpected token 'instance'"], ["unexpected token 'class'"], ["unexpected token 'example'"], ["unexpected token 'return'"], ["unexpected token 'local'"], ["unexpected token 'for'"], ["unexpected token 'mut'"], ["unexpected token 'deriving'"], ["unexpected token 'section'"], ["unexpected token 'namespace'"], ["unexpected token 'theorem'"], ["unexpected token 'def'"], ["unexpected token 'structure'"], ["unexpected token 'calc'"], ["unexpected token 'using'"], ["unexpected token 'private'"], ["unexpected token 'protected'"]]
+hint = '''The token in the error is a Lean keyword. A keyword such as `at`, `from`, `have`, `show`, `by`, `fun`, `end`, `in`, `do`, `with` or `where` cannot name a field, a parameter or a constructor argument. When you chose it as a name, rename it.'''
+
+[[rule]]
 id = "string_literal_length"
 all = ["unsolved goals", ".length", "< \""]
 hint = '''Each case has a remaining goal of the form `0 < "literal".length` — these are closed concrete propositions (no free variables), so use `decide` or `norm_num` to close them. Add `· decide` (or `· norm_num`) after each case branch, or add `all_goals decide` at the end to close all such goals at once. Do NOT use `omega` — it cannot evaluate un-reduced string literal lengths.'''

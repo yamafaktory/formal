@@ -87,7 +87,8 @@ const EXPLORATION_IMPORT: &str = "Std.Data.HashSet";
 
 const EXPLORATION_MARK: &str = "formal-bounded";
 
-const STATE_BUDGET: u32 = 100_000;
+/// How many states a walk in the interpreter visits.
+pub const STATE_BUDGET: u32 = 100_000;
 
 /// How many states a native walk visits when the spec defines no `states`.
 pub const NATIVE_BUDGET: u32 = 2_000_000;
@@ -126,7 +127,8 @@ const EXPLORATION_HELPERS: &str = "namespace FormalBounded
 def complete {α : Type} (actions : List α) (_ : ∀ a, a ∈ actions) : List α := actions
 
 def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (holds : σ → Bool) (depth budget : Nat) : Option (List α) × Array (List α) × Nat := Id.run do
+    (holds : σ → Bool) (depth budget : Nat) (progress : Option String) :
+    Option (List α) × Array (List α) × Nat := Id.run do
   if !holds init then return (some [], #[[]], 0)
   let mut seen : Std.HashSet σ := (∅ : Std.HashSet σ).insert init
   let mut found : Array (List α) := #[[]]
@@ -143,18 +145,21 @@ def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α →
           if !holds t then return (some (trace ++ [a]), found, completed)
           if seen.size > budget then return (none, found, completed)
           next := next.push (t, trace ++ [a])
-    frontier := next
     completed := completed + 1
+    frontier := match progress with
+      | some mark => dbgTrace s!\"{mark} bounded {completed} {found.size}\" fun _ => next
+      | none => next
   return (none, found, completed)
 
 def explore {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (holds : σ → Bool) (depth budget : Nat) : Option (List α) × Nat × Nat :=
-  let (violation, found, completed) := walk init step actions holds depth budget
+    (holds : σ → Bool) (depth budget : Nat) (progress : Option String) :
+    Option (List α) × Nat × Nat :=
+  let (violation, found, completed) := walk init step actions holds depth budget progress
   (violation, found.size, completed)
 
 def traces {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
     (depth budget : Nat) : List (List α) :=
-  (walk init step actions (fun _ => true) depth budget).2.1.toList
+  (walk init step actions (fun _ => true) depth budget none).2.1.toList
 
 def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Nat × Nat → String
   | (some trace, _, _) => s!\"{mark} {id} falsified {reprStr trace}\"
@@ -2204,14 +2209,21 @@ impl LeanSpec {
         actions: &Actions,
         invariant: &str,
         budget: &str,
+        native: bool,
     ) -> String {
         let namespace = &self.namespace;
         let depth = &machine.depth;
         let (instance, decided) = self.decision(invariant);
+        let id = format!("{namespace}.{invariant}.{ALWAYS}");
+        let progress = if native {
+            format!("(some \"{EXPLORATION_MARK} {id}\")")
+        } else {
+            "none".to_string()
+        };
         format!(
             "{instance}\n\
-             #eval IO.println (FormalBounded.report \"{EXPLORATION_MARK}\" \"{namespace}.{invariant}.{ALWAYS}\" \
-             (FormalBounded.explore {namespace}.init {namespace}.step {} {decided} {depth} {budget}))",
+             #eval IO.println (FormalBounded.report \"{EXPLORATION_MARK}\" \"{id}\" \
+             (FormalBounded.explore {namespace}.init {namespace}.step {} {decided} {depth} {budget} {progress}))",
             actions.expression()
         )
     }
@@ -2391,10 +2403,10 @@ impl LeanSpec {
             .find(|liveness| liveness.name == name)
     }
 
-    fn exploration_line(&self, id: &str, budget: &str) -> Option<String> {
+    fn exploration_line(&self, id: &str, budget: &str, native: bool) -> Option<String> {
         let (machine, actions) = self.explored()?;
         if let Some(invariant) = self.invariant_of(id) {
-            return Some(self.exploration_of(machine, actions, invariant, budget));
+            return Some(self.exploration_of(machine, actions, invariant, budget, native));
         }
         if let Some(goal) = self.reachable_of(id) {
             return Some(self.reach_of(machine, actions, id, goal, budget));
@@ -2426,7 +2438,7 @@ impl LeanSpec {
             STATE_BUDGET
         };
         let line = self
-            .exploration_line(id, &budget.to_string())
+            .exploration_line(id, &budget.to_string(), native)
             .unwrap_or_default();
         let helpers = self.exploration_helpers().join("\n");
         lean_spec_search_key(&self.source, &helpers, &format!("bounded:{line}"))
@@ -2490,6 +2502,7 @@ impl LeanSpec {
         &self,
         ids: &[&str],
         budget: &str,
+        native: bool,
     ) -> (Vec<String>, Vec<(String, String)>) {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
@@ -2501,7 +2514,12 @@ impl LeanSpec {
         prelude.extend(self.exploration_helpers());
         let lines = ids
             .iter()
-            .filter_map(|id| Some(((*id).to_string(), self.exploration_line(id, budget)?)))
+            .filter_map(|id| {
+                Some((
+                    (*id).to_string(),
+                    self.exploration_line(id, budget, native)?,
+                ))
+            })
             .collect();
         (prelude, lines)
     }
@@ -2509,7 +2527,7 @@ impl LeanSpec {
     /// The file that explores the machine to its depth, once for each property in `ids`.
     #[must_use]
     pub fn exploration(&self, ids: &[&str]) -> Exploration {
-        let (mut lines, explored) = self.exploration_parts(ids, &STATE_BUDGET.to_string());
+        let (mut lines, explored) = self.exploration_parts(ids, &STATE_BUDGET.to_string(), false);
         let (ids, walks): (Vec<String>, Vec<String>) = explored.into_iter().unzip();
         lines.extend(walks);
         Exploration {
@@ -2539,7 +2557,7 @@ impl LeanSpec {
         if !self.compiles() {
             return None;
         }
-        let (mut lines, explored) = self.exploration_parts(ids, "budget");
+        let (mut lines, explored) = self.exploration_parts(ids, "budget", true);
         let mut printed = Vec::new();
         let mut found = Vec::new();
         for (at, (id, line)) in explored.into_iter().enumerate() {
@@ -4587,10 +4605,11 @@ mod tests {
             program.lean_code
         );
         assert!(
-            program.lean_code.contains(" 10 budget))")
-                && program
-                    .lean_code
-                    .contains("let budget := told.toNat?.getD 2000000\n"),
+            program.lean_code.contains(
+                " 10 budget (some \"formal-bounded Counter.count_below_three.always\")))"
+            ) && program
+                .lean_code
+                .contains("let budget := told.toNat?.getD 2000000\n"),
             "{}",
             program.lean_code
         );
@@ -4796,7 +4815,7 @@ mod tests {
                 .contains("deriving instance Hashable for Counter.State")
         );
         assert!(exploration.lean_code.contains(
-            "(FormalBounded.explore Counter.init Counter.step (FormalBounded.complete [Counter.Action.inc, Counter.Action.reset] (by intro a; cases a <;> simp)) (fun s => decide (Counter.count_below_three s)) 10 100000))"
+            "(FormalBounded.explore Counter.init Counter.step (FormalBounded.complete [Counter.Action.inc, Counter.Action.reset] (by intro a; cases a <;> simp)) (fun s => decide (Counter.count_below_three s)) 10 100000 none))"
         ));
         let read = read_exploration(
             &exploration,

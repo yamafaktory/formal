@@ -206,6 +206,8 @@ struct Rule {
     equals: Option<String>,
     #[serde(default)]
     lower: bool,
+    #[serde(default)]
+    spec: bool,
     hint: Option<String>,
     hint_ref: Option<String>,
     handler: Option<HandlerName>,
@@ -388,7 +390,8 @@ impl Table {
     #[must_use]
     pub fn matched_rule_ids(&self, data: &str) -> BTreeSet<String> {
         let mut fired = BTreeSet::new();
-        self.lookup(data, &mut fired);
+        self.first(data, false, &mut fired);
+        self.first(data, true, &mut fired);
         fired
     }
 
@@ -406,16 +409,26 @@ impl Table {
         found
     }
 
+    /// The advice for a diagnostic Lean gave on a spec, when the rule that claims it is
+    /// marked `spec`. The other rules speak about proofs.
+    #[must_use]
+    pub fn spec_hint_for(&self, data: &str) -> Option<String> {
+        self.first(data, true, &mut BTreeSet::new())
+    }
+
     fn lookup(&self, data: &str, fired: &mut BTreeSet<String>) -> String {
-        for rule in &self.rules {
-            if rule.matches(data) {
+        self.first(data, false, fired)
+            .unwrap_or_else(|| self.fallback.clone())
+    }
+
+    fn first(&self, data: &str, spec: bool, fired: &mut BTreeSet<String>) -> Option<String> {
+        self.rules
+            .iter()
+            .filter(|rule| rule.spec == spec && rule.matches(data))
+            .find_map(|rule| {
                 fired.insert(rule.id.clone());
-                if let Some(hint) = self.answer(rule, data, fired) {
-                    return hint;
-                }
-            }
-        }
-        self.fallback.clone()
+                self.answer(rule, data, fired)
+            })
     }
 
     fn answer(&self, rule: &Rule, data: &str, fired: &mut BTreeSet<String>) -> Option<String> {
@@ -700,6 +713,42 @@ mod tests {
         let table = Table::parse("version = 1\nfallback = 'x'\n[[rule]]\nid = 'a'\nlower = true\nall = ['boom']\nhint = 'b'")
             .expect("the table is valid");
         assert_eq!(table.hint_for("BOOM"), "b");
+    }
+
+    #[test]
+    fn a_keyword_in_a_proof_gets_no_advice_about_names() {
+        let table = Table::shipped().expect("the shipped table is valid");
+        let error = "unexpected token 'at'; expected command";
+        assert_eq!(table.hint_for(error), table.fallback);
+        assert!(table.spec_hint_for(error).is_some());
+    }
+
+    #[test]
+    fn only_a_rule_marked_spec_answers_a_spec_refusal() {
+        let table = Table::parse(
+            "version = 1\nfallback = 'x'\n[[rule]]\nid = 'a'\nall = ['word']\nspec = true\nhint = 'rename it'\n\
+             [[rule]]\nid = 'b'\nall = ['proof']\nhint = 'prove it'",
+        )
+        .expect("the table is valid");
+        assert_eq!(table.spec_hint_for("a word").as_deref(), Some("rename it"));
+        assert_eq!(table.spec_hint_for("a proof"), None);
+        assert_eq!(table.spec_hint_for("nothing"), None);
+        assert_eq!(table.hint_for("a word"), "x");
+    }
+
+    #[test]
+    fn a_proof_rule_and_a_spec_rule_answer_apart_whatever_their_order() {
+        let table = Table::parse(
+            "version = 1\nfallback = 'x'\n[[rule]]\nid = 'a'\nall = ['word']\nspec = true\nhint = 'rename it'\n\
+             [[rule]]\nid = 'b'\nall = ['word']\nhint = 'prove it'",
+        )
+        .expect("the table is valid");
+        assert_eq!(table.spec_hint_for("a word").as_deref(), Some("rename it"));
+        assert_eq!(table.hint_for("a word"), "prove it");
+        assert_eq!(
+            table.matched_rule_ids("a word"),
+            BTreeSet::from(["a".to_string(), "b".to_string()])
+        );
     }
 
     #[test]
