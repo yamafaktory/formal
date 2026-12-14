@@ -510,7 +510,8 @@ work under `<Namespace>.<name>`, here `Pystr.rstrip_idempotent`. Its proof leave
 spec out and declares `theorem Pystr.rstrip_idempotent.holds : Pystr.rstrip_idempotent`.
 **formal** puts the spec before the proof and holds the proof to the spec's own statement.
 A proof that redefines a name of the spec fails. The cache key covers the whole spec, so
-an edit to the spec sends every property back as work.
+an edit to the spec sends every property back as work. A comment, a blank line or a space at
+the end of a line moves no key, since Lean reads the spec the same way without it.
 
 A spec can reuse another spec's definitions. `import Spec.Pystr` in its header makes **formal**
 read `Pystr.lean` from the directory of the spec the session opens on, and put it before the

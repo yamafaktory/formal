@@ -36,7 +36,9 @@ unsafe in Rust 2024, and every constructor already takes a `resolve(&Env)`.
 `formal_core::pystr` exists because the frozen fixtures were recorded from
 Python. Its idea of whitespace and of a line boundary is the specification for
 anything the cache key touches — reaching for `str::lines` or
-`char::is_whitespace` instead is how the keys move.
+`char::is_whitespace` instead is how the keys move. A key of a Lean spec
+follows Lean's blanks instead (`lean_text::key_text`): Lean reads a tab, a form feed or a
+Unicode space as text, so dropping one would keep a key that must move.
 
 ## The files that judge changes
 
@@ -113,7 +115,10 @@ formal checks a spec itself: `POST /session` with `{"spec": path}`.
 header line `import Spec.<Name>` reads `<Name>.lean` from the directory of the spec the
 session opens on, for nested imports too.
 `LeanSpec::source` is what Lean reads: the imported specs in dependency order, then
-the spec, under one header of their real imports. Every cache key digests the source. The
+the spec, under one header of their real imports. Every cache key digests
+`LeanSpec::key_source`: the source without its comments, its trailing spaces and its blank
+lines, except inside a string (`lean_text::key_text`). A key that digests a file formal built
+from the spec digests it through `key_text` too. The
 composed file ends with `#formal_holds "<id>"`, which finds `<id>.holds` by name and
 requires its type to be the property. Like `#formal_audit`, it is defined in the
 `FormalAudit` module (`formal-lean/lean/FormalAudit.lean`). Every check imports it through

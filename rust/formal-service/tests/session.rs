@@ -1187,7 +1187,10 @@ mod comparing {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
         let spec = lean_spec(&dir);
-        cache.save(&accepted_key(&spec.source), &json!({ "accepted": true }));
+        cache.save(
+            &accepted_key(&spec.key_source()),
+            &json!({ "accepted": true }),
+        );
         let refused = Sessions::default().open_spec(&Fake::rejecting(), &cache, spec);
         assert!(
             matches!(refused, Err(CompareError::Evaluation(ref why)) if why == "unsolved goals"),

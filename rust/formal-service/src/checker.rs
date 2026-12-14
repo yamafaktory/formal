@@ -895,7 +895,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         invariants: &[&str],
         kind: Clauses,
     ) -> Settled<Vec<String>> {
-        let key = format!("{}\n{}", invariants.join(" "), spec.source);
+        let key = format!("{}\n{}", invariants.join(" "), spec.key_source());
         let known = self
             .assumed
             .lock()
