@@ -138,6 +138,52 @@ theorem leadsTo_of_measure {σ α : Type} {init : σ} {step : σ → α → σ} 
   obtain ⟨j, _, hd⟩ := drop (μ (states init step run n) + 1)
   omega
 
+inductive Table (β : Type) where
+  | leaf
+  | node (left : Table β) (entry : β) (right : Table β)
+
+def Table.get {β : Type} (default : β) : Table β → Nat → β
+  | .leaf, _ => default
+  | .node left entry right, i =>
+    if i = 0 then entry
+    else if i % 2 = 1 then left.get default (i / 2)
+    else right.get default (i / 2 - 1)
+
+theorem leadsTo_of_ranks {σ α : Type} {init : σ} {step : σ → α → σ} {p q : σ → Prop}
+    {assumed : (Nat → α) → Prop} (a : α) (fairness : ∀ run, assumed run → fair a run)
+    (possible : ∃ run, assumed run) (n : Nat) (r : Nat → σ) (next : Nat → α → Nat)
+    (rank : Nat → Nat) (starts : 0 < n ∧ r 0 = init)
+    (closed : ∀ i, i < n → ∀ b, next i b < n ∧ step (r i) b = r (next i b))
+    (kept : ∀ i, i < n → ∀ b, p (r i) → ¬ q (r i) →
+      q (r (next i b)) ∨ (p (r (next i b)) ∧ rank (next i b) ≤ rank i))
+    (helps : ∀ i, i < n → p (r i) → ¬ q (r i) →
+      q (r (next i a)) ∨ (p (r (next i a)) ∧ rank (next i a) < rank i)) :
+    leadsTo init step assumed p q := by
+  have indexed : ∀ run k, states 0 next run k < n ∧
+      states init step run k = r (states 0 next run k) := by
+    intro run k
+    induction k with
+    | zero => exact ⟨starts.1, starts.2.symm⟩
+    | succ k ih =>
+      obtain ⟨hk, hs⟩ := ih
+      obtain ⟨hn, he⟩ := closed _ hk (run k)
+      refine ⟨hn, ?_⟩
+      show step (states init step run k) (run k) = r (next (states 0 next run k) (run k))
+      rw [hs, he]
+  have lifted : leadsTo 0 next assumed (fun i => p (r i)) (fun i => q (r i)) :=
+    leadsTo_of_measure (inv := fun i => i < n) a fairness possible
+      (always_of_inductive starts.1 (fun i b h => (closed i h b).1)) rank
+      (fun i b hi hp hq => kept i hi b hp hq) (fun i hi hp hq => helps i hi hp hq)
+  refine ⟨possible, fun run hr k hp => ?_⟩
+  rw [(indexed run k).2] at hp
+  obtain ⟨m, hm, hq⟩ := lifted.2 run hr k hp
+  exact ⟨m, hm, by rw [(indexed run m).2]; exact hq⟩
+
+theorem leadsTo_of_everywhere {σ α : Type} {init : σ} {step : σ → α → σ}
+    {assumed : (Nat → α) → Prop} {p q : σ → Prop}
+    (everywhere : leadsTo init step assumed (fun _ => True) q) : leadsTo init step assumed p q :=
+  ⟨everywhere.1, fun run holds n _ => everywhere.2 run holds n trivial⟩
+
 theorem leadsTo_of_fair_step {σ α : Type} {init : σ} {step : σ → α → σ} {p q inv : σ → Prop}
     {assumed : (Nat → α) → Prop} (a : α) (fairness : ∀ run, assumed run → fair a run)
     (possible : ∃ run, assumed run) (invariant : always init step inv)

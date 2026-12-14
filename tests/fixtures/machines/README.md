@@ -37,6 +37,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `TokenRingFewValues` | the same, with 3 values for 6 nodes | formal's own change |
 | `TokenRingSeven` | the same, with 7 nodes and 7 values | formal's own change |
 | `CountUp` | none, and its walk stops at its depth before its stable property holds | formal's own |
+| `FairClimb` | none, and a fair action raises a level until the top, while the other actions keep it | formal's own |
 
 What differs from Veil and Endive:
 
@@ -82,6 +83,12 @@ Papers:
 - Edsger W. Dijkstra, "Self-stabilizing Systems in Spite of Distributed Control",
   Communications of the ACM 17(11), 1974, https://doi.org/10.1145/361179.361202. It has no
   arXiv version. `TokenRing` is its ring of K-state machines.
+
+- Pascal Berrang, Mirco Giacobbe, Jacob Swales and Xiao Yang, "Zero-Knowledge Model
+  Checking", https://arxiv.org/abs/2605.00487, and Jianan Yao, Runzhou Tao, Ronghui Gu and
+  Jason Nieh, "Mostly Automated Verification of Liveness Properties for Distributed Protocols
+  with Ranking Functions", POPL 2024, https://par.nsf.gov/biblio/10477169, which has no arXiv
+  version. `FairClimb` is proved with ranks, the ranking functions of both papers.
 
 The MIT notice of tlaplus/Examples:
 
