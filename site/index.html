@@ -299,7 +299,7 @@ end Live</code></pre>
   <div class="text">
     <p class="label">07 <span>/</span> Pipeline</p>
     <h2>The verification pipeline</h2>
-    <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer from Lean.</p>
+    <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer from Lean. Its key leaves out comments, blank lines and spaces at the end of a line, so an edit Lean cannot see costs no Lean run. On Ring, on an Intel i9-13900H laptop, a run with an empty cache takes 22.7 s. A second run takes 84 ms, and a run after a new comment line takes 86 ms.</p>
   </div>
   <div class="panels single">
     <ol class="points">
