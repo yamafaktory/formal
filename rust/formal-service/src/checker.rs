@@ -32,10 +32,12 @@ use formal_core::{
         Clauses,
         InductiveProof,
         LeanSpec,
+        Ranking,
         Search,
         declared_theorems,
         read_finite,
         read_learned,
+        read_ranking,
     },
     lean_text::{
         blank_comments,
@@ -67,7 +69,7 @@ use formal_lean::{
 use serde::Serialize;
 
 /// What the tactic chain gets before it is abandoned.
-const AUTO_TACTIC_TIMEOUT: Duration = Duration::from_secs(20);
+pub const AUTO_TACTIC_TIMEOUT: Duration = Duration::from_secs(20);
 
 const LEARN_SIZE: u32 = 3;
 
@@ -76,6 +78,8 @@ const CHOOSE_SIZES: [u32; 2] = [2, 3];
 const LEARN_TIMEOUT: Duration = Duration::from_mins(1);
 
 pub(crate) const FINITE_SIZES: [u32; 2] = [2, 4];
+
+const RANKING_TIMEOUT: Duration = Duration::from_mins(2);
 
 const FINITE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -637,6 +641,19 @@ impl<'a, V: Verifier> Checker<'a, V> {
         .auto_tactic_attempt(&format!("theorem {id}.holds : {id} := by\n  sorry\n"))
     }
 
+    /// The ranks the walk finds for the liveness property `id`, when its machine has at most
+    /// [`formal_core::lean_spec::RANKED_STATES`] states and one fair action lowers them.
+    #[must_use]
+    pub fn ranking(&self, file: &str, id: &str) -> Settled<Option<Ranking>> {
+        let result = self.verifier.verify(file, Some(RANKING_TIMEOUT));
+        let printed = result.printed();
+        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+        Settled {
+            by_lean: result.success || answered(&result),
+            found: read_ranking(id, &printed),
+        }
+    }
+
     /// How many actions, whatever their arguments, the invariant `name` provably survives.
     #[must_use]
     pub fn symbolic(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {
@@ -1054,14 +1071,19 @@ impl<'a, V: Verifier> Checker<'a, V> {
 
     /// Check the proof [`Checker::attempt`] wrote for a property of `spec`.
     #[must_use]
-    pub fn prove_against(&self, spec: &LeanSpec, id: &str, attempt: &str) -> Outcome {
+    pub fn prove_against(
+        &self,
+        spec: &LeanSpec,
+        id: &str,
+        attempt: &str,
+        timeout: Duration,
+    ) -> Outcome {
         let composing = Composing {
             inner: self.verifier,
             spec,
             id,
         };
-        let result = refused(attempt)
-            .unwrap_or_else(|| composing.verify(attempt, Some(AUTO_TACTIC_TIMEOUT)));
+        let result = refused(attempt).unwrap_or_else(|| composing.verify(attempt, Some(timeout)));
         self.to_outcome(id, attempt, &result, true)
     }
 

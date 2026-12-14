@@ -43,6 +43,8 @@ use formal_core::{
         Mutant,
         Mutation,
         NATIVE_BUDGET,
+        RANKED_STATES,
+        Ranking,
         Refutation,
         STATE_BUDGET,
         Search,
@@ -80,6 +82,7 @@ use uuid::Uuid;
 use crate::{
     cache::ProofCache,
     checker::{
+        AUTO_TACTIC_TIMEOUT,
         Checker,
         Outcome,
         Settled,
@@ -97,6 +100,9 @@ const LEARNING_BUDGET: Duration = Duration::from_mins(1);
 const UNSETTLED_FOR: Duration = Duration::from_hours(1);
 
 const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
+
+/// How long the kernel may take for each state and action a ranked proof covers.
+const RANKED_CHECK_PER_PAIR: Duration = Duration::from_millis(10);
 
 /// How long an idle session survives, and the least it can be set to.
 const DEFAULT_TTL: Duration = Duration::from_hours(1);
@@ -602,12 +608,36 @@ impl Session {
             .iter()
             .find(|reached| reached.id == id)
             .and_then(|reached| spec.witness(id, &reached.trace));
-        for attempt in witness.into_iter().chain(checker.attempt(spec, id)) {
+        let ranked = self
+            .bounded
+            .iter()
+            .find(|bound| bound.id == id && bound.states <= RANKED_STATES)
+            .and_then(|_| {
+                let file = spec.ranking(id)?;
+                let ranking: Ranking =
+                    remembered(cache, &versioned(spec, "ranking", &file), || {
+                        checker.ranking(&file, id)
+                    })?;
+                let timeout = RANKED_CHECK_PER_PAIR
+                    .saturating_mul(ranking.pairs())
+                    .max(AUTO_TACTIC_TIMEOUT);
+                Some((spec.ranked_proof(id, &ranking)?, timeout))
+            });
+        let attempts = witness
+            .map(|witness| (witness, AUTO_TACTIC_TIMEOUT))
+            .into_iter()
+            .chain(ranked)
+            .chain(
+                checker
+                    .attempt(spec, id)
+                    .map(|attempt| (attempt, AUTO_TACTIC_TIMEOUT)),
+            );
+        for (attempt, timeout) in attempts {
             let key = spec.attempt_key(id, &attempt);
             if cache.load::<Unproved>(&key).is_some() {
                 continue;
             }
-            let outcome = checker.prove_against(spec, id, &attempt);
+            let outcome = checker.prove_against(spec, id, &attempt, timeout);
             if outcome.verified() {
                 return Some(outcome);
             }

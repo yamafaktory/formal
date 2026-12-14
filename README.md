@@ -667,6 +667,10 @@ The library proves its own rules:
   none.
 - `Temporal.leadsTo_of_fair_step` is that rule without a measure: the fair action reaches
   `q` at once.
+- `Temporal.leadsTo_of_ranks` is the rule of `leadsTo_of_measure` over a table of states.
+  Each entry holds a state, its rank and the entry each action leads to. `Temporal.Table`
+  holds the entries as a balanced tree, so the kernel reaches each entry in a few steps.
+- `Temporal.leadsTo_of_everywhere` gives `leadsTo p q` from `leadsTo (fun _ => True) q`.
 - `Temporal.leadsTo_trans` chains two `leadsTo`. `Temporal.leadsTo_or` joins two that
   reach the same `q`, and `Temporal.leadsTo_of_imp` gives `leadsTo p q` when `p` implies `q`.
 - `Temporal.eventually_of_leadsTo` gives `eventually q` from `leadsTo p q` when `init`
@@ -764,6 +768,30 @@ actions lead to. A
 walk cut at its depth gives no answer, since the loop may lie past it. A fair action that
 `<Action>.samples` leaves out also gives no answer, since the walk never takes it. Any other
 shape is left to its proof.
+
+`formal check` then tries to prove a property that held, when the walk reached at most
+2,000 states. It gives each state a rank. No action raises the rank before `q` holds, and one
+fair action lowers it or reaches `q`. The ranks come from the graph of the walk, with each
+loop that avoids `q` at one rank. **formal** writes the proof with
+`Temporal.leadsTo_of_ranks`, and Lean's kernel checks the ranks on each state by
+`decide +kernel`. When no ranks work from `p`, **formal** tries ranks from every state and
+narrows them with `Temporal.leadsTo_of_everywhere`. A property that needs two fair actions
+in turn to reach `q` keeps its bound, since no single fair action lowers the rank.
+
+The ranks follow these papers:
+
+- Pascal Berrang, Mirco Giacobbe, Jacob Swales and Xiao Yang, "Zero-Knowledge Model
+  Checking", https://arxiv.org/abs/2605.00487. A ranking function there is the certificate
+  that a liveness property holds.
+- Jianan Yao, Runzhou Tao, Ronghui Gu and Jason Nieh, "Mostly Automated Verification of
+  Liveness Properties for Distributed Protocols with Ranking Functions", POPL 2024,
+  https://par.nsf.gov/biblio/10477169. It has no arXiv version.
+- Raz Lotan, Neta Elad, Oded Padon and Sharon Shoham, "Verifying First-Order Temporal
+  Properties of Infinite-State Systems via Timers and Rankings",
+  https://arxiv.org/abs/2601.13325.
+- A. Baanen, A. Bentkamp, J. Blanchette, X. Généreux, J. Hölzl and J. Limperg, "The
+  Hitchhiker's Guide to Logical Verification", 2025 Desktop Edition, §10.8,
+  https://lean-forward.github.io/hitchhikers-guide/2025. It has no arXiv version.
 
 When the session opens, **formal** also searches each property for a counterexample with
 Plausible. A false property comes back under `refuted`, with the value of each variable

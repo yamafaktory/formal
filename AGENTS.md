@@ -231,6 +231,14 @@ becomes a refutation, with the actions to the loop and then the loop. A property
 becomes a bound only when the walk reached every state. On a walk cut at its depth, or with
 a fair action the actions leave out, it gets no answer. Any other shape is left to its proof.
 
+When such a walk reached at most `RANKED_STATES` states, `formal check` tries a proof first.
+`LeanSpec::ranking` builds one file that walks the machine again and ranks each state. No
+action raises the rank before `q` holds, and one fair action lowers it or reaches `q`.
+`LeanSpec::ranked_proof` writes the reached states and their ranks as a `Temporal.Table`, and
+proves the property with `Temporal.leadsTo_of_ranks` and `decide +kernel`. When no ranks work
+from `p`, the file ranks from every state, and the proof narrows them with
+`Temporal.leadsTo_of_everywhere`. The check of that proof gets 10 ms for each state and action.
+
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
 the graph of the walk. A trace it finds becomes the first proof `formal check` tries for the
