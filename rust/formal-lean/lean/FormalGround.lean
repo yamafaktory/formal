@@ -1,5 +1,10 @@
 import Lean
 
+register_option formal.memory : String := {
+  defValue := ""
+  descr := "the branch of formal_first that closed each goal before, as key:branch,…"
+}
+
 namespace FormalGround
 open Lean Meta Elab Tactic
 
@@ -156,5 +161,33 @@ theorem majorities_meet {n : Nat} {a b : List Nat} (da : a.Nodup) (db : b.Nodup)
     · exact List.mem_range.mpr (hb x h)
   simp only [List.length_append, List.length_range] at this
   omega
+
+syntax (name := formalFirst) "formal_first " "[" sepBy1(tacticSeq, " | ") "]" : tactic
+
+def goalKey (branches : Nat) : TacticM UInt64 := withMainContext do
+  let target ← ppExpr (← instantiateMVars (← getMainTarget))
+  return mixHash (hash (toString target)) (hash branches)
+
+def remembered (memory : String) (key : UInt64) : Option Nat :=
+  (memory.splitOn ",").findSome? fun entry =>
+    match entry.splitOn ":" with
+    | [k, branch] => if k.toNat? == some key.toNat then branch.toNat? else none
+    | _ => none
+
+@[tactic formalFirst] def evalFormalFirst : Tactic := fun stx => do
+  let branches := stx[2].getSepArgs
+  let key ← goalKey branches.size
+  let all := List.range branches.size
+  let order := match remembered (formal.memory.get (← getOptions)) key with
+    | some pick => if pick < branches.size then pick :: all.filter (· != pick) else all
+    | none => all
+  for pick in order do
+    try
+      withoutRecover (evalTactic branches[pick]!)
+      logInfo m!"formal_first {key}:{pick}"
+      return
+    catch _ =>
+      pure ()
+  throwError "formal_first: no branch closed the goal"
 
 end FormalGround

@@ -558,6 +558,7 @@ mod caching {
 
 mod induction {
     use formal_service::checker::{
+        MEMORY_GOALS,
         Settled,
         inductive_together,
         learned_together,
@@ -773,6 +774,53 @@ mod induction {
             errors: Vec::new(),
             ..LeanResult::default()
         }
+    }
+
+    #[test]
+    fn the_branch_formal_first_took_goes_first_in_the_next_run() {
+        let asked = Shared::from(Vec::<String>::new());
+        let fake = scripted(|code| {
+            asked.lock().push(code.to_string());
+            LeanResult {
+                success: true,
+                ..says("formal_first 7:3\n")
+            }
+        });
+        let checker = Checker::new(&fake, table());
+        checker.recall(vec![("5".to_string(), 1)]);
+        let kept = checker.kept(&spec(), &["a", "b"], &|_| None);
+        assert_eq!(kept.found, ["a", "b"]);
+        let asked = asked.lock().clone();
+        assert!(asked[0].contains("\nset_option formal.memory \"5:1\"\n"));
+        assert!(asked[1].contains("\nset_option formal.memory \"5:1,7:3\"\n"));
+        assert_eq!(
+            checker.memory(),
+            [("5".to_string(), 1), ("7".to_string(), 3)]
+        );
+        checker.recall((0..=MEMORY_GOALS).map(|key| (key.to_string(), 0)).collect());
+        let memory = checker.memory();
+        assert_eq!(memory.len(), MEMORY_GOALS);
+        assert_eq!(memory[0].0, "1");
+    }
+
+    #[test]
+    fn the_memory_keeps_only_a_key_formal_first_could_have_written() {
+        let asked = Shared::from(Vec::<String>::new());
+        let fake = scripted(|code| {
+            asked.lock().push(code.to_string());
+            let output = ["formal_first 1\" #exit --:0", "formal_first 7:3"]
+                .map(|data| says(data).output)
+                .join("\n");
+            LeanResult {
+                success: true,
+                output,
+                ..LeanResult::default()
+            }
+        });
+        let checker = Checker::new(&fake, table());
+        let _ = checker.kept(&spec(), &["a"], &|_| None);
+        assert_eq!(checker.memory(), [("7".to_string(), 3)]);
+        assert!(asked.lock().iter().all(|code| !code.contains("#exit")));
     }
 
     #[test]
