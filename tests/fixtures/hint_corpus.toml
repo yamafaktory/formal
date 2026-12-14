@@ -450,3 +450,8 @@ hint = '''The token in the error is a Lean keyword. A keyword such as `at`, `fro
 spec = true
 error = "unexpected token 'from'; expected '_' or identifier"
 hint = '''The token in the error is a Lean keyword. A keyword such as `at`, `from`, `have`, `show`, `by`, `fun`, `end`, `in`, `do`, `with` or `where` cannot name a field, a parameter or a constructor argument. When you chose it as a name, rename it.'''
+
+[induction_index_not_a_variable]
+# Lean 4.36.0 on `induction h` with `h : Ev (2 * n + 1)`, where `Ev : Nat → Prop`.
+error = "Invalid target: Index in target's type is not a variable (consider using the `cases` tactic instead)\n  2 * n + 1"
+hint = '''`induction` needs each index in the type of the hypothesis to be a variable. The error shows the index that is not. Replace it with a variable and an equation. For the index `2 * n + 1`, write `generalize hm : 2 * n + 1 = m at h`, then `induction h generalizing n`, so that the induction hypothesis holds for every `n`. When the proof needs no induction hypothesis, call `cases h` after the same `generalize`.'''
