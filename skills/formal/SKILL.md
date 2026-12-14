@@ -57,7 +57,7 @@ Each line of the answer is one thing to do:
 - `· … compare` gives the inputs. Run the real code on each one, in order, and save the answers as `{"Ring.wrap": [1, 2, 0, -2, -1]}`. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json` on each run: formal does not remember it. `--inputs <file>` writes the inputs to a file.
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.
 - `✗ trace … departs at step` means that the real system took a step the model does not allow. Correct the model, or report the bug in the code. Never edit the recorded trace.
-- `held in every state`, `not reached`, `never changes a state`, `not inductive` and `inductive together` concern a state machine: `formal guide machines` explains them.
+- `held in every state`, `held in all`, `not settled`, `not reached`, `never changes a state`, `not inductive` and `inductive together` concern a state machine: `formal guide machines` explains them.
 
 `✗ … differs from the spec approved in <lock>`, with exit code 3, means that the spec changed since a person approved it. Stop and show the change to the user. Never run `formal approve` yourself, and never edit the lock.
 

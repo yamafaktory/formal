@@ -617,6 +617,8 @@ pub struct Machine {
     pub invariants: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
     pub types: Vec<String>,
+    /// Each class the spec derives for one of `types`, as the type and the class's last name.
+    pub derived: Vec<(String, String)>,
     /// The actions the bounded check tries at each step. Nothing when there is neither
     /// a list of constructors nor samples.
     pub actions: Option<Actions>,
@@ -1289,6 +1291,63 @@ fn declared_type_pattern() -> &'static Regex {
     })
 }
 
+fn derived(code: &str, types: &[String], namespace: &str) -> Vec<(String, String)> {
+    static NEXT: OnceLock<Regex> = OnceLock::new();
+    static CLAUSE: OnceLock<Regex> = OnceLock::new();
+    static STANDALONE: OnceLock<Regex> = OnceLock::new();
+    let next = pattern(&NEXT, || {
+        r"(?m)^[ \t]*(?:(?:private|protected|noncomputable|partial|unsafe)\s+)*(?:inductive|structure|class|def|abbrev|theorem|instance|namespace|end|section|open|deriving[ \t]+instance|@\[|#)\b"
+            .to_string()
+    });
+    let clause = pattern(&CLAUSE, || r"(?m)\bderiving[ \t]+([^\n]+)$".to_string());
+    let standalone = pattern(&STANDALONE, || {
+        r"(?m)^[ \t]*deriving[ \t]+instance[ \t]+([^\n]+?)[ \t]+for[ \t]+([^\n]+)$".to_string()
+    });
+    let last = |name: &str| {
+        name.trim()
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let split = |list: &str| -> Vec<String> { list.split(',').map(last).collect() };
+    let mut found = Vec::new();
+    for declared in types {
+        let header = Regex::new(&format!(
+            r"(?m)^[ \t]*(?:inductive|structure)\s+{}\b",
+            regex::escape(declared)
+        ))
+        .expect("the pattern is built from an identifier");
+        let Some(start) = header.find(code) else {
+            continue;
+        };
+        let rest = &code[start.end()..];
+        let body = &rest[..next.find(rest).map_or(rest.len(), |end| end.start())];
+        for classes in clause.captures_iter(body) {
+            found.extend(
+                split(&classes[1])
+                    .into_iter()
+                    .map(|class| (declared.clone(), class)),
+            );
+        }
+    }
+    for line in standalone.captures_iter(code) {
+        for named in line[2].split(',').map(str::trim) {
+            let own = named
+                .strip_prefix(&format!("{namespace}."))
+                .unwrap_or(named);
+            if let Some(declared) = types.iter().find(|declared| *declared == own) {
+                found.extend(
+                    split(&line[1])
+                        .into_iter()
+                        .map(|class| (declared.clone(), class)),
+                );
+            }
+        }
+    }
+    found
+}
+
 fn found_in_block(pattern: &Regex, code: &str, blocks: &[(String, usize, usize)]) -> bool {
     pattern
         .find_iter(code)
@@ -1487,9 +1546,11 @@ fn machine(
     if invariants.is_empty() && liveness.is_empty() && reachable.is_empty() && stable.is_empty() {
         return None;
     }
+    let types = captured_in_block(declared_type_pattern(), masked, blocks);
     Some(Machine {
         invariants,
-        types: captured_in_block(declared_type_pattern(), masked, blocks),
+        derived: derived(masked, &types, namespace),
+        types,
         actions,
         depth,
         states: NATIVE_BUDGET,
@@ -2369,10 +2430,20 @@ impl LeanSpec {
         let namespace = &self.namespace;
         machine
             .into_iter()
-            .flat_map(|machine| &machine.types)
-            .flat_map(|declared| {
-                classes.iter().map(move |class| {
-                    format!("{scope}deriving instance {class} for {namespace}.{declared}")
+            .flat_map(|machine| {
+                machine.types.iter().flat_map(move |declared| {
+                    classes
+                        .iter()
+                        .filter(move |class| {
+                            let name = class.rsplit('.').next().unwrap_or(class);
+                            !machine
+                                .derived
+                                .iter()
+                                .any(|(by, derived)| by == declared && derived == name)
+                        })
+                        .map(move |class| {
+                            format!("{scope}deriving instance {class} for {namespace}.{declared}")
+                        })
                 })
             })
             .collect()
@@ -2605,7 +2676,7 @@ impl LeanSpec {
     fn decidable(&self, invariant: &str) -> String {
         let namespace = &self.namespace;
         format!(
-            "instance : DecidablePred {namespace}.{invariant} := fun s => by unfold {namespace}.{invariant}; infer_instance"
+            "instance : DecidablePred {namespace}.{invariant} := fun s => by unfold {namespace}.{invariant}; first | (split <;> infer_instance) | infer_instance"
         )
     }
 
@@ -4944,6 +5015,7 @@ mod tests {
             Some(Machine {
                 invariants: vec!["count_below_three".to_string()],
                 types: vec!["Action".to_string(), "State".to_string()],
+                derived: Vec::new(),
                 actions: Some(Actions::Constructors(
                     "[Counter.Action.inc, Counter.Action.reset]".to_string()
                 )),
@@ -5349,6 +5421,83 @@ mod tests {
     const LIVE: &str = include_str!("../../../tests/fixtures/lean_spec/Live.lean");
 
     #[test]
+    fn the_walk_derives_no_class_the_spec_derives_already() {
+        let spec =
+            parse(include_str!("../../../tests/fixtures/machines/Queue.lean")).expect("it parses");
+        let file = spec
+            .exploration(&["Queue.first_two_differ.always"])
+            .lean_code;
+        for kind in ["Kind", "Action", "State"] {
+            assert!(
+                file.contains(&format!("deriving instance BEq for Queue.{kind}\n")),
+                "{file}"
+            );
+            for class in ["DecidableEq", "Repr", "Hashable"] {
+                assert!(
+                    !file.contains(&format!("deriving instance {class} for Queue.{kind}\n")),
+                    "{class} {kind}"
+                );
+            }
+        }
+        let apart = "namespace M\n\ninductive Mode where\n  | a\n  | b\n\n\
+                     deriving instance DecidableEq, Repr for M.Mode\n\n\
+                     inductive Action where\n  | go\n\n\
+                     def init : Mode := .a\n\n\
+                     def step (s : Mode) : Action → Mode\n  | .go => .b\n\n\
+                     def fine (s : Mode) : Prop := s = s\n\nend M\n";
+        let spec = parse(apart).expect("it parses");
+        let file = spec.exploration(&["M.fine.always"]).lean_code;
+        assert!(
+            !file.contains("deriving instance DecidableEq for M.Mode\n"),
+            "{file}"
+        );
+        assert!(
+            file.contains("deriving instance DecidableEq for M.Action\n"),
+            "{file}"
+        );
+        assert!(
+            file.contains("deriving instance Hashable for M.Mode\n"),
+            "{file}"
+        );
+        let private = "namespace P\n\nstructure State where\n  n : Nat\n\n\
+                       private inductive Tag where\n  | t\n  deriving DecidableEq, Repr, Hashable\n\n\
+                       inductive Action where\n  | go deriving DecidableEq\n\n\
+                       def init : State := ⟨0⟩\n\n\
+                       def step (s : State) : Action → State\n  | .go => s\n\n\
+                       def fine (s : State) : Prop := s.n = 0\n\nend P\n";
+        let spec = parse(private).expect("it parses");
+        let file = spec.exploration(&["P.fine.always"]).lean_code;
+        assert!(
+            file.contains("deriving instance Hashable for P.State\n"),
+            "{file}"
+        );
+        assert!(
+            file.contains("deriving instance DecidableEq for P.State\n"),
+            "{file}"
+        );
+        assert!(
+            !file.contains("deriving instance DecidableEq for P.Action\n"),
+            "{file}"
+        );
+        let other = apart.replace("for M.Mode", "for Other.Mode");
+        let spec = parse(&other).expect("it parses");
+        let file = spec.exploration(&["M.fine.always"]).lean_code;
+        assert!(
+            file.contains("deriving instance DecidableEq for M.Mode\n"),
+            "{file}"
+        );
+    }
+
+    #[test]
+    fn a_decision_tries_split_first_so_that_lean_names_what_it_cannot_decide() {
+        let spec = parse(LIVE).expect("it parses");
+        assert!(
+            spec.decidable("positive")
+                .ends_with("first | (split <;> infer_instance) | infer_instance")
+        );
+    }
+
+    #[test]
     fn the_ranks_are_read_with_their_fair_action_and_whether_they_hold_from_every_state() {
         let printed = [
             "noise",
@@ -5517,7 +5666,7 @@ mod tests {
         let exploration = spec.exploration(&ids);
         assert_eq!(exploration.ids, ids);
         assert!(exploration.lean_code.contains(
-            "instance : DecidablePred Live.positive := fun s => by unfold Live.positive; infer_instance\nnamespace Live\n#eval IO.println (FormalLasso.report \"formal-bounded\" \"Live.a_fair_reset_empties_it\" (FormalLasso.search Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) [Action.reset] (some (fun s => decide (Live.positive s))) (fun s => decide ((fun s => s.count = 0) s)) 10 100000))\nend Live"
+            "instance : DecidablePred Live.positive := fun s => by unfold Live.positive; first | (split <;> infer_instance) | infer_instance\nnamespace Live\n#eval IO.println (FormalLasso.report \"formal-bounded\" \"Live.a_fair_reset_empties_it\" (FormalLasso.search Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) [Action.reset] (some (fun s => decide (Live.positive s))) (fun s => decide ((fun s => s.count = 0) s)) 10 100000))\nend Live"
         ), "{}", exploration.lean_code);
         assert!(exploration.lean_code.contains(
             "[Action.inc, Action.reset] none (fun s => decide ((fun s => s.count = 2) s))"

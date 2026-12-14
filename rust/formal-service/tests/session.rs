@@ -1935,6 +1935,41 @@ mod exploring {
     }
 
     #[test]
+    fn a_walk_error_keeps_the_lines_lean_indents_under_it() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = lean_spec(&dir);
+        let mut ids = spec.explorable();
+        ids.extend(spec.stepped());
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let fake = Fake {
+            answers: vec![(
+                spec.exploration(&ids).lean_code,
+                LeanResult {
+                    success: false,
+                    output: String::new(),
+                    errors: vec![LeanError {
+                        severity: "error".to_string(),
+                        data: "failed to synthesize instance of type class\n  Decidable\n    (match s.count with\n    | 0 => True\n    | n => n < 2)\n\nHint: Type class instance resolution failures can be inspected".to_string(),
+                        ..LeanError::default()
+                    }],
+                    ..LeanResult::default()
+                },
+            )],
+            ..printing(&[])
+        };
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), lean_spec(&dir))
+            .expect("the spec compares nothing");
+        let session = session.lock().expect("a fresh session");
+        assert_eq!(
+            said(&session, "Bounded.count_at_most_two.always"),
+            [
+                "not walked: the native program did not build, and the interpreter stopped on an error: failed to synthesize instance of type class Decidable (match s.count with | 0 => True | n => n < 2)"
+            ]
+        );
+    }
+
+    #[test]
     fn an_answer_the_interpreter_budget_cut_gives_way_to_a_native_walk() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
@@ -2247,6 +2282,30 @@ mod lasso {
             .filter(|code| code.contains("FormalLasso.search Live"))
             .count();
         assert_eq!(explorations, 1);
+    }
+
+    #[test]
+    fn a_walk_that_missed_part_of_the_machine_says_so_under_the_property() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = printing(&["formal-bounded Live.a_fair_reset_empties_it unsettled\n"]);
+        let sessions = Sessions::default();
+        for _ in 0..2 {
+            let session = sessions
+                .open_spec(&fake, &cache, lean_spec(&dir))
+                .expect("the spec compares nothing");
+            let session = session.lock().expect("a fresh session");
+            let said: Vec<String> = session
+                .stopped
+                .iter()
+                .filter(|stopped| stopped.id == "Live.a_fair_reset_empties_it")
+                .map(|stopped| stopped.stop.to_string())
+                .collect();
+            assert_eq!(
+                said,
+                ["not settled: the walk missed part of the machine, so it gives no answer"]
+            );
+        }
     }
 }
 

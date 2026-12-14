@@ -38,6 +38,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `TokenRingSeven` | the same, with 7 nodes and 7 values | formal's own change |
 | `CountUp` | none, and its walk stops at its depth before its stable property holds | formal's own |
 | `FairClimb` | none, and a fair action raises a level until the top, while the other actions keep it | formal's own |
+| `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
 
 What differs from Veil and Endive:
 

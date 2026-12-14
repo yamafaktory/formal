@@ -315,10 +315,14 @@ fn render(
         }
         advise(&session.too_weak, id, &mut lines);
         if let Some(bound) = session.bounded.iter().find(|bound| bound.id == id) {
-            lines.push(format!(
-                "  held in every state up to depth {} ({} states)",
-                bound.depth, bound.states
-            ));
+            lines.push(if id.ends_with(".always") {
+                format!(
+                    "  held in every state up to depth {} ({} states)",
+                    bound.depth, bound.states
+                )
+            } else {
+                format!("  held in all {} states the machine reaches", bound.states)
+            });
         }
         lines.extend(
             session
@@ -752,6 +756,22 @@ mod tests {
              1 of 1 properties hold"
         );
         assert!(passed(&session, None));
+    }
+
+    #[test]
+    fn a_liveness_bound_says_the_walk_reached_every_state() {
+        let id = "Live.a_fair_reset_empties_it";
+        let mut session = session(&[id]);
+        session.bounded.push(Bound {
+            id: id.to_string(),
+            depth: 10,
+            states: 3,
+        });
+        let report = render(&session, &[], None, None, &[file(id, false)], None);
+        assert!(
+            report.contains("\n  held in all 3 states the machine reaches\n"),
+            "{report}"
+        );
     }
 
     #[test]

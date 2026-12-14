@@ -101,7 +101,10 @@ const UNSETTLED_FOR: Duration = Duration::from_hours(1);
 
 const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
 
-/// How long the kernel may take for each state and action a ranked proof covers.
+/// How long the check of a ranked proof may take for each state it covers.
+const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(30);
+
+/// How long the check of a ranked proof may take for each state and action it covers.
 const RANKED_CHECK_PER_PAIR: Duration = Duration::from_millis(10);
 
 /// How long an idle session survives, and the least it can be set to.
@@ -618,8 +621,10 @@ impl Session {
                     remembered(cache, &versioned(spec, "ranking", &file), || {
                         checker.ranking(&file, id)
                     })?;
-                let timeout = RANKED_CHECK_PER_PAIR
-                    .saturating_mul(ranking.pairs())
+                let states = u32::try_from(ranking.entries.len()).unwrap_or(u32::MAX);
+                let timeout = RANKED_CHECK_PER_STATE
+                    .saturating_mul(states)
+                    .saturating_add(RANKED_CHECK_PER_PAIR.saturating_mul(ranking.pairs()))
                     .max(AUTO_TACTIC_TIMEOUT);
                 Some((spec.ranked_proof(id, &ranking)?, timeout))
             });
@@ -850,6 +855,9 @@ pub enum Stop {
     States(u32),
     /// No walk answered: what stopped the native walk, then the interpreter.
     Unwalked(Native, Interpreted),
+    /// The walk of a liveness or stable property missed part of the machine, so it gave no
+    /// answer.
+    Unsettled,
 }
 
 /// What stopped the native walk.
@@ -876,6 +884,17 @@ pub enum Interpreted {
     Error(String),
     /// Lean printed no answer.
     Silent,
+}
+
+/// The first line of a Lean message and the lines Lean indents under it, as one line.
+fn sentence(message: &str) -> String {
+    let mut lines = message.lines();
+    let first = lines.next().unwrap_or_default();
+    std::iter::once(first)
+        .chain(lines.take_while(|line| line.starts_with(char::is_whitespace)))
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn lasting(span: Duration) -> String {
@@ -921,6 +940,10 @@ impl std::fmt::Display for Stop {
             Self::Unwalked(native, interpreted) => {
                 write!(f, "not walked: {native}, and the interpreter {interpreted}")
             }
+            Self::Unsettled => write!(
+                f,
+                "not settled: the walk missed part of the machine, so it gives no answer"
+            ),
         }
     }
 }
@@ -1036,9 +1059,7 @@ fn walk<V: Verifier>(verifier: &V, spec: &LeanSpec, missing: &[&str]) -> Walk {
     }
     let why = match result.first_error() {
         Some(error) if error.data == "timeout" => Interpreted::Time,
-        Some(error) => {
-            Interpreted::Error(error.data.lines().next().unwrap_or_default().to_string())
-        }
+        Some(error) => Interpreted::Error(sentence(&error.data)),
         None => Interpreted::Silent,
     };
     for id in left {
@@ -1174,7 +1195,11 @@ fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Wa
                 }
                 walked.bounded.push(Bound { id, depth, states });
             }
-            Some(Explored::Unsettled) | None => {}
+            Some(Explored::Unsettled) => walked.stopped.push(Stopped {
+                id,
+                stop: Stop::Unsettled,
+            }),
+            None => {}
         }
     }
     walked
