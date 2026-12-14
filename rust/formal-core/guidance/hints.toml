@@ -110,6 +110,11 @@ any = [["unexpected token 'at'"], ["unexpected token 'from'"], ["unexpected toke
 hint = '''The token in the error is a Lean keyword. A keyword such as `at`, `from`, `have`, `show`, `by`, `fun`, `end`, `in`, `do`, `with` or `where` cannot name a field, a parameter or a constructor argument. When you chose it as a name, rename it.'''
 
 [[rule]]
+id = "induction_index_not_a_variable"
+all = ["Index in target's type is not a variable"]
+hint = '''`induction` needs each index in the type of the hypothesis to be a variable. The error shows the index that is not. Replace it with a variable and an equation. For the index `2 * n + 1`, write `generalize hm : 2 * n + 1 = m at h`, then `induction h generalizing n`, so that the induction hypothesis holds for every `n`. When the proof needs no induction hypothesis, call `cases h` after the same `generalize`.'''
+
+[[rule]]
 id = "string_literal_length"
 all = ["unsolved goals", ".length", "< \""]
 hint = '''Each case has a remaining goal of the form `0 < "literal".length` — these are closed concrete propositions (no free variables), so use `decide` or `norm_num` to close them. Add `· decide` (or `· norm_num`) after each case branch, or add `all_goals decide` at the end to close all such goals at once. Do NOT use `omega` — it cannot evaluate un-reduced string literal lengths.'''
