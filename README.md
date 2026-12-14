@@ -764,10 +764,11 @@ that takes every fair action and never reaches `q`. It comes back under `refuted
 ```
 
 A property that held comes back under `bounded` only when the walk reached every state its
-actions lead to. A
+actions lead to, and `formal check` prints `held in all <n> states the machine reaches`. A
 walk cut at its depth gives no answer, since the loop may lie past it. A fair action that
-`<Action>.samples` leaves out also gives no answer, since the walk never takes it. Any other
-shape is left to its proof.
+`<Action>.samples` leaves out also gives no answer, since the walk never takes it. In both
+cases `formal check` prints `not settled` under the property. Any other shape is left to its
+proof.
 
 `formal check` then tries to prove a property that held, when the walk reached at most
 2,000 states. It gives each state a rank. No action raises the rank before `q` holds, and one

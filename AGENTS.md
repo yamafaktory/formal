@@ -185,7 +185,8 @@ reachability property in its namespace describes a state machine. When the machi
 `<name>.always` is a property, written from the root, so an unclosed namespace changes
 nothing. The search derives
 `Repr`, `Arbitrary` and `Shrinkable` for the spec's types, so a broken invariant comes back
-as a trace.
+as a trace. formal derives no class that the spec derives for the type itself: Lean declares
+`<Type>.ofNat` once for each `DecidableEq` on an enum, so a second one fails.
 
 `LeanSpec::exploration` builds one file that walks the machine breadth first from
 `init`, up to the spec's `depth` (10 by default), once per invariant, and visits each state
@@ -229,7 +230,8 @@ joined with `∧`, or `fun _ => True`. `LeanSpec::exploration` checks each one o
 of the same walk: a reachable loop that takes every fair action and never reaches `q`
 becomes a refutation, with the actions to the loop and then the loop. A property that held
 becomes a bound only when the walk reached every state. On a walk cut at its depth, or with
-a fair action the actions leave out, it gets no answer. Any other shape is left to its proof.
+a fair action the actions leave out, it gets no answer, and `Session::stopped` says `not settled`.
+Any other shape is left to its proof.
 
 When such a walk reached at most `RANKED_STATES` states, `formal check` tries a proof first.
 `LeanSpec::ranking` builds one file that walks the machine again and ranks each state. No
@@ -237,7 +239,8 @@ action raises the rank before `q` holds, and one fair action lowers it or reache
 `LeanSpec::ranked_proof` writes the reached states and their ranks as a `Temporal.Table`, and
 proves the property with `Temporal.leadsTo_of_ranks` and `decide +kernel`. When no ranks work
 from `p`, the file ranks from every state, and the proof narrows them with
-`Temporal.leadsTo_of_everywhere`. The check of that proof gets 10 ms for each state and action.
+`Temporal.leadsTo_of_everywhere`. The check of that proof gets 30 ms for each state and 10 ms
+for each state and action.
 
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
