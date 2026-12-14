@@ -26,6 +26,7 @@ use std::{
 };
 
 use formal_core::{
+    goals::unsolved,
     hints::Table,
     lean_spec::{
         Advice,
@@ -44,6 +45,7 @@ use formal_core::{
         NATIVE_BUDGET,
         Refutation,
         STATE_BUDGET,
+        Search,
         Traced,
         read_evaluation,
         read_exploration,
@@ -52,6 +54,7 @@ use formal_core::{
         read_search,
         read_traces,
     },
+    lean_text::runs_code,
     proof_cache::sha256_hex,
     property::{
         PropertyResult,
@@ -330,6 +333,8 @@ pub struct Session {
     pub unreached: Vec<Bound>,
     /// The properties whose walk stopped before its depth or gave no answer, and why.
     pub stopped: Vec<Stopped>,
+    /// The goals the failed proofs left that the search shows false.
+    pub dead_ends: Vec<DeadEnd>,
     /// The invariants left unproved, and how many actions each survives.
     pub symbolic: Vec<Symbolic>,
     /// The invariants formal learned, when a proof needed them.
@@ -1469,35 +1474,18 @@ struct Answered {
 /// The search only advises: a property it cannot test, or a Lean that never
 /// ran, refutes nothing, and only a search Lean answered is cached.
 pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Found {
-    let mut found: Vec<Option<Answer>> = spec
+    let keys: Vec<String> = spec
         .properties
         .iter()
-        .map(|id| cache.load(&spec.search_key(id)))
+        .map(|id| spec.search_key(id))
         .collect();
-    let missing: Vec<&str> = spec
-        .properties
-        .iter()
-        .zip(&found)
-        .filter(|(_, found)| found.is_none())
-        .map(|(id, _)| id.as_str())
-        .collect();
-    if !missing.is_empty() {
-        let search = spec.search(&missing);
-        let said = verifier.verify(&search.lean_code, None).said();
-        let mut read = read_search(&search, &said).into_iter();
-        let unsearched = spec
-            .properties
+    let found = searched(verifier, cache, &keys, |missing| {
+        let ids: Vec<&str> = missing
             .iter()
-            .zip(&mut found)
-            .filter(|(_, slot)| slot.is_none());
-        for (id, slot) in unsearched {
-            let Some(answer) = read.next().filter(|answer| *answer != Answer::Silent) else {
-                continue;
-            };
-            cache.save(&spec.search_key(id), &answer);
-            *slot = Some(answer);
-        }
-    }
+            .map(|&at| spec.properties[at].as_str())
+            .collect();
+        spec.search(&ids)
+    });
     let mut answer = Found::default();
     for (id, found) in spec.properties.iter().zip(found) {
         match found {
@@ -1507,6 +1495,135 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
         }
     }
     answer
+}
+
+/// The answer of each search under `keys`, from the cache or from one Lean run of the file
+/// `search` builds for those the cache misses. Only an answer Lean gave is cached.
+fn searched<V: Verifier>(
+    verifier: &V,
+    cache: &ProofCache,
+    keys: &[String],
+    search: impl FnOnce(&[usize]) -> Search,
+) -> Vec<Option<Answer>> {
+    let mut found: Vec<Option<Answer>> = keys.iter().map(|key| cache.load(key)).collect();
+    let missing: Vec<usize> = (0..keys.len()).filter(|&at| found[at].is_none()).collect();
+    if missing.is_empty() {
+        return found;
+    }
+    let search = search(&missing);
+    let said = verifier.verify(&search.lean_code, None).said();
+    for (at, answer) in missing.into_iter().zip(read_search(&search, &said)) {
+        if answer != Answer::Silent {
+            cache.save(&keys[at], &answer);
+            found[at] = Some(answer);
+        }
+    }
+    found
+}
+
+/// A goal a failed proof leaves, with values that make it false.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeadEnd {
+    /// The property the proof is for.
+    pub id: String,
+    /// Which goal: its case, its place among the goals, or the only one.
+    pub goal: String,
+    /// The values, and what does not hold for them.
+    pub refutation: Refutation,
+}
+
+impl std::fmt::Display for DeadEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "dead end: {} fails for {} ({}). No tactic proves it, so go back to the step that made it.",
+            self.goal,
+            self.refutation.counterexample.join(", "),
+            self.refutation.issue
+        )
+    }
+}
+
+/// The goals that `outcomes` leave unsolved and that Plausible shows false, all searched in
+/// one Lean run. Each failed proof runs once more, so that its goals print with the types of
+/// their coercions and numerals. A goal whose text would run code is not searched.
+pub fn dead_ends<V: Verifier>(
+    verifier: &V,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    outcomes: &[Outcome],
+) -> Vec<DeadEnd> {
+    let mut goals: Vec<(String, String, String)> = Vec::new();
+    for outcome in outcomes {
+        if unsolved(&outcome.error).is_empty() {
+            continue;
+        }
+        let Some(error) = typed_goals(verifier, cache, spec, outcome) else {
+            continue;
+        };
+        let unsolved = unsolved(&error);
+        let count = unsolved.len();
+        for (at, goal) in unsolved.into_iter().enumerate() {
+            if runs_code(&goal.proposition).is_some() {
+                continue;
+            }
+            let name = match goal.case {
+                Some(case) => format!("case {case}"),
+                None if count == 1 => "the goal".to_string(),
+                None => format!("goal {}", at + 1),
+            };
+            goals.push((outcome.id.clone(), name, goal.proposition));
+        }
+    }
+    let keys: Vec<String> = goals
+        .iter()
+        .map(|(_, _, proposition)| spec.goal_key(proposition))
+        .collect();
+    let found = searched(verifier, cache, &keys, |missing| {
+        let propositions: Vec<&str> = missing.iter().map(|&at| goals[at].2.as_str()).collect();
+        spec.goal_search(&propositions)
+    });
+    goals
+        .into_iter()
+        .zip(found)
+        .filter_map(|((id, goal, _), found)| match found {
+            Some(Answer::Refuted(refutation)) => Some(DeadEnd {
+                id,
+                goal,
+                refutation,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn typed_goals<V: Verifier>(
+    verifier: &V,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    outcome: &Outcome,
+) -> Option<String> {
+    let file = spec.typed_goals(&outcome.id, &outcome.lean_code);
+    let key = sha256_hex(&format!("lean-spec-typed-goals:{file}"));
+    if let Some(typed) = cache.load::<Typed>(&key) {
+        return Some(typed.unsolved);
+    }
+    let typed = Typed {
+        unsolved: verifier
+            .verify(&file, None)
+            .errors
+            .into_iter()
+            .map(|error| error.data)
+            .find(|data| !unsolved(data).is_empty())?,
+    };
+    cache.save(&key, &typed);
+    Some(typed.unsolved)
+}
+
+/// The `unsolved goals` error of a failed proof, with the types of its coercions and numerals.
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Typed {
+    unsolved: String,
 }
 
 fn mutation<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Option<Mutation> {
@@ -2012,6 +2129,7 @@ impl Sessions {
             reached: walked.reached,
             unreached: walked.unreached,
             stopped: walked.stopped,
+            dead_ends: Vec::new(),
             symbolic: Vec::new(),
             learned: Vec::new(),
             too_few: Vec::new(),

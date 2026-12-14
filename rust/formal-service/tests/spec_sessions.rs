@@ -28,6 +28,7 @@ use formal_service::{
         CompareError,
         Origin,
         Sessions,
+        dead_ends,
         rejection,
     },
 };
@@ -1160,4 +1161,45 @@ fn formal_proves_a_property_whose_definitions_come_from_an_imported_spec() {
     );
     assert_eq!(proved.len(), 1, "{proved:?}");
     assert!(proved[0].verified(), "{}", proved[0].error);
+}
+
+const GOALS: &str = "namespace Goals\n\ndef total : List Nat → Nat\n  | [] => 0\n  | x :: xs => x + total xs\n\ndef below : Prop := ∀ (n : Nat) (l : List Nat), (n : Int) - 1 < n ∧ total (l ++ l) = 2 * total l\n\ndef twice : Prop := ∀ l : List Nat, total (l ++ l) = 2 * total l\n\ndef picked : Prop := ∀ l : List Nat, total (l ++ l) = 2 * total l ∨ l = []\n\nend Goals\n";
+
+#[test]
+fn only_a_goal_false_as_lean_stated_it_is_a_dead_end() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("Goals.lean");
+    fs::write(&path, GOALS).expect("written");
+    let spec = load(&path);
+    let proofs = [
+        (
+            "Goals.below",
+            "theorem Goals.below.holds : Goals.below := by\n  intro n l\n  constructor\n",
+        ),
+        (
+            "Goals.twice",
+            "def k : Nat := 2\n\ntheorem Goals.twice.holds : Goals.twice := by\n  intro l\n  \
+             show Goals.total (l ++ l) = k * Goals.total l\n",
+        ),
+        (
+            "Goals.picked",
+            "theorem Goals.picked.holds : Goals.picked := by\n  intro l\n  right\n",
+        ),
+    ];
+    let proofs: Vec<(String, String)> = proofs
+        .iter()
+        .map(|(id, lean)| ((*id).to_string(), (*lean).to_string()))
+        .collect();
+    let checked = check(&runner, &dir, spec.clone(), &proofs);
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let found: Vec<String> = dead_ends(&runner, &cache, &spec, &checked.outcomes)
+        .into_iter()
+        .map(|dead| format!("{} {}", dead.id, dead.goal))
+        .collect();
+    assert_eq!(found, ["Goals.picked the goal"]);
 }
