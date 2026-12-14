@@ -559,6 +559,7 @@ impl Session {
         let Some(spec) = &self.lean_spec else {
             return Vec::new();
         };
+        recall_memory(checker, cache, spec);
         let candidates: Vec<&str> = spec
             .invariants()
             .into_iter()
@@ -592,6 +593,7 @@ impl Session {
             })
             .collect();
         let settled = self.settle(checker, cache, spec, &candidates, &open);
+        keep_memory(checker, cache, spec);
         proved.extend(
             settled
                 .proved
@@ -1482,6 +1484,27 @@ where
     kept(cache, key, ask())
 }
 
+fn memory_key(spec: &LeanSpec) -> String {
+    sha256_hex(&format!("formal_first memory\n{}", spec.namespace))
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+struct Memory {
+    goals: Vec<(String, usize)>,
+}
+
+fn recall_memory<V: Verifier>(checker: &Checker<'_, V>, cache: &ProofCache, spec: &LeanSpec) {
+    let memory: Memory = cache.load(&memory_key(spec)).unwrap_or_default();
+    checker.recall(memory.goals);
+}
+
+fn keep_memory<V: Verifier>(checker: &Checker<'_, V>, cache: &ProofCache, spec: &LeanSpec) {
+    let memory = Memory {
+        goals: checker.memory(),
+    };
+    cache.save(&memory_key(spec), &memory);
+}
+
 fn kept<T: serde::Serialize>(cache: &ProofCache, key: &str, settled: Settled<T>) -> T {
     let entry = Remembered {
         found: settled.found,
@@ -2345,6 +2368,20 @@ mod tests {
 
     fn table() -> &'static formal_core::hints::Table {
         formal_core::hints::Table::shipped().expect("the shipped table is valid")
+    }
+
+    #[test]
+    fn the_memory_of_formal_first_reaches_the_next_run_through_the_cache() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (spec, cache) = machine(&dir);
+        let taken = vec![("7".to_string(), 3), ("5".to_string(), 0)];
+        let failing = Failing::default();
+        let first = Checker::new(&failing, table());
+        first.recall(taken.clone());
+        keep_memory(&first, &cache, &spec);
+        let next = Checker::new(&failing, table());
+        recall_memory(&next, &cache, &spec);
+        assert_eq!(next.memory(), taken);
     }
 
     #[test]

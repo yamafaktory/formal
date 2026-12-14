@@ -272,7 +272,13 @@ rejects until the rest hold together. `LeanSpec::inductive_proof` is one proof o
 checked in one run with a `#formal_holds` for each. `formal_ground`, in
 `formal-lean/lean/FormalGround.lean`, instantiates quantified hypotheses with terms that appear
 in the same argument position. `formal_negate` turns a goal with `∃` into a hypothesis that
-`formal_ground` instantiates with the variables in scope. That module is compiled beside `FormalAudit`, and only the proofs
+`formal_ground` instantiates with the variables in scope. The closing chain tries its branches
+through `formal_first`, which logs a hash of each goal's target and branch count with the branch
+that closed it. Like `first`, it runs each branch without error recovery.
+`Session::prove` keeps those per namespace in the cache (`Checker::memory`), and the next run
+fills the file's `set_option formal.memory ""` line with them (`lean_spec::remembering`), so each
+goal tries its branch first. The keys digest the file with the line empty, and a stale entry costs
+time, never a verdict. That module is compiled beside `FormalAudit`, and only the proofs
 that use it import it, so an edit to the tactic drops no cached proof. `FormalFinite` and `FormalLearn`,
 the search and the learner, are compiled there too. A module on Lean's path never holds an axiom: the
 audit trusts each imported module, so a proof could reach the axiom through it.

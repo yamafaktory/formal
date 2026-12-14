@@ -381,15 +381,16 @@ A run does more than check proofs, in this order:
 A spec that Lean rejects ends the run with exit code 2. Most steps run Lean, and the last
 two run it many times, so a spec takes seconds. The cache keeps each answer Lean gave, so a
 second run is faster. Its key leaves out comments, blank lines and spaces at the end of a line,
-so an edit Lean cannot see costs no Lean run. On `tests/fixtures/machines/Ring.lean`, on an
-Intel i9-13900H laptop:
+so an edit Lean cannot see costs no Lean run. The cache also keeps which tactic closed each goal
+of an invariant's proof, and the next run tries that tactic first, even after an edit. On
+`tests/fixtures/machines/Ring.lean`, on an Intel i9-13900H laptop:
 
 | Run | Time |
 |---|---|
 | Empty cache | 22.7 s |
-| Again, nothing changed | 84 ms |
-| After a new comment line | 86 ms |
-| After an edit to an invariant | 22.7 s |
+| Again, nothing changed | 88 ms |
+| After a new comment line | 64 ms |
+| After an edit to an invariant | 11.3 s |
 
 ### Approving a spec
 

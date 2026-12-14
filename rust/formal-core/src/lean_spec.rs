@@ -538,6 +538,8 @@ const GROUND: &str = "FormalGround";
 
 const INDUCTION_HEARTBEATS: u32 = 2_000_000;
 
+const MEMORY: &str = "set_option formal.memory \"\"";
+
 const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
 const CHEAP: &str = "assumption | (grind; done) | (omega; done)";
@@ -3140,7 +3142,7 @@ impl LeanSpec {
         let own = Self::opened(own);
         let every = Self::opened(self.definitions.iter().cloned());
         format!(
-            "(try {own}) <;> (repeat' split) <;> first | {first}{CHEAP} | ({every} <;> (repeat' split) <;> first | {first}{CHEAP} | {HEAVY}) | {HEAVY}"
+            "(try {own}) <;> (repeat' split) <;> formal_first [{first}{CHEAP} | ({every} <;> (repeat' split) <;> formal_first [{first}{CHEAP} | {HEAVY}]) | {HEAVY}]"
         )
     }
 
@@ -3163,6 +3165,9 @@ impl LeanSpec {
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
+        if modules.contains(&GROUND) {
+            lines.push(MEMORY.to_string());
+        }
         lines
     }
 
@@ -3271,7 +3276,8 @@ impl LeanSpec {
                 )
             })
             .collect();
-        let head = format!("import {GROUND}\n\nset_option maxHeartbeats {INDUCTION_HEARTBEATS}");
+        let head =
+            format!("import {GROUND}\n\nset_option maxHeartbeats {INDUCTION_HEARTBEATS}\n{MEMORY}");
         let mut line = head.lines().count() + 1;
         let starts = theorems
             .iter()
@@ -3866,6 +3872,17 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
 
 fn maybe(size: Option<u32>) -> &'static str {
     if size.is_some() { "" } else { "formal_maybe " }
+}
+
+/// `lean_code` with `memory` as the branch `formal_first` tries first on each goal it saw
+/// before, as `key:branch,…`.
+#[must_use]
+pub fn remembering(lean_code: &str, memory: &str) -> String {
+    lean_code.replacen(
+        &format!("\n{MEMORY}\n"),
+        &format!("\nset_option formal.memory \"{memory}\"\n"),
+        1,
+    )
 }
 
 fn softened(source: &str) -> String {
@@ -6013,6 +6030,28 @@ mod tests {
                 .lean_code
                 .contains("formal_start")
         );
+    }
+
+    #[test]
+    fn every_file_the_chain_closes_takes_the_memory_without_moving_a_line() {
+        let spec = parse(COUNTER).expect("it parses");
+        let invariant = ["count_below_three"];
+        for file in [
+            spec.starts(&invariant).lean_code,
+            spec.steps(&invariant).lean_code,
+            spec.inductive_proof(&invariant, 1).lean_code,
+            spec.symbolic("count_below_three", 2),
+        ] {
+            assert!(file.contains("formal_first ["), "{file}");
+            assert_eq!(file.matches("\nset_option formal.memory \"\"\n").count(), 1);
+            let remembered = remembering(&file, "5:1,7:3");
+            assert_eq!(remembered.lines().count(), file.lines().count());
+            assert_eq!(
+                remembered.replace("\"5:1,7:3\"", "\"\""),
+                file,
+                "only the memory line changes"
+            );
+        }
     }
 
     #[test]

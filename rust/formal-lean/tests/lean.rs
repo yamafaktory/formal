@@ -40,6 +40,50 @@ fn runner() -> Option<Runner> {
 }
 
 #[test]
+fn formal_first_names_a_goal_by_the_text_a_person_reads() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let result = runner.verify(
+        "import FormalGround\n\n\
+         theorem t : ∀ n : Nat, n = 1 → n + 0 = 1 := by\n  \
+         intro n h\n  \
+         formal_first [assumption | (omega; done)]\n\n\
+         #eval IO.println s!\"read {mixHash (hash \"n + 0 = 1\") (hash 2)}\"\n",
+        None,
+    );
+    assert!(result.success, "{}", result.output);
+    let printed = result.printed();
+    let said = |prefix: &str| {
+        printed
+            .iter()
+            .find_map(|line| line.strip_prefix(prefix))
+            .map(|rest| rest.trim().to_string())
+    };
+    let read = said("read ").expect("the hash of the text");
+    assert_eq!(said("formal_first "), Some(format!("{read}:0")));
+}
+
+#[test]
+fn formal_first_moves_on_from_a_branch_that_logs_an_error_as_first_does() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for combinator in ["first |", "formal_first ["] {
+        let close = if combinator == "first |" { "" } else { "]" };
+        let result = runner.verify(
+            &format!(
+                "import FormalGround\n\n\
+                 theorem t (n : Nat) (h : n = 1) : n + 0 = 1 := by\n  \
+                 {combinator} (simp only [missing, Nat.add_zero]; exact h) | omega{close}\n"
+            ),
+            None,
+        );
+        assert!(result.success, "{combinator}: {}", result.output);
+    }
+}
+
+#[test]
 fn the_full_export_is_the_one_lean_s_exporter_writes() {
     let Some(runner) = runner() else {
         return;

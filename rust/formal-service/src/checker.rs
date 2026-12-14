@@ -38,6 +38,7 @@ use formal_core::{
         read_finite,
         read_learned,
         read_ranking,
+        remembering,
     },
     lean_text::{
         blank_comments,
@@ -70,6 +71,9 @@ use serde::Serialize;
 
 /// What the tactic chain gets before it is abandoned.
 pub const AUTO_TACTIC_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The goals the memory of `formal_first` keeps, the latest ones.
+pub const MEMORY_GOALS: usize = 2000;
 
 const LEARN_SIZE: u32 = 3;
 
@@ -516,6 +520,7 @@ pub struct Checker<'a, V: Verifier> {
     stopped: AtomicBool,
     widened: AtomicBool,
     kept_runs: Mutex<HashMap<String, LeanResult>>,
+    memory: Mutex<Vec<(String, usize)>>,
 }
 
 struct Composing<'a, V: Verifier> {
@@ -593,7 +598,46 @@ impl<'a, V: Verifier> Checker<'a, V> {
             stopped: AtomicBool::new(false),
             widened: AtomicBool::new(false),
             kept_runs: Mutex::default(),
+            memory: Mutex::default(),
         }
+    }
+
+    /// Start from the branch `formal_first` took on each goal in an earlier run.
+    pub fn recall(&self, memory: Vec<(String, usize)>) {
+        *self.memory.lock().unwrap_or_else(PoisonError::into_inner) = memory;
+    }
+
+    /// The branch `formal_first` took on each goal, the latest last, at most [`MEMORY_GOALS`].
+    #[must_use]
+    pub fn memory(&self) -> Vec<(String, usize)> {
+        let memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        memory[memory.len().saturating_sub(MEMORY_GOALS)..].to_vec()
+    }
+
+    fn closing(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+        let table: Vec<String> = self
+            .memory()
+            .iter()
+            .map(|(key, branch)| format!("{key}:{branch}"))
+            .collect();
+        let result = self
+            .verifier
+            .verify(&remembering(lean_code, &table.join(",")), timeout);
+        let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        for line in result.printed() {
+            let Some((key, branch)) = line
+                .strip_prefix("formal_first ")
+                .and_then(|taken| taken.split_once(':'))
+            else {
+                continue;
+            };
+            let (Ok(_), Ok(branch)) = (key.parse::<u64>(), branch.trim_end().parse()) else {
+                continue;
+            };
+            memory.retain(|(known, _)| known != key);
+            memory.push((key.to_string(), branch));
+        }
+        result
     }
 
     /// Stop any learning in progress at its next stage, and any learning after it.
@@ -671,9 +715,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
     pub(crate) fn unrolled(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {
         let mut survived = 0;
         for steps in 0..=SYMBOLIC_STEPS {
-            let result = self
-                .verifier
-                .verify(&spec.symbolic(name, steps), Some(SYMBOLIC_TIMEOUT));
+            let result = self.closing(&spec.symbolic(name, steps), Some(SYMBOLIC_TIMEOUT));
             if !result.success {
                 return Settled {
                     found: survived,
@@ -706,20 +748,19 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 };
             }
             let names: Vec<&str> = kept.iter().map(String::as_str).collect();
-            let (search, end, result) =
-                if let Some(proof) = (!starting).then(|| together(&names)).flatten() {
-                    self.confirming(&names, proof)
+            let (search, end, result) = if let Some(proof) =
+                (!starting).then(|| together(&names)).flatten()
+            {
+                self.confirming(&names, proof)
+            } else {
+                let search = if starting {
+                    spec.starts(&names)
                 } else {
-                    let search = if starting {
-                        spec.starts(&names)
-                    } else {
-                        spec.steps(&names)
-                    };
-                    let result = self
-                        .verifier
-                        .verify(&search.lean_code, Some(induction_timeout(names.len())));
-                    (search, u32::MAX, result)
+                    spec.steps(&names)
                 };
+                let result = self.closing(&search.lean_code, Some(induction_timeout(names.len())));
+                (search, u32::MAX, result)
+            };
             let still = unbroken(&search, end, &result);
             if still.len() == kept.len() && !result.success {
                 return Settled {
@@ -830,7 +871,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
             let Some(proof) = spec.layered(name, &layers) else {
                 continue;
             };
-            let result = self.verifier.verify(&proof, Some(LEARN_TIMEOUT));
+            let result = self.closing(&proof, Some(LEARN_TIMEOUT));
             if result.success {
                 deepest = steps;
                 break;
@@ -1062,8 +1103,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&composed.lean_code);
         let result = refused(proof).or(kept).unwrap_or_else(|| {
-            self.verifier
-                .verify(&composed.lean_code, Some(induction_timeout(from)))
+            self.closing(&composed.lean_code, Some(induction_timeout(from)))
                 .map_lines(|line| composed.proof_line(line))
         });
         (composed.lean_code, result)
