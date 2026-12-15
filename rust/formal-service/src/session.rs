@@ -97,7 +97,6 @@ use crate::{
         can_cache,
         inductive_together,
         learned_together,
-        mathlib_import,
     },
 };
 
@@ -542,21 +541,16 @@ impl Session {
 
         let outcomes: Vec<Outcome> = match &self.lean_spec {
             Some(spec) => {
-                let cold_is_cheap = mathlib_import(&spec.source).is_none()
-                    && submissions
-                        .iter()
-                        .all(|submission| mathlib_import(&submission.lean_code).is_none());
-                let lanes = if cold_is_cheap {
-                    checker.verifier().lanes()
-                } else {
-                    1
-                };
-                in_parallel(&submissions, lanes, |submission| {
-                    checker.check_against(spec, submission, None)
-                })
-                .into_iter()
-                .flatten()
-                .collect()
+                let firsts = in_parallel(&submissions, checker.verifier().lanes(), |submission| {
+                    checker.first_against(spec, submission, None)
+                });
+                submissions
+                    .iter()
+                    .zip(firsts)
+                    .map(|(submission, first)| {
+                        checker.settle_against(spec, submission, first, None)
+                    })
+                    .collect()
             }
             None => checker.check_batch(&submissions, None),
         };

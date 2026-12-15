@@ -95,6 +95,7 @@ struct Fake {
     seen: Shared<Vec<String>>,
     pause: Option<Duration>,
     running: Shared<(usize, usize)>,
+    entered: Shared<Vec<usize>>,
     lanes: usize,
 }
 
@@ -119,6 +120,7 @@ impl Fake {
             let mut running = self.running.lock();
             running.0 += 1;
             running.1 = running.1.max(running.0);
+            self.entered.lock().push(running.0);
         }
         std::thread::sleep(pause);
         self.running.lock().0 -= 1;
@@ -773,8 +775,45 @@ mod on_a_lean_spec {
     }
 
     #[test]
-    fn the_proofs_that_import_mathlib_are_checked_one_at_a_time() {
-        assert_eq!(most_at_once("import Mathlib\n\n"), 1);
+    fn the_proofs_that_import_mathlib_are_checked_at_once_too() {
+        assert_eq!(most_at_once("import Mathlib\n\n"), 2);
+    }
+
+    #[test]
+    fn a_failed_proof_recovers_alone_once_the_first_runs_are_done() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let session = Sessions::default()
+            .open_spec(&Fake::accepting(), &cache, lean_spec(&dir, SPEC))
+            .expect("Lean accepts the spec");
+        let failing = Fake {
+            pause: Some(Duration::from_millis(100)),
+            lanes: 2,
+            ..Fake::rejecting()
+        };
+        let mono = PROOF
+            .replace(
+                "double_even.holds : double_even",
+                "double_mono.holds : double_mono",
+            )
+            .replace("intro n", "intro a b h");
+        let proofs = vec![
+            ("Demo.double_even".to_string(), PROOF.to_string()),
+            ("Demo.double_mono".to_string(), mono),
+        ];
+        let outcomes = session
+            .lock()
+            .expect("a fresh session")
+            .check(&Checker::new(&failing, table()), &cache, &proofs)
+            .expect("both ids are registered");
+        assert!(outcomes.iter().all(|outcome| !outcome.verified()));
+        let entered = failing.entered.lock().clone();
+        assert!(entered.len() > 2, "the recovery chain ran: {entered:?}");
+        assert_eq!(entered[..2].iter().max(), Some(&2), "{entered:?}");
+        assert!(
+            entered[2..].iter().all(|at_once| *at_once == 1),
+            "{entered:?}"
+        );
     }
 
     #[test]
