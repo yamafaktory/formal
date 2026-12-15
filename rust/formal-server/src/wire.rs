@@ -174,6 +174,11 @@ pub struct BoundOut {
     pub depth: u32,
     /// How many distinct states it reached.
     pub states: u32,
+    /// How many random runs from `init` went on past the walk of an invariant, none when the
+    /// walk reached every state.
+    pub runs: u32,
+    /// How many actions each of those runs took.
+    pub steps: u32,
 }
 
 /// A property of the Lean spec, and the values for which it does not hold.

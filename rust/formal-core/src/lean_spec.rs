@@ -97,6 +97,12 @@ pub const STATE_BUDGET: u32 = 100_000;
 /// How many states a native walk visits when the spec defines no `states`.
 pub const NATIVE_BUDGET: u32 = 2_000_000;
 
+/// How many random runs a native walk makes past its depth when it did not reach every state.
+const RUNS: u32 = 1_000;
+
+/// How many times the walk's depth each random run goes.
+const RUN_LENGTH: u32 = 100;
+
 const INDUCTION_MARK: &str = "formal-inductive";
 
 const INDUCTION_TRIES: u32 = 1_000;
@@ -137,8 +143,8 @@ def complete {α : Type} (actions : List α) (_ : ∀ a, a ∈ actions) : List �
 
 def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
     (holds : σ → Bool) (depth budget : Nat) (progress : Option String) :
-    Option (List α) × Array (List α) × Nat := Id.run do
-  if !holds init then return (some [], #[[]], 0)
+    Option (List α) × Array (List α) × Nat × Bool := Id.run do
+  if !holds init then return (some [], #[[]], 0, true)
   let mut seen : Std.HashSet σ := (∅ : Std.HashSet σ).insert init
   let mut found : Array (List α) := #[[]]
   let mut frontier : Array (σ × List α) := #[(init, [])]
@@ -151,28 +157,58 @@ def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α →
         if !seen.contains t then
           seen := seen.insert t
           found := found.push (trace ++ [a])
-          if !holds t then return (some (trace ++ [a]), found, completed)
-          if seen.size > budget then return (none, found, completed)
+          if !holds t then return (some (trace ++ [a]), found, completed, false)
+          if seen.size > budget then return (none, found, completed, false)
           next := next.push (t, trace ++ [a])
     completed := completed + 1
     frontier := match progress with
       | some mark => dbgTrace s!\"{mark} bounded {completed} {found.size}\" fun _ => next
       | none => next
-  return (none, found, completed)
+  return (none, found, completed, frontier.isEmpty)
+
+def wander {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : Array α)
+    (holds : σ → Bool) (runs steps : Nat) : Option (List α) := Id.run do
+  let mut gen := mkStdGen 0
+  for _ in [0:runs] do
+    let mut s := init
+    let mut path : Array σ := #[init]
+    let mut taken : Array α := #[]
+    let mut place : Std.HashMap σ Nat := (∅ : Std.HashMap σ Nat).insert init 0
+    for _ in [0:steps] do
+      let (i, next) := randNat gen 0 (actions.size - 1)
+      gen := next
+      let some a := actions[i]? | break
+      let t := step s a
+      s := t
+      match place.get? t with
+      | some k =>
+        for u in path.extract (k + 1) path.size do
+          place := place.erase u
+        path := path.extract 0 (k + 1)
+        taken := taken.extract 0 k
+      | none =>
+        place := place.insert t path.size
+        path := path.push t
+        taken := taken.push a
+        if !holds t then return some taken.toList
+  return none
 
 def explore {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (holds : σ → Bool) (depth budget : Nat) (progress : Option String) :
-    Option (List α) × Nat × Nat :=
-  let (violation, found, completed) := walk init step actions holds depth budget progress
-  (violation, found.size, completed)
+    (holds : σ → Bool) (depth budget : Nat) (progress : Option String) (runs steps : Nat) :
+    Option (List α) × Nat × Nat × Nat × Nat :=
+  let (violation, found, completed, whole) := walk init step actions holds depth budget progress
+  if violation.isSome || whole || runs == 0 then (violation, found.size, completed, 0, 0)
+  else (wander init step actions.toArray holds runs steps, found.size, completed, runs, steps)
 
 def traces {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
     (depth budget : Nat) : List (List α) :=
   (walk init step actions (fun _ => true) depth budget none).2.1.toList
 
-def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Nat × Nat → String
-  | (some trace, _, _) => s!\"{mark} {id} falsified {reprStr trace}\"
-  | (none, states, completed) => s!\"{mark} {id} bounded {completed} {states}\"
+def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Nat × Nat × Nat × Nat → String
+  | (some trace, _, _, _, _) => s!\"{mark} {id} falsified {reprStr trace}\"
+  | (none, states, completed, 0, _) => s!\"{mark} {id} bounded {completed} {states}\"
+  | (none, states, completed, runs, steps) =>
+    s!\"{mark} {id} bounded {completed} {states} {runs} {steps}\"
 
 end FormalBounded";
 
@@ -923,6 +959,12 @@ pub enum Explored {
         depth: u32,
         /// How many distinct states it reached.
         states: u32,
+        /// How many random runs from `init` went on past the walk without breaking the invariant.
+        #[serde(default)]
+        runs: u32,
+        /// How many actions each of those runs took.
+        #[serde(default)]
+        steps: u32,
     },
 }
 
@@ -950,6 +992,13 @@ pub struct Bound {
     pub depth: u32,
     /// How many distinct states it reached.
     pub states: u32,
+    /// How many random runs from `init` went on past the walk, none when the walk reached
+    /// every state.
+    #[serde(default)]
+    pub runs: u32,
+    /// How many actions each of those runs took.
+    #[serde(default)]
+    pub steps: u32,
 }
 
 /// The file that explores a machine to a bound, and the id each of its lines answers.
@@ -2652,15 +2701,20 @@ impl LeanSpec {
         let depth = &machine.depth;
         let (instance, decided) = self.decision(invariant);
         let id = format!("{namespace}.{invariant}.{ALWAYS}");
-        let progress = if native {
-            format!("(some \"{EXPLORATION_MARK} {id}\")")
+        let (progress, runs, steps) = if native {
+            (
+                format!("(some \"{EXPLORATION_MARK} {id}\")"),
+                RUNS.to_string(),
+                format!("({RUN_LENGTH} * {depth})"),
+            )
         } else {
-            "none".to_string()
+            ("none".to_string(), "0".to_string(), "0".to_string())
         };
         format!(
             "{instance}\n\
              #eval IO.println (FormalBounded.report \"{EXPLORATION_MARK}\" \"{id}\" \
-             (FormalBounded.explore {namespace}.init {namespace}.step {} {decided} {depth} {budget} {progress}))",
+             (FormalBounded.explore {namespace}.init {namespace}.step {} {decided} {depth} {budget} {progress} \
+             {runs} {steps}))",
             actions.expression()
         )
     }
@@ -4121,9 +4175,12 @@ pub fn read_exploration(exploration: &Exploration, printed: &[&str]) -> Vec<(Str
                 }
             } else {
                 let mut words = line.strip_prefix("bounded ")?.split(' ');
+                let mut number = || words.next().map(str::parse);
                 Explored::Bounded {
-                    depth: words.next()?.parse().ok()?,
-                    states: words.next()?.parse().ok()?,
+                    depth: number()?.ok()?,
+                    states: number()?.ok()?,
+                    runs: number().unwrap_or(Ok(0)).ok()?,
+                    steps: number().unwrap_or(Ok(0)).ok()?,
                 }
             };
             Some((id.clone(), explored))
@@ -5276,7 +5333,7 @@ mod tests {
         );
         assert!(
             program.lean_code.contains(
-                " 10 budget (some \"formal-bounded Counter.count_below_three.always\")))"
+                " 10 budget (some \"formal-bounded Counter.count_below_three.always\") 1000 (100 * 10)))"
             ) && program
                 .lean_code
                 .contains("let budget := told.toNat?.getD 2000000\n"),
@@ -5486,7 +5543,7 @@ mod tests {
                 .contains("deriving instance Hashable for Counter.State")
         );
         assert!(exploration.lean_code.contains(
-            "(FormalBounded.explore Counter.init Counter.step (FormalBounded.complete [Counter.Action.inc, Counter.Action.reset] (by intro a; cases a <;> simp)) (fun s => decide (Counter.count_below_three s)) 10 100000 none))"
+            "(FormalBounded.explore Counter.init Counter.step (FormalBounded.complete [Counter.Action.inc, Counter.Action.reset] (by intro a; cases a <;> simp)) (fun s => decide (Counter.count_below_three s)) 10 100000 none 0 0))"
         ));
         let read = read_exploration(
             &exploration,
@@ -5511,9 +5568,29 @@ mod tests {
             bounded[0].1,
             Explored::Bounded {
                 depth: 10,
-                states: 3
+                states: 3,
+                runs: 0,
+                steps: 0
             }
         );
+        let wandered = read_exploration(
+            &exploration,
+            &["formal-bounded Counter.count_below_three.always bounded 10 11 1000 1000\n"],
+        );
+        assert_eq!(
+            wandered[0].1,
+            Explored::Bounded {
+                depth: 10,
+                states: 11,
+                runs: 1000,
+                steps: 1000
+            }
+        );
+        let torn = read_exploration(
+            &exploration,
+            &["formal-bounded Counter.count_below_three.always bounded 10 11 many\n"],
+        );
+        assert_eq!(torn, []);
         assert_eq!(read_exploration(&exploration, &[]), []);
     }
 
@@ -6021,7 +6098,9 @@ mod tests {
                     ids[0].to_string(),
                     Explored::Bounded {
                         depth: 10,
-                        states: 3
+                        states: 3,
+                        runs: 0,
+                        steps: 0
                     }
                 ),
                 (

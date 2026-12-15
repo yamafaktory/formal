@@ -16,6 +16,7 @@ use std::{
 use formal_core::{
     hints::Table,
     lean_spec::{
+        Explored,
         LeanSpec,
         Traced,
         read_exploration,
@@ -356,6 +357,53 @@ fn a_native_walk_answers_every_kind_of_property() {
     let progress: Vec<&str> = ran.stderr.lines().rev().collect();
     let last = read_exploration(&program, &progress);
     assert_eq!(last, read[..1], "{}", ran.stderr);
+}
+
+const DEEP: &str = "namespace Deep\n\nstructure State where\n  count : Nat\n\ninductive Action where\n  | inc\n  | stay\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .stay => s\n\ndef below_forty (s : State) : Prop := s.count < 40\n\ndef below_a_million (s : State) : Prop := s.count < 1000000\n\nend Deep\n";
+
+#[test]
+fn a_native_walk_runs_past_its_depth_and_finds_a_bug_there_without_loops() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Deep.lean");
+    fs::write(&path, DEEP).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let ids = spec.explorable();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(
+        ids,
+        ["Deep.below_forty.always", "Deep.below_a_million.always"]
+    );
+    let program = spec.exploration_program(&ids).expect("a program");
+    let ran = runner
+        .compute(&program.lean_code, "", Duration::from_mins(2), &|| false)
+        .expect("the program builds");
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
+    let read = read_exploration(&program, &records);
+    let [(_, broken), (_, held)] = read.as_slice() else {
+        panic!("two answers: {}", ran.stdout);
+    };
+    let Explored::Falsified(trace) = broken else {
+        panic!("a trace: {broken:?}");
+    };
+    let actions: Vec<&str> = trace
+        .trim_matches(['[', ']'])
+        .split(',')
+        .map(str::trim)
+        .collect();
+    assert_eq!(actions, ["Deep.Action.inc"; 40], "{trace}");
+    assert_eq!(
+        *held,
+        Explored::Bounded {
+            depth: 10,
+            states: 11,
+            runs: 1000,
+            steps: 1000
+        }
+    );
 }
 
 const COUNTER: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n  name : List Char\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n  | rename (s : List Char)\n\ndef init : State := ⟨0, []⟩\n\ndef step (s : State) : Action → State\n  | .inc => { s with count := s.count + 1 }\n  | .add n => { s with count := s.count + n }\n  | .rename t => { s with name := t }\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";

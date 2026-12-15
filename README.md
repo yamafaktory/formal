@@ -579,7 +579,7 @@ state once, so a violation comes back under `refuted` with a shortest trace. An 
 that held comes back under `bounded`, with the depth and the number of states:
 
 ```json
-"bounded": [{"id": "Bounded.count_at_most_two.always", "depth": 10, "states": 3}]
+"bounded": [{"id": "Bounded.count_at_most_two.always", "depth": 10, "states": 3, "runs": 0, "steps": 0}]
 ```
 
 The walk stops after 2,000,000 states as a native program and after 100,000 states in
@@ -588,7 +588,14 @@ lowers the native limit with `def states : Nat := 5000000` in its namespace, wri
 numeral. The native walk then gets 2 minutes for each 2,000,000 states, and never less than 2
 minutes. Each state the walk keeps costs memory, so a high limit needs the memory to match. A
 limit below 100,000 only shortens the walk, because the native answer then stands in for the
-interpreter's. Lean proves
+interpreter's.
+
+When the native walk stops before it reaches every state, **formal** goes past its depth with
+1,000 random runs from `init`, each 100 times the walk's depth. Each run drops the actions
+between two visits to the same state. A violation then comes back under `refuted` with a trace
+that holds no loop, though it may not be the shortest. When no run breaks the invariant, the
+bound gives `runs` and `steps`, the number of runs and the actions in each. Those runs prove
+nothing, and on a walk that reached every state both are 0. Lean proves
 the list of constructors complete before the walk uses it, so a missed action can only
 skip the walk, never claim a bound. An invariant Lean cannot
 decide is left out of the check. Only a proof settles it.
@@ -623,7 +630,7 @@ Each recorded state must be exactly the JSON **formal** prints, `null` fields in
 ```
 $ formal check Counter.lean --trace trace.json
 ✓ Counter.even.always  verified by formal's own tactics
-  held in every state up to depth 10 (21 states)
+  held in every state up to depth 10 (21 states) and on 1000 random runs of 1000 actions
 ✓ trace 0  allowed by the spec
 ✗ trace 1  departs at step 1, "twice": spec {"count":4}, trace {"count":5}
 1 of 1 properties hold, 1 of 2 traces allowed

@@ -1145,7 +1145,7 @@ fn remembered_walks(
 /// What the bounded check found for each invariant, liveness property and reachability
 /// property of `spec`, and its idle actions, from the cache or from Lean.
 ///
-/// A falsified invariant comes back as a refutation with its shortest trace, and a broken
+/// A falsified invariant comes back as a refutation with its trace, and a broken
 /// liveness property with its lasso. A property that held comes back as a bound. A property
 /// Lean cannot decide, or a Lean that never ran, gives neither, and says why. Only an answer
 /// Lean gave in full is cached: a native walk the time limit cut short is walked again.
@@ -1178,76 +1178,99 @@ fn explore<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Wa
         }
     }
     for (id, found) in ids.into_iter().zip(found) {
-        let limit = match found.as_ref().map(|(_, kept)| *kept) {
-            Some(Kept::Native) => spec.native_budget(),
-            _ => STATE_BUDGET,
-        };
-        match found.map(|(explored, _)| explored) {
-            Some(Explored::Reached(trace)) => walked.reached.push(Reached { id, trace }),
-            Some(Explored::Unreached {
-                settled: true,
-                states,
-                ..
-            }) => walked.refuted.push(Refutation {
-                id,
-                counterexample: vec![format!("all {states} reachable states")],
-                issue: "no run reaches a state where it holds".to_string(),
-            }),
-            Some(Explored::Unreached { depth, states, .. }) => {
-                walked.unreached.push(Bound { id, depth, states });
-            }
-            Some(Explored::Idle {
-                actions,
-                depth,
-                states,
-            }) => walked.idle.extend(actions.into_iter().map(|action| Idle {
-                action,
-                depth,
-                states,
-            })),
-            Some(Explored::Falsified(trace)) => walked.refuted.push(Refutation {
-                counterexample: vec![format!("actions := {trace}")],
-                issue: "the invariant does not hold after these actions".to_string(),
-                id,
-            }),
-            Some(Explored::Lasso { prefix, cycle }) => walked.refuted.push(Refutation {
-                counterexample: vec![
-                    format!("actions := {prefix}"),
-                    format!("then forever := {cycle}"),
-                ],
-                issue: "on this fair run, what the property promises never comes".to_string(),
-                id,
-            }),
-            Some(Explored::Unstable {
-                start,
-                prefix,
-                cycle,
-            }) => walked.refuted.push(Refutation {
-                counterexample: vec![
-                    format!("start := {start}"),
-                    format!("actions := {prefix}"),
-                    format!("then forever := {cycle}"),
-                ],
-                issue: "on this run, the property never holds for good".to_string(),
-                id,
-            }),
-            Some(Explored::Bounded { depth, states }) => {
-                if states > limit {
-                    walked.stopped.push(Stopped {
-                        id: id.clone(),
-                        stop: Stop::States(limit),
-                    });
-                }
-                walked.bounded.push(Bound { id, depth, states });
-            }
-            Some(Explored::Unsettled) => walked.stopped.push(Stopped {
-                id,
-                stop: Stop::Unsettled,
-            }),
-            None => {}
+        if let Some((explored, kept)) = found {
+            let limit = if kept == Kept::Native {
+                spec.native_budget()
+            } else {
+                STATE_BUDGET
+            };
+            record(&mut walked, id, explored, limit);
         }
     }
     walked
+}
+
+fn record(walked: &mut Walked, id: String, explored: Explored, limit: u32) {
+    match explored {
+        Explored::Reached(trace) => walked.reached.push(Reached { id, trace }),
+        Explored::Unreached {
+            settled: true,
+            states,
+            ..
+        } => walked.refuted.push(Refutation {
+            id,
+            counterexample: vec![format!("all {states} reachable states")],
+            issue: "no run reaches a state where it holds".to_string(),
+        }),
+        Explored::Unreached { depth, states, .. } => {
+            walked.unreached.push(Bound {
+                id,
+                depth,
+                states,
+                runs: 0,
+                steps: 0,
+            });
+        }
+        Explored::Idle {
+            actions,
+            depth,
+            states,
+        } => walked.idle.extend(actions.into_iter().map(|action| Idle {
+            action,
+            depth,
+            states,
+        })),
+        Explored::Falsified(trace) => walked.refuted.push(Refutation {
+            counterexample: vec![format!("actions := {trace}")],
+            issue: "the invariant does not hold after these actions".to_string(),
+            id,
+        }),
+        Explored::Lasso { prefix, cycle } => walked.refuted.push(Refutation {
+            counterexample: vec![
+                format!("actions := {prefix}"),
+                format!("then forever := {cycle}"),
+            ],
+            issue: "on this fair run, what the property promises never comes".to_string(),
+            id,
+        }),
+        Explored::Unstable {
+            start,
+            prefix,
+            cycle,
+        } => walked.refuted.push(Refutation {
+            counterexample: vec![
+                format!("start := {start}"),
+                format!("actions := {prefix}"),
+                format!("then forever := {cycle}"),
+            ],
+            issue: "on this run, the property never holds for good".to_string(),
+            id,
+        }),
+        Explored::Bounded {
+            depth,
+            states,
+            runs,
+            steps,
+        } => {
+            if states > limit {
+                walked.stopped.push(Stopped {
+                    id: id.clone(),
+                    stop: Stop::States(limit),
+                });
+            }
+            walked.bounded.push(Bound {
+                id,
+                depth,
+                states,
+                runs,
+                steps,
+            });
+        }
+        Explored::Unsettled => walked.stopped.push(Stopped {
+            id,
+            stop: Stop::Unsettled,
+        }),
+    }
 }
 
 /// Which invariants of `spec` a step can break from a state where they hold, and
@@ -2475,6 +2498,8 @@ mod tests {
             id: id.to_string(),
             depth: 1,
             states: 9,
+            runs: 0,
+            steps: 0,
         }];
         let stopped = |stop: Stop| {
             vec![Stopped {

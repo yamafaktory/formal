@@ -724,13 +724,19 @@ fn the_exploration_answers_every_shape_of_machine_it_reads() {
         "{refuted:?}"
     );
 
-    let wide = "namespace Wide\n\ninductive Action where\n  | a\n  | b\n  | c\n  | d\n  | e\n  | f\n\nstructure State where\n  history : List Nat\n\ndef init : State := ⟨[]⟩\n\ndef step (s : State) : Action → State\n  | .a => ⟨0 :: s.history⟩\n  | .b => ⟨1 :: s.history⟩\n  | .c => ⟨2 :: s.history⟩\n  | .d => ⟨3 :: s.history⟩\n  | .e => ⟨4 :: s.history⟩\n  | .f => ⟨5 :: s.history⟩\n\ndef short : State → Prop := fun s => s.history.length ≤ 20\n\nend Wide\n";
-    let bounded = explored(&runner, wide).0;
+    let wide = "namespace Wide\n\ninductive Action where\n  | a\n  | b\n  | c\n  | d\n  | e\n  | f\n\nstructure State where\n  history : List Nat\n\ndef init : State := ⟨[]⟩\n\ndef step (s : State) : Action → State\n  | .a => ⟨0 :: s.history⟩\n  | .b => ⟨1 :: s.history⟩\n  | .c => ⟨2 :: s.history⟩\n  | .d => ⟨3 :: s.history⟩\n  | .e => ⟨4 :: s.history⟩\n  | .f => ⟨5 :: s.history⟩\n\ndef short : State → Prop := fun s => s.history.length ≤ 20\n\ndef small : State → Prop := fun s => s.history.all (· < 6)\n\nend Wide\n";
+    let (bounded, refuted) = explored(&runner, wide);
     let [(id, depth, states)] = bounded.as_slice() else {
         panic!("one bound, got {bounded:?}");
     };
-    assert_eq!(id, "Wide.short.always");
+    assert_eq!(id, "Wide.small.always");
     assert!(*depth < 10 && *states > 100_000, "{bounded:?}");
+    let [(id, counterexample)] = refuted.as_slice() else {
+        panic!("one refutation, got {refuted:?}");
+    };
+    assert_eq!(id, "Wide.short.always");
+    let actions = counterexample[0].matches("Wide.Action.").count();
+    assert_eq!(actions, 21, "{counterexample:?}");
 }
 
 #[test]

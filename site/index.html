@@ -149,6 +149,7 @@ end Lists</code></pre>
     <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
     <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
     <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. A spec sets its own native limit with <code>def states : Nat</code>. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 16&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
+    <p>When the native walk stops before it reaches every state, <b>formal</b> goes past its depth with 1,000 random runs from <code>init</code>, each 100 times the depth. Each run drops the actions between two visits to the same state, so a violation comes back with a trace that holds no loop. Runs that break nothing prove nothing, and <code>formal check</code> names them under the bound.</p>
     <p>A trace recorded from the real system is checked in the other direction. <b>formal</b> runs <code>step</code> along the recorded actions and compares each state with the recorded one. A trace that departs from the spec comes back with its first wrong step.</p>
   </div>
   <div class="panels">
@@ -188,7 +189,7 @@ end DieHard</code></pre>
   3 ≤ 2 does not hold
 1 of 2 properties hold, 1 refuted</code></pre>
       <pre class="panel out"><span class="file">formal check Counter.lean --trace trace.json</span><code>✓ Counter.even.always  verified by formal's own tactics
-  held in every state up to depth 10 (21 states)
+  held in every state up to depth 10 (21 states) and on 1000 random runs of 1000 actions
 ✓ trace 0  allowed by the spec
 ✗ trace 1  departs at step 1, "twice": spec {"count":4}, trace {"count":5}
 1 of 1 properties hold, 1 of 2 traces allowed</code></pre>
