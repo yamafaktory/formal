@@ -395,8 +395,10 @@ of an invariant's proof, and the next run tries that tactic first, even after an
 The key of a property also leaves out the other properties it does not name. Lean says where
 each declaration ends, so formal never guesses it from the text. A cached proof that names one
 of them holds only while that property stays the same. On `spec/Verifier.lean`, with its 16
-proofs in `proofs/`, a run with an empty cache takes 156.8 s. After an edit to one property,
-the 15 other proofs come from the cache and the run takes 44.6 s, where it checked all 16 again.
+proofs in `proofs/`, a run with an empty cache takes 64.0 s. After an edit to one property,
+the 15 other proofs come from the cache and the run takes 42.3 s. **formal** checks the proofs of
+a spec in parallel, on up to half the hardware threads. Checked one after the other, the 16 proofs
+took 153 s.
 
 ### Approving a spec
 

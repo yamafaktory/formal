@@ -138,6 +138,9 @@ requires its type to be the property. Like `#formal_audit`, it is defined in the
 `Checker::check_against` composes at the Lean boundary, so the screen, the recovery
 chain and the cache all see the proof alone. Each proof of a spec costs its own Lean
 run: one file cannot hold the spec once per proof, so spec proofs are never batched.
+`Session::check` checks them in parallel instead, on up to half the hardware threads
+(`formal_lean::lanes`), and `Runner::try_problems` replays the proofs of a batch in con-ron the
+same way.
 On a spec property the recovery chain starts with `LeanSpec::opening`, which unfolds the
 property and the spec's definitions. A Mathlib tactic in a file without Mathlib fails the
 whole chain, so the chain holds one only when the composed file imports Mathlib.
