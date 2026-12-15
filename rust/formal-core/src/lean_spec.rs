@@ -1,7 +1,10 @@
 //! A spec written in Lean, and the file formal checks a proof of it in.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
     fs,
     path::{
         Path,
@@ -496,6 +499,29 @@ const LEARN_MARK: &str = "formal-learned";
 
 const LEARNED: &str = "formal_learned";
 
+const RANGE_MARK: &str = "formal-range";
+
+const RANGES_COMMAND: &str = "open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let map ← getFileMap
+  let declared := (← getEnv).constants.map₂.toList
+  for (name, info) in declared do
+    let used := declared.any fun (other, info) => other != name &&
+      (name.isPrefixOf other || info.type.getUsedConstants.contains name ||
+        (info.value?.map (·.getUsedConstants.contains name)).getD false)
+    if info.type.isProp && !used then
+      if let some ranges ← findDeclarationRanges? name then
+        let text := String.Pos.Raw.extract map.source (map.ofPosition ranges.range.pos)
+          (map.ofPosition ranges.range.endPos)
+        let json := Json.mkObj [(\"name\", toJson name.toString), (\"text\", toJson text)]
+        IO.println s!\"formal-range {json.compress}\"";
+
+#[derive(serde::Deserialize)]
+struct Range {
+    name: String,
+    text: String,
+}
+
 const FINITE_MARK: &str = "formal-finite";
 
 const FINITE_BUDGET: u32 = 30_000;
@@ -609,6 +635,18 @@ pub struct LeanSpec {
     /// formal adds to a machine, under the name Lean gives it, in name order.
     pub definitions: Vec<String>,
     closing: Vec<String>,
+    ranges: BTreeMap<Vec<String>, Vec<Cut>>,
+}
+
+/// A declaration the key of another property can leave out: where it starts and ends in the
+/// source, and what stays in its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Cut {
+    id: String,
+    word: String,
+    start: usize,
+    end: usize,
+    head: String,
 }
 
 /// A state machine: an `init : <State>`, a `step`, and at least one invariant, liveness
@@ -2153,6 +2191,7 @@ impl LeanSpec {
             machine,
             definitions,
             closing,
+            ranges: BTreeMap::new(),
         })
     }
 
@@ -2186,10 +2225,136 @@ impl LeanSpec {
         key_text(&self.source)
     }
 
+    /// The cache key of `text`, something formal learned about `what` from the whole spec.
+    #[must_use]
+    pub fn whole_key(&self, what: &str, text: &str) -> String {
+        lean_spec_attempt_key(&self.key_source(), what, &key_text(text))
+    }
+
     /// The cache key of `attempt`, a proof formal's own tactics wrote for a property.
     #[must_use]
     pub fn attempt_key(&self, id: &str, attempt: &str) -> String {
-        lean_spec_attempt_key(&self.key_source(), id, &key_text(attempt))
+        lean_spec_attempt_key(&self.key_source_of(id, attempt), id, &key_text(attempt))
+    }
+
+    /// What the key of `id` digests when `proof` proves it: [`LeanSpec::key_source`] without
+    /// the declaration of each other property that neither the spec nor `proof` names. Lean
+    /// says where each declaration ends under the imports of the spec and of `proof`
+    /// ([`LeanSpec::add_ranges`]), and without that answer the key covers the whole spec. A name
+    /// reaches a declaration only through its text, because the screen refuses a macro or an
+    /// elaborator in a spec and a proof.
+    fn key_source_of(&self, id: &str, proof: &str) -> String {
+        let widening = self.widening(proof);
+        let Some(ranges) = self.ranges.get(&widening) else {
+            return self.key_source();
+        };
+        let mut source = String::with_capacity(self.source.len());
+        let mut from = 0;
+        for cut in ranges
+            .iter()
+            .filter(|cut| cut.id != id && !proof.contains(&cut.word))
+        {
+            source.push_str(&self.source[from..cut.start]);
+            source.push_str(&cut.head);
+            from = cut.end;
+        }
+        source.push_str(&self.source[from..]);
+        key_text(&source)
+    }
+
+    /// The modules `proof` imports that the spec does not, in name order.
+    fn widening(&self, proof: &str) -> Vec<String> {
+        let spec_imports = imports(&self.source);
+        let mut modules: Vec<String> = imports(proof)
+            .into_iter()
+            .map(|import| import.module)
+            .filter(|module| !resolved_by_formal(module))
+            .filter(|module| spec_imports.iter().all(|known| known.module != *module))
+            .collect();
+        modules.sort();
+        modules.dedup();
+        modules
+    }
+
+    /// The file that prints, for each declaration of the spec whose type is `Prop`, its text
+    /// as Lean read it, under the imports of the spec and of `proof`.
+    #[must_use]
+    pub fn ranges(&self, proof: &str) -> String {
+        let spec = self.source.trim_start_matches('\u{feff}');
+        let spec_imports = imports(spec);
+        let widening = self.widening(proof);
+        let mut lines = import_lines(
+            spec_imports
+                .iter()
+                .map(|import| import.module.as_str())
+                .filter(|module| !resolved_by_formal(module))
+                .chain(widening.iter().map(String::as_str)),
+        );
+        lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
+        lines.extend(self.closing.iter().cloned());
+        lines.push(RANGES_COMMAND.to_string());
+        format!("{}\n", lines.join("\n"))
+    }
+
+    /// The cache key of what [`LeanSpec::ranges`] prints, which covers the whole spec.
+    #[must_use]
+    pub fn ranges_key(&self, proof: &str) -> String {
+        lean_spec_attempt_key(
+            &self.key_source(),
+            RANGE_MARK,
+            &key_text(&self.ranges(proof)),
+        )
+    }
+
+    /// Whether the spec holds the ranges Lean gives under the imports of `proof`.
+    #[must_use]
+    pub fn has_ranges(&self, proof: &str) -> bool {
+        self.ranges.contains_key(&self.widening(proof))
+    }
+
+    /// Keep what Lean printed for [`LeanSpec::ranges`] of `proof`, so that the key of each
+    /// property under the imports of `proof` leaves out the others it does not name.
+    pub fn add_ranges(&mut self, proof: &str, printed: &[&str]) {
+        let prefix = format!("{}.", self.namespace);
+        let mut cuts: Vec<Cut> = Vec::new();
+        for range in printed
+            .iter()
+            .filter_map(|line| line.strip_prefix(RANGE_MARK)?.strip_prefix(' '))
+            .filter_map(|json| serde_json::from_str::<Range>(json).ok())
+        {
+            let Some(name) = range.name.strip_prefix(&prefix) else {
+                continue;
+            };
+            let word = name.rsplit('.').next().unwrap_or(name);
+            let text = range.text.as_str();
+            let runs = text
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|token| ["by", "do", "decreasing_by"].contains(&token));
+            let head = format!("def {name}");
+            let found: Vec<usize> = self.source.match_indices(text).map(|(at, _)| at).collect();
+            let alone = self.properties.contains(&range.name)
+                && text.starts_with(&head)
+                && !runs
+                && found.len() == 1
+                && !self.source.replacen(text, "", 1).contains(word);
+            if alone {
+                cuts.push(Cut {
+                    word: word.to_string(),
+                    start: found[0],
+                    end: found[0] + text.len(),
+                    head,
+                    id: range.name,
+                });
+            }
+        }
+        cuts.sort_by_key(|cut| cut.start);
+        let mut end = 0;
+        cuts.retain(|cut| {
+            let apart = cut.start >= end;
+            end = end.max(cut.end);
+            apart
+        });
+        self.ranges.insert(self.widening(proof), cuts);
     }
 
     /// Where the proof of a property lives under `root`: `<root>/<Namespace>/<name>.lean`.
@@ -2201,10 +2366,18 @@ impl LeanSpec {
         root.join(&self.namespace).join(format!("{name}.lean"))
     }
 
-    /// The cache key of a property, which covers the whole spec.
+    /// The cache key of a property. It covers the whole spec but the bodies of the other
+    /// properties nothing in the spec names.
     #[must_use]
     pub fn key(&self, id: &str) -> String {
-        lean_spec_key(&self.key_source(), id)
+        self.proved_key(id, "")
+    }
+
+    /// The key under which `proof` holds `id`: [`LeanSpec::key`], with the body of each
+    /// property `proof` names. It is the key when `proof` names none.
+    #[must_use]
+    pub fn proved_key(&self, id: &str, proof: &str) -> String {
+        lean_spec_key(&self.key_source_of(id, proof), id)
     }
 
     /// The cache key of the spec's answers for a compared function.
@@ -4231,6 +4404,22 @@ mod tests {
         parse(DEMO).expect("the demo spec parses")
     }
 
+    const DEMO_RANGES: [&str; 2] = [
+        r#"formal-range {"name":"Demo.double_even","text":"def double_even : Prop :=\n  ∀ n, double n % 2 = 0"}"#,
+        r#"formal-range {"name":"Demo.double_mono","text":"def double_mono : Prop := ∀ a b, a ≤ b → double a ≤ double b"}"#,
+    ];
+
+    const EDITED_RANGES: [&str; 2] = [
+        r#"formal-range {"name":"Demo.double_even","text":"def double_even : Prop :=\n  ∀ n, double n % 2 = 0 ∧ True"}"#,
+        r#"formal-range {"name":"Demo.double_mono","text":"def double_mono : Prop := ∀ a b, a ≤ b → double a ≤ double b"}"#,
+    ];
+
+    fn ranged(text: &str, printed: &[&str]) -> LeanSpec {
+        let mut spec = parse(text).expect("it parses");
+        spec.add_ranges("", printed);
+        spec
+    }
+
     #[test]
     fn the_opening_unfolds_every_definition_of_the_namespace() {
         let spec = parse(&format!("def outside : Nat := 1\n\n{DEMO}")).expect("it parses");
@@ -4374,10 +4563,6 @@ mod tests {
             (DEMO.to_string(), DEMO.replace("n + n", "2 * n")),
             (tagged("a b"), tagged("a  b")),
             (tagged("a\n\nb"), tagged("a\nb")),
-            (
-                DEMO.to_string(),
-                DEMO.replace("  ∀ n, double n % 2 = 0", "    ∀ n, double n % 2 = 0"),
-            ),
         ] {
             let before = parse(&before).expect("it parses");
             let after = parse(&after).expect("it parses");
@@ -4385,9 +4570,78 @@ mod tests {
                 assert_ne!(before.key(id), after.key(id));
             }
         }
+        let indented = parse(&DEMO.replace("  ∀ n, double n % 2 = 0", "    ∀ n, double n % 2 = 0"))
+            .expect("it parses");
+        assert_ne!(
+            original.key("Demo.double_even"),
+            indented.key("Demo.double_even")
+        );
         assert_ne!(
             original.key("Demo.double_even"),
             original.key("Demo.double_mono")
+        );
+    }
+
+    #[test]
+    fn an_edit_to_a_property_moves_the_key_of_each_property_that_names_it() {
+        let edit = |demo: &str| demo.replace("double n % 2 = 0", "double n % 2 = 0 ∧ True");
+        let (before, after) = (
+            ranged(DEMO, &DEMO_RANGES),
+            ranged(&edit(DEMO), &EDITED_RANGES),
+        );
+        assert_ne!(
+            before.key("Demo.double_even"),
+            after.key("Demo.double_even")
+        );
+        assert_eq!(
+            before.key("Demo.double_mono"),
+            after.key("Demo.double_mono")
+        );
+        let naming = DEMO.replace(
+            "def double_mono : Prop := ∀ a b,",
+            "def double_mono : Prop := double_even → ∀ a b,",
+        );
+        let tagged = DEMO.replace("end Demo", "def tag : Prop := double_even\n\nend Demo");
+        for text in [naming, tagged] {
+            let before = ranged(&text, &DEMO_RANGES[..1]);
+            let after = ranged(&edit(&text), &EDITED_RANGES[..1]);
+            assert_ne!(
+                before.key("Demo.double_mono"),
+                after.key("Demo.double_mono")
+            );
+        }
+        assert_ne!(
+            demo().key("Demo.double_mono"),
+            parse(&edit(DEMO))
+                .expect("it parses")
+                .key("Demo.double_mono")
+        );
+    }
+
+    #[test]
+    fn a_proof_that_names_another_property_is_keyed_on_its_body() {
+        let edited = ranged(
+            &DEMO.replace("double n % 2 = 0", "double n % 2 = 0 ∧ True"),
+            &EDITED_RANGES,
+        );
+        let original = ranged(DEMO, &DEMO_RANGES);
+        let id = "Demo.double_mono";
+        let naming = "theorem Demo.double_mono.holds : Demo.double_mono := by\n  have := Demo.double_even\n  omega";
+        let plain = "theorem Demo.double_mono.holds : Demo.double_mono := by\n  omega";
+        assert_eq!(original.proved_key(id, plain), original.key(id));
+        assert_eq!(original.proved_key(id, plain), edited.proved_key(id, plain));
+        assert_ne!(original.proved_key(id, naming), original.key(id));
+        assert_ne!(
+            original.proved_key(id, naming),
+            edited.proved_key(id, naming)
+        );
+        assert_eq!(
+            original.attempt_key(id, plain),
+            edited.attempt_key(id, plain)
+        );
+        assert_ne!(
+            original.attempt_key(id, naming),
+            edited.attempt_key(id, naming)
         );
     }
 

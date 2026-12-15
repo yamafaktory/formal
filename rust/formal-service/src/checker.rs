@@ -602,6 +602,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
         }
     }
 
+    /// The Lean that checks each proof.
+    #[must_use]
+    pub fn verifier(&self) -> &V {
+        self.verifier
+    }
+
     /// Start from the branch `formal_first` took on each goal in an earlier run.
     pub fn recall(&self, memory: Vec<(u64, usize)>) {
         *self.memory.lock().unwrap_or_else(PoisonError::into_inner) = memory;
