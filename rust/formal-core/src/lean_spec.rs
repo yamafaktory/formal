@@ -87,7 +87,14 @@ const SEARCH_IMPORT: &str = "Plausible";
 
 const ALWAYS: &str = "always";
 
-const EXPLORATION_IMPORT: &str = "Std.Data.HashSet";
+const EXPLORATION_IMPORT: &str = "FormalWalk";
+
+/// The module that walks a machine: the bounded walk, the random runs past it, the search for a
+/// loop and the search for a state. formal compiles it once, and each file that walks a machine
+/// imports it.
+pub const WALK_SOURCE: &str = include_str!("../lean/FormalWalk.lean");
+
+const HASH_SET_IMPORT: &str = "Std.Data.HashSet";
 
 const EXPLORATION_MARK: &str = "formal-bounded";
 
@@ -137,306 +144,6 @@ def report {σ α : Type} [Repr σ] [Repr α] (mark key : String) : Option (σ �
 end FormalInductive";
 
 const DEFAULT_DEPTH: &str = "10";
-
-const EXPLORATION_HELPERS: &str = "namespace FormalBounded
-
-def complete {α : Type} (actions : List α) (_ : ∀ a, a ∈ actions) : List α := actions
-
-def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (holds : σ → Bool) (depth budget : Nat) (progress : Option String) :
-    Option (List α) × Array (List α) × Nat × Bool := Id.run do
-  if !holds init then return (some [], #[[]], 0, true)
-  let mut seen : Std.HashSet σ := (∅ : Std.HashSet σ).insert init
-  let mut found : Array (List α) := #[[]]
-  let mut frontier : Array (σ × List α) := #[(init, [])]
-  let mut completed := 0
-  for _ in [0:depth] do
-    let mut next : Array (σ × List α) := #[]
-    for (s, trace) in frontier do
-      for a in actions do
-        let t := step s a
-        if !seen.contains t then
-          seen := seen.insert t
-          found := found.push (trace ++ [a])
-          if !holds t then return (some (trace ++ [a]), found, completed, false)
-          if seen.size > budget then return (none, found, completed, false)
-          next := next.push (t, trace ++ [a])
-    completed := completed + 1
-    frontier := match progress with
-      | some mark => dbgTrace s!\"{mark} bounded {completed} {found.size}\" fun _ => next
-      | none => next
-  return (none, found, completed, frontier.isEmpty)
-
-def wander {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : Array α)
-    (holds : σ → Bool) (runs steps : Nat) : Option (List α) := Id.run do
-  let mut gen := mkStdGen 0
-  for _ in [0:runs] do
-    let mut s := init
-    let mut path : Array σ := #[init]
-    let mut taken : Array α := #[]
-    let mut place : Std.HashMap σ Nat := (∅ : Std.HashMap σ Nat).insert init 0
-    for _ in [0:steps] do
-      let (i, next) := randNat gen 0 (actions.size - 1)
-      gen := next
-      let some a := actions[i]? | break
-      let t := step s a
-      match place.get? t with
-      | some k =>
-        for u in path.extract (k + 1) path.size do
-          place := place.erase u
-        path := path.shrink (k + 1)
-        taken := taken.shrink k
-        s := path[k]?.getD t
-      | none =>
-        place := place.insert t path.size
-        path := path.push t
-        taken := taken.push a
-        s := t
-        if !holds t then return some taken.toList
-  return none
-
-def explore {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (holds : σ → Bool) (depth budget : Nat) (progress : Option String) (runs steps : Nat) :
-    Option (List α) × Nat × Nat × Nat × Nat :=
-  let (violation, found, completed, whole) := walk init step actions holds depth budget progress
-  if violation.isSome || whole then (violation, found.size, completed, 0, 0)
-  else (wander init step actions.toArray holds runs steps, found.size, completed, runs, steps)
-
-def traces {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
-    (depth budget : Nat) : List (List α) :=
-  (walk init step actions (fun _ => true) depth budget none).2.1.toList
-
-def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Nat × Nat × Nat × Nat → String
-  | (some trace, _, _, _, _) => s!\"{mark} {id} falsified {reprStr trace}\"
-  | (none, states, completed, runs, steps) =>
-    s!\"{mark} {id} bounded {completed} {states} {runs} {steps}\"
-
-end FormalBounded";
-
-const LASSO_HELPERS: &str = r#"namespace FormalLasso
-
-structure Graph (σ α : Type) where
-  states : Array σ
-  parent : Array (Option (Nat × α))
-  edges : Array (Array (α × Nat))
-  layers : Nat
-  complete : Bool
-
-def build {σ α : Type} [BEq σ] [Hashable σ] (inits : List σ) (step : σ → α → σ)
-    (actions : List α) (depth budget : Nat) : Graph σ α := Id.run do
-  let mut index : Std.HashMap σ Nat := ∅
-  let mut states : Array σ := #[]
-  let mut frontier : Array (Nat × σ) := #[]
-  for s in inits do
-    if !index.contains s then
-      index := index.insert s states.size
-      frontier := frontier.push (states.size, s)
-      states := states.push s
-  let mut parent : Array (Option (Nat × α)) := Array.replicate states.size none
-  let mut edges : Array (Array (α × Nat)) := Array.replicate states.size #[]
-  let mut layers := 0
-  for _ in [0:depth] do
-    let mut next : Array (Nat × σ) := #[]
-    for (i, s) in frontier do
-      for a in actions do
-        let t := step s a
-        match index.get? t with
-        | some j => edges := edges.modify i (·.push (a, j))
-        | none =>
-          if states.size > budget then
-            return { states, parent, edges, layers, complete := false }
-          let j := states.size
-          index := index.insert t j
-          states := states.push t
-          parent := parent.push (some (i, a))
-          edges := (edges.modify i (·.push (a, j))).push #[]
-          next := next.push (j, t)
-    frontier := next
-    layers := layers + 1
-  return { states, parent, edges, layers, complete := frontier.isEmpty }
-
-def reach {α : Type} (edges : Array (Array (α × Nat))) (allowed : Array Bool) (sources : List Nat) :
-    Array (Option (Option (Nat × α))) × Array Nat := Id.run do
-  let mut seen : Array (Option (Option (Nat × α))) := Array.replicate edges.size none
-  let mut queue : Array Nat := #[]
-  for s in sources do
-    if allowed[s]! && seen[s]!.isNone then
-      seen := seen.set! s (some none)
-      queue := queue.push s
-  let mut head := 0
-  while head < queue.size do
-    let i := queue[head]!
-    head := head + 1
-    for (a, j) in edges[i]! do
-      if allowed[j]! && seen[j]!.isNone then
-        seen := seen.set! j (some (some (i, a)))
-        queue := queue.push j
-  return (seen, queue)
-
-def back {α : Type} (seen : Array (Option (Option (Nat × α)))) (i : Nat) : Nat × List α := Id.run do
-  let mut acc : List α := []
-  let mut j := i
-  for _ in [0:seen.size] do
-    match seen[j]? with
-    | some (some (some (k, a))) =>
-      acc := a :: acc
-      j := k
-    | _ => break
-  return (j, acc)
-
-def components {α : Type} (edges : Array (Array (α × Nat))) (allowed : Array Bool) (roots : Array Nat) :
-    Array Nat := Id.run do
-  let n := edges.size
-  let mut index : Array Nat := Array.replicate n n
-  let mut low : Array Nat := Array.replicate n n
-  let mut onStack : Array Bool := Array.replicate n false
-  let mut stack : Array Nat := #[]
-  let mut comp : Array Nat := Array.replicate n n
-  let mut counter := 0
-  let mut count := 0
-  for root in roots do
-    if index[root]! != n then continue
-    index := index.set! root counter
-    low := low.set! root counter
-    counter := counter + 1
-    stack := stack.push root
-    onStack := onStack.set! root true
-    let mut calls : Array (Nat × Nat) := #[(root, 0)]
-    while !calls.isEmpty do
-      let (v, e) := calls.back!
-      match edges[v]![e]? with
-      | some (_, w) =>
-        calls := calls.set! (calls.size - 1) (v, e + 1)
-        if !allowed[w]! then continue
-        if index[w]! == n then
-          index := index.set! w counter
-          low := low.set! w counter
-          counter := counter + 1
-          stack := stack.push w
-          onStack := onStack.set! w true
-          calls := calls.push (w, 0)
-        else if onStack[w]! then
-          low := low.set! v (min low[v]! index[w]!)
-      | none =>
-        calls := calls.pop
-        if let some (u, _) := calls.back? then
-          low := low.set! u (min low[u]! low[v]!)
-        if low[v]! == index[v]! then
-          let mut more := true
-          while more do
-            let w := stack.back!
-            stack := stack.pop
-            onStack := onStack.set! w false
-            comp := comp.set! w count
-            more := w != v
-          count := count + 1
-  return comp
-
-def search {σ α : Type} [BEq σ] [Hashable σ] [BEq α] (init : σ) (step : σ → α → σ)
-    (actions fair : List α) (start : Option (σ → Bool)) (goal : σ → Bool) (depth budget : Nat) :
-    Option (List α × List α) × Bool × Nat × Nat := Id.run do
-  if fair.any (! actions.contains ·) then return (none, false, 0, 0)
-  let g := build [init] step actions depth budget
-  let n := g.states.size
-  let good := g.states.map (! goal ·)
-  let sources := match start with
-    | none => [0]
-    | some p =>
-      let starting := g.states.map p
-      (List.range n).filter fun i => starting[i]! && good[i]!
-  let (seen, order) := reach g.edges good sources
-  let comp := components g.edges good order
-  let hops : List (α → Bool) := if fair.isEmpty then [fun _ => true] else fair.map (· == ·)
-  let mut fairComp : Array Bool := Array.replicate n true
-  for takes in hops do
-    let mut has : Array Bool := Array.replicate n false
-    for v in order do
-      for (b, w) in g.edges[v]! do
-        if comp[w]! == comp[v]! && takes b then
-          has := has.set! comp[v]! true
-    fairComp := fairComp.zipWith (· && ·) has
-  let some x := order.find? (fun i => fairComp[comp[i]!]!) | return (none, g.complete, g.layers, n)
-  let (s, toLoop) := back seen x
-  let inside := comp.map (· == comp[x]!)
-  let mut cur := x
-  let mut loop : List α := []
-  for takes in hops do
-    let (near, around) := reach g.edges inside [cur]
-    let hop := around.findSome? fun u =>
-      (g.edges[u]!.find? fun (b, w) => inside[w]! && takes b).map (u, ·)
-    if let some (u, (a, w)) := hop then
-      loop := loop ++ (back near u).2 ++ [a]
-      cur := w
-  let (near, _) := reach g.edges inside [cur]
-  return (some ((back (g.parent.map some) s).2 ++ toLoop, loop ++ (back near x).2), g.complete, g.layers, n)
-
-def answer {β : Type} (mark id : String) (found : β → String) :
-    Option β × Bool × Nat × Nat → String
-  | (some b, _, _, _) => s!"{mark} {id} {found b}"
-  | (none, true, layers, states) => s!"{mark} {id} bounded {layers} {states}"
-  | (none, false, _, _) => s!"{mark} {id} unsettled"
-
-def report {α : Type} [Repr α] (mark id : String) :
-    Option (List α × List α) × Bool × Nat × Nat → String :=
-  answer mark id fun (pre, loop) => s!"lasso\x1f{reprStr pre}\x1f{reprStr loop}"
-
-def stable {σ α : Type} [BEq σ] [Hashable σ] (inits : Option (List σ)) (step : σ → α → σ)
-    (actions : List α) (goal : σ → Bool) (depth budget : Nat) :
-    Option (σ × List α × List α) × Bool × Nat × Nat := Id.run do
-  let some inits := inits | return (none, false, 0, 0)
-  let g := build inits step actions depth budget
-  let n := g.states.size
-  let moving := g.edges.mapIdx fun i out => out.filter (·.2 != i)
-  let comp := components moving (Array.replicate n true) (Array.range n)
-  let broken := fun i => g.states[i]?.any (!goal ·) &&
-    (moving[i]!.any (comp[·.2]! == comp[i]!) || (g.complete && moving[i]!.isEmpty))
-  let some x := (List.range n).find? broken | return (none, g.complete, g.layers, n)
-  let (root, toLoop) := back (g.parent.map some) x
-  let inside := comp.map (· == comp[x]!)
-  let (near, around) := reach moving inside [x]
-  let closing := around.findSome? fun u => (moving[u]!.find? (·.2 == x)).map (u, ·.1)
-  let loop := match closing with
-    | some (u, a) => (back near u).2 ++ [a]
-    | none => actions.take 1
-  return (g.states[root]?.map (·, toLoop, loop), g.complete, g.layers, n)
-
-def reportStable {σ α : Type} [Repr σ] [Repr α] (mark id : String) :
-    Option (σ × List α × List α) × Bool × Nat × Nat → String :=
-  answer mark id fun (s, pre, loop) =>
-    s!"unstable\x1f{reprStr s}\x1f{reprStr pre}\x1f{reprStr loop}"
-
-end FormalLasso
-
-namespace FormalAll
-
-class All (α : Type) where
-  size : Nat
-  all : Unit → List α
-
-instance : All Bool := ⟨2, fun _ => [false, true]⟩
-
-instance {n : Nat} : All (Fin n) := ⟨n, fun _ => List.finRange n⟩
-
-def tables {β : Type} (values : List β) : (n : Nat) → List (Vector β n)
-  | 0 => [#v[]]
-  | n + 1 => (tables values n).flatMap fun v => values.map v.push
-
-instance {n : Nat} {β : Type} [All β] : All (Fin n → β) :=
-  ⟨All.size β ^ n, fun _ => (tables (All.all ()) n).map fun v i => v[i]⟩
-
-instance {n : Nat} {β : Type} [DecidableEq β] : DecidableEq (Fin n → β) := fun f g =>
-  decidable_of_iff (∀ i, f i = g i) ⟨funext, fun h _ => h ▸ rfl⟩
-
-instance {n : Nat} {β : Type} [Hashable β] : Hashable (Fin n → β) :=
-  ⟨fun f => hash ((List.finRange n).map f)⟩
-
-instance {n : Nat} {β : Type} [Repr β] : Repr (Fin n → β) :=
-  ⟨fun f _ => repr ((List.finRange n).map f)⟩
-
-def starts (α : Type) [All α] (initial : α → Bool) (budget : Nat) : Option (List α) :=
-  if All.size α ≤ budget then some ((All.all ()).filter initial) else none
-
-end FormalAll"#;
 
 const RANK_HELPERS: &str = r#"namespace FormalRank
 
@@ -488,35 +195,6 @@ const RANK_MARK: &str = "formal-ranked";
 
 /// The most states a ranked proof covers. The kernel checks each state against each action.
 pub const RANKED_STATES: u32 = 2_000;
-
-const REACH_HELPERS: &str = r#"namespace FormalReach
-
-def graph {σ α : Type} [DecidableEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
-    (actions : List α) (depth budget : Nat) : FormalLasso.Graph σ α :=
-  @FormalLasso.build σ α instBEqOfDecidableEq _ [init] step actions depth budget
-
-def search {σ α : Type} {stated meant : Prop} [DecidableEq σ] [Hashable σ] (_ : stated = meant)
-    (init : σ) (step : σ → α → σ) (actions : List α) (every : Bool) (goal : σ → Bool)
-    (depth budget : Nat) : Option (List α) × Bool × Nat × Nat :=
-  let g := graph init step actions depth budget
-  let found := g.states.findIdx? goal
-  (found.map fun i => (FormalLasso.back (g.parent.map some) i).2, every && g.complete, g.layers,
-    g.states.size)
-
-def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Bool × Nat × Nat → String
-  | (some trace, _, _, _) => s!"{mark} {id} reached {reprStr trace}"
-  | (none, settled, layers, states) => s!"{mark} {id} unreached {settled} {layers} {states}"
-
-def idle {σ α : Type} [DecidableEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
-    (actions : List α) (depth budget : Nat) : List α × Nat × Nat :=
-  let g := graph init step actions depth budget
-  (actions.filter fun a => g.states.all fun s => decide (step s a = s), g.layers, g.states.size)
-
-def reportIdle {α : Type} [Repr α] (mark id : String) : List α × Nat × Nat → String
-  | (still, layers, states) =>
-    s!"{mark} {id} idle {layers} {states}" ++ String.join (still.map fun a => "\x1f" ++ reprStr a)
-
-end FormalReach"#;
 
 const IDLE: &str = "step";
 
@@ -2430,8 +2108,11 @@ impl LeanSpec {
     /// The cache key of the spec's answers for a compared function.
     #[must_use]
     pub fn answers_key(&self, function: &str) -> String {
+        let replay = self.replay_lines(function);
+        let walk = (!replay.is_empty()).then_some(WALK_SOURCE.to_string());
         let command = std::iter::once(evaluation_of(function))
-            .chain(self.replay_lines(function))
+            .chain(walk)
+            .chain(replay)
             .collect::<Vec<_>>()
             .join("\n");
         lean_spec_answers_key(&self.key_source(), ENCODING, &command)
@@ -2445,12 +2126,11 @@ impl LeanSpec {
         else {
             return Vec::new();
         };
-        let mut lines = vec![EXPLORATION_HELPERS.to_string()];
-        lines.extend(self.deriving(
+        let mut lines = self.deriving(
             Some(machine),
             &["BEq", "Hashable", "Lean.ToJson"],
             "open FormalCompare in ",
-        ));
+        );
         lines.push(format!(
             "def _root_.{namespace}.run.inputs := FormalBounded.traces {namespace}.init {namespace}.step {} {} {STATE_BUDGET}",
             actions.expression(),
@@ -2921,15 +2601,11 @@ impl LeanSpec {
     }
 
     fn exploration_helpers(&self) -> Vec<String> {
-        [EXPLORATION_HELPERS, LASSO_HELPERS, REACH_HELPERS]
-            .into_iter()
-            .map(ToString::to_string)
-            .chain(self.deriving(
-                self.machine.as_ref(),
-                &["Repr", "BEq", "Hashable", "DecidableEq"],
-                "",
-            ))
-            .collect()
+        self.deriving(
+            self.machine.as_ref(),
+            &["Repr", "BEq", "Hashable", "DecidableEq"],
+            "",
+        )
     }
 
     fn lasso_of(
@@ -3040,7 +2716,11 @@ impl LeanSpec {
             .exploration_line(id, &budget.to_string(), native)
             .unwrap_or_default();
         let helpers = self.exploration_helpers().join("\n");
-        lean_spec_search_key(&self.key_source(), &helpers, &format!("bounded:{line}"))
+        lean_spec_search_key(
+            &self.key_source(),
+            &format!("{WALK_SOURCE}\n{helpers}"),
+            &format!("bounded:{line}"),
+        )
     }
 
     fn invariant_of<'a>(&self, id: &'a str) -> Option<&'a str> {
@@ -3232,7 +2912,7 @@ impl LeanSpec {
         lean_spec_search_key(
             &self.key_source(),
             &format!(
-                "{SEARCH_HELPERS}\n{EXPLORATION_HELPERS}\n{INDUCTION_HELPERS}\n{}",
+                "{SEARCH_HELPERS}\n{WALK_SOURCE}\n{INDUCTION_HELPERS}\n{}",
                 self.derived().join("\n")
             ),
             &format!("inductive:{line}"),
@@ -3244,7 +2924,6 @@ impl LeanSpec {
     #[must_use]
     pub fn induction(&self, ids: &[&str]) -> Induction {
         let mut lines = self.plausible_prelude(Some(EXPLORATION_IMPORT));
-        lines.push(EXPLORATION_HELPERS.to_string());
         lines.push(INDUCTION_HELPERS.to_string());
         let mut groups = Vec::new();
         if let Some((_, actions)) = self.explored() {
@@ -3558,7 +3237,7 @@ impl LeanSpec {
         let softened = softened(&self.source);
         let soft_imports = imports(&softened);
         let mut lines = import_lines(
-            ["Lean", EXPLORATION_IMPORT, module]
+            ["Lean", HASH_SET_IMPORT, module]
                 .into_iter()
                 .chain(soft_imports.iter().map(|import| import.module.as_str())),
         );
@@ -5530,11 +5209,7 @@ mod tests {
         let exploration =
             spec.exploration(&["Counter.count_below_three.always", "Counter.init_is_zero"]);
         assert_eq!(exploration.ids, ["Counter.count_below_three.always"]);
-        assert!(
-            exploration
-                .lean_code
-                .starts_with("import Std.Data.HashSet\n")
-        );
+        assert!(exploration.lean_code.starts_with("import FormalWalk\n"));
         assert!(
             exploration
                 .lean_code
@@ -5607,7 +5282,7 @@ mod tests {
             }]
         );
         let evaluation = spec.evaluation(&["Counter.run"]);
-        assert!(evaluation.starts_with("import Lean.Data.Json\nimport Std.Data.HashSet\n"));
+        assert!(evaluation.starts_with("import Lean.Data.Json\nimport FormalWalk\n"));
         assert!(
             evaluation
                 .contains("open FormalCompare in deriving instance Lean.ToJson for Counter.Action")
@@ -5673,7 +5348,7 @@ mod tests {
         assert!(
             induction
                 .lean_code
-                .starts_with("import Plausible\nimport Std.Data.HashSet\n")
+                .starts_with("import Plausible\nimport FormalWalk\n")
         );
         assert!(induction.lean_code.contains(
             "(fun s => decide (Cycle.count_at_most_two s) && decide (Cycle.count_is_not_five s)) 1000 0))"
