@@ -26,8 +26,9 @@ the modules in `rust/formal-lean/lean/` and `rust/formal-core/lean/`, `spec/`, `
 and `lean_project/Warmup.lean`. `scripts/check-lean-format.sh` checks it in the `fmt` job.
 The fixtures under `tests/` stay out, because recorded outputs pin their text. Any edit to
 `FormalAudit.lean` or `FormalCheck.lean` changes the digest the cache stamps, and any edit to
-`Temporal.lean` moves the keys of the specs that import it. So keep their lines short when
-you first write them. Then no edit for the format alone moves the cache later.
+`Temporal.lean` moves the keys of the specs that import it. Any edit to `FormalWalk.lean`
+moves the keys of every walk. So keep their lines short when you first write them. Then no
+edit for the format alone moves the cache later.
 
 `formal-lean::env::Env` is where configuration comes from. Read it from there
 rather than calling `std::env::var`: setting a variable in a live process is
@@ -296,7 +297,10 @@ fills the file's `set_option formal.memory ""` line with them (`lean_spec::remem
 goal tries its branch first. The keys digest the file with the line empty, and a stale entry costs
 time, never a verdict. That module is compiled beside `FormalAudit`, and only the proofs
 that use it import it, so an edit to the tactic drops no cached proof. `FormalFinite` and `FormalLearn`,
-the search and the learner, are compiled there too. A module on Lean's path never holds an axiom: the
+the search and the learner, are compiled there too. So is `FormalWalk`
+(`formal-core/lean/FormalWalk.lean`): the walk, the random runs, the search for a loop and the
+search for a state. Each file that walks a machine imports it, so a native program compiles only the
+spec and its lines. A module on Lean's path never holds an axiom: the
 audit trusts each imported module, so a proof could reach the axiom through it.
 For an invariant left unproved and unexplored, `LeanSpec::finite` searches a softened copy of
 the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. In that copy each `def` is an
