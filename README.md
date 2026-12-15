@@ -890,22 +890,22 @@ in Lean benchmarks:
 from Veil, four from the Endive collection, and TokenRing from Veil's liveness examples.
 **formal** proves every property of each one with its own tactics, except TokenRing. An agent
 wrote the TokenRing proof, and **formal** checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is one `formal check` with an empty
-cache, on **formal** 2.13.0 and Lean 4.35.0, on an Intel i9-13900H laptop with 14 cores,
+cache, on **formal** 2.24.1 and Lean 4.36.0, on an Intel i9-13900H laptop with 14 cores,
 20 threads and 64 GB of memory.
 
 | Protocol | Source | **formal** | Time | Other tools, as published |
 |---|---|---|---|---|
-| RicartAgrawala | Veil, ivybench | 3 of 3 proved | 5 s | Veil 0.41 s, Ivy 0.18 s |
-| DecentralizedLock | Veil, ivybench | 4 of 4 proved | 9 s | Veil 0.80 s, Ivy 1.28 s |
-| TwoPhaseCommit | Veil, ivybench | 11 of 11 proved | 7 s | Veil 2.55 s, Ivy 0.21 s |
-| Ring | Veil, as a ring that nodes join | 9 of 9 proved | 53 s | Veil 0.67 s, Ivy 1.29 s |
-| DieHard | Veil, tlaplus | 2 of 2 proved | 13 s | none |
-| BuggyCircularBuffer | Veil, Konnov | 1 proved, 1 refuted | 5 s | none |
-| Lockserv | Endive `pyv-lockserv` | 1 of 1 proved | 18 s | Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s |
-| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 10 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
-| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 35 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
-| ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 13 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
-| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 10 s | none |
+| RicartAgrawala | Veil, ivybench | 3 of 3 proved | 3 s | Veil 0.41 s, Ivy 0.18 s |
+| DecentralizedLock | Veil, ivybench | 4 of 4 proved | 6 s | Veil 0.80 s, Ivy 1.28 s |
+| TwoPhaseCommit | Veil, ivybench | 11 of 11 proved | 6 s | Veil 2.55 s, Ivy 0.21 s |
+| Ring | Veil, as a ring that nodes join | 9 of 9 proved | 27 s | Veil 0.67 s, Ivy 1.29 s |
+| DieHard | Veil, tlaplus | 2 of 2 proved | 10 s | none |
+| BuggyCircularBuffer | Veil, Konnov | 1 proved, 1 refuted | 3 s | none |
+| Lockserv | Endive `pyv-lockserv` | 1 of 1 proved | 11 s | Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s |
+| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 6 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
+| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 20 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
+| ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 6 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
+| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 14 s | none |
 
 The last column compares unlike measurements:
 
@@ -922,7 +922,7 @@ The last column compares unlike measurements:
 - An agent wrote the TokenRing proof, in `TokenRingAny`, for any ring of N ≥ 2 nodes and
   M ≥ N values. `formal check` verifies it. Without that proof, **formal** leaves the property
   open. Its walk also visits all 46,656 states of the ring
-  of 6 nodes in 8 s, and all 823,543 states of the ring of 7 in 16 s. That walk runs as a
+  of 6 nodes in 6 s, and all 823,543 states of the ring of 7 in 13 s. That walk runs as a
   native program.
 
 The times measure different work, so a longer time does not mean a slower check of the
@@ -938,11 +938,11 @@ same thing:
   states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction
   tests run before any proof. A second run reuses each cached answer.
 - **Ring is a larger model.** In **formal**'s Ring, nodes join a ring that starts empty, and
-  the spec adds five properties of its own. The 53 s and the 0.67 s therefore measure
+  the spec adds five properties of its own. The 27 s and the 0.67 s therefore measure
   different models.
 - **Where every tool infers invariants, the results are mixed.** Endive, IC3PO, SWISS,
   DistAI and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes
-  13 s, and the others take 26 to 207 s or fail. On ShardedKv, it is faster than Endive and
+  6 s, and the others take 26 to 207 s or fail. On Lockserv and ShardedKv, it is faster than Endive and
   IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and QuorumLeaderElection. It
   calls no language model, and IC3Syn does. **formal** fixes 3 nodes in ConsensusEpr and
   QuorumLeaderElection.
