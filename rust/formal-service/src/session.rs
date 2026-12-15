@@ -1490,7 +1490,7 @@ fn memory_key(spec: &LeanSpec) -> String {
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 struct Memory {
-    goals: Vec<(String, usize)>,
+    goals: Vec<(u64, usize)>,
 }
 
 fn recall_memory<V: Verifier>(checker: &Checker<'_, V>, cache: &ProofCache, spec: &LeanSpec) {
@@ -2374,7 +2374,7 @@ mod tests {
     fn the_memory_of_formal_first_reaches_the_next_run_through_the_cache() {
         let dir = TempDir::new().expect("a temporary directory");
         let (spec, cache) = machine(&dir);
-        let taken = vec![("7".to_string(), 3), ("5".to_string(), 0)];
+        let taken = vec![(7, 3), (5, 0)];
         let failing = Failing::default();
         let first = Checker::new(&failing, table());
         first.recall(taken.clone());
@@ -2382,6 +2382,20 @@ mod tests {
         let next = Checker::new(&failing, table());
         recall_memory(&next, &cache, &spec);
         assert_eq!(next.memory(), taken);
+    }
+
+    #[test]
+    fn a_memory_whose_key_formal_first_could_not_have_written_is_not_recalled() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (spec, cache) = machine(&dir);
+        cache.save(
+            &memory_key(&spec),
+            &serde_json::json!({ "goals": [["1\" #exit --", 0], ["7", 3]] }),
+        );
+        let failing = Failing::default();
+        let checker = Checker::new(&failing, table());
+        recall_memory(&checker, &cache, &spec);
+        assert_eq!(checker.memory(), Vec::<(u64, usize)>::new());
     }
 
     #[test]

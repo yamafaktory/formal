@@ -520,7 +520,7 @@ pub struct Checker<'a, V: Verifier> {
     stopped: AtomicBool,
     widened: AtomicBool,
     kept_runs: Mutex<HashMap<String, LeanResult>>,
-    memory: Mutex<Vec<(String, usize)>>,
+    memory: Mutex<Vec<(u64, usize)>>,
 }
 
 struct Composing<'a, V: Verifier> {
@@ -603,13 +603,13 @@ impl<'a, V: Verifier> Checker<'a, V> {
     }
 
     /// Start from the branch `formal_first` took on each goal in an earlier run.
-    pub fn recall(&self, memory: Vec<(String, usize)>) {
+    pub fn recall(&self, memory: Vec<(u64, usize)>) {
         *self.memory.lock().unwrap_or_else(PoisonError::into_inner) = memory;
     }
 
     /// The branch `formal_first` took on each goal, the latest last, at most [`MEMORY_GOALS`].
     #[must_use]
-    pub fn memory(&self) -> Vec<(String, usize)> {
+    pub fn memory(&self) -> Vec<(u64, usize)> {
         let memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
         memory[memory.len().saturating_sub(MEMORY_GOALS)..].to_vec()
     }
@@ -631,11 +631,11 @@ impl<'a, V: Verifier> Checker<'a, V> {
             else {
                 continue;
             };
-            let (Ok(_), Ok(branch)) = (key.parse::<u64>(), branch.trim_end().parse()) else {
+            let (Ok(key), Ok(branch)) = (key.parse(), branch.trim_end().parse()) else {
                 continue;
             };
-            memory.retain(|(known, _)| known != key);
-            memory.push((key.to_string(), branch));
+            memory.retain(|(known, _)| *known != key);
+            memory.push((key, branch));
         }
         result
     }
