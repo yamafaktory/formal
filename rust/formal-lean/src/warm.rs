@@ -439,7 +439,7 @@ pub struct Pools {
     processes: usize,
     max_commands: u32,
     by_header: Mutex<HashMap<String, Arc<Warm>>>,
-    armed: AtomicBool,
+    armed: Mutex<&'static [&'static str]>,
 }
 
 impl Pools {
@@ -450,7 +450,7 @@ impl Pools {
             processes,
             max_commands: MAX_COMMANDS,
             by_header: Mutex::default(),
-            armed: AtomicBool::new(false),
+            armed: Mutex::new(&[]),
         }
     }
 
@@ -475,15 +475,25 @@ impl Pools {
         }))
     }
 
-    /// Let [`Pools::start_once`] start the Leans, which it does not until asked.
-    pub fn arm(&self) {
-        self.armed.store(true, Ordering::Relaxed);
+    /// Let [`Pools::start_once`] start the Leans for each of `headers`, which it does not until
+    /// asked.
+    pub fn arm(&self, headers: &'static [&'static str]) {
+        *self
+            .armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = headers;
     }
 
-    /// Once armed, start the Leans for each of `headers` on threads of their own, the first
-    /// time only.
-    pub fn start_once(&self, headers: &[&str], launch: impl FnOnce() -> Result<Launch, String>) {
-        if self.processes == 0 || !self.armed.swap(false, Ordering::Relaxed) {
+    /// Once armed, start the Leans for each header it was armed with on threads of their own,
+    /// the first time only.
+    pub fn start_once(&self, launch: impl FnOnce() -> Result<Launch, String>) {
+        let headers = std::mem::take(
+            &mut *self
+                .armed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        if self.processes == 0 || headers.is_empty() {
             return;
         }
         let Ok(launch) = launch() else {
@@ -867,10 +877,10 @@ mod tests {
         #[test]
         fn the_headers_start_once_and_in_the_background() {
             let pools = Pools::new(1);
-            pools.start_once(&FORMAL_HEADERS, || panic!("not armed yet"));
-            pools.arm();
-            pools.start_once(&FORMAL_HEADERS, || Ok(fake()));
-            pools.start_once(&FORMAL_HEADERS, || panic!("started once already"));
+            pools.start_once(|| panic!("not armed yet"));
+            pools.arm(&FORMAL_HEADERS);
+            pools.start_once(|| Ok(fake()));
+            pools.start_once(|| panic!("started once already"));
             for header in FORMAL_HEADERS {
                 let warm = pools.reading(header);
                 let started = Instant::now();
@@ -885,27 +895,18 @@ mod tests {
         }
 
         #[test]
-        fn only_the_headers_asked_for_start() {
+        fn only_the_headers_armed_start() {
             let pools = Pools::new(1);
-            pools.arm();
-            pools.start_once(&[""], || Ok(fake()));
-            let warm = pools.reading("");
-            let started = Instant::now();
-            while warm.sessions[0]
+            pools.arm(&[""]);
+            pools.start_once(|| Ok(fake()));
+            let started: Vec<String> = pools
+                .by_header
                 .lock()
-                .map_or(true, |session| session.is_none())
-            {
-                assert!(started.elapsed() < Duration::from_secs(5));
-                thread::sleep(Duration::from_millis(10));
-            }
-            for header in &FORMAL_HEADERS[1..] {
-                let other = pools.reading(header);
-                assert!(
-                    other.sessions[0]
-                        .lock()
-                        .is_ok_and(|session| session.is_none())
-                );
-            }
+                .expect("an unpoisoned lock")
+                .keys()
+                .cloned()
+                .collect();
+            assert_eq!(started, vec![String::new()]);
         }
 
         #[test]

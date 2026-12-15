@@ -698,8 +698,8 @@ impl Runner {
     /// Lean that checks a spec in core Lean again, in the background, at the first Lean run this
     /// runner makes.
     pub fn start_formal_leans(&self) {
-        self.warm.arm();
-        self.recheck_warm.arm();
+        self.warm.arm(&FORMAL_HEADERS);
+        self.recheck_warm.arm(&[""]);
     }
 
     /// Start the warm Lean now rather than on the first check.
@@ -992,8 +992,10 @@ impl Runner {
         cold: &str,
         timeout: Duration,
     ) -> Result<(Captured, bool), RunError> {
-        self.warm.start_once(&FORMAL_HEADERS, || self.warm_launch());
-        self.recheck_warm.start_once(&[""], || self.warm_launch());
+        let launch = std::cell::OnceCell::new();
+        let launched = || launch.get_or_init(|| self.warm_launch()).clone();
+        self.warm.start_once(launched);
+        self.recheck_warm.start_once(launched);
         if let Some((header, command)) = warm
             && let Some(warmed) = pool.check(&header, &command, timeout, || self.warm_launch())
         {
