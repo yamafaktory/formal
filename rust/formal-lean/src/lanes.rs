@@ -8,10 +8,15 @@ use std::{
     thread,
 };
 
-/// How many Lean runs go at once: half the hardware threads, and at least one.
+use crate::env::Env;
+
+/// How many Lean runs go at once: the number `FORMAL_LANES` gives, or else half the hardware
+/// threads, and at least one.
 #[must_use]
-pub fn lanes() -> usize {
-    thread::available_parallelism().map_or(1, |threads| (threads.get() / 2).max(1))
+pub fn lanes(env: &Env) -> usize {
+    env.number::<usize>("FORMAL_LANES")
+        .unwrap_or_else(|| thread::available_parallelism().map_or(1, |threads| threads.get() / 2))
+        .max(1)
 }
 
 /// `each` of `items` on up to `lanes` threads, with the results in the order of `items`.
@@ -85,6 +90,15 @@ mod tests {
         *running.lock().expect("an unpoisoned lock") = (0, 0);
         in_parallel(&[0u8; 8], 1, each);
         assert_eq!(running.lock().expect("an unpoisoned lock").1, 1);
+    }
+
+    #[test]
+    fn formal_lanes_sets_the_lanes_and_half_the_threads_is_the_default() {
+        assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "3")])), 3);
+        assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "0")])), 1);
+        let half = thread::available_parallelism().map_or(1, |threads| (threads.get() / 2).max(1));
+        assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "many")])), half);
+        assert_eq!(lanes(&Env::from_pairs::<&str, &str>([])), half);
     }
 
     #[test]

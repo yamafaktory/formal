@@ -95,6 +95,7 @@ struct Fake {
     seen: Shared<Vec<String>>,
     pause: Option<Duration>,
     running: Shared<(usize, usize)>,
+    lanes: usize,
 }
 
 impl Fake {
@@ -180,6 +181,10 @@ impl Verifier for Fake {
         self.programs.lock().push(program.to_string());
         self.told.lock().push((input.to_string(), timeout));
         self.computed.clone()
+    }
+
+    fn lanes(&self) -> usize {
+        self.lanes.max(1)
     }
 
     fn missing_import(&self, lean_code: &str) -> Option<String> {
@@ -730,8 +735,7 @@ mod on_a_lean_spec {
         }
     }
 
-    #[test]
-    fn the_proofs_of_a_spec_are_checked_at_once() {
+    fn most_at_once(header: &str) -> usize {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
         let session = Sessions::default()
@@ -739,16 +743,18 @@ mod on_a_lean_spec {
             .expect("Lean accepts the spec");
         let pausing = Fake {
             pause: Some(Duration::from_millis(200)),
+            lanes: 2,
             ..Fake::accepting()
         };
-        let mono = PROOF
+        let even = PROOF.replace("import Mathlib\n\n", header);
+        let mono = even
             .replace(
                 "double_even.holds : double_even",
                 "double_mono.holds : double_mono",
             )
             .replace("intro n", "intro a b h");
         let proofs = vec![
-            ("Demo.double_even".to_string(), PROOF.to_string()),
+            ("Demo.double_even".to_string(), even),
             ("Demo.double_mono".to_string(), mono),
         ];
         let outcomes = session
@@ -758,7 +764,17 @@ mod on_a_lean_spec {
             .expect("both ids are registered");
         let ids: Vec<&str> = outcomes.iter().map(|outcome| outcome.id.as_str()).collect();
         assert_eq!(ids, ["Demo.double_even", "Demo.double_mono"]);
-        assert_eq!(pausing.running.lock().1, formal_lean::lanes::lanes().min(2));
+        pausing.running.lock().1
+    }
+
+    #[test]
+    fn the_proofs_of_a_spec_in_core_lean_are_checked_at_once() {
+        assert_eq!(most_at_once(""), 2);
+    }
+
+    #[test]
+    fn the_proofs_that_import_mathlib_are_checked_one_at_a_time() {
+        assert_eq!(most_at_once("import Mathlib\n\n"), 1);
     }
 
     #[test]

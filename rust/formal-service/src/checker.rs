@@ -408,6 +408,11 @@ pub trait Verifier: Sync {
         None
     }
 
+    /// How many checks that do not depend on each other run at once.
+    fn lanes(&self) -> usize {
+        1
+    }
+
     /// What the native program `program` prints for `input`, or nothing when there is no native
     /// program. Once `stop` holds, the compile and the run end.
     fn compute(
@@ -501,14 +506,23 @@ impl Verifier for formal_lean::run::Runner {
         if !self.paths().core_only() {
             return None;
         }
-        imports(lean_code)
-            .into_iter()
-            .map(|import| import.module)
-            .find(|module| {
-                let root = module.split('.').next().unwrap_or_default();
-                COMES_WITH_MATHLIB.contains(&root)
-            })
+        mathlib_import(lean_code)
     }
+
+    fn lanes(&self) -> usize {
+        Self::lanes(self)
+    }
+}
+
+/// The first module `lean_code` imports that comes with Mathlib.
+pub(crate) fn mathlib_import(lean_code: &str) -> Option<String> {
+    imports(lean_code)
+        .into_iter()
+        .map(|import| import.module)
+        .find(|module| {
+            let root = module.split('.').next().unwrap_or_default();
+            COMES_WITH_MATHLIB.contains(&root)
+        })
 }
 
 /// The policy around a Lean run: what to screen, what to batch, what to retry.
