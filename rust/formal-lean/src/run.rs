@@ -69,6 +69,10 @@ use crate::{
         Audit,
     },
     env::Env,
+    lanes::{
+        in_parallel,
+        lanes,
+    },
     logger::{
         Tag,
         log,
@@ -97,6 +101,27 @@ use crate::{
         warm_command,
     },
 };
+
+/// Replay the export of each verdict that has no problem, on up to `lanes` threads, and add the
+/// problem `replay` finds to that verdict. A verdict with no export cannot be replayed.
+fn replay_each(
+    verdicts: &mut [Verdict],
+    lanes: usize,
+    replay: impl Fn(&str) -> Option<String> + Sync,
+) {
+    let problems = in_parallel(verdicts, lanes, |verdict| {
+        if !verdict.problems.is_empty() {
+            return None;
+        }
+        verdict
+            .export
+            .as_deref()
+            .map_or_else(|| Some(UNREPLAYED.to_string()), &replay)
+    });
+    for (verdict, problem) in verdicts.iter_mut().zip(problems) {
+        verdict.problems.extend(problem);
+    }
+}
 
 fn scratch(dir: &Path, suffix: &str, text: &str) -> Result<NamedTempFile, RunError> {
     let unwritable = |source| RunError::Unwritable {
@@ -602,6 +627,7 @@ pub struct Runner {
     unconfined: AtomicBool,
     warm: Pools,
     recheck_warm: Pools,
+    lanes: usize,
 }
 
 type Slot = Arc<Mutex<Option<Option<Arc<Program>>>>>;
@@ -657,7 +683,9 @@ impl Runner {
         let timeout = env
             .number("LEAN_TIMEOUT")
             .map_or(DEFAULT_TIMEOUT, Duration::from_secs);
-        Self::new(paths, toolchain, sandbox, timeout).with_warm(crate::warm::processes(env))
+        Self::new(paths, toolchain, sandbox, timeout)
+            .with_warm(crate::warm::processes(env))
+            .with_lanes(lanes(env))
     }
 
     /// A runner told what to use rather than asked to find it.
@@ -682,7 +710,21 @@ impl Runner {
             unconfined: AtomicBool::new(false),
             warm: Pools::new(0),
             recheck_warm: Pools::new(0),
+            lanes: 1,
         }
+    }
+
+    /// The same runner, running up to `lanes` Lean runs that do not depend on each other at once.
+    #[must_use]
+    pub fn with_lanes(mut self, lanes: usize) -> Self {
+        self.lanes = lanes;
+        self
+    }
+
+    /// How many Lean runs that do not depend on each other go at once.
+    #[must_use]
+    pub fn lanes(&self) -> usize {
+        self.lanes
     }
 
     /// The same runner, keeping up to `processes` warm Leans for the proofs that
@@ -1151,16 +1193,9 @@ impl Runner {
             return Ok(vec![Verdict::failed(vec![late]); scopes.len()]);
         }
         let mut verdicts = recheck_verdicts(&captured.stdout, &nonce, scopes);
-        for verdict in verdicts
-            .iter_mut()
-            .filter(|verdict| verdict.problems.is_empty())
-        {
-            let problem = match verdict.export.take() {
-                Some(export) => self.independent(&export, timeout),
-                None => Some(UNREPLAYED.to_string()),
-            };
-            verdict.problems.extend(problem);
-        }
+        replay_each(&mut verdicts, self.lanes, |export| {
+            self.independent(export, timeout)
+        });
         Ok(verdicts)
     }
 
@@ -1501,6 +1536,36 @@ mod tests {
                 .map(|verdict| verdict.export.as_deref())
                 .collect::<Vec<_>>(),
             [Some("{\"meta\":{}}\n{\"in\":1}\n"), None]
+        );
+    }
+
+    #[test]
+    fn each_replay_lands_on_its_own_verdict() {
+        let verdict = |problems: &[&str], export: Option<&str>| Verdict {
+            problems: problems.iter().map(ToString::to_string).collect(),
+            export: export.map(ToString::to_string),
+            ..Verdict::default()
+        };
+        let mut verdicts = vec![
+            verdict(&[], Some("a")),
+            verdict(&["refused"], Some("b")),
+            verdict(&[], None),
+            verdict(&[], Some("ok")),
+            verdict(&[], Some("d")),
+        ];
+        replay_each(&mut verdicts, 3, |export| {
+            (export != "ok").then(|| format!("con-ron rejected {export}"))
+        });
+        let problems: Vec<Vec<String>> = verdicts.into_iter().map(|v| v.problems).collect();
+        assert_eq!(
+            problems,
+            [
+                vec!["con-ron rejected a".to_string()],
+                vec!["refused".to_string()],
+                vec![UNREPLAYED.to_string()],
+                vec![],
+                vec!["con-ron rejected d".to_string()],
+            ]
         );
     }
 

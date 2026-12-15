@@ -135,9 +135,14 @@ composed file ends with `#formal_holds "<id>"`, which finds `<id>.holds` by name
 requires its type to be the property. Like `#formal_audit`, it is defined in the
 `FormalAudit` module (`formal-lean/lean/FormalAudit.lean`). Every check imports it through
 `FormalCheck` before the proof, so no notation or variable in the proof can change what it does.
-`Checker::check_against` composes at the Lean boundary, so the screen, the recovery
+`Checker::check_all_against` composes at the Lean boundary, so the screen, the recovery
 chain and the cache all see the proof alone. Each proof of a spec costs its own Lean
 run: one file cannot hold the spec once per proof, so spec proofs are never batched.
+`Checker::check_all_against` runs their first checks in parallel instead, on `Runner::lanes`
+threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Then a proof that
+failed goes through the recovery chain alone, in the order asked, so its tactics never share the
+warm Lean or their time. `Runner::try_problems` replays the proofs of a batch in con-ron on the
+same lanes. The lanes count for one check: two requests at once run twice as many Leans.
 On a spec property the recovery chain starts with `LeanSpec::opening`, which unfolds the
 property and the spec's definitions. A Mathlib tactic in a file without Mathlib fails the
 whole chain, so the chain holds one only when the composed file imports Mathlib.

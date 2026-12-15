@@ -395,8 +395,12 @@ of an invariant's proof, and the next run tries that tactic first, even after an
 The key of a property also leaves out the other properties it does not name. Lean says where
 each declaration ends, so formal never guesses it from the text. A cached proof that names one
 of them holds only while that property stays the same. On `spec/Verifier.lean`, with its 16
-proofs in `proofs/`, a run with an empty cache takes 156.8 s. After an edit to one property,
-the 15 other proofs come from the cache and the run takes 44.6 s, where it checked all 16 again.
+proofs in `proofs/`, a run with an empty cache takes 76.5 s. After an edit to one property,
+the 15 other proofs come from the cache and the run takes 40.7 s. **formal** checks the proofs of
+one check in parallel, on half the hardware threads and at most 4 (`FORMAL_LANES`). Checked one
+after the other, the 16 proofs took 153 s. Ten lanes take 64 s, with about twice the memory of
+four. A proof that fails goes through the recovery chain after the others, alone, so its tactics
+get the warm Lean and the whole machine.
 
 ### Approving a spec
 
@@ -1244,6 +1248,7 @@ reads.
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
 | `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
+| `FORMAL_LANES` | How many proofs of one check are checked at once, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |

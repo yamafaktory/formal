@@ -539,10 +539,7 @@ impl Session {
         }
 
         let outcomes: Vec<Outcome> = match &self.lean_spec {
-            Some(spec) => submissions
-                .iter()
-                .flat_map(|submission| checker.check_against(spec, submission, None))
-                .collect(),
+            Some(spec) => checker.check_all_against(spec, &submissions, None),
             None => checker.check_batch(&submissions, None),
         };
         self.accept(checker, cache, &outcomes);

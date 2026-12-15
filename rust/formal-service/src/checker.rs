@@ -48,6 +48,7 @@ use formal_core::{
 };
 use formal_lean::{
     audit,
+    lanes::in_parallel,
     logger::{
         Tag,
         log,
@@ -408,6 +409,11 @@ pub trait Verifier: Sync {
         None
     }
 
+    /// How many checks that do not depend on each other run at once.
+    fn lanes(&self) -> usize {
+        1
+    }
+
     /// What the native program `program` prints for `input`, or nothing when there is no native
     /// program. Once `stop` holds, the compile and the run end.
     fn compute(
@@ -509,6 +515,10 @@ impl Verifier for formal_lean::run::Runner {
                 COMES_WITH_MATHLIB.contains(&root)
             })
     }
+
+    fn lanes(&self) -> usize {
+        Self::lanes(self)
+    }
 }
 
 /// The policy around a Lean run: what to screen, what to batch, what to retry.
@@ -587,6 +597,40 @@ impl<V: Verifier> Verifier for Composing<'_, V> {
     }
 }
 
+fn composing<'s, V: Verifier>(
+    inner: &'s V,
+    spec: &'s LeanSpec,
+    submission: &'s Submission,
+) -> Composing<'s, V> {
+    Composing {
+        inner,
+        spec,
+        id: &submission.id,
+    }
+}
+
+enum First {
+    Refused(Outcome),
+    Ran { result: LeanResult, took: Duration },
+}
+
+fn screened(submission: &Submission) -> Option<Outcome> {
+    let (ok, syntax_error) = check_syntax(&submission.lean_code);
+    if ok {
+        return None;
+    }
+    log(
+        Tag::Fail,
+        &format!("{} ✗ syntax error: {syntax_error}", submission.id),
+    );
+    Some(Outcome::rejected(
+        &submission.id,
+        &submission.lean_code,
+        syntax_error,
+        SYNTAX_HINT,
+    ))
+}
+
 impl<'a, V: Verifier> Checker<'a, V> {
     /// A checker over a given verifier and hint table.
     #[must_use]
@@ -661,23 +705,31 @@ impl<'a, V: Verifier> Checker<'a, V> {
         self.stopped.load(Ordering::Relaxed)
     }
 
-    /// Check one proof of a property of `spec`, with the spec put before it for Lean.
+    /// Check each proof of a property of `spec`, with the spec put before it for Lean.
     ///
-    /// The screen, the recovery chain and the outcome all see the proof alone,
-    /// and a line in the outcome is a line of the proof.
+    /// The first Lean runs go at once, on [`Verifier::lanes`] threads. Then each proof whose run
+    /// failed goes through the recovery chain alone, in the order asked. The screen, the recovery
+    /// chain and the outcome all see the proof alone, and a line in the outcome is a line of the
+    /// proof.
     #[must_use]
-    pub fn check_against(
+    pub fn check_all_against(
         &self,
         spec: &LeanSpec,
-        submission: &Submission,
+        submissions: &[Submission],
         timeout: Option<Duration>,
     ) -> Vec<Outcome> {
-        let composing = Composing {
-            inner: self.verifier,
-            spec,
-            id: &submission.id,
-        };
-        Checker::new(&composing, self.table).check_batch(std::slice::from_ref(submission), timeout)
+        let firsts = in_parallel(submissions, self.verifier.lanes(), |submission| {
+            let composing = composing(self.verifier, spec, submission);
+            Checker::new(&composing, self.table).first(submission, timeout)
+        });
+        submissions
+            .iter()
+            .zip(firsts)
+            .map(|(submission, first)| {
+                let composing = composing(self.verifier, spec, submission);
+                Checker::new(&composing, self.table).settle(submission, first, timeout)
+            })
+            .collect()
     }
 
     /// The proof formal's own tactics write for a property of `spec` that has no proof.
@@ -1254,24 +1306,13 @@ impl<'a, V: Verifier> Checker<'a, V> {
         submissions: &[Submission],
         timeout: Option<Duration>,
     ) -> Vec<Outcome> {
-        let mut screened: Vec<Outcome> = Vec::new();
+        let mut refusals: Vec<Outcome> = Vec::new();
         let mut pending: Vec<&Submission> = Vec::new();
 
         for submission in submissions {
-            let (ok, syntax_error) = check_syntax(&submission.lean_code);
-            if ok {
-                pending.push(submission);
-            } else {
-                log(
-                    Tag::Fail,
-                    &format!("{} ✗ syntax error: {syntax_error}", submission.id),
-                );
-                screened.push(Outcome::rejected(
-                    &submission.id,
-                    &submission.lean_code,
-                    syntax_error,
-                    SYNTAX_HINT,
-                ));
+            match screened(submission) {
+                Some(refused) => refusals.push(refused),
+                None => pending.push(submission),
             }
         }
 
@@ -1279,32 +1320,18 @@ impl<'a, V: Verifier> Checker<'a, V> {
             .batch(&pending, timeout)
             .map(|results| self.verifier.recheck_batch(results, timeout));
 
-        let mut outcomes: Vec<Outcome> = screened;
+        let mut outcomes: Vec<Outcome> = refusals;
         for submission in &pending {
             let started_at = Instant::now();
-            let mut lean_code = submission.lean_code.clone();
-            let mut recovered = false;
-            let mut result = batched
+            let result = batched
                 .iter()
                 .flatten()
                 .find(|(key, _)| key == &submission.id)
                 .map_or_else(
-                    || self.rechecked(&lean_code, timeout),
+                    || self.rechecked(&submission.lean_code, timeout),
                     |(_, result)| result.clone(),
                 );
-
-            if !result.success
-                && let Some((code, recovered_result)) =
-                    self.recover(&submission.id, &lean_code, started_at)
-            {
-                lean_code = code;
-                result = self
-                    .verifier
-                    .recheck(recovered_result, &lean_code, None, timeout);
-                recovered = true;
-            }
-            let result = confirmed(result, &lean_code);
-            outcomes.push(self.to_outcome(&submission.id, &lean_code, &result, recovered));
+            outcomes.push(self.settled(submission, result, started_at, timeout));
         }
 
         // The caller asked in an order; answer in it.
@@ -1319,6 +1346,53 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 .unwrap_or(usize::MAX)
         });
         outcomes
+    }
+
+    fn first(&self, submission: &Submission, timeout: Option<Duration>) -> First {
+        if let Some(refused) = screened(submission) {
+            return First::Refused(refused);
+        }
+        let started_at = Instant::now();
+        let result = self.rechecked(&submission.lean_code, timeout);
+        First::Ran {
+            result,
+            took: started_at.elapsed(),
+        }
+    }
+
+    fn settle(&self, submission: &Submission, first: First, timeout: Option<Duration>) -> Outcome {
+        match first {
+            First::Refused(refused) => refused,
+            First::Ran { result, took } => {
+                let started_at = Instant::now()
+                    .checked_sub(took)
+                    .unwrap_or_else(Instant::now);
+                self.settled(submission, result, started_at, timeout)
+            }
+        }
+    }
+
+    fn settled(
+        &self,
+        submission: &Submission,
+        mut result: LeanResult,
+        started_at: Instant,
+        timeout: Option<Duration>,
+    ) -> Outcome {
+        let mut lean_code = submission.lean_code.clone();
+        let mut recovered = false;
+        if !result.success
+            && let Some((code, recovered_result)) =
+                self.recover(&submission.id, &lean_code, started_at)
+        {
+            lean_code = code;
+            result = self
+                .verifier
+                .recheck(recovered_result, &lean_code, None, timeout);
+            recovered = true;
+        }
+        let result = confirmed(result, &lean_code);
+        self.to_outcome(&submission.id, &lean_code, &result, recovered)
     }
 
     fn batch(

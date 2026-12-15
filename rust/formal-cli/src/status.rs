@@ -16,10 +16,11 @@ use formal_lean::{
 ///
 /// A key outside this set is reported by `formal status`: something in `.env` that
 /// nothing reads is a misconfiguration that otherwise says nothing at all.
-pub(crate) const KNOWN_ENV_KEYS: [&str; 14] = [
+pub(crate) const KNOWN_ENV_KEYS: [&str; 15] = [
     "ELAN_HOME",
     "FORMAL_HOME",
     "FORMAL_HOST",
+    "FORMAL_LANES",
     "FORMAL_PORT",
     "FORMAL_RESULTS_DIR",
     "FORMAL_SANDBOX",
