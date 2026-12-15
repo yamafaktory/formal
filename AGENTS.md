@@ -118,7 +118,17 @@ session opens on, for nested imports too.
 the spec, under one header of their real imports. Every cache key digests
 `LeanSpec::key_source`: the source without its comments, its trailing spaces and its blank
 lines, except inside a string (`lean_text::key_text`). A key that digests a file formal built
-from the spec digests it through `key_text` too. The
+from the spec digests it through `key_text` too. The key of a property (`LeanSpec::key`) leaves out
+each other property that nothing in the spec names. Lean says where each declaration of type `Prop`
+starts and ends, under the imports of the spec and of the proof, and names none that another
+constant of the file sits under or uses. `LeanSpec::ranges` builds the file that prints it, and
+`Session` asks once for each set of imports and caches each answer under the whole spec. A
+declaration is left out only when it starts with `def <name>`, holds no `by`, `do` or
+`decreasing_by`, and its name appears nowhere else in the spec or in the proof. A name can reach it
+only through its text, because the screen refuses a macro or an elaborator. A proof that names such
+a property holds under `LeanSpec::proved_key`, which keeps it. `Session` saves a proved property
+under both keys, and serves a cached proof only when the key of its own proof finds it.
+The
 composed file ends with `#formal_holds "<id>"`, which finds `<id>.holds` by name and
 requires its type to be the property. Like `#formal_audit`, it is defined in the
 `FormalAudit` module (`formal-lean/lean/FormalAudit.lean`). Every check imports it through

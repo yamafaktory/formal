@@ -392,6 +392,12 @@ of an invariant's proof, and the next run tries that tactic first, even after an
 | After a new comment line | 64 ms |
 | After an edit to an invariant | 11.3 s |
 
+The key of a property also leaves out the other properties it does not name. Lean says where
+each declaration ends, so formal never guesses it from the text. A cached proof that names one
+of them holds only while that property stays the same. On `spec/Verifier.lean`, with its 16
+proofs in `proofs/`, a run with an empty cache takes 156.8 s. After an edit to one property,
+the 15 other proofs come from the cache and the run takes 44.6 s, where it checked all 16 again.
+
 ### Approving a spec
 
 The agent writes the spec, and the agent proves it. An agent that cannot prove a property

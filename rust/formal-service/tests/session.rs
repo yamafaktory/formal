@@ -668,6 +668,31 @@ mod on_a_lean_spec {
         vec![("Demo.double_even".to_string(), PROOF.to_string())]
     }
 
+    #[test]
+    fn a_failed_reading_of_the_spec_leaves_out_no_declaration() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = lean_spec(&dir, SPEC);
+        let printed = [
+            r#"formal-range {"name":"Demo.double_even","text":"def double_even : Prop :=\n  ∀ n, double n % 2 = 0"}"#,
+            r#"formal-range {"name":"Demo.double_mono","text":"def double_mono : Prop := ∀ a b, a ≤ b → double a ≤ double b"}"#,
+        ]
+        .join("\n");
+        let failed = LeanResult {
+            success: false,
+            output: serde_json::json!({ "severity": "information", "data": printed }).to_string(),
+            ..LeanResult::default()
+        };
+        let fake = Fake {
+            answers: vec![(spec.ranges(""), failed)],
+            ..Fake::accepting()
+        };
+        let session = Sessions::default()
+            .open_spec(&fake, &cache(&dir), spec.clone())
+            .expect("Lean accepts the spec");
+        let keys = session.lock().expect("a fresh session").keys.clone();
+        assert_eq!(keys["Demo.double_mono"], spec.key("Demo.double_mono"));
+    }
+
     fn rejecting_at(line: u32) -> Fake {
         Fake {
             result: Some(LeanResult {

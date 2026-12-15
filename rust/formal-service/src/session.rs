@@ -544,7 +544,7 @@ impl Session {
                 .collect(),
             None => checker.check_batch(&submissions, None),
         };
-        self.accept(cache, &outcomes);
+        self.accept(checker, cache, &outcomes);
         Ok(outcomes)
     }
 
@@ -603,7 +603,7 @@ impl Session {
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
-        self.accept(cache, &proved);
+        self.accept(checker, cache, &proved);
         proved
     }
 
@@ -730,10 +730,18 @@ impl Session {
         }
     }
 
-    fn accept(&mut self, cache: &ProofCache, outcomes: &[Outcome]) {
+    fn accept<V: Verifier>(
+        &mut self,
+        checker: &Checker<V>,
+        cache: &ProofCache,
+        outcomes: &[Outcome],
+    ) {
         for outcome in outcomes {
             if !outcome.verified() {
                 continue;
+            }
+            if let Some(spec) = self.lean_spec.as_mut() {
+                ranged(checker.verifier(), cache, spec, &outcome.lean_code);
             }
             self.verified
                 .insert(outcome.id.clone(), outcome.lean_code.clone());
@@ -800,30 +808,59 @@ impl Session {
         let (Some(spec), Some(key)) = (self.spec(&outcome.id), self.keys.get(&outcome.id)) else {
             return;
         };
-        cache.save_trusted(
-            key,
-            &PropertyResult {
-                property_id: spec.id.clone(),
-                description: spec.description.clone(),
-                kind: spec.kind.clone(),
-                function: spec.function.clone(),
-                verified: true,
-                lean_code: outcome.lean_code.clone(),
-                lean_output: String::new(),
-                retries: self
-                    .attempts
-                    .get(&outcome.id)
-                    .copied()
-                    .unwrap_or(1)
-                    .saturating_sub(1),
-                status: "verified".to_string(),
-                fidelity: "unchecked".to_string(),
-                preconditions: spec.preconditions.clone(),
-                assumptions: spec.assumptions.clone(),
-                ..PropertyResult::default()
-            },
-        );
+        let proved = self
+            .lean_spec
+            .as_ref()
+            .map(|lean| lean.proved_key(&outcome.id, &outcome.lean_code));
+        let result = PropertyResult {
+            property_id: spec.id.clone(),
+            description: spec.description.clone(),
+            kind: spec.kind.clone(),
+            function: spec.function.clone(),
+            verified: true,
+            lean_code: outcome.lean_code.clone(),
+            lean_output: String::new(),
+            retries: self
+                .attempts
+                .get(&outcome.id)
+                .copied()
+                .unwrap_or(1)
+                .saturating_sub(1),
+            status: "verified".to_string(),
+            fidelity: "unchecked".to_string(),
+            preconditions: spec.preconditions.clone(),
+            assumptions: spec.assumptions.clone(),
+            ..PropertyResult::default()
+        };
+        for key in std::iter::once(key).chain(&proved) {
+            cache.save_trusted(key, &result);
+        }
     }
+}
+
+/// The verified result the cache holds for `id` under `key`. When the proof names a property
+/// whose body `key` leaves out, the result holds only under the key that covers that body, and
+/// only when the proof found there has that key too.
+fn cached_proof(
+    cache: &ProofCache,
+    lean_spec: Option<&LeanSpec>,
+    id: &str,
+    key: &str,
+) -> Option<PropertyResult> {
+    let verified = |key: &str| {
+        cache
+            .load_trusted::<PropertyResult>(key)
+            .filter(|cached| cached.verified)
+    };
+    let cached = verified(key)?;
+    let Some(spec) = lean_spec else {
+        return Some(cached);
+    };
+    let proved = spec.proved_key(id, &cached.lean_code);
+    if proved == key {
+        return Some(cached);
+    }
+    verified(&proved).filter(|found| spec.proved_key(id, &found.lean_code) == proved)
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -1493,6 +1530,34 @@ struct Memory {
     goals: Vec<(u64, usize)>,
 }
 
+/// Give `spec` the declarations Lean reads in it under the imports of `proof`, from the cache or
+/// from one Lean run. A run that fails gives none, so that each key under those imports covers
+/// the whole spec.
+fn ranged<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &mut LeanSpec, proof: &str) {
+    if spec.has_ranges(proof) {
+        return;
+    }
+    let key = spec.ranges_key(proof);
+    let Printed { printed } = cache.load(&key).unwrap_or_else(|| {
+        let result = verifier.verify(&spec.ranges(proof), None);
+        if !result.success {
+            return Printed::default();
+        }
+        let printed = Printed {
+            printed: result.printed(),
+        };
+        cache.save(&key, &printed);
+        printed
+    });
+    let printed: Vec<&str> = printed.iter().flat_map(|message| message.lines()).collect();
+    spec.add_ranges(proof, &printed);
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+struct Printed {
+    printed: Vec<String>,
+}
+
 fn recall_memory<V: Verifier>(checker: &Checker<'_, V>, cache: &ProofCache, spec: &LeanSpec) {
     let memory: Memory = cache.load(&memory_key(spec)).unwrap_or_default();
     checker.recall(memory.goals);
@@ -1516,7 +1581,7 @@ fn kept<T: serde::Serialize>(cache: &ProofCache, key: &str, settled: Settled<T>)
 
 fn versioned(spec: &LeanSpec, what: &str, text: &str) -> String {
     let text = format!("{}\n{text}", env!("CARGO_PKG_VERSION"));
-    spec.attempt_key(what, &text)
+    spec.whole_key(what, &text)
 }
 
 fn by_induction<V: Verifier>(
@@ -2110,6 +2175,13 @@ impl Sessions {
             return Err(CompareError::NoMathlib(module));
         }
         accepted(verifier, cache, &spec)?;
+        let mut spec = spec;
+        ranged(verifier, cache, &mut spec, "");
+        for id in spec.properties.clone() {
+            if let Some(cached) = cache.load_trusted::<PropertyResult>(&spec.key(&id)) {
+                ranged(verifier, cache, &mut spec, &cached.lean_code);
+            }
+        }
         let evaluated = evaluate(verifier, cache, &spec)?;
         let mut walked = explore(verifier, cache, &spec);
         let falsified = std::mem::take(&mut walked.refuted);
@@ -2225,9 +2297,7 @@ impl Sessions {
             let Some(key) = session.keys.get(&spec.id) else {
                 continue;
             };
-            let Some(cached) = cache
-                .load_trusted::<PropertyResult>(key)
-                .filter(|cached| cached.verified)
+            let Some(cached) = cached_proof(cache, session.lean_spec.as_ref(), &spec.id, key)
             else {
                 continue;
             };
