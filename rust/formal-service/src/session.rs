@@ -1559,7 +1559,7 @@ struct Memory {
 /// from one Lean run. A run that fails gives none, so that each key under those imports covers
 /// the whole spec.
 fn ranged<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &mut LeanSpec, proof: &str) {
-    if spec.has_ranges(proof) {
+    if !spec.needs_ranges(proof) {
         return;
     }
     let key = spec.ranges_key(proof);
@@ -2463,6 +2463,28 @@ mod tests {
 
     fn table() -> &'static formal_core::hints::Table {
         formal_core::hints::Table::shipped().expect("the shipped table is valid")
+    }
+
+    fn ranges_asked(source: &str) -> usize {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("P.lean");
+        std::fs::write(&path, source).expect("writable");
+        let mut spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+            Some("Lean".to_string())
+        });
+        let failing = Failing::default();
+        ranged(&failing, &cache, &mut spec, "");
+        ranged(&failing, &cache, &mut spec, "import Std\n");
+        failing.asked.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_spec_with_one_property_asks_lean_for_no_ranges() {
+        let one = "namespace P\n\ndef a : Prop := True\n\nend P\n";
+        let two = "namespace P\n\ndef a : Prop := True\n\ndef b : Prop := True\n\nend P\n";
+        assert_eq!(ranges_asked(one), 0);
+        assert_eq!(ranges_asked(two), 2);
     }
 
     #[test]
