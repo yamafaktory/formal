@@ -49,6 +49,7 @@ use formal_core::{
         STATE_BUDGET,
         Search,
         Traced,
+        WALK_SOURCE,
         read_evaluation,
         read_exploration,
         read_induction,
@@ -625,10 +626,11 @@ impl Session {
             .find(|bound| bound.id == id && bound.states <= RANKED_STATES)
             .and_then(|_| {
                 let file = spec.ranking(id)?;
-                let ranking: Ranking =
-                    remembered(cache, &versioned(spec, "ranking", &file), || {
-                        checker.ranking(&file, id)
-                    })?;
+                let ranking: Ranking = remembered(
+                    cache,
+                    &versioned(spec, "ranking", &format!("{WALK_SOURCE}\n{file}")),
+                    || checker.ranking(&file, id),
+                )?;
                 let states = u32::try_from(ranking.entries.len()).unwrap_or(u32::MAX);
                 let timeout = RANKED_CHECK_PER_STATE
                     .saturating_mul(states)

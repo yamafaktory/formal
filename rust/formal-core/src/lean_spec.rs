@@ -94,8 +94,6 @@ const EXPLORATION_IMPORT: &str = "FormalWalk";
 /// imports it.
 pub const WALK_SOURCE: &str = include_str!("../lean/FormalWalk.lean");
 
-const HASH_SET_IMPORT: &str = "Std.Data.HashSet";
-
 const EXPLORATION_MARK: &str = "formal-bounded";
 
 /// How many states a walk in the interpreter visits.
@@ -2600,7 +2598,7 @@ impl LeanSpec {
         Some((machine, machine.actions.as_ref()?))
     }
 
-    fn exploration_helpers(&self) -> Vec<String> {
+    fn exploration_instances(&self) -> Vec<String> {
         self.deriving(
             self.machine.as_ref(),
             &["Repr", "BEq", "Hashable", "DecidableEq"],
@@ -2715,10 +2713,10 @@ impl LeanSpec {
         let line = self
             .exploration_line(id, &budget.to_string(), native)
             .unwrap_or_default();
-        let helpers = self.exploration_helpers().join("\n");
+        let instances = self.exploration_instances().join("\n");
         lean_spec_search_key(
             &self.key_source(),
-            &format!("{WALK_SOURCE}\n{helpers}"),
+            &format!("{WALK_SOURCE}\n{instances}"),
             &format!("bounded:{line}"),
         )
     }
@@ -2790,7 +2788,7 @@ impl LeanSpec {
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         prelude.push(blanked(spec, &spec_imports));
-        prelude.extend(self.exploration_helpers());
+        prelude.extend(self.exploration_instances());
         let lines = ids
             .iter()
             .filter_map(|id| {
@@ -3237,9 +3235,7 @@ impl LeanSpec {
         let softened = softened(&self.source);
         let soft_imports = imports(&softened);
         let mut lines = import_lines(
-            ["Lean", HASH_SET_IMPORT, module]
-                .into_iter()
-                .chain(soft_imports.iter().map(|import| import.module.as_str())),
+            std::iter::once(module).chain(soft_imports.iter().map(|import| import.module.as_str())),
         );
         lines.push(size.map_or_else(
             || RUNTIME_SIZE.to_string(),

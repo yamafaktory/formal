@@ -27,7 +27,8 @@ and `lean_project/Warmup.lean`. `scripts/check-lean-format.sh` checks it in the 
 The fixtures under `tests/` stay out, because recorded outputs pin their text. Any edit to
 `FormalAudit.lean` or `FormalCheck.lean` changes the digest the cache stamps, and any edit to
 `Temporal.lean` moves the keys of the specs that import it. Any edit to `FormalWalk.lean`
-moves the keys of every walk. So keep their lines short when you first write them. Then no edit for the format alone moves the cache later.
+moves the keys of every walk. So keep their lines short when you first write them. Then no
+edit for the format alone moves the cache later.
 
 `formal-lean::env::Env` is where configuration comes from. Read it from there
 rather than calling `std::env::var`: setting a variable in a live process is
