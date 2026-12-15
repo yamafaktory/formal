@@ -302,10 +302,7 @@ fn char_literal_pattern() -> &'static Regex {
 
 fn closed_comment_len(rest: &str) -> Option<usize> {
     let mut depth = 1usize;
-    let mut index = 2;
-    if !rest[2..].starts_with(['-', '!']) {
-        index += rest[2..].chars().next().map_or(0, char::len_utf8);
-    }
+    let mut index = 2 + rest[2..].chars().next().map_or(0, char::len_utf8);
     while index < rest.len() {
         if rest[index..].starts_with("/-") {
             depth += 1;
@@ -406,6 +403,14 @@ mod tests {
         assert_ne!(key_text(doc), key_text(&doc.replace("/--", "/- ")));
         let indented = "theorem t : True := by\n  trivial\n";
         assert_eq!(key_text(indented), "theorem t : True := by\n  trivial");
+    }
+
+    #[test]
+    fn a_doc_comment_runs_past_a_slash_right_after_it_opens_as_lean_reads_it() {
+        let code = "/--/ def a := 1 -/\ndef b := 2\n";
+        assert!(!without_comments(code).contains("def a"));
+        assert!(without_comments(code).contains("def b"));
+        assert!(ends_open("def b := 2\n/--/\n"));
     }
 
     #[test]

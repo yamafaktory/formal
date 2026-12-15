@@ -787,20 +787,17 @@ mod induction {
             }
         });
         let checker = Checker::new(&fake, table());
-        checker.recall(vec![("5".to_string(), 1)]);
+        checker.recall(vec![(5, 1)]);
         let kept = checker.kept(&spec(), &["a", "b"], &|_| None);
         assert_eq!(kept.found, ["a", "b"]);
         let asked = asked.lock().clone();
         assert!(asked[0].contains("\nset_option formal.memory \"5:1\"\n"));
         assert!(asked[1].contains("\nset_option formal.memory \"5:1,7:3\"\n"));
-        assert_eq!(
-            checker.memory(),
-            [("5".to_string(), 1), ("7".to_string(), 3)]
-        );
-        checker.recall((0..=MEMORY_GOALS).map(|key| (key.to_string(), 0)).collect());
+        assert_eq!(checker.memory(), [(5, 1), (7, 3)]);
+        checker.recall((0..=MEMORY_GOALS as u64).map(|key| (key, 0)).collect());
         let memory = checker.memory();
         assert_eq!(memory.len(), MEMORY_GOALS);
-        assert_eq!(memory[0].0, "1");
+        assert_eq!(memory[0].0, 1);
     }
 
     #[test]
@@ -819,7 +816,7 @@ mod induction {
         });
         let checker = Checker::new(&fake, table());
         let _ = checker.kept(&spec(), &["a"], &|_| None);
-        assert_eq!(checker.memory(), [("7".to_string(), 3)]);
+        assert_eq!(checker.memory(), [(7, 3)]);
         assert!(asked.lock().iter().all(|code| !code.contains("#exit")));
     }
 
