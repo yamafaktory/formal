@@ -123,7 +123,8 @@ from the spec digests it through `key_text` too. The key of a property (`LeanSpe
 each other property that nothing in the spec names. Lean says where each declaration of type `Prop`
 starts and ends, under the imports of the spec and of the proof, and names none that another
 constant of the file sits under or uses. `LeanSpec::ranges` builds the file that prints it, and
-`Session` asks once for each set of imports and caches each answer under the whole spec. A
+`Session` asks once for each set of imports and caches each answer under the whole spec. A spec
+with one property has nothing to leave out, so `Session` does not ask. A
 declaration is left out only when it starts with `def <name>`, holds no `by`, `do` or
 `decreasing_by`, and its name appears nowhere else in the spec or in the proof. A name can reach it
 only through its text, because the screen refuses a macro or an elaborator. A proof that names such
@@ -150,7 +151,7 @@ Lean, which reads the spec alone and runs `#formal_recheck`. Both commands are i
 `formal-lean/lean/FormalCheck.lean`. The second Lean takes each name the spec defines from the spec,
 replays the rest through the kernel, and requires `<id>.holds` to state the property on the
 standard axioms. It never runs proof code, so its warm pool is apart from the one that checks
-proofs. Without a spec it replays, reads axioms and prints each confirmed theorem's statement
+proofs. `formal check` starts it with the warm Leans of a spec in core Lean. Without a spec it replays, reads axioms and prints each confirmed theorem's statement
 with the proof's own constants it names (`uses`), which `Outcome::proved` and the `proved` field
 of the check answer carry. A printed statement pins nothing when `uses` is not empty. `check_batch` fails a
 proof that declares a theorem the second Lean did not confirm. In a batch it answers once for each

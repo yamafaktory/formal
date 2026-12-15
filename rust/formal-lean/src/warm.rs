@@ -480,16 +480,16 @@ impl Pools {
         self.armed.store(true, Ordering::Relaxed);
     }
 
-    /// Once armed, start the Leans for each of [`FORMAL_HEADERS`] on threads of their own, the
-    /// first time only.
-    pub fn start_once(&self, launch: impl FnOnce() -> Result<Launch, String>) {
+    /// Once armed, start the Leans for each of `headers` on threads of their own, the first
+    /// time only.
+    pub fn start_once(&self, headers: &[&str], launch: impl FnOnce() -> Result<Launch, String>) {
         if self.processes == 0 || !self.armed.swap(false, Ordering::Relaxed) {
             return;
         }
         let Ok(launch) = launch() else {
             return;
         };
-        for header in FORMAL_HEADERS {
+        for header in headers {
             let warm = self.reading(header);
             let launch = launch.clone();
             thread::spawn(move || warm.warm_up(|| Ok(launch.clone())));
@@ -867,10 +867,10 @@ mod tests {
         #[test]
         fn the_headers_start_once_and_in_the_background() {
             let pools = Pools::new(1);
-            pools.start_once(|| panic!("not armed yet"));
+            pools.start_once(&FORMAL_HEADERS, || panic!("not armed yet"));
             pools.arm();
-            pools.start_once(|| Ok(fake()));
-            pools.start_once(|| panic!("started once already"));
+            pools.start_once(&FORMAL_HEADERS, || Ok(fake()));
+            pools.start_once(&FORMAL_HEADERS, || panic!("started once already"));
             for header in FORMAL_HEADERS {
                 let warm = pools.reading(header);
                 let started = Instant::now();
@@ -881,6 +881,30 @@ mod tests {
                     assert!(started.elapsed() < Duration::from_secs(5), "{header:?}");
                     thread::sleep(Duration::from_millis(10));
                 }
+            }
+        }
+
+        #[test]
+        fn only_the_headers_asked_for_start() {
+            let pools = Pools::new(1);
+            pools.arm();
+            pools.start_once(&[""], || Ok(fake()));
+            let warm = pools.reading("");
+            let started = Instant::now();
+            while warm.sessions[0]
+                .lock()
+                .map_or(true, |session| session.is_none())
+            {
+                assert!(started.elapsed() < Duration::from_secs(5));
+                thread::sleep(Duration::from_millis(10));
+            }
+            for header in &FORMAL_HEADERS[1..] {
+                let other = pools.reading(header);
+                assert!(
+                    other.sessions[0]
+                        .lock()
+                        .is_ok_and(|session| session.is_none())
+                );
             }
         }
 
