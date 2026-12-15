@@ -942,10 +942,10 @@ same thing:
   different models.
 - **Where every tool infers invariants, the results are mixed.** Endive, IC3PO, SWISS,
   DistAI and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes
-  6 s, and the others take 26 to 207 s or fail. On Lockserv and ShardedKv, it is faster than Endive and
-  IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and QuorumLeaderElection. It
-  calls no language model, and IC3Syn does. **formal** fixes 3 nodes in ConsensusEpr and
-  QuorumLeaderElection.
+  6 s, and the others take 26 to 207 s or fail. On Lockserv and ShardedKv, it is faster than
+  Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and
+  QuorumLeaderElection. It calls no language model, and IC3Syn does. **formal** fixes 3 nodes
+  in ConsensusEpr and QuorumLeaderElection.
 
 We have not measured how a **formal** run splits its time across these steps.
 
