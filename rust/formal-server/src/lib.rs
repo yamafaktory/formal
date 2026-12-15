@@ -334,6 +334,8 @@ fn bound_out(bound: &Bound) -> BoundOut {
         id: bound.id.clone(),
         depth: bound.depth,
         states: bound.states,
+        runs: bound.runs,
+        steps: bound.steps,
     }
 }
 

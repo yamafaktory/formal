@@ -316,8 +316,16 @@ fn render(
         advise(&session.too_weak, id, &mut lines);
         if let Some(bound) = session.bounded.iter().find(|bound| bound.id == id) {
             lines.push(if id.ends_with(".always") {
+                let wandered = if bound.runs == 0 {
+                    String::new()
+                } else {
+                    format!(
+                        " and on {} random runs of {} actions",
+                        bound.runs, bound.steps
+                    )
+                };
                 format!(
-                    "  held in every state up to depth {} ({} states)",
+                    "  held in every state up to depth {} ({} states){wandered}",
                     bound.depth, bound.states
                 )
             } else {
@@ -766,6 +774,8 @@ mod tests {
             id: id.to_string(),
             depth: 10,
             states: 3,
+            runs: 0,
+            steps: 0,
         });
         let report = render(&session, &[], None, None, &[file(id, false)], None);
         assert!(
@@ -782,6 +792,8 @@ mod tests {
                 id: id.to_string(),
                 depth: 10,
                 states: 42,
+                runs: 0,
+                steps: 0,
             });
         }
         let report = render(
@@ -793,11 +805,31 @@ mod tests {
             None,
         );
         assert!(
-            report.contains("\n  held in every state up to depth 10 (42 states)"),
+            report.contains("\n  held in every state up to depth 10 (42 states)\n"),
             "{report}"
         );
         assert!(
             report.ends_with("\n0 of 2 properties hold, 1 held only up to a depth"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_bound_names_the_random_runs_past_the_walk() {
+        let id = "R.inv.always";
+        let mut session = session(&[id]);
+        session.bounded.push(Bound {
+            id: id.to_string(),
+            depth: 10,
+            states: 11,
+            runs: 1000,
+            steps: 1000,
+        });
+        let report = render(&session, &[], None, None, &[file(id, false)], None);
+        assert!(
+            report.contains(
+                "\n  held in every state up to depth 10 (11 states) and on 1000 random runs of 1000 actions\n"
+            ),
             "{report}"
         );
     }
@@ -861,6 +893,8 @@ mod tests {
             id: "R.missed".to_string(),
             depth: 2,
             states: 3,
+            runs: 0,
+            steps: 0,
         });
         session.idle.push(Idle {
             action: "R.Action.down".to_string(),

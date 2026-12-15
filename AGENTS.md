@@ -213,6 +213,12 @@ after 2,000,000 states in a native program, or after the numeral in the spec's
 The native walk gets 2 minutes for each 2,000,000 states, and never less than 2 minutes.
 After each depth, the native walk of an invariant writes a `bounded` line to stderr. When the
 walk runs out of time, the last line becomes the bound, and the cache keeps no such answer.
+When the native walk of an invariant stops before it reaches every state, the program makes
+random runs from `init`, each 100 times the walk's depth and 1,000,000 actions in all, with a
+fixed seed (`FormalBounded.wander`). A run that comes back to a state goes on from the state
+its trace reaches, so that the trace replays to the violation even when `BEq` merges two states. Each run drops the actions between two visits to one state, so a
+violation it finds comes back as a trace without a loop, not a shortest one. Runs that break
+nothing add their count and length to the bound, and prove nothing.
 `Session::stopped` says why a walk stopped, or why no walk answered, and `formal check`
 prints it under the property.
 `LeanSpec::native_budget` is the limit, and the exploration key holds it. Lean proves a list of
