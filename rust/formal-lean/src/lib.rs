@@ -6,6 +6,7 @@
 
 pub mod audit;
 pub mod env;
+pub mod lanes;
 pub mod logger;
 pub mod paths;
 pub mod process;

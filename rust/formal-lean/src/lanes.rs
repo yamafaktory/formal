@@ -1,0 +1,94 @@
+//! Lean runs that do not depend on each other, spread over threads.
+
+use std::{
+    sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    },
+    thread,
+};
+
+/// How many Lean runs go at once: half the hardware threads, and at least one.
+#[must_use]
+pub fn lanes() -> usize {
+    thread::available_parallelism().map_or(1, |threads| (threads.get() / 2).max(1))
+}
+
+/// `each` of `items` on up to `lanes` threads, with the results in the order of `items`.
+pub fn in_parallel<T: Sync, R: Send>(
+    items: &[T],
+    lanes: usize,
+    each: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..lanes.clamp(1, items.len().max(1)))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut taken = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(at) else {
+                            return taken;
+                        };
+                        taken.push((at, each(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::Mutex,
+        time::Duration,
+    };
+
+    use super::*;
+
+    #[test]
+    fn the_results_keep_the_order_of_the_items() {
+        let items: Vec<u64> = (0..20).collect();
+        let doubled = in_parallel(&items, 4, |n| {
+            thread::sleep(Duration::from_millis(20 - n));
+            n * 2
+        });
+        assert_eq!(doubled, (0..20).map(|n| n * 2).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn up_to_lanes_items_run_at_once() {
+        let running = Mutex::new((0usize, 0usize));
+        let each = |_: &u8| {
+            {
+                let mut counts = running.lock().expect("an unpoisoned lock");
+                counts.0 += 1;
+                counts.1 = counts.1.max(counts.0);
+            }
+            thread::sleep(Duration::from_millis(50));
+            running.lock().expect("an unpoisoned lock").0 -= 1;
+        };
+        in_parallel(&[0u8; 8], 3, each);
+        assert_eq!(running.lock().expect("an unpoisoned lock").1, 3);
+        *running.lock().expect("an unpoisoned lock") = (0, 0);
+        in_parallel(&[0u8; 8], 1, each);
+        assert_eq!(running.lock().expect("an unpoisoned lock").1, 1);
+    }
+
+    #[test]
+    fn no_items_give_no_results() {
+        assert_eq!(in_parallel(&[] as &[u8], 4, |n| *n), Vec::<u8>::new());
+    }
+}

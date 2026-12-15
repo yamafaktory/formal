@@ -70,6 +70,10 @@ use formal_core::{
 use formal_lean::{
     audit::UNAUDITED,
     env::Env,
+    lanes::{
+        in_parallel,
+        lanes,
+    },
     logger::{
         Tag,
         log,
@@ -539,10 +543,12 @@ impl Session {
         }
 
         let outcomes: Vec<Outcome> = match &self.lean_spec {
-            Some(spec) => submissions
-                .iter()
-                .flat_map(|submission| checker.check_against(spec, submission, None))
-                .collect(),
+            Some(spec) => in_parallel(&submissions, lanes(), |submission| {
+                checker.check_against(spec, submission, None)
+            })
+            .into_iter()
+            .flatten()
+            .collect(),
             None => checker.check_batch(&submissions, None),
         };
         self.accept(checker, cache, &outcomes);

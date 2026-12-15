@@ -93,6 +93,8 @@ struct Fake {
     told: Shared<Vec<(String, Duration)>>,
     calls: Shared<usize>,
     seen: Shared<Vec<String>>,
+    pause: Option<Duration>,
+    running: Shared<(usize, usize)>,
 }
 
 impl Fake {
@@ -106,6 +108,19 @@ impl Fake {
             }),
             ..Self::default()
         }
+    }
+
+    fn wait(&self) {
+        let Some(pause) = self.pause else {
+            return;
+        };
+        {
+            let mut running = self.running.lock();
+            running.0 += 1;
+            running.1 = running.1.max(running.0);
+        }
+        std::thread::sleep(pause);
+        self.running.lock().0 -= 1;
     }
 
     fn rejecting() -> Self {
@@ -145,6 +160,7 @@ impl Verifier for Fake {
     }
 
     fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+        self.wait();
         *self.calls.lock() += 1;
         self.seen.lock().push(lean_code.to_string());
         let answered = self.answers.iter().find(|(code, _)| code == lean_code);
@@ -178,6 +194,7 @@ impl Verifier for Fake {
         entries: &mut [BatchEntry],
         _timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>> {
+        self.wait();
         *self.calls.lock() += 1;
         self.seen
             .lock()
@@ -711,6 +728,37 @@ mod on_a_lean_spec {
             }),
             ..Fake::default()
         }
+    }
+
+    #[test]
+    fn the_proofs_of_a_spec_are_checked_at_once() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let session = Sessions::default()
+            .open_spec(&Fake::accepting(), &cache, lean_spec(&dir, SPEC))
+            .expect("Lean accepts the spec");
+        let pausing = Fake {
+            pause: Some(Duration::from_millis(200)),
+            ..Fake::accepting()
+        };
+        let mono = PROOF
+            .replace(
+                "double_even.holds : double_even",
+                "double_mono.holds : double_mono",
+            )
+            .replace("intro n", "intro a b h");
+        let proofs = vec![
+            ("Demo.double_even".to_string(), PROOF.to_string()),
+            ("Demo.double_mono".to_string(), mono),
+        ];
+        let outcomes = session
+            .lock()
+            .expect("a fresh session")
+            .check(&Checker::new(&pausing, table()), &cache, &proofs)
+            .expect("both ids are registered");
+        let ids: Vec<&str> = outcomes.iter().map(|outcome| outcome.id.as_str()).collect();
+        assert_eq!(ids, ["Demo.double_even", "Demo.double_mono"]);
+        assert_eq!(pausing.running.lock().1, formal_lean::lanes::lanes().min(2));
     }
 
     #[test]

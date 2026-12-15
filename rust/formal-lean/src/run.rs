@@ -69,6 +69,10 @@ use crate::{
         Audit,
     },
     env::Env,
+    lanes::{
+        in_parallel,
+        lanes,
+    },
     logger::{
         Tag,
         log,
@@ -1151,15 +1155,18 @@ impl Runner {
             return Ok(vec![Verdict::failed(vec![late]); scopes.len()]);
         }
         let mut verdicts = recheck_verdicts(&captured.stdout, &nonce, scopes);
-        for verdict in verdicts
+        let replays: Vec<(usize, Option<String>)> = verdicts
             .iter_mut()
-            .filter(|verdict| verdict.problems.is_empty())
-        {
-            let problem = match verdict.export.take() {
-                Some(export) => self.independent(&export, timeout),
-                None => Some(UNREPLAYED.to_string()),
-            };
-            verdict.problems.extend(problem);
+            .enumerate()
+            .filter(|(_, verdict)| verdict.problems.is_empty())
+            .map(|(at, verdict)| (at, verdict.export.take()))
+            .collect();
+        let problems = in_parallel(&replays, lanes(), |(_, export)| match export {
+            Some(export) => self.independent(export, timeout),
+            None => Some(UNREPLAYED.to_string()),
+        });
+        for ((at, _), problem) in replays.iter().zip(problems) {
+            verdicts[*at].problems.extend(problem);
         }
         Ok(verdicts)
     }
