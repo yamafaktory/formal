@@ -2029,10 +2029,11 @@ impl LeanSpec {
         )
     }
 
-    /// Whether the spec holds the ranges Lean gives under the imports of `proof`.
+    /// Whether a key under the imports of `proof` needs the ranges Lean gives there: the spec
+    /// holds none yet, and it has another property a key could leave out.
     #[must_use]
-    pub fn has_ranges(&self, proof: &str) -> bool {
-        self.ranges.contains_key(&self.widening(proof))
+    pub fn needs_ranges(&self, proof: &str) -> bool {
+        self.properties.len() > 1 && !self.ranges.contains_key(&self.widening(proof))
     }
 
     /// Keep what Lean printed for [`LeanSpec::ranges`] of `proof`, so that the key of each

@@ -148,7 +148,7 @@ end Lists</code></pre>
     <h2>Bounded exploration of state machines</h2>
     <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
     <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
-    <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. A spec sets its own native limit with <code>def states : Nat</code>. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 13&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
+    <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. A spec sets its own native limit with <code>def states : Nat</code>. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 12&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
     <p>When the native walk stops before it reaches every state, <b>formal</b> goes past its depth with random runs from <code>init</code>, each 100 times the depth and 1,000,000 actions in all. Each run drops the actions between two visits to the same state, so a violation comes back with a trace that holds no loop. Runs that break nothing prove nothing, and <code>formal check</code> names them under the bound.</p>
     <p>A trace recorded from the real system is checked in the other direction. <b>formal</b> runs <code>step</code> along the recorded actions and compares each state with the recorded one. A trace that departs from the spec comes back with its first wrong step.</p>
   </div>
@@ -264,14 +264,14 @@ end Live</code></pre>
           <tr><td>RicartAgrawala</td><td>Veil, ivybench</td><td>3 of 3 proved</td><td>3 s</td><td>Veil 0.41 s, Ivy 0.18 s</td></tr>
           <tr><td>DecentralizedLock</td><td>Veil, ivybench</td><td>4 of 4 proved</td><td>6 s</td><td>Veil 0.80 s, Ivy 1.28 s</td></tr>
           <tr><td>TwoPhaseCommit</td><td>Veil, ivybench</td><td>11 of 11 proved</td><td>6 s</td><td>Veil 2.55 s, Ivy 0.21 s</td></tr>
-          <tr><td>Ring</td><td>Veil, as a ring that nodes join</td><td>9 of 9 proved</td><td>27 s</td><td>Veil 0.67 s, Ivy 1.29 s</td></tr>
-          <tr><td>DieHard</td><td>Veil, tlaplus</td><td>2 of 2 proved</td><td>10 s</td><td>none</td></tr>
+          <tr><td>Ring</td><td>Veil, as a ring that nodes join</td><td>9 of 9 proved</td><td>25 s</td><td>Veil 0.67 s, Ivy 1.29 s</td></tr>
+          <tr><td>DieHard</td><td>Veil, tlaplus</td><td>2 of 2 proved</td><td>9 s</td><td>none</td></tr>
           <tr><td>BuggyCircularBuffer</td><td>Veil, Konnov</td><td>1 proved, 1 refuted</td><td>3 s</td><td>none</td></tr>
-          <tr><td>Lockserv</td><td>Endive</td><td>1 of 1 proved</td><td>11 s</td><td>Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s</td></tr>
-          <tr><td>QuorumLeaderElection</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>6 s</td><td>Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s</td></tr>
-          <tr><td>ShardedKv</td><td>Endive</td><td>1 of 1 proved</td><td>20 s</td><td>Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s</td></tr>
-          <tr><td>ConsensusEpr</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>6 s</td><td>Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s</td></tr>
-          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved, any ring, the agent's proof</td><td>14 s</td><td>none</td></tr>
+          <tr><td>Lockserv</td><td>Endive</td><td>1 of 1 proved</td><td>9 s</td><td>Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s</td></tr>
+          <tr><td>QuorumLeaderElection</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>3 s</td><td>Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s</td></tr>
+          <tr><td>ShardedKv</td><td>Endive</td><td>1 of 1 proved</td><td>17 s</td><td>Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s</td></tr>
+          <tr><td>ConsensusEpr</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>5 s</td><td>Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s</td></tr>
+          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved, any ring, the agent's proof</td><td>12 s</td><td>none</td></tr>
         </tbody>
       </table>
     </div>
@@ -279,8 +279,8 @@ end Live</code></pre>
     <ul class="points">
       <li><strong>Lean's kernel checks every proof.</strong> Veil sends each verification condition to an SMT solver, cvc5 or Z3, and accepts the goal when the solver succeeds. Its proof reconstruction is off by default, so the solver's answer is trusted. Ivy also trusts Z3. <b>formal</b> trusts no solver: a bug in a solver cannot give a wrong <code>✓</code>.</li>
       <li><strong>One run does more than prove.</strong> Each <b>formal</b> time covers the <a href="#run">whole pipeline</a> with an empty cache: Lean reads the spec, the walk explores the reachable states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction tests run before any proof. A second run reuses each cached answer.</li>
-      <li><strong>Ring is a larger model.</strong> In <b>formal</b>'s Ring, nodes join a ring that starts empty, and the spec adds five properties of its own. The 27&nbsp;s and the 0.67&nbsp;s therefore measure different models.</li>
-      <li><strong>Where every tool infers invariants, the results are mixed.</strong> Endive, IC3PO, SWISS, DistAI and IC3Syn infer an invariant, as <b>formal</b> does. On ConsensusEpr, <b>formal</b> takes 6&nbsp;s, and the others take 26 to 207&nbsp;s or fail. On Lockserv and ShardedKv, it is faster than Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and QuorumLeaderElection. It calls no language model, and IC3Syn does. <b>formal</b> fixes 3 nodes in ConsensusEpr and QuorumLeaderElection.</li>
+      <li><strong>Ring is a larger model.</strong> In <b>formal</b>'s Ring, nodes join a ring that starts empty, and the spec adds five properties of its own. The 25&nbsp;s and the 0.67&nbsp;s therefore measure different models.</li>
+      <li><strong>Where every tool infers invariants, the results are mixed.</strong> Endive, IC3PO, SWISS, DistAI and IC3Syn infer an invariant, as <b>formal</b> does. On ConsensusEpr, <b>formal</b> takes 5&nbsp;s, and the others take 26 to 207&nbsp;s or fail. On Lockserv, ShardedKv and QuorumLeaderElection, it is faster than Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and QuorumLeaderElection. It calls no language model, and IC3Syn does. <b>formal</b> fixes 3 nodes in ConsensusEpr and QuorumLeaderElection.</li>
     </ul>
     <p class="note">We have not measured how a <b>formal</b> run splits its time across these steps.</p>
     <ul class="note sources">
