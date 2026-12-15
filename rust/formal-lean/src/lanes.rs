@@ -10,12 +10,17 @@ use std::{
 
 use crate::env::Env;
 
+const DEFAULT_LANES: usize = 4;
+
 /// How many Lean runs go at once: the number `FORMAL_LANES` gives, or else half the hardware
-/// threads, and at least one.
+/// threads up to [`DEFAULT_LANES`], and at least one.
 #[must_use]
 pub fn lanes(env: &Env) -> usize {
     env.number::<usize>("FORMAL_LANES")
-        .unwrap_or_else(|| thread::available_parallelism().map_or(1, |threads| threads.get() / 2))
+        .unwrap_or_else(|| {
+            thread::available_parallelism()
+                .map_or(1, |threads| (threads.get() / 2).min(DEFAULT_LANES))
+        })
         .max(1)
 }
 
@@ -57,7 +62,7 @@ pub fn in_parallel<T: Sync, R: Send>(
 #[cfg(test)]
 mod tests {
     use std::{
-        sync::Mutex,
+        sync::Barrier,
         time::Duration,
     };
 
@@ -75,30 +80,34 @@ mod tests {
 
     #[test]
     fn up_to_lanes_items_run_at_once() {
-        let running = Mutex::new((0usize, 0usize));
-        let each = |_: &u8| {
-            {
-                let mut counts = running.lock().expect("an unpoisoned lock");
-                counts.0 += 1;
-                counts.1 = counts.1.max(counts.0);
-            }
-            thread::sleep(Duration::from_millis(50));
-            running.lock().expect("an unpoisoned lock").0 -= 1;
-        };
-        in_parallel(&[0u8; 8], 3, each);
-        assert_eq!(running.lock().expect("an unpoisoned lock").1, 3);
-        *running.lock().expect("an unpoisoned lock") = (0, 0);
-        in_parallel(&[0u8; 8], 1, each);
-        assert_eq!(running.lock().expect("an unpoisoned lock").1, 1);
+        let meet = Barrier::new(3);
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        in_parallel(&[0u8; 6], 3, |_| {
+            most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            meet.wait();
+            running.fetch_sub(1, Ordering::SeqCst);
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 3);
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        in_parallel(&[0u8; 6], 1, |_| {
+            most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(5));
+            running.fetch_sub(1, Ordering::SeqCst);
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn formal_lanes_sets_the_lanes_and_half_the_threads_is_the_default() {
+    fn formal_lanes_sets_the_lanes_and_half_the_threads_up_to_four_is_the_default() {
         assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "3")])), 3);
         assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "0")])), 1);
-        let half = thread::available_parallelism().map_or(1, |threads| (threads.get() / 2).max(1));
-        assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "many")])), half);
-        assert_eq!(lanes(&Env::from_pairs::<&str, &str>([])), half);
+        assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "12")])), 12);
+        let default = thread::available_parallelism()
+            .map_or(1, |threads| (threads.get() / 2).clamp(1, DEFAULT_LANES));
+        assert_eq!(lanes(&Env::from_pairs([("FORMAL_LANES", "many")])), default);
+        assert_eq!(lanes(&Env::from_pairs::<&str, &str>([])), default);
     }
 
     #[test]

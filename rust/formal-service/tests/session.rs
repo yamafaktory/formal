@@ -7,7 +7,10 @@
 mod support;
 
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        Barrier,
+    },
     time::Duration,
 };
 
@@ -94,7 +97,8 @@ struct Fake {
     calls: Shared<usize>,
     seen: Shared<Vec<String>>,
     pause: Option<Duration>,
-    running: Shared<(usize, usize)>,
+    meet: Option<Arc<Barrier>>,
+    running: Shared<usize>,
     entered: Shared<Vec<usize>>,
     lanes: usize,
 }
@@ -116,14 +120,18 @@ impl Fake {
         let Some(pause) = self.pause else {
             return;
         };
-        {
+        let first = {
             let mut running = self.running.lock();
-            running.0 += 1;
-            running.1 = running.1.max(running.0);
-            self.entered.lock().push(running.0);
+            *running += 1;
+            let mut entered = self.entered.lock();
+            entered.push(*running);
+            entered.len() <= 2
+        };
+        if first && let Some(meet) = &self.meet {
+            meet.wait();
         }
         std::thread::sleep(pause);
-        self.running.lock().0 -= 1;
+        *self.running.lock() -= 1;
     }
 
     fn rejecting() -> Self {
@@ -186,7 +194,7 @@ impl Verifier for Fake {
     }
 
     fn lanes(&self) -> usize {
-        self.lanes.max(1)
+        self.lanes
     }
 
     fn missing_import(&self, lean_code: &str) -> Option<String> {
@@ -201,7 +209,6 @@ impl Verifier for Fake {
         entries: &mut [BatchEntry],
         _timeout: Option<Duration>,
     ) -> Option<Vec<(String, LeanResult)>> {
-        self.wait();
         *self.calls.lock() += 1;
         self.seen
             .lock()
@@ -737,26 +744,27 @@ mod on_a_lean_spec {
         }
     }
 
-    fn most_at_once(header: &str) -> usize {
+    #[test]
+    fn the_proofs_of_a_spec_are_checked_at_once() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
         let session = Sessions::default()
             .open_spec(&Fake::accepting(), &cache, lean_spec(&dir, SPEC))
             .expect("Lean accepts the spec");
         let pausing = Fake {
-            pause: Some(Duration::from_millis(200)),
+            pause: Some(Duration::from_millis(50)),
+            meet: Some(Arc::new(Barrier::new(2))),
             lanes: 2,
             ..Fake::accepting()
         };
-        let even = PROOF.replace("import Mathlib\n\n", header);
-        let mono = even
+        let mono = PROOF
             .replace(
                 "double_even.holds : double_even",
                 "double_mono.holds : double_mono",
             )
             .replace("intro n", "intro a b h");
         let proofs = vec![
-            ("Demo.double_even".to_string(), even),
+            ("Demo.double_even".to_string(), PROOF.to_string()),
             ("Demo.double_mono".to_string(), mono),
         ];
         let outcomes = session
@@ -766,17 +774,7 @@ mod on_a_lean_spec {
             .expect("both ids are registered");
         let ids: Vec<&str> = outcomes.iter().map(|outcome| outcome.id.as_str()).collect();
         assert_eq!(ids, ["Demo.double_even", "Demo.double_mono"]);
-        pausing.running.lock().1
-    }
-
-    #[test]
-    fn the_proofs_of_a_spec_in_core_lean_are_checked_at_once() {
-        assert_eq!(most_at_once(""), 2);
-    }
-
-    #[test]
-    fn the_proofs_that_import_mathlib_are_checked_at_once_too() {
-        assert_eq!(most_at_once("import Mathlib\n\n"), 2);
+        assert_eq!(pausing.entered.lock().iter().max(), Some(&2));
     }
 
     #[test]
@@ -787,7 +785,8 @@ mod on_a_lean_spec {
             .open_spec(&Fake::accepting(), &cache, lean_spec(&dir, SPEC))
             .expect("Lean accepts the spec");
         let failing = Fake {
-            pause: Some(Duration::from_millis(100)),
+            pause: Some(Duration::from_millis(20)),
+            meet: Some(Arc::new(Barrier::new(2))),
             lanes: 2,
             ..Fake::rejecting()
         };

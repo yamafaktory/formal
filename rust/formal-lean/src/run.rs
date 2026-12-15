@@ -717,7 +717,7 @@ impl Runner {
     /// The same runner, running up to `lanes` Lean runs that do not depend on each other at once.
     #[must_use]
     pub fn with_lanes(mut self, lanes: usize) -> Self {
-        self.lanes = lanes.max(1);
+        self.lanes = lanes;
         self
     }
 

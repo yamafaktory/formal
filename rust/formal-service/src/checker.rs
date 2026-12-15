@@ -48,6 +48,7 @@ use formal_core::{
 };
 use formal_lean::{
     audit,
+    lanes::in_parallel,
     logger::{
         Tag,
         log,
@@ -596,18 +597,21 @@ impl<V: Verifier> Verifier for Composing<'_, V> {
     }
 }
 
-/// The first Lean run of one proof of a spec property, which [`Checker::settle_against`] finishes.
-#[derive(Debug)]
-pub enum First {
-    /// The screen refused the proof before Lean saw it.
+fn composing<'s, V: Verifier>(
+    inner: &'s V,
+    spec: &'s LeanSpec,
+    submission: &'s Submission,
+) -> Composing<'s, V> {
+    Composing {
+        inner,
+        spec,
+        id: &submission.id,
+    }
+}
+
+enum First {
     Refused(Outcome),
-    /// Lean ran the proof, and the second Lean checked it again.
-    Ran {
-        /// What the two Leans said.
-        result: LeanResult,
-        /// When the run started.
-        started_at: Instant,
-    },
+    Ran { result: LeanResult, took: Duration },
 }
 
 fn screened(submission: &Submission) -> Option<Outcome> {
@@ -701,66 +705,31 @@ impl<'a, V: Verifier> Checker<'a, V> {
         self.stopped.load(Ordering::Relaxed)
     }
 
-    /// Check one proof of a property of `spec`, with the spec put before it for Lean.
+    /// Check each proof of a property of `spec`, with the spec put before it for Lean.
     ///
-    /// The screen, the recovery chain and the outcome all see the proof alone,
-    /// and a line in the outcome is a line of the proof.
+    /// The first Lean runs go at once, on [`Verifier::lanes`] threads. Then each proof whose run
+    /// failed goes through the recovery chain alone, in the order asked. The screen, the recovery
+    /// chain and the outcome all see the proof alone, and a line in the outcome is a line of the
+    /// proof.
     #[must_use]
-    pub fn check_against(
+    pub fn check_all_against(
         &self,
         spec: &LeanSpec,
-        submission: &Submission,
+        submissions: &[Submission],
         timeout: Option<Duration>,
     ) -> Vec<Outcome> {
-        let first = self.first_against(spec, submission, timeout);
-        vec![self.settle_against(spec, submission, first, timeout)]
-    }
-
-    /// The first Lean run of one proof of a property of `spec`, checked again, or the outcome
-    /// when the screen refuses the proof. [`Checker::settle_against`] finishes it.
-    #[must_use]
-    pub fn first_against(
-        &self,
-        spec: &LeanSpec,
-        submission: &Submission,
-        timeout: Option<Duration>,
-    ) -> First {
-        let composing = Composing {
-            inner: self.verifier,
-            spec,
-            id: &submission.id,
-        };
-        let checker = Checker::new(&composing, self.table);
-        if let Some(refused) = screened(submission) {
-            return First::Refused(refused);
-        }
-        let started_at = Instant::now();
-        First::Ran {
-            result: checker.rechecked(&submission.lean_code, timeout),
-            started_at,
-        }
-    }
-
-    /// The outcome of one proof of a property of `spec` from its first run. A run that failed goes
-    /// through the recovery chain.
-    #[must_use]
-    pub fn settle_against(
-        &self,
-        spec: &LeanSpec,
-        submission: &Submission,
-        first: First,
-        timeout: Option<Duration>,
-    ) -> Outcome {
-        let composing = Composing {
-            inner: self.verifier,
-            spec,
-            id: &submission.id,
-        };
-        match first {
-            First::Refused(refused) => refused,
-            First::Ran { result, started_at } => Checker::new(&composing, self.table)
-                .settled(submission, result, started_at, timeout),
-        }
+        let firsts = in_parallel(submissions, self.verifier.lanes(), |submission| {
+            let composing = composing(self.verifier, spec, submission);
+            Checker::new(&composing, self.table).first(submission, timeout)
+        });
+        submissions
+            .iter()
+            .zip(firsts)
+            .map(|(submission, first)| {
+                let composing = composing(self.verifier, spec, submission);
+                Checker::new(&composing, self.table).settle(submission, first, timeout)
+            })
+            .collect()
     }
 
     /// The proof formal's own tactics write for a property of `spec` that has no proof.
@@ -1379,15 +1348,38 @@ impl<'a, V: Verifier> Checker<'a, V> {
         outcomes
     }
 
+    fn first(&self, submission: &Submission, timeout: Option<Duration>) -> First {
+        if let Some(refused) = screened(submission) {
+            return First::Refused(refused);
+        }
+        let started_at = Instant::now();
+        let result = self.rechecked(&submission.lean_code, timeout);
+        First::Ran {
+            result,
+            took: started_at.elapsed(),
+        }
+    }
+
+    fn settle(&self, submission: &Submission, first: First, timeout: Option<Duration>) -> Outcome {
+        match first {
+            First::Refused(refused) => refused,
+            First::Ran { result, took } => {
+                let started_at = Instant::now()
+                    .checked_sub(took)
+                    .unwrap_or_else(Instant::now);
+                self.settled(submission, result, started_at, timeout)
+            }
+        }
+    }
+
     fn settled(
         &self,
         submission: &Submission,
-        result: LeanResult,
+        mut result: LeanResult,
         started_at: Instant,
         timeout: Option<Duration>,
     ) -> Outcome {
         let mut lean_code = submission.lean_code.clone();
-        let mut result = result;
         let mut recovered = false;
         if !result.success
             && let Some((code, recovered_result)) =

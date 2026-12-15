@@ -1307,8 +1307,11 @@ mod recheck {
         std::fs::write(&path, "namespace S\n\ndef p : Prop := True\n\nend S\n").expect("writable");
         let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
         let fake = Recording::default();
-        let outcomes =
-            Checker::new(&fake, table()).check_against(&spec, &Submission::new("S.p", PROOF), None);
+        let outcomes = Checker::new(&fake, table()).check_all_against(
+            &spec,
+            &[Submission::new("S.p", PROOF)],
+            None,
+        );
         assert!(outcomes[0].verified(), "{outcomes:?}");
         let asked = fake.asked.lock();
         let [(lean_code, Some((trusted, id)))] = asked.as_slice() else {
