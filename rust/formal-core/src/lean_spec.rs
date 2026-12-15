@@ -97,8 +97,9 @@ pub const STATE_BUDGET: u32 = 100_000;
 /// How many states a native walk visits when the spec defines no `states`.
 pub const NATIVE_BUDGET: u32 = 2_000_000;
 
-/// How many random runs a native walk makes past its depth when it did not reach every state.
-const RUNS: u32 = 1_000;
+/// How many actions the random runs of a native walk take together, past its depth, when it
+/// did not reach every state.
+const RANDOM_STEPS: u32 = 1_000_000;
 
 /// How many times the walk's depth each random run goes.
 const RUN_LENGTH: u32 = 100;
@@ -179,17 +180,18 @@ def wander {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α �
       gen := next
       let some a := actions[i]? | break
       let t := step s a
-      s := t
       match place.get? t with
       | some k =>
         for u in path.extract (k + 1) path.size do
           place := place.erase u
-        path := path.extract 0 (k + 1)
-        taken := taken.extract 0 k
+        path := path.shrink (k + 1)
+        taken := taken.shrink k
+        s := path[k]?.getD t
       | none =>
         place := place.insert t path.size
         path := path.push t
         taken := taken.push a
+        s := t
         if !holds t then return some taken.toList
   return none
 
@@ -197,7 +199,7 @@ def explore {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α 
     (holds : σ → Bool) (depth budget : Nat) (progress : Option String) (runs steps : Nat) :
     Option (List α) × Nat × Nat × Nat × Nat :=
   let (violation, found, completed, whole) := walk init step actions holds depth budget progress
-  if violation.isSome || whole || runs == 0 then (violation, found.size, completed, 0, 0)
+  if violation.isSome || whole then (violation, found.size, completed, 0, 0)
   else (wander init step actions.toArray holds runs steps, found.size, completed, runs, steps)
 
 def traces {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
@@ -206,7 +208,6 @@ def traces {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α �
 
 def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Nat × Nat × Nat × Nat → String
   | (some trace, _, _, _, _) => s!\"{mark} {id} falsified {reprStr trace}\"
-  | (none, states, completed, 0, _) => s!\"{mark} {id} bounded {completed} {states}\"
   | (none, states, completed, runs, steps) =>
     s!\"{mark} {id} bounded {completed} {states} {runs} {steps}\"
 
@@ -910,7 +911,8 @@ pub struct Induction {
 /// What the bounded check found for one invariant.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Explored {
-    /// A shortest list of actions after which the invariant does not hold.
+    /// A list of actions after which the invariant does not hold: a shortest one from the walk,
+    /// or one without a loop from a random run past it.
     Falsified(String),
     /// A run the liveness property fails on: these actions, then the loop forever.
     Lasso {
@@ -960,10 +962,8 @@ pub enum Explored {
         /// How many distinct states it reached.
         states: u32,
         /// How many random runs from `init` went on past the walk without breaking the invariant.
-        #[serde(default)]
         runs: u32,
         /// How many actions each of those runs took.
-        #[serde(default)]
         steps: u32,
     },
 }
@@ -994,10 +994,8 @@ pub struct Bound {
     pub states: u32,
     /// How many random runs from `init` went on past the walk, none when the walk reached
     /// every state.
-    #[serde(default)]
     pub runs: u32,
     /// How many actions each of those runs took.
-    #[serde(default)]
     pub steps: u32,
 }
 
@@ -2704,7 +2702,7 @@ impl LeanSpec {
         let (progress, runs, steps) = if native {
             (
                 format!("(some \"{EXPLORATION_MARK} {id}\")"),
-                RUNS.to_string(),
+                format!("({RANDOM_STEPS} / ({RUN_LENGTH} * {depth}))"),
                 format!("({RUN_LENGTH} * {depth})"),
             )
         } else {
@@ -5333,7 +5331,7 @@ mod tests {
         );
         assert!(
             program.lean_code.contains(
-                " 10 budget (some \"formal-bounded Counter.count_below_three.always\") 1000 (100 * 10)))"
+                " 10 budget (some \"formal-bounded Counter.count_below_three.always\") (1000000 / (100 * 10)) (100 * 10)))"
             ) && program
                 .lean_code
                 .contains("let budget := told.toNat?.getD 2000000\n"),

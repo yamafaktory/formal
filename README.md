@@ -361,8 +361,8 @@ A run does more than check proofs, in this order:
    them with the answers you pass with `--answers`.
 2. **formal** walks the machine and visits each reachable state once. The walk starts from
    `init`, or from each state where `initial` holds for a stable property. It runs as a
-   native program when the spec compiles. A broken invariant comes back with a shortest
-   trace.
+   native program when the spec compiles. A broken invariant comes back with a trace, the
+   shortest one when the walk finds it.
 3. Plausible searches each property for a counterexample.
 4. **formal** tests each invariant that the walk held and nothing refuted for induction. It
    draws states where the invariant holds and takes every action from them.
@@ -591,7 +591,8 @@ limit below 100,000 only shortens the walk, because the native answer then stand
 interpreter's.
 
 When the native walk stops before it reaches every state, **formal** goes past its depth with
-1,000 random runs from `init`, each 100 times the walk's depth. Each run drops the actions
+random runs from `init`, each 100 times the walk's depth and 1,000,000 actions in all: 1,000
+runs at the default depth. Each run drops the actions
 between two visits to the same state. A violation then comes back under `refuted` with a trace
 that holds no loop, though it may not be the shortest. When no run breaks the invariant, the
 bound gives `runs` and `steps`, the number of runs and the actions in each. Those runs prove

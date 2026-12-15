@@ -404,6 +404,60 @@ fn a_native_walk_runs_past_its_depth_and_finds_a_bug_there_without_loops() {
             steps: 1000
         }
     );
+
+    let deeper = DEEP.replace("end Deep", "def depth : Nat := 200\n\nend Deep");
+    fs::write(&path, deeper).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let program = spec
+        .exploration_program(&["Deep.below_a_million.always"])
+        .expect("a program");
+    let ran = runner
+        .compute(&program.lean_code, "", Duration::from_mins(2), &|| false)
+        .expect("the program builds");
+    let records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
+    assert_eq!(
+        read_exploration(&program, &records),
+        [(
+            "Deep.below_a_million.always".to_string(),
+            Explored::Bounded {
+                depth: 200,
+                states: 201,
+                runs: 50,
+                steps: 20000
+            }
+        )],
+        "{}",
+        ran.stderr
+    );
+}
+
+const MERGED: &str = "namespace Merged\n\nstructure State where\n  x : Nat\n  y : Nat\n  deriving BEq, Hashable, DecidableEq, Repr\n\ninstance : BEq State := ⟨fun a b => a.x == b.x⟩\n\ninstance : Hashable State := ⟨fun s => hash s.x⟩\n\ninductive Action where\n  | incX\n  | incY\n\ndef init : State := ⟨0, 0⟩\n\ndef step (s : State) : Action → State\n  | .incX => { s with x := s.x + 1 }\n  | .incY => { s with y := s.y + 1 }\n\ndef small (s : State) : Prop := s.y < 3\n\nend Merged\n";
+
+#[test]
+fn a_random_run_goes_on_from_the_state_its_trace_reaches() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Merged.lean");
+    fs::write(&path, MERGED).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let program = spec
+        .exploration_program(&["Merged.small.always"])
+        .expect("a program");
+    let ran = runner
+        .compute(&program.lean_code, "", Duration::from_mins(2), &|| false)
+        .expect("the program builds");
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
+    let read = read_exploration(&program, &records);
+    let [(_, explored)] = read.as_slice() else {
+        panic!("one answer: {}", ran.stdout);
+    };
+    assert!(
+        matches!(explored, Explored::Bounded { runs, .. } if *runs > 0),
+        "{explored:?}"
+    );
 }
 
 const COUNTER: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n  name : List Char\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n  | rename (s : List Char)\n\ndef init : State := ⟨0, []⟩\n\ndef step (s : State) : Action → State\n  | .inc => { s with count := s.count + 1 }\n  | .add n => { s with count := s.count + n }\n  | .rename t => { s with name := t }\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";
