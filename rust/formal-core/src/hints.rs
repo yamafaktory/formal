@@ -662,6 +662,10 @@ mod tests {
             ),
             ("gcongr did not make progress", "gcongr"),
             ("simp_all made no progress", "simp_all"),
+            (
+                "`grind` has failed, use `+verbose` to obtain diagnostic information",
+                "grind",
+            ),
         ] {
             let hint = table.hint_for(data);
             assert!(

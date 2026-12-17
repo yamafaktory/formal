@@ -83,6 +83,7 @@ patterns = [
   '''^tactic '([^']+)' failed''',
   '''^([a-z_]+) failed to ''',
   '''^`?([a-z_]+)`? (?:did not make|made no) progress''',
+  '''^`([a-z_]+)` has failed''',
 ]
 template = '''The `{name}` tactic ran and failed to close the goal.'''
 

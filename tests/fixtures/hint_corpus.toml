@@ -387,6 +387,16 @@ failed'''
 hint = '''
 The `linarith` tactic ran and failed to close the goal. `linarith` needs the goal and hypotheses to be linear arithmetic over an ordered field. Introduce the facts it should use as hypotheses first, or use `nlinarith` for products. `nlinarith` reports its failures as `linarith` too: if the proof already used it, give it the products it needs as hypotheses, such as `mul_nonneg ha hb`.'''
 
+[grind_has_failed]
+# Lean 4.37.0 on `grind` with `h : x = 2 ∨ x = 4` and `h' : x % 2 = 0`, proving `False`.
+error = '`grind` has failed, use `+verbose` to obtain diagnostic information'
+hint = 'The `grind` tactic ran and failed to close the goal.'
+
+[lia_has_failed]
+# Lean 4.37.0 on `lia` with `h : x < 3`, proving `x < 2`.
+error = '`lia` has failed, use `+verbose` to obtain diagnostic information'
+hint = 'The `lia` tactic ran and failed to close the goal.'
+
 [aesop_failed_in_quotes]
 # Lean 4.29 quotes the tactic name instead of backticks.
 error = '''
