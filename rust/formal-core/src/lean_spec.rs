@@ -283,7 +283,7 @@ const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
 const CHEAP: &str = "assumption | (grind; done) | (omega; done)";
 
-const HEAVY: &str = "(intros; formal_ground; grind (splits := 20); done) | (intros; formal_negate; formal_ground; grind (splits := 20); done) | (intros; grind [FormalGround.majorities_meet]; done)";
+const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (intros; grind [FormalGround.majorities_meet]; done)";
 
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
