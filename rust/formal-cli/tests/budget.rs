@@ -525,10 +525,13 @@ fn stale_answers_still_let_the_inputs_be_written() {
         .env("FORMAL_RESULTS_DIR", scratch.path().join("results"))
         .output()
         .expect("formal runs");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(dir.path().join("inputs.json").is_file(), "{said}");
     assert!(
-        dir.path().join("inputs.json").is_file(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        said.contains(
+            "Ring.wrap: 1 answers for 97 inputs. Run the code on each input in inputs.json, in order."
+        ),
+        "{said}"
     );
 }
 
