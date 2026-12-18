@@ -38,8 +38,12 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7
+      - run: sudo apt-get install -y musl-tools
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - run: cargo +stable build --release --locked -p formal-cli --target ${{ matrix.target }}
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
       - run: |
           archive=formal-${{ matrix.target }}.tar.gz
           tar -C target/${{ matrix.target }}/release -czf "$archive" formal

@@ -19,6 +19,7 @@ use formal_core::{
         Explored,
         LeanSpec,
         Traced,
+        read_evaluation,
         read_exploration,
         read_separation,
         read_traces,
@@ -344,6 +345,37 @@ fn an_input_that_tells_a_change_apart_joins_the_drawn_ones() {
     let added: Vec<&serde_json::Value> = separated.added.iter().map(|(input, _)| input).collect();
     assert!(added.contains(&&serde_json::json!(60)), "{added:?}");
     assert!(separated.same.is_empty(), "{:?}", separated.same);
+}
+
+#[test]
+fn a_constant_of_the_code_and_its_neighbours_join_the_drawn_inputs() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        dir.path().join("small.py"),
+        "def small(n):\n    return n < 60\n",
+    )
+    .expect("written");
+    let path = dir.path().join("Threshold.lean");
+    fs::write(&path, THRESHOLD).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let result = runner.verify(
+        &spec.evaluation(&["Threshold.small"]),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    let evaluated = read_evaluation(&compared, &printed).expect("Lean printed the answers");
+    for near in [59, 60, 61] {
+        assert!(
+            evaluated[0].inputs.contains(&serde_json::json!(near)),
+            "{near}"
+        );
+    }
 }
 
 const EVERY: &str = "import Formal.Temporal\n\nnamespace Every\n\nabbrev State := Fin 3\n\ninductive Action where\n  | inc\n\ndef init : State := ⟨0, by decide⟩\n\ndef step (s : State) : Action → State\n  | .inc => if h : s.val + 1 < 3 then ⟨s.val + 1, h⟩ else s\n\ndef small (s : State) : Prop := s.val < 3\n\ndef top : Prop := Temporal.reachable init step (fun s => s.val = 2)\n\ndef comes : Prop :=\n  Temporal.eventually init step (Temporal.fair Action.inc) (fun s => s.val = 2)\n\ndef settles : Prop := Temporal.stable (fun _ => True) step (fun s => s.val = 2)\n\nend Every\n";

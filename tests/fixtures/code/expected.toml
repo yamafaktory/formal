@@ -1,0 +1,338 @@
+# What formal reads from each sample: the functions of the same file it names, and its
+# integer and string literals, in the order they first appear.
+
+[[read]]
+file = "sample.c"
+function = "classify"
+uses = ["half"]
+numbers = [60, 0]
+strings = ["small", "big", "zero"]
+
+[[read]]
+file = "sample.c"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.cpp"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.cpp"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "Sample.cs"
+function = "Classify"
+uses = ["Half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "Sample.cs"
+function = "Half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.dart"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.dart"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.ex"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.ex"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.f90"
+function = "classify"
+uses = ["half"]
+numbers = [5, 60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.f90"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.go"
+function = "classify"
+uses = ["half"]
+numbers = [60, 10]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.go"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.hs"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.hs"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "Sample.java"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "Sample.java"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.jl"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.jl"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.js"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.js"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.kt"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.kt"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.lua"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.lua"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.ml"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.ml"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.php"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.php"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.py"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.py"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.R"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.R"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.rb"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.rb"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.rs"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "{}big"]
+
+[[read]]
+file = "sample.rs"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.scala"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.scala"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.swift"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.swift"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.ts"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.ts"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.tsx"
+function = "classify"
+uses = ["half"]
+numbers = [60]
+strings = ["small", "big"]
+
+[[read]]
+file = "sample.tsx"
+function = "half"
+uses = []
+numbers = [2]
+strings = []
+
+[[read]]
+file = "sample.zig"
+function = "classify"
+uses = ["half"]
+numbers = [60, 0]
+strings = ["small", "big", "zero"]
+
+[[read]]
+file = "sample.zig"
+function = "half"
+uses = []
+numbers = [2]
+strings = []

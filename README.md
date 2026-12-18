@@ -560,6 +560,7 @@ def rstrip.inputs : List (List Char) := words 4
 
 - edge values of each type: 0, ±1 and ±2, empty and one element lists, and text with a
   tab, a newline and characters outside ASCII,
+- the constants of the code, as the next paragraphs say,
 - 100 inputs that Plausible draws from a fixed seed, for each type it can draw.
 
 A pair takes the edge values of each side with the default value of the other side. An input
@@ -575,6 +576,27 @@ The caller runs its own code on each input and sends the answers to
 `POST /session/{id}/compare`. **formal** does not reveal the spec's answers. It answers with
 the functions that `matched`. Each function that `differed` comes with the first input
 where the two disagree, the spec's answer and the code's answer.
+
+**formal** also reads the code. The `code:` line names a file and a function. **formal** looks
+for the file in the directory of the spec, then in each directory above it, and parses it with
+tree-sitter. The path cannot start at the root or climb with `..`. It has grammars for C, C#, C++, Dart, Elixir, Fortran, Go, Haskell, Java,
+JavaScript, Julia, Kotlin, Lua, OCaml, PHP, Python, R, Ruby, Rust, Scala, Swift, TypeScript and
+Zig. It never runs the code. From the function it takes:
+
+- its integer and text constants. Each integer joins the drawn inputs with its two neighbours,
+  so `n < 60` in the code gives the inputs 59, 60 and 61. Text with an escape stays out.
+- the other functions of the same file that it names, as a call or as a value. For each one
+  that no spec function is compared with, `formal check` prints
+  `code uses <name> from the same file, which no spec function is compared with`.
+- a digest of the whole file. A match is kept under that digest and the spec, until a later
+  comparison differs. While neither changes, `formal check` reports the match without new
+  answers, and the session lists the function with `"kept": true`. Code that the file imports
+  from another file is not in the digest, so run the code again after you change it.
+
+When **formal** cannot read the code, the comparison works as before, and `formal check` prints
+`code not read:` and the reason. Diffo takes constants from the code in the same way (Yifeng He,
+Yinzhe Zhao, Hao Chen, "Diffo: Differential Auditing of Formalizations of Code",
+[arXiv 2612.15219](https://arxiv.org/abs/2612.15219)).
 
 A spec can describe a state machine. It defines `init : State`,
 `step : State → Action → State` and at least one invariant in its namespace. An invariant

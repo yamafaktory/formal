@@ -9,6 +9,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+formal-code = { path = "../formal-code" }
 regex = { workspace = true }
 regex-syntax = { workspace = true }
 serde = { workspace = true }

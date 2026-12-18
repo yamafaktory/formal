@@ -262,6 +262,9 @@ pub struct Comparison {
     pub matched: Vec<String>,
     /// The functions whose code differs, with the first input where it does.
     pub differed: Vec<Difference>,
+    /// The functions with no answers that matched before, with the same spec, and whose code
+    /// reads the same since.
+    pub kept: Vec<String>,
 }
 
 /// What a cached proof actually established, so a caller can reject a mismatch.
@@ -772,6 +775,7 @@ impl Session {
     /// code gave a different number of answers than the spec has inputs.
     pub fn compare(
         &self,
+        cache: &ProofCache,
         answers: &[(String, Vec<serde_json::Value>)],
     ) -> Result<Comparison, CompareError> {
         let mut paired = Vec::new();
@@ -803,7 +807,52 @@ impl Session {
                 None => comparison.matched.push(spec.function.clone()),
             }
         }
+        if let Some(lean_spec) = &self.lean_spec {
+            let differed = comparison.differed.iter().map(|found| &found.function);
+            for (function, matched) in comparison
+                .matched
+                .iter()
+                .map(|function| (function, true))
+                .chain(differed.map(|function| (function, false)))
+            {
+                let unchanged = lean_spec
+                    .compared
+                    .iter()
+                    .any(|compared| compared.function == *function && compared.unchanged());
+                if let Some(key) = lean_spec.match_key(function).filter(|_| unchanged) {
+                    cache.save(&key, &serde_json::json!({ "matched": matched }));
+                }
+            }
+        }
+        comparison.kept = self
+            .kept(cache)
+            .into_iter()
+            .filter(|function| answers.iter().all(|(answered, _)| answered != function))
+            .map(ToString::to_string)
+            .collect();
         Ok(comparison)
+    }
+
+    /// The compared functions whose last comparison with the same spec and the same file of
+    /// code matched, while that file still reads the same.
+    #[must_use]
+    pub fn kept(&self, cache: &ProofCache) -> Vec<&str> {
+        let Some(lean_spec) = &self.lean_spec else {
+            return Vec::new();
+        };
+        lean_spec
+            .compared
+            .iter()
+            .filter(|compared| compared.unchanged())
+            .map(|compared| compared.function.as_str())
+            .filter(|function| {
+                lean_spec.match_key(function).is_some_and(|key| {
+                    cache
+                        .load::<serde_json::Value>(&key)
+                        .is_some_and(|last| last["matched"] == true)
+                })
+            })
+            .collect()
     }
 
     fn remember(&self, cache: &ProofCache, outcome: &Outcome) {

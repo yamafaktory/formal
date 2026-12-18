@@ -39,7 +39,7 @@ end Ring
 ```
 
 - One `namespace`. The models are `def`s. Each property is a `def <name> : Prop`.
-- The `code:` line and `<name>.inputs` compare the model with the code. Cover the edge cases in the inputs. formal adds edge values and random inputs to them.
+- The `code:` line and `<name>.inputs` compare the model with the code. Cover the edge cases in the inputs. formal adds edge values, the code's own constants with their neighbours, and random inputs to them.
 - `<name>.valid` keeps only the inputs it holds for. Define it when the code accepts fewer inputs than the model, such as a size that is not 0 or a number that fits in a byte.
 - A compared function must take one argument. Give it a tuple for several. Use numbers, `Bool`, text, lists, tuples and `Option`, and no structure of your own.
 - Use `List Char` for text. `%` and `/` on `Int` in Lean differ from most languages on negative numbers. Use `Int.fmod` and `Int.fdiv` for Python, which rounds down. Use `Int.tmod` and `Int.tdiv` for C, Java, JavaScript and Rust, which truncate.
@@ -54,10 +54,12 @@ Each line of the answer is one thing to do:
 - `maybe vacuous` means that a hypothesis failed on each input the search drew. For each part of the property that has hypotheses, name one input that meets them. The parts of a case split need different inputs. A part that no input reaches proves nothing: correct that part.
 - `inputs too few` names a change to the model that gives the same answers on every input formal tried. formal also searches 1,000 larger inputs for one that tells the change apart, when that search finishes in 30 seconds. Add an input where the change answers differently, when you know one.
 - `too weak` names a change to the model that the property still accepts. The inputs tell that change apart, so the comparison with the code already rejects it on those inputs. Strengthen the property only when it must rule the change out on every input. Otherwise leave it.
+- `code uses <name>` names a function of the same file that the compared function uses, and that no spec function is compared with. Model and compare it too, or make sure the inputs reach it.
+- `code not read:` says why formal could not read the function, such as a file it did not find. The comparison still works.
 - `` `%` with no guard ``, `` `/` with no guard `` and `Nat subtraction stops at 0` mark operations that Lean totalizes. Check what the code does there, and guard the operation or add an input that reaches it.
 - `dead end` under a failed proof names a goal it leaves and values that make the goal false. No tactic proves a false goal. Go back to the step that made it, such as the wrong side of an `∨`, a wrong witness or a lemma that does not fit.
 - `· … no proof` names the file and the theorem to write.
-- `· … compare` gives the inputs. Pass `--inputs inputs.json` to write them to a file. Run the real code on each one, in order, with a script such as the one below. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json` on each run: formal does not remember it.
+- `· … compare` gives the inputs. Pass `--inputs inputs.json` to write them to a file. Run the real code on each one, in order, with a script such as the one below. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json`. formal keeps a match while the spec and the file of the code read the same. After a change to either, or to a file the code imports, run the code again.
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.
 - `✗ trace … departs at step` means that the real system took a step the model does not allow. Correct the model, or report the bug in the code. Never edit the recorded trace.
 - `held in every state`, `held in all`, `not settled`, `not reached`, `never changes a state`, `not inductive` and `inductive together` concern a state machine: `formal guide machines` explains them.

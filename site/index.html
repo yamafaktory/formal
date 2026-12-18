@@ -100,6 +100,13 @@ formal stop</code></pre>
     <h2>Specifications in Lean</h2>
     <p>Two proofs can model the same function differently. A Lean spec fixes one model for all of them. It defines the model in one namespace and states each property as <code>def &lt;name&gt; : Prop</code>.</p>
     <p>A spec also holds the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment. <code>def &lt;name&gt;.inputs</code> lists the inputs for the comparison. <b>formal</b> adds edge values and inputs that Plausible draws, and <code>def &lt;name&gt;.valid</code> keeps the inputs that the code accepts.</p>
+    <p><b>formal</b> also reads the code, and never runs it. It finds the file from the directory of the spec upward and parses it with a <a href="https://tree-sitter.github.io/">tree-sitter</a> grammar. One query per language finds the function by name, the functions of the same file it names, and its constants. Three checks use what it finds:</p>
+    <ul class="ops">
+      <li>Each integer constant of the code joins the inputs with its two neighbours, so <code>n &lt; 60</code> gives 59, 60 and 61. Diffo takes constants from the code in the same way (Yifeng He, Yinzhe Zhao and Hao Chen, “Diffo: Differential Auditing of Formalizations of Code”, <a href="https://arxiv.org/abs/2612.15219">arXiv:2612.15219</a>).</li>
+      <li>A digest of the file keeps a match. While the spec and the file read the same, the match holds, so only the functions of a changed file need new answers.</li>
+      <li><code>formal check</code> names each function of the same file that the code uses and no spec function is compared with.</li>
+    </ul>
+    <p>The grammars ship inside the binary: C, C#, C++, Dart, Elixir, Fortran, Go, Haskell, Java, JavaScript, Julia, Kotlin, Lua, OCaml, PHP, Python, R, Ruby, Rust, Scala, Swift, TypeScript and Zig. Code in another language is still compared on the drawn inputs, and <code>formal check</code> says that it could not read it.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring

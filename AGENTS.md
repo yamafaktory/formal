@@ -2,8 +2,11 @@
 
 ## Rust
 
-The workspace is `rust/`, in four crates:
+The workspace is `rust/`, in five crates:
 
+- `formal-code` — what formal reads from the code a spec describes, through tree-sitter: each
+  function, the functions of the same file it names, its constants and a digest. One query per
+  language in `formal-code/queries/`, held to the samples in `tests/fixtures/code/`.
 - `formal-core` — what can be held to a fixture: the cache key, the spec file,
   the hint table, the guide. No files, no Lean, no requests.
 - `formal-lean` — where Lean is, how it is confined, and how it is run.
@@ -187,6 +190,17 @@ with that code. `def <name>.inputs` lists the inputs, and a spec without it is r
 formal runs it when the session opens and caches the answers per spec text. The caller
 runs its code and sends the answers to `POST /session/{id}/compare`. The evaluation
 prints JSON through `Lean.ToJson`, with a `List Char` as a string.
+
+`LeanSpec::load` reads the code each `code:` line names, from the directory of the spec upward
+(`Compared::read`). Its integer constants and their neighbours, and its text constants, seed the
+drawn inputs (`FormalDraw.Seeds`). `LeanSpec::code_advice` names each function of the same file
+the code uses and no spec function compares, and each code formal could not read. A path that
+starts at the root or climbs with `..` is not read. Each compare saves its last result, matched
+or not, under `LeanSpec::match_key`: the answers key and the digest of the whole file, when the
+file still reads the same at the compare. `Session::kept` keeps a match while the file reads
+the same. A query captures `@function`
+and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. A new language needs its
+grammar crate, a query and a sample in `tests/fixtures/code/expected.toml`.
 
 `formal check` calls `Session::weigh`, and an HTTP session does not. `LeanSpec::mutation` builds
 one more file, which imports `FormalMutate` (`formal-core/lean/FormalMutate.lean`) and runs

@@ -7,6 +7,7 @@ use std::{
     },
     fs,
     path::{
+        Component,
         Path,
         PathBuf,
     },
@@ -31,7 +32,9 @@ use crate::{
         lean_spec_answers_key,
         lean_spec_attempt_key,
         lean_spec_key,
+        lean_spec_match_key,
         lean_spec_search_key,
+        sha256_hex,
     },
     property::PropertySpec,
     pystr,
@@ -54,6 +57,8 @@ const DRAW_IMPORT: &str = "Plausible";
 
 const DRAWS: u32 = 100;
 
+const SEEDS: usize = 16;
+
 const POOL: u32 = 1_000;
 
 const DRAW_HELPERS: &str = "namespace FormalDraw
@@ -69,6 +74,23 @@ instance {α : Type} [Edges α] : Edges (List α) := ⟨[] :: (Edges.edges (α :
 instance {α : Type} [Edges α] : Edges (Option α) := ⟨none :: (Edges.edges (α := α)).map some⟩
 instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Edges (α × β) :=
   ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·))⟩
+structure Seeds where
+  ints : List Int := []
+  strings : List String := []
+class Seeded (α : Type) where
+  seeded : Seeds → List α
+instance (priority := low) {α : Type} : Seeded α := ⟨fun _ => []⟩
+instance : Seeded Int := ⟨Seeds.ints⟩
+instance : Seeded Nat := ⟨fun s => s.ints.filterMap fun i => if 0 ≤ i then some i.toNat else none⟩
+instance : Seeded String := ⟨Seeds.strings⟩
+instance : Seeded Char := ⟨fun s => s.strings.filterMap fun t => if t.length == 1 then t.toList.head? else none⟩
+instance {α : Type} [Seeded α] : Seeded (List α) := ⟨fun s => (Seeded.seeded s).map ([·])⟩
+instance : Seeded (List Char) := ⟨fun s => s.strings.map String.toList⟩
+instance {α : Type} [Seeded α] : Seeded (Option α) := ⟨fun s => (Seeded.seeded s).map some⟩
+instance {α β : Type} [Seeded α] [Seeded β] [Edges α] [Edges β] [Inhabited α] [Inhabited β] :
+    Seeded (α × β) := ⟨fun s =>
+  (Seeded.seeded (α := α) s).flatMap (fun a => (default :: Edges.edges (α := β)).map ((a, ·))) ++
+    (Seeded.seeded (α := β) s).flatMap (fun b => (default :: Edges.edges (α := α)).map ((·, b)))⟩
 class Draw (α : Type) where
   draw : Nat → Nat → List α
 instance (priority := low) {α : Type} : Draw α := ⟨fun _ _ => []⟩
@@ -77,9 +99,9 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   match ReaderT.run drawn ⟨i % size⟩ with
   | Except.ok (a, _) => some a
   | Except.error _ => none⟩
-def inputs {α : Type} [Lean.ToJson α] [Edges α] [Draw α] (listed : List α) (n : Nat)
-    (size : Nat := 50) : List α :=
-  let all := listed ++ Edges.edges ++ Draw.draw n size
+def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
+    (size : Nat := 50) (seeds : Seeds := {}) : List α :=
+  let all := listed ++ Edges.edges ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
@@ -819,6 +841,31 @@ pub struct Compared {
     pub function: String,
     /// What the `code:` line of its doc comment says.
     pub code: String,
+    /// What formal read of the code, or why it could not.
+    pub read: Result<Code, String>,
+}
+
+impl Compared {
+    /// Whether the file of the code still reads as it did when the spec loaded.
+    #[must_use]
+    pub fn unchanged(&self) -> bool {
+        self.read.as_ref().is_ok_and(|code| {
+            fs::read_to_string(&code.path).is_ok_and(|source| sha256_hex(&source) == code.digest)
+        })
+    }
+}
+
+/// The code a `code:` line names, as formal read it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Code {
+    /// The file, found from the directory of the spec upward.
+    pub path: PathBuf,
+    /// The function, as the `code:` line names it.
+    pub name: String,
+    /// The digest of the whole file.
+    pub digest: String,
+    /// What formal read of the function.
+    pub function: formal_code::Function,
 }
 
 /// The inputs of a compared function, and the spec's answer to each.
@@ -1642,6 +1689,7 @@ fn compared_functions(
             compared.push(Compared {
                 function: format!("{namespace}.run"),
                 code: code_line[1].to_string(),
+                read: read_code(path, &code_line[1]),
             });
             continue;
         }
@@ -1655,9 +1703,42 @@ fn compared_functions(
         compared.push(Compared {
             function,
             code: code_line[1].to_string(),
+            read: read_code(path, &code_line[1]),
         });
     }
     Ok(compared)
+}
+
+fn read_code(spec: &Path, line: &str) -> Result<Code, String> {
+    let Some((file, name)) = line.split_once([' ', '\t']) else {
+        return Err(format!("`{line}` names no function"));
+    };
+    let name = name.trim();
+    let leaves = Path::new(file)
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir));
+    if leaves {
+        return Err(format!(
+            "{file} is not a path below a directory of the spec"
+        ));
+    }
+    let path = spec
+        .ancestors()
+        .skip(1)
+        .map(|directory| directory.join(file))
+        .find(|path| path.is_file())
+        .ok_or_else(|| format!("no file {file} next to the spec or above it"))?;
+    let source = fs::read_to_string(&path).map_err(|_| format!("{file} is not text"))?;
+    let function = formal_code::read(file, &source, name).map_err(|unread| match unread {
+        formal_code::Unread::Language => format!("formal has no grammar for {file}"),
+        formal_code::Unread::Name => format!("{file} defines no function {name}"),
+    })?;
+    Ok(Code {
+        digest: sha256_hex(&source),
+        path,
+        name: name.to_string(),
+        function,
+    })
 }
 
 const SPEC_IMPORT: &str = "Spec.";
@@ -2199,15 +2280,99 @@ impl LeanSpec {
         lean_spec_answers_key(&self.key_source(), &helpers, &command)
     }
 
+    /// The cache key of a match of `function` with its code, when formal read the code.
+    #[must_use]
+    pub fn match_key(&self, function: &str) -> Option<String> {
+        let compared = self
+            .compared
+            .iter()
+            .find(|compared| compared.function == function)?;
+        let code = compared.read.as_ref().ok()?;
+        Some(lean_spec_match_key(
+            &self.answers_key(function),
+            &code.digest,
+        ))
+    }
+
     fn drawn_line(&self, function: &str) -> String {
         if !self.replay_lines(function).is_empty() {
             return format!("def _root_.{function}.formal_drawn := _root_.{function}.inputs");
         }
         format!(
             "open FormalCompare in def _root_.{function}.formal_drawn := \
-             FormalDraw.inputs _root_.{function}.inputs {DRAWS}{}",
+             FormalDraw.inputs _root_.{function}.inputs {DRAWS}{}{}",
+            self.seeds(function),
             self.valid_filter(function)
         )
+    }
+
+    fn seeds(&self, function: &str) -> String {
+        let Some(Ok(code)) = self
+            .compared
+            .iter()
+            .find(|compared| compared.function == function)
+            .map(|compared| &compared.read)
+        else {
+            return String::new();
+        };
+        let mut ints: Vec<i128> = Vec::new();
+        for number in code.function.numbers.iter().take(SEEDS) {
+            for near in [number.checked_sub(1), Some(*number), number.checked_add(1)] {
+                if let Some(near) = near.filter(|near| !ints.contains(near)) {
+                    ints.push(near);
+                }
+            }
+        }
+        let strings: Vec<String> = code
+            .function
+            .strings
+            .iter()
+            .take(SEEDS)
+            .map(|string| format!("\"{}\"", string.replace('"', "\\\"")))
+            .collect();
+        if ints.is_empty() && strings.is_empty() {
+            return String::new();
+        }
+        let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
+        format!(
+            " (seeds := {{ ints := [{}], strings := [{}] }})",
+            ints.join(", "),
+            strings.join(", ")
+        )
+    }
+
+    /// Advice on the code of each compared function: why formal could not read it, or each
+    /// function of the same file it names that no spec function is compared with.
+    #[must_use]
+    pub fn code_advice(&self) -> Vec<Advice> {
+        let mut advice = Vec::new();
+        for compared in &self.compared {
+            match &compared.read {
+                Err(why) => advice.push(Advice {
+                    subject: compared.function.clone(),
+                    said: format!("code not read: {why}"),
+                }),
+                Ok(code) => {
+                    for used in &code.function.uses {
+                        let modelled = self.compared.iter().any(|other| {
+                            other.read.as_ref().is_ok_and(|other| {
+                                other.path == code.path && formal_code::bare(&other.name) == used
+                            })
+                        });
+                        if !modelled {
+                            advice.push(Advice {
+                                subject: compared.function.clone(),
+                                said: format!(
+                                    "code uses {used} from the same file, which no spec \
+                                     function is compared with"
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        advice
     }
 
     fn valid_filter(&self, function: &str) -> String {
@@ -4094,7 +4259,7 @@ pub fn read_traces(count: usize, printed: &[&str]) -> Result<Vec<Traced>, String
 pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<Evaluated>, String> {
     compared
         .iter()
-        .map(|Compared { function, code }| {
+        .map(|Compared { function, code, .. }| {
             let mark = format!("{COMPARE_MARK} {function} ");
             let lines: Vec<&str> = printed
                 .iter()
@@ -4772,6 +4937,114 @@ mod tests {
 
     const COMPARED: &str = "/-- Doubles.\n\n  code: src/double.rs double\n-/\ndef twice (n : Nat) : Nat := n + n\n\ndef twice.inputs : List Nat := [0, 1, 2]";
 
+    fn in_directory(dir: &TempDir, spec: &str, files: &[(&str, &str)]) -> LeanSpec {
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().expect("a file has a directory")).expect("created");
+            fs::write(path, text).expect("written");
+        }
+        let path = dir.path().join("specs/Small.lean");
+        fs::create_dir_all(path.parent().expect("a spec has a directory")).expect("created");
+        fs::write(&path, spec).expect("written");
+        LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads")
+    }
+
+    const SMALL: &str = "namespace Small\n\n/-- code: src/small.py small -/\ndef small (n : Int) : Bool := n < 60\n\ndef small.inputs : List Int := [3]\n\ndef below : Prop := ∀ n, small n = true → n < 60\n\nend Small\n";
+
+    #[test]
+    fn the_constants_of_the_code_and_their_neighbours_seed_the_drawn_inputs() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = in_directory(
+            &dir,
+            SMALL,
+            &[(
+                "src/small.py",
+                "def small(n):\n    return n < 60 and n != -2 and \"a\\\"b\" != 'x\"y'\n",
+            )],
+        );
+        assert!(
+            spec.evaluation(&["Small.small"]).contains(
+                "FormalDraw.inputs _root_.Small.small.inputs 100 (seeds := { ints := [59, 60, 61, 1, 2, 3], strings := [\"x\\\"y\"] })\n"
+            ),
+            "{}",
+            spec.evaluation(&["Small.small"])
+        );
+        assert_ne!(
+            spec.answers_key("Small.small"),
+            in_directory(&TempDir::new().expect("a temporary directory"), SMALL, &[])
+                .answers_key("Small.small")
+        );
+    }
+
+    #[test]
+    fn code_without_constants_leaves_the_drawn_inputs_as_they_were() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let read = in_directory(
+            &dir,
+            SMALL,
+            &[("src/small.py", "def small(n):\n    return n\n")],
+        );
+        let unread = in_directory(&TempDir::new().expect("a temporary directory"), SMALL, &[]);
+        assert_eq!(
+            read.evaluation(&["Small.small"]),
+            unread.evaluation(&["Small.small"])
+        );
+    }
+
+    #[test]
+    fn a_code_path_that_climbs_or_starts_at_the_root_is_not_read() {
+        for path in ["../src/small.py", "/src/small.py"] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let spec = in_directory(
+                &dir,
+                &SMALL.replace("src/small.py", path),
+                &[("src/small.py", "def small(n):\n    return n < 60\n")],
+            );
+            assert_eq!(
+                spec.code_advice(),
+                [Advice {
+                    subject: "Small.small".to_string(),
+                    said: format!(
+                        "code not read: {path} is not a path below a directory of the spec"
+                    ),
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn the_code_advice_names_an_unread_file_and_a_helper_no_function_is_compared_with() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let helped = "def half(n):\n    return n // 2\n\n\ndef small(n):\n    return half(n) < 9\n";
+        let spec = in_directory(&dir, SMALL, &[("src/small.py", helped)]);
+        assert_eq!(
+            spec.code_advice(),
+            [Advice {
+                subject: "Small.small".to_string(),
+                said: "code uses half from the same file, which no spec function is compared with"
+                    .to_string(),
+            }]
+        );
+        let both = SMALL.replace(
+            "end Small",
+            "/-- code: src/small.py half -/\ndef half (n : Int) : Int := n / 2\n\ndef half.inputs : List Int := [3]\n\nend Small",
+        );
+        let dir = TempDir::new().expect("a temporary directory");
+        assert_eq!(
+            in_directory(&dir, &both, &[("src/small.py", helped)]).code_advice(),
+            []
+        );
+        let dir = TempDir::new().expect("a temporary directory");
+        assert_eq!(
+            in_directory(&dir, SMALL, &[]).code_advice(),
+            [Advice {
+                subject: "Small.small".to_string(),
+                said: "code not read: no file src/small.py next to the spec or above it"
+                    .to_string(),
+            }]
+        );
+    }
+
     #[test]
     fn a_code_line_in_a_doc_comment_names_the_code_of_a_function() {
         let spec = with(&format!(
@@ -4784,10 +5057,12 @@ mod tests {
                 Compared {
                     function: "Demo.twice".to_string(),
                     code: "src/double.rs double".to_string(),
+                    read: Err("no file src/double.rs next to the spec or above it".to_string()),
                 },
                 Compared {
                     function: "Demo.half".to_string(),
                     code: "src/half.rs half".to_string(),
+                    read: Err("no file src/half.rs next to the spec or above it".to_string()),
                 },
             ]
         );
@@ -4814,6 +5089,7 @@ mod tests {
             [Compared {
                 function: "Demo.a".to_string(),
                 code: "src/a.rs a".to_string(),
+                read: Err("no file src/a.rs next to the spec or above it".to_string()),
             }]
         );
     }
@@ -4829,6 +5105,7 @@ mod tests {
             [Compared {
                 function: "Demo.f.go".to_string(),
                 code: "src/f.rs go".to_string(),
+                read: Err("no file src/f.rs next to the spec or above it".to_string()),
             }]
         );
     }
@@ -4844,6 +5121,7 @@ mod tests {
             [Compared {
                 function: "Demo.f".to_string(),
                 code: "src/f.rs f".to_string(),
+                read: Err("no file src/f.rs next to the spec or above it".to_string()),
             }]
         );
     }
@@ -4913,6 +5191,7 @@ mod tests {
         Compared {
             function: "Demo.twice".to_string(),
             code: "src/double.rs double".to_string(),
+            read: Err("no file src/double.rs next to the spec or above it".to_string()),
         }
     }
 
@@ -5434,6 +5713,7 @@ mod tests {
             [Compared {
                 function: "Counter.run".to_string(),
                 code: "src/counter.rs step".to_string(),
+                read: Err("no file src/counter.rs next to the spec or above it".to_string()),
             }]
         );
         let evaluation = spec.evaluation(&["Counter.run"]);
