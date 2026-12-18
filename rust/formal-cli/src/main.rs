@@ -95,6 +95,9 @@ enum Action {
             help = "Traces from the real system, as [[{\"action\": ..., \"state\": ...}]], each from init"
         )]
         trace: Option<PathBuf>,
+        /// A second model of the same code, written without this spec, in a namespace of its own.
+        #[arg(long)]
+        second: Option<PathBuf>,
     },
 
     #[command(about = "Print how to use formal, for an agent to read")]
@@ -249,6 +252,7 @@ fn main() -> ExitCode {
             answers,
             inputs,
             trace,
+            second,
         } => check::run(
             &env,
             &check::Paths {
@@ -257,6 +261,7 @@ fn main() -> ExitCode {
                 answers: answers.as_deref(),
                 inputs: inputs.as_deref(),
                 trace: trace.as_deref(),
+                second: second.as_deref(),
             },
         ),
         Action::Guide { topic } => {

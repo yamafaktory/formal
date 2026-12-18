@@ -2,4 +2,5 @@
 ✓ Ring.wrap  matches ring.py wrap
   `%` with no guard that the divisor is not 0
   inputs too few: `Int.fmod` for `%` gives the same answers
+  a second model, written from the code alone, can find such inputs: ask the user, then use --second
 0 of 1 properties hold, 1 of 1 functions match the code

@@ -598,6 +598,25 @@ When **formal** cannot read the code, the comparison works as before, and `forma
 Yinzhe Zhao, Hao Chen, "Diffo: Differential Auditing of Formalizations of Code",
 [arXiv 2612.15219](https://arxiv.org/abs/2612.15219)).
 
+A model can copy a mistake from the code it reads, or add one of its own. A second model,
+written by a fresh agent run from the code alone, makes many of those mistakes visible.
+`formal check Ring.lean --second RingSecond.lean` pairs each function of the first spec with the
+function of the second whose `code:` line names the same code. The second spec opens a namespace
+of its own, and the two functions of a pair must have the same type. A spec file both read, such
+as `Formal.Temporal`, is read once. When the first spec defines `<name>.valid`, the pair must
+agree only on the inputs it accepts. For each pair:
+
+- Lean tries to prove that the two give the same answer on every input. The proof goes through
+  the same checks as any other.
+- Otherwise **formal** runs both on the drawn inputs and on 1,000 larger ones, and keeps up to
+  10 inputs where they answer apart. Those inputs join the ones the code answers, so the code's
+  answer says which model is wrong. A match is kept only for the inputs it was compared on.
+
+Two models can still share a mistake, so the comparison with the code still counts. Clover
+checks code, formal annotations and a docstring against each other in the same spirit (Chuyue
+Sun, Ying Sheng, Oded Padon, Clark Barrett, "Clover: Closed-Loop Verifiable Code Generation",
+SAIV 2024, [arXiv 2310.17807](https://arxiv.org/abs/2310.17807)).
+
 A spec can describe a state machine. It defines `init : State`,
 `step : State → Action → State` and at least one invariant in its namespace. An invariant
 is a `def <name> : State → Prop`, or a `def <name> (s : State) : Prop`. **formal** defines

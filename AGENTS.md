@@ -202,6 +202,17 @@ the same. A query captures `@function`
 and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. A new language needs its
 grammar crate, a query and a sample in `tests/fixtures/code/expected.toml`.
 
+`formal check --second <spec>` compares a second model. `LeanSpec::second` pairs the functions
+whose `code:` lines name the same code, but a machine's `run`, and refuses a second spec in the
+same namespace. It builds one spec of both, which reads each spec file once, with an `example` that
+the types of each pair are equal and a property `FormalSecond.<name>` that they answer the same on
+each input `<name>.valid` accepts. `formal check` proves those properties in a registry of its own,
+because opening a session locks every session of its registry. `LeanSpec::apart` builds the file
+that runs both functions of each unproved pair on the drawn inputs and on more, and `Session::pair`
+caches its answer, an empty one too, and adds each input where they answer apart to the first
+function's inputs. `LeanSpec::match_key` covers the inputs, so a match is kept only for the inputs
+it was compared on.
+
 `formal check` calls `Session::weigh`, and an HTTP session does not. `LeanSpec::mutation` builds
 one more file, which imports `FormalMutate` (`formal-core/lean/FormalMutate.lean`) and runs
 `#formal_mutate` on each compared function but a machine's `run`. The command changes one operation or numeral of the elaborated definition at

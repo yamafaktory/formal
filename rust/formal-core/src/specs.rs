@@ -175,6 +175,28 @@ pub enum SpecError {
     )]
     MachineRun(PathBuf),
 
+    /// The second model opens the namespace of the first.
+    #[error(
+        "{second} opens the namespace {namespace}, as {first} does: write the second model in a namespace of its own"
+    )]
+    SameNamespace {
+        /// The first spec.
+        first: PathBuf,
+        /// The second spec.
+        second: PathBuf,
+        /// The namespace both open.
+        namespace: String,
+    },
+
+    /// No function of the second model names the code of a function of the first.
+    #[error("{second} compares no function with the code a function of {first} names")]
+    NoPairs {
+        /// The first spec.
+        first: PathBuf,
+        /// The second spec.
+        second: PathBuf,
+    },
+
     /// A Lean spec with a state machine defines `states` as something other than a numeral.
     #[error(
         "{path} defines `states` as `{value}`: write the number of states the walk may visit as a numeral of at most 4294967295, such as `def states : Nat := 5000000`"

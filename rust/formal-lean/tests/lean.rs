@@ -19,6 +19,7 @@ use formal_core::{
         Explored,
         LeanSpec,
         Traced,
+        read_apart,
         read_evaluation,
         read_exploration,
         read_separation,
@@ -376,6 +377,76 @@ fn a_constant_of_the_code_and_its_neighbours_join_the_drawn_inputs() {
             "{near}"
         );
     }
+}
+
+const OTHER: &str = "namespace Other\n\n/-- code: small.py small -/\ndef small (n : Nat) : Bool := BODY\n\ndef small.inputs : List Nat := [3]\n\ndef small_true : Prop := small 0 = true\n\nend Other\n";
+
+fn two_models(dir: &std::path::Path, body: &str) -> (LeanSpec, formal_core::lean_spec::Second) {
+    fs::write(dir.join("small.py"), "def small(n):\n    return n < 60\n").expect("written");
+    fs::write(dir.join("Threshold.lean"), THRESHOLD).expect("written");
+    fs::write(dir.join("Other.lean"), OTHER.replace("BODY", body)).expect("written");
+    let load = |name: &str| {
+        LeanSpec::load(dir.join(name).to_str().expect("the path is text")).expect("the spec loads")
+    };
+    let first = load("Threshold.lean");
+    let second = first.second(&load("Other.lean")).expect("the models pair");
+    (first, second)
+}
+
+#[test]
+fn two_models_that_answer_apart_print_the_inputs_where_they_do() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (first, second) = two_models(dir.path(), "n ≤ 60");
+    let joint = runner.verify(&second.spec.source, Some(Duration::from_mins(2)));
+    assert!(joint.success, "{:?}", joint.errors);
+    let result = runner.verify(
+        &first.apart(&second, &second.pairs.iter().collect::<Vec<_>>()),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let apart = read_apart("Threshold.small", &printed).expect("Lean printed the search");
+    assert_eq!(
+        apart.apart,
+        [(
+            serde_json::json!(60),
+            serde_json::json!(false),
+            serde_json::json!(true)
+        )]
+    );
+}
+
+#[test]
+fn two_models_that_agree_print_no_input_and_how_many_they_tried() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (first, second) = two_models(dir.path(), "!(60 ≤ n)");
+    let result = runner.verify(
+        &first.apart(&second, &second.pairs.iter().collect::<Vec<_>>()),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let apart = read_apart("Threshold.small", &printed).expect("Lean printed the search");
+    assert_eq!(apart.apart, []);
+    let evaluation = runner.verify(
+        &first.evaluation(&["Threshold.small"]),
+        Some(Duration::from_mins(2)),
+    );
+    let printed = evaluation.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = first.compared.iter().collect();
+    let drawn = read_evaluation(&compared, &printed).expect("Lean printed the answers")[0]
+        .inputs
+        .len();
+    assert!(apart.tried as usize > drawn, "{} {drawn}", apart.tried);
 }
 
 const EVERY: &str = "import Formal.Temporal\n\nnamespace Every\n\nabbrev State := Fin 3\n\ninductive Action where\n  | inc\n\ndef init : State := ⟨0, by decide⟩\n\ndef step (s : State) : Action → State\n  | .inc => if h : s.val + 1 < 3 then ⟨s.val + 1, h⟩ else s\n\ndef small (s : State) : Prop := s.val < 3\n\ndef top : Prop := Temporal.reachable init step (fun s => s.val = 2)\n\ndef comes : Prop :=\n  Temporal.eventually init step (Temporal.fair Action.inc) (fun s => s.val = 2)\n\ndef settles : Prop := Temporal.stable (fun _ => True) step (fun s => s.val = 2)\n\nend Every\n";
