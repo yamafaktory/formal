@@ -876,8 +876,12 @@ its function or property, and none of them fails the check.
 - **Inputs too few.** **formal** changes one operation or numeral of the function at a time:
   `%` and `/` on `Int` become their floor and truncating forms (the floor form only when the
   divisor may be negative), `<` and `≤` trade places,
-  `+` and `-` trade places, and a numeral grows by 1. When such a mutant gives the same
-  answers on every input, the inputs cannot tell the code from that wrong model.
+  `+` and `-` trade places, and a numeral grows by 1. When the inputs give a mutant the same
+  answers as the function, **formal** searches 1,000 more drawn inputs, with larger values,
+  for one that tells the two apart, and adds the first it finds to the compared inputs. This
+  happens when the session opens, so an HTTP session gets the same inputs. The search gets 30
+  seconds. When it fails or runs out of time, **formal** compares the drawn inputs alone. When
+  it finds no input, the mutant likely gives the same answers on every input the code accepts.
   `formal check` prints `inputs too few: <change> gives the same answers`.
 - **Too weak.** For each mutant that the inputs do tell apart, **formal** searches each
   property again with the mutant in place of the function. When no counterexample turns

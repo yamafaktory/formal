@@ -40,7 +40,7 @@ end Ring
 
 - One `namespace`. The models are `def`s. Each property is a `def <name> : Prop`.
 - The `code:` line and `<name>.inputs` compare the model with the code. Cover the edge cases in the inputs. formal adds edge values and random inputs to them.
-- `<name>.valid` keeps only the inputs it holds for. Define it when the code accepts fewer inputs than the model, such as a size that is not 0.
+- `<name>.valid` keeps only the inputs it holds for. Define it when the code accepts fewer inputs than the model, such as a size that is not 0 or a number that fits in a byte.
 - A compared function must take one argument. Give it a tuple for several. Use numbers, `Bool`, text, lists, tuples and `Option`, and no structure of your own.
 - Use `List Char` for text. `%` and `/` on `Int` in Lean differ from most languages on negative numbers. Use `Int.fmod` and `Int.fdiv` for Python, which rounds down. Use `Int.tmod` and `Int.tdiv` for C, Java, JavaScript and Rust, which truncate.
 - For a state machine, read `formal guide machines` first.
@@ -52,7 +52,7 @@ Each line of the answer is one thing to do:
 - `✓` holds. Leave it.
 - `✗ … refuted` comes with a counterexample. Run it on the real code. Either the code is wrong, or the spec is. Never weaken a property only to make it pass.
 - `maybe vacuous` means that a hypothesis failed on each input the search drew. For each part of the property that has hypotheses, name one input that meets them. The parts of a case split need different inputs. A part that no input reaches proves nothing: correct that part.
-- `inputs too few` names a change to the model that gives the same answers on every input. Add an input where that change answers differently.
+- `inputs too few` names a change to the model that gives the same answers on every input formal tried. formal also searches 1,000 larger inputs for one that tells the change apart, when that search finishes in 30 seconds. Add an input where the change answers differently, when you know one.
 - `too weak` names a change to the model that the property still accepts. The inputs tell that change apart, so the comparison with the code already rejects it on those inputs. Strengthen the property only when it must rule the change out on every input. Otherwise leave it.
 - `` `%` with no guard ``, `` `/` with no guard `` and `Nat subtraction stops at 0` mark operations that Lean totalizes. Check what the code does there, and guard the operation or add an input that reaches it.
 - `dead end` under a failed proof names a goal it leaves and values that make the goal false. No tactic proves a false goal. Go back to the step that made it, such as the wrong side of an `∨`, a wrong witness or a lemma that does not fit.

@@ -55,6 +55,7 @@ use formal_core::{
         read_induction,
         read_mutation,
         read_search,
+        read_separation,
         read_traces,
     },
     lean_text::{
@@ -104,6 +105,8 @@ const LEARNING_BUDGET: Duration = Duration::from_mins(1);
 const UNSETTLED_FOR: Duration = Duration::from_hours(1);
 
 const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
+
+const SEPARATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the check of a ranked proof may take for each state it covers.
 const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(30);
@@ -1816,33 +1819,35 @@ fn mutation<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> O
     Some(mutation)
 }
 
-/// The mutants whose answers on the inputs equal the spec's, one per function, and the mutants
-/// the inputs tell apart, at most [`MUTANTS_SEARCHED`] of them.
+/// The mutants no input tells apart, one per function, and the mutants the inputs tell apart,
+/// at most [`MUTANTS_SEARCHED`] of them. Without a search that answered, a mutant whose answers
+/// equal the spec's is one no input tells apart.
 #[must_use]
 pub fn sort_mutants<'a>(
     mutation: &'a Mutation,
     evaluated: &[Evaluated],
 ) -> (Vec<Advice>, Vec<&'a Mutant>) {
-    let answers = |function: &str| {
-        evaluated
-            .iter()
-            .find(|evaluated| evaluated.function == function)
-            .map(|evaluated| &evaluated.answers)
-    };
     let mut too_few: Vec<Advice> = Vec::new();
     let mut differing: Vec<&Mutant> = Vec::new();
     for mutant in &mutation.mutants {
-        let Some(answers) = answers(&mutant.function) else {
+        let Some(evaluated) = evaluated
+            .iter()
+            .find(|evaluated| evaluated.function == mutant.function)
+        else {
             continue;
         };
-        if mutant.answers == *answers {
+        let same = evaluated.same.as_ref().map_or_else(
+            || mutant.answers == evaluated.answers,
+            |same| same.contains(&mutant.index),
+        );
+        if same {
             if too_few.iter().all(|known| known.subject != mutant.function) {
                 too_few.push(Advice {
                     subject: mutant.function.clone(),
                     said: format!("inputs too few: {} gives the same answers", mutant.said),
                 });
             }
-        } else if mutant.answers.len() == answers.len() {
+        } else if evaluated.same.is_some() || mutant.answers.len() == evaluated.answers.len() {
             differing.push(mutant);
         }
     }
@@ -1953,6 +1958,31 @@ pub fn evaluate<V: Verifier>(
             CompareError::Unrun,
         )
     })?;
+    let mutable = spec.mutable();
+    let separable: Vec<&str> = functions
+        .iter()
+        .copied()
+        .filter(|function| mutable.contains(function))
+        .collect();
+    let separation = (!separable.is_empty())
+        .then(|| verifier.verify(&spec.separation(&separable), Some(SEPARATION_TIMEOUT)));
+    let said = separation
+        .map(|result| result.printed())
+        .unwrap_or_default();
+    let said: Vec<&str> = said.iter().map(String::as_str).collect();
+    let read: Vec<Evaluated> = read
+        .into_iter()
+        .map(|mut evaluated| {
+            if let Some(separated) = read_separation(&evaluated.function, &said) {
+                for (input, answer) in separated.added {
+                    evaluated.inputs.push(input);
+                    evaluated.answers.push(answer);
+                }
+                evaluated.same = Some(separated.same);
+            }
+            evaluated
+        })
+        .collect();
     for evaluated in &read {
         cache.save(&spec.answers_key(&evaluated.function), evaluated);
     }
@@ -2577,5 +2607,57 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn a_search_that_answered_decides_which_changes_no_input_tells_apart() {
+        let mutant = |index: u32, answers: &[i64]| Mutant {
+            function: "R.f".to_string(),
+            index,
+            said: format!("change {index}"),
+            answers: answers.iter().map(|answer| (*answer).into()).collect(),
+        };
+        let mutation = Mutation {
+            mutants: vec![mutant(0, &[1, 2]), mutant(1, &[1, 3])],
+            lints: Vec::new(),
+        };
+        let evaluated = |same: Option<Vec<u32>>, answers: &[i64]| Evaluated {
+            function: "R.f".to_string(),
+            code: "r.py f".to_string(),
+            inputs: answers.iter().map(|_| serde_json::Value::Null).collect(),
+            answers: answers.iter().map(|answer| (*answer).into()).collect(),
+            same,
+        };
+        let said = |evaluated: &[Evaluated]| {
+            let (too_few, differing) = sort_mutants(&mutation, evaluated);
+            (
+                too_few
+                    .into_iter()
+                    .map(|advice| advice.said)
+                    .collect::<Vec<_>>(),
+                differing
+                    .iter()
+                    .map(|mutant| mutant.index)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            said(&[evaluated(None, &[1, 2])]),
+            (
+                vec!["inputs too few: change 0 gives the same answers".to_string()],
+                vec![1]
+            )
+        );
+        assert_eq!(
+            said(&[evaluated(Some(Vec::new()), &[1, 2, 7])]),
+            (Vec::new(), vec![0, 1])
+        );
+        assert_eq!(
+            said(&[evaluated(Some(vec![1]), &[1, 2, 7])]),
+            (
+                vec!["inputs too few: change 1 gives the same answers".to_string()],
+                vec![0]
+            )
+        );
     }
 }

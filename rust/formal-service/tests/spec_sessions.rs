@@ -13,6 +13,7 @@ use formal_core::{
     hints::Table,
     lean_spec::{
         Clauses,
+        Evaluated,
         LeanSpec,
         read_learned,
     },
@@ -106,6 +107,40 @@ fn specs() -> Vec<LeanSpec> {
 
 fn proof_path(spec: &LeanSpec, id: &str) -> PathBuf {
     spec.proof_path(&repository().join("proofs"), id)
+}
+
+const UNRUNNABLE: &str = "namespace Part\n\n/-- code: part.py halve -/\npartial def halve (n : Nat) : Nat := if n < 2 then n else halve (n - 2)\n\ndef halve.inputs : List Nat := [0, 1, 2, 3]\n\n/-- code: part.py count -/\ndef count (n : Nat) : Nat := Id.run do\n  let mut i := 0\n  while i < n do\n    i := i + 1\n  return i\n\ndef count.inputs : List Nat := [0, 1, 2, 3]\n\ndef count_zero : Prop := count 0 = 0\n\nend Part\n";
+
+#[test]
+fn a_change_formal_cannot_run_leaves_the_comparison_to_the_drawn_inputs() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Part.lean");
+    fs::write(&path, UNRUNNABLE).expect("written");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let session = Sessions::default()
+        .open_spec(&runner, &cache, load(&path))
+        .expect("Lean evaluates the spec");
+    let session = session.lock().expect("a fresh session");
+    let compared: Vec<(&str, Option<&Vec<u32>>)> = session
+        .evaluated
+        .iter()
+        .map(|evaluated| (evaluated.function.as_str(), evaluated.same.as_ref()))
+        .collect();
+    assert_eq!(compared, [("Part.halve", None), ("Part.count", None)]);
+    let spec = load(&path);
+    for evaluated in &session.evaluated {
+        assert_eq!(
+            cache
+                .load::<Evaluated>(&spec.answers_key(&evaluated.function))
+                .as_ref(),
+            Some(evaluated)
+        );
+    }
 }
 
 #[test]

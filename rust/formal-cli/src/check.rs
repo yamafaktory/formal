@@ -687,6 +687,7 @@ mod tests {
             code: "ring.py wrap".to_string(),
             inputs: vec![json!([7, -3])],
             answers: vec![json!(1)],
+            same: None,
         }
     }
 
