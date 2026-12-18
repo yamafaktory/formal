@@ -1,0 +1,111 @@
+[[seed]]
+task = "py-leapdays"
+name = "truncating-division"
+kind = "division"
+find = "(y2 / 4 - y1 / 4) - (y2 / 100 - y1 / 100) + (y2 / 400 - y1 / 400)"
+replace = "(y2.tdiv 4 - y1.tdiv 4) - (y2.tdiv 100 - y1.tdiv 100) + (y2.tdiv 400 - y1.tdiv 400)"
+witness = "(-5, 3)"
+
+[[seed]]
+task = "py-leapdays"
+name = "end-included"
+kind = "boundary"
+find = "let y2 := years.2 - 1"
+replace = "let y2 := years.2"
+witness = "(2003, 2004)"
+
+[[seed]]
+task = "py-bisect-left"
+name = "less-or-equal"
+kind = "comparison"
+find = "if a[mid]! < x then"
+replace = "if a[mid]! ≤ x then"
+witness = "([1, 3, 5], 3)"
+
+[[seed]]
+task = "py-bisect-left"
+name = "last-index"
+kind = "boundary"
+find = "(input.1.length + 1) 0 input.1.length"
+replace = "(input.1.length + 1) 0 (input.1.length - 1)"
+witness = "([1], 5)"
+
+[[seed]]
+task = "py-median-low"
+name = "upper-middle"
+kind = "boundary"
+find = "else sorted[n / 2 - 1]!"
+replace = "else sorted[n / 2]!"
+witness = "[1, 2]"
+
+[[seed]]
+task = "py-median-low"
+name = "descending"
+kind = "comparison"
+find = "let sorted := data.mergeSort"
+replace = "let sorted := data.mergeSort (fun a b => a ≥ b)"
+witness = "[1, 2]"
+
+[[seed]]
+task = "rs-div-floor"
+name = "euclidean-remainder"
+kind = "division"
+find = "let r := input.1.tmod input.2"
+replace = "let r := input.1 % input.2"
+witness = "(-7, 2)"
+
+[[seed]]
+task = "rs-div-floor"
+name = "euclidean-quotient"
+kind = "division"
+find = "let d := input.1.tdiv input.2"
+replace = "let d := input.1 / input.2"
+witness = "(-7, 2)"
+
+[[seed]]
+task = "rs-mod-floor"
+name = "euclidean-modulo"
+kind = "division"
+find = "let r := input.1.tmod input.2\n  if (r > 0 && input.2 < 0) || (r < 0 && input.2 > 0) then r + input.2 else r"
+replace = "input.1 % input.2"
+witness = "(7, -2)"
+
+[[seed]]
+task = "rs-gcd"
+name = "unbounded"
+kind = "overflow"
+find = "wrap (Int.gcd input.1 input.2)"
+replace = "Int.gcd input.1 input.2"
+witness = "(-9223372036854775808, 0)"
+
+[[seed]]
+task = "ts-range"
+name = "floor-length"
+kind = "rounding"
+find = "max (-((start - stop).fdiv step)) 0"
+replace = "max ((stop - start) / step) 0"
+witness = "(0, 5, 2)"
+
+[[seed]]
+task = "ts-range"
+name = "end-included"
+kind = "boundary"
+find = "(List.range length.toNat)"
+replace = "(List.range (length.toNat + 1))"
+witness = "(0, 3, 1)"
+
+[[seed]]
+task = "ts-pad"
+name = "characters-for-units"
+kind = "string indexing"
+find = "spaces (Int.fdiv (length - units s) 2) ++ s\n  left ++ spaces (length - units left)"
+replace = "spaces (Int.fdiv (length - s.length) 2) ++ s\n  left ++ spaces (length - left.length)"
+witness = "(\"😀\", 4)"
+
+[[seed]]
+task = "ts-pad"
+name = "round-up"
+kind = "rounding"
+find = "Int.fdiv (length - units s) 2"
+replace = "Int.fdiv (length - units s + 1) 2"
+witness = "(\"ab\", 5)"
