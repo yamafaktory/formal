@@ -142,9 +142,10 @@ const LEAN_SPEC: [&str; 10] = [
     "The cache key covers the whole spec and every spec it imports, so an edit to any of them sends every property back as work.",
     "A spec cannot run code. formal refuses #eval, run_cmd and the rest in a spec, as it does in a proof.",
     "A function of the spec names the code it describes with a `code: <path> <name>` line in its doc comment. \
-     `def <name>.inputs` then lists the inputs to compare the two on. The session lists each such function under \
-     compare, with its inputs.",
-    "Run the code on each input. Then POST /session/{session_id}/compare with \
+     `def <name>.inputs` then lists the inputs to compare the two on. formal adds edge values and inputs that \
+     Plausible draws. `def <name>.valid : <Input> → Bool` keeps only the inputs it holds for: define it when the \
+     code accepts fewer inputs than the model. The session lists each such function under compare, with its inputs.",
+    "Run the code on each input, with a script that reads them. Then POST /session/{session_id}/compare with \
      {\"answers\": {\"<Namespace>.<name>\": [...]}}, one answer per input, in the order of the inputs. \
      A List Char crosses as a JSON string.",
     "When the session opens, formal searches each property for a counterexample. A property it finds one for \

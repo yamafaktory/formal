@@ -159,13 +159,22 @@ fn check(
         .map_err(|_| "the session lock is poisoned".to_string())?;
     session.weigh(&state.runner, &state.cache);
 
-    let comparison = answers
-        .map(|answers| session.compare(&answers))
-        .transpose()
-        .map_err(|e| e.to_string())?;
     if let Some(file) = paths.inputs {
         write_inputs(&session, file)?;
     }
+    let comparison = answers
+        .map(|answers| session.compare(&answers))
+        .transpose()
+        .map_err(|e| match (e, paths.inputs) {
+            (e @ CompareError::Count { .. }, Some(file)) => format!(
+                "{e}. Run the code on each input in {}, in order.",
+                file.display()
+            ),
+            (e @ CompareError::Count { .. }, None) => format!(
+                "{e}. Write the inputs with --inputs <file>, and run the code on each, in order."
+            ),
+            (e, _) => e.to_string(),
+        })?;
     let traced = recorded
         .map(|recorded| {
             let spec = session

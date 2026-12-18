@@ -50,6 +50,41 @@ pub const COMPARE_MARK: &str = "formal-compare";
 
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
+const DRAW_IMPORT: &str = "Plausible";
+
+const DRAWS: u32 = 100;
+
+const DRAW_HELPERS: &str = "namespace FormalDraw
+class Edges (α : Type) where
+  edges : List α
+instance (priority := low) {α : Type} : Edges α := ⟨[]⟩
+instance : Edges Nat := ⟨[0, 1, 2]⟩
+instance : Edges Int := ⟨[0, 1, -1, 2, -2]⟩
+instance : Edges Bool := ⟨[false, true]⟩
+instance : Edges Char := ⟨['a', ' ', '\\t', '\\n', 'é', '😀']⟩
+instance : Edges String := ⟨[\"\", \" \", \"a\\n\", \"é\", \"😀\"]⟩
+instance {α : Type} [Edges α] : Edges (List α) := ⟨[] :: (Edges.edges (α := α)).map ([·])⟩
+instance {α : Type} [Edges α] : Edges (Option α) := ⟨none :: (Edges.edges (α := α)).map some⟩
+instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Edges (α × β) :=
+  ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·))⟩
+class Draw (α : Type) where
+  draw : Nat → List α
+instance (priority := low) {α : Type} : Draw α := ⟨fun _ => []⟩
+instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n => (List.range n).filterMap fun i =>
+  let drawn := StateT.run (Plausible.Arbitrary.arbitrary : Plausible.Gen α) (ULift.up (mkStdGen i))
+  match ReaderT.run drawn ⟨i % 50⟩ with
+  | Except.ok (a, _) => some a
+  | Except.error _ => none⟩
+def inputs {α : Type} [Lean.ToJson α] [Edges α] [Draw α] (listed : List α) (n : Nat) : List α :=
+  let all := listed ++ Edges.edges ++ Draw.draw n
+  let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
+    let key := (Lean.toJson a).compress
+    if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
+  kept.2.reverse
+end FormalDraw";
+
+const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
+
 const MUTATION_IMPORT: &str = "FormalMutate";
 
 const MUTANT_MARK: &str = "formal-mutant ";
@@ -1784,7 +1819,7 @@ fn search_of(id: &str, unfolded: &str) -> String {
 fn evaluation_of(function: &str) -> String {
     format!(
         "open FormalCompare in\n#eval IO.println (\"{COMPARE_MARK} {function} \" ++ \
-         (Lean.toJson ((_root_.{function}.inputs).map fun input => (input, _root_.{function} input))).compress)"
+         (Lean.toJson ((_root_.{function}.formal_drawn).map fun input => (input, _root_.{function} input))).compress)"
     )
 }
 
@@ -2112,9 +2147,26 @@ impl LeanSpec {
         let command = std::iter::once(evaluation_of(function))
             .chain(walk)
             .chain(replay)
+            .chain(std::iter::once(self.drawn_line(function)))
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_answers_key(&self.key_source(), ENCODING, &command)
+        lean_spec_answers_key(&self.key_source(), &COMPARE_HELPERS.join("\n"), &command)
+    }
+
+    fn drawn_line(&self, function: &str) -> String {
+        if !self.replay_lines(function).is_empty() {
+            return format!("def _root_.{function}.formal_drawn := _root_.{function}.inputs");
+        }
+        let valid = format!("{function}.valid");
+        let filter = if self.definitions.contains(&valid) {
+            format!(" |>.filter fun input => decide (_root_.{valid} input)")
+        } else {
+            String::new()
+        };
+        format!(
+            "open FormalCompare in def _root_.{function}.formal_drawn := \
+             FormalDraw.inputs _root_.{function}.inputs {DRAWS}{filter}"
+        )
     }
 
     fn replay_lines(&self, function: &str) -> Vec<String> {
@@ -2151,6 +2203,7 @@ impl LeanSpec {
         let extra = (!replay.is_empty()).then_some(EXPLORATION_IMPORT);
         let mut lines = self.compare_prelude(extra);
         lines.extend(replay);
+        lines.extend(functions.iter().map(|function| self.drawn_line(function)));
         lines.extend(functions.iter().map(|function| evaluation_of(function)));
         format!("{}\n", lines.join("\n"))
     }
@@ -2159,12 +2212,13 @@ impl LeanSpec {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
-            std::iter::once(EVALUATION_IMPORT)
+            [EVALUATION_IMPORT, DRAW_IMPORT]
+                .into_iter()
                 .chain(extra)
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.push(blanked(spec, &spec_imports));
-        lines.push(ENCODING.to_string());
+        lines.extend(COMPARE_HELPERS.map(str::to_string));
         lines
     }
 
@@ -2184,6 +2238,7 @@ impl LeanSpec {
     #[must_use]
     pub fn mutation(&self, functions: &[&str]) -> String {
         let mut lines = self.compare_prelude(Some(MUTATION_IMPORT));
+        lines.extend(functions.iter().map(|function| self.drawn_line(function)));
         lines.extend(
             functions
                 .iter()
@@ -4048,10 +4103,15 @@ mod tests {
         assert_eq!(spec.mutable(), ["Ring.wrap"]);
         let file = spec.mutation(&spec.mutable());
         assert!(
-            file.starts_with("import Lean.Data.Json\nimport FormalMutate\n"),
+            file.starts_with("import Lean.Data.Json\nimport Plausible\nimport FormalMutate\n"),
             "{file}"
         );
-        assert!(file.ends_with("#formal_mutate Ring.wrap\n"), "{file}");
+        assert!(
+            file.ends_with(
+                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
+            ),
+            "{file}"
+        );
     }
 
     #[test]
@@ -4746,11 +4806,29 @@ mod tests {
     fn the_evaluation_prints_each_function_after_the_spec() {
         let spec = with(COMPARED).expect("it parses");
         let evaluation = spec.evaluation(&["Demo.twice"]);
-        assert!(evaluation.starts_with("import Lean.Data.Json\nnamespace Demo"));
-        assert!(evaluation.contains("end FormalCompare\nopen FormalCompare in\n#eval"));
-        assert!(evaluation.ends_with(
-            "(Lean.toJson ((_root_.Demo.twice.inputs).map fun input => (input, _root_.Demo.twice input))).compress)\n"
+        assert!(evaluation.starts_with("import Lean.Data.Json\nimport Plausible\nnamespace Demo"));
+        assert!(evaluation.contains(
+            "end FormalDraw\nopen FormalCompare in def _root_.Demo.twice.formal_drawn := FormalDraw.inputs _root_.Demo.twice.inputs 100\nopen FormalCompare in\n#eval"
         ));
+        assert!(evaluation.ends_with(
+            "(Lean.toJson ((_root_.Demo.twice.formal_drawn).map fun input => (input, _root_.Demo.twice input))).compress)\n"
+        ));
+    }
+
+    #[test]
+    fn a_valid_predicate_keeps_the_inputs_it_holds_for() {
+        let spec = with(&format!(
+            "{COMPARED}\ndef twice.valid (n : Nat) : Bool := n < 10"
+        ))
+        .expect("it parses");
+        let evaluation = spec.evaluation(&["Demo.twice"]);
+        assert!(evaluation.contains(
+            "FormalDraw.inputs _root_.Demo.twice.inputs 100 |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
+        ));
+        assert_ne!(
+            spec.answers_key("Demo.twice"),
+            with(COMPARED).expect("it parses").answers_key("Demo.twice")
+        );
     }
 
     fn twice() -> Compared {
@@ -5279,7 +5357,13 @@ mod tests {
             }]
         );
         let evaluation = spec.evaluation(&["Counter.run"]);
-        assert!(evaluation.starts_with("import Lean.Data.Json\nimport FormalWalk\n"));
+        assert!(
+            evaluation.starts_with("import Lean.Data.Json\nimport Plausible\nimport FormalWalk\n")
+        );
+        assert!(
+            evaluation
+                .contains("def _root_.Counter.run.formal_drawn := _root_.Counter.run.inputs\n")
+        );
         assert!(
             evaluation
                 .contains("open FormalCompare in deriving instance Lean.ToJson for Counter.Action")
@@ -6367,6 +6451,10 @@ mod tests {
         .expect("a spec with no invariant may compare its own run");
         let evaluation = spec.evaluation(&["Live.run"]);
         assert!(!evaluation.contains("FormalBounded.traces"), "{evaluation}");
+        assert!(
+            evaluation.contains("FormalDraw.inputs _root_.Live.run.inputs 100"),
+            "{evaluation}"
+        );
         let search = spec.search(&["Live.two_comes"]).lean_code;
         assert!(!search.contains("deriving instance"), "{search}");
     }

@@ -99,7 +99,7 @@ formal stop</code></pre>
     <p class="label">02 <span>/</span> Specs</p>
     <h2>Specifications in Lean</h2>
     <p>Two proofs can model the same function differently. A Lean spec fixes one model for all of them. It defines the model in one namespace and states each property as <code>def &lt;name&gt; : Prop</code>.</p>
-    <p>A spec also holds the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment. <code>def &lt;name&gt;.inputs</code> lists the inputs for the comparison.</p>
+    <p>A spec also holds the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment. <code>def &lt;name&gt;.inputs</code> lists the inputs for the comparison. <b>formal</b> adds edge values and inputs that Plausible draws, and <code>def &lt;name&gt;.valid</code> keeps the inputs that the code accepts.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
@@ -109,6 +109,8 @@ def wrap (input : Int × Int) : Int := Int.fmod input.1 input.2
 
 def wrap.inputs : List (Int × Int) :=
   [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
+
+def wrap.valid (input : Int × Int) : Bool := input.2 != 0
 
 def in_range : Prop :=
   ∀ index size : Int, 0 &lt; size → 0 ≤ wrap (index, size) ∧ wrap (index, size) &lt; size
@@ -323,7 +325,7 @@ end Live</code></pre>
     <p class="label">08 <span>/</span> Verified</p>
     <h2>The meaning of “verified”</h2>
     <p>Lean's kernel accepted a proof of a theorem derived from your code, relative to the axioms <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>. This is strong evidence against logical errors, which models make and Lean catches.</p>
-    <p>It does not prove your source code correct. The theorem concerns a Lean model of the code, and nothing certifies that the model is faithful. The <code>code:</code> comparison tests the model on the listed inputs only.</p>
+    <p>It does not prove your source code correct. The theorem concerns a Lean model of the code, and nothing certifies that the model is faithful. The <code>code:</code> comparison tests the model on the inputs <b>formal</b> compared only.</p>
   </div>
   <div class="panels single">
     <ul class="points">
@@ -379,7 +381,7 @@ end Live</code></pre>
     <p class="label">12 <span>/</span> A worked example</p>
     <h2>A worked example: one verification session</h2>
     <p>Every response below comes from <b>formal</b> itself.</p>
-    <p>The comparison and the proof check different things. The comparison holds the model to the code, on the listed inputs. The proof holds the property to the model, for every input.</p>
+    <p>The comparison and the proof check different things. The comparison holds the model to the code, on the inputs <b>formal</b> compared. The proof holds the property to the model, for every input.</p>
   </div>
   <ol class="walk">
     <li>
@@ -392,7 +394,7 @@ end Live</code></pre>
     <li>
       <div class="say">
         <strong>The spec.</strong>
-        <p>The agent models the function in Lean and states the property. The <code>code:</code> line names the code that the model describes. <code>wrap.inputs</code> lists the inputs on which <b>formal</b> compares the two. Lean's <code>%</code> on <code>Int</code> looks like the obvious model.</p>
+        <p>The agent models the function in Lean and states the property. The <code>code:</code> line names the code that the model describes. <code>wrap.inputs</code> lists the inputs on which <b>formal</b> compares the two. <b>formal</b> adds edge values and inputs that Plausible draws. Python's <code>%</code> raises on a size of 0, so <code>wrap.valid</code> keeps the inputs that the code accepts. Lean's <code>%</code> on <code>Int</code> looks like the obvious model.</p>
       </div>
       <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
 
@@ -402,6 +404,8 @@ def wrap (input : Int × Int) : Int := input.1 % input.2
 def wrap.inputs : List (Int × Int) :=
   [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
 
+def wrap.valid (input : Int × Int) : Bool := input.2 != 0
+
 def in_range : Prop :=
   ∀ index size : Int, 0 &lt; size → 0 ≤ wrap (index, size) ∧ wrap (index, size) &lt; size
 
@@ -410,16 +414,16 @@ end Ring</code></pre>
     <li>
       <div class="say">
         <strong>The session.</strong>
-        <p>The agent opens a session on the spec.</p>
+        <p>The agent opens a session on the spec. The session lists 97 inputs, cut short here. The listed ones come first.</p>
       </div>
       <div class="stack">
         <pre class="panel"><span class="file">Request</span><code>curl -s -X POST localhost:1337/session -H 'content-type: application/json' \
   -d '{"spec": "/abs/path/to/Ring.lean"}'</code></pre>
         <pre class="panel out"><span class="file">Response</span><code>{
-  "session_id": "c4a8585c…", "cached": [], "work": ["Ring.in_range"], "complete": false, "stale": [],
+  "session_id": "ee32e1a0…", "cached": [], "work": ["Ring.in_range"], "complete": false, "stale": [],
   "compare": [{
     "function": "Ring.wrap", "code": "ring.py wrap",
-    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3]]
+    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3], [0, 1], [0, -1], [0, 2], …]
   }],
   "refuted": [], "bounded": [], "not_inductive": [], "inductive_together": []
 }</code></pre>
@@ -428,13 +432,13 @@ end Ring</code></pre>
     <li>
       <div class="say">
         <strong>The comparison.</strong>
-        <p>The agent runs <code>wrap</code> from <code>ring.py</code> on each input and sends the answers. Two answers differ, and <b>formal</b> names the first, so the model is wrong.</p>
+        <p>The agent runs <code>wrap</code> from <code>ring.py</code> on each input with a short script, and sends the answers. The answers differ, and <b>formal</b> names the first input where they do, so the model is wrong.</p>
         <p>Python's <code>%</code> takes the sign of the divisor. Lean's <code>%</code> on <code>Int</code> is non-negative whenever the divisor is not zero. A proof about this model would hold and say nothing about <code>ring.py</code>.</p>
-        <p>The agent changes the model to <code>Int.fmod</code>, Lean's floor modulo, which matches Python. In a new session, the same answers match.</p>
+        <p>The agent changes the model to <code>Int.fmod</code>, Lean's floor modulo, which matches Python. In a new session on the corrected spec, the same answers match.</p>
       </div>
       <div class="stack">
         <pre class="panel"><span class="file">Request</span><code>curl -s -X POST localhost:1337/session/$SID/compare -H 'content-type: application/json' \
-  -d '{"answers": {"Ring.wrap": [1, 2, 0, -2, -1]}}'</code></pre>
+  -d @answers.json</code></pre>
         <pre class="panel out"><span class="file">Response</span><code>{ "matched": [], "differed": [{ "function": "Ring.wrap", "input": [7, -3], "spec": 1, "code": -2 }] }</code></pre>
         <pre class="panel"><span class="file">Ring.lean</span><code class="lean">def wrap (input : Int × Int) : Int := Int.fmod input.1 input.2</code></pre>
         <pre class="panel out"><span class="file">Response</span><code>{ "matched": ["Ring.wrap"], "differed": [] }</code></pre>
@@ -489,12 +493,12 @@ end Ring</code></pre>
         <p><b>formal</b> stores the accepted proof. A later session on the same spec finds it in the cache.</p>
       </div>
       <pre class="panel out"><span class="file">Response</span><code>{
-  "session_id": "9a1a53e4…",
+  "session_id": "1c47f91a…",
   "cached": [{ "id": "Ring.in_range", "description": "", "kind": "spec", "assumptions": [] }],
   "work": [], "complete": true, "stale": [],
   "compare": [{
     "function": "Ring.wrap", "code": "ring.py wrap",
-    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3]]
+    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3], [0, 1], [0, -1], [0, 2], …]
   }],
   "refuted": [], "bounded": [], "not_inductive": [], "inductive_together": []
 }</code></pre>
