@@ -162,9 +162,8 @@ fn check(
     if let Some(file) = paths.inputs {
         write_inputs(&session, file)?;
     }
-    let comparison = answers
-        .map(|answers| session.compare(&answers))
-        .transpose()
+    let comparison = session
+        .compare(&state.cache, &answers.unwrap_or_default())
         .map_err(|e| match (e, paths.inputs) {
             (e @ CompareError::Count { .. }, Some(file)) => format!(
                 "{e}. Run the code on each input in {}, in order.",
@@ -227,13 +226,12 @@ fn check(
         render(
             &session,
             &outcomes,
-            comparison.as_ref(),
+            &comparison,
             traced.as_ref(),
             &files,
             paths.inputs,
         ),
-        passed(&session, comparison.as_ref())
-            && traced.is_none_or(|check| check.departed.is_empty()),
+        passed(&session, &comparison) && traced.is_none_or(|check| check.departed.is_empty()),
     ))
 }
 
@@ -297,9 +295,10 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
         .collect()
 }
 
-fn passed(session: &Session, comparison: Option<&Comparison>) -> bool {
+fn passed(session: &Session, comparison: &Comparison) -> bool {
     let compared = session.evaluated.iter().all(|function| {
-        comparison.is_some_and(|comparison| comparison.matched.contains(&function.function))
+        comparison.matched.contains(&function.function)
+            || comparison.kept.contains(&function.function)
     });
     session.complete() && compared
 }
@@ -307,7 +306,7 @@ fn passed(session: &Session, comparison: Option<&Comparison>) -> bool {
 fn render(
     session: &Session,
     outcomes: &[Outcome],
-    comparison: Option<&Comparison>,
+    comparison: &Comparison,
     traced: Option<&TraceCheck>,
     files: &[Proof],
     inputs: Option<&Path>,
@@ -500,15 +499,20 @@ fn property<'a>(
 
 fn compared(
     session: &Session,
-    comparison: Option<&Comparison>,
+    comparison: &Comparison,
     inputs: Option<&Path>,
     lines: &mut Vec<String>,
 ) {
+    let code = session
+        .lean_spec
+        .as_ref()
+        .map(LeanSpec::code_advice)
+        .unwrap_or_default();
     for function in &session.evaluated {
         let name = &function.function;
-        let differed =
-            comparison.and_then(|found| found.differed.iter().find(|d| d.function == *name));
-        let matched = comparison.is_some_and(|found| found.matched.contains(name));
+        let differed = comparison.differed.iter().find(|d| d.function == *name);
+        let matched = comparison.matched.contains(name);
+        let kept = comparison.kept.contains(name);
         if let Some(difference) = differed {
             lines.push(format!(
                 "✗ {name}  differs from {} at {}: spec {}, code {}",
@@ -516,6 +520,11 @@ fn compared(
             ));
         } else if matched {
             lines.push(format!("✓ {name}  matches {}", function.code));
+        } else if kept {
+            lines.push(format!(
+                "✓ {name}  matches {}, as at the last match of the same spec and code",
+                function.code
+            ));
         } else {
             let count = function.inputs.len();
             let inline = Value::Array(function.inputs.clone()).to_string();
@@ -537,6 +546,7 @@ fn compared(
                 "· {name}  compare: {what}, then pass --answers <file> holding {{\"{name}\": [answers]}}"
             ));
         }
+        advise(&code, name, lines);
         advise(&session.lints, name, lines);
         advise(&session.too_few, name, lines);
     }
@@ -551,11 +561,7 @@ fn advise(advice: &[Advice], subject: &str, lines: &mut Vec<String>) {
     );
 }
 
-fn summary(
-    session: &Session,
-    comparison: Option<&Comparison>,
-    traced: Option<&TraceCheck>,
-) -> String {
+fn summary(session: &Session, comparison: &Comparison, traced: Option<&TraceCheck>) -> String {
     let holding = session.cached_ids().len();
     let total = session.specs.len();
     let mut parts = vec![format!("{holding} of {total} properties hold")];
@@ -573,7 +579,7 @@ fn summary(
     }
     let functions = session.evaluated.len();
     if functions > 0 {
-        let matched = comparison.map_or(0, |found| found.matched.len());
+        let matched = comparison.matched.len() + comparison.kept.len();
         parts.push(format!("{matched} of {functions} functions match the code"));
     }
     if let Some(check) = traced {
@@ -696,10 +702,10 @@ mod tests {
         let mut session = session(&["R.p"]);
         session.verified.insert("R.p".to_string(), String::new());
         assert_eq!(
-            render(&session, &[], None, None, &[], None),
+            render(&session, &[], &Comparison::default(), None, &[], None),
             "✓ R.p  verified\n1 of 1 properties hold"
         );
-        assert!(passed(&session, None));
+        assert!(passed(&session, &Comparison::default()));
     }
 
     #[test]
@@ -708,7 +714,7 @@ mod tests {
         let report = render(
             &session,
             &[failure("R.p", "reduce the term first")],
-            None,
+            &Comparison::default(),
             None,
             &[file("R.p", true)],
             None,
@@ -717,7 +723,7 @@ mod tests {
             report,
             "✗ R.p  proofs/R/p.lean:4:2\n    omega could not prove the goal\n    b ≤ -1\n  hint: reduce the term first\n0 of 1 properties hold"
         );
-        assert!(!passed(&session, None));
+        assert!(!passed(&session, &Comparison::default()));
     }
 
     #[test]
@@ -726,7 +732,7 @@ mod tests {
         let report = render(
             &session,
             &[failure("R.p", "reduce it"), failure("R.q", "reduce it")],
-            None,
+            &Comparison::default(),
             None,
             &[file("R.p", true), file("R.q", true)],
             None,
@@ -738,7 +744,14 @@ mod tests {
     #[test]
     fn a_missing_proof_names_the_file_and_the_theorem() {
         let session = session(&["R.p"]);
-        let report = render(&session, &[], None, None, &[file("R.p", false)], None);
+        let report = render(
+            &session,
+            &[],
+            &Comparison::default(),
+            None,
+            &[file("R.p", false)],
+            None,
+        );
         assert!(
             report.starts_with(
                 "· R.p  no proof: write proofs/R/p.lean declaring `theorem R.p.holds : R.p`"
@@ -755,12 +768,12 @@ mod tests {
             counterexample: vec!["x := 0".to_string()],
             issue: "0 < 0 does not hold".to_string(),
         });
-        let report = render(&session, &[], None, None, &[], None);
+        let report = render(&session, &[], &Comparison::default(), None, &[], None);
         assert!(
             report.starts_with("✗ R.p  refuted: x := 0\n  0 < 0 does not hold"),
             "{report}"
         );
-        assert!(!passed(&session, None));
+        assert!(!passed(&session, &Comparison::default()));
     }
 
     #[test]
@@ -769,11 +782,11 @@ mod tests {
         session.verified.insert("R.p".to_string(), String::new());
         session.vacuous.push("R.p".to_string());
         assert_eq!(
-            render(&session, &[], None, None, &[], None),
+            render(&session, &[], &Comparison::default(), None, &[], None),
             "✓ R.p  verified\n  maybe vacuous: on each input the search drew, a hypothesis failed\n\
              1 of 1 properties hold"
         );
-        assert!(passed(&session, None));
+        assert!(passed(&session, &Comparison::default()));
     }
 
     #[test]
@@ -787,7 +800,14 @@ mod tests {
             runs: 0,
             steps: 0,
         });
-        let report = render(&session, &[], None, None, &[file(id, false)], None);
+        let report = render(
+            &session,
+            &[],
+            &Comparison::default(),
+            None,
+            &[file(id, false)],
+            None,
+        );
         assert!(
             report.contains("\n  held in all 3 states the machine reaches\n"),
             "{report}"
@@ -809,7 +829,7 @@ mod tests {
         let report = render(
             &session,
             &[],
-            None,
+            &Comparison::default(),
             None,
             &[file("R.inv.always", false), file("R.live", false)],
             None,
@@ -835,7 +855,14 @@ mod tests {
             runs: 1000,
             steps: 1000,
         });
-        let report = render(&session, &[], None, None, &[file(id, false)], None);
+        let report = render(
+            &session,
+            &[],
+            &Comparison::default(),
+            None,
+            &[file(id, false)],
+            None,
+        );
         assert!(
             report.contains(
                 "\n  held in every state up to depth 10 (11 states) and on 1000 random runs of 1000 actions\n"
@@ -857,7 +884,14 @@ mod tests {
             },
         });
         let failed = Outcome::rejected("R.p", "", "unsolved goals", "Close each one.");
-        let report = render(&session, &[failed], None, None, &[file("R.p", true)], None);
+        let report = render(
+            &session,
+            &[failed],
+            &Comparison::default(),
+            None,
+            &[file("R.p", true)],
+            None,
+        );
         assert!(
             report.contains(
                 "\n    unsolved goals\n  dead end: case right fails for l := [0] ([0] = [] does \
@@ -878,7 +912,7 @@ mod tests {
         let report = render(
             &session,
             &[],
-            None,
+            &Comparison::default(),
             None,
             &[file("R.inv.always", false)],
             None,
@@ -912,7 +946,7 @@ mod tests {
             states: 3,
         });
         let files = [file("R.seen", false), file("R.missed", false)];
-        let report = render(&session, &[], None, None, &files, None);
+        let report = render(&session, &[], &Comparison::default(), None, &files, None);
         assert_eq!(shown("[a,\n b]"), "[a, b]");
         assert_eq!(shown(&"x".repeat(600)).chars().count(), LONGEST_TRACE + 1);
         for line in [
@@ -928,12 +962,12 @@ mod tests {
     fn a_function_without_answers_asks_for_them_and_fails_the_run() {
         let mut session = session(&[]);
         session.evaluated.push(wrap());
-        let report = render(&session, &[], None, None, &[], None);
+        let report = render(&session, &[], &Comparison::default(), None, &[], None);
         assert!(
             report.starts_with("· R.wrap  compare: run ring.py wrap on [[7,-3]], then pass --answers <file> holding {\"R.wrap\": [answers]}"),
             "{report}"
         );
-        assert!(!passed(&session, None));
+        assert!(!passed(&session, &Comparison::default()));
     }
 
     #[test]
@@ -949,7 +983,14 @@ mod tests {
                 recorded: json!({ "count": 5 }),
             }],
         };
-        let report = render(&session, &[], None, Some(&check), &[], None);
+        let report = render(
+            &session,
+            &[],
+            &Comparison::default(),
+            Some(&check),
+            &[],
+            None,
+        );
         assert_eq!(
             report,
             "✓ trace 0  allowed by the spec\n\
@@ -965,7 +1006,7 @@ mod tests {
         let mut many = wrap();
         many.inputs = (0..1000).map(|n| json!([n, 3])).collect();
         session.evaluated.push(many);
-        let report = render(&session, &[], None, None, &[], None);
+        let report = render(&session, &[], &Comparison::default(), None, &[], None);
         assert!(report.len() < 400, "{report}");
         assert!(report.contains("1000 inputs"), "{report}");
     }
@@ -977,7 +1018,7 @@ mod tests {
         let report = render(
             &session,
             &[],
-            None,
+            &Comparison::default(),
             None,
             &[],
             Some(Path::new("inputs.json")),
@@ -1064,6 +1105,7 @@ mod tests {
         let mut session = session(&[]);
         session.evaluated.push(wrap());
         let comparison = Comparison {
+            kept: Vec::new(),
             matched: Vec::new(),
             differed: vec![Difference {
                 function: "R.wrap".to_string(),
@@ -1072,12 +1114,12 @@ mod tests {
                 code: json!(-2),
             }],
         };
-        let report = render(&session, &[], Some(&comparison), None, &[], None);
+        let report = render(&session, &[], &comparison, None, &[], None);
         assert!(
             report.starts_with("✗ R.wrap  differs from ring.py wrap at [7,-3]: spec 1, code -2"),
             "{report}"
         );
-        assert!(!passed(&session, Some(&comparison)));
+        assert!(!passed(&session, &comparison));
     }
 
     #[test]
@@ -1102,10 +1144,11 @@ mod tests {
         ));
         session.verified.insert("R.p".to_string(), String::new());
         let comparison = Comparison {
+            kept: Vec::new(),
             matched: vec!["R.wrap".to_string()],
             differed: Vec::new(),
         };
-        let report = render(&session, &[], Some(&comparison), None, &[], None);
+        let report = render(&session, &[], &comparison, None, &[], None);
         assert!(
             report.contains(
                 "\n  too weak: no counterexample when R.wrap uses `Int.fmod` for `%`\n✓ R.wrap  matches ring.py \
@@ -1114,7 +1157,7 @@ mod tests {
             ),
             "{report}"
         );
-        assert!(passed(&session, Some(&comparison)));
+        assert!(passed(&session, &comparison));
     }
 
     #[test]
@@ -1122,14 +1165,30 @@ mod tests {
         let mut session = session(&[]);
         session.evaluated.push(wrap());
         let comparison = Comparison {
+            kept: Vec::new(),
             matched: vec!["R.wrap".to_string()],
             differed: Vec::new(),
         };
         assert_eq!(
-            render(&session, &[], Some(&comparison), None, &[], None),
+            render(&session, &[], &comparison, None, &[], None),
             "✓ R.wrap  matches ring.py wrap\n0 of 0 properties hold, 1 of 1 functions match the code"
         );
-        assert!(passed(&session, Some(&comparison)));
+        assert!(passed(&session, &comparison));
+    }
+
+    #[test]
+    fn a_match_kept_from_before_counts_and_says_so() {
+        let mut session = session(&[]);
+        session.evaluated = vec![wrap()];
+        let comparison = Comparison {
+            kept: vec!["R.wrap".to_string()],
+            ..Comparison::default()
+        };
+        assert_eq!(
+            render(&session, &[], &comparison, None, &[], None),
+            "✓ R.wrap  matches ring.py wrap, as at the last match of the same spec and code\n0 of 0 properties hold, 1 of 1 functions match the code"
+        );
+        assert!(passed(&session, &comparison));
     }
 
     #[test]

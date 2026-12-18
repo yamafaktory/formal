@@ -816,11 +816,11 @@ fn the_code_of_a_machine_replays_one_trace_per_state_and_a_difference_names_it()
             .collect()
     };
     let matched = session
-        .compare(&[("Bounded.run".to_string(), states(&[0, 1, 2]))])
+        .compare(&cache, &[("Bounded.run".to_string(), states(&[0, 1, 2]))])
         .expect("the machine is compared");
     assert_eq!(matched.matched, ["Bounded.run"]);
     let differed = session
-        .compare(&[("Bounded.run".to_string(), states(&[0, 1, 3]))])
+        .compare(&cache, &[("Bounded.run".to_string(), states(&[0, 1, 3]))])
         .expect("the machine is compared");
     let [difference] = differed.differed.as_slice() else {
         panic!("one difference, got {:?}", differed.differed);

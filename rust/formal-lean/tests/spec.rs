@@ -156,7 +156,7 @@ fn the_rust_answers_what_each_spec_answers() {
             ("Pystr.strip", 54_337),
             ("Pystr.splitlines", 54_337),
             ("Verifier.isWhitespace", 1_112_064),
-            ("Verifier.replaceProofOn", 16_216),
+            ("Verifier.replaceProofOn", 16_244),
         ]
     );
     assert!(differences.is_empty(), "{}", differences.join("\n"));

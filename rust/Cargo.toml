@@ -1,5 +1,5 @@
 [workspace]
-members = ["formal-cli", "formal-core", "formal-lean", "formal-server", "formal-service"]
+members = ["formal-cli", "formal-code", "formal-core", "formal-lean", "formal-server", "formal-service"]
 resolver = "3"
 
 [workspace.package]

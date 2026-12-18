@@ -191,3 +191,18 @@ jobs:
         with:
           workspaces: rust
       - run: cargo +1.95 check --workspace --all-targets --locked
+
+  musl:
+    runs-on: ubuntu-latest
+    env:
+      CC_x86_64_unknown_linux_musl: musl-gcc
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get install -y musl-tools
+      - run: rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo +stable build --release --locked -p formal-cli --target x86_64-unknown-linux-musl
+        working-directory: rust
+      - run: rust/target/x86_64-unknown-linux-musl/release/formal --version

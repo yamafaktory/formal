@@ -339,7 +339,8 @@ fn bound_out(bound: &Bound) -> BoundOut {
     }
 }
 
-fn describe(session: &Session) -> SessionResponse {
+fn describe(session: &Session, cache: &ProofCache) -> SessionResponse {
+    let kept = session.kept(cache);
     SessionResponse {
         session_id: session.id.clone(),
         cached: session
@@ -367,6 +368,7 @@ fn describe(session: &Session) -> SessionResponse {
                 function: evaluated.function.clone(),
                 code: evaluated.code.clone(),
                 inputs: evaluated.inputs.clone(),
+                kept: kept.contains(&evaluated.function.as_str()),
             })
             .collect(),
         vacuous: session.vacuous.clone(),
@@ -459,7 +461,7 @@ async fn open_session(
                     _ => ApiError::bad_request(e.to_string()),
                 })?;
             let session = session.lock().map_err(|_| poisoned())?;
-            Ok(Json(describe(&session)))
+            Ok(Json(describe(&session, &state.cache)))
         })
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -503,7 +505,7 @@ async fn open_session(
 
     let session = state.sessions.open(&state.cache, specs, stale_ids);
     let session = session.lock().map_err(|_| poisoned())?;
-    Ok(Json(describe(&session)))
+    Ok(Json(describe(&session, &state.cache)))
 }
 
 #[utoipa::path(
@@ -523,7 +525,7 @@ async fn read_session(
         .get(&session_id)
         .ok_or_else(|| ApiError::no_such_session(&session_id))?;
     let session = session.lock().map_err(|_| poisoned())?;
-    Ok(Json(describe(&session)))
+    Ok(Json(describe(&session, &state.cache)))
 }
 
 #[utoipa::path(
@@ -595,7 +597,7 @@ async fn compare_session(
     let session = session.lock().map_err(|_| poisoned())?;
     let answers: Vec<(String, Vec<serde_json::Value>)> = req.answers.into_iter().collect();
     let comparison = session
-        .compare(&answers)
+        .compare(&state.cache, &answers)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     Ok(Json(comparison.into()))
 }

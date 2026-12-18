@@ -1331,19 +1331,20 @@ mod comparing {
     #[test]
     fn code_that_answers_what_the_spec_answers_matches_and_other_code_differs() {
         let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
         let session = Sessions::default()
-            .open_spec(&evaluating(), &cache(&dir), lean_spec(&dir))
+            .open_spec(&evaluating(), &cache, lean_spec(&dir))
             .expect("Lean evaluates the spec");
         let session = session.lock().expect("a fresh session");
 
         let same = session
-            .compare(&answers(&[json!(0), json!(2), json!(4)]))
+            .compare(&cache, &answers(&[json!(0), json!(2), json!(4)]))
             .expect("the function is compared");
         assert_eq!(same.matched, ["Demo.double"]);
         assert_eq!(same.differed, []);
 
         let other = session
-            .compare(&answers(&[json!(0), json!(1), json!(4)]))
+            .compare(&cache, &answers(&[json!(0), json!(1), json!(4)]))
             .expect("the function is compared");
         assert_eq!(other.matched, Vec::<String>::new());
         let [difference] = other.differed.as_slice() else {
@@ -1356,22 +1357,77 @@ mod comparing {
     }
 
     #[test]
+    fn a_match_holds_while_the_spec_and_the_file_of_the_code_read_the_same() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let code = dir.path().join("src/double.rs");
+        fs::create_dir_all(code.parent().expect("a directory")).expect("created");
+        let write = |text: &str| fs::write(&code, text).expect("written");
+        let open = || {
+            Sessions::default()
+                .open_spec(&evaluating(), &cache, lean_spec(&dir))
+                .expect("Lean evaluates the spec")
+        };
+        let same = answers(&[json!(0), json!(2), json!(4)]);
+        let other = answers(&[json!(0), json!(1), json!(4)]);
+        let kept = || {
+            let session = open();
+            let session = session.lock().expect("a fresh session");
+            session
+                .compare(&cache, &[])
+                .expect("nothing to compare")
+                .kept
+        };
+        write("const ONE: u64 = 1;\n\nfn double(n: u64) -> u64 {\n    n + n * ONE\n}\n");
+        assert_eq!(kept(), Vec::<String>::new());
+        {
+            let session = open();
+            let session = session.lock().expect("a fresh session");
+            write("const ONE: u64 = 1;\n\nfn double(n: u64) -> u64 {\n    2 * n * ONE\n}\n");
+            session
+                .compare(&cache, &same)
+                .expect("the function is compared");
+        }
+        assert_eq!(kept(), Vec::<String>::new());
+        let session = open();
+        let session = session.lock().expect("a fresh session");
+        session
+            .compare(&cache, &same)
+            .expect("the function is compared");
+        assert_eq!(session.kept(&cache), ["Demo.double"]);
+        assert_eq!(kept(), ["Demo.double"]);
+        write("const ONE: u64 = 2;\n\nfn double(n: u64) -> u64 {\n    2 * n * ONE\n}\n");
+        assert_eq!(session.kept(&cache), Vec::<&str>::new());
+        assert_eq!(kept(), Vec::<String>::new());
+        write("const ONE: u64 = 1;\n\nfn double(n: u64) -> u64 {\n    2 * n * ONE\n}\n");
+        assert_eq!(kept(), ["Demo.double"]);
+        session
+            .compare(&cache, &other)
+            .expect("the function is compared");
+        assert_eq!(kept(), Vec::<String>::new());
+    }
+
+    #[test]
     fn an_unknown_function_or_a_wrong_count_of_answers_is_refused() {
         let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
         let session = Sessions::default()
-            .open_spec(&evaluating(), &cache(&dir), lean_spec(&dir))
+            .open_spec(&evaluating(), &cache, lean_spec(&dir))
             .expect("Lean evaluates the spec");
         let session = session.lock().expect("a fresh session");
 
-        let unknown = session.compare(&[
-            ("Demo.triple".to_string(), Vec::new()),
-            ("Demo.double".to_string(), vec![json!(0)]),
-        ]);
+        let unknown = session.compare(
+            &cache,
+            &[
+                ("Demo.triple".to_string(), Vec::new()),
+                ("Demo.double".to_string(), vec![json!(0)]),
+            ],
+        );
         assert!(
             matches!(unknown, Err(CompareError::Unknown(ref names)) if names == &["Demo.triple"]),
             "{unknown:?}"
         );
-        let short = session.compare(&answers(&[json!(0)]));
+        let short = session.compare(&cache, &answers(&[json!(0)]));
         assert!(
             matches!(
                 short,

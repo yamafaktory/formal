@@ -201,6 +201,10 @@ pub struct CompareOut {
     pub code: String,
     /// The inputs, as JSON, in the order the answers must follow.
     pub inputs: Vec<serde_json::Value>,
+    /// Whether the code matched before, with the same spec, and reads the same since. Present
+    /// only when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 /// The code's answers to the inputs of each function, by function.
