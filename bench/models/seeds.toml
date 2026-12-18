@@ -109,3 +109,11 @@ kind = "rounding"
 find = "Int.fdiv (length - units s) 2"
 replace = "Int.fdiv (length - units s + 1) 2"
 witness = "(\"ab\", 5)"
+
+[[seed]]
+task = "go-add64"
+name = "unbounded"
+kind = "overflow"
+find = "(total % 18446744073709551616, total / 18446744073709551616)"
+replace = "(total, 0)"
+witness = "(18446744073709551615, 1, 0)"

@@ -5,3 +5,11 @@
 (integer_literal) @number
 (string_literal_content) @string
 (character_literal_content) @string
+((predefined_type) @int.i8 (#eq? @int.i8 "sbyte"))
+((predefined_type) @int.i16 (#eq? @int.i16 "short"))
+((predefined_type) @int.i32 (#eq? @int.i32 "int"))
+((predefined_type) @int.i64 (#any-of? @int.i64 "long" "nint"))
+((predefined_type) @int.u8 (#eq? @int.u8 "byte"))
+((predefined_type) @int.u16 (#any-of? @int.u16 "ushort" "char"))
+((predefined_type) @int.u32 (#eq? @int.u32 "uint"))
+((predefined_type) @int.u64 (#any-of? @int.u64 "ulong" "nuint"))

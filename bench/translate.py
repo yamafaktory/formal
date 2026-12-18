@@ -23,15 +23,16 @@ VENDOR = BENCH / "vendor"
 ANSWER = MODELS / "answer"
 FORMAL = ROOT / "rust" / "target" / "release" / "formal"
 OUT = BENCH / "results" / "translate"
-STEPS = ("drawn", "constants", "separation", "second", "missed")
+STEPS = ("drawn", "bounds", "constants", "separation", "second", "missed")
 STEP_NAMES = {
     "drawn": "edges and draws",
+    "bounds": "the numerals of `valid`",
     "constants": "the code's constants",
     "separation": "inputs that tell mutants apart",
     "second": "a second model",
     "missed": "no input",
 }
-LANGUAGES = {".py": "python", ".rs": "rust", ".ts": "typescript"}
+LANGUAGES = {".go": "go", ".py": "python", ".rs": "rust", ".ts": "typescript"}
 MODEL = re.compile(
     r"^namespace (?P<namespace>\S+)$.*?^/-- code: vendor/(?P<file>\S+) (?P<function>\S+) -/\n"
     r"def (?P<short>\S+) \(\w+ : (?P<input>[^)]+)\) : (?P<output>.+?) :=",
@@ -97,14 +98,15 @@ def seeded(text: str, seed: Seed) -> str:
 def probes(text: str, task: Task) -> str:
     valid = f"def {task.short}.valid" in text
     lines = []
-    for probe, path in (("bare", "vendor/none/missing"), ("seeded", f"vendor/{task.file}")):
+    probed = (("bare", "vendor/none/missing", False), ("bounded", "vendor/none/missing", valid))
+    for probe, path, bounded in (*probed, ("seeded", f"vendor/{task.file}", valid)):
         name = f"formal_probe_{probe}"
         lines += [
             f"/-- code: {path} {task.function} -/",
             f"def {name} (input : {task.input}) : {task.output} := default",
             f"def {name}.inputs := {task.short}.inputs",
         ]
-        if valid:
+        if bounded:
             lines.append(f"def {name}.valid := {task.short}.valid")
     listed = f"({task.short}.inputs).contains input"
     if valid:
@@ -169,6 +171,8 @@ def answer(task: Task, folder: Path, inputs: Path, answers: Path) -> None:
             argv = ["node", str(ANSWER / "answer.ts"), code, task.function, spread]
         case "rust":
             argv = [str(rust_answer()), task.function]
+        case "go":
+            argv = [str(go_answer()), task.function]
         case other:
             raise ValueError(f"no answer runs {other}")
     subprocess.run([*argv, str(inputs), str(answers), task.lean], cwd=folder, check=True)
@@ -184,6 +188,13 @@ def rust_answer() -> Path:
         capture_output=True,
     )
     return target / "release" / "answer"
+
+
+@cache
+def go_answer() -> Path:
+    built = OUT / "answer-go"
+    subprocess.run(["go", "build", "-o", str(built), "."], cwd=ANSWER / "go", check=True, capture_output=True)
+    return built
 
 
 def formal(folder: Path, cache: Path, *args: str) -> tuple[str, float]:
@@ -229,6 +240,7 @@ def probed(task: Task, text: str, work: Path) -> dict[str, list]:
     return {
         "listed": given[f"{namespace}.formal_probe_listed"],
         "drawn": given[f"{namespace}.formal_probe_bare"],
+        "bounds": given[f"{namespace}.formal_probe_bounded"],
         "constants": given[f"{namespace}.formal_probe_seeded"],
     }
 

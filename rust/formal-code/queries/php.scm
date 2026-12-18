@@ -3,3 +3,4 @@
 (name) @use
 (integer) @number
 (string_content) @string
+((primitive_type) @int.i64 (#eq? @int.i64 "int"))

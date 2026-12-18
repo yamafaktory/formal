@@ -529,7 +529,7 @@ fn stale_answers_still_let_the_inputs_be_written() {
     assert!(dir.path().join("inputs.json").is_file(), "{said}");
     assert!(
         said.contains(
-            "Ring.wrap: 1 answers for 97 inputs. Run the code on each input in inputs.json, in order."
+            "Ring.wrap: 1 answers for 103 inputs. Run the code on each input in inputs.json, in order."
         ),
         "{said}"
     );

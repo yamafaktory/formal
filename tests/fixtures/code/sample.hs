@@ -1,9 +1,9 @@
 module Sample where
 
-half :: Integer -> Integer
+half :: Int -> Int
 half n = n `div` 2
 
-classify :: Integer -> String
+classify :: Int -> String
 classify n
   | half n < 60 = "small"
   | otherwise = show (abs n) ++ "big"

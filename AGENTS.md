@@ -193,13 +193,18 @@ prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 
 `LeanSpec::load` reads the code each `code:` line names, from the directory of the spec upward
 (`Compared::read`). Its integer constants and their neighbours, and its text constants, seed the
-drawn inputs (`FormalDraw.Seeds`). `LeanSpec::code_advice` names each function of the same file
+drawn inputs (`FormalDraw.Seeds`). The integer numerals of `<name>.valid`, and of the spec's
+functions it calls, seed them too: `formal_numerals%` reads them from the elaborated definition.
+Its helper (`NUMERAL_HELPERS`) goes only into the files of a spec that defines a `valid`, so the
+keys of other specs stay where they were. `LeanSpec::code_advice` names each function of the same file
 the code uses and no spec function compares, and each code formal could not read. A path that
 starts at the root or climbs with `..` is not read. Each compare saves its last result, matched
 or not, under `LeanSpec::match_key`: the answers key and the digest of the whole file, when the
 file still reads the same at the compare. `Session::kept` keeps a match while the file reads
 the same. A query captures `@function`
-and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. A new language needs its
+and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. It captures each fixed-width
+integer type as `@int.i<bits>` or `@int.u<bits>`, so no Rust code names a language.
+`LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none. A new language needs its
 grammar crate, a query and a sample in `tests/fixtures/code/expected.toml`.
 
 `formal check --second <spec>` compares a second model. `LeanSpec::second` pairs the functions

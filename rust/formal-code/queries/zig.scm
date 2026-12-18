@@ -3,3 +3,11 @@
 (integer) @number
 (string_content) @string
 (character_content) @string
+((builtin_type) @int.i8 (#eq? @int.i8 "i8"))
+((builtin_type) @int.i16 (#eq? @int.i16 "i16"))
+((builtin_type) @int.i32 (#any-of? @int.i32 "i32" "c_int"))
+((builtin_type) @int.i64 (#any-of? @int.i64 "i64" "isize" "c_long"))
+((builtin_type) @int.u8 (#eq? @int.u8 "u8"))
+((builtin_type) @int.u16 (#eq? @int.u16 "u16"))
+((builtin_type) @int.u32 (#any-of? @int.u32 "u32" "c_uint"))
+((builtin_type) @int.u64 (#any-of? @int.u64 "u64" "usize" "c_ulong"))

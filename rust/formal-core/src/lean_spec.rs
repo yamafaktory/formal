@@ -124,6 +124,37 @@ end FormalDraw";
 
 const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 
+const NUMERAL_HELPERS: &str = "namespace FormalDraw
+open Lean in
+partial def numerals (e : Expr) (found : Array Nat) : Array Nat :=
+  match e with
+  | .lit (.natVal n) => found.push n
+  | .app f a => numerals a (numerals f found)
+  | .lam _ t b _ | .forallE _ t b _ => numerals b (numerals t found)
+  | .letE _ t v b _ => numerals b (numerals v (numerals t found))
+  | .mdata _ b | .proj _ _ b => numerals b found
+  | _ => found
+open Lean Elab Term in
+elab \"formal_numerals% \" id:ident : term => do
+  let env ← getEnv
+  let mut todo := [← realizeGlobalConstNoOverloadWithInfo id]
+  let mut seen : NameSet := {}
+  let mut found : Array Nat := #[]
+  while true do
+    match todo with
+    | [] => break
+    | name :: rest =>
+      todo := rest
+      if seen.contains name || (env.getModuleIdxFor? name).isSome then continue
+      seen := seen.insert name
+      let some value := (env.find? name).bind (·.value?) | continue
+      found := numerals value found
+      todo := todo ++ value.getUsedConstants.toList
+  return toExpr (found.toList.map Int.ofNat)
+def near (numbers : List Int) : List Int :=
+  (numbers.eraseDups.take 16).flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
+end FormalDraw";
+
 const MUTATION_IMPORT: &str = "FormalMutate";
 
 const MUTANT_MARK: &str = "formal-mutant ";
@@ -2351,7 +2382,10 @@ impl LeanSpec {
             .chain(std::iter::once(self.separate_line(function)))
             .collect::<Vec<_>>()
             .join("\n");
-        let helpers = format!("{}\n{MUTATE_SOURCE}", COMPARE_HELPERS.join("\n"));
+        let mut helpers = format!("{}\n{MUTATE_SOURCE}", COMPARE_HELPERS.join("\n"));
+        if self.has_valid(function) {
+            helpers = format!("{helpers}\n{NUMERAL_HELPERS}");
+        }
         lean_spec_answers_key(&self.key_source(), &helpers, &command)
     }
 
@@ -2384,44 +2418,56 @@ impl LeanSpec {
     }
 
     fn seeds(&self, function: &str) -> String {
-        let Some(Ok(code)) = self
+        let code = self
             .compared
             .iter()
             .find(|compared| compared.function == function)
-            .map(|compared| &compared.read)
-        else {
-            return String::new();
-        };
+            .and_then(|compared| compared.read.as_ref().ok());
         let mut ints: Vec<i128> = Vec::new();
-        for number in code.function.numbers.iter().take(SEEDS) {
-            for near in [number.checked_sub(1), Some(*number), number.checked_add(1)] {
-                if let Some(near) = near.filter(|near| !ints.contains(near)) {
-                    ints.push(near);
+        let mut strings: Vec<String> = Vec::new();
+        if let Some(code) = code {
+            for number in code.function.numbers.iter().take(SEEDS) {
+                for near in [number.checked_sub(1), Some(*number), number.checked_add(1)] {
+                    if let Some(near) = near.filter(|near| !ints.contains(near)) {
+                        ints.push(near);
+                    }
                 }
             }
+            strings.extend(
+                code.function
+                    .strings
+                    .iter()
+                    .take(SEEDS)
+                    .map(|string| format!("\"{}\"", string.replace('"', "\\\""))),
+            );
         }
-        let strings: Vec<String> = code
-            .function
-            .strings
-            .iter()
-            .take(SEEDS)
-            .map(|string| format!("\"{}\"", string.replace('"', "\\\"")))
-            .collect();
-        if ints.is_empty() && strings.is_empty() {
+        let valid = self.has_valid(function);
+        if ints.is_empty() && strings.is_empty() && !valid {
             return String::new();
         }
         let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
+        let numerals = if valid {
+            format!(" ++ FormalDraw.near (formal_numerals% _root_.{function}.valid)")
+        } else {
+            String::new()
+        };
         format!(
-            " (seeds := {{ ints := [{}], strings := [{}] }})",
+            " (seeds := {{ ints := [{}]{numerals}, strings := [{}] }})",
             ints.join(", "),
             strings.join(", ")
         )
     }
 
-    /// Advice on the code of each compared function: why formal could not read it, or each
-    /// function of the same file it names that no spec function is compared with.
+    fn has_valid(&self, function: &str) -> bool {
+        self.definitions.contains(&format!("{function}.valid"))
+    }
+
+    /// Advice on the code of each compared function: why formal could not read it, each
+    /// function of the same file it names that no spec function is compared with, and the
+    /// fixed-width integer types it names when the spec defines no `<name>.valid` for it.
     #[must_use]
     pub fn code_advice(&self) -> Vec<Advice> {
+        let mutable = self.mutable();
         let mut advice = Vec::new();
         for compared in &self.compared {
             match &compared.read {
@@ -2446,6 +2492,20 @@ impl LeanSpec {
                             });
                         }
                     }
+                    if !code.function.integers.is_empty()
+                        && !self.has_valid(&compared.function)
+                        && mutable.contains(&compared.function.as_str())
+                    {
+                        advice.push(Advice {
+                            subject: compared.function.clone(),
+                            said: format!(
+                                "code names {}: define {}.valid with the inputs the model holds \
+                                 for, and formal draws inputs at its bounds",
+                                code.function.integers.join(", "),
+                                formal_code::bare(&compared.function)
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -2453,9 +2513,8 @@ impl LeanSpec {
     }
 
     fn valid_filter(&self, function: &str) -> String {
-        let valid = format!("{function}.valid");
-        if self.definitions.contains(&valid) {
-            format!(" |>.filter fun input => decide (_root_.{valid} input)")
+        if self.has_valid(function) {
+            format!(" |>.filter fun input => decide (_root_.{function}.valid input)")
         } else {
             String::new()
         }
@@ -2531,6 +2590,13 @@ impl LeanSpec {
         );
         lines.push(blanked(spec, &spec_imports));
         lines.extend(COMPARE_HELPERS.map(str::to_string));
+        if self
+            .compared
+            .iter()
+            .any(|compared| self.has_valid(&compared.function))
+        {
+            lines.push(NUMERAL_HELPERS.to_string());
+        }
         lines
     }
 
@@ -4561,7 +4627,7 @@ mod tests {
         );
         assert!(
             file.ends_with(
-                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
+                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Ring.wrap.valid), strings := [] }) |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
             ),
             "{file}"
         );
@@ -5345,6 +5411,45 @@ mod tests {
     }
 
     #[test]
+    fn code_with_a_fixed_width_integer_asks_for_valid_until_the_spec_defines_it() {
+        let rust = SMALL.replace("src/small.py", "src/small.rs");
+        let code = [(
+            "src/small.rs",
+            "fn small(n: i64) -> bool {\n    n < 60\n}\n",
+        )];
+        let dir = TempDir::new().expect("a temporary directory");
+        assert_eq!(
+            in_directory(&dir, &rust, &code).code_advice(),
+            [Advice {
+                subject: "Small.small".to_string(),
+                said: "code names i64: define small.valid with the inputs the model holds for, \
+                       and formal draws inputs at its bounds"
+                    .to_string(),
+            }]
+        );
+        let bounded = rust.replace(
+            "def below",
+            "def small.valid (n : Int) : Bool := n < 9223372036854775808\n\ndef below",
+        );
+        let dir = TempDir::new().expect("a temporary directory");
+        assert_eq!(in_directory(&dir, &bounded, &code).code_advice(), []);
+    }
+
+    #[test]
+    fn a_machine_replayed_from_code_with_fixed_width_integers_gets_no_advice_on_valid() {
+        let machine = COUNTER.replace(
+            "def step (s : State) : Action → State",
+            "/-- code: src/counter.rs step -/\ndef step (s : State) : Action → State",
+        );
+        let code = [(
+            "src/counter.rs",
+            "fn step(count: u32, reset: bool) -> u32 {\n    if reset { 0 } else { count + 1 }\n}\n",
+        )];
+        let dir = TempDir::new().expect("a temporary directory");
+        assert_eq!(in_directory(&dir, &machine, &code).code_advice(), []);
+    }
+
+    #[test]
     fn a_code_line_in_a_doc_comment_names_the_code_of_a_function() {
         let spec = with(&format!(
             "{COMPARED}\n/-- code: src/half.rs half -/ def half (n : Nat) : Nat := n / 2\ndef half.inputs : List Nat := [4]"
@@ -5478,11 +5583,34 @@ mod tests {
         .expect("it parses");
         let evaluation = spec.evaluation(&["Demo.twice"]);
         assert!(evaluation.contains(
-            "FormalDraw.inputs _root_.Demo.twice.inputs 100 |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
+            "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid), strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
         ));
         assert_ne!(
             spec.answers_key("Demo.twice"),
             with(COMPARED).expect("it parses").answers_key("Demo.twice")
+        );
+    }
+
+    #[test]
+    fn the_numerals_of_a_valid_predicate_and_their_neighbours_seed_the_drawn_inputs() {
+        let spec = with(&format!(
+            "{COMPARED}\ndef twice.valid (n : Nat) : Bool := n < 10"
+        ))
+        .expect("it parses");
+        let evaluation = spec.evaluation(&["Demo.twice"]);
+        assert!(
+            evaluation.contains("elab \"formal_numerals% \""),
+            "{evaluation}"
+        );
+        let plain = with(COMPARED).expect("it parses");
+        assert!(
+            !plain
+                .evaluation(&["Demo.twice"])
+                .contains("formal_numerals")
+        );
+        assert_eq!(
+            plain.answers_key("Demo.twice"),
+            "837aafb3879b7bcacd6e896c2e4ac2b11ee944a50ed3e85e0acd802c25366ec4"
         );
     }
 

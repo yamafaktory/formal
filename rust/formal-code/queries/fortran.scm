@@ -3,3 +3,7 @@
 (identifier) @use
 (number_literal) @number
 (string_literal) @string.quoted
+((intrinsic_type) @int.i8 (#match? @int.i8 "^(?i)integer\\s*(\\(\\s*(kind\\s*=\\s*)?1\\s*\\)|\\*\\s*1)$"))
+((intrinsic_type) @int.i16 (#match? @int.i16 "^(?i)integer\\s*(\\(\\s*(kind\\s*=\\s*)?2\\s*\\)|\\*\\s*2)$"))
+((intrinsic_type) @int.i32 (#match? @int.i32 "^(?i)integer\\s*(\\(\\s*(kind\\s*=\\s*)?4\\s*\\)|\\*\\s*4)?$"))
+((intrinsic_type) @int.i64 (#match? @int.i64 "^(?i)integer\\s*(\\(\\s*(kind\\s*=\\s*)?8\\s*\\)|\\*\\s*8)$"))

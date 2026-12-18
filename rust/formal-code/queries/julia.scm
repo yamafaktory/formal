@@ -5,3 +5,11 @@
 (integer_literal) @number
 (string_literal (content) @string)
 (character_literal) @string.quoted
+((identifier) @int.i8 (#eq? @int.i8 "Int8"))
+((identifier) @int.i16 (#eq? @int.i16 "Int16"))
+((identifier) @int.i32 (#eq? @int.i32 "Int32"))
+((identifier) @int.i64 (#any-of? @int.i64 "Int64" "Int"))
+((identifier) @int.u8 (#eq? @int.u8 "UInt8"))
+((identifier) @int.u16 (#eq? @int.u16 "UInt16"))
+((identifier) @int.u32 (#eq? @int.u32 "UInt32"))
+((identifier) @int.u64 (#any-of? @int.u64 "UInt64" "UInt"))
