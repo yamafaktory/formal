@@ -1112,6 +1112,36 @@ Properties that depend on reference equality, reflection or runtime behaviour li
 what a Lean model can express. They are classified `unverifiable`: a limit of the
 modelling, not a failed proof.
 
+### What a match with the code means
+
+A match says that the model and the code give the same answers on the inputs **formal**
+compared. Those inputs come from five places:
+
+- the spec's own `<name>.inputs`,
+- the edges of each type and 100 drawn values,
+- the code's constants and their neighbours,
+- the inputs that tell a mutant apart, and
+- the inputs where a second model answers apart.
+
+A match proves nothing about any other input. Lean proves each property of the model, so a
+property reaches the code only through the compared inputs. A match leaves out three things:
+
+- **Inputs outside the drawn range.** The drawn values stay small. A model that ignores the wrap
+  of a 64 bit integer matches code that wraps at 2^63.
+- **What the model cannot say.** An error the code raises, a side effect or a float rounding has
+  no Lean answer to compare. The lints flag division by zero and Nat subtraction.
+- **Code in other files.** The digest covers the file the `code:` line names. A change to a file
+  it imports keeps the match.
+
+When Lean proves that a second model gives the same answers as the first, the proof covers every
+input. It still concerns two models: both can misread the code in the same way.
+
+`bench/translate.py` plants 14 translation bugs in models of 8 functions, in Python, Rust and
+TypeScript, and runs the real code. The compared inputs catch 13 of them without the spec's own
+examples. The edges and draws catch 10 first, and the code's constants catch 3. The bug no input
+catches is the one above: a model of a Rust `gcd` that ignores the wrap at 2^63.
+[bench/README.md](bench/README.md#translation-bugs) gives each bug.
+
 ### What formal refuses
 
 A file that Lean accepts does not always establish its theorems. Lean accepts a theorem
@@ -1254,7 +1284,8 @@ is not the property you meant.
 ### Limitations
 
 - **The agent decides what is checked.** It can misread code, miss properties, or write
-  theorems that are true but beside the point. **formal** has no second opinion to offer.
+  theorems that are true but beside the point. A second model (`--second`) catches some of
+  those misreadings, but not one that both models share.
 - **Preconditions and assumptions can be wrong.** A proof that rests on a wrong
   assumption is not evidence about your code.
 - **Only pure logic.** **formal** excludes side effects by design.

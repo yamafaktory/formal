@@ -140,8 +140,80 @@ The sandbox has limits:
   sandbox writes only to its run folder and your Claude login, but it shares the
   network with the machine.
 
+## Translation bugs
+
+`translate.py` measures a narrower question with no agent: when a Lean model gets the code
+wrong, which inputs of `formal check` show it? It answers issue #160.
+
+Each folder of `models/` takes one of 8 functions of `vendor/`, in Python, Rust and TypeScript.
+It holds two Lean models that match the code, and the `code:` line of each names the function:
+
+- `Spec.lean`, the model under test, and
+- `Second.lean`, a second model written another way, in its own namespace.
+
+`models/seeds.toml` plants one translation bug per seed in a copy of `Spec.lean`. Each seed names
+its kind: division, rounding, overflow, string indexing, boundary or comparison. Its `witness` is
+an input where the seeded model and the code answer apart. `models/answer/` runs the real code on
+the inputs formal draws: `answer.py` for Python, `answer.ts` for TypeScript, and a small crate
+over the vendored `num-integer` for Rust.
+
+```sh
+cargo build --release --manifest-path rust/Cargo.toml -p formal-cli
+uv run bench/translate.py check    # each model matches its code, each witness shows its seed
+uv run bench/translate.py run      # appends to bench/results/translate/records.jsonl
+uv run bench/translate.py report
+```
+
+`run` measures each seed with the examples of `<name>.inputs` removed, so only the inputs formal
+adds can show the bug. It runs `formal check --inputs`, then the code, then `--answers`, once
+alone and once with `--second Second.lean`, each on a cold cache. Three probe functions with the
+same inputs and no answers tell the sources apart. One reads no code, one reads the same code,
+and one keeps only the spec's own examples. The first input where the seeded model differs counts
+for the first source that holds it:
+
+1. the edges of each type and the drawn values,
+2. the code's constants and their neighbours,
+3. the inputs that tell a mutant apart,
+4. the inputs where the second model answers apart.
+
+A record also says whether the spec's own examples alone show the bug.
+
+The run of 2026-12-18 with formal 3.3.0:
+
+| Caught by | Bugs | Share |
+|---|---|---|
+| edges and draws | 10 | 71% |
+| the code's constants | 3 | 21% |
+| inputs that tell mutants apart | 0 | 0% |
+| a second model | 0 | 0% |
+| no input | 1 | 7% |
+
+The spec's own examples alone catch 9 of the 14.
+
+| Kind | Bugs | Missed |
+|---|---|---|
+| boundary | 4 | 0 |
+| comparison | 2 | 0 |
+| division | 4 | 0 |
+| overflow | 1 | rs-gcd unbounded |
+| rounding | 2 | 0 |
+| string indexing | 1 | 0 |
+
+Every correct model matches its code. `formal check --inputs` and `--answers` take 4.0 s
+together on a cold cache, and 5.7 s with `--second`.
+
+The draws reach the inputs where truncating and floor division differ, so the division bugs need
+no Lean file per language. The code's constants show the rounding and string bugs first. The
+draws pair each edge string with the length 0 only, and the constant 2 of `pad.ts` adds the
+lengths where `😀` counts as two UTF-16 units. The rounding bug of `range` first shows at
+(-1, 0, 2), an input from the code's constants that the draws do not hold. The one bug no input shows is an overflow. A model
+of `gcd` that does not wrap at 2^63 matches the Rust code on every drawn input, because the draws
+stay small. The second model wraps, but the search for an input where the two models answer apart
+does not reach 2^63 either. The mutant inputs and the second model show no bug first in this run,
+because the draws or the constants reach each bug before them.
+
 ## The script's own tests
 
 ```sh
-uv run --with pytest pytest bench/test_bench.py
+uv run --with pytest pytest bench/test_bench.py bench/test_translate.py
 ```

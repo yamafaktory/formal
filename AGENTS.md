@@ -451,7 +451,10 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   Copy a new function from its project at a pinned commit, never write one.
 - `bench/hidden/` is what the agent never sees: the seeds and the property tests.
   `uv run bench/bench.py check` must pass after any change there.
-- `uv run --with pytest pytest bench/test_bench.py` tests the script.
+- `bench/models/` holds Lean models of vendored functions and the translation bugs
+  `bench/translate.py` plants in them. `uv run bench/translate.py check` must pass after any
+  change there.
+- `uv run --with pytest pytest bench/test_bench.py bench/test_translate.py` tests the scripts.
 
 ## Releases
 

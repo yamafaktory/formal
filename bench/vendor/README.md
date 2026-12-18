@@ -16,5 +16,5 @@ functions with their C versions. Without them, the Python code in the file is th
 code that runs, so a seeded bug in it takes effect.
 
 `cpython` holds `bisect.py`, `calendar.py`, `heapq.py` and `statistics.py` from `Lib/`.
-`es-toolkit` holds seven files from `src/array` and `src/math`. `num-integer`
-holds the crate's `Cargo.toml`, its `src/` and its licences.
+`es-toolkit` holds seven files from `src/array` and `src/math`, and `pad.ts` from
+`src/string`. `num-integer` holds the crate's `Cargo.toml`, its `src/` and its licences.
