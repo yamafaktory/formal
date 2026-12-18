@@ -204,5 +204,4 @@ jobs:
         with:
           workspaces: rust
       - run: cargo +stable build --release --locked -p formal-cli --target x86_64-unknown-linux-musl
-        working-directory: rust
-      - run: rust/target/x86_64-unknown-linux-musl/release/formal --version
+      - run: target/x86_64-unknown-linux-musl/release/formal --version
