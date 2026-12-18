@@ -52,6 +52,8 @@ fn check(case: &Path, scratch: &Path) -> (String, Option<i32>) {
         .env("FORMAL_RESULTS_DIR", scratch.join("results"));
     if case.join("answers.json").is_file() {
         command.args(["--answers", "answers.json"]);
+    } else if case.join("answer.py").is_file() {
+        command.args(["--inputs", "inputs.json"]);
     }
     if case.join("trace.json").is_file() {
         command.args(["--trace", "trace.json"]);
@@ -453,9 +455,6 @@ fn the_spec_in_the_skill_is_the_recorded_one() {
     let recorded =
         fs::read_to_string(fixtures().join("ring_omega/Ring.lean")).expect("the spec is readable");
     assert_eq!(blocks("lean")[0], recorded);
-    let answers = fs::read_to_string(fixtures().join("ring_omega/answers.json"))
-        .expect("the answers are readable");
-    assert!(SKILL.contains(answers.trim()));
 }
 
 #[test]
@@ -470,13 +469,67 @@ fn the_example_in_the_skill_holds() {
     fs::write(dir.path().join("Ring.lean"), lean[0]).expect("writable");
     fs::write(proofs.join("in_range.lean"), lean[1]).expect("writable");
     fs::copy(
-        fixtures().join("ring_omega/answers.json"),
-        dir.path().join("answers.json"),
+        fixtures().join("ring_omega/ring.py"),
+        dir.path().join("ring.py"),
     )
     .expect("writable");
+    fs::write(dir.path().join("answer.py"), blocks("python")[0]).expect("writable");
     let scratch = tempfile::tempdir().expect("a temporary directory");
+    let (report, _) = check(dir.path(), scratch.path());
+    assert!(dir.path().join("inputs.json").is_file(), "{report}");
+    let ran = Command::new("python3")
+        .current_dir(dir.path())
+        .arg("answer.py")
+        .output()
+        .expect("python runs");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let read = |path: PathBuf| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(path).expect("readable")).expect("JSON")
+    };
+    assert_eq!(
+        read(dir.path().join("answers.json")),
+        read(fixtures().join("ring_omega/answers.json"))
+    );
     let (report, code) = check(dir.path(), scratch.path());
     assert_eq!(code, Some(0), "{report}");
+}
+
+#[test]
+fn stale_answers_still_let_the_inputs_be_written() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::copy(
+        fixtures().join("ring_omega/Ring.lean"),
+        dir.path().join("Ring.lean"),
+    )
+    .expect("writable");
+    fs::write(dir.path().join("answers.json"), r#"{"Ring.wrap": [1]}"#).expect("writable");
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    let output = Command::new(env!("CARGO_BIN_EXE_formal"))
+        .current_dir(dir.path())
+        .args([
+            "check",
+            "Ring.lean",
+            "--answers",
+            "answers.json",
+            "--inputs",
+            "inputs.json",
+        ])
+        .env("PROOF_CACHE_DIR", scratch.path().join("cache"))
+        .env("FORMAL_RESULTS_DIR", scratch.path().join("results"))
+        .output()
+        .expect("formal runs");
+    assert!(
+        dir.path().join("inputs.json").is_file(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

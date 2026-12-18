@@ -159,13 +159,13 @@ fn check(
         .map_err(|_| "the session lock is poisoned".to_string())?;
     session.weigh(&state.runner, &state.cache);
 
+    if let Some(file) = paths.inputs {
+        write_inputs(&session, file)?;
+    }
     let comparison = answers
         .map(|answers| session.compare(&answers))
         .transpose()
         .map_err(|e| e.to_string())?;
-    if let Some(file) = paths.inputs {
-        write_inputs(&session, file)?;
-    }
     let traced = recorded
         .map(|recorded| {
             let spec = session

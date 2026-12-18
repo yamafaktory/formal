@@ -114,7 +114,9 @@ def wrap(index, size):
 
 **The spec.** The agent models the function in Lean and states the property. The
 `code:` line names the code that the model describes. `wrap.inputs` lists the inputs on
-which **formal** compares the two. Lean's `%` on `Int` looks like the obvious model:
+which **formal** compares the two. **formal** adds edge values and inputs that Plausible draws.
+Python's `%` raises on a size of 0, so `wrap.valid` keeps the inputs that the code accepts.
+Lean's `%` on `Int` looks like the obvious model:
 
 ```lean
 namespace Ring
@@ -124,6 +126,8 @@ def wrap (input : Int × Int) : Int := input.1 % input.2
 
 def wrap.inputs : List (Int × Int) :=
   [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
+
+def wrap.valid (input : Int × Int) : Bool := input.2 != 0
 
 def in_range : Prop :=
   ∀ index size : Int, 0 < size → 0 ≤ wrap (index, size) ∧ wrap (index, size) < size
@@ -140,28 +144,30 @@ curl -s -X POST localhost:1337/session -H 'content-type: application/json' \
 
 ```json
 {
-  "session_id": "c4a8585c…", "cached": [], "work": ["Ring.in_range"], "complete": false, "stale": [],
+  "session_id": "ee32e1a0…", "cached": [], "work": ["Ring.in_range"], "complete": false, "stale": [],
   "compare": [{
     "function": "Ring.wrap", "code": "ring.py wrap",
-    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3]]
+    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3], [0, 1], [0, -1], [0, 2], …]
   }],
   "refuted": [], "bounded": [], "not_inductive": [], "inductive_together": []
 }
 ```
 
-**The comparison.** The agent runs `wrap` from `ring.py` on each input and sends the
-answers:
+The session lists 97 inputs, cut short here. The listed ones come first.
+
+**The comparison.** The agent runs `wrap` from `ring.py` on each input with a short script,
+and sends the answers:
 
 ```sh
 curl -s -X POST localhost:1337/session/$SID/compare -H 'content-type: application/json' \
-  -d '{"answers": {"Ring.wrap": [1, 2, 0, -2, -1]}}'
+  -d @answers.json
 ```
 
 ```json
 { "matched": [], "differed": [{ "function": "Ring.wrap", "input": [7, -3], "spec": 1, "code": -2 }] }
 ```
 
-Two answers differ, and **formal** names the first, so the model is wrong. Python's `%` takes the sign of the divisor.
+The answers differ, and **formal** names the first input where they do, so the model is wrong. Python's `%` takes the sign of the divisor.
 Lean's `%` on `Int` is non-negative whenever the divisor is not zero. A proof about this
 model would hold and say nothing about `ring.py`. The agent changes the model to
 `Int.fmod`, Lean's floor modulo, which matches Python:
@@ -170,7 +176,7 @@ model would hold and say nothing about `ring.py`. The agent changes the model to
 def wrap (input : Int × Int) : Int := Int.fmod input.1 input.2
 ```
 
-In a new session, the same answers match:
+In a new session on the corrected spec, the same answers match:
 
 ```json
 { "matched": ["Ring.wrap"], "differed": [] }
@@ -232,19 +238,19 @@ it in the cache:
 
 ```json
 {
-  "session_id": "9a1a53e4…",
+  "session_id": "1c47f91a…",
   "cached": [{ "id": "Ring.in_range", "description": "", "kind": "spec", "assumptions": [] }],
   "work": [], "complete": true, "stale": [],
   "compare": [{
     "function": "Ring.wrap", "code": "ring.py wrap",
-    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3]]
+    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3], [0, 1], [0, -1], [0, 2], …]
   }],
   "refuted": [], "bounded": [], "not_inductive": [], "inductive_together": []
 }
 ```
 
 The comparison and the proof check different things. The comparison holds the model to
-the code, on the listed inputs. The proof holds the property to the model, for every
+the code, on the inputs **formal** compared. The proof holds the property to the model, for every
 input.
 
 ## Using formal from an agent
@@ -550,8 +556,18 @@ def rstrip (s : List Char) : List Char := (s.reverse.dropWhile isSpace).reverse
 def rstrip.inputs : List (List Char) := words 4
 ```
 
-**formal** evaluates the inputs in Lean when the session opens. The session lists each such
-function under `compare`, with its inputs as JSON. Inputs and answers cross through
+**formal** evaluates the inputs in Lean when the session opens. It adds to the listed inputs:
+
+- edge values of each type: 0, ±1 and ±2, empty and one element lists, and text with a
+  tab, a newline and characters outside ASCII,
+- 100 inputs that Plausible draws from a fixed seed, for each type it can draw.
+
+A pair takes the edge values of each side with the default value of the other side. An input
+that appears twice is compared once. `def <name>.valid : <Input> → Bool` keeps only the
+inputs it holds for. Define it when the code accepts fewer inputs than the model: `%` in
+Python raises on a divisor of 0.
+
+The session lists each such function under `compare`, with its inputs as JSON. Inputs and answers cross through
 Lean's `ToJson`, and a `List Char` crosses as a JSON string. Core Lean has instances for
 `Nat`, `Int`, `Bool`, `String`, lists, pairs and options. A spec cannot name `Lean`, so it
 cannot add an instance for a type of its own.

@@ -123,7 +123,7 @@ syntax (name := formalMutate) "#formal_mutate " ident : command
   for h : k in [0:sites.size] do
     unless ← define f k do continue
     let label := s!"formal-mutant {f}\x1f{k}\x1f{sites[k]}\x1f"
-    let inputs := mkIdent (`_root_ ++ f ++ `inputs)
+    let inputs := mkIdent (`_root_ ++ f ++ `formal_drawn)
     let mutant := mkIdent (`_root_ ++ mutantName f k)
     try
       elabCommand (← `(command|

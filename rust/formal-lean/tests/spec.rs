@@ -147,16 +147,16 @@ fn the_rust_answers_what_each_spec_answers() {
     assert_eq!(
         counts,
         [
-            ("ProofCache.normaliseCode", 54_241),
+            ("ProofCache.normaliseCode", 54_337),
             ("ProofCache.isWordChar", 1_112_064),
-            ("ProofCache.normaliseFormal", 22_643),
-            ("ProofCache.normaliseKind", 4_681),
+            ("ProofCache.normaliseFormal", 22_740),
+            ("ProofCache.normaliseKind", 4_778),
             ("Pystr.isSpace", 1_112_064),
-            ("Pystr.rstrip", 54_241),
-            ("Pystr.strip", 54_241),
-            ("Pystr.splitlines", 54_241),
+            ("Pystr.rstrip", 54_337),
+            ("Pystr.strip", 54_337),
+            ("Pystr.splitlines", 54_337),
             ("Verifier.isWhitespace", 1_112_064),
-            ("Verifier.replaceProofOn", 16_105),
+            ("Verifier.replaceProofOn", 16_216),
         ]
     );
     assert!(differences.is_empty(), "{}", differences.join("\n"));
