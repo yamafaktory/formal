@@ -1,5 +1,7 @@
 # formal
 
+[![Spark](https://spark.entire.vc/badges/yamafaktory-formal/spark.svg?style=flat&theme=orange&metric=none)](https://spark.entire.vc/tools/yamafaktory-formal?utm_source=github&utm_medium=readme&utm_campaign=badge&utm_content=flat-orange-none)
+
 [![Checks](https://github.com/yamafaktory/formal/actions/workflows/checks.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/checks.yml)
 [![macOS](https://github.com/yamafaktory/formal/actions/workflows/macos.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos.yml)
 [![macOS binaries](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml)
