@@ -74,7 +74,7 @@ pub(crate) const MODULES: [(&str, &str); 7] = [
     (MODULE, MODULE_SOURCE),
     (CHECK_MODULE, CHECK_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),
-    ("FormalMutate", include_str!("../lean/FormalMutate.lean")),
+    ("FormalMutate", formal_core::lean_spec::MUTATE_SOURCE),
     ("FormalFinite", include_str!("../lean/FormalFinite.lean")),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
     ("FormalWalk", formal_core::lean_spec::WALK_SOURCE),

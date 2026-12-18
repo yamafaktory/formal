@@ -54,6 +54,8 @@ const DRAW_IMPORT: &str = "Plausible";
 
 const DRAWS: u32 = 100;
 
+const POOL: u32 = 1_000;
+
 const DRAW_HELPERS: &str = "namespace FormalDraw
 class Edges (α : Type) where
   edges : List α
@@ -68,19 +70,34 @@ instance {α : Type} [Edges α] : Edges (Option α) := ⟨none :: (Edges.edges (
 instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Edges (α × β) :=
   ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·))⟩
 class Draw (α : Type) where
-  draw : Nat → List α
-instance (priority := low) {α : Type} : Draw α := ⟨fun _ => []⟩
-instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n => (List.range n).filterMap fun i =>
+  draw : Nat → Nat → List α
+instance (priority := low) {α : Type} : Draw α := ⟨fun _ _ => []⟩
+instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (List.range n).filterMap fun i =>
   let drawn := StateT.run (Plausible.Arbitrary.arbitrary : Plausible.Gen α) (ULift.up (mkStdGen i))
-  match ReaderT.run drawn ⟨i % 50⟩ with
+  match ReaderT.run drawn ⟨i % size⟩ with
   | Except.ok (a, _) => some a
   | Except.error _ => none⟩
-def inputs {α : Type} [Lean.ToJson α] [Edges α] [Draw α] (listed : List α) (n : Nat) : List α :=
-  let all := listed ++ Edges.edges ++ Draw.draw n
+def inputs {α : Type} [Lean.ToJson α] [Edges α] [Draw α] (listed : List α) (n : Nat)
+    (size : Nat := 50) : List α :=
+  let all := listed ++ Edges.edges ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
   kept.2.reverse
+def separated {α β : Type} [Lean.ToJson α] [Lean.ToJson β] (f : α → β)
+    (mutants : List (Nat × (α → β))) (drawn : List α) (pool : Unit → List α) : Lean.Json :=
+  let key (g : α → β) (x : α) := (Lean.toJson (g x)).compress
+  let answers := drawn.map (key f)
+  let left := mutants.filter fun (_, m) => (drawn.zip answers).all fun (x, a) => key m x == a
+  let pool := if left.isEmpty then [] else (pool ()).map fun x => (x, key f x)
+  let (added, same) := left.foldl (init := ([], ([] : List Nat)))
+    fun (added, same) (k, m) =>
+      if added.any (fun (x, a) => key m x != a) then (added, same)
+      else match pool.find? (fun (x, a) => key m x != a) with
+        | some p => (added ++ [p], same)
+        | none => (added, same ++ [k])
+  Lean.Json.mkObj [(\"added\", Lean.toJson (added.map fun (x, _) => (x, f x))),
+    (\"same\", Lean.toJson same)]
 end FormalDraw";
 
 const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
@@ -88,6 +105,8 @@ const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 const MUTATION_IMPORT: &str = "FormalMutate";
 
 const MUTANT_MARK: &str = "formal-mutant ";
+
+const SEPARATE_MARK: &str = "formal-separate";
 
 const LINT_MARK: &str = "formal-lint ";
 
@@ -128,6 +147,10 @@ const EXPLORATION_IMPORT: &str = "FormalWalk";
 /// loop and the search for a state. formal compiles it once, and each file that walks a machine
 /// imports it.
 pub const WALK_SOURCE: &str = include_str!("../lean/FormalWalk.lean");
+
+/// The module that changes one operation or numeral of a compared function at a time, and
+/// searches for an input that tells each change apart when the drawn inputs do not.
+pub const MUTATE_SOURCE: &str = include_str!("../lean/FormalMutate.lean");
 
 const EXPLORATION_MARK: &str = "formal-bounded";
 
@@ -809,6 +832,27 @@ pub struct Evaluated {
     pub inputs: Vec<serde_json::Value>,
     /// The spec's answer to each input, in the same order.
     pub answers: Vec<serde_json::Value>,
+    /// The changes of the function that no input formal found tells apart, by index, when the
+    /// search answered.
+    #[serde(default)]
+    pub same: Option<Vec<u32>>,
+}
+
+/// What the search for inputs that tell changes apart found for one function.
+#[derive(Debug, serde::Deserialize)]
+pub struct Separated {
+    /// Each input it added, with the spec's answer.
+    pub added: Vec<(serde_json::Value, serde_json::Value)>,
+    /// The changes no input tells apart, by index.
+    pub same: Vec<u32>,
+}
+
+/// What the separation file printed for `function`, when it printed one line that reads.
+#[must_use]
+pub fn read_separation(function: &str, printed: &[&str]) -> Option<Separated> {
+    let mark = format!("{SEPARATE_MARK} {function} ");
+    let line = printed.iter().find_map(|line| line.strip_prefix(&mark))?;
+    serde_json::from_str(line.trim_end()).ok()
 }
 
 /// A compared function with one operation or numeral changed, and its answers on the inputs.
@@ -2148,25 +2192,51 @@ impl LeanSpec {
             .chain(walk)
             .chain(replay)
             .chain(std::iter::once(self.drawn_line(function)))
+            .chain(std::iter::once(self.separate_line(function)))
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_answers_key(&self.key_source(), &COMPARE_HELPERS.join("\n"), &command)
+        let helpers = format!("{}\n{MUTATE_SOURCE}", COMPARE_HELPERS.join("\n"));
+        lean_spec_answers_key(&self.key_source(), &helpers, &command)
     }
 
     fn drawn_line(&self, function: &str) -> String {
         if !self.replay_lines(function).is_empty() {
             return format!("def _root_.{function}.formal_drawn := _root_.{function}.inputs");
         }
+        format!(
+            "open FormalCompare in def _root_.{function}.formal_drawn := \
+             FormalDraw.inputs _root_.{function}.inputs {DRAWS}{}",
+            self.valid_filter(function)
+        )
+    }
+
+    fn valid_filter(&self, function: &str) -> String {
         let valid = format!("{function}.valid");
-        let filter = if self.definitions.contains(&valid) {
+        if self.definitions.contains(&valid) {
             format!(" |>.filter fun input => decide (_root_.{valid} input)")
         } else {
             String::new()
-        };
+        }
+    }
+
+    fn separate_line(&self, function: &str) -> String {
         format!(
-            "open FormalCompare in def _root_.{function}.formal_drawn := \
-             FormalDraw.inputs _root_.{function}.inputs {DRAWS}{filter}"
+            "#formal_separate {function} (fun _ => FormalDraw.inputs [] {POOL} {POOL}{})",
+            self.valid_filter(function)
         )
+    }
+
+    /// The file that searches, for each of `functions`, an input that tells apart each change
+    /// the drawn inputs give the function's answers. Each function prints one line:
+    /// [`SEPARATE_MARK`], the function, and what [`read_separation`] reads.
+    #[must_use]
+    pub fn separation(&self, functions: &[&str]) -> String {
+        let mut lines = self.compare_prelude(Some(MUTATION_IMPORT));
+        for function in functions {
+            lines.push(self.drawn_line(function));
+            lines.push(self.separate_line(function));
+        }
+        format!("{}\n", lines.join("\n"))
     }
 
     fn replay_lines(&self, function: &str) -> Vec<String> {
@@ -4046,6 +4116,7 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
                 code: code.clone(),
                 inputs,
                 answers,
+                same: None,
             })
         })
         .collect()
@@ -4810,6 +4881,13 @@ mod tests {
         assert!(evaluation.contains(
             "end FormalDraw\nopen FormalCompare in def _root_.Demo.twice.formal_drawn := FormalDraw.inputs _root_.Demo.twice.inputs 100\nopen FormalCompare in\n#eval"
         ));
+        let separation = spec.separation(&["Demo.twice"]);
+        assert!(separation.starts_with(
+            "import Lean.Data.Json\nimport Plausible\nimport FormalMutate\nnamespace Demo"
+        ));
+        assert!(separation.ends_with(
+            "end FormalDraw\nopen FormalCompare in def _root_.Demo.twice.formal_drawn := FormalDraw.inputs _root_.Demo.twice.inputs 100\n#formal_separate Demo.twice (fun _ => FormalDraw.inputs [] 1000 1000)\n"
+        ));
         assert!(evaluation.ends_with(
             "(Lean.toJson ((_root_.Demo.twice.formal_drawn).map fun input => (input, _root_.Demo.twice input))).compress)\n"
         ));
@@ -4855,6 +4933,7 @@ mod tests {
                 code: "src/double.rs double".to_string(),
                 inputs: vec![0.into(), 1.into()],
                 answers: vec![0.into(), 2.into()],
+                same: None,
             }]
         );
     }
@@ -4866,6 +4945,7 @@ mod tests {
             code: "src/double.rs double".to_string(),
             inputs: vec![0.into(), 1.into(), 2.into()],
             answers: vec![0.into(), 2.into(), 4.into()],
+            same: None,
         };
         assert_eq!(
             evaluated.first_difference(&[0.into(), 2.into(), 4.into()]),

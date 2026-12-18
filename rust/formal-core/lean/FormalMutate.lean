@@ -110,19 +110,24 @@ partial def lint (guards : List Expr) (e : Expr) : MetaM (Array String) := do
     return found
   | _ => return #[]
 
+def defineAll (f : Name) (value : Expr) : CommandElabM (Array (Nat × String)) := do
+  let (sites, _) ← liftTermElabM (mutate value none)
+  let mut defined := #[]
+  for h : k in [0:sites.size] do
+    if ← define f k then defined := defined.push (k, sites[k])
+  return defined
+
 syntax (name := formalMutate) "#formal_mutate " ident : command
 
 @[command_elab formalMutate] def elabMutate : CommandElab := fun stx => do
   let f := stx[1].getId
   let some ci := (← getEnv).find? f | throwError "unknown {f}"
   let some value := ci.value? | throwError "{f} has no value"
-  let (sites, _) ← liftTermElabM (mutate value none)
   let lints ← liftTermElabM (lint [] value)
   for said in lints.toList.eraseDups do
     logInfo m!"formal-lint {f}\x1f{said}"
-  for h : k in [0:sites.size] do
-    unless ← define f k do continue
-    let label := s!"formal-mutant {f}\x1f{k}\x1f{sites[k]}\x1f"
+  for (k, said) in ← defineAll f value do
+    let label := s!"formal-mutant {f}\x1f{k}\x1f{said}\x1f"
     let inputs := mkIdent (`_root_ ++ f ++ `formal_drawn)
     let mutant := mkIdent (`_root_ ++ mutantName f k)
     try
@@ -130,6 +135,22 @@ syntax (name := formalMutate) "#formal_mutate " ident : command
         open $(mkIdent `FormalCompare):ident in
         #eval IO.println ($(quote label) ++ (Lean.toJson (($inputs).map $mutant)).compress)))
     catch _ => pure ()
+
+syntax (name := formalSeparate) "#formal_separate " ident term : command
+
+@[command_elab formalSeparate] def elabSeparate : CommandElab := fun stx => do
+  let f := stx[1].getId
+  let some ci := (← getEnv).find? f | return
+  let some value := ci.value? | return
+  let mutants ← (← defineAll f value).mapM fun (k, _) =>
+    `(($(quote k), $(mkIdent (`_root_ ++ mutantName f k))))
+  let label := s!"formal-separate {f} "
+  let drawn := mkIdent (`_root_ ++ f ++ `formal_drawn)
+  let pool : Term := ⟨stx[2]⟩
+  elabCommand (← `(command|
+    open $(mkIdent `FormalCompare):ident in
+    #eval IO.println ($(quote label) ++ ($(mkIdent `FormalDraw.separated) $(mkIdent (`_root_ ++ f))
+      [$mutants,*] $drawn $pool).compress)))
 
 def weakName (p : Name) (n : Nat) : Name := p ++ Name.mkSimple s!"formal_weak_{n}"
 
