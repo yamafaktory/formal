@@ -10,7 +10,10 @@
 //! cache hit for a later run, and the reverse.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
     path::Path,
     sync::{
         Arc,
@@ -31,6 +34,7 @@ use formal_core::{
     lean_spec::{
         Advice,
         Answer,
+        Apart,
         Bound,
         Broken,
         Clauses,
@@ -43,13 +47,16 @@ use formal_core::{
         Mutant,
         Mutation,
         NATIVE_BUDGET,
+        Pair,
         RANKED_STATES,
         Ranking,
         Refutation,
         STATE_BUDGET,
         Search,
+        Second,
         Traced,
         WALK_SOURCE,
+        read_apart,
         read_evaluation,
         read_exploration,
         read_induction,
@@ -367,6 +374,20 @@ pub struct Session {
     pub too_weak: Vec<Advice>,
     /// The operations of compared functions that Lean defines where the code may not.
     pub lints: Vec<Advice>,
+    /// Each function of a second model formal compared with a function of this one, and what it
+    /// found.
+    pub paired: Vec<(Pair, SecondModel)>,
+}
+
+/// What formal found when it compared a function of this model with one of a second model.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SecondModel {
+    /// Lean proves that the two answer the same on every input.
+    Proved,
+    /// The search ran, with the inputs where the two answer apart.
+    Searched(Apart),
+    /// The search gave no answer.
+    Unanswered,
 }
 
 const MUTANTS_SEARCHED: usize = 8;
@@ -819,7 +840,7 @@ impl Session {
                     .compared
                     .iter()
                     .any(|compared| compared.function == *function && compared.unchanged());
-                if let Some(key) = lean_spec.match_key(function).filter(|_| unchanged) {
+                if let Some(key) = self.match_key(function).filter(|_| unchanged) {
                     cache.save(&key, &serde_json::json!({ "matched": matched }));
                 }
             }
@@ -833,8 +854,83 @@ impl Session {
         Ok(comparison)
     }
 
+    /// Compare each function of this model with the function of `second` that names the same
+    /// code, where `proved` lists the properties of `second` that Lean proves. Each input where
+    /// the two answer apart joins the inputs of this model's function, so the code's answer says
+    /// which model is wrong.
+    pub fn pair<V: Verifier>(
+        &mut self,
+        verifier: &V,
+        cache: &ProofCache,
+        second: &Second,
+        proved: &[String],
+    ) {
+        let Some(spec) = &self.lean_spec else {
+            return;
+        };
+        let searched: Vec<&Pair> = second
+            .pairs
+            .iter()
+            .filter(|pair| !proved.contains(&pair.id))
+            .collect();
+        let file = spec.apart(second, &searched);
+        let key = versioned(&second.spec, "apart", &file);
+        let found: BTreeMap<String, Apart> = cache.load(&key).unwrap_or_else(|| {
+            let said = if searched.is_empty() {
+                Vec::new()
+            } else {
+                verifier.verify(&file, Some(SEPARATION_TIMEOUT)).printed()
+            };
+            let said: Vec<&str> = said.iter().map(String::as_str).collect();
+            let found: BTreeMap<String, Apart> = searched
+                .iter()
+                .filter_map(|pair| Some((pair.first.clone(), read_apart(&pair.first, &said)?)))
+                .collect();
+            cache.save(&key, &found);
+            found
+        });
+        self.paired = second
+            .pairs
+            .iter()
+            .map(|pair| {
+                let found = match found.get(&pair.first) {
+                    _ if proved.contains(&pair.id) => SecondModel::Proved,
+                    Some(apart) => SecondModel::Searched(apart.clone()),
+                    None => SecondModel::Unanswered,
+                };
+                (pair.clone(), found)
+            })
+            .collect();
+        for (pair, found) in &self.paired {
+            let (SecondModel::Searched(apart), Some(evaluated)) = (
+                found,
+                self.evaluated
+                    .iter_mut()
+                    .find(|evaluated| evaluated.function == pair.first),
+            ) else {
+                continue;
+            };
+            for (input, answer, _) in &apart.apart {
+                if !evaluated.inputs.contains(input) {
+                    evaluated.inputs.push(input.clone());
+                    evaluated.answers.push(answer.clone());
+                }
+            }
+        }
+    }
+
+    fn match_key(&self, function: &str) -> Option<String> {
+        let evaluated = self
+            .evaluated
+            .iter()
+            .find(|evaluated| evaluated.function == function)?;
+        self.lean_spec
+            .as_ref()?
+            .match_key(function, &evaluated.inputs)
+    }
+
     /// The compared functions whose last comparison with the same spec and the same file of
-    /// code matched, while that file still reads the same.
+    /// code matched on the same inputs, while that file still reads the same.
     #[must_use]
     pub fn kept(&self, cache: &ProofCache) -> Vec<&str> {
         let Some(lean_spec) = &self.lean_spec else {
@@ -846,7 +942,7 @@ impl Session {
             .filter(|compared| compared.unchanged())
             .map(|compared| compared.function.as_str())
             .filter(|function| {
-                lean_spec.match_key(function).is_some_and(|key| {
+                self.match_key(function).is_some_and(|key| {
                     cache
                         .load::<serde_json::Value>(&key)
                         .is_some_and(|last| last["matched"] == true)
@@ -2392,6 +2488,7 @@ impl Sessions {
             too_few: Vec::new(),
             too_weak: Vec::new(),
             lints: Vec::new(),
+            paired: Vec::new(),
         };
 
         for spec in session.specs.clone() {

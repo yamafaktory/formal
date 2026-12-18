@@ -11,6 +11,8 @@ use formal_core::{
     lean_spec::{
         Advice,
         LeanSpec,
+        Pair,
+        Second,
     },
     lean_text::{
         blank_comments,
@@ -33,7 +35,9 @@ use formal_service::{
         CompareError,
         Comparison,
         Origin,
+        SecondModel,
         Session,
+        Sessions,
         Step,
         TraceCheck,
         TraceError,
@@ -72,6 +76,7 @@ pub(crate) struct Paths<'a> {
     pub(crate) answers: Option<&'a Path>,
     pub(crate) inputs: Option<&'a Path>,
     pub(crate) trace: Option<&'a Path>,
+    pub(crate) second: Option<&'a Path>,
 }
 
 fn writes_core_files(source: &str) -> bool {
@@ -136,6 +141,7 @@ fn check(
     spec: LeanSpec,
 ) -> Result<(String, bool), String> {
     let path = spec.files[0].clone();
+    let second = second_of(&spec, paths.second)?;
     let answers = paths.answers.map(read_answers).transpose()?;
     let recorded = paths.trace.map(read_traces).transpose()?;
     let layout: Vec<(String, PathBuf)> = spec
@@ -158,6 +164,9 @@ fn check(
         .lock()
         .map_err(|_| "the session lock is poisoned".to_string())?;
     session.weigh(&state.runner, &state.cache);
+    if let Some(second) = &second {
+        session.pair(&state.runner, &state.cache, second, &equal(state, second)?);
+    }
 
     if let Some(file) = paths.inputs {
         write_inputs(&session, file)?;
@@ -398,6 +407,36 @@ fn render(
     lines.join("\n")
 }
 
+fn second_of(spec: &LeanSpec, second: Option<&Path>) -> Result<Option<Second>, String> {
+    second
+        .map(|second| {
+            spec.second(&approve::load(second)?)
+                .map_err(|e| e.to_string())
+        })
+        .transpose()
+}
+
+fn equal(state: &AppState, second: &Second) -> Result<Vec<String>, String> {
+    let joint = Sessions::default()
+        .open_spec(&state.runner, &state.cache, second.spec.clone())
+        .map_err(|e| format!("the two models do not compose: {e}"))?;
+    let mut joint = joint
+        .lock()
+        .map_err(|_| "the session lock is poisoned".to_string())?;
+    let open: Vec<String> = joint
+        .work_ids()
+        .into_iter()
+        .filter(|id| joint.refuted.iter().all(|refuted| refuted.id != *id))
+        .map(String::from)
+        .collect();
+    joint.prove(
+        &Checker::new(&state.runner, state.table),
+        &state.cache,
+        &open,
+    );
+    Ok(joint.cached_ids().into_iter().map(String::from).collect())
+}
+
 fn traced_lines(check: &TraceCheck) -> Vec<String> {
     let mut lines: Vec<(usize, String)> = check
         .allowed
@@ -547,9 +586,50 @@ fn compared(
             ));
         }
         advise(&code, name, lines);
+        let paired = session.paired.iter().find(|(pair, _)| pair.first == *name);
+        if let Some((pair, found)) = paired {
+            lines.push(format!("  {}", second_line(pair, found, matched || kept)));
+        }
         advise(&session.lints, name, lines);
         advise(&session.too_few, name, lines);
+        if paired.is_none() && session.too_few.iter().any(|advice| advice.subject == *name) {
+            lines.push(
+                "  a second model, written from the code alone, can find such inputs: ask the \
+                 user, then use --second"
+                    .to_string(),
+            );
+        }
     }
+}
+
+fn second_line(pair: &Pair, found: &SecondModel, matched: bool) -> String {
+    let second = &pair.second;
+    let apart = match found {
+        SecondModel::Proved => {
+            return format!("{second} answers the same on every input: Lean proves it");
+        }
+        SecondModel::Unanswered => {
+            return format!("the search for an input where {second} answers apart gave no answer");
+        }
+        SecondModel::Searched(apart) => apart,
+    };
+    let Some((input, first, other)) = apart.apart.first() else {
+        return format!(
+            "{second} answers the same on {} inputs, and Lean does not prove it on all",
+            apart.tried
+        );
+    };
+    let count = apart.apart.len();
+    let decided = if matched {
+        format!("the code answers {first} too, so {second} is wrong there")
+    } else {
+        "the code's answer says which one is wrong".to_string()
+    };
+    format!(
+        "{second} answers {other} at {input}, where this spec answers {first} ({count} of {} \
+         inputs answer apart): {decided}",
+        apart.tried
+    )
 }
 
 fn advise(advice: &[Advice], subject: &str, lines: &mut Vec<String>) {
@@ -599,9 +679,11 @@ mod tests {
 
     use formal_core::{
         lean_spec::{
+            Apart,
             Bound,
             Difference,
             Evaluated,
+            Pair,
             Refutation,
         },
         property::PropertySpec,
@@ -668,6 +750,7 @@ mod tests {
             too_few: Vec::new(),
             too_weak: Vec::new(),
             lints: Vec::new(),
+            paired: Vec::new(),
         }
     }
 
@@ -1053,6 +1136,7 @@ mod tests {
                     answers: None,
                     inputs: None,
                     trace: None,
+                    second: None,
                 },
                 approve::load(&spec).expect("the spec loads"),
             )
@@ -1153,11 +1237,22 @@ mod tests {
             report.contains(
                 "\n  too weak: no counterexample when R.wrap uses `Int.fmod` for `%`\n✓ R.wrap  matches ring.py \
                  wrap\n  `%` with no guard that the divisor is not 0\n  inputs too few: `Int.fmod` \
-                 for `%` gives the same answers\n"
+                 for `%` gives the same answers\n  a second model, written from the code alone, can \
+                 find such inputs: ask the user, then use --second\n"
             ),
             "{report}"
         );
         assert!(passed(&session, &comparison));
+        session.paired.push((
+            Pair {
+                first: "R.wrap".to_string(),
+                second: "S.wrap".to_string(),
+                id: "FormalSecond.wrap".to_string(),
+            },
+            SecondModel::Proved,
+        ));
+        let report = render(&session, &[], &comparison, None, &[], None);
+        assert!(!report.contains("a second model"), "{report}");
     }
 
     #[test]
@@ -1174,6 +1269,36 @@ mod tests {
             "✓ R.wrap  matches ring.py wrap\n0 of 0 properties hold, 1 of 1 functions match the code"
         );
         assert!(passed(&session, &comparison));
+    }
+
+    #[test]
+    fn a_second_model_says_whether_lean_proves_it_equal_or_where_it_answers_apart() {
+        let pair = Pair {
+            first: "Small.small".to_string(),
+            second: "Other.small".to_string(),
+            id: "FormalSecond.small".to_string(),
+        };
+        let searched = |apart| SecondModel::Searched(Apart { apart, tried: 1029 });
+        let at_60 = (json!(60), json!(false), json!(true));
+        let lines = [
+            second_line(&pair, &SecondModel::Proved, true),
+            second_line(&pair, &searched(Vec::new()), true),
+            second_line(&pair, &SecondModel::Unanswered, true),
+            second_line(&pair, &searched(vec![at_60.clone()]), true),
+            second_line(&pair, &searched(vec![at_60.clone(), at_60]), false),
+        ];
+        assert_eq!(
+            lines,
+            [
+                "Other.small answers the same on every input: Lean proves it",
+                "Other.small answers the same on 1029 inputs, and Lean does not prove it on all",
+                "the search for an input where Other.small answers apart gave no answer",
+                "Other.small answers true at 60, where this spec answers false (1 of 1029 inputs \
+                 answer apart): the code answers false too, so Other.small is wrong there",
+                "Other.small answers true at 60, where this spec answers false (2 of 1029 inputs \
+                 answer apart): the code's answer says which one is wrong",
+            ]
+        );
     }
 
     #[test]

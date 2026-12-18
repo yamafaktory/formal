@@ -1117,7 +1117,10 @@ mod on_a_lean_spec {
 mod comparing {
     use std::fs;
 
-    use formal_service::session::CompareError;
+    use formal_service::session::{
+        CompareError,
+        SecondModel,
+    };
     use serde_json::{
         Value,
         json,
@@ -1353,6 +1356,96 @@ mod comparing {
         assert_eq!(
             (&difference.input, &difference.spec, &difference.code),
             (&json!(1), &json!(2), &json!(1))
+        );
+    }
+
+    fn paired(dir: &TempDir) -> (formal_core::lean_spec::Second, ProofCache) {
+        let code = dir.path().join("src/double.rs");
+        fs::create_dir_all(code.parent().expect("a directory")).expect("created");
+        fs::write(&code, "fn double(n: u64) -> u64 {\n    2 * n\n}\n").expect("written");
+        let other = dir.path().join("Twice.lean");
+        fs::write(
+            &other,
+            SPEC.replace("Demo", "Twice")
+                .replace("n + n", "2 * n + n / 7"),
+        )
+        .expect("written");
+        let second = lean_spec(dir)
+            .second(&LeanSpec::load(other.to_str().expect("text")).expect("it loads"))
+            .expect("the models pair");
+        (second, cache(dir))
+    }
+
+    fn opened(cache: &ProofCache, dir: &TempDir) -> Session {
+        let session = Sessions::default()
+            .open_spec(&evaluating(), cache, lean_spec(dir))
+            .expect("Lean evaluates the spec");
+        session.lock().expect("a fresh session").clone()
+    }
+
+    const APART: &str = "formal-apart Demo.double {\"apart\":[[7,14,15]],\"tried\":1029}\n";
+
+    #[test]
+    fn each_input_where_a_second_model_answers_apart_joins_the_inputs_the_code_answers() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (second, cache) = paired(&dir);
+        let mut session = opened(&cache, &dir);
+        session
+            .compare(&cache, &answers(&[json!(0), json!(2), json!(4)]))
+            .expect("the function is compared");
+        assert_eq!(session.kept(&cache), ["Demo.double"]);
+        session.pair(&printing(APART), &cache, &second, &[]);
+        assert_eq!(
+            session.evaluated[0].inputs,
+            [json!(0), json!(1), json!(2), json!(7)]
+        );
+        assert_eq!(
+            session.evaluated[0].answers,
+            [json!(0), json!(2), json!(4), json!(14)]
+        );
+        assert_eq!(session.kept(&cache), Vec::<&str>::new());
+        session
+            .compare(&cache, &answers(&[json!(0), json!(2), json!(4), json!(14)]))
+            .expect("the function is compared");
+        let mut again = opened(&cache, &dir);
+        again.pair(&Fake::default(), &cache, &second, &[]);
+        assert_eq!(again.kept(&cache), ["Demo.double"]);
+        assert!(
+            matches!(&again.paired[0].1, SecondModel::Searched(apart) if apart.tried == 1029),
+            "{:?}",
+            again.paired
+        );
+    }
+
+    #[test]
+    fn a_search_that_gives_no_answer_is_kept_so_the_inputs_stay_the_same() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (second, cache) = paired(&dir);
+        let mut session = opened(&cache, &dir);
+        session.pair(&printing(""), &cache, &second, &[]);
+        assert_eq!(session.paired[0].1, SecondModel::Unanswered);
+        let mut again = opened(&cache, &dir);
+        again.pair(&printing(APART), &cache, &second, &[]);
+        assert_eq!(again.paired[0].1, SecondModel::Unanswered);
+        assert_eq!(again.evaluated[0].inputs, [json!(0), json!(1), json!(2)]);
+    }
+
+    #[test]
+    fn a_pair_lean_proves_equal_is_not_searched() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (second, cache) = paired(&dir);
+        let mut session = opened(&cache, &dir);
+        let fake = printing(APART);
+        session.pair(&fake, &cache, &second, &second.spec.properties);
+        assert_eq!(session.paired[0].1, SecondModel::Proved);
+        assert_eq!(session.evaluated[0].inputs, [json!(0), json!(1), json!(2)]);
+        assert!(
+            fake.seen
+                .lock()
+                .iter()
+                .all(|code| !code.contains("formal-apart")),
+            "{:?}",
+            fake.seen.lock()
         );
     }
 

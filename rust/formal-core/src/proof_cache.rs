@@ -174,11 +174,14 @@ pub fn lean_spec_answers_key(spec: &str, encoding: &str, command: &str) -> Strin
     ))
 }
 
-/// The cache key of a match between the code and the spec: the answers key of the function, and
-/// the digest of its code.
+/// The cache key of a match between the code and the spec: the answers key of the function, the
+/// digest of its code, and the inputs it was compared on.
 #[must_use]
-pub fn lean_spec_match_key(answers: &str, code: &str) -> String {
-    sha256_hex(&format!("lean-spec-match:{}", framed(&[answers, code])))
+pub fn lean_spec_match_key(answers: &str, code: &str, inputs: &str) -> String {
+    sha256_hex(&format!(
+        "lean-spec-match:{}",
+        framed(&[answers, code, inputs])
+    ))
 }
 
 /// The cache key of the search for a counterexample to one property.

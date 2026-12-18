@@ -62,6 +62,8 @@ Each line of the answer is one thing to do:
 - `· … compare` gives the inputs. Pass `--inputs inputs.json` to write them to a file. Run the real code on each one, in order, with a script such as the one below. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json`. formal keeps a match while the spec and the file of the code read the same. After a change to either, or to a file the code imports, run the code again.
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.
 - `✗ trace … departs at step` means that the real system took a step the model does not allow. Correct the model, or report the bug in the code. Never edit the recorded trace.
+- `answers apart` comes from `--second` and names an input where the two models disagree. formal adds the input to the ones the code answers, and the code's answer says which model is wrong. Correct this spec when it is the wrong one.
+- `answers the same on every input: Lean proves it` means that the two models agree. They can still share a mistake, so the comparison with the code still counts.
 - `held in every state`, `held in all`, `not settled`, `not reached`, `never changes a state`, `not inductive` and `inductive together` concern a state machine: `formal guide machines` explains them.
 
 The script for `ring.py`:
@@ -75,6 +77,8 @@ inputs = json.load(open("inputs.json"))
 answers = {"Ring.wrap": [wrap(index, size) for index, size in inputs["Ring.wrap"]]}
 json.dump(answers, open("answers.json", "w"))
 ```
+
+When the user asks for a second model, or `formal check` suggests one under `inputs too few` and the user agrees, start a fresh agent run with the code and this skill, and without your spec. It writes its own spec, in a namespace of its own, with the same `code:` lines. Then run `formal check Ring.lean --second RingSecond.lean`. formal tries to prove each pair of functions equal, and otherwise searches for an input where they answer apart.
 
 `✗ … differs from the spec approved in <lock>`, with exit code 3, means that the spec changed since a person approved it. Stop and show the change to the user. Never run `formal approve` yourself, and never edit the lock.
 

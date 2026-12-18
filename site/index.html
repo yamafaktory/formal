@@ -107,6 +107,7 @@ formal stop</code></pre>
       <li><code>formal check</code> names each function of the same file that the code uses and no spec function is compared with.</li>
     </ul>
     <p>The grammars ship inside the binary: C, C#, C++, Dart, Elixir, Fortran, Go, Haskell, Java, JavaScript, Julia, Kotlin, Lua, OCaml, PHP, Python, R, Ruby, Rust, Scala, Swift, TypeScript and Zig. Code in another language is still compared on the drawn inputs, and <code>formal check</code> says that it could not read it.</p>
+    <p>A model can copy a mistake from the code, or add one of its own. On request, a fresh agent run writes a second model from the code alone, in a namespace of its own, and <code>formal check --second</code> compares the two. Lean tries to prove that each pair of functions gives the same answer on every input. Otherwise <b>formal</b> searches for inputs where they answer apart, and the code's answer on those inputs says which model is wrong. Clover checks code, formal annotations and a docstring against each other in the same spirit (Chuyue Sun, Ying Sheng, Oded Padon and Clark Barrett, “Clover: Closed-Loop Verifiable Code Generation”, SAIV 2024, <a href="https://arxiv.org/abs/2310.17807">arXiv:2310.17807</a>).</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
