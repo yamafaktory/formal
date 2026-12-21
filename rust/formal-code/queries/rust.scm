@@ -11,3 +11,5 @@
 ((primitive_type) @int.u16 (#eq? @int.u16 "u16"))
 ((primitive_type) @int.u32 (#eq? @int.u32 "u32"))
 ((primitive_type) @int.u64 (#any-of? @int.u64 "u64" "usize"))
+((primitive_type) @int.i128 (#eq? @int.i128 "i128"))
+((primitive_type) @int.u128 (#eq? @int.u128 "u128"))

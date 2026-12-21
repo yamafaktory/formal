@@ -193,6 +193,44 @@ fn each_language_gives_its_floats() {
 }
 
 #[test]
+fn each_language_with_128_bit_integers_names_them() {
+    let samples = [
+        ("m.rs", "fn f(a: i128, b: u128) -> i128 { a }"),
+        ("m.zig", "fn f(a: i128, b: u128) i128 { return a; }"),
+        (
+            "m.c",
+            "int64_t f(__int128 a, unsigned __int128 b) { return a; }",
+        ),
+        (
+            "m.cpp",
+            "int64_t f(__int128_t a, __uint128_t b) { return a; }",
+        ),
+        (
+            "m.cs",
+            "class M { bool f(Int128 a, UInt128 b) { return true; } }",
+        ),
+        ("m.jl", "function f(a::Int128, b::UInt128)\n  a\nend"),
+        (
+            "m.swift",
+            "func f(a: Int128, b: UInt128) -> Int128 { return a }",
+        ),
+    ];
+    let wrong: Vec<String> = samples
+        .iter()
+        .filter_map(|(file, source)| {
+            let read = read(file, source, "f").expect("it reads");
+            let wide: Vec<_> = read
+                .integers
+                .iter()
+                .filter(|width| width.ends_with("128"))
+                .collect();
+            (wide != [&"i128", &"u128"]).then(|| format!("{file}: {:?}", read.integers))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_function_passed_as_a_value_is_a_use() {
     let source =
         "def half(n):\n    return n // 2\n\n\ndef halves(xs):\n    return list(map(half, xs))\n";

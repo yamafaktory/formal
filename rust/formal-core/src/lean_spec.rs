@@ -256,9 +256,10 @@ elab \"formal_numerals% \" id:ident : term => do
   let numbers := found.toList.eraseDups
   if numbers.length > 16 then logInfo m!\"formal-left-out {id.getId} {numbers.length - 16}\"
   return toExpr (numbers.take 16)
-def near (numbers : List Int) : List Int :=
+def near (numbers : List Int) (wide : Bool := false) : List Int :=
   let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
-  all.filter fun n => -9223372036854775808 ≤ n && n ≤ 18446744073709551615
+  let (least, most) : Int × Int := if wide then (-(2 ^ 127), 2 ^ 128 - 1) else (-(2 ^ 63), 2 ^ 64 - 1)
+  all.filter fun n => least ≤ n && n ≤ most
 end FormalDraw";
 
 const OWN_TYPES: &[&str] = &["inductive", "structure"];
@@ -297,6 +298,33 @@ scoped instance (priority := high) : Lean.ToJson Float := ⟨fun x => match Lean
 end FormalCompare";
 
 const FLOAT_MARK: &str = "formal-float:";
+
+fn reaches_a_bound(integers: &[&str], inputs: &[serde_json::Value]) -> bool {
+    let bounds: Vec<String> = integers
+        .iter()
+        .filter_map(|integer| Some((integer.get(..1)?, integer.get(1..)?.parse().ok()?)))
+        .flat_map(|(sign, bits): (&str, u32)| {
+            if sign == "u" {
+                vec![(u128::MAX >> (128 - bits)).to_string()]
+            } else {
+                vec![
+                    (i128::MIN >> (128 - bits)).to_string(),
+                    (i128::MAX >> (128 - bits)).to_string(),
+                ]
+            }
+        })
+        .collect();
+    inputs.iter().any(|input| holds_one(input, &bounds))
+}
+
+fn holds_one(value: &serde_json::Value, numbers: &[String]) -> bool {
+    match value {
+        serde_json::Value::Number(number) => numbers.contains(&number.to_string()),
+        serde_json::Value::Array(items) => items.iter().any(|item| holds_one(item, numbers)),
+        serde_json::Value::Object(fields) => fields.values().any(|item| holds_one(item, numbers)),
+        _ => false,
+    }
+}
 
 fn names(source: &str, wanted: &[&str]) -> bool {
     source
@@ -2658,7 +2686,12 @@ impl LeanSpec {
         }
         let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
         let numerals = if valid {
-            format!(" ++ FormalDraw.near (formal_numerals% _root_.{function}.valid)")
+            let wide =
+                code.is_some_and(|code| code.integers.iter().any(|width| width.ends_with("128")));
+            format!(
+                " ++ FormalDraw.near (formal_numerals% _root_.{function}.valid){}",
+                if wide { " (wide := true)" } else { "" }
+            )
         } else {
             String::new()
         };
@@ -2703,9 +2736,10 @@ impl LeanSpec {
     /// Advice on the code of each compared function: why formal could not read it, each
     /// function of the same file it names that no spec function is compared with, and the
     /// fixed-width integer types it names when the spec defines no `<name>.valid` for it. A
-    /// function whose `<name>.valid` seeded no input gets advice that says so.
+    /// function whose `<name>.valid` seeded no input gets advice that says so, and so does one
+    /// whose inputs in `evaluated` reach no bound of those types.
     #[must_use]
-    pub fn code_advice(&self) -> Vec<Advice> {
+    pub fn code_advice(&self, evaluated: &[Evaluated]) -> Vec<Advice> {
         let mutable = self.mutable();
         let mut advice = Vec::new();
         for compared in &self.compared {
@@ -2752,6 +2786,21 @@ impl LeanSpec {
                                  for, and formal draws integer inputs at its bounds",
                                 code.function.integers.join(", "),
                                 formal_code::bare(&compared.function)
+                            ),
+                        });
+                    }
+                    let short = self.draws_bounds(&compared.function)
+                        && evaluated.iter().any(|evaluated| {
+                            evaluated.function == compared.function
+                                && !evaluated.inputs.is_empty()
+                                && !reaches_a_bound(&code.function.integers, &evaluated.inputs)
+                        });
+                    if short && !code.function.integers.is_empty() {
+                        advice.push(Advice {
+                            subject: compared.function.clone(),
+                            said: format!(
+                                "code names {}, and no input reaches a bound of it",
+                                code.function.integers.join(", ")
                             ),
                         });
                     }
@@ -5626,7 +5675,7 @@ mod tests {
                 &[("src/small.py", "def small(n):\n    return n < 60\n")],
             );
             assert_eq!(
-                spec.code_advice(),
+                spec.code_advice(&[]),
                 [Advice {
                     subject: "Small.small".to_string(),
                     said: format!(
@@ -5643,7 +5692,7 @@ mod tests {
         let helped = "def half(n):\n    return n // 2\n\n\ndef small(n):\n    return half(n) < 9\n";
         let spec = in_directory(&dir, SMALL, &[("src/small.py", helped)]);
         assert_eq!(
-            spec.code_advice(),
+            spec.code_advice(&[]),
             [Advice {
                 subject: "Small.small".to_string(),
                 said: "code uses half from the same file, which no spec function is compared with"
@@ -5656,12 +5705,12 @@ mod tests {
         );
         let dir = TempDir::new().expect("a temporary directory");
         assert_eq!(
-            in_directory(&dir, &both, &[("src/small.py", helped)]).code_advice(),
+            in_directory(&dir, &both, &[("src/small.py", helped)]).code_advice(&[]),
             []
         );
         let dir = TempDir::new().expect("a temporary directory");
         assert_eq!(
-            in_directory(&dir, SMALL, &[]).code_advice(),
+            in_directory(&dir, SMALL, &[]).code_advice(&[]),
             [Advice {
                 subject: "Small.small".to_string(),
                 said: "code not read: no file src/small.py next to the spec or above it"
@@ -5679,7 +5728,7 @@ mod tests {
         )];
         let dir = TempDir::new().expect("a temporary directory");
         assert_eq!(
-            in_directory(&dir, &rust, &code).code_advice(),
+            in_directory(&dir, &rust, &code).code_advice(&[]),
             [Advice {
                 subject: "Small.small".to_string(),
                 said: "code names i64: define small.valid with the inputs the model holds for, \
@@ -5692,7 +5741,22 @@ mod tests {
             "def small.valid (n : Int) : Bool := n < 9223372036854775808\n\ndef below",
         );
         let dir = TempDir::new().expect("a temporary directory");
-        assert_eq!(in_directory(&dir, &bounded, &code).code_advice(), []);
+        let bounded_spec = in_directory(&dir, &bounded, &code);
+        let on = |inputs: serde_json::Value| {
+            let evaluated = Evaluated {
+                function: bounded_spec.compared[0].function.clone(),
+                code: String::new(),
+                inputs: inputs.as_array().expect("a list").clone(),
+                answers: Vec::new(),
+                same: None,
+                left_out: 0,
+            };
+            bounded_spec.code_advice(&[evaluated]).len()
+        };
+        assert_eq!(on(serde_json::json!([1, [{ "x": 99 }]])), 1);
+        assert_eq!(on(serde_json::json!([[{ "x": i64::MAX }]])), 0);
+        assert_eq!(on(serde_json::json!([i64::MIN])), 0);
+        assert_eq!(in_directory(&dir, &bounded, &code).code_advice(&[]), []);
     }
 
     #[test]
@@ -5706,7 +5770,7 @@ mod tests {
             "fn step(count: u32, reset: bool) -> u32 {\n    if reset { 0 } else { count + 1 }\n}\n",
         )];
         let dir = TempDir::new().expect("a temporary directory");
-        assert_eq!(in_directory(&dir, &machine, &code).code_advice(), []);
+        assert_eq!(in_directory(&dir, &machine, &code).code_advice(&[]), []);
     }
 
     #[test]

@@ -22,3 +22,6 @@
 ((sized_type_specifier) @int.u16 (#match? @int.u16 "^(unsigned|short|int|const|volatile)(\\s+(unsigned|short|int|const|volatile))*$") (#match? @int.u16 "unsigned") (#match? @int.u16 "short"))
 ((sized_type_specifier) @int.u32 (#match? @int.u32 "^(unsigned|int|const|volatile)(\\s+(unsigned|int|const|volatile))*$") (#match? @int.u32 "unsigned"))
 ((sized_type_specifier) @int.u64 (#match? @int.u64 "^(unsigned|long|int|const|volatile)(\\s+(unsigned|long|int|const|volatile))*$") (#match? @int.u64 "unsigned") (#match? @int.u64 "long"))
+([(primitive_type) (type_identifier)] @int.i128 (#any-of? @int.i128 "__int128" "__int128_t"))
+([(primitive_type) (type_identifier)] @int.u128 (#eq? @int.u128 "__uint128_t"))
+((sized_type_specifier) @int.u128 (#match? @int.u128 "^unsigned\\s+__int128$"))

@@ -13,3 +13,5 @@
 ((identifier) @int.u16 (#eq? @int.u16 "UInt16"))
 ((identifier) @int.u32 (#eq? @int.u32 "UInt32"))
 ((identifier) @int.u64 (#any-of? @int.u64 "UInt64" "UInt"))
+((identifier) @int.i128 (#eq? @int.i128 "Int128"))
+((identifier) @int.u128 (#eq? @int.u128 "UInt128"))

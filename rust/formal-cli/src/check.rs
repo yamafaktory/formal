@@ -546,7 +546,7 @@ fn compared(
     let code = session
         .lean_spec
         .as_ref()
-        .map(LeanSpec::code_advice)
+        .map(|spec| spec.code_advice(&session.evaluated))
         .unwrap_or_default();
     for function in &session.evaluated {
         let name = &function.function;

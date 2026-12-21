@@ -11,3 +11,5 @@
 ((type_identifier) @int.u16 (#eq? @int.u16 "UInt16"))
 ((type_identifier) @int.u32 (#eq? @int.u32 "UInt32"))
 ((type_identifier) @int.u64 (#any-of? @int.u64 "UInt64" "UInt"))
+((type_identifier) @int.i128 (#eq? @int.i128 "Int128"))
+((type_identifier) @int.u128 (#eq? @int.u128 "UInt128"))

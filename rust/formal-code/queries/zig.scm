@@ -11,3 +11,5 @@
 ((builtin_type) @int.u16 (#eq? @int.u16 "u16"))
 ((builtin_type) @int.u32 (#any-of? @int.u32 "u32" "c_uint"))
 ((builtin_type) @int.u64 (#any-of? @int.u64 "u64" "usize" "c_ulong"))
+((builtin_type) @int.i128 (#eq? @int.i128 "i128"))
+((builtin_type) @int.u128 (#eq? @int.u128 "u128"))

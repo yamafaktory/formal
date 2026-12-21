@@ -197,7 +197,8 @@ drawn inputs (`FormalDraw.Seeds`). The integer numerals of `<name>.valid`, and o
 functions it calls, seed them too: `formal_numerals%` reads them from the elaborated definition.
 It evaluates each closed term of type `Nat` or `Int`, so `2 ^ 63` is a numeral. It keeps the
 first 16 and logs how many it left out (`Evaluated::left_out`). It draws none past
-64 bits, because code with fixed-width integers cannot read them. A spec that names `Float` gets
+64 bits, because code with fixed-width integers cannot read them, or past 128 bits when the code
+names a 128 bit type. A spec that names `Float` gets
 `FLOAT_HELPERS`, which draw floats, and the keys of other specs stay where they were. A spec that
 defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what the comparison needs
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
@@ -219,7 +220,8 @@ the same. A query captures `@function`
 and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. It captures each fixed-width
 integer type as `@int.i<bits>` or `@int.u<bits>`, so no Rust code names a language. A type
 inside another captured type is dropped, such as the `int` of `unsigned int`.
-`LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none. A
+`LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none, and
+says so when no evaluated input reaches a bound of one. A
 new language needs its grammar crate, a query and a sample in
 `tests/fixtures/code/expected.toml`.
 

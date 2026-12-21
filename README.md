@@ -576,7 +576,8 @@ accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, w
 integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
 them. A number that `valid` computes from its input is not one. **formal** reads the first 16
 numbers, and `formal check` says when there are more. **formal** draws no such input
-below −2^63 or above 2^64 − 1, because code with 64 bit integers cannot read one.
+below −2^63 or above 2^64 − 1, because code with 64 bit integers cannot read one. Code that names
+a 128 bit integer type, such as `u128`, gets inputs from −2^127 to 2^128 − 1.
 
 A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
 draws the function's inputs without its bounds, and `formal check` prints
@@ -621,7 +622,9 @@ Zig. It never runs the code. From the function it takes:
 - the fixed-width integer types it names, such as `i64` or `u32`. When the spec defines no
   `<name>.valid` for the function, `formal check` prints `code names <type>: define
   <name>.valid with the inputs the model holds for, and formal draws integer inputs at its
-  bounds`.
+  bounds`. When the spec defines one, and no input reaches a bound of any of those types,
+  `formal check` prints `code names <type>, and no input reaches a bound of it`. The narrow
+  range can be deliberate, so the line fails nothing.
   **formal** draws no input at the bounds of a type by itself: code that loops up to such an
   input would not stop.
 - the other functions of the same file that it names, as a call or as a value. For each one
