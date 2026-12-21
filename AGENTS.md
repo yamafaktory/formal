@@ -204,7 +204,10 @@ defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what t
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
 fields, and draws a recursive type to a depth of 5. A type that recurses through another, such as
 a list, gets edges and seeds but no drawn value, because Plausible's generator does not stop there.
-`FormalDraw.most` caps the seeds of a pair and of a type. `serde_json` keeps every digit
+It refuses a function on a type that gets no JSON, and names the type. `Seeded.alone` puts each seed
+in each position next to defaults, and nothing caps that list. `Seeded.seeded` adds combinations,
+which `FormalDraw.spread` takes in turn from each position and `FormalDraw.most` caps, so no position
+loses its seeds to an earlier one. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a
 state of a trace go through `same_json`, which compares floats by value. `ENCODING`
 prints a `Float` as its bits in a marked string, and `from_lean` reads it back as a number, because
@@ -219,9 +222,11 @@ starts at the root or climbs with `..` is not read. Each compare saves its last 
 or not, under `LeanSpec::match_key`: the answers key and the digest of the whole file, when the
 file still reads the same at the compare. `Session::kept` keeps a match while the file reads
 the same. A query captures `@function`
-and `@name`, `@use`, `@number`, `@method` and `@member` where a bare name never reaches a method, and `@string` or `@string.quoted`. It captures each fixed-width
-integer type as `@int.i<bits>` or `@int.u<bits>`, so no Rust code names a language. A type
-inside another captured type is dropped, such as the `int` of `unsigned int`.
+and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. Where a bare name never reaches a
+method, it captures `@method` and `@member` too. It captures each fixed-width integer type as
+`@int.i<bits>` or `@int.u<bits>`, and each float type as `@float.f32` or `@float.f64`. Only the
+suffixes of a number are read in Rust, by language (`literal` and `is_single`). A type inside
+another captured type is dropped, such as the `int` of `unsigned int`.
 `LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none, and
 says so when no evaluated input reaches a bound of one. A
 new language needs its grammar crate, a query and a sample in

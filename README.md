@@ -600,10 +600,11 @@ spec defines, and draws inputs of that type:
 | `.box 3 4` | `{"box": {"w": 3, "h": 4}}` |
 | `.tag 5` | `{"tag": 5}` |
 
-Lean derives no JSON for a type that holds a function, a proof, or a type outside this list, so
-**formal** cannot compare a function on such a type. It draws at most 2,000 combinations of
-constants for a pair or a structure. With `--second`, both specs must import such a type from one
-shared file.
+Lean derives no JSON for a type that holds a function, a proof, or a type outside this list, such
+as `Fin 5`. **formal** cannot compare a function on such a type, so it refuses the spec and names
+the type. Each constant of the code reaches each field of a structure and each side of a pair, next
+to the default value of the others. **formal** adds up to 2,000 combinations of constants and edge
+values. With `--second`, both specs must import a type of their own from one shared file.
 The caller runs its own code on each input and sends the answers to
 `POST /session/{id}/compare`. **formal** does not reveal the spec's answers. It answers with
 the functions that `matched`. Each function that `differed` comes with the first input
@@ -617,13 +618,14 @@ JavaScript, Julia, Kotlin, Lua, OCaml, PHP, Python, R, Ruby, Rust, Scala, Swift,
 Zig. It never runs the code. From the function it takes:
 
 - its float constants, when the spec names `Float`. Each one joins the drawn inputs with the
-  floats just below and just above it, and with their negations, because a wrong `<` or `≤` shows only there. Clemens Bauer,
-  Johann Glock and Martin Pinzger keep that boundary as a property of its own in [Generating
-  Property-Based Regression Tests from Source Code Semantics](https://arxiv.org/abs/2611.32636)
-  (2026),
+  floats just below and just above it, and with their negations, because a wrong `<` or `≤` shows
+  only there. Those floats are 32 bit ones when the code names only 32 bit floats, and of both
+  widths when it names both. Clemens Bauer, Johann Glock and Martin Pinzger keep that boundary as a
+  property of its own in [Generating Property-Based Regression Tests from Source Code
+  Semantics](https://arxiv.org/abs/2611.32636) (2026),
 - its integer and text constants. Each integer joins the drawn inputs with its two neighbours
-  and their negations,
-  so `n < 60` in the code gives the inputs 59, 60 and 61. Text with an escape stays out.
+  and their negations, so `n < 60` in the code gives the inputs 59, 60 and 61. Text with an escape
+  stays out.
 - the fixed-width integer types it names, such as `i64` or `u32`. When the spec defines no
   `<name>.valid` for the function, `formal check` prints `code names <type>: define
   <name>.valid with the inputs the model holds for, and formal draws integer inputs at its
