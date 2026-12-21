@@ -2871,6 +2871,33 @@ mod tracing {
         ]
     }
 
+    #[test]
+    fn a_trace_that_departs_past_64_bits_is_not_allowed() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake =
+            printing(&["formal-trace {\"states\":[{\"count\":100000000000000000000001}]}\n"]);
+        let recorded = |state: &str| {
+            vec![vec![Step {
+                action: json!("inc"),
+                state: serde_json::from_str(state).expect("it is JSON"),
+            }]]
+        };
+        let check = |state: &str| {
+            check_traces(
+                &fake,
+                &cache(&dir),
+                &lean_spec(&dir, SPEC),
+                &recorded(state),
+            )
+            .expect("Lean read the trace")
+        };
+        assert_eq!(
+            check("{\"count\":100000000000000000000007}").departed.len(),
+            1
+        );
+        assert_eq!(check("{\"count\":100000000000000000000001}").allowed, [0]);
+    }
+
     const PRINTED: [&str; 2] = [
         "formal-trace {\"states\":[{\"count\":1},{\"count\":3}]}\n",
         "formal-trace {\"states\":[{\"count\":1},{\"count\":2}]}\n",

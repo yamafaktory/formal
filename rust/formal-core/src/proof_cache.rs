@@ -169,7 +169,7 @@ pub fn lean_spec_key(spec: &str, id: &str) -> String {
 #[must_use]
 pub fn lean_spec_answers_key(spec: &str, encoding: &str, command: &str) -> String {
     sha256_hex(&format!(
-        "lean-spec-answers:{}",
+        "lean-spec-exact-answers:{}",
         framed(&[spec, encoding, command])
     ))
 }

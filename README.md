@@ -572,8 +572,7 @@ calls, joins the inputs with its two neighbours and their negatives, and `valid`
 accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, where a 64 bit
 integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
 them. A number that `valid` computes from its input is not one. **formal** draws no such input
-below −2^63 or above 2^64 − 1. It reads an answer past those limits rounded, so two such answers
-that differ by a little still match.
+below −2^63 or above 2^64 − 1, because code with 64 bit integers cannot read one.
 
 A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
 draws the function's inputs without its bounds, and `formal check` prints
@@ -581,7 +580,9 @@ draws the function's inputs without its bounds, and `formal check` prints
 without them too. The HTTP session draws the same inputs, and does not say so.
 
 The session lists each such function under `compare`, with its inputs as JSON. Inputs and answers cross through
-Lean's `ToJson`, and a `List Char` crosses as a JSON string. Core Lean has instances for
+Lean's `ToJson`, and a `List Char` crosses as a JSON string. An integer keeps every digit, at any size,
+and matches only when every digit does. A float matches by its value. Lean prints a whole float
+with every digit, so print one of 2^64 or more with an exponent. `1e+30` is one example. Core Lean has instances for
 `Nat`, `Int`, `Bool`, `String`, lists, pairs and options. A spec cannot name `Lean`, so it
 cannot add an instance for a type of its own.
 The caller runs its own code on each input and sends the answers to

@@ -1056,13 +1056,51 @@ impl Evaluated {
             .iter()
             .zip(&self.answers)
             .zip(code)
-            .find(|((_, spec), code)| spec != code)
+            .find(|((_, spec), code)| !same_json(spec, code))
             .map(|((input, spec), code)| Difference {
                 function: self.function.clone(),
                 input: input.clone(),
                 spec: spec.clone(),
                 code: code.clone(),
             })
+    }
+}
+
+fn is_exactly(float: &serde_json::Number, integer: &serde_json::Number) -> bool {
+    integer.as_i64().is_none()
+        && integer.as_u64().is_none()
+        && float
+            .as_f64()
+            .is_some_and(|value| format!("{value:.0}") == integer.to_string())
+}
+
+/// Whether two JSON values say the same: integers by every digit, and floats by their value.
+///
+/// Lean prints a large whole float as an integer, so an integer past 64 bits equals a float whose
+/// exact value it is. A smaller integer never equals a float.
+#[must_use]
+pub fn same_json(one: &serde_json::Value, other: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (one, other) {
+        (Value::Number(one), Value::Number(other)) => {
+            one == other
+                || match (one.is_f64(), other.is_f64()) {
+                    (true, true) => one.as_f64() == other.as_f64(),
+                    (true, false) => is_exactly(one, other),
+                    (false, true) => is_exactly(other, one),
+                    (false, false) => false,
+                }
+        }
+        (Value::Array(one), Value::Array(other)) => {
+            one.len() == other.len() && one.iter().zip(other).all(|(a, b)| same_json(a, b))
+        }
+        (Value::Object(one), Value::Object(other)) => {
+            one.len() == other.len()
+                && one
+                    .iter()
+                    .all(|(key, a)| other.get(key).is_some_and(|b| same_json(a, b)))
+        }
+        _ => one == other,
     }
 }
 
@@ -5640,6 +5678,76 @@ mod tests {
         );
     }
 
+    fn answering(printed: &str) -> Evaluated {
+        let line = format!("{COMPARE_MARK} Demo.twice {printed}");
+        read_evaluation(&[&twice()], &[line.as_str()])
+            .expect("it reads")
+            .remove(0)
+    }
+
+    fn read(text: &str) -> Vec<serde_json::Value> {
+        serde_json::from_str(text).expect("it is JSON")
+    }
+
+    #[test]
+    fn an_integer_past_64_bits_keeps_every_digit() {
+        let evaluated = answering("[[-9223372036854775809,18446744073709551616]]");
+        assert_eq!(evaluated.inputs[0].to_string(), "-9223372036854775809");
+        assert_eq!(evaluated.answers[0].to_string(), "18446744073709551616");
+        let kept = serde_json::to_string(&evaluated).expect("it serializes");
+        let back: Evaluated = serde_json::from_str(&kept).expect("it reads back");
+        assert_eq!(back, evaluated);
+    }
+
+    #[test]
+    fn two_answers_past_64_bits_match_only_when_every_digit_does() {
+        let evaluated = answering("[[99999,[9999500009999900000499999]]]");
+        assert_eq!(
+            evaluated.first_difference(&read("[[9999500009999900000499999]]")),
+            None
+        );
+        assert!(
+            evaluated
+                .first_difference(&read("[[9999500009999900000499998]]"))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_large_float_lean_prints_as_an_integer_matches_the_same_float_only() {
+        let evaluated = answering("[[0,1000000000000000019884624838656]]");
+        for same in ["[1e+30]", "[1000000000000000019884624838656.0]"] {
+            assert_eq!(evaluated.first_difference(&read(same)), None, "{same}");
+        }
+        assert!(evaluated.first_difference(&read("[1.1e+30]")).is_some());
+        assert!(
+            answering("[[0,1000000000000000000000000000000]]")
+                .first_difference(&read("[1e+30]"))
+                .is_some(),
+            "the float is not the integer 10^30"
+        );
+    }
+
+    #[test]
+    fn a_float_matches_by_its_value_and_not_by_its_text() {
+        let evaluated = answering("[[1,{\"x\":0.00001}],[2,{\"x\":0.5}]]");
+        assert_eq!(
+            evaluated.first_difference(&read("[{\"x\":1e-05},{\"x\":0.50}]")),
+            None
+        );
+        assert!(
+            evaluated
+                .first_difference(&read("[{\"x\":1e-05},{\"x\":0.25}]"))
+                .is_some()
+        );
+        assert!(
+            answering("[[1,1]]")
+                .first_difference(&read("[1.0]"))
+                .is_some(),
+            "an integer and a float differ"
+        );
+    }
+
     #[test]
     fn the_numerals_of_a_valid_predicate_and_their_neighbours_seed_the_drawn_inputs() {
         let spec = with(&format!(
@@ -5659,7 +5767,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "837aafb3879b7bcacd6e896c2e4ac2b11ee944a50ed3e85e0acd802c25366ec4"
+            "1aac726a1f7b645347e29fc589c52ff35a7ba5aa2b4df968e28c01328f608e14"
         );
     }
 

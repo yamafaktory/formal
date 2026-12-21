@@ -64,6 +64,7 @@ use formal_core::{
         read_search,
         read_separation,
         read_traces,
+        same_json,
     },
     lean_text::{
         key_text,
@@ -2355,7 +2356,7 @@ pub fn check_traces<V: Verifier>(
         match trace
             .iter()
             .zip(&states)
-            .position(|(step, spec)| step.state != *spec)
+            .position(|(step, spec)| !same_json(&step.state, spec))
         {
             Some(at) => check.departed.push(Departure {
                 trace: i,
