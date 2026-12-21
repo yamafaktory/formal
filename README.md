@@ -1398,7 +1398,7 @@ reads.
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
 | `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
-| `FORMAL_LANES` | How many proofs of one check are checked at once, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
+| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |

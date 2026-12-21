@@ -1433,6 +1433,100 @@ mod comparing {
     }
 
     #[test]
+    fn a_timeout_at_the_bounds_is_kept_for_an_hour_only() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let timeout = LeanResult {
+            errors: vec![LeanError {
+                severity: "error".to_string(),
+                data: "timeout".to_string(),
+                ..LeanError::default()
+            }],
+            ..LeanResult::default()
+        };
+        let (spec, fake) = failing_at_the_bounds(&dir, &cache, &timeout);
+        Sessions::default()
+            .open_spec(&fake, &cache, spec)
+            .expect("Lean evaluates the spec without the bounds");
+        let remembered = remembered_without_bounds(&dir);
+        assert_eq!(remembered.len(), 1);
+        assert!(remembered[0]["until"].is_u64(), "{remembered:?}");
+    }
+
+    fn seen_after(fake: &Fake, marks: &[&str]) -> usize {
+        fake.seen
+            .lock()
+            .iter()
+            .filter(|code| marks.iter().any(|mark| code.contains(mark)))
+            .count()
+    }
+
+    #[test]
+    fn a_spec_lean_cannot_evaluate_costs_no_other_run() {
+        for lanes in [1, 4] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            cache.save(
+                &accepted_key(&spec.key_source()),
+                &json!({ "accepted": true }),
+            );
+            let fake = Fake {
+                lanes,
+                ..Fake::rejecting()
+            };
+            let refused = Sessions::default().open_weighed(&fake, &cache, spec);
+            assert!(matches!(refused, Err(CompareError::Evaluation(_))));
+            assert_eq!(*fake.calls.lock(), 1, "{lanes} lanes: the evaluation");
+        }
+    }
+
+    #[test]
+    fn the_runs_that_open_a_spec_share_the_lanes_and_leave_the_same_cache() {
+        let kept = |lanes: usize| {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let failure = Fake::rejecting().result.expect("a result");
+            let (spec, fake) = failing_at_the_bounds(&dir, &cache, &failure);
+            let fake = Fake {
+                lanes,
+                pause: Some(Duration::from_millis(50)),
+                ..fake
+            };
+            Sessions::default()
+                .open_weighed(&fake, &cache, spec)
+                .expect("Lean evaluates the spec without the bounds");
+            assert_eq!(fake.entered.lock().iter().max(), Some(&lanes));
+            assert_eq!(seen_after(&fake, &["#formal_mutate "]), 1);
+            let mut names: Vec<_> = fs::read_dir(dir.path().join("cache"))
+                .expect("the cache is a directory")
+                .filter_map(|entry| Some(entry.ok()?.file_name()))
+                .collect();
+            names.sort();
+            (names, *fake.calls.lock())
+        };
+        let alone = kept(1);
+        assert_eq!(kept(2), alone);
+        assert_eq!(kept(3), alone);
+    }
+
+    #[test]
+    fn a_spec_that_needs_a_missing_mathlib_costs_no_run() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("Demo.lean");
+        fs::write(&path, format!("import Mathlib\n\n{SPEC}")).expect("the spec is written");
+        let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("it loads");
+        let fake = Fake {
+            without_mathlib: true,
+            lanes: 4,
+            ..evaluating()
+        };
+        let refused = Sessions::default().open_weighed(&fake, &cache(&dir), spec);
+        assert!(matches!(refused, Err(CompareError::NoMathlib(_))));
+        assert_eq!(*fake.calls.lock(), 0);
+    }
+
+    #[test]
     fn a_function_with_no_input_to_compare_never_matches() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);

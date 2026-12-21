@@ -146,6 +146,10 @@ threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Th
 failed goes through the recovery chain alone, in the order asked, so its tactics never share the
 warm Lean or their time. `Runner::try_problems` replays the proofs of a batch in con-ron on the
 same lanes. The lanes count for one check: two requests at once run twice as many Leans.
+Once Lean gives a spec's answers, `Sessions::open_spec` runs the files that do not depend on each
+other on the same lanes: the separation, the walk and the search, and the mutation when
+`Sessions::open_weighed` opens the spec for `formal check`. The evaluation runs alone before them,
+because it can fail, and it settles which functions draw no input at their bounds.
 On a spec property the recovery chain starts with `LeanSpec::opening`, which unfolds the
 property and the spec's definitions. A Mathlib tactic in a file without Mathlib fails the
 whole chain, so the chain holds one only when the composed file imports Mathlib.
@@ -264,7 +268,8 @@ caches its answer, an empty one too, and adds each input where they answer apart
 function's inputs. `LeanSpec::match_key` covers the inputs, so a match is kept only for the inputs
 it was compared on.
 
-`formal check` calls `Session::weigh`, and an HTTP session does not. `LeanSpec::mutation` builds
+`formal check` opens its session with `Sessions::open_weighed`, which weighs it, and an HTTP session is
+not weighed. `LeanSpec::mutation` builds
 one more file, which imports `FormalMutate` (`formal-core/lean/FormalMutate.lean`) and runs
 `#formal_mutate` on each compared function but a machine's `run`. The command changes one operation or numeral of the elaborated definition at
 a time, defines each change as `<f>.formal_mutant_<k>`, and prints its answers on the inputs. It
