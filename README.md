@@ -601,6 +601,11 @@ tree-sitter. The path cannot start at the root or climb with `..`. It has gramma
 JavaScript, Julia, Kotlin, Lua, OCaml, PHP, Python, R, Ruby, Rust, Scala, Swift, TypeScript and
 Zig. It never runs the code. From the function it takes:
 
+- its float constants, when the spec names `Float`. Each one joins the drawn inputs with the
+  floats just below and just above it, because a wrong `<` or `≤` shows only there. Clemens Bauer,
+  Johann Glock and Martin Pinzger keep that boundary as a property of its own in [Generating
+  Property-Based Regression Tests from Source Code Semantics](https://arxiv.org/abs/2611.32636)
+  (2026),
 - its integer and text constants. Each integer joins the drawn inputs with its two neighbours,
   so `n < 60` in the code gives the inputs 59, 60 and 61. Text with an escape stays out.
 - the fixed-width integer types it names, such as `i64` or `u32`. When the spec defines no

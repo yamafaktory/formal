@@ -1,6 +1,6 @@
 (function_declaration name: (simple_identifier) @name) @function
 (simple_identifier) @use
-[(integer_literal) (hex_literal) (oct_literal) (bin_literal)] @number
+[(integer_literal) (hex_literal) (oct_literal) (bin_literal) (real_literal)] @number
 (line_str_text) @string
 (multi_line_str_text) @string
 ((type_identifier) @int.i8 (#eq? @int.i8 "Int8"))

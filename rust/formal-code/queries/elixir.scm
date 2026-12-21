@@ -6,5 +6,5 @@
      (binary_operator left: (call target: (identifier) @name))])
   (#any-of? @keyword "def" "defp")) @function
 (identifier) @use
-(integer) @number
+[(integer) (float)] @number
 (quoted_content) @string

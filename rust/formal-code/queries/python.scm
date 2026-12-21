@@ -1,4 +1,4 @@
 (function_definition name: (identifier) @name) @function
 (identifier) @use
-(integer) @number
+[(integer) (float)] @number
 (string_content) @string

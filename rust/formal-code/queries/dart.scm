@@ -2,7 +2,7 @@
 (method_declaration signature: (method_signature (function_signature name: (identifier) @name))) @function
 (local_function_declaration (function_signature name: (identifier) @name)) @function
 (identifier) @use
-[(decimal_integer_literal) (hex_integer_literal)] @number
+[(decimal_integer_literal) (hex_integer_literal) (decimal_floating_point_literal)] @number
 (template_chars_double_single) @string
 (template_chars_single_single) @string
 (template_chars_double) @string

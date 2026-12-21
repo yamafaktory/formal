@@ -1,6 +1,6 @@
 (function_declaration name: (identifier) @name) @function
 (identifier) @use
-(number_literal) @number
+[(number_literal) (float_literal)] @number
 (string_content) @string
 (character_literal) @string.quoted
 ((user_type (identifier) @int.i8) (#eq? @int.i8 "Byte"))

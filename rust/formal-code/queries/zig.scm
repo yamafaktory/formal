@@ -1,6 +1,6 @@
 (function_declaration name: (identifier) @name) @function
 (identifier) @use
-(integer) @number
+[(integer) (float)] @number
 (string_content) @string
 (character_content) @string
 ((builtin_type) @int.i8 (#eq? @int.i8 "i8"))

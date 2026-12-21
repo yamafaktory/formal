@@ -1,7 +1,7 @@
 (function name: (variable) @name) @function
 (bind name: (variable) @name) @function
 (variable) @use
-(integer) @number
+[(integer) (float)] @number
 (string) @string.quoted
 (char) @string.quoted
 (signature name: (variable) @name) @function

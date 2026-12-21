@@ -79,6 +79,7 @@ instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Ed
 structure Seeds where
   ints : List Int := []
   strings : List String := []
+  floats : List Float := []
 class Seeded (α : Type) where
   seeded : Seeds → List α
 instance (priority := low) {α : Type} : Seeded α := ⟨fun _ => []⟩
@@ -130,7 +131,7 @@ const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 
 const FLOAT_HELPERS: &str = "namespace FormalDraw
 instance : Edges Float := ⟨[0, 1, -1, 0.5, 2]⟩
-instance : Seeded Float := ⟨fun s => s.ints.map Float.ofInt⟩
+instance : Seeded Float := ⟨fun s => s.floats ++ s.ints.map Float.ofInt⟩
 def between : Plausible.Gen Float := do
   let base ← Plausible.Gen.elements [2, 10, 100, 255, 1000] (by decide)
   let ⟨n, _⟩ ← Plausible.Gen.choose Nat 0 base (Nat.zero_le _)
@@ -2535,11 +2536,13 @@ impl LeanSpec {
             .compared
             .iter()
             .find(|compared| compared.function == function)
-            .and_then(|compared| compared.read.as_ref().ok());
+            .and_then(|compared| compared.read.as_ref().ok())
+            .map(|code| &code.function);
         let mut ints: Vec<i128> = Vec::new();
         let mut strings: Vec<String> = Vec::new();
+        let mut floats: Vec<String> = Vec::new();
         if let Some(code) = code {
-            for number in code.function.numbers.iter().take(SEEDS) {
+            for number in code.numbers.iter().take(SEEDS) {
                 for near in [number.checked_sub(1), Some(*number), number.checked_add(1)] {
                     if let Some(near) = near.filter(|near| !ints.contains(near)) {
                         ints.push(near);
@@ -2547,15 +2550,25 @@ impl LeanSpec {
                 }
             }
             strings.extend(
-                code.function
-                    .strings
+                code.strings
                     .iter()
                     .take(SEEDS)
                     .map(|string| format!("\"{}\"", string.replace('"', "\\\""))),
             );
+            if names_float(&self.key_source()) {
+                floats.extend(
+                    code.floats
+                        .iter()
+                        .take(SEEDS)
+                        .filter_map(|float| float.parse::<f64>().ok())
+                        .flat_map(|float| [float.next_down(), float, float.next_up()])
+                        .filter(|float| float.is_finite())
+                        .map(|float| format!("Float.ofBits {}", float.to_bits())),
+                );
+            }
         }
         let valid = self.draws_bounds(function);
-        if ints.is_empty() && strings.is_empty() && !valid {
+        if ints.is_empty() && strings.is_empty() && floats.is_empty() && !valid {
             return String::new();
         }
         let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
@@ -2564,8 +2577,13 @@ impl LeanSpec {
         } else {
             String::new()
         };
+        let floats = if floats.is_empty() {
+            String::new()
+        } else {
+            format!(", floats := [{}]", floats.join(", "))
+        };
         format!(
-            " (seeds := {{ ints := [{}]{numerals}, strings := [{}] }})",
+            " (seeds := {{ ints := [{}]{numerals}, strings := [{}]{floats} }})",
             ints.join(", "),
             strings.join(", ")
         )
@@ -5900,7 +5918,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "e81b5ac99d3599bb9bc9e98ae0e43af8cb903568fe85fa5852fbe62ad432332e"
+            "3216458d59fd669750c60d8638152d133ceb9455116826e8ca708f0097119fb3"
         );
     }
 

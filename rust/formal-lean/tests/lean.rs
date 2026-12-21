@@ -824,6 +824,11 @@ fn floats_are_drawn_between_zero_and_one_and_far_outside() {
         return;
     };
     let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        dir.path().join("mix.py"),
+        "def part(x):\n    return 1.0 if x < 0.35 else 0.0\n",
+    )
+    .expect("the code is written");
     let path = dir.path().join("Mix.lean");
     fs::write(
         &path,
@@ -857,6 +862,9 @@ fn floats_are_drawn_between_zero_and_one_and_far_outside() {
             .is_some_and(|list| list.len() > 1 && list.iter().all(serde_json::Value::is_f64))
     }));
     let part = drawn(1);
+    for seed in [0.35_f64.next_down(), 0.35, 0.35_f64.next_up()] {
+        assert!(part.contains(&seed), "{seed}");
+    }
     assert!(part.iter().filter(|x| 0.0 < **x && **x < 1.0).count() > 20);
     assert!(part.iter().all(|x| (0.0..=1.0).contains(x)));
 }

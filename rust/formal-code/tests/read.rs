@@ -99,6 +99,100 @@ fn a_literal_with_a_leading_zero_seeds_its_octal_and_its_decimal_reading() {
 }
 
 #[test]
+fn each_language_gives_its_floats() {
+    let samples = [
+        (
+            "m.c",
+            "double f(double x) { return x < 0.25 ? 1.5e-3f : 7; }",
+        ),
+        (
+            "m.cpp",
+            "double f(double x) { return x < 0.25 ? 1.5e-3f : 7; }",
+        ),
+        (
+            "m.cs",
+            "class M { double f(double x) { return x < 0.25 ? 1.5e-3d : 7; } }",
+        ),
+        (
+            "m.dart",
+            "double f(double x) { return x < 0.25 ? 1.5e-3 : 7; }",
+        ),
+        (
+            "m.ex",
+            "defmodule M do\n  def f(x) do\n    if x < 0.25, do: 1.5e-3, else: 7\n  end\nend",
+        ),
+        (
+            "m.f90",
+            "function f(x)\n  real :: x, f\n  f = x * 0.25_dp + 1.5d-3 + 7\nend function f",
+        ),
+        (
+            "m.go",
+            "package m\nfunc f(x float64) float64 { if x < 0.25 { return 1.5e-3 }; return 7 }",
+        ),
+        ("m.hs", "f x = if x < 0.25 then 1.5e-3 else 7"),
+        (
+            "M.java",
+            "class M { double f(double x) { return x < 0.25 ? 1.5e-3d : 7; } }",
+        ),
+        ("m.jl", "function f(x)\n  x < 0.25 ? 1.5e-3 : 7\nend"),
+        ("m.js", "function f(x) { return x < 0.25 ? 1.5e-3 : 7 }"),
+        (
+            "m.kt",
+            "fun f(x: Double): Double { return if (x < 0.25) 1.5e-3 else 7 }",
+        ),
+        (
+            "m.lua",
+            "function f(x)\n  if x < 0.25 then return 1.5e-3 end\n  return 7\nend",
+        ),
+        ("m.ml", "let f x = if x < 0.25 then 1.5e-3 else float 7"),
+        (
+            "m.php",
+            "<?php function f($x) { return $x < 0.25 ? 1.5e-3 : 7; }",
+        ),
+        ("m.py", "def f(x):\n    return 1.5e-3 if x < 0.25 else 7"),
+        ("m.R", "f <- function(x) if (x < 0.25) 1.5e-3 else 7"),
+        ("m.rb", "def f(x)\n  x < 0.25 ? 1.5e-3 : 7\nend"),
+        (
+            "m.rs",
+            "fn f(x: f64) -> f64 { if x < 0.25 { 1.5e-3_f64 } else { 7 } }",
+        ),
+        ("m.scala", "def f(x: Double) = if (x < 0.25) 1.5e-3 else 7"),
+        (
+            "m.swift",
+            "func f(x: Double) -> Double { return x < 0.25 ? 1.5e-3 : 7 }",
+        ),
+        (
+            "m.ts",
+            "function f(x: number) { return x < 0.25 ? 1.5e-3 : 7 }",
+        ),
+        (
+            "m.tsx",
+            "function f(x: number) { return x < 0.25 ? 1.5e-3 : 7 }",
+        ),
+        (
+            "m.zig",
+            "fn f(x: f64) f64 { return if (x < 0.25) 1.5e-3 else 7; }",
+        ),
+    ];
+    let covered: Vec<_> = samples
+        .iter()
+        .filter_map(|(file, _)| language(file))
+        .collect();
+    assert_eq!(covered.len(), languages().len());
+    let wrong: Vec<String> = samples
+        .iter()
+        .filter_map(|(file, source)| {
+            let read = read(file, source, "f").expect("it reads");
+            let mut floats = read.floats.clone();
+            floats.sort();
+            (floats != ["0.25", "1.5e-3"] || read.numbers != [7])
+                .then(|| format!("{file}: {:?} {:?}", read.floats, read.numbers))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_function_passed_as_a_value_is_a_use() {
     let source =
         "def half(n):\n    return n // 2\n\n\ndef halves(xs):\n    return list(map(half, xs))\n";

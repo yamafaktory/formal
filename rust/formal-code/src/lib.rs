@@ -95,6 +95,8 @@ pub struct Function {
     pub uses: Vec<String>,
     /// Its integer literals, in the order they first appear.
     pub numbers: Vec<i128>,
+    /// Its floating-point literals as decimal text, in the order they first appear.
+    pub floats: Vec<String>,
     /// Its string and character literals without escapes, in the order they first appear.
     pub strings: Vec<String>,
     /// The fixed-width integer types it names, such as `i64` or `u32`, in the order they first
@@ -153,6 +155,13 @@ pub fn read(file: &str, source: &str, name: &str) -> Result<Function, Unread> {
                 .iter()
                 .filter(|(at, _)| within(at))
                 .flat_map(|(_, text)| numbers(text)),
+        ),
+        floats: unique(
+            found
+                .numbers
+                .iter()
+                .filter(|(at, _)| within(at))
+                .filter_map(|(_, text)| float(text)),
         ),
         strings: unique(
             found
@@ -318,6 +327,30 @@ fn numbers(text: &str) -> Vec<i128> {
             i128::from_str_radix(value, *radix).ok()
         })
         .collect()
+}
+
+fn float(text: &str) -> Option<String> {
+    let text = text.replace(['_', '\''], "").to_ascii_lowercase();
+    let digits = |text: &str| {
+        text.find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len())
+    };
+    let whole = digits(&text);
+    let mut end = whole;
+    if text[end..].starts_with('.') {
+        end += 1 + digits(&text[end + 1..]);
+    }
+    let mut decimal = text[..end].to_string();
+    if let Some(rest) = text[end..].strip_prefix(['e', 'd']) {
+        let sign = usize::from(rest.starts_with(['+', '-']));
+        let exponent = sign + digits(&rest[sign..]);
+        if exponent > sign {
+            decimal.push('e');
+            decimal.push_str(&rest[..exponent]);
+        }
+    }
+    let value: f64 = decimal.parse().ok()?;
+    (decimal.len() > whole && value.is_finite()).then_some(decimal)
 }
 
 fn unquoted(text: &str) -> &str {

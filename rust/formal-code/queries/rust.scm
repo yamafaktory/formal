@@ -1,6 +1,6 @@
 (function_item name: (identifier) @name) @function
 [(identifier) (field_identifier)] @use
-(integer_literal) @number
+[(integer_literal) (float_literal)] @number
 (string_content) @string
 (char_literal) @string.quoted
 ((primitive_type) @int.i8 (#eq? @int.i8 "i8"))
