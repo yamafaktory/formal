@@ -819,6 +819,49 @@ fn a_float_crosses_from_lean_with_its_exact_value() {
 }
 
 #[test]
+fn floats_are_drawn_between_zero_and_one_and_far_outside() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Mix.lean");
+    fs::write(
+        &path,
+        "namespace Mix\n\n/-- code: mix.py mix -/\ndef mix (x : Float × List Float) : Float := x.1\n\ndef mix.inputs : List (Float × List Float) := []\n\n/-- code: mix.py part -/\ndef part (x : Float) : Float := x\n\ndef part.valid (x : Float) : Bool := 0 ≤ x && x ≤ 1\n\ndef part.inputs : List Float := []\n\ndef mix_zero : Prop := (0 : Nat) = 0\n\nend Mix\n",
+    )
+    .expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let result = runner.verify(
+        &spec.evaluation(&["Mix.mix", "Mix.part"]),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    let evaluated = read_evaluation(&compared, &printed).expect("Lean printed the answers");
+    let drawn = |at: usize| -> Vec<f64> {
+        evaluated[at]
+            .answers
+            .iter()
+            .map(|answer| answer.as_f64().expect("each drawn float is a number"))
+            .collect()
+    };
+    let mixed = drawn(0);
+    assert!(mixed.iter().any(|x| *x != 0.0 && x.abs() < 1e-12));
+    assert!(mixed.iter().any(|x| x.abs() > 1e12));
+    assert!(mixed.iter().any(|x| *x < 0.0));
+    assert!(evaluated[0].inputs.iter().any(|input| {
+        input[1]
+            .as_array()
+            .is_some_and(|list| list.len() > 1 && list.iter().all(serde_json::Value::is_f64))
+    }));
+    let part = drawn(1);
+    assert!(part.iter().filter(|x| 0.0 < **x && **x < 1.0).count() > 20);
+    assert!(part.iter().all(|x| (0.0..=1.0).contains(x)));
+}
+
+#[test]
 fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
     let Some(runner) = runner() else {
         return;

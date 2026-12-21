@@ -562,7 +562,9 @@ def rstrip.inputs : List (List Char) := words 4
   tab, a newline and characters outside ASCII,
 - the constants of the code, as the next paragraphs say,
 - the integer numerals of `<name>.valid`,
-- 100 inputs that Plausible draws from a fixed seed, for each type it can draw.
+- 100 inputs that Plausible draws from a fixed seed, for each type it can draw. **formal** draws a
+  `Float` itself: half of the draws lie between 0 and 1, and the others are small, large or
+  negative. It draws no NaN and no infinity.
 
 A pair takes the edge values of each side with the default value of the other side. An input
 that appears twice is compared once. `def <name>.valid : <Input> → Bool` keeps only the

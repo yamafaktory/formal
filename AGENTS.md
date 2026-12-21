@@ -197,7 +197,8 @@ drawn inputs (`FormalDraw.Seeds`). The integer numerals of `<name>.valid`, and o
 functions it calls, seed them too: `formal_numerals%` reads them from the elaborated definition.
 It evaluates each closed term of type `Nat` or `Int`, so `2 ^ 63` is a numeral. It keeps the
 first 16 and logs how many it left out (`Evaluated::left_out`). It draws none past
-64 bits, because code with fixed-width integers cannot read them. `serde_json` keeps every digit
+64 bits, because code with fixed-width integers cannot read them. A spec that names `Float` gets
+`FLOAT_HELPERS`, which draw floats, and the keys of other specs stay where they were. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a
 state of a trace go through `same_json`, which compares floats by value. `ENCODING`
 prints a `Float` as its bits in a marked string, and `from_lean` reads it back as a number, because

@@ -128,6 +128,22 @@ end FormalDraw";
 
 const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 
+const FLOAT_HELPERS: &str = "namespace FormalDraw
+instance : Edges Float := ⟨[0, 1, -1, 0.5, 2]⟩
+instance : Seeded Float := ⟨fun s => s.ints.map Float.ofInt⟩
+def between : Plausible.Gen Float := do
+  let base ← Plausible.Gen.elements [2, 10, 100, 255, 1000] (by decide)
+  let ⟨n, _⟩ ← Plausible.Gen.choose Nat 0 base (Nat.zero_le _)
+  return n.toFloat / base.toFloat
+def anywhere : Plausible.Gen Float := do
+  let n ← (Plausible.Arbitrary.arbitrary : Plausible.Gen Int)
+  let part ← between
+  let scale ← Plausible.Gen.elements [1, 1, 1, 1, 1e-20, 1e-9, 1e9, 1e17] (by decide)
+  return (Float.ofInt n + part) * scale
+instance (priority := low) : Plausible.Arbitrary Float := ⟨do
+  if (← Plausible.Gen.getSize) % 2 == 0 then between else anywhere⟩
+end FormalDraw";
+
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
 open Lean Meta in
 unsafe def evaluatedUnsafe (e : Expr) : MetaM (Option (Array Int)) := do
@@ -206,6 +222,12 @@ scoped instance (priority := high) : Lean.ToJson Float := ⟨fun x => match Lean
 end FormalCompare";
 
 const FLOAT_MARK: &str = "formal-float:";
+
+fn names_float(source: &str) -> bool {
+    source
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|word| word == "Float")
+}
 
 fn from_lean<T: serde::de::DeserializeOwned>(printed: &str) -> serde_json::Result<T> {
     let mut value = serde_json::from_str(printed.trim_end())?;
@@ -2473,7 +2495,11 @@ impl LeanSpec {
         if self.has_valid(function) {
             helpers = format!("{helpers}\n{NUMERAL_HELPERS}");
         }
-        lean_spec_answers_key(&self.key_source(), &helpers, &command)
+        let source = self.key_source();
+        if names_float(&source) {
+            helpers = format!("{helpers}\n{FLOAT_HELPERS}");
+        }
+        lean_spec_answers_key(&source, &helpers, &command)
     }
 
     /// The cache key of a match of `function` with its code on `inputs`, when formal read the
@@ -2710,6 +2736,9 @@ impl LeanSpec {
         );
         lines.push(blanked(spec, &spec_imports));
         lines.extend(COMPARE_HELPERS.map(str::to_string));
+        if names_float(&self.key_source()) {
+            lines.push(FLOAT_HELPERS.to_string());
+        }
         if self
             .definitions
             .iter()
@@ -5790,6 +5819,17 @@ mod tests {
                 evaluated.first_difference(&code(other)).is_some(),
                 "{other}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_spec_that_names_float_draws_floats() {
+        for (spec, draws) in [
+            ("def f (x : Float) : Bool := x < 1", true),
+            ("def f (x : Nat) : Nat := x -- not a Float", false),
+            ("def f (x : Nat) : Nat := Floats.g x", false),
+        ] {
+            assert_eq!(names_float(&without_comments(spec)), draws, "{spec}");
         }
     }
 
