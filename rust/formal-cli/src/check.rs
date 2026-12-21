@@ -12,6 +12,7 @@ use formal_core::{
         Advice,
         LeanSpec,
         Pair,
+        SEEDS,
         Second,
     },
     lean_text::{
@@ -564,6 +565,12 @@ fn compared(
                 "✓ {name}  matches {}, as at the last match of the same spec and code",
                 function.code
             ));
+        } else if function.inputs.is_empty() {
+            lines.push(format!(
+                "✗ {name}  not compared with {}: no input is left. Add one to \
+                 {name}.inputs that {name}.valid accepts, if the spec defines it",
+                function.code
+            ));
         } else {
             let count = function.inputs.len();
             let inline = Value::Array(function.inputs.clone()).to_string();
@@ -586,6 +593,13 @@ fn compared(
             ));
         }
         advise(&code, name, lines);
+        if function.left_out > 0 {
+            lines.push(format!(
+                "  formal read the first {SEEDS} of the {} numbers of {name}.valid: list in \
+                 {name}.inputs any other bound that matters",
+                SEEDS + function.left_out as usize
+            ));
+        }
         let paired = session.paired.iter().find(|(pair, _)| pair.first == *name);
         if let Some((pair, found)) = paired {
             lines.push(format!("  {}", second_line(pair, found, matched || kept)));
@@ -777,6 +791,7 @@ mod tests {
             inputs: vec![json!([7, -3])],
             answers: vec![json!(1)],
             same: None,
+            left_out: 0,
         }
     }
 
@@ -1185,10 +1200,48 @@ mod tests {
     }
 
     #[test]
+    fn a_function_with_no_input_says_so_and_does_not_pass() {
+        let mut session = session(&[]);
+        session.evaluated.push(Evaluated {
+            inputs: Vec::new(),
+            answers: Vec::new(),
+            ..wrap()
+        });
+        let comparison = Comparison::default();
+        let report = render(&session, &[], &comparison, None, &[], None);
+        assert!(
+            report.starts_with(
+                "✗ R.wrap  not compared with ring.py wrap: no input is left. Add one to \
+                 R.wrap.inputs that R.wrap.valid accepts, if the spec defines it\n0 of"
+            ),
+            "{report}"
+        );
+        assert!(!passed(&session, &comparison));
+    }
+
+    #[test]
+    fn numbers_of_valid_that_seed_no_input_are_counted_under_the_function() {
+        let mut session = session(&[]);
+        session.evaluated.push(Evaluated {
+            left_out: 2,
+            ..wrap()
+        });
+        let report = render(&session, &[], &Comparison::default(), None, &[], None);
+        assert!(
+            report.contains(
+                "\n  formal read the first 16 of the 18 numbers of R.wrap.valid: list in \
+                 R.wrap.inputs any other bound that matters\n"
+            ),
+            "{report}"
+        );
+    }
+
+    #[test]
     fn a_difference_names_the_input_and_both_answers() {
         let mut session = session(&[]);
         session.evaluated.push(wrap());
         let comparison = Comparison {
+            uncompared: Vec::new(),
             kept: Vec::new(),
             matched: Vec::new(),
             differed: vec![Difference {
@@ -1228,6 +1281,7 @@ mod tests {
         ));
         session.verified.insert("R.p".to_string(), String::new());
         let comparison = Comparison {
+            uncompared: Vec::new(),
             kept: Vec::new(),
             matched: vec!["R.wrap".to_string()],
             differed: Vec::new(),
@@ -1260,6 +1314,7 @@ mod tests {
         let mut session = session(&[]);
         session.evaluated.push(wrap());
         let comparison = Comparison {
+            uncompared: Vec::new(),
             kept: Vec::new(),
             matched: vec!["R.wrap".to_string()],
             differed: Vec::new(),
@@ -1306,6 +1361,7 @@ mod tests {
         let mut session = session(&[]);
         session.evaluated = vec![wrap()];
         let comparison = Comparison {
+            uncompared: Vec::new(),
             kept: vec!["R.wrap".to_string()],
             ..Comparison::default()
         };

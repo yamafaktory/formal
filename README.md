@@ -567,11 +567,13 @@ def rstrip.inputs : List (List Char) := words 4
 A pair takes the edge values of each side with the default value of the other side. An input
 that appears twice is compared once. `def <name>.valid : <Input> → Bool` keeps only the
 inputs it holds for. Define it when the code accepts fewer inputs than the model: `%` in
-Python raises on a divisor of 0. Each integer numeral of `valid`, and of the spec's functions it
+Python raises on a divisor of 0. When `valid` accepts no input, the function does not match and
+`formal check` fails. Each integer numeral of `valid`, and of the spec's functions it
 calls, joins the inputs with its two neighbours and their negatives, and `valid` keeps those it
 accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, where a 64 bit
 integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
-them. A number that `valid` computes from its input is not one. **formal** draws no such input
+them. A number that `valid` computes from its input is not one. **formal** reads the first 16
+numbers, and `formal check` says when there are more. **formal** draws no such input
 below −2^63 or above 2^64 − 1, because code with 64 bit integers cannot read one.
 
 A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
@@ -588,7 +590,8 @@ cannot add an instance for a type of its own.
 The caller runs its own code on each input and sends the answers to
 `POST /session/{id}/compare`. **formal** does not reveal the spec's answers. It answers with
 the functions that `matched`. Each function that `differed` comes with the first input
-where the two disagree, the spec's answer and the code's answer.
+where the two disagree, the spec's answer and the code's answer. `uncompared` lists the functions
+with no input to compare, which do not match.
 
 **formal** also reads the code. The `code:` line names a file and a function. **formal** looks
 for the file in the directory of the spec, then in each directory above it, and parses it with

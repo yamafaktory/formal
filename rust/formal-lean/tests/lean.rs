@@ -745,3 +745,43 @@ fn a_bound_of_valid_draws_no_integer_past_64_bits() {
         "{inputs:?}"
     );
 }
+
+#[test]
+fn a_valid_with_more_numbers_than_formal_draws_says_how_many_it_left_out() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for (count, characters, left_out) in [(16, 0, 0), (18, 0, 2), (3, 20, 0)] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("Many.lean");
+        let letters = (0..characters).map(|n| format!("'{}' != 'z'", char::from(b'a' + n)));
+        let numbers: Vec<String> = letters
+            .chain((0..count).map(|n| format!("n != {}", 500 + n)))
+            .collect();
+        fs::write(
+            &path,
+            format!(
+                "namespace Many\n\n/-- code: many.rs same -/\ndef same (n : Nat) : Nat := n\n\ndef same.inputs : List Nat := [3]\n\ndef same.valid (n : Nat) : Bool := {}\n\ndef same_zero : Prop := same 0 = 0\n\nend Many\n",
+                numbers.join(" && ")
+            ),
+        )
+        .expect("the spec is written");
+        let spec =
+            LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+        let result = runner.verify(
+            &spec.evaluation(&["Many.same"]),
+            Some(Duration::from_mins(2)),
+        );
+        assert!(result.success, "{:?}", result.errors);
+        let printed = result.printed();
+        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+        let compared: Vec<_> = spec.compared.iter().collect();
+        let evaluated = read_evaluation(&compared, &printed).expect("Lean printed the answers");
+        assert_eq!(evaluated[0].left_out, left_out, "{count}");
+        assert!(
+            evaluated[0].inputs.contains(&serde_json::json!(499)),
+            "{:?}",
+            evaluated[0].inputs
+        );
+    }
+}
