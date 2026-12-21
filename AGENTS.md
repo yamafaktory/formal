@@ -196,8 +196,9 @@ prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 drawn inputs (`FormalDraw.Seeds`). The integer numerals of `<name>.valid`, and of the spec's
 functions it calls, seed them too: `formal_numerals%` reads them from the elaborated definition.
 It evaluates each closed term of type `Nat` or `Int`, so `2 ^ 63` is a numeral. It keeps the
-first 16 and logs how many it left out (`Evaluated::left_out`). It draws none past
-64 bits, when the code names integer types of at most 64 bits, because it cannot read them. A spec that names `Float` gets
+first 16 and logs how many it left out (`Evaluated::left_out`). It draws none
+past 64 bits unless the code names a 128 bit type, or its query captures the function as
+`@unbounded`, because other code cannot read them. A spec that names `Float` gets
 `FLOAT_HELPERS`, which draw floats, and the keys of other specs stay where they were. A spec that
 defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what the comparison needs
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the

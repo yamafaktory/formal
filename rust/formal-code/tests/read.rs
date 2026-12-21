@@ -227,6 +227,24 @@ fn a_float_keeps_its_value_whatever_the_way_its_language_writes_it() {
 }
 
 #[test]
+fn only_a_language_whose_integers_have_no_bound_is_unbounded() {
+    for (file, source, unbounded) in [
+        ("m.py", "def f(n):\n    return n\n", true),
+        ("m.rb", "def f(n)\n  n\nend\n", true),
+        ("m.ex", "defmodule M do\n  def f(n), do: n\nend\n", true),
+        ("m.rs", "fn f(n: Ticks) -> Ticks { n }", false),
+        ("m.js", "function f(n) { return n; }", false),
+        ("m.lua", "function f(n) return n end", false),
+    ] {
+        assert_eq!(
+            read(file, source, "f").expect("it reads").unbounded,
+            unbounded,
+            "{file}"
+        );
+    }
+}
+
+#[test]
 fn each_language_with_32_bit_floats_names_them() {
     for (file, narrow, wide) in [
         (

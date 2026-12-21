@@ -104,6 +104,8 @@ pub struct Function {
     /// The fixed-width integer types it names, such as `i64` or `u32`, in the order they first
     /// appear.
     pub integers: Vec<&'static str>,
+    /// Whether the integers of its language have no bound.
+    pub unbounded: bool,
 }
 
 /// Why formal could not read a function.
@@ -165,6 +167,7 @@ pub fn read(file: &str, source: &str, name: &str) -> Result<Function, Unread> {
                 .filter(|(at, _)| within(at))
                 .filter_map(|(_, text)| float(text)),
         ),
+        unbounded: found.unbounded.iter().any(within),
         narrow: found.narrow.iter().any(within)
             || found
                 .numbers
@@ -215,6 +218,7 @@ struct Found<'a> {
     members: BTreeSet<usize>,
     numbers: Vec<(Range<usize>, String)>,
     narrow: Vec<Range<usize>>,
+    unbounded: Vec<Range<usize>>,
     strings: Vec<(Range<usize>, String)>,
     integers: Vec<(Range<usize>, &'static str)>,
 }
@@ -260,6 +264,7 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
         members: BTreeSet::new(),
         numbers: Vec::new(),
         narrow: Vec::new(),
+        unbounded: Vec::new(),
         strings: Vec::new(),
         integers: Vec::new(),
     };
@@ -284,6 +289,7 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                     .numbers
                     .push((range.clone(), literal(text(&range), GRAMMARS[index].name))),
                 "float.f32" => found.narrow.push(range),
+                "unbounded" => found.unbounded.push(range),
                 "string" => found
                     .strings
                     .push((range.clone(), text(&range).to_string())),

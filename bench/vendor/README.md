@@ -16,7 +16,8 @@ The files are unchanged, with two exceptions. `cpython/bisect.py` loses its last
 functions with their C versions. Without them, the Python code in the file is the
 code that runs, so a seeded bug in it takes effect.
 
-`cpython` holds `bisect.py`, `calendar.py`, `heapq.py` and `statistics.py` from `Lib/`.
+`cpython` holds `_pydecimal.py`, `bisect.py`, `calendar.py`, `colorsys.py`, `heapq.py` and
+`statistics.py` from `Lib/`.
 `es-toolkit` holds seven files from `src/array` and `src/math`, and `pad.ts` from
 `src/string`. `num-integer` holds the crate's `Cargo.toml`, its `src/` and its licences. `go`
 holds `src/math/bits/bits.go`. It does not build alone, so `translate.py` runs `math/bits` from

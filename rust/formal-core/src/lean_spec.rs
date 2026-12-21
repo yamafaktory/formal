@@ -2736,8 +2736,8 @@ impl LeanSpec {
         }
         let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
         let numerals = if valid {
-            let wide = code.is_none_or(|code| {
-                code.integers.is_empty() || code.integers.iter().any(|width| width.ends_with("128"))
+            let wide = code.is_some_and(|code| {
+                code.unbounded || code.integers.iter().any(|width| width.ends_with("128"))
             });
             format!(" ++ FormalDraw.near (formal_numerals% _root_.{function}.valid) {wide}")
         } else {
@@ -4984,7 +4984,7 @@ mod tests {
         );
         assert!(
             file.ends_with(
-                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Ring.wrap.valid) true, strings := [] }) |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
+                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Ring.wrap.valid) false, strings := [] }) |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
             ),
             "{file}"
         );
@@ -5956,7 +5956,7 @@ mod tests {
         .expect("it parses");
         let evaluation = spec.evaluation(&["Demo.twice"]);
         assert!(evaluation.contains(
-            "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid) true, strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
+            "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid) false, strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
         ));
         assert_ne!(
             spec.answers_key("Demo.twice"),

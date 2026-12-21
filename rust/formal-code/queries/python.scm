@@ -5,3 +5,4 @@
 (attribute attribute: (identifier) @member)
 (class_definition body: (block (function_definition) @method))
 (class_definition body: (block (decorated_definition definition: (function_definition) @method)))
+(function_definition) @unbounded

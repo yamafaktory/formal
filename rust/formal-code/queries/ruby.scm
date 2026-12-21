@@ -3,3 +3,4 @@
 (identifier) @use
 [(integer) (float)] @number
 (string_content) @string
+[(method) (singleton_method)] @unbounded

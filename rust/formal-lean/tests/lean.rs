@@ -924,11 +924,11 @@ fn a_structure_reaches_the_bounds_that_need_another_field_and_stays_small() {
     };
     let inputs = inputs_of(
         &runner,
-        "namespace S\n\nstructure Req where\n  index : Int\n  size : Int\n\nstructure Wide where\n  a : Int\n  b : Int\n  c : Int\n  d : Int\n\n/-- code: m.rs req -/\ndef req (r : Req) : Int := r.index % r.size\n\ndef req.valid (r : Req) : Bool := 0 < r.size && r.size < 100 && -2 ^ 63 ≤ r.index && r.index < 2 ^ 63\n\ndef req.inputs : List Req := []\n\n/-- code: m.rs wide -/\ndef wide (w : Wide × Wide × Wide) : Int := w.1.a\n\ndef wide.inputs : List (Wide × Wide × Wide) := []\n\n/-- code: m.rs far -/\ndef far (n : Nat) : Nat := n\n\ndef far.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef far.inputs : List Nat := []\n\n/-- code: m.rs near -/\ndef near (n : Nat) : Nat := n\n\ndef near.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef near.inputs : List Nat := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend S\n",
-        "fn req(i: i64) -> i64 { i }\nfn wide(a: i64) -> i64 { a + 11 + 222 + 3333 + 44444 + 555555 }\nfn far(n: u128) -> u128 { n }\nfn near(n: u64) -> u64 { n }\n",
+        "namespace S\n\nstructure Req where\n  index : Int\n  size : Int\n\nstructure Wide where\n  a : Int\n  b : Int\n  c : Int\n  d : Int\n\n/-- code: m.rs req -/\ndef req (r : Req) : Int := r.index % r.size\n\ndef req.valid (r : Req) : Bool := 0 < r.size && r.size < 100 && -2 ^ 63 ≤ r.index && r.index < 2 ^ 63\n\ndef req.inputs : List Req := []\n\n/-- code: m.rs wide -/\ndef wide (w : Wide × Wide × Wide) : Int := w.1.a\n\ndef wide.inputs : List (Wide × Wide × Wide) := []\n\n/-- code: m.rs far -/\ndef far (n : Nat) : Nat := n\n\ndef far.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef far.inputs : List Nat := []\n\n/-- code: m.rs near -/\ndef near (n : Nat) : Nat := n\n\ndef near.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef near.inputs : List Nat := []\n\n/-- code: m.rs ticks -/\ndef ticks (n : Nat) : Nat := n\n\ndef ticks.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef ticks.inputs : List Nat := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend S\n",
+        "fn req(i: i64) -> i64 { i }\nfn wide(a: i64) -> i64 { a + 11 + 222 + 3333 + 44444 + 555555 }\nfn far(n: u128) -> u128 { n }\nfn near(n: u64) -> u64 { n }\nfn ticks(n: Ticks) -> Ticks { n }\n",
     );
-    let [req, wide, far, near] = &inputs[..] else {
-        panic!("four functions are evaluated");
+    let [req, wide, far, near, ticks] = &inputs[..] else {
+        panic!("five functions are evaluated");
     };
     assert!(req.iter().any(|r| r["index"] == i64::MIN));
     assert!(req.iter().any(|r| r["index"] == i64::MAX));
@@ -946,7 +946,7 @@ fn a_structure_reaches_the_bounds_that_need_another_field_and_stays_small() {
     let largest: serde_json::Value =
         serde_json::from_str(&u128::MAX.to_string()).expect("a number");
     assert!(far.contains(&largest));
-    assert!(near.iter().all(|n| n.as_u64().is_some()));
+    assert!(near.iter().chain(ticks).all(|n| n.as_u64().is_some()));
 }
 
 #[test]

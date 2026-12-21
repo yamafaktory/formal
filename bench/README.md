@@ -145,7 +145,7 @@ The sandbox has limits:
 `translate.py` measures a narrower question with no agent: when a Lean model gets the code
 wrong, which inputs of `formal check` show it? It answers issue #160.
 
-Each folder of `models/` takes one of 9 functions of `vendor/`, in Go, Python, Rust and
+Each folder of `models/` takes one of 12 functions of `vendor/`, in Go, Python, Rust and
 TypeScript. It holds two Lean models that match the code, and the `code:` line of each names the
 function:
 

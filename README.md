@@ -577,9 +577,8 @@ accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, w
 integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
 them. A number that `valid` computes from its input is not one. **formal** reads the first 16
 numbers, and `formal check` says when there are more. **formal** draws no such input
-below −2^63 or above 2^64 − 1 when the code names integer types of at most 64 bits, because it
-cannot read one. Code that names a 128 bit type, or no fixed-width type, gets each input that
-`valid` accepts.
+below −2^63 or above 2^64 − 1 unless the code can read one. Code that names a 128 bit type can,
+and so can Python, Ruby and Elixir, whose integers have no bound.
 
 A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
 draws the function's inputs without its bounds, and `formal check` prints
