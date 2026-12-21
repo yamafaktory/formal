@@ -217,7 +217,7 @@ starts at the root or climbs with `..` is not read. Each compare saves its last 
 or not, under `LeanSpec::match_key`: the answers key and the digest of the whole file, when the
 file still reads the same at the compare. `Session::kept` keeps a match while the file reads
 the same. A query captures `@function`
-and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. It captures each fixed-width
+and `@name`, `@use`, `@number`, `@method` and `@member` where a bare name never reaches a method, and `@string` or `@string.quoted`. It captures each fixed-width
 integer type as `@int.i<bits>` or `@int.u<bits>`, so no Rust code names a language. A type
 inside another captured type is dropped, such as the `int` of `unsigned int`.
 `LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none, and

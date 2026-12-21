@@ -13,3 +13,6 @@
 ((primitive_type) @int.u64 (#any-of? @int.u64 "u64" "usize"))
 ((primitive_type) @int.i128 (#eq? @int.i128 "i128"))
 ((primitive_type) @int.u128 (#eq? @int.u128 "u128"))
+(field_identifier) @member
+(scoped_identifier name: (identifier) @member)
+(impl_item body: (declaration_list (function_item) @method))

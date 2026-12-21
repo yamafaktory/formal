@@ -231,6 +231,29 @@ fn each_language_with_128_bit_integers_names_them() {
 }
 
 #[test]
+fn a_bare_name_is_not_a_use_of_a_method() {
+    let samples = [
+        (
+            "m.py",
+            "class Ring:\n    def min(self, a):\n        return a\n\n    @staticmethod\n    def max(a):\n        return a\n\n    def own(self, a):\n        return self.min(a) + Ring.max(a)\n\n\ndef half(a):\n    return a\n\n\ndef near(a):\n    return min(a, max(half(a), 1))\n",
+        ),
+        (
+            "m.ts",
+            "class Ring {\n  min(a) { return a }\n  static max(a) { return a }\n  own(a) { return this.min(a) + Ring.max(a) }\n}\nfunction half(a) { return a }\nfunction near(a) { return min(a, max(half(a), 1)) }\n",
+        ),
+        (
+            "m.rs",
+            "struct Ring;\nimpl Ring {\n    fn min(&self, a: i64) -> i64 { a }\n    fn max(a: i64) -> i64 { a }\n    fn own(&self, a: i64) -> i64 { self.min(a) + Self::max(a) }\n}\nfn half(a: i64) -> i64 { a }\nfn near(a: i64) -> i64 { min(a, max(half(a), 1)) }\n",
+        ),
+    ];
+    for (file, source) in samples {
+        let uses = |name: &str| read(file, source, name).expect("it reads").uses;
+        assert_eq!(uses("near"), ["half"], "{file}");
+        assert_eq!(uses("own"), ["min", "max"], "{file}");
+    }
+}
+
+#[test]
 fn a_function_passed_as_a_value_is_a_use() {
     let source =
         "def half(n):\n    return n // 2\n\n\ndef halves(xs):\n    return list(map(half, xs))\n";

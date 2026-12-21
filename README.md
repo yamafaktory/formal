@@ -629,7 +629,8 @@ Zig. It never runs the code. From the function it takes:
   input would not stop.
 - the other functions of the same file that it names, as a call or as a value. For each one
   that no spec function is compared with, `formal check` prints
-  `code uses <name> from the same file, which no spec function is compared with`.
+  `code uses <name> from the same file, which no spec function is compared with`. In JavaScript,
+  Python, Rust and TypeScript, a bare `min(a)` does not name a method `min`, and `x.min(a)` does.
 - a digest of the whole file. A match is kept under that digest and the spec, until a later
   comparison differs. While neither changes, `formal check` reports the match without new
   answers, and the session lists the function with `"kept": true`. Code that the file imports

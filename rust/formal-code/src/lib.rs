@@ -203,7 +203,9 @@ fn query(index: usize) -> &'static Query {
 
 struct Found<'a> {
     definitions: Vec<(&'a str, Range<usize>)>,
+    methods: BTreeSet<usize>,
     uses: Vec<(Range<usize>, &'a str)>,
+    members: BTreeSet<usize>,
     numbers: Vec<(Range<usize>, &'a str)>,
     strings: Vec<(Range<usize>, String)>,
     integers: Vec<(Range<usize>, &'static str)>,
@@ -223,7 +225,10 @@ impl<'a> Found<'a> {
         let mut uses: Vec<&'a str> = Vec::new();
         for (at, used) in &self.uses {
             if ranges.iter().any(|range| range.contains(&at.start))
-                && self.definitions.iter().any(|(defined, _)| defined == used)
+                && self.definitions.iter().any(|(defined, body)| {
+                    defined == used
+                        && (!self.methods.contains(&body.start) || self.members.contains(&at.start))
+                })
                 && !uses.contains(used)
             {
                 uses.push(used);
@@ -242,7 +247,9 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
     let text = |range: &Range<usize>| source.get(range.clone()).unwrap_or_default();
     let mut found = Found {
         definitions: Vec::new(),
+        methods: BTreeSet::new(),
         uses: Vec::new(),
+        members: BTreeSet::new(),
         numbers: Vec::new(),
         strings: Vec::new(),
         integers: Vec::new(),
@@ -258,6 +265,12 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                 "function" => function = Some(range),
                 "name" => name = Some(range),
                 "use" => found.uses.push((range.clone(), text(&range))),
+                "member" => {
+                    found.members.insert(range.start);
+                }
+                "method" => {
+                    found.methods.insert(range.start);
+                }
                 "number" => found.numbers.push((range.clone(), text(&range))),
                 "string" => found
                     .strings
