@@ -1187,10 +1187,10 @@ property reaches the code only through the compared inputs. A match leaves out t
 When Lean proves that a second model gives the same answers as the first, the proof covers every
 input. It still concerns two models: both can misread the code in the same way.
 
-`bench/translate.py` plants 15 translation bugs in models of 9 functions, in Go, Python, Rust and
-TypeScript, and runs the real code. The compared inputs catch all 15 without the spec's own
-examples. The edges and draws catch 9 first, the numerals of `valid` 4, and the code's constants
-2. The two overflows show only through the numerals of `valid`: a model of Rust's `gcd` that
+`bench/translate.py` plants 21 translation bugs in models of 12 functions, in Go, Python, Rust and
+TypeScript, and runs the real code. The compared inputs catch all 21 without the spec's own
+examples. The edges and draws catch 11 first, the numerals of `valid` 5, the code's constants 4,
+and a second model 1. The two overflows show only through the numerals of `valid`: a model of Rust's `gcd` that
 ignores the wrap at 2^63, and a model of Go's `bits.Add64` that ignores the wrap at 2^64.
 [bench/README.md](bench/README.md#translation-bugs) gives each bug.
 
