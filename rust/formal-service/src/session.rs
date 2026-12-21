@@ -2000,7 +2000,10 @@ pub fn sort_mutants<'a>(
             continue;
         };
         let same = evaluated.same.as_ref().map_or_else(
-            || mutant.answers == evaluated.answers,
+            || {
+                mutant.answers.len() == evaluated.answers.len()
+                    && evaluated.first_difference(&mutant.answers).is_none()
+            },
             |same| same.contains(&mutant.index),
         );
         if same {
@@ -2360,7 +2363,7 @@ pub fn check_traces<V: Verifier>(
         match trace
             .iter()
             .zip(&states)
-            .position(|(step, spec)| !same_json(&step.state, spec))
+            .position(|(step, spec)| !same_json(spec, &step.state))
         {
             Some(at) => check.departed.push(Departure {
                 trace: i,

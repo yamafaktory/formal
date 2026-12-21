@@ -2931,6 +2931,30 @@ mod tracing {
         assert_eq!(check("{\"count\":100000000000000000000001}").allowed, [0]);
     }
 
+    #[test]
+    fn a_float_of_the_spec_allows_an_integer_the_trace_records_and_not_the_reverse() {
+        for (spec, recorded, allowed) in [
+            ("\"formal-float:4611686018427387904\"", "2", true),
+            ("2", "2.0", false),
+        ] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let line = format!("formal-trace {{\"states\":[{{\"count\":{spec}}}]}}\n");
+            let trace = vec![vec![Step {
+                action: json!("inc"),
+                state: serde_json::from_str(&format!("{{\"count\":{recorded}}}"))
+                    .expect("it is JSON"),
+            }]];
+            let check = check_traces(
+                &printing(&[line.as_str()]),
+                &cache(&dir),
+                &lean_spec(&dir, SPEC),
+                &trace,
+            )
+            .expect("Lean read the trace");
+            assert_eq!(check.allowed.len() == 1, allowed, "{spec} {recorded}");
+        }
+    }
+
     const PRINTED: [&str; 2] = [
         "formal-trace {\"states\":[{\"count\":1},{\"count\":3}]}\n",
         "formal-trace {\"states\":[{\"count\":1},{\"count\":2}]}\n",

@@ -583,8 +583,8 @@ without them too. The HTTP session draws the same inputs, and does not say so.
 
 The session lists each such function under `compare`, with its inputs as JSON. Inputs and answers cross through
 Lean's `ToJson`, and a `List Char` crosses as a JSON string. An integer keeps every digit, at any size,
-and matches only when every digit does. A float matches by its value. Lean prints a whole float
-with every digit, so print one of 2^64 or more with an exponent. `1e+30` is one example. Core Lean has instances for
+and matches only when every digit does. A `Float` of the spec
+matches by its value, so `2` and `2.0` both match it. Core Lean has instances for
 `Nat`, `Int`, `Bool`, `String`, lists, pairs and options. A spec cannot name `Lean`, so it
 cannot add an instance for a type of its own.
 The caller runs its own code on each input and sends the answers to
