@@ -145,6 +145,78 @@ instance (priority := low) : Plausible.Arbitrary Float := ⟨do
   if (← Plausible.Gen.getSize) % 2 == 0 then between else anywhere⟩
 end FormalDraw";
 
+const DERIVE_HELPERS: &str = "namespace FormalDraw
+def applied {α β : Type} (fs : List (α → β)) (xs : List α) : List β := List.zipWith (· ·) fs xs
+open Lean Meta in
+partial def ownTypes (e : Expr) (seen : NameSet) (found : Array Name) : MetaM (NameSet × Array Name) := do
+  let env ← getEnv
+  let mut seen := seen
+  let mut found := found
+  for name in e.getUsedConstants do
+    if seen.contains name || (env.getModuleIdxFor? name).isSome then continue
+    seen := seen.insert name
+    match env.find? name with
+    | some (.inductInfo info) =>
+      for constructor in info.ctors do
+        (seen, found) ← ownTypes (← getConstInfo constructor).type seen found
+      found := found.push name
+    | some (.defnInfo info) => (seen, found) ← ownTypes info.value seen found
+    | _ => pure ()
+  return (seen, found)
+open Lean Elab Command in
+def tried (command : Syntax) : CommandElabM Unit := do
+  let before ← get
+  let failed ← try
+    modify ({ · with messages := {} })
+    elabCommand command
+    pure (← get).messages.hasErrors
+  catch _ => pure true
+  if failed then set before else modify ({ · with messages := before.messages })
+open Lean Meta Elab Command in
+def fieldwise (type : Name) (source : Term) : CommandElabM Term := do
+  let mut lists : Array Term := #[]
+  let some (.inductInfo info) := (← getEnv).find? type | throwError \"not a type\"
+  for constructor in info.ctors do
+    let some (.ctorInfo made) := (← getEnv).find? constructor | throwError \"not a constructor\"
+    let make := mkCIdent constructor
+    if made.numFields == 0 then
+      lists := lists.push (← `([$make]))
+      continue
+    for at_ in List.range made.numFields do
+      let arguments ← (Array.range made.numFields).mapM fun k => if k == at_ then `(x) else `(default)
+      lists := lists.push (← `(($source).map fun x => $make $arguments*))
+    if made.numFields > 1 then
+      let mut together ← `(($source).map $make)
+      for _ in List.range (made.numFields - 1) do together ← `(applied $together $source)
+      lists := lists.push together
+  let mut all ← `([])
+  for list in lists do all ← `($all ++ $list)
+  return all
+open Lean Meta Elab Command in
+elab \"#formal_derive \" id:ident : command => do
+  let (_, types) ← liftTermElabM do
+    ownTypes (← getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)).type {} #[]
+  for type in types do
+    let named := mkCIdent type
+    let own (last : Name) := mkIdent (`_root_ ++ type ++ last)
+    let some (.inductInfo info) := (← getEnv).find? type | continue
+    let plain := info.numParams == 0 && info.numIndices == 0
+    for wanted in [``Lean.ToJson, ``Inhabited, ``Plausible.Arbitrary] do
+      let has ← liftTermElabM do
+        if plain then return (← synthInstance? (← mkAppM wanted #[mkConst type])).isSome else return false
+      unless has do
+        let wanted ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
+        tried (← `(open FormalCompare in deriving instance $wanted for $named))
+    if plain && info.isRec then
+      tried (← `(instance $(own `formalArbitrary):ident : Plausible.Arbitrary $named :=
+        ⟨Plausible.Gen.resize (fun size => min 5 (Nat.log2 size)) Plausible.Arbitrary.arbitrary⟩))
+    if plain && !info.isRec then
+      let edges ← fieldwise type (← `(Edges.edges))
+      tried (← `(instance $(own `formalEdges):ident : Edges $named := ⟨$edges⟩))
+      let seeded ← fieldwise type (← `(Seeded.seeded seeds))
+      tried (← `(instance $(own `formalSeeded):ident : Seeded $named := ⟨fun seeds => $seeded⟩))
+end FormalDraw";
+
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
 open Lean Meta in
 unsafe def evaluatedUnsafe (e : Expr) : MetaM (Option (Array Int)) := do
@@ -189,6 +261,8 @@ def near (numbers : List Int) : List Int :=
   all.filter fun n => -9223372036854775808 ≤ n && n ≤ 18446744073709551615
 end FormalDraw";
 
+const OWN_TYPES: &[&str] = &["inductive", "structure"];
+
 const MUTATION_IMPORT: &str = "FormalMutate";
 
 const MUTANT_MARK: &str = "formal-mutant ";
@@ -224,10 +298,16 @@ end FormalCompare";
 
 const FLOAT_MARK: &str = "formal-float:";
 
-fn names_float(source: &str) -> bool {
+fn names(source: &str, wanted: &[&str]) -> bool {
     source
         .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .any(|word| word == "Float")
+        .any(|word| wanted.contains(&word))
+}
+
+fn type_helpers(source: &str) -> Vec<&'static str> {
+    let float = names(source, &["Float"]).then_some(FLOAT_HELPERS);
+    let own = names(source, OWN_TYPES).then_some(DERIVE_HELPERS);
+    float.into_iter().chain(own).collect()
 }
 
 fn from_lean<T: serde::de::DeserializeOwned>(printed: &str) -> serde_json::Result<T> {
@@ -2497,8 +2577,8 @@ impl LeanSpec {
             helpers = format!("{helpers}\n{NUMERAL_HELPERS}");
         }
         let source = self.key_source();
-        if names_float(&source) {
-            helpers = format!("{helpers}\n{FLOAT_HELPERS}");
+        for helper in type_helpers(&source) {
+            helpers = format!("{helpers}\n{helper}");
         }
         lean_spec_answers_key(&source, &helpers, &command)
     }
@@ -2523,8 +2603,13 @@ impl LeanSpec {
         if !self.replay_lines(function).is_empty() {
             return format!("def _root_.{function}.formal_drawn := _root_.{function}.inputs");
         }
+        let derive = if names(&self.key_source(), OWN_TYPES) {
+            format!("#formal_derive {function}\n")
+        } else {
+            String::new()
+        };
         format!(
-            "open FormalCompare in def _root_.{function}.formal_drawn := \
+            "{derive}open FormalCompare in def _root_.{function}.formal_drawn := \
              FormalDraw.inputs _root_.{function}.inputs {DRAWS}{}{}",
             self.seeds(function),
             self.valid_filter(function)
@@ -2555,7 +2640,7 @@ impl LeanSpec {
                     .take(SEEDS)
                     .map(|string| format!("\"{}\"", string.replace('"', "\\\""))),
             );
-            if names_float(&self.key_source()) {
+            if names(&self.key_source(), &["Float"]) {
                 floats.extend(
                     code.floats
                         .iter()
@@ -2754,9 +2839,11 @@ impl LeanSpec {
         );
         lines.push(blanked(spec, &spec_imports));
         lines.extend(COMPARE_HELPERS.map(str::to_string));
-        if names_float(&self.key_source()) {
-            lines.push(FLOAT_HELPERS.to_string());
-        }
+        lines.extend(
+            type_helpers(&self.key_source())
+                .into_iter()
+                .map(str::to_string),
+        );
         if self
             .definitions
             .iter()
@@ -5841,13 +5928,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_spec_that_names_float_draws_floats() {
-        for (spec, draws) in [
-            ("def f (x : Float) : Bool := x < 1", true),
-            ("def f (x : Nat) : Nat := x -- not a Float", false),
-            ("def f (x : Nat) : Nat := Floats.g x", false),
+    fn a_spec_gets_only_the_helpers_its_types_need() {
+        for (spec, helpers) in [
+            ("def f (x : Float) : Bool := x < 1", vec![FLOAT_HELPERS]),
+            ("def f (x : Nat) : Nat := x -- not a Float", vec![]),
+            ("def f (x : Nat) : Nat := Floats.g x", vec![]),
+            (
+                "structure P where\n  x : Float",
+                vec![FLOAT_HELPERS, DERIVE_HELPERS],
+            ),
+            ("inductive S where\n  | dot", vec![DERIVE_HELPERS]),
         ] {
-            assert_eq!(names_float(&without_comments(spec)), draws, "{spec}");
+            assert_eq!(type_helpers(&without_comments(spec)), helpers, "{spec}");
         }
     }
 

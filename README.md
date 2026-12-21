@@ -587,8 +587,18 @@ The session lists each such function under `compare`, with its inputs as JSON. I
 Lean's `ToJson`, and a `List Char` crosses as a JSON string. An integer keeps every digit, at any size,
 and matches only when every digit does. A `Float` of the spec
 matches by its value, so `2` and `2.0` both match it. Core Lean has instances for
-`Nat`, `Int`, `Bool`, `String`, lists, pairs and options. A spec cannot name `Lean`, so it
-cannot add an instance for a type of its own.
+`Nat`, `Int`, `Bool`, `String`, lists, pairs and options. **formal** adds one for each type the
+spec defines, and draws inputs of that type:
+
+| Lean | JSON |
+|---|---|
+| `structure Point where x : Int; y : Int`, `⟨1, 2⟩` | `{"x": 1, "y": 2}` |
+| `inductive Shape \| dot \| box (w h : Int) \| tag : Nat → Shape`, `.dot` | `"dot"` |
+| `.box 3 4` | `{"box": {"w": 3, "h": 4}}` |
+| `.tag 5` | `{"tag": 5}` |
+
+Lean derives no instance for a type that holds a function, so **formal** cannot compare a function
+on such a type.
 The caller runs its own code on each input and sends the answers to
 `POST /session/{id}/compare`. **formal** does not reveal the spec's answers. It answers with
 the functions that `matched`. Each function that `differed` comes with the first input

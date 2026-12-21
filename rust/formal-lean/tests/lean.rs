@@ -870,6 +870,52 @@ fn floats_are_drawn_between_zero_and_one_and_far_outside() {
 }
 
 #[test]
+fn a_function_on_the_types_of_the_spec_gets_inputs() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Own.lean");
+    fs::write(
+        &path,
+        "namespace Own\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag : Nat → Shape\n  deriving Repr\n\nstructure Point where\n  x : Int\n  shape : Shape\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n\nstructure Made where\n  f : Nat → Nat\n\n/-- code: own.py near -/\ndef near (p : Point × List Point) : Int := p.1.x\n\ndef near.valid (p : Point × List Point) : Bool := p.1.x < 2 ^ 40\n\ndef near.inputs : List (Point × List Point) := [(⟨7, .tag 3⟩, [])]\n\n/-- code: own.py grow -/\ndef grow (n : Nat) : Tree := .node .leaf n .leaf\n\ndef grow.inputs : List Nat := [4]\n\n/-- code: own.py size -/\ndef size : Tree → Nat\n  | .leaf => 0\n  | .node l _ r => size l + 1 + size r\n\ndef size.inputs : List Tree := []\n\ndef made (m : Made) : Nat := m.f 0\n\ndef near_zero : Prop := (0 : Nat) = 0\n\nend Own\n",
+    )
+    .expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let functions = ["Own.near", "Own.grow", "Own.size"];
+    let result = runner.verify(&spec.evaluation(&functions), Some(Duration::from_mins(2)));
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    let evaluated = read_evaluation(&compared, &printed).expect("Lean printed the answers");
+    let [near, grow, size] = &evaluated[..] else {
+        panic!("three functions are evaluated");
+    };
+    assert_eq!(
+        near.inputs[0],
+        serde_json::json!([{ "x": 7, "shape": { "tag": 3 } }, []])
+    );
+    let shapes: Vec<&serde_json::Value> =
+        near.inputs.iter().map(|input| &input[0]["shape"]).collect();
+    assert!(shapes.contains(&&serde_json::json!("dot")));
+    assert!(shapes.contains(&&serde_json::json!({ "box": { "w": 0, "h": 1 } })));
+    assert!(near.answers.contains(&serde_json::json!((1_i64 << 40) - 1)));
+    assert!(
+        near.inputs
+            .iter()
+            .any(|input| { input[1].as_array().is_some_and(|points| points.len() > 1) })
+    );
+    assert_eq!(
+        grow.answers[0],
+        serde_json::json!({ "node": { "l": "leaf", "n": 4, "r": "leaf" } })
+    );
+    assert!(size.answers.iter().any(|size| size.as_u64() > Some(3)));
+    let result = runner.verify(&spec.separation(&functions), Some(Duration::from_secs(30)));
+    assert!(result.success, "{:?}", result.errors);
+}
+
+#[test]
 fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
     let Some(runner) = runner() else {
         return;
