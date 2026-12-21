@@ -117,3 +117,51 @@ kind = "overflow"
 find = "(total % 18446744073709551616, total / 18446744073709551616)"
 replace = "(total, 0)"
 witness = "(18446744073709551615, 1, 0)"
+
+[[seed]]
+task = "py-div-nearest"
+name = "half-up"
+kind = "rounding"
+find = "2 * r + q % 2 > input.2"
+replace = "2 * r ≥ input.2"
+witness = "(1, 2)"
+
+[[seed]]
+task = "py-div-nearest"
+name = "float-quotient"
+kind = "past 64 bits"
+find = "let q := input.1 / input.2"
+replace = "let q := (input.1.toFloat / input.2.toFloat).floor.toUInt64.toNat"
+witness = "(10 ^ 29 + 1, 1)"
+
+[[seed]]
+task = "py-rgb-to-yiq"
+name = "other-grouping"
+kind = "float"
+find = "0.30 * input.1 + 0.59 * input.2.1 + 0.11 * input.2.2"
+replace = "0.30 * input.1 + (0.59 * input.2.1 + 0.11 * input.2.2)"
+witness = "(0.1, 0.2, 0.3)"
+
+[[seed]]
+task = "py-rgb-to-yiq"
+name = "small-as-zero"
+kind = "float"
+find = "let y := 0.30 * input.1 + 0.59 * input.2.1 + 0.11 * input.2.2"
+replace = "let sum := 0.30 * input.1 + 0.59 * input.2.1 + 0.11 * input.2.2\n  let y := if sum.abs < 1e-12 then 0 else sum"
+witness = "(1e-20, 0, 0)"
+
+[[seed]]
+task = "py-hsv-to-rgb"
+name = "floor-for-truncation"
+kind = "float"
+find = "(h * 6.0).toInt64.toInt"
+replace = "(h * 6.0).floor.toInt64.toInt"
+witness = "(-0.1, 0.5, 0.5)"
+
+[[seed]]
+task = "py-hsv-to-rgb"
+name = "truncating-modulo"
+kind = "division"
+find = "(i % 6).toNat"
+replace = "(i.tmod 6).toNat"
+witness = "(-0.5, 0.5, 0.5)"
