@@ -199,9 +199,9 @@ It evaluates each closed term of type `Nat` or `Int`, so `2 ^ 63` is a numeral. 
 first 16 and logs how many it left out (`Evaluated::left_out`). It draws none past
 64 bits, because code with fixed-width integers cannot read them. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a
-state of a trace go through `same_json`, which compares floats by value. Lean
-prints the float `1e30` as an integer, so `same_json` lets an integer past 64 bits equal a float
-with exactly its value. When Lean cannot evaluate a function with these
+state of a trace go through `same_json`, which compares floats by value. `ENCODING`
+prints a `Float` as its bits in a marked string, and `from_lean` reads it back as a number, because
+Lean prints `1e-20` as `0`. When Lean cannot evaluate a function with these
 inputs, `evaluate` goes on with `LeanSpec::without_bounds` for that function, the cache remembers
 it, for an hour after a timeout, and `code_advice` says so. `Session::pair` searches again without
 them when the second model fails there.

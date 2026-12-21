@@ -108,9 +108,11 @@ def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
   kept.2.reverse
+def answer (json : Lean.Json) : String :=
+  json.compress.replace \"\\\"formal-float:9223372036854775808\\\"\" \"\\\"formal-float:0\\\"\"
 def separated {α β : Type} [Lean.ToJson α] [Lean.ToJson β] (f : α → β)
     (mutants : List (Nat × (α → β))) (drawn : List α) (pool : Unit → List α) : Lean.Json :=
-  let key (g : α → β) (x : α) := (Lean.toJson (g x)).compress
+  let key (g : α → β) (x : α) := answer (Lean.toJson (g x))
   let answers := drawn.map (key f)
   let left := mutants.filter fun (_, m) => (drawn.zip answers).all fun (x, a) => key m x == a
   let pool := if left.isEmpty then [] else (pool ()).map fun x => (x, key f x)
@@ -187,7 +189,7 @@ const SECOND_NAMESPACE: &str = "FormalSecond";
 const APART_HELPERS: &str = "namespace FormalDraw
 def apart {α β : Type} [Lean.ToJson α] [Lean.ToJson β] (f g : α → β) (drawn : List α)
     (pool : Unit → List α) : Lean.Json :=
-  let differ (x : α) := (Lean.toJson (f x)).compress != (Lean.toJson (g x)).compress
+  let differ (x : α) := answer (Lean.toJson (f x)) != answer (Lean.toJson (g x))
   let seen := drawn.map fun x => (Lean.toJson x).compress
   let pool := (pool ()).filter fun x => !seen.contains (Lean.toJson x).compress
   let found := (drawn ++ pool).filter differ
@@ -198,7 +200,34 @@ end FormalDraw";
 const ENCODING: &str = "namespace FormalCompare
 scoped instance (priority := high) : Lean.ToJson Char := ⟨fun c => Lean.Json.str (String.singleton c)⟩
 scoped instance (priority := high) : Lean.ToJson (List Char) := ⟨fun s => Lean.Json.str (String.ofList s)⟩
+scoped instance (priority := high) : Lean.ToJson Float := ⟨fun x => match Lean.JsonNumber.fromFloat? x with
+  | .inl said => Lean.Json.str said
+  | .inr _ => Lean.Json.str s!\"formal-float:{x.toBits}\"⟩
 end FormalCompare";
+
+const FLOAT_MARK: &str = "formal-float:";
+
+fn from_lean<T: serde::de::DeserializeOwned>(printed: &str) -> serde_json::Result<T> {
+    let mut value = serde_json::from_str(printed.trim_end())?;
+    read_floats(&mut value);
+    serde_json::from_value(value)
+}
+
+fn read_floats(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => {
+            let bits = text
+                .strip_prefix(FLOAT_MARK)
+                .and_then(|bits| bits.parse().ok());
+            if let Some(bits) = bits {
+                *value = f64::from_bits(bits).into();
+            }
+        }
+        serde_json::Value::Array(values) => values.iter_mut().for_each(read_floats),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(read_floats),
+        _ => {}
+    }
+}
 
 /// What starts each line the trace check prints, before the states of one trace.
 pub const TRACE_MARK: &str = "formal-trace";
@@ -993,7 +1022,7 @@ pub fn read_apart(first: &str, printed: &[&str]) -> Option<Apart> {
     if lines.next().is_some() {
         return None;
     }
-    serde_json::from_str(line.trim_end()).ok()
+    from_lean(line).ok()
 }
 
 /// What the search for inputs that tell changes apart found for one function.
@@ -1010,7 +1039,7 @@ pub struct Separated {
 pub fn read_separation(function: &str, printed: &[&str]) -> Option<Separated> {
     let mark = format!("{SEPARATE_MARK} {function} ");
     let line = printed.iter().find_map(|line| line.strip_prefix(&mark))?;
-    serde_json::from_str(line.trim_end()).ok()
+    from_lean(line).ok()
 }
 
 /// A compared function with one operation or numeral changed, and its answers on the inputs.
@@ -1075,41 +1104,36 @@ impl Evaluated {
     }
 }
 
-fn is_exactly(float: &serde_json::Number, integer: &serde_json::Number) -> bool {
-    integer.as_i64().is_none()
-        && integer.as_u64().is_none()
-        && float
-            .as_f64()
-            .is_some_and(|value| format!("{value:.0}") == integer.to_string())
+/// Whether `number` is a way to write `value`. An integer writes it with its exact digits, or with
+/// its shortest digits and zeros after them, as JavaScript does.
+fn writes(number: &serde_json::Number, value: f64) -> bool {
+    if number.is_f64() {
+        return number.as_f64() == Some(value);
+    }
+    let value = value + 0.0;
+    let text = number.to_string();
+    value.fract() == 0.0 && (text == format!("{value}") || text == format!("{value:.0}"))
 }
 
-/// Whether two JSON values say the same: integers by every digit, and floats by their value.
-///
-/// Lean prints a large whole float as an integer, so an integer past 64 bits equals a float whose
-/// exact value it is. A smaller integer never equals a float.
+/// Whether the code answers what the spec does: a float of the spec by its value, and an integer
+/// by every digit. An integer of the spec never equals a float of the code.
 #[must_use]
-pub fn same_json(one: &serde_json::Value, other: &serde_json::Value) -> bool {
+pub fn same_json(spec: &serde_json::Value, code: &serde_json::Value) -> bool {
     use serde_json::Value;
-    match (one, other) {
-        (Value::Number(one), Value::Number(other)) => {
-            one == other
-                || match (one.is_f64(), other.is_f64()) {
-                    (true, true) => one.as_f64() == other.as_f64(),
-                    (true, false) => is_exactly(one, other),
-                    (false, true) => is_exactly(other, one),
-                    (false, false) => false,
-                }
+    match (spec, code) {
+        (Value::Number(spec), Value::Number(code)) => {
+            spec == code || spec.is_f64() && spec.as_f64().is_some_and(|value| writes(code, value))
         }
-        (Value::Array(one), Value::Array(other)) => {
-            one.len() == other.len() && one.iter().zip(other).all(|(a, b)| same_json(a, b))
+        (Value::Array(spec), Value::Array(code)) => {
+            spec.len() == code.len() && spec.iter().zip(code).all(|(a, b)| same_json(a, b))
         }
-        (Value::Object(one), Value::Object(other)) => {
-            one.len() == other.len()
-                && one
+        (Value::Object(spec), Value::Object(code)) => {
+            spec.len() == code.len()
+                && spec
                     .iter()
-                    .all(|(key, a)| other.get(key).is_some_and(|b| same_json(a, b)))
+                    .all(|(key, a)| code.get(key).is_some_and(|b| same_json(a, b)))
         }
-        _ => one == other,
+        _ => spec == code,
     }
 }
 
@@ -4606,7 +4630,7 @@ pub fn read_traces(count: usize, printed: &[&str]) -> Result<Vec<Traced>, String
         .iter()
         .filter_map(|line| line.strip_prefix(&mark))
         .map(|line| {
-            let answer: serde_json::Value = serde_json::from_str(line.trim_end())
+            let answer: serde_json::Value = from_lean(line)
                 .map_err(|e| format!("the trace check printed something else than JSON: {e}"))?;
             match (answer.get("states"), answer.get("unread")) {
                 (Some(serde_json::Value::Array(states)), None) => {
@@ -4651,7 +4675,7 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
                 ));
             };
             let pairs: Vec<(serde_json::Value, serde_json::Value)> =
-                serde_json::from_str(line.trim_end()).map_err(|e| {
+                from_lean(line).map_err(|e| {
                     format!("the evaluation of {function} printed something else than pairs: {e}")
                 })?;
             let (inputs, answers) = pairs.into_iter().unzip();
@@ -4689,7 +4713,7 @@ pub fn read_mutation(printed: &[&str]) -> Mutation {
                 function: function.to_string(),
                 index: index.parse().ok()?,
                 said: said.to_string(),
-                answers: serde_json::from_str(answers.trim_end()).ok()?,
+                answers: from_lean(answers).ok()?,
             })
         })
         .collect();
@@ -5728,39 +5752,93 @@ mod tests {
         );
     }
 
+    fn bits(value: f64) -> String {
+        format!("\"formal-float:{}\"", value.to_bits())
+    }
+
     #[test]
-    fn a_large_float_lean_prints_as_an_integer_matches_the_same_float_only() {
-        let evaluated = answering("[[0,1000000000000000019884624838656]]");
-        for same in ["[1e+30]", "[1000000000000000019884624838656.0]"] {
-            assert_eq!(evaluated.first_difference(&read(same)), None, "{same}");
+    fn a_float_keeps_its_value_and_matches_by_it() {
+        for (spec, same, other) in [
+            (1e-20, "1e-20", "0"),
+            (1e30, "1e+30", "1.1e+30"),
+            (
+                590_295_810_358_705_651_712.0,
+                "590295810358705700000",
+                "590295810358705900000",
+            ),
+            (2.0, "2", "3"),
+            (2.0, "2.0", "2.5"),
+            (1e-5, "0.00001", "0.00002"),
+            (
+                9_007_199_254_740_992.0,
+                "9007199254740992",
+                "9007199254740993",
+            ),
+            (
+                590_295_810_358_705_651_712.0,
+                "590295810358705651712",
+                "590295810358705651713",
+            ),
+            (2.5, "2.5", "2"),
+            (-0.0, "0", "1"),
+            (-0.0, "0.0", "0.1"),
+        ] {
+            let evaluated = answering(&format!("[[1,{{\"x\":[{}]}}]]", bits(spec)));
+            let code = |text: &str| read(&format!("[{{\"x\":[{text}]}}]"));
+            assert_eq!(evaluated.first_difference(&code(same)), None, "{same}");
+            assert!(
+                evaluated.first_difference(&code(other)).is_some(),
+                "{other}"
+            );
         }
-        assert!(evaluated.first_difference(&read("[1.1e+30]")).is_some());
-        assert!(
-            answering("[[0,1000000000000000000000000000000]]")
-                .first_difference(&read("[1e+30]"))
-                .is_some(),
-            "the float is not the integer 10^30"
+    }
+
+    #[test]
+    fn each_line_lean_prints_gives_its_floats_as_numbers() {
+        let half = bits(0.5);
+        let number = serde_json::json!(0.5);
+        let line = format!("{SEPARATE_MARK} D.f {{\"added\":[[{half},{half}]],\"same\":[]}}");
+        let separated = read_separation("D.f", &[line.as_str()]).expect("it reads");
+        assert_eq!(separated.added, [(number.clone(), number.clone())]);
+        let line = format!("{APART_MARK} D.f {{\"apart\":[[{half},{half},{half}]],\"tried\":1}}");
+        let apart = read_apart("D.f", &[line.as_str()]).expect("it reads");
+        assert_eq!(
+            apart.apart,
+            [(number.clone(), number.clone(), number.clone())]
+        );
+        let line = format!("{MUTANT_MARK}D.f\u{1f}0\u{1f}`-` for `+`\u{1f}[{half}]");
+        assert_eq!(
+            read_mutation(&[line.as_str()]).mutants[0].answers,
+            std::slice::from_ref(&number)
+        );
+        let line = format!("{TRACE_MARK} {{\"states\":[{{\"x\":{half}}}]}}");
+        assert_eq!(
+            read_traces(1, &[line.as_str()]),
+            Ok(vec![Traced::States(vec![serde_json::json!({ "x": 0.5 })])])
         );
     }
 
     #[test]
-    fn a_float_matches_by_its_value_and_not_by_its_text() {
-        let evaluated = answering("[[1,{\"x\":0.00001}],[2,{\"x\":0.5}]]");
-        assert_eq!(
-            evaluated.first_difference(&read("[{\"x\":1e-05},{\"x\":0.50}]")),
-            None
-        );
-        assert!(
-            evaluated
-                .first_difference(&read("[{\"x\":1e-05},{\"x\":0.25}]"))
-                .is_some()
-        );
-        assert!(
-            answering("[[1,1]]")
-                .first_difference(&read("[1.0]"))
-                .is_some(),
-            "an integer and a float differ"
-        );
+    fn a_float_input_reaches_the_caller_as_a_number() {
+        let evaluated = answering(&format!("[[{},1]]", bits(1e-20)));
+        assert_eq!(evaluated.inputs[0].to_string(), "1e-20");
+    }
+
+    #[test]
+    fn an_integer_of_the_spec_never_matches_a_float_of_the_code() {
+        for (spec, code) in [
+            ("1", "1.0"),
+            ("1000000000000000000000000000000", "1e+30"),
+            ("590295810358705651712", "590295810358705700000"),
+        ] {
+            let evaluated = answering(&format!("[[1,{spec}]]"));
+            assert!(
+                evaluated
+                    .first_difference(&read(&format!("[{code}]")))
+                    .is_some(),
+                "{spec} {code}"
+            );
+        }
     }
 
     #[test]
@@ -5782,7 +5860,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "1aac726a1f7b645347e29fc589c52ff35a7ba5aa2b4df968e28c01328f608e14"
+            "e81b5ac99d3599bb9bc9e98ae0e43af8cb903568fe85fa5852fbe62ad432332e"
         );
     }
 

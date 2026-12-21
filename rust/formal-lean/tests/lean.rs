@@ -785,3 +785,68 @@ fn a_valid_with_more_numbers_than_formal_draws_says_how_many_it_left_out() {
         );
     }
 }
+
+#[test]
+fn a_float_crosses_from_lean_with_its_exact_value() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Real.lean");
+    fs::write(
+        &path,
+        "namespace Real\n\n/-- code: real.py pick -/\ndef pick (n : Nat) : List Float := if n = 0 then [1e-20] else if n = 1 then [2.0 ^ 69.0, 0.1] else [2.0]\n\ndef pick.inputs : List Nat := [0, 1, 2]\n\ndef pick_zero : Prop := (0 : Nat) = 0\n\nend Real\n",
+    )
+    .expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let result = runner.verify(
+        &spec.evaluation(&["Real.pick"]),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    let evaluated = read_evaluation(&compared, &printed).expect("Lean printed the answers");
+    assert_eq!(
+        evaluated[0].answers[..3],
+        [
+            serde_json::json!([1e-20]),
+            serde_json::json!([2f64.powi(69), 0.1]),
+            serde_json::json!([2.0])
+        ]
+    );
+}
+
+#[test]
+fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let model = |name: &str, body: &str| {
+        let path = dir.path().join(format!("{name}.lean"));
+        fs::write(
+            &path,
+            format!(
+                "namespace {name}\n\n/-- code: neg.py neg -/\ndef neg (x : Float) : Float := {body}\n\ndef neg.inputs : List Float := [0.0, 1.5]\n\ndef neg_zero : Prop := (0 : Nat) = 0\n\nend {name}\n"
+            ),
+        )
+        .expect("the spec is written");
+        LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads")
+    };
+    let first = model("First", "-x");
+    let second = first
+        .second(&model("Other", "0.0 - x"))
+        .expect("the models pair");
+    let result = runner.verify(
+        &first.apart(&second, &second.pairs.iter().collect::<Vec<_>>()),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let apart = read_apart("First.neg", &printed).expect("Lean printed the search");
+    assert_eq!(apart.apart, []);
+    assert!(apart.tried > 0);
+}
