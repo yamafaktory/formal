@@ -41,7 +41,7 @@ end Ring
 - One `namespace`. The models are `def`s. Each property is a `def <name> : Prop`.
 - The `code:` line and `<name>.inputs` compare the model with the code. Cover the edge cases in the inputs. formal adds edge values, the code's own constants with their neighbours, and random inputs to them.
 - `<name>.valid` keeps only the inputs it holds for. Define it when the code accepts fewer inputs than the model, such as a size that is not 0 or a number that fits in a byte. When the code takes a fixed-width integer such as `i64`, state its range in `valid`: formal then draws inputs at the bounds, where an overflow shows.
-- A compared function must take one argument. Give it a tuple for several. Use numbers, `Bool`, text, lists, tuples and `Option`, and no structure of your own.
+- A compared function must take one argument. Give it a tuple for several. Use numbers, `Float`, `Bool`, text, lists, tuples, `Option`, and structures and inductive types of your own. A structure crosses as a JSON object with its field names, and `.box 3 4` of `| box (w h : Int)` as `{"box": {"w": 3, "h": 4}}`. No type can hold a function or a proof.
 - Use `List Char` for text. `%` and `/` on `Int` in Lean differ from most languages on negative numbers. Use `Int.fmod` and `Int.fdiv` for Python, which rounds down. Use `Int.tmod` and `Int.tdiv` for C, Java, JavaScript and Rust, which truncate.
 - For a state machine, read `formal guide machines` first.
 
@@ -55,6 +55,7 @@ Each line of the answer is one thing to do:
 - `inputs too few` names a change to the model that gives the same answers on every input formal tried. formal also searches 1,000 larger inputs for one that tells the change apart, when that search finishes in 30 seconds. Add an input where the change answers differently, when you know one.
 - `too weak` names a change to the model that the property still accepts. The inputs tell that change apart, so the comparison with the code already rejects it on those inputs. Strengthen the property only when it must rule the change out on every input. Otherwise leave it.
 - `code uses <name>` names a function of the same file that the compared function uses, and that no spec function is compared with. Model and compare it too, or make sure the inputs reach it.
+- `code names <type>, and no input reaches a bound of it` means that `valid` or the model's own type stops short of the range of the code. Widen `valid` when the code accepts more, so that an overflow shows.
 - `code not read:` says why formal could not read the function, such as a file it did not find. The comparison still works.
 - `` `%` with no guard ``, `` `/` with no guard `` and `Nat subtraction stops at 0` mark operations that Lean totalizes. Check what the code does there, and guard the operation or add an input that reaches it.
 - `dead end` under a failed proof names a goal it leaves and values that make the goal false. No tactic proves a false goal. Go back to the step that made it, such as the wrong side of an `∨`, a wrong witness or a lemma that does not fit.
