@@ -1048,6 +1048,37 @@ fn a_type_with_a_parameter_and_a_mutual_type_get_the_constants_of_the_code() {
 }
 
 #[test]
+fn a_type_that_holds_a_recursive_one_is_drawn_to_a_bounded_depth() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace T\n\ninductive Tree where\n  | leaf (n : Int)\n  | node (l r : Tree)\n\nstructure Req where\n  t : Tree\n  x : Int\n\ninductive Tr (α : Type) where\n  | leaf (a : α)\n  | node (l r : Tr α)\n\n/-- code: m.rs req -/\ndef req (q : Req) : Int := q.x\n\ndef req.inputs : List Req := []\n\n/-- code: m.rs tr -/\ndef tr (t : Tr Int) : Int := match t with | .leaf a => a | _ => 0\n\ndef tr.inputs : List (Tr Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend T\n",
+        "fn req(n: i64) -> i64 { n + 700 }\nfn tr(n: i64) -> i64 { n + 700 }\n",
+    );
+    let [req, tr] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    assert!(req.iter().any(|q| q["t"]["node"]["l"]["node"].is_object()));
+    assert!(tr.iter().any(|t| t["node"]["l"]["node"].is_object()));
+    assert!(tr.iter().any(|t| t["leaf"]["a"] == 701));
+}
+
+#[test]
+fn a_constant_meets_a_neighbour_whose_fields_are_not_the_default() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace N\n\nstructure Range where\n  start : Int\n  step : Int\n\nstructure Req where\n  r : Range\n  x : Int\n\n/-- code: m.rs f -/\ndef f (q : Req) : Bool := q.x < 7000\n\ndef f.valid (q : Req) : Bool := q.r.step != 0 && q.r.start != 0\n\ndef f.inputs : List Req := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        "fn f(x: i64) -> bool { x < 7000 }\n",
+    );
+    assert!(inputs[0].iter().any(|q| q["x"] == 7000), "{:?}", inputs[0]);
+}
+
+#[test]
 fn a_type_lean_derives_no_json_for_is_refused_by_name() {
     let Some(runner) = runner() else {
         return;

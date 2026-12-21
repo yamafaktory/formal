@@ -8,3 +8,4 @@
 (template_chars_double) @string
 (template_chars_single) @string
 ((type_identifier) @int.i64 (#eq? @int.i64 "int"))
+((type_identifier) @unbounded (#eq? @unbounded "BigInt"))

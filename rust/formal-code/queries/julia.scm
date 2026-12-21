@@ -17,3 +17,4 @@
 ((identifier) @int.u128 (#eq? @int.u128 "UInt128"))
 ((identifier) @float.f32 (#eq? @float.f32 "Float32"))
 ((identifier) @float.f64 (#eq? @float.f64 "Float64"))
+((identifier) @unbounded (#eq? @unbounded "BigInt"))

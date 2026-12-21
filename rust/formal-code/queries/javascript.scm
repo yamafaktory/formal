@@ -7,3 +7,5 @@
 (string_fragment) @string
 (member_expression property: (property_identifier) @member)
 (method_definition) @method
+((number) @unbounded (#match? @unbounded "n$"))
+((identifier) @unbounded (#eq? @unbounded "BigInt"))

@@ -257,6 +257,11 @@ fn the_width_of_a_float_literal_comes_from_its_text() {
             (true, true),
         ),
         ("m.rs", "fn g(x: u8) -> u8 { x ^ 0x1f }", (false, false)),
+        (
+            "m.c",
+            "int g(real_t x) { return x > -0x1F && x < 0.1; }",
+            (false, false),
+        ),
         ("m.rs", "fn g(x: T) -> T { x * 0.5f64 }", (false, true)),
     ] {
         let read = read(file, source, "g").expect("it reads");
@@ -284,6 +289,35 @@ fn only_a_language_whose_integers_have_no_bound_is_unbounded() {
         ("m.py", "def f(n):\n    return n\n", true),
         ("m.rb", "def f(n)\n  n\nend\n", true),
         ("m.ex", "defmodule M do\n  def f(n), do: n\nend\n", true),
+        ("m.hs", "f :: Integer -> Integer\nf n = n\n", true),
+        ("m.hs", "f :: Int -> Int\nf n = n\n", false),
+        (
+            "M.java",
+            "class M { BigInteger f(BigInteger n) { return n; } }",
+            true,
+        ),
+        ("M.java", "class M { long f(long n) { return n; } }", false),
+        (
+            "m.kt",
+            "fun f(n: BigInteger): BigInteger { return n }",
+            true,
+        ),
+        ("m.scala", "def f(n: BigInt): BigInt = n", true),
+        (
+            "m.cs",
+            "class M { BigInteger f(BigInteger n) { return n; } }",
+            true,
+        ),
+        ("m.jl", "function f(n::BigInt)\n  n\nend", true),
+        (
+            "m.go",
+            "package m\nfunc f(n *big.Int) *big.Int { return n }",
+            true,
+        ),
+        ("m.dart", "BigInt f(BigInt n) { return n; }", true),
+        ("m.rs", "fn f(n: BigUint) -> BigUint { n }", true),
+        ("m.ts", "function f(n: bigint): bigint { return n; }", true),
+        ("m.js", "function f(n) { return n * 2n; }", true),
         ("m.rs", "fn f(n: Ticks) -> Ticks { n }", false),
         ("m.js", "function f(n) { return n; }", false),
         ("m.lua", "function f(n) return n end", false),

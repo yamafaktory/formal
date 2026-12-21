@@ -10,3 +10,4 @@
 ((type_identifier) @int.u16 (#eq? @int.u16 "Char"))
 ((type_identifier) @float.f32 (#eq? @float.f32 "Float"))
 ((type_identifier) @float.f64 (#eq? @float.f64 "Double"))
+((type_identifier) @unbounded (#eq? @unbounded "BigInt"))

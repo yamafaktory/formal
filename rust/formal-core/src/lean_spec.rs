@@ -163,7 +163,10 @@ instance (priority := low) : Plausible.Arbitrary Float := ⟨do
 end FormalDraw";
 
 const DERIVE_HELPERS: &str = "namespace FormalDraw
-def applied {α β : Type} (fs : List (α → β)) (xs : List α) : List β := List.zipWith (· ·) fs xs
+def applied {α β : Type} (fs : List (α → β)) (xs : List α) : List β :=
+  let (fs, xs) := (fs.toArray, xs.toArray)
+  (List.range (max fs.size xs.size)).filterMap fun i =>
+    (fs[i % fs.size]?).bind fun f => (xs[i % xs.size]?).map f
 open Lean Meta in
 partial def ownTypes (e : Expr) (seen : NameSet) (found : Array Name) : MetaM (NameSet × Array Name) := do
   let env ← getEnv
@@ -194,24 +197,36 @@ def tried (command : Syntax) : CommandElabM Bool := do
   return !failed
 open Lean Meta Elab Command in
 def fieldwise (type : Name) (source : Term) (others : List Nat) : CommandElabM Term := do
-  let mut lists : Array Term := #[]
+  let mut whole : Array Term := #[]
+  let mut parts : Array Term := #[]
   let some (.inductInfo info) := (← getEnv).find? type | throwError \"not a type\"
   for constructor in info.ctors do
     let some (.ctorInfo made) := (← getEnv).find? constructor | throwError \"not a constructor\"
     let make := mkCIdent constructor
     if made.numFields == 0 then
-      lists := lists.push (← `([$make]))
+      whole := whole.push (← `([$make]))
       continue
     for at_ in List.range made.numFields do
       for other in others do
         let arguments ← (Array.range made.numFields).mapM fun k =>
           if k == at_ then `(x) else `(edge $(quote other))
-        lists := lists.push (← `(($source).map fun x => $make $arguments*))
-    if made.numFields > 1 then
-      let mut together ← `(($source).map $make)
-      for _ in List.range (made.numFields - 1) do together ← `(applied $together $source)
-      lists := lists.push together
-  `(spread [$lists,*])
+        parts := parts.push (← `(($source).map fun x => $make $arguments*))
+    let mut together ← `(($source).map $make)
+    for _ in List.range (made.numFields - 1) do together ← `(applied $together $source)
+    whole := whole.push together
+  `(List.flatten [$whole,*] ++ spread [$parts,*])
+open Lean Meta Elab Command in
+def header (info : InductiveVal) (classes : List Name) :
+    CommandElabM ((Name → Ident) × Term × Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) := do
+  let parameters := (Array.range info.numParams).map fun k => mkIdent (.mkSimple s!\"p{k}\")
+  let named ← if parameters.isEmpty then `($(mkCIdent info.name))
+    else `($(mkCIdent info.name) $parameters*)
+  let mut binders := #[]
+  for p in parameters do
+    binders := binders.push (← `(bracketedBinder| {$p : Type}))
+    for wanted in classes do
+      binders := binders.push (← `(bracketedBinder| [$(mkCIdent wanted) $p]))
+  return (fun last => mkIdent (`_root_ ++ info.name ++ last), named, binders)
 open Lean Meta Elab Command in
 def derived (type wanted : Name) : CommandElabM Bool := do
   let some (.inductInfo info) := (← getEnv).find? type | return true
@@ -221,21 +236,20 @@ def derived (type wanted : Name) : CommandElabM Bool := do
     if (← liftTermElabM do synthInstance? (← mkAppM wanted #[mkConst type])).isSome then
       return true
   let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
-  tried (← `(deriving instance $handler for $(mkCIdent type)))
+  let before ← get
+  let done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
+  if done && info.isRec && wanted == ``Plausible.Arbitrary then
+    let (own, named, binders) ← header info [wanted]
+    let bounded ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
+      Plausible.Arbitrary $named := ⟨do
+        Plausible.ArbitraryFueled.arbitraryFueled (min 5 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
+    unless bounded do set before
+  return done
 open Lean Meta Elab Command in
 def seedType (type : Name) : CommandElabM Unit := do
   let some (.inductInfo info) := (← getEnv).find? type | return
   if info.type.getForallBody.isProp then return
-  let own (last : Name) := mkIdent (`_root_ ++ type ++ last)
-  let parameters := (Array.range info.numParams).map fun k => mkIdent (.mkSimple s!\"p{k}\")
-  let named ← if parameters.isEmpty then `($(mkCIdent type)) else `($(mkCIdent type) $parameters*)
-  let mut binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder) := #[]
-  for p in parameters do
-    binders := binders ++ #[← `(bracketedBinder| {$p : Type}), ← `(bracketedBinder| [Edges $p]),
-      ← `(bracketedBinder| [Seeded $p]), ← `(bracketedBinder| [Inhabited $p])]
-  if info.isRec && info.numNested == 0 && info.numParams == 0 then
-    discard <| tried (← `(instance $(own `formalArbitrary):ident : Plausible.Arbitrary $named := ⟨do
-      Plausible.ArbitraryFueled.arbitraryFueled (min 5 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
+  let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
   let edges ← fieldwise type (← `(Edges.edges)) [0]
   for name in if info.isRec then [`formalEdges, `formalDeeperEdges] else [`formalEdges] do
     discard <| tried (← `(instance $(own name):ident $binders* : Edges $named :=
@@ -260,7 +274,7 @@ elab \"#formal_derive \" id:ident : command => do
       if (← liftTermElabM do synthInstance? (← mkAppM ``Lean.ToJson #[side])).isNone then
         let shown ← liftTermElabM (ppExpr side)
         let named := if without.isEmpty then toString shown else \", \".intercalate without.toList
-        throwError \"formal cannot compare {id.getId}: Lean derives no JSON for {named}, as for each type that holds a function or a proof. Compare a function on a simpler type, or remove the code line.\"
+        throwError \"formal cannot compare {id.getId}: Lean derives no JSON for {named}, as for each type that holds a function or a proof. Compare a function on a simpler type, or remove the code line. Write another name for a type with `abbrev`.\"
   for type in types do seedType type
 end FormalDraw";
 

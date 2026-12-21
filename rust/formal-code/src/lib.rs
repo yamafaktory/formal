@@ -26,14 +26,14 @@ struct Grammar {
 
 macro_rules! grammar {
     ($name:literal, [$($extension:literal),+], $language:expr) => {
-        grammar!($name, $name, [$($extension),+], $language)
+        grammar!($name, [$name], [$($extension),+], $language)
     };
-    ($name:literal, $query:literal, [$($extension:literal),+], $language:expr) => {
+    ($name:literal, [$($query:literal),+], [$($extension:literal),+], $language:expr) => {
         Grammar {
             name: $name,
             extensions: &[$($extension),+],
             language: || $language.into(),
-            query: include_str!(concat!("../queries/", $query, ".scm")),
+            query: concat!($(include_str!(concat!("../queries/", $query, ".scm"))),+),
         }
     };
 }
@@ -74,13 +74,13 @@ const GRAMMARS: [Grammar; 24] = [
     grammar!("swift", ["swift"], tree_sitter_swift::LANGUAGE),
     grammar!(
         "tsx",
-        "javascript",
+        ["javascript", "typescript"],
         ["tsx"],
         tree_sitter_typescript::LANGUAGE_TSX
     ),
     grammar!(
         "typescript",
-        "javascript",
+        ["javascript", "typescript"],
         ["ts", "mts", "cts"],
         tree_sitter_typescript::LANGUAGE_TYPESCRIPT
     ),
@@ -349,7 +349,7 @@ fn literal(text: &str, language: &str) -> String {
 }
 
 fn is_single(text: &str, language: &str) -> Option<bool> {
-    let text = text.to_ascii_lowercase();
+    let text = text.trim_start_matches('-').to_ascii_lowercase();
     if text.starts_with("0x") {
         return None;
     }

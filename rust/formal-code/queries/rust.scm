@@ -19,3 +19,4 @@
 ((primitive_type) @float.f32 (#eq? @float.f32 "f32"))
 ((primitive_type) @float.f64 (#eq? @float.f64 "f64"))
 (token_tree ["." "::"] . (identifier) @member)
+((type_identifier) @unbounded (#any-of? @unbounded "BigInt" "BigUint"))
