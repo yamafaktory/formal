@@ -1433,6 +1433,39 @@ mod comparing {
     }
 
     #[test]
+    fn a_function_with_no_input_to_compare_never_matches() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        fs::create_dir_all(dir.path().join("src")).expect("created");
+        fs::write(
+            dir.path().join("src/double.rs"),
+            "fn double(n: u64) -> u64 { 7 }\n",
+        )
+        .expect("written");
+        for _ in 0..2 {
+            let session = Sessions::default()
+                .open_spec(
+                    &printing("formal-compare Demo.double []\n"),
+                    &cache,
+                    lean_spec(&dir),
+                )
+                .expect("Lean evaluates the spec");
+            let session = session.lock().expect("a fresh session");
+            let comparison = session
+                .compare(&cache, &answers(&[]))
+                .expect("the function is compared");
+            assert_eq!(comparison.matched, Vec::<String>::new());
+            assert_eq!(comparison.uncompared, ["Demo.double"]);
+            let spec = session.lean_spec.as_ref().expect("a spec");
+            let key = spec
+                .match_key("Demo.double", &[])
+                .expect("formal read the code");
+            cache.save(&key, &json!({ "matched": true }));
+            assert_eq!(session.kept(&cache), Vec::<&str>::new());
+        }
+    }
+
+    #[test]
     fn code_that_answers_what_the_spec_answers_matches_and_other_code_differs() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);

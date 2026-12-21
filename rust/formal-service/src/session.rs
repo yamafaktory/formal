@@ -266,10 +266,12 @@ fn accepted<V: Verifier>(
 /// What came of comparing the code's answers with the spec's.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Comparison {
-    /// The functions whose code answers what the spec answers on every input.
+    /// The functions whose code answers what the spec answers on every input, when there is one.
     pub matched: Vec<String>,
     /// The functions whose code differs, with the first input where it does.
     pub differed: Vec<Difference>,
+    /// The functions with no input to compare, which therefore do not match.
+    pub uncompared: Vec<String>,
     /// The functions with no answers that matched before, with the same spec, and whose code
     /// reads the same since.
     pub kept: Vec<String>,
@@ -826,6 +828,9 @@ impl Session {
             }
             match spec.first_difference(code) {
                 Some(difference) => comparison.differed.push(difference),
+                None if spec.inputs.is_empty() => {
+                    comparison.uncompared.push(spec.function.clone());
+                }
                 None => comparison.matched.push(spec.function.clone()),
             }
         }
@@ -937,7 +942,7 @@ impl Session {
         let evaluated = self
             .evaluated
             .iter()
-            .find(|evaluated| evaluated.function == function)?;
+            .find(|evaluated| evaluated.function == function && !evaluated.inputs.is_empty())?;
         self.lean_spec
             .as_ref()?
             .match_key(function, &evaluated.inputs)
@@ -1989,10 +1994,9 @@ pub fn sort_mutants<'a>(
     let mut too_few: Vec<Advice> = Vec::new();
     let mut differing: Vec<&Mutant> = Vec::new();
     for mutant in &mutation.mutants {
-        let Some(evaluated) = evaluated
-            .iter()
-            .find(|evaluated| evaluated.function == mutant.function)
-        else {
+        let Some(evaluated) = evaluated.iter().find(|evaluated| {
+            evaluated.function == mutant.function && !evaluated.inputs.is_empty()
+        }) else {
             continue;
         };
         let same = evaluated.same.as_ref().map_or_else(
@@ -2851,6 +2855,7 @@ mod tests {
             inputs: answers.iter().map(|_| serde_json::Value::Null).collect(),
             answers: answers.iter().map(|answer| (*answer).into()).collect(),
             same,
+            left_out: 0,
         };
         let said = |evaluated: &[Evaluated]| {
             let (too_few, differing) = sort_mutants(&mutation, evaluated);

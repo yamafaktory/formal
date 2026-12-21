@@ -58,7 +58,8 @@ const DRAW_IMPORT: &str = "Plausible";
 
 const DRAWS: u32 = 100;
 
-const SEEDS: usize = 16;
+/// How many numbers of the code, and of a `<name>.valid`, seed the drawn inputs.
+pub const SEEDS: usize = 16;
 
 const POOL: u32 = 1_000;
 
@@ -127,17 +128,18 @@ const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
 open Lean Meta in
-unsafe def evaluatedUnsafe (e : Expr) : MetaM (Option Int) := do
+unsafe def evaluatedUnsafe (e : Expr) : MetaM (Option (Array Int)) := do
   let type ← whnfR (← inferType e)
-  if type.isConstOf ``Nat then return some (Int.ofNat (← evalExpr Nat type e))
-  if type.isConstOf ``Int then return some (← evalExpr Int type e)
+  if type.isConstOf ``Nat then return some #[Int.ofNat (← evalExpr Nat type e)]
+  if type.isConstOf ``Int then return some #[← evalExpr Int type e]
+  if type.isConstOf ``Char then return some #[]
   return none
 open Lean Meta in
-@[implemented_by evaluatedUnsafe] opaque evaluated (e : Expr) : MetaM (Option Int)
+@[implemented_by evaluatedUnsafe] opaque evaluated (e : Expr) : MetaM (Option (Array Int))
 open Lean Meta in
 partial def numerals (e : Expr) (found : Array Int) : MetaM (Array Int) := do
   if !e.hasLooseBVars then
-    if let some n ← try evaluated e catch _ => pure none then return found.push n
+    if let some new ← try evaluated e catch _ => pure none then return found ++ new
   match e with
   | .app f a => numerals a (← numerals f found)
   | .lam _ t b _ | .forallE _ t b _ => numerals b (← numerals t found)
@@ -160,9 +162,11 @@ elab \"formal_numerals% \" id:ident : term => do
       let some value := (env.find? name).bind (·.value?) | continue
       found ← numerals value found
       todo := todo ++ value.getUsedConstants.toList
-  return toExpr found.toList
+  let numbers := found.toList.eraseDups
+  if numbers.length > 16 then logInfo m!\"formal-left-out {id.getId} {numbers.length - 16}\"
+  return toExpr (numbers.take 16)
 def near (numbers : List Int) : List Int :=
-  let all := (numbers.eraseDups.take 16).flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
+  let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
   all.filter fun n => -9223372036854775808 ≤ n && n ≤ 18446744073709551615
 end FormalDraw";
 
@@ -173,6 +177,8 @@ const MUTANT_MARK: &str = "formal-mutant ";
 const SEPARATE_MARK: &str = "formal-separate";
 
 const LINT_MARK: &str = "formal-lint ";
+
+const LEFT_OUT_MARK: &str = "formal-left-out";
 
 const APART_MARK: &str = "formal-apart";
 
@@ -943,6 +949,9 @@ pub struct Evaluated {
     /// search answered.
     #[serde(default)]
     pub same: Option<Vec<u32>>,
+    /// How many numbers of `<name>.valid` seed no input, past the first [`SEEDS`].
+    #[serde(default)]
+    pub left_out: u32,
 }
 
 /// A spec of both models, with one property for each function of the first that a function of the
@@ -4646,12 +4655,18 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
                     format!("the evaluation of {function} printed something else than pairs: {e}")
                 })?;
             let (inputs, answers) = pairs.into_iter().unzip();
+            let mark = format!("{LEFT_OUT_MARK} _root_.{function}.valid ");
+            let left_out = printed
+                .iter()
+                .find_map(|line| line.strip_prefix(&mark)?.trim_end().parse().ok())
+                .unwrap_or(0);
             Ok(Evaluated {
                 function: function.clone(),
                 code: code.clone(),
                 inputs,
                 answers,
                 same: None,
+                left_out,
             })
         })
         .collect()
@@ -5797,6 +5812,7 @@ mod tests {
                 inputs: vec![0.into(), 1.into()],
                 answers: vec![0.into(), 2.into()],
                 same: None,
+                left_out: 0,
             }]
         );
     }
@@ -5809,6 +5825,7 @@ mod tests {
             inputs: vec![0.into(), 1.into(), 2.into()],
             answers: vec![0.into(), 2.into(), 4.into()],
             same: None,
+            left_out: 0,
         };
         assert_eq!(
             evaluated.first_difference(&[0.into(), 2.into(), 4.into()]),

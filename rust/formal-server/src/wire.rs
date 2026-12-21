@@ -235,12 +235,16 @@ pub struct CompareResponse {
     pub matched: Vec<String>,
     /// The functions whose code differs, with the first input where it does.
     pub differed: Vec<DifferenceOut>,
+    /// The functions with no input to compare, which do not match. Present only when there is one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uncompared: Vec<String>,
 }
 
 impl From<Comparison> for CompareResponse {
     fn from(comparison: Comparison) -> Self {
         Self {
             matched: comparison.matched,
+            uncompared: comparison.uncompared,
             differed: comparison
                 .differed
                 .into_iter()
