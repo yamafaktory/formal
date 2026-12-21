@@ -1331,6 +1331,107 @@ mod comparing {
         assert!(matches!(silent, Err(CompareError::Evaluation(_))));
     }
 
+    const TWO: &str = "namespace Demo\n\n/-- code: src/double.rs double -/\ndef double (n : Nat) : Nat := n + n\n\ndef double.inputs : List Nat := [0, 1]\n\ndef double.valid (n : Nat) : Bool := n < 4294967296\n\n/-- code: src/double.rs same -/\ndef same (n : Nat) : Nat := n\n\ndef same.inputs : List Nat := [0]\n\ndef same.valid (n : Nat) : Bool := n < 4294967296\n\ndef double_even : Prop := ∀ n, double n % 2 = 0\n\nend Demo\n";
+
+    fn failing_at_the_bounds(
+        dir: &TempDir,
+        cache: &ProofCache,
+        failure: &LeanResult,
+    ) -> (LeanSpec, Fake) {
+        let path = dir.path().join("Demo.lean");
+        fs::write(&path, TWO).expect("the spec is written");
+        let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("it loads");
+        cache.save(
+            &accepted_key(&spec.key_source()),
+            &json!({ "accepted": true }),
+        );
+        let fake = Fake {
+            answers: vec![
+                (
+                    spec.evaluation(&["Demo.double", "Demo.same"]),
+                    failure.clone(),
+                ),
+                (spec.evaluation(&["Demo.double"]), failure.clone()),
+            ],
+            result: Some(LeanResult {
+                success: true,
+                output: ["Demo.double [[0,0],[1,2]]", "Demo.same [[0,0]]"]
+                    .map(|line| {
+                        json!({ "severity": "information", "data": format!("formal-compare {line}\n") })
+                            .to_string()
+                    })
+                    .join("\n"),
+                ..LeanResult::default()
+            }),
+            ..Fake::default()
+        };
+        (spec, fake)
+    }
+
+    fn remembered_without_bounds(dir: &TempDir) -> Vec<Value> {
+        fs::read_dir(dir.path().join("cache"))
+            .expect("the cache is a directory")
+            .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
+            .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
+            .filter(|entry| entry["found"] == json!(["Demo.double"]))
+            .collect()
+    }
+
+    #[test]
+    fn only_the_function_that_fails_at_its_bounds_is_drawn_without_them_and_says_so() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let failure = Fake::rejecting().result.expect("a result");
+        let (spec, fake) = failing_at_the_bounds(&dir, &cache, &failure);
+        for _ in 0..2 {
+            let session = Sessions::default()
+                .open_spec(&fake, &cache, spec.clone())
+                .expect("Lean evaluates the spec without the bounds");
+            let session = session.lock().expect("a fresh session");
+            assert_eq!(session.evaluated[0].inputs, [json!(0), json!(1)]);
+            let spec = session.lean_spec.as_ref().expect("a spec");
+            assert_eq!(spec.bounded(), ["Demo.same"]);
+            let said: Vec<Advice> = spec
+                .code_advice()
+                .into_iter()
+                .filter(|advice| advice.said.contains("bounds"))
+                .collect();
+            assert_eq!(
+                said,
+                [advice(
+                    "Demo.double",
+                    "no input drawn at the bounds of double.valid: Lean could not evaluate it there"
+                )]
+            );
+        }
+        let evaluations = fake
+            .seen
+            .lock()
+            .iter()
+            .filter(|code| code.contains("formal-compare"))
+            .count();
+        assert_eq!(
+            evaluations, 4,
+            "both, each alone, both again, then the cache"
+        );
+        let remembered = remembered_without_bounds(&dir);
+        assert_eq!(remembered.len(), 1);
+        assert_eq!(remembered[0]["until"], Value::Null);
+    }
+
+    #[test]
+    fn bounds_that_ran_out_of_time_are_tried_again_later() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let (spec, fake) = failing_at_the_bounds(&dir, &cache, &LeanResult::default());
+        Sessions::default()
+            .open_spec(&fake, &cache, spec)
+            .expect("Lean evaluates the spec without the bounds");
+        let remembered = remembered_without_bounds(&dir);
+        assert_eq!(remembered.len(), 1);
+        assert!(remembered[0]["until"].is_u64(), "{remembered:?}");
+    }
+
     #[test]
     fn code_that_answers_what_the_spec_answers_matches_and_other_code_differs() {
         let dir = TempDir::new().expect("a temporary directory");
@@ -1428,6 +1529,37 @@ mod comparing {
         again.pair(&printing(APART), &cache, &second, &[]);
         assert_eq!(again.paired[0].1, SecondModel::Unanswered);
         assert_eq!(again.evaluated[0].inputs, [json!(0), json!(1), json!(2)]);
+    }
+
+    #[test]
+    fn a_second_model_that_fails_at_the_bounds_is_searched_without_them() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (_, cache) = paired(&dir);
+        let bounded = SPEC.replace(
+            "def double_even",
+            "def double.valid (n : Nat) : Bool := n < 4294967296\n\ndef double_even",
+        );
+        fs::write(dir.path().join("Demo.lean"), bounded).expect("written");
+        let load = |name: &str| {
+            LeanSpec::load(dir.path().join(name).to_str().expect("text")).expect("it loads")
+        };
+        let spec = load("Demo.lean");
+        let second = spec.second(&load("Twice.lean")).expect("the models pair");
+        let session = Sessions::default()
+            .open_spec(&evaluating(), &cache, spec.clone())
+            .expect("Lean evaluates the spec");
+        let mut session = session.lock().expect("a fresh session").clone();
+        let pairs: Vec<_> = second.pairs.iter().collect();
+        let fake = Fake {
+            answers: vec![(spec.apart(&second, &pairs), LeanResult::default())],
+            ..printing(APART)
+        };
+        session.pair(&fake, &cache, &second, &[]);
+        assert!(
+            matches!(&session.paired[0].1, SecondModel::Searched(apart) if apart.tried == 1029),
+            "{:?}",
+            session.paired
+        );
     }
 
     #[test]

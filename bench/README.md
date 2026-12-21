@@ -145,8 +145,9 @@ The sandbox has limits:
 `translate.py` measures a narrower question with no agent: when a Lean model gets the code
 wrong, which inputs of `formal check` show it? It answers issue #160.
 
-Each folder of `models/` takes one of 8 functions of `vendor/`, in Python, Rust and TypeScript.
-It holds two Lean models that match the code, and the `code:` line of each names the function:
+Each folder of `models/` takes one of 9 functions of `vendor/`, in Go, Python, Rust and
+TypeScript. It holds two Lean models that match the code, and the `code:` line of each names the
+function:
 
 - `Spec.lean`, the model under test, and
 - `Second.lean`, a second model written another way, in its own namespace.
@@ -154,8 +155,8 @@ It holds two Lean models that match the code, and the `code:` line of each names
 `models/seeds.toml` plants one translation bug per seed in a copy of `Spec.lean`. Each seed names
 its kind: division, rounding, overflow, string indexing, boundary or comparison. Its `witness` is
 an input where the seeded model and the code answer apart. `models/answer/` runs the real code on
-the inputs formal draws: `answer.py` for Python, `answer.ts` for TypeScript, and a small crate
-over the vendored `num-integer` for Rust.
+the inputs formal draws: `answer.py` for Python, `answer.ts` for TypeScript, a small crate over
+the vendored `num-integer` for Rust, and a Go program over `math/bits` for Go.
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml -p formal-cli
@@ -166,51 +167,62 @@ uv run bench/translate.py report
 
 `run` measures each seed with the examples of `<name>.inputs` removed, so only the inputs formal
 adds can show the bug. It runs `formal check --inputs`, then the code, then `--answers`, once
-alone and once with `--second Second.lean`, each on a cold cache. Three probe functions with the
-same inputs and no answers tell the sources apart. One reads no code, one reads the same code,
-and one keeps only the spec's own examples. The first input where the seeded model differs counts
-for the first source that holds it:
+alone and once with `--second Second.lean`, each on a cold cache. Four probe functions with the
+same inputs and no answers tell the sources apart:
+
+- one reads no code and has no `valid`,
+- one reads no code and has the model's `valid`,
+- one reads the same code and has the model's `valid`, and
+- one keeps only the spec's own examples.
+
+The first input where the seeded model differs counts for the first source that holds it:
 
 1. the edges of each type and the drawn values,
-2. the code's constants and their neighbours,
-3. the inputs that tell a mutant apart,
-4. the inputs where the second model answers apart.
+2. the numerals of `valid` and their neighbours,
+3. the code's constants and their neighbours,
+4. the inputs that tell a mutant apart,
+5. the inputs where the second model answers apart.
 
 A record also says whether the spec's own examples alone show the bug.
 
-The run of 2026-12-18 with formal 3.3.0:
+The run of 2026-12-21 with formal 3.4.0:
 
 | Caught by | Bugs | Share |
 |---|---|---|
-| edges and draws | 10 | 71% |
-| the code's constants | 3 | 21% |
+| edges and draws | 9 | 60% |
+| the numerals of `valid` | 4 | 27% |
+| the code's constants | 2 | 13% |
 | inputs that tell mutants apart | 0 | 0% |
 | a second model | 0 | 0% |
-| no input | 1 | 7% |
+| no input | 0 | 0% |
 
-The spec's own examples alone catch 9 of the 14.
+The spec's own examples alone catch 9 of the 15.
 
 | Kind | Bugs | Missed |
 |---|---|---|
 | boundary | 4 | 0 |
 | comparison | 2 | 0 |
 | division | 4 | 0 |
-| overflow | 1 | rs-gcd unbounded |
+| overflow | 2 | 0 |
 | rounding | 2 | 0 |
 | string indexing | 1 | 0 |
 
 Every correct model matches its code. `formal check --inputs` and `--answers` take 4.0 s
-together on a cold cache, and 5.7 s with `--second`.
+together on a cold cache, and 5.5 s with `--second`.
+
+The two overflows show only through the numerals of `valid`. Each model bounds its inputs to the
+range of the code's type: `gcd` to the range of `i64`, and `Add64` to the range of `uint64`. Their
+numerals give the inputs −2^63 and 2^64 − 1, where the code wraps. With formal 3.3.0, before
+these numerals, no input showed the `gcd` overflow: the draws stay small.
 
 The draws reach the inputs where truncating and floor division differ, so the division bugs need
-no Lean file per language. The code's constants show the rounding and string bugs first. The
-draws pair each edge string with the length 0 only, and the constant 2 of `pad.ts` adds the
-lengths where `😀` counts as two UTF-16 units. The rounding bug of `range` first shows at
-(-1, 0, 2), an input from the code's constants that the draws do not hold. The one bug no input shows is an overflow. A model
-of `gcd` that does not wrap at 2^63 matches the Rust code on every drawn input, because the draws
-stay small. The second model wraps, but the search for an input where the two models answer apart
-does not reach 2^63 either. The mutant inputs and the second model show no bug first in this run,
-because the draws or the constants reach each bug before them.
+no Lean file per language. The code's constants show both bugs of `pad` first. The draws
+pair each edge string with the length 0 only, and the constant 2 of `pad.ts` adds the lengths
+where `😀` counts as two UTF-16 units. The numerals of `valid` sit before the draws among the
+inputs, so they show first the `mod_floor` bug, at (−1, −2), which the draws also show. They also
+hold (−1, 0, 2), where the rounding bug of `range` shows, which the code's constants hold too. The mutant
+inputs and the second model show no bug first in this run, because an earlier source reaches each
+bug before them.
 
 ## The script's own tests
 

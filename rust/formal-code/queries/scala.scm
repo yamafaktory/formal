@@ -3,3 +3,8 @@
 (integer_literal) @number
 (string) @string.quoted
 (character_literal) @string.quoted
+((type_identifier) @int.i8 (#eq? @int.i8 "Byte"))
+((type_identifier) @int.i16 (#eq? @int.i16 "Short"))
+((type_identifier) @int.i32 (#eq? @int.i32 "Int"))
+((type_identifier) @int.i64 (#eq? @int.i64 "Long"))
+((type_identifier) @int.u16 (#eq? @int.u16 "Char"))

@@ -3,3 +3,11 @@
 (integer_literal) @number
 (string_content) @string
 (char_literal) @string.quoted
+((primitive_type) @int.i8 (#eq? @int.i8 "i8"))
+((primitive_type) @int.i16 (#eq? @int.i16 "i16"))
+((primitive_type) @int.i32 (#eq? @int.i32 "i32"))
+((primitive_type) @int.i64 (#any-of? @int.i64 "i64" "isize"))
+((primitive_type) @int.u8 (#eq? @int.u8 "u8"))
+((primitive_type) @int.u16 (#eq? @int.u16 "u16"))
+((primitive_type) @int.u32 (#eq? @int.u32 "u32"))
+((primitive_type) @int.u64 (#any-of? @int.u64 "u64" "usize"))

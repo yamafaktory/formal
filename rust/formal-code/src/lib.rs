@@ -97,6 +97,9 @@ pub struct Function {
     pub numbers: Vec<i128>,
     /// Its string and character literals without escapes, in the order they first appear.
     pub strings: Vec<String>,
+    /// The fixed-width integer types it names, such as `i64` or `u32`, in the order they first
+    /// appear.
+    pub integers: Vec<&'static str>,
 }
 
 /// Why formal could not read a function.
@@ -158,6 +161,13 @@ pub fn read(file: &str, source: &str, name: &str) -> Result<Function, Unread> {
                 .filter(|(at, _)| within(at))
                 .filter_map(|(_, text)| plain(text)),
         ),
+        integers: unique(
+            found
+                .integers
+                .iter()
+                .filter(|(at, _)| within(at))
+                .map(|(_, width)| *width),
+        ),
     })
 }
 
@@ -187,6 +197,7 @@ struct Found<'a> {
     uses: Vec<(Range<usize>, &'a str)>,
     numbers: Vec<(Range<usize>, &'a str)>,
     strings: Vec<(Range<usize>, String)>,
+    integers: Vec<(Range<usize>, &'static str)>,
 }
 
 impl<'a> Found<'a> {
@@ -225,6 +236,7 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
         uses: Vec::new(),
         numbers: Vec::new(),
         strings: Vec::new(),
+        integers: Vec::new(),
     };
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
@@ -244,7 +256,11 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                 "string.quoted" => found
                     .strings
                     .push((range.clone(), unquoted(text(&range)).to_string())),
-                _ => {}
+                other => {
+                    if let Some(width) = other.strip_prefix("int.") {
+                        found.integers.push((range, width));
+                    }
+                }
             }
         }
         if let (Some(function), Some(name)) = (function, name) {
@@ -254,6 +270,15 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
     found.uses.sort_by_key(|(at, _)| at.start);
     found.numbers.sort_by_key(|(at, _)| at.start);
     found.strings.sort_by_key(|(at, _)| at.start);
+    found
+        .integers
+        .sort_by_key(|(at, _)| (at.start, std::cmp::Reverse(at.end)));
+    let mut end = 0;
+    found.integers.retain(|(at, _)| {
+        let outermost = at.end > end;
+        end = end.max(at.end);
+        outermost
+    });
     Some(found)
 }
 

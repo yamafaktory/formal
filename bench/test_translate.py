@@ -54,6 +54,7 @@ def test_every_second_model_names_the_code_of_its_spec_in_a_namespace_of_its_own
         ("ts-range", [[0, [5, 2]]], [[0, 2, 4]]),
         ("ts-pad", [["😀", 4]], [" 😀 "]),
         ("rs-mod-floor", [[-7, 2]], [1]),
+        ("go-add64", [[18446744073709551615, [1, 0]], [2, [3, 1]]], [[0, 1], [6, 0]]),
     ],
 )
 def test_the_code_answers_on_the_inputs_formal_writes(tmp_path, id, given, expected):
@@ -99,7 +100,10 @@ def test_the_probes_draw_like_the_function_without_its_answers():
         "/-- code: vendor/none/missing small -/\n"
         "def formal_probe_bare (input : Int × Int) : Bool := default\n"
         "def formal_probe_bare.inputs := small.inputs\n"
-        "def formal_probe_bare.valid := small.valid\n"
+        "/-- code: vendor/none/missing small -/\n"
+        "def formal_probe_bounded (input : Int × Int) : Bool := default\n"
+        "def formal_probe_bounded.inputs := small.inputs\n"
+        "def formal_probe_bounded.valid := small.valid\n"
         "/-- code: vendor/small.py small -/\n"
         "def formal_probe_seeded (input : Int × Int) : Bool := default\n"
         "def formal_probe_seeded.inputs := small.inputs\n"
@@ -133,14 +137,15 @@ def test_the_spec_without_examples_lists_no_input():
 
 @pytest.mark.parametrize(
     ("found", "caught"),
-    [([0, 0], "drawn"), ([59, 60], "constants"), ([700, 3], "separation"), ([9, 9], "second"), (None, "missed")],
+    [([0, 0], "drawn"), ([-9, 0], "bounds"), ([59, 60], "constants"), ([700, 3], "separation"), ([9, 9], "second"), (None, "missed")],
 )
 def test_a_caught_bug_counts_for_the_first_step_whose_inputs_hold_it(found, caught):
     sets = {
         "drawn": [[1, 2], [0, 0]],
-        "constants": [[1, 2], [0, 0], [59, 60]],
-        "separation": [[1, 2], [0, 0], [59, 60], [700, 3]],
-        "second": [[1, 2], [0, 0], [59, 60], [700, 3], [9, 9]],
+        "bounds": [[1, 2], [0, 0], [-9, 0]],
+        "constants": [[1, 2], [0, 0], [-9, 0], [59, 60]],
+        "separation": [[1, 2], [0, 0], [-9, 0], [59, 60], [700, 3]],
+        "second": [[1, 2], [0, 0], [-9, 0], [59, 60], [700, 3], [9, 9]],
     }
     assert translate.step(found, sets) == caught
 

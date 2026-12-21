@@ -24,6 +24,7 @@ struct Read {
     uses: Vec<String>,
     numbers: Vec<i128>,
     strings: Vec<String>,
+    integers: Vec<String>,
 }
 
 fn samples() -> PathBuf {
@@ -46,10 +47,17 @@ fn each_sample_gives_its_uses_and_constants() {
                     function.uses.as_slice(),
                     function.numbers.as_slice(),
                     function.strings.as_slice(),
+                    function.integers.as_slice(),
                 ) == (
                     expected.uses.as_slice(),
                     expected.numbers.as_slice(),
                     expected.strings.as_slice(),
+                    expected
+                        .integers
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .as_slice(),
                 ) => {}
             found => wrong.push(format!(
                 "{} {}: {found:?}",

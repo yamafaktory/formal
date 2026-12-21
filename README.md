@@ -153,7 +153,7 @@ curl -s -X POST localhost:1337/session -H 'content-type: application/json' \
 }
 ```
 
-The session lists 97 inputs, cut short here. The listed ones come first.
+The session lists 103 inputs, cut short here. The listed ones come first.
 
 **The comparison.** The agent runs `wrap` from `ring.py` on each input with a short script,
 and sends the answers:
@@ -561,12 +561,24 @@ def rstrip.inputs : List (List Char) := words 4
 - edge values of each type: 0, ±1 and ±2, empty and one element lists, and text with a
   tab, a newline and characters outside ASCII,
 - the constants of the code, as the next paragraphs say,
+- the integer numerals of `<name>.valid`,
 - 100 inputs that Plausible draws from a fixed seed, for each type it can draw.
 
 A pair takes the edge values of each side with the default value of the other side. An input
 that appears twice is compared once. `def <name>.valid : <Input> → Bool` keeps only the
 inputs it holds for. Define it when the code accepts fewer inputs than the model: `%` in
-Python raises on a divisor of 0.
+Python raises on a divisor of 0. Each integer numeral of `valid`, and of the spec's functions it
+calls, joins the inputs with its two neighbours and their negatives, and `valid` keeps those it
+accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, where a 64 bit
+integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
+them. A number that `valid` computes from its input is not one. **formal** draws no such input
+below −2^63 or above 2^64 − 1. It reads an answer past those limits rounded, so two such answers
+that differ by a little still match.
+
+A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
+draws the function's inputs without its bounds, and `formal check` prints
+`no input drawn at the bounds of <name>.valid`. A second model that fails there is searched
+without them too. The HTTP session draws the same inputs, and does not say so.
 
 The session lists each such function under `compare`, with its inputs as JSON. Inputs and answers cross through
 Lean's `ToJson`, and a `List Char` crosses as a JSON string. Core Lean has instances for
@@ -585,6 +597,12 @@ Zig. It never runs the code. From the function it takes:
 
 - its integer and text constants. Each integer joins the drawn inputs with its two neighbours,
   so `n < 60` in the code gives the inputs 59, 60 and 61. Text with an escape stays out.
+- the fixed-width integer types it names, such as `i64` or `u32`. When the spec defines no
+  `<name>.valid` for the function, `formal check` prints `code names <type>: define
+  <name>.valid with the inputs the model holds for, and formal draws integer inputs at its
+  bounds`.
+  **formal** draws no input at the bounds of a type by itself: code that loops up to such an
+  input would not stop.
 - the other functions of the same file that it names, as a call or as a value. For each one
   that no spec function is compared with, `formal check` prints
   `code uses <name> from the same file, which no spec function is compared with`.
@@ -1115,10 +1133,11 @@ modelling, not a failed proof.
 ### What a match with the code means
 
 A match says that the model and the code give the same answers on the inputs **formal**
-compared. Those inputs come from five places:
+compared. Those inputs come from six places:
 
 - the spec's own `<name>.inputs`,
 - the edges of each type and 100 drawn values,
+- the numerals of `<name>.valid` and their neighbours,
 - the code's constants and their neighbours,
 - the inputs that tell a mutant apart, and
 - the inputs where a second model answers apart.
@@ -1127,7 +1146,7 @@ A match proves nothing about any other input. Lean proves each property of the m
 property reaches the code only through the compared inputs. A match leaves out three things:
 
 - **Inputs outside the drawn range.** The drawn values stay small. A model that ignores the wrap
-  of a 64 bit integer matches code that wraps at 2^63.
+  of a 64 bit integer matches code that wraps at 2^63, unless its `valid` states that bound.
 - **What the model cannot say.** An error the code raises, a side effect or a float rounding has
   no Lean answer to compare. The lints flag division by zero and Nat subtraction.
 - **Code in other files.** The digest covers the file the `code:` line names. A change to a file
@@ -1136,10 +1155,11 @@ property reaches the code only through the compared inputs. A match leaves out t
 When Lean proves that a second model gives the same answers as the first, the proof covers every
 input. It still concerns two models: both can misread the code in the same way.
 
-`bench/translate.py` plants 14 translation bugs in models of 8 functions, in Python, Rust and
-TypeScript, and runs the real code. The compared inputs catch 13 of them without the spec's own
-examples. The edges and draws catch 10 first, and the code's constants catch 3. The bug no input
-catches is the one above: a model of a Rust `gcd` that ignores the wrap at 2^63.
+`bench/translate.py` plants 15 translation bugs in models of 9 functions, in Go, Python, Rust and
+TypeScript, and runs the real code. The compared inputs catch all 15 without the spec's own
+examples. The edges and draws catch 9 first, the numerals of `valid` 4, and the code's constants
+2. The two overflows show only through the numerals of `valid`: a model of Rust's `gcd` that
+ignores the wrap at 2^63, and a model of Go's `bits.Add64` that ignores the wrap at 2^64.
 [bench/README.md](bench/README.md#translation-bugs) gives each bug.
 
 ### What formal refuses

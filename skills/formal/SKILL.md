@@ -40,7 +40,7 @@ end Ring
 
 - One `namespace`. The models are `def`s. Each property is a `def <name> : Prop`.
 - The `code:` line and `<name>.inputs` compare the model with the code. Cover the edge cases in the inputs. formal adds edge values, the code's own constants with their neighbours, and random inputs to them.
-- `<name>.valid` keeps only the inputs it holds for. Define it when the code accepts fewer inputs than the model, such as a size that is not 0 or a number that fits in a byte.
+- `<name>.valid` keeps only the inputs it holds for. Define it when the code accepts fewer inputs than the model, such as a size that is not 0 or a number that fits in a byte. When the code takes a fixed-width integer such as `i64`, state its range in `valid`: formal then draws inputs at the bounds, where an overflow shows.
 - A compared function must take one argument. Give it a tuple for several. Use numbers, `Bool`, text, lists, tuples and `Option`, and no structure of your own.
 - Use `List Char` for text. `%` and `/` on `Int` in Lean differ from most languages on negative numbers. Use `Int.fmod` and `Int.fdiv` for Python, which rounds down. Use `Int.tmod` and `Int.tdiv` for C, Java, JavaScript and Rust, which truncate.
 - For a state machine, read `formal guide machines` first.

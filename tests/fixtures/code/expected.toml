@@ -1,5 +1,6 @@
 # What formal reads from each sample: the functions of the same file it names, and its
-# integer and string literals, in the order they first appear.
+# integer and string literals, in the order they first appear, and the fixed-width integer types
+# it names.
 
 [[read]]
 file = "sample.c"
@@ -7,6 +8,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60, 0]
 strings = ["small", "big", "zero"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.c"
@@ -14,6 +16,39 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
+
+[[read]]
+file = "sample.c"
+function = "mixed"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i32", "u8", "i16", "u64"]
+
+[[read]]
+file = "sample.c"
+function = "narrow"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i8", "u8", "i16", "u16"]
+
+[[read]]
+file = "sample.c"
+function = "wide"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i64", "i32"]
+
+[[read]]
+file = "sample.c"
+function = "real"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i32"]
 
 [[read]]
 file = "sample.cpp"
@@ -21,6 +56,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.cpp"
@@ -28,6 +64,39 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
+
+[[read]]
+file = "sample.cpp"
+function = "mixed"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i32", "u8", "i16", "u64"]
+
+[[read]]
+file = "sample.cpp"
+function = "narrow"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i8", "u8", "i16", "u16"]
+
+[[read]]
+file = "sample.cpp"
+function = "wide"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i64", "i32"]
+
+[[read]]
+file = "sample.cpp"
+function = "real"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i32"]
 
 [[read]]
 file = "Sample.cs"
@@ -35,6 +104,7 @@ function = "Classify"
 uses = ["Half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "Sample.cs"
@@ -42,6 +112,7 @@ function = "Half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.dart"
@@ -49,6 +120,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.dart"
@@ -56,6 +128,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.ex"
@@ -63,6 +136,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.ex"
@@ -70,6 +144,15 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
+
+[[read]]
+file = "sample.f90"
+function = "widen"
+uses = []
+numbers = []
+strings = []
+integers = ["i64", "i32"]
 
 [[read]]
 file = "sample.f90"
@@ -77,6 +160,7 @@ function = "classify"
 uses = ["half"]
 numbers = [5, 60]
 strings = ["small", "big"]
+integers = ["i32"]
 
 [[read]]
 file = "sample.f90"
@@ -84,6 +168,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i32"]
 
 [[read]]
 file = "sample.go"
@@ -91,6 +176,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60, 10]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.go"
@@ -98,6 +184,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.hs"
@@ -105,6 +192,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.hs"
@@ -112,6 +200,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "Sample.java"
@@ -119,6 +208,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "Sample.java"
@@ -126,6 +216,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.jl"
@@ -133,6 +224,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.jl"
@@ -140,6 +232,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.js"
@@ -147,6 +240,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.js"
@@ -154,6 +248,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
 
 [[read]]
 file = "sample.kt"
@@ -161,6 +256,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.kt"
@@ -168,6 +264,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.lua"
@@ -175,6 +272,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.lua"
@@ -182,6 +280,15 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
+
+[[read]]
+file = "sample.ml"
+function = "widen"
+uses = []
+numbers = []
+strings = []
+integers = ["i32", "i64"]
 
 [[read]]
 file = "sample.ml"
@@ -189,6 +296,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i63"]
 
 [[read]]
 file = "sample.ml"
@@ -196,6 +304,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i63"]
 
 [[read]]
 file = "sample.php"
@@ -203,6 +312,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.php"
@@ -210,6 +320,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.py"
@@ -217,6 +328,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.py"
@@ -224,6 +336,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
 
 [[read]]
 file = "sample.R"
@@ -231,6 +344,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.R"
@@ -238,6 +352,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
 
 [[read]]
 file = "sample.rb"
@@ -245,6 +360,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.rb"
@@ -252,6 +368,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
 
 [[read]]
 file = "sample.rs"
@@ -259,6 +376,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "{}big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.rs"
@@ -266,6 +384,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.scala"
@@ -273,6 +392,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.scala"
@@ -280,6 +400,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.swift"
@@ -287,6 +408,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = ["i64"]
 
 [[read]]
 file = "sample.swift"
@@ -294,6 +416,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
 
 [[read]]
 file = "sample.ts"
@@ -301,6 +424,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.ts"
@@ -308,6 +432,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
 
 [[read]]
 file = "sample.tsx"
@@ -315,6 +440,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60]
 strings = ["small", "big"]
+integers = []
 
 [[read]]
 file = "sample.tsx"
@@ -322,6 +448,7 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = []
 
 [[read]]
 file = "sample.zig"
@@ -329,6 +456,7 @@ function = "classify"
 uses = ["half"]
 numbers = [60, 0]
 strings = ["small", "big", "zero"]
+integers = ["i64", "u8"]
 
 [[read]]
 file = "sample.zig"
@@ -336,3 +464,4 @@ function = "half"
 uses = []
 numbers = [2]
 strings = []
+integers = ["i64"]
