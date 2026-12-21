@@ -17,3 +17,5 @@
 (scoped_identifier name: (identifier) @member)
 (impl_item body: (declaration_list (function_item) @method))
 ((primitive_type) @float.f32 (#eq? @float.f32 "f32"))
+((primitive_type) @float.f64 (#eq? @float.f64 "f64"))
+(token_tree ["." "::"] . (identifier) @member)

@@ -24,3 +24,4 @@
 ([(primitive_type) (type_identifier)] @int.u128 (#eq? @int.u128 "__uint128_t"))
 ((sized_type_specifier) @int.u128 (#match? @int.u128 "unsigned") (#match? @int.u128 "__int128"))
 ((primitive_type) @float.f32 (#eq? @float.f32 "float"))
+((primitive_type) @float.f64 (#eq? @float.f64 "double"))

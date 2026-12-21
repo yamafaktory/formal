@@ -227,6 +227,58 @@ fn a_float_keeps_its_value_whatever_the_way_its_language_writes_it() {
 }
 
 #[test]
+fn the_width_of_a_float_literal_comes_from_its_text() {
+    for (file, source, widths) in [
+        ("m.jl", "g(x) = x < 0.1f0", (true, false)),
+        ("m.jl", "g(x) = x < 0.1", (false, false)),
+        (
+            "m.f90",
+            "function g(x)\n  real(sp) :: x\n  g = x * 0.1_sp\nend function g",
+            (true, false),
+        ),
+        (
+            "m.f90",
+            "function g(x)\n  g = x * 0.1\nend function g",
+            (true, false),
+        ),
+        (
+            "m.f90",
+            "function g(x)\n  g = x * 0.1_dp\nend function g",
+            (false, true),
+        ),
+        (
+            "m.f90",
+            "function g(x)\n  double precision :: x\n  g = x * 0.1\nend function g",
+            (true, true),
+        ),
+        (
+            "m.c",
+            "double g(double x) { return x < 0.1 ? 1 : (float) 2; }",
+            (true, true),
+        ),
+        ("m.rs", "fn g(x: u8) -> u8 { x ^ 0x1f }", (false, false)),
+        ("m.rs", "fn g(x: T) -> T { x * 0.5f64 }", (false, true)),
+    ] {
+        let read = read(file, source, "g").expect("it reads");
+        assert_eq!((read.single, read.double), widths, "{file} {source}");
+    }
+    let source = "function g(x)\n  g = x * 1.5d-3\nend function g";
+    assert_eq!(
+        read("m.f90", source, "g").expect("it reads").floats,
+        ["1.5e-3"]
+    );
+}
+
+#[test]
+fn a_method_called_inside_a_macro_is_a_use() {
+    let source = "impl S { fn half(&self, n: u64) -> u64 { n } fn third(n: u64) -> u64 { n } fn quarter(&self) {} fn all(&self, n: u64) -> Vec<u64> { let quarter = 1; vec![self.half(n), Self::third(3), quarter] } }";
+    assert_eq!(
+        read("m.rs", source, "all").expect("it reads").uses,
+        ["half", "third"]
+    );
+}
+
+#[test]
 fn only_a_language_whose_integers_have_no_bound_is_unbounded() {
     for (file, source, unbounded) in [
         ("m.py", "def f(n):\n    return n\n", true),
@@ -245,7 +297,7 @@ fn only_a_language_whose_integers_have_no_bound_is_unbounded() {
 }
 
 #[test]
-fn each_language_with_32_bit_floats_names_them() {
+fn each_language_names_the_width_of_its_floats() {
     for (file, narrow, wide) in [
         (
             "m.rs",
@@ -264,7 +316,7 @@ fn each_language_with_32_bit_floats_names_them() {
         ),
         (
             "m.cpp",
-            "bool f(double x) { return x < 0.35f; }",
+            "bool f(auto x) { return x < 0.35f; }",
             "bool f(double x) { return x < 0.35; }",
         ),
         (
@@ -305,11 +357,15 @@ fn each_language_with_32_bit_floats_names_them() {
         (
             "m.f90",
             "function f(x)\n  real(4) :: x\n  f = x * 0.35\nend function f",
-            "function f(x)\n  real(8) :: x\n  f = x * 0.35\nend function f",
+            "function f(x)\n  real(8) :: x\n  f = x * 0.35_8\nend function f",
         ),
     ] {
-        assert!(read(file, narrow, "f").expect("it reads").narrow, "{file}");
-        assert!(!read(file, wide, "f").expect("it reads").narrow, "{file}");
+        let of = |source| {
+            let read = read(file, source, "f").expect("it reads");
+            (read.single, read.double)
+        };
+        assert_eq!(of(narrow), (true, false), "{file}");
+        assert_eq!(of(wide), (false, true), "{file}");
     }
 }
 

@@ -12,3 +12,4 @@
 ((user_type (identifier) @int.u32) (#eq? @int.u32 "UInt"))
 ((user_type (identifier) @int.u64) (#eq? @int.u64 "ULong"))
 ((user_type (identifier) @float.f32) (#eq? @float.f32 "Float"))
+((user_type (identifier) @float.f64) (#eq? @float.f64 "Double"))

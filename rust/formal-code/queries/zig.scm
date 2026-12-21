@@ -14,3 +14,4 @@
 ((builtin_type) @int.i128 (#eq? @int.i128 "i128"))
 ((builtin_type) @int.u128 (#eq? @int.u128 "u128"))
 ((builtin_type) @float.f32 (#eq? @float.f32 "f32"))
+((builtin_type) @float.f64 (#eq? @float.f64 "f64"))

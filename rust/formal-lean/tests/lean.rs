@@ -982,6 +982,132 @@ fn a_float_constant_is_drawn_below_zero_and_in_the_width_of_the_code() {
 }
 
 #[test]
+fn each_constant_reaches_each_position_of_a_wide_input() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<i64> = (1..=15).map(|n| n * 110).collect();
+    let sum: Vec<String> = constants.iter().map(ToString::to_string).collect();
+    let sum = sum.join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        "namespace W\n\nstructure P where\n  x : Int\n  y : Int\n  z : Int\n\nstructure D where\n  a : P\n  b : P\n  c : P\n\ninductive K where\n  | a (x y : Int)\n  | b (x y : Int)\n  | c (x y : Int)\n  | d (x y : Int)\n  | e (x y : Int)\n  | f (x y : Int)\n  | g (x y : Int)\n\n/-- code: m.rs five -/\ndef five (t : Int × Int × Int × Int × Int) : Int := t.1\n\ndef five.inputs : List (Int × Int × Int × Int × Int) := []\n\n/-- code: m.rs deep -/\ndef deep (d : D) : Int := d.a.x\n\ndef deep.inputs : List D := []\n\n/-- code: m.rs kind -/\ndef kind (k : K) : Int := match k with | .a x _ => x | _ => 0\n\ndef kind.inputs : List K := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend W\n",
+        &format!(
+            "fn five(a: i64) -> i64 {{ a + {sum} }}\nfn deep(a: i64) -> i64 {{ a + {sum} }}\nfn kind(a: i64) -> i64 {{ a + {sum} }}\n"
+        ),
+    );
+    let [five, deep, kind] = &inputs[..] else {
+        panic!("three functions are evaluated");
+    };
+    for inputs in &inputs {
+        assert!(inputs.len() < 5000, "{}", inputs.len());
+    }
+    for constant in constants {
+        let after = constant + 1;
+        for at in ["/0", "/1/0", "/1/1/0", "/1/1/1/0", "/1/1/1/1"] {
+            assert!(
+                five.iter()
+                    .any(|t| *t.pointer(at).expect("a position") == after),
+                "{at} {after}"
+            );
+        }
+        for part in ["a", "b", "c"] {
+            for field in ["x", "y", "z"] {
+                assert!(
+                    deep.iter().any(|d| d[part][field] == after),
+                    "{part}.{field} {after}"
+                );
+            }
+        }
+        for constructor in ["a", "b", "c", "d", "e", "f", "g"] {
+            for field in ["x", "y"] {
+                assert!(
+                    kind.iter().any(|k| k[constructor][field] == after),
+                    "{constructor} {field} {after}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_type_with_a_parameter_and_a_mutual_type_get_the_constants_of_the_code() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace M\n\nstructure Box (α : Type) where\n  v : α\n\nmutual\ninductive Ev where\n  | z\n  | s (n : Nat) (o : Od)\ninductive Od where\n  | s (e : Ev)\nend\n\n/-- code: m.rs box -/\ndef box (b : Box Nat) : Nat := b.v\n\ndef box.inputs : List (Box Nat) := []\n\n/-- code: m.rs ev -/\ndef ev (e : Ev) : Nat := match e with | .z => 0 | .s n _ => n\n\ndef ev.inputs : List Ev := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend M\n",
+        "fn box(n: u64) -> u64 { n + 700 }\nfn ev(n: u64) -> u64 { n + 700 }\n",
+    );
+    let [boxed, ev] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    assert!(boxed.iter().any(|b| b["v"] == 701), "{boxed:?}");
+    assert!(ev.iter().any(|e| e["s"]["n"] == 701), "{ev:?}");
+}
+
+#[test]
+fn a_type_lean_derives_no_json_for_is_refused_by_name() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for field in ["go : Nat → Nat", "n : Nat\n  small : n < 5"] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("H.lean");
+        fs::write(
+            &path,
+            format!("namespace H\n\nstructure Small where\n  {field}\n\n/-- code: h.rs f -/\ndef f (_ : Small) : Nat := 0\n\ndef f.inputs : List Small := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend H\n"),
+        )
+        .expect("the spec is written");
+        let spec =
+            LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+        let result = runner.verify(&spec.evaluation(&["H.f"]), Some(Duration::from_mins(1)));
+        let said = format!("{:?}", result.errors);
+        assert!(!result.success);
+        assert!(
+            said.contains("formal cannot compare H.f: Lean derives no JSON for H.Small"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn code_that_mixes_32_and_64_bit_floats_gets_the_neighbours_of_both() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace X\n\n/-- code: m.rs both -/\ndef both (x : Float) : Bool := x < 0.1\n\ndef both.inputs : List Float := []\n\n/-- code: m.rs big -/\ndef big (x : Float) : Bool := x > 16777216\n\ndef big.inputs : List Float := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend X\n",
+        "fn both(x: f64) -> f64 { if x < 0.1 { 1.0 } else { f64::from(2.0f32) } }\nfn big(x: f32) -> bool { x > 16777216 as f32 }\n",
+    );
+    let [both, big] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    let floats = |inputs: &[serde_json::Value]| -> Vec<f64> {
+        inputs
+            .iter()
+            .map(|x| x.as_f64().expect("a float"))
+            .collect()
+    };
+    for x in [
+        0.1_f64.next_down(),
+        0.1,
+        0.1_f64.next_up(),
+        f64::from(0.1_f32),
+    ] {
+        assert!(floats(both).contains(&x), "{x}");
+    }
+    assert!(floats(big).contains(&16_777_216.0));
+    assert!(
+        floats(big)
+            .iter()
+            .all(|x| x.to_bits().trailing_zeros() >= 29)
+    );
+}
+
+#[test]
 fn a_function_on_the_types_of_the_spec_gets_inputs() {
     let Some(runner) = runner() else {
         return;

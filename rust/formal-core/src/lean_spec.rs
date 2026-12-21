@@ -80,28 +80,36 @@ structure Seeds where
   ints : List Int := []
   strings : List String := []
   floats : List Float := []
+  single : Bool := false
 class Seeded (α : Type) where
-  seeded : Seeds → List α
-instance (priority := low) {α : Type} : Seeded α := ⟨fun _ => []⟩
-instance : Seeded Int := ⟨Seeds.ints⟩
-instance : Seeded Nat := ⟨fun s => s.ints.filterMap fun i => if 0 ≤ i then some i.toNat else none⟩
-instance : Seeded String := ⟨Seeds.strings⟩
-instance : Seeded Char := ⟨fun s => s.strings.filterMap fun t => if t.length == 1 then t.toList.head? else none⟩
-instance {α : Type} [Seeded α] : Seeded (List α) := ⟨fun s => (Seeded.seeded s).map ([·])⟩
-instance : Seeded (List Char) := ⟨fun s => s.strings.map String.toList⟩
-instance {α : Type} [Seeded α] : Seeded (Option α) := ⟨fun s => (Seeded.seeded s).map some⟩
+  alone : Seeds → List α
+  seeded : Seeds → List α := alone
+instance (priority := low) {α : Type} : Seeded α := { alone := fun _ => [] }
+instance : Seeded Int := { alone := Seeds.ints }
+instance : Seeded Nat :=
+  { alone := fun s => s.ints.filterMap fun i => if 0 ≤ i then some i.toNat else none }
+instance : Seeded String := { alone := Seeds.strings }
+instance : Seeded Char :=
+  { alone := fun s => s.strings.filterMap fun t => if t.length == 1 then t.toList.head? else none }
+instance {α : Type} [Seeded α] : Seeded (List α) :=
+  ⟨fun s => (Seeded.alone s).map ([·]), fun s => (Seeded.seeded s).map ([·])⟩
+instance : Seeded (List Char) := { alone := fun s => s.strings.map String.toList }
+instance {α : Type} [Seeded α] : Seeded (Option α) :=
+  ⟨fun s => (Seeded.alone s).map some, fun s => (Seeded.seeded s).map some⟩
 def most : Nat := 2000
-def woven {α : Type} : List α → List α → List α
-  | a :: as, b :: bs => a :: b :: woven as bs
-  | as, bs => as ++ bs
+def spread {α : Type} (lists : List (List α)) : List α :=
+  let arrays := lists.map List.toArray
+  let longest := arrays.foldl (fun n a => max n a.size) 0
+  (List.range longest).flatMap fun i => arrays.filterMap (·[i]?)
 instance {α β : Type} [Seeded α] [Seeded β] [Edges α] [Edges β] [Inhabited α] [Inhabited β] :
-    Seeded (α × β) := ⟨fun s =>
-  let (as, bs) := (Seeded.seeded (α := α) s, Seeded.seeded (α := β) s)
-  let (left, right) := (default :: Edges.edges (α := α), default :: Edges.edges (α := β))
-  if as.length * right.length + bs.length * left.length ≤ most then
-    as.flatMap (fun a => right.map ((a, ·))) ++ bs.flatMap (fun b => left.map ((·, b)))
-  else
-    (woven (right.flatMap fun b => as.map ((·, b))) (left.flatMap fun a => bs.map ((a, ·)))).take most⟩
+    Seeded (α × β) :=
+  let alone s := spread [(Seeded.alone (α := α) s).map ((·, default)),
+    (Seeded.alone (α := β) s).map ((default, ·))]
+  ⟨alone, fun s =>
+    let (as, bs) := (Seeded.seeded (α := α) s, Seeded.seeded (α := β) s)
+    let (left, right) := (default :: Edges.edges (α := α), default :: Edges.edges (α := β))
+    alone s ++ (spread [spread (right.map fun b => as.map ((·, b))),
+      spread (left.map fun a => bs.map ((a, ·)))]).take most⟩
 class Draw (α : Type) where
   draw : Nat → Nat → List α
 instance (priority := low) {α : Type} : Draw α := ⟨fun _ _ => []⟩
@@ -139,7 +147,8 @@ const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 
 const FLOAT_HELPERS: &str = "namespace FormalDraw
 instance : Edges Float := ⟨[0, 1, -1, 0.5, 2]⟩
-instance : Seeded Float := ⟨fun s => s.floats ++ s.ints.map Float.ofInt⟩
+instance : Seeded Float := { alone := fun s => s.floats ++ s.ints.map fun i =>
+  if s.single then (Float.ofInt i).toFloat32.toFloat else Float.ofInt i }
 def between : Plausible.Gen Float := do
   let base ← Plausible.Gen.elements [2, 10, 100, 255, 1000] (by decide)
   let ⟨n, _⟩ ← Plausible.Gen.choose Nat 0 base (Nat.zero_le _)
@@ -174,7 +183,7 @@ partial def ownTypes (e : Expr) (seen : NameSet) (found : Array Name) : MetaM (N
 def edge {α : Type} [Edges α] [Inhabited α] (k : Nat) : α :=
   if k == 0 then default else (Edges.edges (α := α))[k]?.getD default
 open Lean Elab Command in
-def tried (command : Syntax) : CommandElabM Unit := do
+def tried (command : Syntax) : CommandElabM Bool := do
   let before ← get
   let failed ← try
     modify ({ · with messages := {} })
@@ -182,6 +191,7 @@ def tried (command : Syntax) : CommandElabM Unit := do
     pure (← get).messages.hasErrors
   catch _ => pure true
   if failed then set before else modify ({ · with messages := before.messages })
+  return !failed
 open Lean Meta Elab Command in
 def fieldwise (type : Name) (source : Term) (others : List Nat) : CommandElabM Term := do
   let mut lists : Array Term := #[]
@@ -201,37 +211,57 @@ def fieldwise (type : Name) (source : Term) (others : List Nat) : CommandElabM T
       let mut together ← `(($source).map $make)
       for _ in List.range (made.numFields - 1) do together ← `(applied $together $source)
       lists := lists.push together
-  let mut all ← `([])
-  for list in lists do all ← `($all ++ $list)
-  return all
+  `(spread [$lists,*])
+open Lean Meta Elab Command in
+def derived (type wanted : Name) : CommandElabM Bool := do
+  let some (.inductInfo info) := (← getEnv).find? type | return true
+  if info.type.getForallBody.isProp || (wanted == ``Plausible.Arbitrary && info.numNested != 0) then
+    return true
+  if info.numParams == 0 && info.numIndices == 0 then
+    if (← liftTermElabM do synthInstance? (← mkAppM wanted #[mkConst type])).isSome then
+      return true
+  let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
+  tried (← `(deriving instance $handler for $(mkCIdent type)))
+open Lean Meta Elab Command in
+def seedType (type : Name) : CommandElabM Unit := do
+  let some (.inductInfo info) := (← getEnv).find? type | return
+  if info.type.getForallBody.isProp then return
+  let own (last : Name) := mkIdent (`_root_ ++ type ++ last)
+  let parameters := (Array.range info.numParams).map fun k => mkIdent (.mkSimple s!\"p{k}\")
+  let named ← if parameters.isEmpty then `($(mkCIdent type)) else `($(mkCIdent type) $parameters*)
+  let mut binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder) := #[]
+  for p in parameters do
+    binders := binders ++ #[← `(bracketedBinder| {$p : Type}), ← `(bracketedBinder| [Edges $p]),
+      ← `(bracketedBinder| [Seeded $p]), ← `(bracketedBinder| [Inhabited $p])]
+  if info.isRec && info.numNested == 0 && info.numParams == 0 then
+    discard <| tried (← `(instance $(own `formalArbitrary):ident : Plausible.Arbitrary $named := ⟨do
+      Plausible.ArbitraryFueled.arbitraryFueled (min 5 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
+  let edges ← fieldwise type (← `(Edges.edges)) [0]
+  for name in if info.isRec then [`formalEdges, `formalDeeperEdges] else [`formalEdges] do
+    discard <| tried (← `(instance $(own name):ident $binders* : Edges $named :=
+      ⟨($edges).take most⟩))
+  let alone ← fieldwise type (← `(Seeded.alone seeds)) [0]
+  let seeded ← fieldwise type (← `(Seeded.seeded seeds)) [0, 1]
+  discard <| tried (← `(instance $(own `formalSeeded):ident $binders* : Seeded $named :=
+    ⟨fun seeds => $alone, fun seeds => $alone ++ ($seeded).take most⟩))
 open Lean Meta Elab Command in
 elab \"#formal_derive \" id:ident : command => do
-  let (_, types) ← liftTermElabM do
-    ownTypes (← getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)).type {} #[]
-  for type in types do
-    let named := mkCIdent type
-    let own (last : Name) := mkIdent (`_root_ ++ type ++ last)
-    let some (.inductInfo info) := (← getEnv).find? type | continue
-    if info.type.getForallBody.isProp then continue
-    let plain := info.numParams == 0 && info.numIndices == 0
-    let drawn := if info.numNested == 0 then [``Plausible.Arbitrary] else []
-    for wanted in [``Lean.ToJson, ``Inhabited] ++ drawn do
-      let has ← liftTermElabM do
-        if plain then return (← synthInstance? (← mkAppM wanted #[mkConst type])).isSome else return false
-      unless has do
-        let wanted ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
-        tried (← `(open FormalCompare in deriving instance $wanted for $named))
-    unless plain do continue
-    if info.isRec && info.numNested == 0 then
-      tried (← `(instance $(own `formalArbitrary):ident : Plausible.Arbitrary $named := ⟨do
-        Plausible.ArbitraryFueled.arbitraryFueled (min 5 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
-    let edges ← fieldwise type (← `(Edges.edges)) [0]
-    tried (← `(instance $(own `formalEdges):ident : Edges $named := ⟨($edges).take most⟩))
-    if info.isRec then
-      tried (← `(instance $(own `formalDeeperEdges):ident : Edges $named := ⟨($edges).take most⟩))
-    let seeded ← fieldwise type (← `(Seeded.seeded seeds)) [0, 1]
-    tried (← `(instance $(own `formalSeeded):ident : Seeded $named :=
-      ⟨fun seeds => ($seeded).take most⟩))
+  let function ← liftTermElabM do getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)
+  let (_, types) ← liftTermElabM do ownTypes function.type {} #[]
+  let mut missing := types.flatMap fun type =>
+    #[``Lean.ToJson, ``Inhabited, ``Plausible.Arbitrary].map ((type, ·))
+  for _ in types do
+    missing ← missing.filterM fun (type, wanted) => return !(← derived type wanted)
+  let without := missing.filterMap fun (type, wanted) =>
+    if wanted == ``Lean.ToJson then some type.toString else none
+  if let .forallE _ input output _ := function.type then
+    for side in [input, output] do
+      if side.hasLooseBVars then continue
+      if (← liftTermElabM do synthInstance? (← mkAppM ``Lean.ToJson #[side])).isNone then
+        let shown ← liftTermElabM (ppExpr side)
+        let named := if without.isEmpty then toString shown else \", \".intercalate without.toList
+        throwError \"formal cannot compare {id.getId}: Lean derives no JSON for {named}, as for each type that holds a function or a proof. Compare a function on a simpler type, or remove the code line.\"
+  for type in types do seedType type
 end FormalDraw";
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
@@ -315,7 +345,7 @@ end FormalCompare";
 
 const FLOAT_MARK: &str = "formal-float:";
 
-fn reaches_a_bound(integers: &[&str], inputs: &[serde_json::Value]) -> bool {
+fn reaches_a_bound(integers: &[&str], numbers: &[String]) -> bool {
     let bounds: Vec<String> = integers
         .iter()
         .filter_map(|integer| Some((integer.get(..1)?, integer.get(1..)?.parse().ok()?)))
@@ -330,24 +360,15 @@ fn reaches_a_bound(integers: &[&str], inputs: &[serde_json::Value]) -> bool {
             }
         })
         .collect();
-    inputs.iter().any(|input| holds_one(input, &bounds))
+    numbers.iter().any(|number| bounds.contains(number))
 }
 
-fn holds_an_integer(value: &serde_json::Value) -> bool {
+fn integers_in(value: &serde_json::Value) -> Vec<String> {
     match value {
-        serde_json::Value::Number(number) => !number.is_f64(),
-        serde_json::Value::Array(items) => items.iter().any(holds_an_integer),
-        serde_json::Value::Object(fields) => fields.values().any(holds_an_integer),
-        _ => false,
-    }
-}
-
-fn holds_one(value: &serde_json::Value, numbers: &[String]) -> bool {
-    match value {
-        serde_json::Value::Number(number) => numbers.contains(&number.to_string()),
-        serde_json::Value::Array(items) => items.iter().any(|item| holds_one(item, numbers)),
-        serde_json::Value::Object(fields) => fields.values().any(|item| holds_one(item, numbers)),
-        _ => false,
+        serde_json::Value::Number(number) if !number.is_f64() => vec![number.to_string()],
+        serde_json::Value::Array(items) => items.iter().flat_map(integers_in).collect(),
+        serde_json::Value::Object(fields) => fields.values().flat_map(integers_in).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -355,10 +376,18 @@ fn of_bits(float: f64) -> String {
     format!("Float.ofBits {}", float.to_bits())
 }
 
-fn around(float: f64, narrow: Option<f32>) -> [f64; 3] {
-    narrow.map_or([float.next_down(), float, float.next_up()], |float| {
-        [float.next_down(), float, float.next_up()].map(f64::from)
-    })
+fn around(text: &str, code: &formal_code::Function) -> Vec<f64> {
+    let single = code.single.then(|| text.parse::<f32>().ok()).flatten();
+    let double = (code.double || !code.single)
+        .then(|| text.parse::<f64>().ok())
+        .flatten();
+    let single = single
+        .into_iter()
+        .flat_map(|float| [float.next_down(), float, float.next_up()].map(f64::from));
+    let double = double
+        .into_iter()
+        .flat_map(|float| [float.next_down(), float, float.next_up()]);
+    single.chain(double).collect()
 }
 
 fn names(source: &str, wanted: &[&str]) -> bool {
@@ -2667,7 +2696,7 @@ impl LeanSpec {
             return format!("def _root_.{function}.formal_drawn := _root_.{function}.inputs");
         }
         let derive = if names(&self.key_source(), OWN_TYPES) {
-            format!("#formal_derive {function}\n")
+            format!("open FormalCompare in #formal_derive {function}\n")
         } else {
             String::new()
         };
@@ -2686,6 +2715,7 @@ impl LeanSpec {
             .find(|compared| compared.function == function)
             .and_then(|compared| compared.read.as_ref().ok())
             .map(|code| &code.function);
+        let on_floats = names(&self.key_source(), &["Float"]);
         let mut ints: Vec<i128> = Vec::new();
         let mut strings: Vec<String> = Vec::new();
         let mut floats: Vec<String> = Vec::new();
@@ -2705,16 +2735,12 @@ impl LeanSpec {
                     .take(SEEDS)
                     .map(|string| format!("\"{}\"", string.replace('"', "\\\""))),
             );
-            if names(&self.key_source(), &["Float"]) {
+            if on_floats {
                 floats.extend(
                     code.floats
                         .iter()
                         .take(SEEDS)
-                        .filter_map(|float| {
-                            let narrow = code.narrow.then(|| float.parse().ok()).flatten();
-                            Some((float.parse().ok()?, narrow))
-                        })
-                        .flat_map(|(float, narrow)| around(float, narrow))
+                        .flat_map(|float| around(float, code))
                         .flat_map(|float| [float, -float])
                         .filter(|float| float.is_finite())
                         .map(of_bits),
@@ -2722,7 +2748,7 @@ impl LeanSpec {
             }
         }
         let valid = self.draws_bounds(function);
-        if valid && names(&self.key_source(), &["Float"]) {
+        if valid && on_floats {
             let large = [2f64.powi(30), 2f64.powi(57)];
             floats.extend(
                 large
@@ -2748,8 +2774,13 @@ impl LeanSpec {
         } else {
             format!(", floats := [{}]", floats.join(", "))
         };
+        let single = if on_floats && code.is_some_and(|code| code.single && !code.double) {
+            ", single := true"
+        } else {
+            ""
+        };
         format!(
-            " (seeds := {{ ints := [{}]{numerals}, strings := [{}]{floats} }})",
+            " (seeds := {{ ints := [{}]{numerals}, strings := [{}]{floats}{single} }})",
             ints.join(", "),
             strings.join(", ")
         )
@@ -2839,9 +2870,11 @@ impl LeanSpec {
                     }
                     let short = self.draws_bounds(&compared.function)
                         && evaluated.iter().any(|evaluated| {
+                            let numbers: Vec<String> =
+                                evaluated.inputs.iter().flat_map(integers_in).collect();
                             evaluated.function == compared.function
-                                && evaluated.inputs.iter().any(holds_an_integer)
-                                && !reaches_a_bound(&code.function.integers, &evaluated.inputs)
+                                && !numbers.is_empty()
+                                && !reaches_a_bound(&code.function.integers, &numbers)
                         });
                     if short && !code.function.integers.is_empty() {
                         advice.push(Advice {
@@ -6123,7 +6156,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "2b2f45cac565636c02d0c30dddd7eaa6f9e6f9b0e5d62f048b1daffce9f58452"
+            "d4aa5908167f464ae8f80087332ede0edd5e9fed53417d0822ce95066056233b"
         );
     }
 
