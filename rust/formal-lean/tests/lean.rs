@@ -832,12 +832,12 @@ fn floats_are_drawn_between_zero_and_one_and_far_outside() {
     let path = dir.path().join("Mix.lean");
     fs::write(
         &path,
-        "namespace Mix\n\n/-- code: mix.py mix -/\ndef mix (x : Float × List Float) : Float := x.1\n\ndef mix.inputs : List (Float × List Float) := []\n\n/-- code: mix.py part -/\ndef part (x : Float) : Float := x\n\ndef part.valid (x : Float) : Bool := 0 ≤ x && x ≤ 1\n\ndef part.inputs : List Float := []\n\ndef mix_zero : Prop := (0 : Nat) = 0\n\nend Mix\n",
+        "namespace Mix\n\n/-- code: mix.py mix -/\ndef mix (x : Float × List Float) : Float := x.1\n\ndef mix.inputs : List (Float × List Float) := []\n\n/-- code: mix.py far -/\ndef far (x : Float) : Float := x\n\ndef far.valid (x : Float) : Bool := x.abs < 1e300\n\ndef far.inputs : List Float := []\n\n/-- code: mix.py part -/\ndef part (x : Float) : Float := x\n\ndef part.valid (x : Float) : Bool := 0 ≤ x && x ≤ 1\n\ndef part.inputs : List Float := []\n\ndef mix_zero : Prop := (0 : Nat) = 0\n\nend Mix\n",
     )
     .expect("the spec is written");
     let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
     let result = runner.verify(
-        &spec.evaluation(&["Mix.mix", "Mix.part"]),
+        &spec.evaluation(&["Mix.mix", "Mix.far", "Mix.part"]),
         Some(Duration::from_mins(2)),
     );
     assert!(result.success, "{:?}", result.errors);
@@ -854,19 +854,131 @@ fn floats_are_drawn_between_zero_and_one_and_far_outside() {
     };
     let mixed = drawn(0);
     assert!(mixed.iter().any(|x| *x != 0.0 && x.abs() < 1e-12));
-    assert!(mixed.iter().any(|x| x.abs() > 1e12));
+    assert!(mixed.iter().all(|x| x.abs() < 1e3));
+    assert!(drawn(1).iter().any(|x| *x > 1e12) && drawn(1).iter().any(|x| *x < -1e12));
     assert!(mixed.iter().any(|x| *x < 0.0));
     assert!(evaluated[0].inputs.iter().any(|input| {
         input[1]
             .as_array()
             .is_some_and(|list| list.len() > 1 && list.iter().all(serde_json::Value::is_f64))
     }));
-    let part = drawn(1);
+    let part = drawn(2);
     for seed in [0.35_f64.next_down(), 0.35, 0.35_f64.next_up()] {
         assert!(part.contains(&seed), "{seed}");
     }
     assert!(part.iter().filter(|x| 0.0 < **x && **x < 1.0).count() > 20);
     assert!(part.iter().all(|x| (0.0..=1.0).contains(x)));
+}
+
+fn inputs_of(runner: &Runner, spec: &str, code: &str) -> Vec<Vec<serde_json::Value>> {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Drawn.lean");
+    fs::write(&path, spec).expect("the spec is written");
+    fs::write(dir.path().join("m.rs"), code).expect("the code is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let functions: Vec<&str> = spec
+        .compared
+        .iter()
+        .map(|compared| compared.function.as_str())
+        .collect();
+    let result = runner.verify(&spec.evaluation(&functions), Some(Duration::from_mins(1)));
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    read_evaluation(&compared, &printed)
+        .expect("Lean printed the answers")
+        .into_iter()
+        .map(|evaluated| evaluated.inputs)
+        .collect()
+}
+
+#[test]
+fn recursive_types_get_the_constants_of_the_code_and_bounded_depth() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace R\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n\ninductive Rose where\n  | tip (n : Nat)\n  | all (cs : List Rose)\n\ninductive Chain where\n  | on (n : Nat) (next : Option Chain)\n\ninductive Held : Prop where\n  | yes\n\n/-- code: m.rs tree -/\ndef tree (t : Tree) : Nat := match t with | .leaf => 0 | .node _ n _ => n\n\ndef tree.inputs : List Tree := []\n\n/-- code: m.rs rose -/\ndef rose (t : Rose) : Nat := match t with | .tip n => n | .all cs => cs.length\n\ndef rose.inputs : List Rose := []\n\n/-- code: m.rs chain -/\ndef chain (t : Chain) : Nat := match t with | .on n _ => n\n\ndef chain.inputs : List Chain := []\n\ndef held (_ : Held) : Nat := 0\n\ndef one : Prop := (0 : Nat) = 0\n\nend R\n",
+        "fn tree(n: u64) -> u64 { if n > 700 { 1 } else { n } }\nfn rose(n: u64) -> u64 { if n > 700 { 1 } else { n } }\nfn chain(n: u64) -> u64 { if n > 700 { 1 } else { n } }\n",
+    );
+    let [tree, rose, chain] = &inputs[..] else {
+        panic!("three functions are evaluated");
+    };
+    assert!(tree.iter().any(|t| t["node"]["n"] == 701));
+    assert!(tree.iter().any(|t| t["node"]["l"]["node"]["l"].is_object()));
+    assert!(
+        tree.iter()
+            .any(|t| t["node"]["n"].as_u64() > Some(10) && t["node"]["n"].as_u64() < Some(60))
+    );
+    assert!(rose.contains(&serde_json::json!({ "tip": { "n": 701 } })));
+    assert!(rose.contains(&serde_json::json!({ "all": { "cs": [{ "tip": { "n": 1 } }] } })));
+    assert!(chain.iter().any(|t| t["on"]["n"] == 701));
+}
+
+#[test]
+fn a_structure_reaches_the_bounds_that_need_another_field_and_stays_small() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace S\n\nstructure Req where\n  index : Int\n  size : Int\n\nstructure Wide where\n  a : Int\n  b : Int\n  c : Int\n  d : Int\n\n/-- code: m.rs req -/\ndef req (r : Req) : Int := r.index % r.size\n\ndef req.valid (r : Req) : Bool := 0 < r.size && r.size < 100 && -2 ^ 63 ≤ r.index && r.index < 2 ^ 63\n\ndef req.inputs : List Req := []\n\n/-- code: m.rs wide -/\ndef wide (w : Wide × Wide × Wide) : Int := w.1.a\n\ndef wide.inputs : List (Wide × Wide × Wide) := []\n\n/-- code: m.rs far -/\ndef far (n : Nat) : Nat := n\n\ndef far.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef far.inputs : List Nat := []\n\n/-- code: m.rs near -/\ndef near (n : Nat) : Nat := n\n\ndef near.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef near.inputs : List Nat := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend S\n",
+        "fn req(i: i64) -> i64 { i }\nfn wide(a: i64) -> i64 { a + 11 + 222 + 3333 + 44444 + 555555 }\nfn far(n: u128) -> u128 { n }\nfn near(n: u64) -> u64 { n }\n",
+    );
+    let [req, wide, far, near] = &inputs[..] else {
+        panic!("four functions are evaluated");
+    };
+    assert!(req.iter().any(|r| r["index"] == i64::MIN));
+    assert!(req.iter().any(|r| r["index"] == i64::MAX));
+    assert!(wide.len() < 2500, "{}", wide.len());
+    for part in 0..3 {
+        let part = |w: &serde_json::Value| match part {
+            0 => w[0].clone(),
+            1 => w[1][0].clone(),
+            _ => w[1][1].clone(),
+        };
+        for field in ["a", "b", "c", "d"] {
+            assert!(wide.iter().any(|w| part(w)[field] == 555_555), "{field}");
+        }
+    }
+    let largest: serde_json::Value =
+        serde_json::from_str(&u128::MAX.to_string()).expect("a number");
+    assert!(far.contains(&largest));
+    assert!(near.iter().all(|n| n.as_u64().is_some()));
+}
+
+#[test]
+fn a_float_constant_is_drawn_below_zero_and_in_the_width_of_the_code() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace F\n\n/-- code: m.rs small -/\ndef small (x : Float) : Bool := x < -0.35\n\ndef small.inputs : List Float := []\n\n/-- code: m.rs full -/\ndef full (x : Float) : Bool := x < -0.35\n\ndef full.inputs : List Float := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend F\n",
+        "fn small(x: f32) -> bool { x < -0.35 }\nfn full(x: f64) -> bool { x < -0.35 }\n",
+    );
+    let [small, full] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    let floats = |inputs: &[serde_json::Value]| -> Vec<f64> {
+        inputs
+            .iter()
+            .map(|x| x.as_f64().expect("a float"))
+            .collect()
+    };
+    for x in [0.35_f32.next_down(), 0.35, 0.35_f32.next_up()] {
+        assert!(floats(small).contains(&f64::from(-x)), "{x}");
+    }
+    assert!(
+        floats(small)
+            .iter()
+            .all(|x| x.to_bits().trailing_zeros() >= 29)
+    );
+    for x in [0.35_f64.next_down(), 0.35, 0.35_f64.next_up()] {
+        assert!(floats(full).contains(&-x), "{x}");
+    }
 }
 
 #[test]

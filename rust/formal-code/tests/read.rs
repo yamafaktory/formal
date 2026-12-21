@@ -193,13 +193,116 @@ fn each_language_gives_its_floats() {
 }
 
 #[test]
+fn a_float_keeps_its_value_whatever_the_way_its_language_writes_it() {
+    for (file, source, floats, numbers) in [
+        (
+            "m.f90",
+            "function f(x)\n  f = x * 0.1235_8 + 2._4 + 100_8\nend function f",
+            vec!["0.1235", "2."],
+            vec![100],
+        ),
+        (
+            "m.jl",
+            "f(x) = x * 1.5f-3 + 2f0",
+            vec!["1.5e-3", "2e0"],
+            vec![],
+        ),
+        (
+            "m.scala",
+            "def f(x: Double) = if (x < -0.35) -7 else 1",
+            vec!["0.35"],
+            vec![7, 1],
+        ),
+        (
+            "m.rs",
+            "fn f(x: f64) -> f64 { x * 1_000.5 + 2.5f32 }",
+            vec!["1000.5", "2.5"],
+            vec![],
+        ),
+    ] {
+        let read = read(file, source, "f").expect("it reads");
+        assert_eq!(read.floats, floats, "{file}");
+        assert_eq!(read.numbers, numbers, "{file}");
+    }
+}
+
+#[test]
+fn each_language_with_32_bit_floats_names_them() {
+    for (file, narrow, wide) in [
+        (
+            "m.rs",
+            "fn f(x: f32) -> bool { x < 0.35 }",
+            "fn f(x: f64) -> bool { x < 0.35 }",
+        ),
+        (
+            "m.zig",
+            "fn f(x: f32) bool { return x < 0.35; }",
+            "fn f(x: f64) bool { return x < 0.35; }",
+        ),
+        (
+            "m.c",
+            "int f(float x) { return x < 0.35; }",
+            "int f(double x) { return x < 0.35; }",
+        ),
+        (
+            "m.cpp",
+            "bool f(double x) { return x < 0.35f; }",
+            "bool f(double x) { return x < 0.35; }",
+        ),
+        (
+            "m.cs",
+            "class M { bool f(float x) { return x < 0.35; } }",
+            "class M { bool f(double x) { return x < 0.35; } }",
+        ),
+        (
+            "M.java",
+            "class M { boolean f(float x) { return x < 0.35; } }",
+            "class M { boolean f(double x) { return x < 0.35; } }",
+        ),
+        (
+            "m.go",
+            "package m\nfunc f(x float32) bool { return x < 0.35 }",
+            "package m\nfunc f(x float64) bool { return x < 0.35 }",
+        ),
+        (
+            "m.swift",
+            "func f(x: Float) -> Bool { return x < 0.35 }",
+            "func f(x: Double) -> Bool { return x < 0.35 }",
+        ),
+        (
+            "m.kt",
+            "fun f(x: Float): Boolean { return x < 0.35 }",
+            "fun f(x: Double): Boolean { return x < 0.35 }",
+        ),
+        (
+            "m.jl",
+            "function f(x::Float32)\n  x < 0.35\nend",
+            "function f(x::Float64)\n  x < 0.35\nend",
+        ),
+        (
+            "m.scala",
+            "def f(x: Float) = x < 0.35",
+            "def f(x: Double) = x < 0.35",
+        ),
+        (
+            "m.f90",
+            "function f(x)\n  real(4) :: x\n  f = x * 0.35\nend function f",
+            "function f(x)\n  real(8) :: x\n  f = x * 0.35\nend function f",
+        ),
+    ] {
+        assert!(read(file, narrow, "f").expect("it reads").narrow, "{file}");
+        assert!(!read(file, wide, "f").expect("it reads").narrow, "{file}");
+    }
+}
+
+#[test]
 fn each_language_with_128_bit_integers_names_them() {
     let samples = [
         ("m.rs", "fn f(a: i128, b: u128) -> i128 { a }"),
         ("m.zig", "fn f(a: i128, b: u128) i128 { return a; }"),
         (
             "m.c",
-            "int64_t f(__int128 a, unsigned __int128 b) { return a; }",
+            "int64_t f(__int128 a, __int128 unsigned b) { return a; }",
         ),
         (
             "m.cpp",

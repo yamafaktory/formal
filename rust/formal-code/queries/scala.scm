@@ -8,3 +8,4 @@
 ((type_identifier) @int.i32 (#eq? @int.i32 "Int"))
 ((type_identifier) @int.i64 (#eq? @int.i64 "Long"))
 ((type_identifier) @int.u16 (#eq? @int.u16 "Char"))
+((type_identifier) @float.f32 (#eq? @float.f32 "Float"))

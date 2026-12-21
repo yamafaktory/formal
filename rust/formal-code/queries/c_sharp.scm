@@ -15,3 +15,4 @@
 ((predefined_type) @int.u64 (#any-of? @int.u64 "ulong" "nuint"))
 ((identifier) @int.i128 (#eq? @int.i128 "Int128"))
 ((identifier) @int.u128 (#eq? @int.u128 "UInt128"))
+((predefined_type) @float.f32 (#eq? @float.f32 "float"))

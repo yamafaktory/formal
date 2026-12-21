@@ -9,3 +9,4 @@
 ((integral_type) @int.i32 (#eq? @int.i32 "int"))
 ((integral_type) @int.i64 (#eq? @int.i64 "long"))
 ((integral_type) @int.u16 (#eq? @int.u16 "char"))
+((floating_point_type) @float.f32 (#eq? @float.f32 "float"))

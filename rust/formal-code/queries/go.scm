@@ -13,3 +13,4 @@
 ((type_identifier) @int.u16 (#eq? @int.u16 "uint16"))
 ((type_identifier) @int.u32 (#eq? @int.u32 "uint32"))
 ((type_identifier) @int.u64 (#any-of? @int.u64 "uint64" "uint" "uintptr"))
+((type_identifier) @float.f32 (#eq? @float.f32 "float32"))

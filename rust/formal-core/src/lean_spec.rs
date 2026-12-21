@@ -90,10 +90,18 @@ instance : Seeded Char := ⟨fun s => s.strings.filterMap fun t => if t.length =
 instance {α : Type} [Seeded α] : Seeded (List α) := ⟨fun s => (Seeded.seeded s).map ([·])⟩
 instance : Seeded (List Char) := ⟨fun s => s.strings.map String.toList⟩
 instance {α : Type} [Seeded α] : Seeded (Option α) := ⟨fun s => (Seeded.seeded s).map some⟩
+def most : Nat := 2000
+def woven {α : Type} : List α → List α → List α
+  | a :: as, b :: bs => a :: b :: woven as bs
+  | as, bs => as ++ bs
 instance {α β : Type} [Seeded α] [Seeded β] [Edges α] [Edges β] [Inhabited α] [Inhabited β] :
     Seeded (α × β) := ⟨fun s =>
-  (Seeded.seeded (α := α) s).flatMap (fun a => (default :: Edges.edges (α := β)).map ((a, ·))) ++
-    (Seeded.seeded (α := β) s).flatMap (fun b => (default :: Edges.edges (α := α)).map ((·, b)))⟩
+  let (as, bs) := (Seeded.seeded (α := α) s, Seeded.seeded (α := β) s)
+  let (left, right) := (default :: Edges.edges (α := α), default :: Edges.edges (α := β))
+  if as.length * right.length + bs.length * left.length ≤ most then
+    as.flatMap (fun a => right.map ((a, ·))) ++ bs.flatMap (fun b => left.map ((·, b)))
+  else
+    (woven (right.flatMap fun b => as.map ((·, b))) (left.flatMap fun a => bs.map ((a, ·)))).take most⟩
 class Draw (α : Type) where
   draw : Nat → Nat → List α
 instance (priority := low) {α : Type} : Draw α := ⟨fun _ _ => []⟩
@@ -135,12 +143,12 @@ instance : Seeded Float := ⟨fun s => s.floats ++ s.ints.map Float.ofInt⟩
 def between : Plausible.Gen Float := do
   let base ← Plausible.Gen.elements [2, 10, 100, 255, 1000] (by decide)
   let ⟨n, _⟩ ← Plausible.Gen.choose Nat 0 base (Nat.zero_le _)
-  return n.toFloat / base.toFloat
+  return (n.toFloat / base.toFloat).toFloat32.toFloat
 def anywhere : Plausible.Gen Float := do
   let n ← (Plausible.Arbitrary.arbitrary : Plausible.Gen Int)
   let part ← between
-  let scale ← Plausible.Gen.elements [1, 1, 1, 1, 1e-20, 1e-9, 1e9, 1e17] (by decide)
-  return (Float.ofInt n + part) * scale
+  let scale ← Plausible.Gen.elements [1, 1, 1, 1e-20, 1e-9] (by decide)
+  return ((Float.ofInt n + part) * scale).toFloat32.toFloat
 instance (priority := low) : Plausible.Arbitrary Float := ⟨do
   if (← Plausible.Gen.getSize) % 2 == 0 then between else anywhere⟩
 end FormalDraw";
@@ -163,6 +171,8 @@ partial def ownTypes (e : Expr) (seen : NameSet) (found : Array Name) : MetaM (N
     | some (.defnInfo info) => (seen, found) ← ownTypes info.value seen found
     | _ => pure ()
   return (seen, found)
+def edge {α : Type} [Edges α] [Inhabited α] (k : Nat) : α :=
+  if k == 0 then default else (Edges.edges (α := α))[k]?.getD default
 open Lean Elab Command in
 def tried (command : Syntax) : CommandElabM Unit := do
   let before ← get
@@ -173,7 +183,7 @@ def tried (command : Syntax) : CommandElabM Unit := do
   catch _ => pure true
   if failed then set before else modify ({ · with messages := before.messages })
 open Lean Meta Elab Command in
-def fieldwise (type : Name) (source : Term) : CommandElabM Term := do
+def fieldwise (type : Name) (source : Term) (others : List Nat) : CommandElabM Term := do
   let mut lists : Array Term := #[]
   let some (.inductInfo info) := (← getEnv).find? type | throwError \"not a type\"
   for constructor in info.ctors do
@@ -183,8 +193,10 @@ def fieldwise (type : Name) (source : Term) : CommandElabM Term := do
       lists := lists.push (← `([$make]))
       continue
     for at_ in List.range made.numFields do
-      let arguments ← (Array.range made.numFields).mapM fun k => if k == at_ then `(x) else `(default)
-      lists := lists.push (← `(($source).map fun x => $make $arguments*))
+      for other in others do
+        let arguments ← (Array.range made.numFields).mapM fun k =>
+          if k == at_ then `(x) else `(edge $(quote other))
+        lists := lists.push (← `(($source).map fun x => $make $arguments*))
     if made.numFields > 1 then
       let mut together ← `(($source).map $make)
       for _ in List.range (made.numFields - 1) do together ← `(applied $together $source)
@@ -200,21 +212,26 @@ elab \"#formal_derive \" id:ident : command => do
     let named := mkCIdent type
     let own (last : Name) := mkIdent (`_root_ ++ type ++ last)
     let some (.inductInfo info) := (← getEnv).find? type | continue
+    if info.type.getForallBody.isProp then continue
     let plain := info.numParams == 0 && info.numIndices == 0
-    for wanted in [``Lean.ToJson, ``Inhabited, ``Plausible.Arbitrary] do
+    let drawn := if info.numNested == 0 then [``Plausible.Arbitrary] else []
+    for wanted in [``Lean.ToJson, ``Inhabited] ++ drawn do
       let has ← liftTermElabM do
         if plain then return (← synthInstance? (← mkAppM wanted #[mkConst type])).isSome else return false
       unless has do
         let wanted ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
         tried (← `(open FormalCompare in deriving instance $wanted for $named))
-    if plain && info.isRec then
-      tried (← `(instance $(own `formalArbitrary):ident : Plausible.Arbitrary $named :=
-        ⟨Plausible.Gen.resize (fun size => min 5 (Nat.log2 size)) Plausible.Arbitrary.arbitrary⟩))
-    if plain && !info.isRec then
-      let edges ← fieldwise type (← `(Edges.edges))
-      tried (← `(instance $(own `formalEdges):ident : Edges $named := ⟨$edges⟩))
-      let seeded ← fieldwise type (← `(Seeded.seeded seeds))
-      tried (← `(instance $(own `formalSeeded):ident : Seeded $named := ⟨fun seeds => $seeded⟩))
+    unless plain do continue
+    if info.isRec && info.numNested == 0 then
+      tried (← `(instance $(own `formalArbitrary):ident : Plausible.Arbitrary $named := ⟨do
+        Plausible.ArbitraryFueled.arbitraryFueled (min 5 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
+    let edges ← fieldwise type (← `(Edges.edges)) [0]
+    tried (← `(instance $(own `formalEdges):ident : Edges $named := ⟨($edges).take most⟩))
+    if info.isRec then
+      tried (← `(instance $(own `formalDeeperEdges):ident : Edges $named := ⟨($edges).take most⟩))
+    let seeded ← fieldwise type (← `(Seeded.seeded seeds)) [0, 1]
+    tried (← `(instance $(own `formalSeeded):ident : Seeded $named :=
+      ⟨fun seeds => ($seeded).take most⟩))
 end FormalDraw";
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
@@ -256,10 +273,9 @@ elab \"formal_numerals% \" id:ident : term => do
   let numbers := found.toList.eraseDups
   if numbers.length > 16 then logInfo m!\"formal-left-out {id.getId} {numbers.length - 16}\"
   return toExpr (numbers.take 16)
-def near (numbers : List Int) (wide : Bool := false) : List Int :=
+def near (numbers : List Int) (wide : Bool) : List Int :=
   let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
-  let (least, most) : Int × Int := if wide then (-(2 ^ 127), 2 ^ 128 - 1) else (-(2 ^ 63), 2 ^ 64 - 1)
-  all.filter fun n => least ≤ n && n ≤ most
+  if wide then all else all.filter fun n => -(2 ^ 63) ≤ n && n < 2 ^ 64
 end FormalDraw";
 
 const OWN_TYPES: &[&str] = &["inductive", "structure"];
@@ -317,6 +333,15 @@ fn reaches_a_bound(integers: &[&str], inputs: &[serde_json::Value]) -> bool {
     inputs.iter().any(|input| holds_one(input, &bounds))
 }
 
+fn holds_an_integer(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Number(number) => !number.is_f64(),
+        serde_json::Value::Array(items) => items.iter().any(holds_an_integer),
+        serde_json::Value::Object(fields) => fields.values().any(holds_an_integer),
+        _ => false,
+    }
+}
+
 fn holds_one(value: &serde_json::Value, numbers: &[String]) -> bool {
     match value {
         serde_json::Value::Number(number) => numbers.contains(&number.to_string()),
@@ -324,6 +349,16 @@ fn holds_one(value: &serde_json::Value, numbers: &[String]) -> bool {
         serde_json::Value::Object(fields) => fields.values().any(|item| holds_one(item, numbers)),
         _ => false,
     }
+}
+
+fn of_bits(float: f64) -> String {
+    format!("Float.ofBits {}", float.to_bits())
+}
+
+fn around(float: f64, narrow: Option<f32>) -> [f64; 3] {
+    narrow.map_or([float.next_down(), float, float.next_up()], |float| {
+        [float.next_down(), float, float.next_up()].map(f64::from)
+    })
 }
 
 fn names(source: &str, wanted: &[&str]) -> bool {
@@ -2656,8 +2691,10 @@ impl LeanSpec {
         let mut floats: Vec<String> = Vec::new();
         if let Some(code) = code {
             for number in code.numbers.iter().take(SEEDS) {
-                for near in [number.checked_sub(1), Some(*number), number.checked_add(1)] {
-                    if let Some(near) = near.filter(|near| !ints.contains(near)) {
+                let near = [number.checked_sub(1), Some(*number), number.checked_add(1)];
+                let below = near.map(|near| near.and_then(i128::checked_neg));
+                for near in near.into_iter().chain(below).flatten() {
+                    if !ints.contains(&near) {
                         ints.push(near);
                     }
                 }
@@ -2673,25 +2710,36 @@ impl LeanSpec {
                     code.floats
                         .iter()
                         .take(SEEDS)
-                        .filter_map(|float| float.parse::<f64>().ok())
-                        .flat_map(|float| [float.next_down(), float, float.next_up()])
+                        .filter_map(|float| {
+                            let narrow = code.narrow.then(|| float.parse().ok()).flatten();
+                            Some((float.parse().ok()?, narrow))
+                        })
+                        .flat_map(|(float, narrow)| around(float, narrow))
+                        .flat_map(|float| [float, -float])
                         .filter(|float| float.is_finite())
-                        .map(|float| format!("Float.ofBits {}", float.to_bits())),
+                        .map(of_bits),
                 );
             }
         }
         let valid = self.draws_bounds(function);
+        if valid && names(&self.key_source(), &["Float"]) {
+            let large = [2f64.powi(30), 2f64.powi(57)];
+            floats.extend(
+                large
+                    .into_iter()
+                    .flat_map(|float| [float, -float])
+                    .map(of_bits),
+            );
+        }
         if ints.is_empty() && strings.is_empty() && floats.is_empty() && !valid {
             return String::new();
         }
         let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
         let numerals = if valid {
-            let wide =
-                code.is_some_and(|code| code.integers.iter().any(|width| width.ends_with("128")));
-            format!(
-                " ++ FormalDraw.near (formal_numerals% _root_.{function}.valid){}",
-                if wide { " (wide := true)" } else { "" }
-            )
+            let wide = code.is_none_or(|code| {
+                code.integers.is_empty() || code.integers.iter().any(|width| width.ends_with("128"))
+            });
+            format!(" ++ FormalDraw.near (formal_numerals% _root_.{function}.valid) {wide}")
         } else {
             String::new()
         };
@@ -2792,7 +2840,7 @@ impl LeanSpec {
                     let short = self.draws_bounds(&compared.function)
                         && evaluated.iter().any(|evaluated| {
                             evaluated.function == compared.function
-                                && !evaluated.inputs.is_empty()
+                                && evaluated.inputs.iter().any(holds_an_integer)
                                 && !reaches_a_bound(&code.function.integers, &evaluated.inputs)
                         });
                     if short && !code.function.integers.is_empty() {
@@ -4936,7 +4984,7 @@ mod tests {
         );
         assert!(
             file.ends_with(
-                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Ring.wrap.valid), strings := [] }) |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
+                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Ring.wrap.valid) true, strings := [] }) |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
             ),
             "{file}"
         );
@@ -5638,7 +5686,7 @@ mod tests {
         );
         assert!(
             spec.evaluation(&["Small.small"]).contains(
-                "FormalDraw.inputs _root_.Small.small.inputs 100 (seeds := { ints := [59, 60, 61, 1, 2, 3], strings := [\"x\\\"y\"] })\n"
+                "FormalDraw.inputs _root_.Small.small.inputs 100 (seeds := { ints := [59, 60, 61, -59, -60, -61, 1, 2, 3, -1, -2, -3], strings := [\"x\\\"y\"] })\n"
             ),
             "{}",
             spec.evaluation(&["Small.small"])
@@ -5756,6 +5804,7 @@ mod tests {
         assert_eq!(on(serde_json::json!([1, [{ "x": 99 }]])), 1);
         assert_eq!(on(serde_json::json!([[{ "x": i64::MAX }]])), 0);
         assert_eq!(on(serde_json::json!([i64::MIN])), 0);
+        assert_eq!(on(serde_json::json!(["text", 0.5])), 0);
         assert_eq!(in_directory(&dir, &bounded, &code).code_advice(&[]), []);
     }
 
@@ -5907,7 +5956,7 @@ mod tests {
         .expect("it parses");
         let evaluation = spec.evaluation(&["Demo.twice"]);
         assert!(evaluation.contains(
-            "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid), strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
+            "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid) true, strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
         ));
         assert_ne!(
             spec.answers_key("Demo.twice"),
@@ -6074,7 +6123,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "3216458d59fd669750c60d8638152d133ceb9455116826e8ca708f0097119fb3"
+            "2b2f45cac565636c02d0c30dddd7eaa6f9e6f9b0e5d62f048b1daffce9f58452"
         );
     }
 

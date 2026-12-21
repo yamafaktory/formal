@@ -97,6 +97,8 @@ pub struct Function {
     pub numbers: Vec<i128>,
     /// Its floating-point literals as decimal text, in the order they first appear.
     pub floats: Vec<String>,
+    /// Whether it names a 32 bit floating-point type, or holds a literal of one.
+    pub narrow: bool,
     /// Its string and character literals without escapes, in the order they first appear.
     pub strings: Vec<String>,
     /// The fixed-width integer types it names, such as `i64` or `u32`, in the order they first
@@ -163,6 +165,11 @@ pub fn read(file: &str, source: &str, name: &str) -> Result<Function, Unread> {
                 .filter(|(at, _)| within(at))
                 .filter_map(|(_, text)| float(text)),
         ),
+        narrow: found.narrow.iter().any(within)
+            || found
+                .numbers
+                .iter()
+                .any(|(at, text)| within(at) && is_narrow(text)),
         strings: unique(
             found
                 .strings
@@ -206,7 +213,8 @@ struct Found<'a> {
     methods: BTreeSet<usize>,
     uses: Vec<(Range<usize>, &'a str)>,
     members: BTreeSet<usize>,
-    numbers: Vec<(Range<usize>, &'a str)>,
+    numbers: Vec<(Range<usize>, String)>,
+    narrow: Vec<Range<usize>>,
     strings: Vec<(Range<usize>, String)>,
     integers: Vec<(Range<usize>, &'static str)>,
 }
@@ -251,6 +259,7 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
         uses: Vec::new(),
         members: BTreeSet::new(),
         numbers: Vec::new(),
+        narrow: Vec::new(),
         strings: Vec::new(),
         integers: Vec::new(),
     };
@@ -271,7 +280,10 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                 "method" => {
                     found.methods.insert(range.start);
                 }
-                "number" => found.numbers.push((range.clone(), text(&range))),
+                "number" => found
+                    .numbers
+                    .push((range.clone(), literal(text(&range), GRAMMARS[index].name))),
+                "float.f32" => found.narrow.push(range),
                 "string" => found
                     .strings
                     .push((range.clone(), text(&range).to_string())),
@@ -290,18 +302,20 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
         }
     }
     found.uses.sort_by_key(|(at, _)| at.start);
-    found.numbers.sort_by_key(|(at, _)| at.start);
+    outermost(&mut found.numbers);
     found.strings.sort_by_key(|(at, _)| at.start);
-    found
-        .integers
-        .sort_by_key(|(at, _)| (at.start, std::cmp::Reverse(at.end)));
+    outermost(&mut found.integers);
+    Some(found)
+}
+
+fn outermost<T>(captures: &mut Vec<(Range<usize>, T)>) {
+    captures.sort_by_key(|(at, _)| (at.start, std::cmp::Reverse(at.end)));
     let mut end = 0;
-    found.integers.retain(|(at, _)| {
+    captures.retain(|(at, _)| {
         let outermost = at.end > end;
         end = end.max(at.end);
         outermost
     });
-    Some(found)
 }
 
 fn unique<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Vec<T> {
@@ -309,12 +323,20 @@ fn unique<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Vec<T> {
     items.filter(|item| seen.insert(item.clone())).collect()
 }
 
+fn literal(text: &str, language: &str) -> String {
+    let text = text.trim_start_matches('-').to_ascii_lowercase();
+    match language {
+        "fortran" => text.split('_').next().unwrap_or_default().to_string(),
+        "julia" if !text.starts_with("0x") => text.replace('_', "").replace('f', "e"),
+        _ => text.replace(['_', '\''], ""),
+    }
+}
+
+fn is_narrow(text: &str) -> bool {
+    !text.starts_with("0x") && (text.ends_with('f') || text.ends_with("f32"))
+}
+
 fn numbers(text: &str) -> Vec<i128> {
-    let text: String = text
-        .chars()
-        .filter(|c| !matches!(c, '_' | '\''))
-        .collect::<String>()
-        .to_ascii_lowercase();
     let (radices, digits): (&[u32], &str) = [("0x", 16), ("0o", 8), ("0b", 2)]
         .iter()
         .find_map(|(prefix, radix)| {
@@ -322,9 +344,9 @@ fn numbers(text: &str) -> Vec<i128> {
                 .map(|rest| (std::slice::from_ref(radix), rest))
         })
         .unwrap_or(if text.len() > 1 && text.starts_with('0') {
-            (&[8, 10], text.as_str())
+            (&[8, 10], text)
         } else {
-            (&[10], text.as_str())
+            (&[10], text)
         });
     radices
         .iter()
@@ -343,12 +365,11 @@ fn numbers(text: &str) -> Vec<i128> {
 }
 
 fn float(text: &str) -> Option<String> {
-    let text = text.replace(['_', '\''], "").to_ascii_lowercase();
     let digits = |text: &str| {
         text.find(|c: char| !c.is_ascii_digit())
             .unwrap_or(text.len())
     };
-    let whole = digits(&text);
+    let whole = digits(text);
     let mut end = whole;
     if text[end..].starts_with('.') {
         end += 1 + digits(&text[end + 1..]);

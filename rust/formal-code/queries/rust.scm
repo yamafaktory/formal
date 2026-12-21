@@ -16,3 +16,4 @@
 (field_identifier) @member
 (scoped_identifier name: (identifier) @member)
 (impl_item body: (declaration_list (function_item) @method))
+((primitive_type) @float.f32 (#eq? @float.f32 "f32"))

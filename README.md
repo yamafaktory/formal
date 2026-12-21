@@ -563,8 +563,9 @@ def rstrip.inputs : List (List Char) := words 4
 - the constants of the code, as the next paragraphs say,
 - the integer numerals of `<name>.valid`,
 - 100 inputs that Plausible draws from a fixed seed, for each type it can draw. **formal** draws a
-  `Float` itself: half of the draws lie between 0 and 1, and the others are small, large or
-  negative. It draws no NaN and no infinity.
+  `Float` itself: half of the draws lie between 0 and 1, and the others are small or negative.
+  Large ones come only when the spec defines `<name>.valid`. A 32 bit float holds each of them.
+  **formal** draws no NaN and no infinity.
 
 A pair takes the edge values of each side with the default value of the other side. An input
 that appears twice is compared once. `def <name>.valid : <Input> → Bool` keeps only the
@@ -576,8 +577,9 @@ accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, w
 integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
 them. A number that `valid` computes from its input is not one. **formal** reads the first 16
 numbers, and `formal check` says when there are more. **formal** draws no such input
-below −2^63 or above 2^64 − 1, because code with 64 bit integers cannot read one. Code that names
-a 128 bit integer type, such as `u128`, gets inputs from −2^127 to 2^128 − 1.
+below −2^63 or above 2^64 − 1 when the code names integer types of at most 64 bits, because it
+cannot read one. Code that names a 128 bit type, or no fixed-width type, gets each input that
+`valid` accepts.
 
 A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
 draws the function's inputs without its bounds, and `formal check` prints
@@ -587,7 +589,8 @@ without them too. The HTTP session draws the same inputs, and does not say so.
 The session lists each such function under `compare`, with its inputs as JSON. Inputs and answers cross through
 Lean's `ToJson`, and a `List Char` crosses as a JSON string. An integer keeps every digit, at any size,
 and matches only when every digit does. A `Float` of the spec
-matches by its value, so `2` and `2.0` both match it. Core Lean has instances for
+matches by its value, so `2` and `2.0` both match it. JSON has no number for an infinity or a NaN:
+send the text `"Infinity"`, `"-Infinity"` or `"NaN"`. Core Lean has instances for
 `Nat`, `Int`, `Bool`, `String`, lists, pairs and options. **formal** adds one for each type the
 spec defines, and draws inputs of that type:
 
@@ -598,8 +601,10 @@ spec defines, and draws inputs of that type:
 | `.box 3 4` | `{"box": {"w": 3, "h": 4}}` |
 | `.tag 5` | `{"tag": 5}` |
 
-Lean derives no instance for a type that holds a function, so **formal** cannot compare a function
-on such a type.
+Lean derives no JSON for a type that holds a function, a proof, or a type outside this list, so
+**formal** cannot compare a function on such a type. It draws at most 2,000 combinations of
+constants for a pair or a structure. With `--second`, both specs must import such a type from one
+shared file.
 The caller runs its own code on each input and sends the answers to
 `POST /session/{id}/compare`. **formal** does not reveal the spec's answers. It answers with
 the functions that `matched`. Each function that `differed` comes with the first input
@@ -613,11 +618,12 @@ JavaScript, Julia, Kotlin, Lua, OCaml, PHP, Python, R, Ruby, Rust, Scala, Swift,
 Zig. It never runs the code. From the function it takes:
 
 - its float constants, when the spec names `Float`. Each one joins the drawn inputs with the
-  floats just below and just above it, because a wrong `<` or `≤` shows only there. Clemens Bauer,
+  floats just below and just above it, and with their negations, because a wrong `<` or `≤` shows only there. Clemens Bauer,
   Johann Glock and Martin Pinzger keep that boundary as a property of its own in [Generating
   Property-Based Regression Tests from Source Code Semantics](https://arxiv.org/abs/2611.32636)
   (2026),
-- its integer and text constants. Each integer joins the drawn inputs with its two neighbours,
+- its integer and text constants. Each integer joins the drawn inputs with its two neighbours
+  and their negations,
   so `n < 60` in the code gives the inputs 59, 60 and 61. Text with an escape stays out.
 - the fixed-width integer types it names, such as `i64` or `u32`. When the spec defines no
   `<name>.valid` for the function, `formal check` prints `code names <type>: define
