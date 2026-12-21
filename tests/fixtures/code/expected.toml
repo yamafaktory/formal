@@ -19,6 +19,38 @@ strings = []
 integers = ["i64"]
 
 [[read]]
+file = "sample.c"
+function = "mixed"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i32", "u8", "i16", "u64"]
+
+[[read]]
+file = "sample.c"
+function = "narrow"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i8", "u8", "i16", "u16"]
+
+[[read]]
+file = "sample.c"
+function = "wide"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i64", "i32"]
+
+[[read]]
+file = "sample.c"
+function = "real"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i32"]
+
+[[read]]
 file = "sample.cpp"
 function = "classify"
 uses = ["half"]
@@ -33,6 +65,38 @@ uses = []
 numbers = [2]
 strings = []
 integers = ["i64"]
+
+[[read]]
+file = "sample.cpp"
+function = "mixed"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i32", "u8", "i16", "u64"]
+
+[[read]]
+file = "sample.cpp"
+function = "narrow"
+uses = []
+numbers = []
+strings = []
+integers = ["u32", "i8", "u8", "i16", "u16"]
+
+[[read]]
+file = "sample.cpp"
+function = "wide"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i64", "i32"]
+
+[[read]]
+file = "sample.cpp"
+function = "real"
+uses = []
+numbers = []
+strings = []
+integers = ["u64", "i32"]
 
 [[read]]
 file = "Sample.cs"
@@ -81,6 +145,14 @@ uses = []
 numbers = [2]
 strings = []
 integers = []
+
+[[read]]
+file = "sample.f90"
+function = "widen"
+uses = []
+numbers = []
+strings = []
+integers = ["i64", "i32"]
 
 [[read]]
 file = "sample.f90"
@@ -209,6 +281,14 @@ uses = []
 numbers = [2]
 strings = []
 integers = []
+
+[[read]]
+file = "sample.ml"
+function = "widen"
+uses = []
+numbers = []
+strings = []
+integers = ["i32", "i64"]
 
 [[read]]
 file = "sample.ml"

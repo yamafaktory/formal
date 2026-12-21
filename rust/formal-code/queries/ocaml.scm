@@ -6,3 +6,5 @@
 ((type_constructor) @int.i63 (#eq? @int.i63 "int"))
 ((type_constructor) @int.i32 (#eq? @int.i32 "int32"))
 ((type_constructor) @int.i64 (#any-of? @int.i64 "int64" "nativeint"))
+((type_constructor_path) @int.i32 (#eq? @int.i32 "Int32.t"))
+((type_constructor_path) @int.i64 (#any-of? @int.i64 "Int64.t" "Nativeint.t"))

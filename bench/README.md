@@ -185,7 +185,7 @@ The first input where the seeded model differs counts for the first source that 
 
 A record also says whether the spec's own examples alone show the bug.
 
-The run of 2026-12-18 with formal 3.4.0:
+The run of 2026-12-21 with formal 3.4.0:
 
 | Caught by | Bugs | Share |
 |---|---|---|
@@ -208,7 +208,7 @@ The spec's own examples alone catch 9 of the 15.
 | string indexing | 1 | 0 |
 
 Every correct model matches its code. `formal check --inputs` and `--answers` take 4.0 s
-together on a cold cache, and 5.0 s with `--second`.
+together on a cold cache, and 5.5 s with `--second`.
 
 The two overflows show only through the numerals of `valid`. Each model bounds its inputs to the
 range of the code's type: `gcd` to the range of `i64`, and `Add64` to the range of `uint64`. Their

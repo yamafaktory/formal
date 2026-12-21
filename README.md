@@ -570,7 +570,15 @@ inputs it holds for. Define it when the code accepts fewer inputs than the model
 Python raises on a divisor of 0. Each integer numeral of `valid`, and of the spec's functions it
 calls, joins the inputs with its two neighbours and their negatives, and `valid` keeps those it
 accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, where a 64 bit
-integer wraps.
+integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
+them. A number that `valid` computes from its input is not one. **formal** draws no such input
+below −2^63 or above 2^64 − 1. It reads an answer past those limits rounded, so two such answers
+that differ by a little still match.
+
+A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
+draws the function's inputs without its bounds, and `formal check` prints
+`no input drawn at the bounds of <name>.valid`. A second model that fails there is searched
+without them too. The HTTP session draws the same inputs, and does not say so.
 
 The session lists each such function under `compare`, with its inputs as JSON. Inputs and answers cross through
 Lean's `ToJson`, and a `List Char` crosses as a JSON string. Core Lean has instances for
@@ -591,7 +599,8 @@ Zig. It never runs the code. From the function it takes:
   so `n < 60` in the code gives the inputs 59, 60 and 61. Text with an escape stays out.
 - the fixed-width integer types it names, such as `i64` or `u32`. When the spec defines no
   `<name>.valid` for the function, `formal check` prints `code names <type>: define
-  <name>.valid with the inputs the model holds for, and formal draws inputs at its bounds`.
+  <name>.valid with the inputs the model holds for, and formal draws integer inputs at its
+  bounds`.
   **formal** draws no input at the bounds of a type by itself: code that loops up to such an
   input would not stop.
 - the other functions of the same file that it names, as a call or as a value. For each one

@@ -13,4 +13,9 @@ contains
       classify = "big"
     end if
   end function classify
+
+  integer(int64) function widen(n)
+    integer(kind=int32), intent(in) :: n
+    widen = n
+  end function widen
 end module sample

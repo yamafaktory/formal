@@ -382,8 +382,16 @@ fn a_constant_of_the_code_and_its_neighbours_join_the_drawn_inputs() {
 const OTHER: &str = "namespace Other\n\n/-- code: small.py small -/\ndef small (n : Nat) : Bool := BODY\n\ndef small.inputs : List Nat := [3]\n\ndef small_true : Prop := small 0 = true\n\nend Other\n";
 
 fn two_models(dir: &std::path::Path, body: &str) -> (LeanSpec, formal_core::lean_spec::Second) {
+    pair_of_models(dir, THRESHOLD, body)
+}
+
+fn pair_of_models(
+    dir: &std::path::Path,
+    first: &str,
+    body: &str,
+) -> (LeanSpec, formal_core::lean_spec::Second) {
     fs::write(dir.join("small.py"), "def small(n):\n    return n < 60\n").expect("written");
-    fs::write(dir.join("Threshold.lean"), THRESHOLD).expect("written");
+    fs::write(dir.join("Threshold.lean"), first).expect("written");
     fs::write(dir.join("Other.lean"), OTHER.replace("BODY", body)).expect("written");
     let load = |name: &str| {
         LeanSpec::load(dir.join(name).to_str().expect("the path is text")).expect("the spec loads")
@@ -644,5 +652,96 @@ fn a_trace_of_an_action_type_the_spec_does_not_declare_runs() {
         ])]),
         "{}",
         result.output
+    );
+}
+
+#[test]
+fn a_second_model_is_searched_when_the_first_defines_valid() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let bounded = THRESHOLD.replace(
+        "def small_below",
+        "def small.valid (n : Nat) : Bool := n < 1000\n\ndef small_below",
+    );
+    let (first, second) = pair_of_models(dir.path(), &bounded, "n ≤ 60");
+    let result = runner.verify(
+        &first.apart(&second, &second.pairs.iter().collect::<Vec<_>>()),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let apart = read_apart("Threshold.small", &printed).expect("Lean printed the search");
+    assert_eq!(apart.apart.len(), 1, "{:?}", apart.apart);
+}
+
+#[test]
+fn each_way_to_write_a_bound_in_valid_gives_the_inputs_at_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for bound in [
+        "-9223372036854775808 ≤ n && n ≤ 9223372036854775807",
+        "-2 ^ 63 ≤ n && n < 2 ^ 63",
+        "Int64.minValue.toInt ≤ n && n ≤ Int64.maxValue.toInt",
+        "-limit ≤ n && n < limit",
+        "fits n",
+        "n < 9223372036854775808 && n > -2 ^ 63 - 1",
+    ] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("Wide.lean");
+        fs::write(
+            &path,
+            format!(
+                "namespace Wide\n\ndef limit : Int := 2 ^ 63\n\ndef fits (n : Int) : Bool := -limit ≤ n && n < limit\n\n/-- code: wide.rs same -/\ndef same (n : Int) : Int := n\n\ndef same.inputs : List Int := [3]\n\ndef same.valid (n : Int) : Bool := {bound}\n\ndef same_zero : Prop := same 0 = 0\n\nend Wide\n"
+            ),
+        )
+        .expect("the spec is written");
+        let spec =
+            LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+        let result = runner.verify(
+            &spec.evaluation(&["Wide.same"]),
+            Some(Duration::from_mins(2)),
+        );
+        assert!(result.success, "{bound}: {:?}", result.errors);
+        let printed = result.printed();
+        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+        let compared: Vec<_> = spec.compared.iter().collect();
+        let inputs =
+            &read_evaluation(&compared, &printed).expect("Lean printed the answers")[0].inputs;
+        for end in [i64::MIN, i64::MAX] {
+            assert!(inputs.contains(&serde_json::json!(end)), "{bound}: {end}");
+        }
+    }
+}
+
+#[test]
+fn a_bound_of_valid_draws_no_integer_past_64_bits() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Open.lean");
+    fs::write(
+        &path,
+        "namespace Open\n\n/-- code: open.rs same -/\ndef same (n : Int) : Int := n\n\ndef same.inputs : List Int := [3]\n\ndef same.valid (n : Int) : Bool := n < 18446744073709551616\n\ndef same_zero : Prop := same 0 = 0\n\nend Open\n",
+    )
+    .expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let result = runner.verify(
+        &spec.evaluation(&["Open.same"]),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    let inputs = &read_evaluation(&compared, &printed).expect("Lean printed the answers")[0].inputs;
+    assert!(inputs.contains(&serde_json::json!(u64::MAX)), "{inputs:?}");
+    assert!(
+        inputs.iter().all(|input| input.is_i64() || input.is_u64()),
+        "{inputs:?}"
     );
 }

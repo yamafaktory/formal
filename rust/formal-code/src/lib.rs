@@ -270,7 +270,15 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
     found.uses.sort_by_key(|(at, _)| at.start);
     found.numbers.sort_by_key(|(at, _)| at.start);
     found.strings.sort_by_key(|(at, _)| at.start);
-    found.integers.sort_by_key(|(at, _)| at.start);
+    found
+        .integers
+        .sort_by_key(|(at, _)| (at.start, std::cmp::Reverse(at.end)));
+    let mut end = 0;
+    found.integers.retain(|(at, _)| {
+        let outermost = at.end > end;
+        end = end.max(at.end);
+        outermost
+    });
     Some(found)
 }
 

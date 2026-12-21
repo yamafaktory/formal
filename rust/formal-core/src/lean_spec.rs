@@ -3,6 +3,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
     },
     fs,
@@ -125,21 +126,30 @@ end FormalDraw";
 const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
-open Lean in
-partial def numerals (e : Expr) (found : Array Nat) : Array Nat :=
+open Lean Meta in
+unsafe def evaluatedUnsafe (e : Expr) : MetaM (Option Int) := do
+  let type ← whnfR (← inferType e)
+  if type.isConstOf ``Nat then return some (Int.ofNat (← evalExpr Nat type e))
+  if type.isConstOf ``Int then return some (← evalExpr Int type e)
+  return none
+open Lean Meta in
+@[implemented_by evaluatedUnsafe] opaque evaluated (e : Expr) : MetaM (Option Int)
+open Lean Meta in
+partial def numerals (e : Expr) (found : Array Int) : MetaM (Array Int) := do
+  if !e.hasLooseBVars then
+    if let some n ← try evaluated e catch _ => pure none then return found.push n
   match e with
-  | .lit (.natVal n) => found.push n
-  | .app f a => numerals a (numerals f found)
-  | .lam _ t b _ | .forallE _ t b _ => numerals b (numerals t found)
-  | .letE _ t v b _ => numerals b (numerals v (numerals t found))
+  | .app f a => numerals a (← numerals f found)
+  | .lam _ t b _ | .forallE _ t b _ => numerals b (← numerals t found)
+  | .letE _ t v b _ => numerals b (← numerals v (← numerals t found))
   | .mdata _ b | .proj _ _ b => numerals b found
-  | _ => found
+  | _ => return found
 open Lean Elab Term in
 elab \"formal_numerals% \" id:ident : term => do
   let env ← getEnv
   let mut todo := [← realizeGlobalConstNoOverloadWithInfo id]
   let mut seen : NameSet := {}
-  let mut found : Array Nat := #[]
+  let mut found : Array Int := #[]
   while true do
     match todo with
     | [] => break
@@ -148,11 +158,12 @@ elab \"formal_numerals% \" id:ident : term => do
       if seen.contains name || (env.getModuleIdxFor? name).isSome then continue
       seen := seen.insert name
       let some value := (env.find? name).bind (·.value?) | continue
-      found := numerals value found
+      found ← numerals value found
       todo := todo ++ value.getUsedConstants.toList
-  return toExpr (found.toList.map Int.ofNat)
+  return toExpr found.toList
 def near (numbers : List Int) : List Int :=
-  (numbers.eraseDups.take 16).flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
+  let all := (numbers.eraseDups.take 16).flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
+  all.filter fun n => -9223372036854775808 ≤ n && n ≤ 18446744073709551615
 end FormalDraw";
 
 const MUTATION_IMPORT: &str = "FormalMutate";
@@ -477,6 +488,7 @@ pub struct LeanSpec {
     parts: Vec<(PathBuf, String)>,
     tail: String,
     ranges: BTreeMap<Vec<String>, Vec<Cut>>,
+    unbounded: BTreeSet<String>,
 }
 
 /// A declaration the key of another property can leave out: where it starts and ends in the
@@ -1105,6 +1117,18 @@ struct Scopes {
     namespaces: Vec<String>,
     blocks: Vec<(String, usize, usize)>,
     closing: Vec<String>,
+}
+
+fn only_namespace(path: &Path, mut found: Vec<String>) -> Result<String, SpecError> {
+    if found.len() > 1 {
+        return Err(SpecError::Namespaces {
+            path: path.to_path_buf(),
+            found,
+        });
+    }
+    found
+        .pop()
+        .ok_or_else(|| SpecError::NoNamespace(path.to_path_buf()))
 }
 
 fn scopes(masked: &str) -> Scopes {
@@ -2100,16 +2124,7 @@ impl LeanSpec {
         } = scopes(&masked);
 
         let stated = stated_properties(path, &masked, &code, &blocks)?;
-        let namespace = match namespaces.as_slice() {
-            [] => return Err(SpecError::NoNamespace(path.to_path_buf())),
-            [namespace] => namespace.clone(),
-            _ => {
-                return Err(SpecError::Namespaces {
-                    path: path.to_path_buf(),
-                    found: namespaces,
-                });
-            }
-        };
+        let namespace = only_namespace(path, namespaces)?;
         let mut properties: Vec<String> = stated
             .iter()
             .map(|(name, _)| format!("{namespace}.{name}"))
@@ -2181,6 +2196,7 @@ impl LeanSpec {
             parts,
             tail,
             ranges: BTreeMap::new(),
+            unbounded: BTreeSet::new(),
         })
     }
 
@@ -2441,7 +2457,7 @@ impl LeanSpec {
                     .map(|string| format!("\"{}\"", string.replace('"', "\\\""))),
             );
         }
-        let valid = self.has_valid(function);
+        let valid = self.draws_bounds(function);
         if ints.is_empty() && strings.is_empty() && !valid {
             return String::new();
         }
@@ -2458,18 +2474,51 @@ impl LeanSpec {
         )
     }
 
+    /// The compared functions whose `<name>.valid` gives the drawn inputs its numerals.
+    #[must_use]
+    pub fn bounded(&self) -> Vec<String> {
+        self.compared
+            .iter()
+            .map(|compared| compared.function.clone())
+            .filter(|function| self.draws_bounds(function))
+            .collect()
+    }
+
+    /// The same spec, which draws no input at the numerals of the `<name>.valid` of `functions`.
+    #[must_use]
+    pub fn without_bounds(&self, functions: &[String]) -> Self {
+        let mut spec = self.clone();
+        spec.unbounded.extend(functions.iter().cloned());
+        spec
+    }
+
+    fn draws_bounds(&self, function: &str) -> bool {
+        self.has_valid(function) && !self.unbounded.contains(function)
+    }
+
     fn has_valid(&self, function: &str) -> bool {
         self.definitions.contains(&format!("{function}.valid"))
     }
 
     /// Advice on the code of each compared function: why formal could not read it, each
     /// function of the same file it names that no spec function is compared with, and the
-    /// fixed-width integer types it names when the spec defines no `<name>.valid` for it.
+    /// fixed-width integer types it names when the spec defines no `<name>.valid` for it. A
+    /// function whose `<name>.valid` seeded no input gets advice that says so.
     #[must_use]
     pub fn code_advice(&self) -> Vec<Advice> {
         let mutable = self.mutable();
         let mut advice = Vec::new();
         for compared in &self.compared {
+            if self.unbounded.contains(&compared.function) {
+                advice.push(Advice {
+                    subject: compared.function.clone(),
+                    said: format!(
+                        "no input drawn at the bounds of {}.valid: Lean could not evaluate it \
+                         there",
+                        formal_code::bare(&compared.function)
+                    ),
+                });
+            }
             match &compared.read {
                 Err(why) => advice.push(Advice {
                     subject: compared.function.clone(),
@@ -2500,7 +2549,7 @@ impl LeanSpec {
                             subject: compared.function.clone(),
                             said: format!(
                                 "code names {}: define {}.valid with the inputs the model holds \
-                                 for, and formal draws inputs at its bounds",
+                                 for, and formal draws integer inputs at its bounds",
                                 code.function.integers.join(", "),
                                 formal_code::bare(&compared.function)
                             ),
@@ -2591,9 +2640,9 @@ impl LeanSpec {
         lines.push(blanked(spec, &spec_imports));
         lines.extend(COMPARE_HELPERS.map(str::to_string));
         if self
-            .compared
+            .definitions
             .iter()
-            .any(|compared| self.has_valid(&compared.function))
+            .any(|name| formal_code::bare(name) == "valid")
         {
             lines.push(NUMERAL_HELPERS.to_string());
         }
@@ -2630,9 +2679,8 @@ impl LeanSpec {
                     .function
                     .strip_prefix(&format!("{}.", self.namespace))
                     .unwrap_or(&first.function);
-                let valid = format!("{}.valid", first.function);
-                let valid = if self.definitions.contains(&valid) {
-                    format!("_root_.{valid} x → ")
+                let valid = if self.has_valid(&first.function) {
+                    format!("_root_.{}.valid x → ", first.function)
                 } else {
                     String::new()
                 };
@@ -2681,6 +2729,7 @@ impl LeanSpec {
                 parts: Vec::new(),
                 tail: String::new(),
                 ranges: BTreeMap::new(),
+                unbounded: BTreeSet::new(),
             },
             pairs,
         })
@@ -5423,7 +5472,7 @@ mod tests {
             [Advice {
                 subject: "Small.small".to_string(),
                 said: "code names i64: define small.valid with the inputs the model holds for, \
-                       and formal draws inputs at its bounds"
+                       and formal draws integer inputs at its bounds"
                     .to_string(),
             }]
         );
