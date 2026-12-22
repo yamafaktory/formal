@@ -807,6 +807,11 @@ const FINITE_MODULE: &str = "FormalFinite";
 
 const LEARN_MODULE: &str = "FormalLearn";
 
+const OPEN_FINITE: &str = "open scoped FormalFinite";
+
+const WIDER: &str =
+    "attribute [local instance] FormalFinite.lists FormalLearn.small FormalLearn.keyed";
+
 const RUNTIME_SIZE: &str = "initialize FormalFinite.input : String ← do
   match ← IO.getEnv \"FORMAL_INPUT\" with
   | some path => IO.FS.readFile path
@@ -4773,9 +4778,8 @@ impl LeanSpec {
         lines.push("axiom FormalFinite.assumed {p : Prop} : p".to_string());
         lines.push("instance : FormalFinite.Assume := ⟨FormalFinite.assumed⟩".to_string());
         lines.push("set_option synthInstance.maxSize 2000".to_string());
-        lines.push("open scoped FormalFinite".to_string());
+        lines.push(OPEN_FINITE.to_string());
         lines.push(blanked(&softened, &soft_imports));
-        lines.extend(self.deriving(Some(machine), &["Repr"], maybe(size)));
         let state = self.state();
         lines.extend(
             machine
@@ -4791,6 +4795,7 @@ impl LeanSpec {
                     format!("instance : FormalFinite.Samples {namespace}.{declared} := ⟨{samples}⟩")
                 }),
         );
+        lines.extend(self.deriving(Some(machine), &["Repr"], maybe(size)));
         lines.extend(self.deriving(Some(machine), &["BEq", "Hashable"], ""));
         Some((lines, action))
     }
@@ -4822,12 +4827,22 @@ impl LeanSpec {
         invariants: &[&str],
         size: Option<u32>,
         clauses: Clauses,
+        wider: bool,
         body: &str,
     ) -> Option<String> {
         let maybe = maybe(size);
         let namespace = &self.namespace;
         let state = self.state()?;
         let (mut lines, action) = self.instance(size, LEARN_MODULE)?;
+        if wider {
+            let at = lines.iter().position(|line| line == OPEN_FINITE)?;
+            lines.insert(at + 1, WIDER.to_string());
+        }
+        let sampler = if wider {
+            "formal_some"
+        } else {
+            "formal_samples"
+        };
         let types = &self.machine.as_ref()?.types;
         lines.extend(
             types
@@ -4849,7 +4864,7 @@ impl LeanSpec {
             "open {namespace} FormalLearn in\n\
              def FormalLearn.lang : FormalLearn.Lang {namespace}.{state} := formal_lang {namespace}.{state} {LEARN_VARS} {} from {}\n\
              open {namespace} in\n\
-             def FormalLearn.actions := (formal_samples {action})\n\
+             def FormalLearn.actions := ({sampler} {action})\n\
              {body}",
             u32::from(clauses == Clauses::Existential),
             sources.join(" ")
@@ -4860,25 +4875,41 @@ impl LeanSpec {
     /// The program that learns clauses for `invariants`, which takes its stage as an argument.
     #[must_use]
     pub fn program(&self, invariants: &[&str], kind: Clauses) -> Option<String> {
+        self.native(invariants, kind, false)
+    }
+
+    /// The program of [`LeanSpec::program`] for a machine whose actions hold a list, or whose state
+    /// holds a function of another type than `Nat`. It draws short lists, and takes a sample of
+    /// the actions when there are many.
+    #[must_use]
+    pub fn wider_program(&self, invariants: &[&str]) -> Option<String> {
+        self.native(invariants, Clauses::Plain, true)
+    }
+
+    fn native(&self, invariants: &[&str], kind: Clauses, wider: bool) -> Option<String> {
         if self.source.contains("export") {
             return None;
         }
         let namespace = &self.namespace;
         let state = self.state()?;
-        let target: Vec<String> = invariants
+        let held: Vec<String> = invariants
             .iter()
-            .map(|name| format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone"))
+            .map(|name| {
+                format!(
+                    "(\"{name}\", fun (s : {namespace}.{state}) => FormalFinite.Witness.run ({namespace}.{name} s))"
+                )
+            })
             .collect();
         let wide = kind == Clauses::Existential;
         let body = format!(
             "open {namespace} in\n\
              def main : IO Unit :=\n  \
              FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩\n    \
-             {namespace}.init {namespace}.step FormalLearn.actions (fun (s : {namespace}.{state}) => {}) FormalLearn.lang {wide}\n    \
+             {namespace}.init {namespace}.step FormalLearn.actions [{}] FormalLearn.lang {wide}\n    \
              (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
-            target.join(" && ")
+            held.join(", ")
         );
-        self.learner(invariants, None, kind, &body)
+        self.learner(invariants, None, kind, wider, &body)
     }
 
     /// The file that learns the clauses true in every state an instance of the machine reaches.
@@ -4896,6 +4927,7 @@ impl LeanSpec {
             invariants,
             Some(size),
             kind,
+            false,
             &format!(
                 "#eval do\n  \
                  let lang := FormalLearn.lang\n  \
@@ -4920,6 +4952,7 @@ impl LeanSpec {
             invariants,
             Some(size),
             kind,
+            false,
             &format!(
                 "#eval do\n  \
                  let cs : List (List (Nat × Bool)) := {clauses}\n  \
@@ -4951,6 +4984,7 @@ impl LeanSpec {
             invariants,
             Some(size),
             kind,
+            false,
             &format!(
                 "#eval do\n  \
                  let cs : Array (List (Nat × Bool)) := ({clauses} : List (List (Nat × Bool))).toArray\n  \
@@ -4971,6 +5005,7 @@ impl LeanSpec {
             &[name],
             Some(size),
             Clauses::Plain,
+            false,
             &format!(
                 "#eval do\n  \
                  let levels := FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LAYERS} {LEVEL_STATES}\n  \
@@ -4991,6 +5026,7 @@ impl LeanSpec {
             &[name],
             Some(size),
             Clauses::Plain,
+            false,
             &format!(
                 "#eval do\n  \
                  let cs : List (List (List (Nat × Bool))) := {clauses}\n  \
@@ -5119,12 +5155,7 @@ impl LeanSpec {
     #[must_use]
     pub fn refuted_by(&self, name: &str, found: &Broken) -> String {
         let id = format!("{}.formal_refuted", self.always(name));
-        let every: Vec<String> = self
-            .definitions
-            .iter()
-            .map(|name| format!("_root_.{name}"))
-            .collect();
-        let every = every.join(", ");
+        let every = self.every();
         let mut lines = self.after_spec(&[GROUND]);
         lines.push(format!(
             "def _root_.{id} : Prop := ¬ _root_.{}\n\
@@ -5138,6 +5169,71 @@ impl LeanSpec {
             found.witness
         ));
         format!("{}\n", lines.join("\n"))
+    }
+
+    /// The file that states that one of `invariants` does not hold in `state`.
+    #[must_use]
+    pub fn ruled_out(&self, invariants: &[&str], state: &str) -> Option<String> {
+        if invariants.is_empty() || names_code(state) {
+            return None;
+        }
+        let namespace = &self.namespace;
+        let every = self.every();
+        let held = self.held(invariants, state)?;
+        let mut lines = self.after_spec(&[GROUND]);
+        lines.push(format!(
+            "open {namespace} in\nexample : ¬ ({held}) := by\n  \
+             first | (simp [{every}]; done) | grind [{every}]"
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    fn held(&self, invariants: &[&str], state: &str) -> Option<String> {
+        let namespace = &self.namespace;
+        let declared = self.state()?;
+        let held: Vec<String> = invariants
+            .iter()
+            .map(|name| {
+                format!("_root_.{namespace}.{name} ({state} : _root_.{namespace}.{declared})")
+            })
+            .collect();
+        Some(held.join(" ∧ "))
+    }
+
+    fn every(&self) -> String {
+        let every: Vec<String> = self
+            .definitions
+            .iter()
+            .map(|name| format!("_root_.{name}"))
+            .collect();
+        every.join(", ")
+    }
+
+    /// The file that states that `step` leads from a state where all of `invariants` hold to one
+    /// where `name` does not.
+    #[must_use]
+    pub fn broken_by(&self, invariants: &[&str], name: &str, step: &BrokenStep) -> Option<String> {
+        let namespace = &self.namespace;
+        let state = format!("_root_.{namespace}.{}", self.state()?);
+        let every = self.every();
+        let held = self.held(invariants, &step.state)?;
+        let mut lines = self.after_spec(&[GROUND]);
+        lines.push(format!(
+            "open {namespace} in\n\
+             example : ({}) ∧ _root_.{namespace}.step ({} : {state}) ({}) = ({} : {state}) ∧ ¬ _root_.{namespace}.{name} ({} : {state}) := by\n  \
+             refine ⟨?_, ?_, ?_⟩\n  \
+             · first | (simp [{every}]; done) | grind [{every}] | (simp [{every}]; grind)\n  \
+             · first | rfl | (simp [{every}]; done) | (simp [{every}]; (repeat' apply And.intro) <;> (repeat' (funext _)) <;> (repeat' split) <;> first | rfl | (simp_all; done) | grind)\n  \
+             · intro h\n    simp only [_root_.{namespace}.{name}] at h\n    have h := h {}\n    \
+             first | (simp [{every}] at h; done) | grind [{every}]",
+            held,
+            step.state,
+            step.action,
+            step.next,
+            step.next,
+            step.witness
+        ));
+        Some(format!("{}\n", lines.join("\n")))
     }
 
     /// The file that checks `proof` against each property in `ids`, as `compose` does for one.
@@ -5295,6 +5391,64 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
         .flat_map(|message| message.split(LEARN_MARK))
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty() && !names_code(text))
+        .collect()
+}
+
+/// How an invariant can break: on a run from `init`, or on one step from a state where all the
+/// invariants hold.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum Breaking {
+    /// A run breaks it.
+    Run(Broken),
+    /// One step breaks it.
+    Step(BrokenStep),
+}
+
+/// A step after which an invariant may not hold.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct BrokenStep {
+    /// The state before, as Lean prints it.
+    pub state: String,
+    /// The action.
+    pub action: String,
+    /// The state after.
+    pub next: String,
+    /// The values for which the invariant fails, separated by spaces.
+    pub witness: String,
+}
+
+/// What the program of [`LeanSpec::program`] printed for each invariant it could break.
+#[must_use]
+pub fn read_breaking(printed: &str) -> Vec<(String, Breaking)> {
+    printed
+        .lines()
+        .filter(|line| !names_code(line))
+        .filter_map(|line| {
+            let parts: Vec<&str> = line
+                .strip_prefix(LEARN_MARK)?
+                .trim()
+                .split('\u{1f}')
+                .collect();
+            match parts[..] {
+                [name, witness, trace] => Some((
+                    name.to_string(),
+                    Breaking::Run(Broken {
+                        trace: trace.to_string(),
+                        witness: witness.to_string(),
+                    }),
+                )),
+                [name, witness, state, action, next] => Some((
+                    name.to_string(),
+                    Breaking::Step(BrokenStep {
+                        state: state.to_string(),
+                        action: action.to_string(),
+                        next: next.to_string(),
+                        witness: witness.to_string(),
+                    }),
+                )),
+                _ => None,
+            }
+        })
         .collect()
 }
 
@@ -8078,6 +8232,54 @@ mod tests {
     }
 
     #[test]
+    fn a_wider_program_adds_its_instances_and_samples_the_actions() {
+        let spec = parse(COUNTER).expect("it parses");
+        let plain = spec
+            .program(&["count_below_three"], Clauses::Plain)
+            .expect("a machine");
+        assert!(!plain.contains(WIDER) && plain.contains("(formal_samples Counter.Action)"));
+        let wider = spec
+            .wider_program(&["count_below_three"])
+            .expect("a machine");
+        assert_eq!(
+            wider
+                .replace(&format!("{WIDER}\n"), "")
+                .replace("formal_some", "formal_samples"),
+            plain
+        );
+    }
+
+    #[test]
+    fn a_broken_step_is_stated_over_the_spec_itself() {
+        let spec = parse(COUNTER).expect("it parses");
+        let step = BrokenStep {
+            state: "{ count := 2 }".to_string(),
+            action: "Counter.Action.inc".to_string(),
+            next: "{ count := 3 }".to_string(),
+            witness: String::new(),
+        };
+        let invariant = "_root_.Counter.count_below_three";
+        let proof = spec
+            .broken_by(&["count_below_three"], "count_below_three", &step)
+            .expect("a machine");
+        assert!(!proof.contains("FormalFinite"), "{proof}");
+        assert!(
+            proof.contains(&format!("example : ({invariant} ({{ count := 2 }} : _root_.Counter.State)) ∧ _root_.Counter.step ({{ count := 2 }} : _root_.Counter.State) (Counter.Action.inc) = ({{ count := 3 }} : _root_.Counter.State) ∧ ¬ {invariant} ({{ count := 3 }} : _root_.Counter.State) := by")),
+            "{proof}"
+        );
+        let excluded = spec
+            .ruled_out(&["count_below_three"], "{ count := 4 }")
+            .expect("a machine");
+        assert!(
+            excluded.contains(&format!(
+                "example : ¬ ({invariant} ({{ count := 4 }} : _root_.Counter.State)) := by"
+            )),
+            "{excluded}"
+        );
+        assert_eq!(spec.ruled_out(&[], "{ count := 4 }"), None);
+    }
+
+    #[test]
     fn existential_clauses_are_learned_only_when_asked_for() {
         let spec = parse(COUNTER).expect("it parses");
         let asked = |kind| {
@@ -8114,6 +8316,28 @@ mod tests {
         ];
         assert_eq!(read_learned(&printed), ["∀ v0 : Nat, s.a v0", "s.b"]);
         assert_eq!(read_learned(&["formal-learned \n"]), Vec::<String>::new());
+        let said = "formal-learned p\u{1f}(0)\u{1f}[A.go]\nformal-learned q\u{1f}\u{1f}{ n := 1 }\u{1f}A.go\u{1f}{ n := 2 }\nformal-learned r\u{1f}\u{1f}[by run_tac x]\nformal-learned s\n";
+        assert_eq!(
+            read_breaking(said),
+            [
+                (
+                    "p".to_string(),
+                    Breaking::Run(Broken {
+                        trace: "[A.go]".to_string(),
+                        witness: "(0)".to_string(),
+                    })
+                ),
+                (
+                    "q".to_string(),
+                    Breaking::Step(BrokenStep {
+                        state: "{ n := 1 }".to_string(),
+                        action: "A.go".to_string(),
+                        next: "{ n := 2 }".to_string(),
+                        witness: String::new(),
+                    })
+                )
+            ]
+        );
     }
 
     #[test]

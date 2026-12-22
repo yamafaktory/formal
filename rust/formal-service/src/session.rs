@@ -43,6 +43,7 @@ use formal_core::{
         Answer,
         Apart,
         Bound,
+        Breaking,
         Broken,
         Clauses,
         Compared,
@@ -120,6 +121,8 @@ use crate::{
 };
 
 const LEARNING_BUDGET: Duration = Duration::from_mins(1);
+
+const BREAKING_BUDGET: Duration = Duration::from_secs(30);
 
 const UNSETTLED_FOR: Duration = Duration::from_hours(1);
 
@@ -643,6 +646,16 @@ impl Session {
                 .into_iter()
                 .filter(|outcome| ids.contains(&outcome.id)),
         );
+        let broken = |id: &String| settled.refuted.iter().any(|refuted| refuted.id == *id);
+        if self.inductive_together.iter().any(broken) {
+            self.inductive_together.clear();
+        }
+        self.not_inductive.retain(|old| {
+            !settled.ruled_out.contains(&old.id)
+                && !broken(&old.id)
+                && settled.breaking.iter().all(|step| step.id != old.id)
+        });
+        self.not_inductive.extend(settled.breaking);
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
@@ -707,6 +720,36 @@ impl Session {
         None
     }
 
+    /// Each invariant in `waiting` whose drawn step starts at a state that Lean proves another of
+    /// `standing` excludes.
+    fn ruled_out<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        standing: &[&str],
+        waiting: &[&str],
+    ) -> Vec<String> {
+        waiting
+            .iter()
+            .filter_map(|name| {
+                let id = spec.always(name);
+                let drawn = self.not_inductive.iter().find(|step| step.id == id)?;
+                let others: Vec<&str> = standing
+                    .iter()
+                    .copied()
+                    .filter(|other| other != name)
+                    .collect();
+                let asked = format!("{} / {}", others.join(" "), drawn.state);
+                let key = versioned(spec, "ruled out", &asked);
+                remembered(cache, &key, || {
+                    checker.ruled_out(spec, &others, &drawn.state)
+                })
+                .then_some(id)
+            })
+            .collect()
+    }
+
     fn settle<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
@@ -754,25 +797,64 @@ impl Session {
         for key in &skipped {
             unsettled(cache, key);
         }
-        let symbolic = waiting
-            .into_iter()
-            .filter(|name| !explored.contains(name))
-            .filter_map(|name| survived(checker, cache, spec, name, until))
+        let standing: Vec<&str> = candidates
+            .iter()
+            .copied()
+            .filter(|name| !refuted_names.contains(name))
             .collect();
-        let refuted = refuted
+        let (found, symbolic) = thread::scope(|scope| {
+            let found = scope.spawn(|| breaking(checker, cache, spec, &standing, &waiting, until));
+            let symbolic: Vec<Symbolic> = waiting
+                .iter()
+                .filter(|name| !explored.contains(name))
+                .filter_map(|name| survived(checker, cache, spec, name, until))
+                .collect();
+            let found = found
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (found, symbolic)
+        });
+        let mut runs: Vec<(String, Broken)> = refuted
+            .into_iter()
+            .map(|(name, found)| (name.to_string(), found))
+            .collect();
+        let mut steps = Vec::new();
+        for (name, found) in found {
+            match found {
+                Breaking::Run(found) => runs.push((name, found)),
+                Breaking::Step(found) => steps.push(NotInductive {
+                    id: spec.always(&name),
+                    state: found.state,
+                    action: found.action,
+                    next: found.next,
+                }),
+            }
+        }
+        let standing: Vec<&str> = standing
+            .into_iter()
+            .filter(|name| runs.iter().all(|(broken, _)| broken != name))
+            .collect();
+        let ruled_out = self.ruled_out(checker, cache, spec, &standing, &waiting);
+        let refuted: Vec<Refutation> = runs
             .into_iter()
             .map(|(name, found)| Refutation {
-                id: spec.always(name),
+                id: spec.always(&name),
                 counterexample: vec![format!("actions := {}", found.trace)],
                 issue: "Lean proves that the invariant does not hold after these actions"
                     .to_string(),
             })
+            .collect();
+        let symbolic = symbolic
+            .into_iter()
+            .filter(|bound| refuted.iter().all(|found| found.id != bound.id))
             .collect();
         Settling {
             proved,
             refuted,
             learned,
             symbolic,
+            breaking: steps,
+            ruled_out,
         }
     }
 
@@ -1659,6 +1741,28 @@ struct Settling {
     refuted: Vec<Refutation>,
     learned: Vec<String>,
     symbolic: Vec<Symbolic>,
+    breaking: Vec<NotInductive>,
+    ruled_out: Vec<String>,
+}
+
+/// What breaks each invariant in `open`, from the cache or from the native program and Lean.
+fn breaking<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    invariants: &[&str],
+    open: &[&str],
+    until: Instant,
+) -> Vec<(String, Breaking)> {
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let asked = format!("{} / {}", invariants.join(" "), open.join(" "));
+    let key = versioned(spec, "breaking", &asked);
+    let until = until.max(Instant::now() + BREAKING_BUDGET);
+    remembered(cache, &key, || {
+        checker.breaking(spec, invariants, open, until)
+    })
 }
 
 fn survived<V: Verifier>(

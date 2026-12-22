@@ -405,6 +405,22 @@ checks did not refute, then all of them together. A broken step becomes a `not_i
 entry, and a conjunction that holds while one of its parts does not becomes
 `inductive_together`. Each answer Lean gave is cached.
 
+For each invariant that stays unproved, `Session::settle` asks `Checker::breaking`, beside the bound
+on the number of actions. The learner's program first walks the machine for a run that breaks the
+invariant. Then it changes one or two values of the states a small instance reaches
+(`FormalLearn.breaking`), and prints the shortest state where every invariant holds and a step
+breaks one. In that program `Nat` has 3 values, so its answer is a guess: `LeanSpec::refuted_by`
+and `LeanSpec::broken_by` state it over the real spec, and formal prints it only when Lean proves it.
+A function prints its value past those 3 as `_` (`Beyond`). When the program does not compile,
+because an action holds a list or a state holds a function of another type than `Nat`,
+`LeanSpec::wider_program` adds the instances for them (`WIDER`). It draws short lists, and
+`formal_some` takes a sample of 4,000 actions of each constructor, because the product of four lists
+took 20 GB. Keep those instances out of the other files: with them the learner and the
+bound ran for 25 more seconds on `Election` and found nothing more. A step drawn when the session
+opened goes away when Lean proves that another invariant excludes its state
+(`LeanSpec::ruled_out`). `formal check` prints only the fields that the step changes (`changed` in
+`check.rs`).
+
 `import Formal.Temporal` resolves to `rust/formal-core/lean/Temporal.lean`, which formal
 puts before the spec as it does a spec import. It is part of formal's trusted base: core
 Lean, with its rules proved in the file, and every proof that uses it is checked against it.

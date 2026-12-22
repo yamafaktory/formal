@@ -28,6 +28,7 @@ use std::{
 use formal_core::{
     hints::Table,
     lean_spec::{
+        Breaking,
         Broken,
         Clauses,
         InductiveProof,
@@ -35,6 +36,7 @@ use formal_core::{
         Ranking,
         Search,
         declared_theorems,
+        read_breaking,
         read_finite,
         read_learned,
         read_ranking,
@@ -897,6 +899,73 @@ impl<'a, V: Verifier> Checker<'a, V> {
             found: None,
             by_lean,
         }
+    }
+
+    /// Whether Lean proves that one of `invariants` does not hold in `state`.
+    pub(crate) fn ruled_out(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+        state: &str,
+    ) -> Settled<bool> {
+        let Some(file) = spec.ruled_out(invariants, state) else {
+            return Settled {
+                found: false,
+                by_lean: true,
+            };
+        };
+        let proved = self.verifier.verify(&file, Some(FINITE_TIMEOUT));
+        Settled {
+            found: proved.success,
+            by_lean: proved.success || answered(&proved),
+        }
+    }
+
+    /// What breaks each invariant in `open`: a run, or a step from a state close to a reachable one
+    /// where all of `invariants` hold. Lean proves each of them. Nothing when the machine does not
+    /// run as a native program.
+    pub(crate) fn breaking(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+        open: &[&str],
+        until: Instant,
+    ) -> Settled<Vec<(String, Breaking)>> {
+        let input = format!("breaking {LEARN_SIZE}\n{}\n", open.join("\n"));
+        let late = || Instant::now() > until;
+        let run = |program: Option<String>| {
+            (!late()).then_some(())?;
+            self.verifier
+                .compute(&program?, &input, LEARN_TIMEOUT, &late)
+        };
+        let ran = run(spec.program(invariants, Clauses::Plain))
+            .or_else(|| run(spec.wider_program(invariants)));
+        let mut by_lean = ran
+            .as_ref()
+            .map_or_else(|| !late(), |ran| ran.code == Some(0));
+        let mut found: Vec<(String, Breaking)> = Vec::new();
+        for (name, breaking) in ran.map_or_else(Vec::new, |ran| read_breaking(&ran.stdout)) {
+            if found.iter().any(|(known, _)| *known == name) {
+                continue;
+            }
+            let proof = match &breaking {
+                Breaking::Run(broken) => Some(spec.refuted_by(&name, broken)),
+                Breaking::Step(step) => spec.broken_by(invariants, &name, step),
+            };
+            let Some(proof) = proof else {
+                continue;
+            };
+            if late() {
+                by_lean = false;
+                break;
+            }
+            let proved = self.verifier.verify(&proof, Some(FINITE_TIMEOUT));
+            by_lean &= proved.success || answered(&proved);
+            if proved.success {
+                found.push((name, breaking));
+            }
+        }
+        Settled { found, by_lean }
     }
 
     fn ask(&self, file: Option<String>) -> Settled<Vec<String>> {

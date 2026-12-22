@@ -317,6 +317,17 @@ elab "formal_draw " t:ident : term => do
       (fun i s => match s with | $(mkIdent ctor.name) $fields* => $varied))
     elabTerm body (some type)
 
+abbrev small {n : Nat} : Draw (Fin (n + 1)) := drawn 0 ((List.finRange (n + 1)).drop 1)
+
+abbrev keyed {α β : Type} [Samples α] [BEq α] [Draw β] : Draw (α → β) :=
+  let keys : List α := Samples.all
+  ⟨Draw.count β ^ keys.length, fun i a =>
+    let n := keys.idxOf a
+    if n < keys.length then Draw.nth (i / Draw.count β ^ n % Draw.count β) else Draw.nth 0,
+    fun i f a =>
+      let n := max keys.length 1
+      if keys.idxOf a == i % n then Draw.vary (i / n) (f a) else f a⟩
+
 def mixed (i : Nat) : Nat :=
   let word := fun (k : Nat) =>
     let a : UInt64 := UInt64.ofNat (4 * i + k) * 0x9E3779B97F4A7C15
@@ -329,10 +340,104 @@ def draw (σ : Type) [Draw σ] (most : Nat) : Array σ :=
   let n := Draw.count σ
   (Array.range (min n most)).map fun i => Draw.nth (if n ≤ most then i else mixed i % n)
 
+def chosen (total most : Nat) : List Nat :=
+  if total ≤ most then List.range total
+  else List.range (most / 2) ++ (List.range (most - most / 2)).map fun i => mixed i % total
+
+elab "formal_some " t:ident : term => do
+  let n ← realizeGlobalConstNoOverload t
+  let .inductInfo info ← getConstInfo n | throwError "not an inductive type"
+  let mut out ← `([])
+  for c in info.ctors.reverse do
+    let types ← forallTelescope (← getConstInfoCtor c).type fun xs _ => xs.mapM fun x => inferType x
+    let xs := (Array.range types.size).map fun i => mkIdent (.mkSimple s!"x{i}")
+    let all := (Array.range types.size).map fun i => mkIdent (.mkSimple s!"all{i}")
+    let mut total ← `(1)
+    for a in all do total ← `($total * Array.size $a)
+    let mut body ← `(some ($(mkIdent c) $xs*))
+    for (x, a) in (xs.zip all).reverse do
+      body ← `((($a)[i % Array.size $a]?).bind fun $x => let i := i / Array.size $a; $body)
+    let mut made ← `((chosen $total 4000).filterMap fun i => $body)
+    for (a, type) in all.zip types do
+      made ← `(let $a := List.toArray (Samples.all (α := $(← exprToSyntax type))); $made)
+    out ← `($made ++ $out)
+  elabTerm out (some (← mkAppM ``List #[mkConst n]))
+
 def near {σ : Type} [Draw σ] (reached : Array σ) (most : Nat) : Array σ :=
   if reached.isEmpty then #[] else
   (Array.range most).filterMap fun i => (reached[mixed (2 * i) % reached.size]?).map fun s =>
     (List.range (1 + i % 2)).foldl (fun s k => Draw.vary (mixed (2 * i + 1 + k * most * 2)) s) s
+
+class Shown (α : Type) where
+  text : α → String
+
+instance (priority := low) {α : Type} : Shown α := ⟨fun _ => "?"⟩
+instance {α : Type} [Repr α] : Shown α := ⟨fun a => (repr a).pretty 1000000000⟩
+
+class Beyond (α : Type) where
+  key : Option α
+
+instance (priority := low) {α : Type} : Beyond α := ⟨none⟩
+instance : Beyond Nat := ⟨some 1000003⟩
+instance : Beyond Int := ⟨some 1000003⟩
+
+abbrev Row := List String × String
+
+class Cells (α : Type) where
+  cells : α → List Row
+
+instance (priority := low) {α : Type} [Repr α] : Cells α :=
+  ⟨fun a => [([], (repr a).pretty 1000000000)]⟩
+
+def usual (values : List (List Row)) : List Row :=
+  (values.eraseDups.foldl (fun (best : List Row × Nat) value =>
+    let n := values.count value
+    if n > best.2 then (value, n) else best) ([], 0)).1
+
+instance {α β : Type} [Samples α] [Repr α] [Beyond α] [Cells β] : Cells (α → β) :=
+  ⟨fun f =>
+    let known : List (String × List Row) := Samples.all.map fun a => (reprStr a, Cells.cells (f a))
+    let rest := match Beyond.key (α := α) with
+      | some a => Cells.cells (f a)
+      | none => usual (known.map (·.2))
+    let all : List (String × List Row) := known ++ [("_", rest)]
+    all.flatMap fun (key, rows) =>
+      rows.map fun (keys, value) => (key :: keys, value)⟩
+
+def needed (rows : List Row) : List Row :=
+  rows.foldr (fun row kept =>
+    let covers := fun (other : Row) => (other.1.zip row.1).all fun (a, b) => a == "_" || a == b
+    if (kept.find? covers).any (·.2 == row.2) then kept else row :: kept) []
+
+instance (priority := low) {α β : Type} [Cells (α → β)] : Repr (α → β) where
+  reprPrec f prec :=
+    let text := match needed (Cells.cells f) with
+      | [(keys, value)] => s!"fun {" ".intercalate keys} => {value}"
+      | rows => "fun " ++ " ".intercalate (rows.map fun (keys, value) =>
+          s!"| {", ".intercalate keys} => {value}")
+    Repr.addAppParen text prec
+
+def simplest {σ α : Type} [Shown σ] (found : List (σ × α × σ)) : Option (σ × α × σ) :=
+  (found.foldl (fun (best : Option (Nat × σ × α × σ)) one =>
+    let n := (Shown.text one.1).length
+    match best with
+    | some (least, _) => if n < least then some (n, one) else best
+    | none => some (n, one)) none).map (·.2)
+
+def breaking {σ α : Type} [Draw σ] [Shown σ] (reached : Array σ) (near most : Nat)
+    (step : σ → α → σ) (actions : List α) (invariants : List (String × (σ → Bool)))
+    (holds : σ → Bool) : Option (σ × α × σ) := Id.run do
+  for changes in [1, 2] do
+    let mut found := []
+    for i in [0:near] do
+      if found.length ≥ most then break
+      let some base := reached[i / 8 % reached.size]? | break
+      let s := (List.range changes).foldl (fun s k => Draw.vary (mixed (2 * i + k)) s) base
+      unless invariants.all (·.2 s) do continue
+      if let some a := actions.find? fun a => !holds (step s a) then
+        found := (s, a, step s a) :: found
+    if let some step := simplest found then return some step
+  return none
 
 def pack {σ : Type} (states : Array σ) (f : σ → Bool) : Nat := Id.run do
   let mut out := 0
@@ -623,9 +728,12 @@ structure Limits where
   most : Nat
   rounds : Nat
 
-def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (limits : Limits) (init : σ)
-    (step : σ → α → σ) (actions : List α) (target : σ → Bool) (lang : Lang σ) (wide : Bool)
-    (stage clauses : String) : IO Unit := do
+def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
+    (limits : Limits) (init : σ) (step : σ → α → σ) (actions : List α)
+    (judged : List (String × (σ → Option (List String))))
+    (lang : Lang σ) (wide : Bool) (stage clauses : String) : IO Unit := do
+  let invariants := judged.map fun (name, judge) => (name, fun s => (judge s).isNone)
+  let target := fun s => invariants.all (·.2 s)
   let cs := readClauses clauses
   if stage == "candidates" then
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
@@ -646,6 +754,20 @@ def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (limits : Limi
       choose all step actions target lang cs limits.most limits.rounds
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
+  else if stage == "breaking" then
+    let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
+    let print (parts : List String) := IO.println s!"{limits.mark} {"\x1f".intercalate parts}"
+    let asked := clauses.splitOn "\n"
+    for (name, judge) in judged do
+      unless asked.contains name do continue
+      if let some (trace, at_) := walk init step actions judge 12 limits.near then
+        let trace := s!"[{", ".intercalate (trace.map Shown.text)}]"
+        print [name, " ".intercalate at_, trace]
+      let found ← IO.lazyPure fun _ =>
+        breaking reached limits.near 100 step actions invariants fun s => (judge s).isNone
+      if let some (s, a, t) := found then
+        let at_ := " ".intercalate ((judge t).getD [])
+        print [name, at_, Shown.text s, Shown.text a, Shown.text t]
 
 elab "#formal_maybe " c:command : command => do
   let saved ← get

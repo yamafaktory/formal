@@ -803,6 +803,27 @@ invariant. When several such invariants are kept by every step together,
 "inductive_together": ["Cycle.count_at_most_two.always", "Cycle.count_is_not_five.always"]
 ```
 
+`formal check` searches again for an invariant that it cannot prove. It first looks for a run of a
+small instance that breaks the invariant, and refutes it when Lean confirms the run. Then it changes
+one or two values of a state that the instance reaches, keeps the states where every invariant
+holds, and prints the shortest one that a step breaks. A state gets no such search when it
+holds text or a list, or when its type has several constructors that take arguments. For an
+election without its helper invariants:
+
+```
+  not inductive: from { term := fun | 0 => 1 | 2 => 1 | _ => 0, role := fun | 0 => Election.Role.leader | 2 => Election.Role.candidate | _ => Election.Role.follower, votedFor := fun | 0 => some 2 | 2 => some 2 | _ => none, voted := fun | 0, 2, 1 => true | 2, 2, 1 => true | _, _, _ => false }, Election.Action.lead 2 [0, 2] leads to { role := fun | 0 => Election.Role.leader | 2 => Election.Role.leader | _ => Election.Role.follower, and the rest as before }
+```
+
+Every invariant holds in the first state, and Lean proves that the step breaks this one. **formal**
+does not know whether a run reaches that state. Here none does: node 0 leads without the votes of a
+majority. The missing invariant says that this never happens.
+
+To show the step that an invariant does not survive follows Yueyang Feng, Qiyuan Zhao, Dipesh
+Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard Arquint and Ilya Sergey,
+["Efficient Multi-modal Verification of Distributed Protocols"](https://arxiv.org/abs/2612.22330),
+and Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma,
+["Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language Models"](https://arxiv.org/abs/2605.24619).
+
 `<State>.samples` steers the drawn states, as `<Type>.samples` steers the search.
 
 A liveness property states that something good eventually happens.
