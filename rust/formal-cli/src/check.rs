@@ -599,6 +599,12 @@ fn compared(
                 SEEDS + function.left_out as usize
             ));
         }
+        if !function.unseeded.is_empty() {
+            lines.push(format!(
+                "  formal draws few values of {}: list in {name}.inputs the values that matter",
+                function.unseeded.join(", ")
+            ));
+        }
         let paired = session.paired.iter().find(|(pair, _)| pair.first == *name);
         if let Some((pair, found)) = paired {
             lines.push(format!("  {}", second_line(pair, found, matched || kept)));
@@ -791,6 +797,7 @@ mod tests {
             answers: vec![json!(1)],
             same: None,
             left_out: 0,
+            unseeded: Vec::new(),
         }
     }
 
@@ -1216,6 +1223,23 @@ mod tests {
             "{report}"
         );
         assert!(!passed(&session, &comparison));
+    }
+
+    #[test]
+    fn types_with_few_drawn_values_are_named_under_the_function() {
+        let mut session = session(&[]);
+        session.evaluated.push(Evaluated {
+            unseeded: vec!["R.Vec".to_string(), "R.Held".to_string()],
+            ..wrap()
+        });
+        let report = render(&session, &[], &Comparison::default(), None, &[], None);
+        assert!(
+            report.contains(
+                "\n  formal draws few values of R.Vec, R.Held: list in R.wrap.inputs the \
+                 values that matter\n"
+            ),
+            "{report}"
+        );
     }
 
     #[test]

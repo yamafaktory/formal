@@ -250,13 +250,23 @@ def constructors (info : InductiveVal) : CommandElabM (List ConstructorVal) := d
   return info.ctors.filterMap fun name => match env.find? name with
     | some (.ctorInfo made) => some made
     | _ => none
+open Lean Elab Command in
+def called (made : ConstructorVal) : CommandElabM Term := do
+  if made.numParams == 0 then return ← `(@$(mkCIdent made.name))
+  let holes ← (Array.range made.numParams).mapM fun _ => `(_)
+  let fields := (List.range made.numParams).foldl (fun type _ => type.bindingBody!) made.type
+  if !fields.isForall || fields.bindingInfo!.isExplicit then
+    return ← `(@$(mkCIdent made.name) $holes*)
+  let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"f{k}\")
+  let given := holes ++ names.map fun name => (name : Term)
+  `(fun $names* => @$(mkCIdent made.name) $given*)
 open Lean Meta Elab Command in
 def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → CommandElabM Term)) :
     CommandElabM (Array Term × Array Term) := do
   let mut whole : Array Term := #[]
   let mut parts : Array Term := #[]
   for made in ← constructors info do
-    let make := mkCIdent made.name
+    let make ← called made
     let mut together ← `([$make])
     for _ in List.range made.numFields do together ← `(applied $together $source)
     whole := whole.push together
@@ -277,7 +287,7 @@ def besideOf (info : InductiveVal) : CommandElabM Term := do
   let all ← constructors info
   let plain := all.filter (!mentions info.all ·)
   let lists ← (if plain.isEmpty then all else plain).toArray.mapM fun made => do
-    let mut together ← `([$(mkCIdent made.name)])
+    let mut together ← `([$(← called made)])
     for k in List.range made.numFields do together ← `(joined $(quote k) $together)
     pure together
   `(spread [$lists,*])
@@ -288,7 +298,8 @@ def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM Term := do
     let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
     let given ← names.mapM fun _ => `(default)
     let fields ← names.mapM fun name => `(passesOf $name)
-    some <$> `((fun $names* => let _ : $named := $(mkCIdent made.name) $names*; [$fields,*]) $given*)
+    let make ← called made
+    some <$> `((fun $names* => let _ : $named := $make $names*; [$fields,*]) $given*)
   `((List.flatten [$counts,*]).foldl max)
 open Lean Meta Elab Command in
 def header (info : InductiveVal) (classes : List Name) :
@@ -330,15 +341,17 @@ def derived (type wanted : Name) : CommandElabM Bool := do
     unless bounded do set before
   return done
 open Lean Meta Elab Command in
-def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
+def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
+  if (← getEnv).contains (info.name ++ .mkSimple s!\"formalEdges{round}\") then return true
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
   let (whole, parts) ← fieldwise info (← `(Edges.edges)) #[fun _ => `(default)]
   let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
-  discard <| tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
+  tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
     ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← besideOf info),
       $(← fieldPasses info named) ($(← besideOf info) : List $named).length⟩))
 open Lean Meta Elab Command in
-def seedType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
+def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
+  if (← getEnv).contains (info.name ++ .mkSimple s!\"formalSeeded{round}\") then return true
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
   let (_, parts) ← fieldwise info (← `(Seeded.alone seeds)) #[fun k => `(neighbour seeds $(quote k))]
   let alone ← if round == 0 || !info.isRec then `((List.flatten [$parts,*]).flatten) else do
@@ -351,7 +364,7 @@ def seedType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
   let (whole, parts) ← fieldwise info (← `(Seeded.seeded seeds))
     #[fun _ => `(default), fun _ => `(pick 1 0), fun _ => `(pick 2 0)]
   let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
-  discard <| tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
+  tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
     ⟨fun seeds => $alone,
       fun seeds => (spread ([$whole,*] ++ List.flatten [$parts,*])).take most⟩))
 open Lean Meta Elab Command in
@@ -364,7 +377,8 @@ elab \"#formal_derive \" id:ident : command => do
     missing ← missing.filterM fun (type, wanted) => return !(← derived type wanted)
   let without := missing.filterMap fun (type, wanted) =>
     if wanted == ``Lean.ToJson then some type.toString else none
-  if let .forallE _ input output _ := function.type then
+  let shape ← liftTermElabM (whnf function.type)
+  if let .forallE _ input output _ := shape then
     for side in [input, output] do
       if side.hasLooseBVars then continue
       if (← liftTermElabM do synthInstance? (← mkAppM ``Lean.ToJson #[side])).isNone then
@@ -376,10 +390,18 @@ elab \"#formal_derive \" id:ident : command => do
     | some (.inductInfo info) => if info.type.getForallBody.isProp then none else some info
     | _ => none
   let rounds := List.range (if infos.any (·.isRec) then 2 else 1)
+  let mut unseeded : NameSet := {}
   for round in rounds do
-    for info in infos do edgeType info round
+    for info in infos do
+      unless ← edgeType info round do unseeded := unseeded.insert info.name
   for round in rounds do
-    for info in infos do seedType info round
+    for info in infos do
+      unless ← seedType info round do unseeded := unseeded.insert info.name
+  let .forallE _ input _ _ := shape | return
+  let (_, given) ← liftTermElabM do ownTypes input {} #[]
+  let named := given.filter unseeded.contains
+  unless named.isEmpty do
+    logInfo m!\"formal-unseeded {id.getId} {(Lean.toJson (named.map fun name => toString (privateToUserName name))).compress}\"
 end FormalDraw";
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
@@ -437,6 +459,8 @@ const SEPARATE_MARK: &str = "formal-separate";
 const LINT_MARK: &str = "formal-lint ";
 
 const LEFT_OUT_MARK: &str = "formal-left-out";
+
+const UNSEEDED_MARK: &str = "formal-unseeded";
 
 const APART_MARK: &str = "formal-apart";
 
@@ -1294,6 +1318,10 @@ pub struct Evaluated {
     /// How many numbers of `<name>.valid` seed no input, past the first [`SEEDS`].
     #[serde(default)]
     pub left_out: u32,
+    /// The types of the inputs that get no edge value and no constant of the code, because Lean
+    /// rejected what formal derives for them.
+    #[serde(default)]
+    pub unseeded: Vec<String>,
 }
 
 /// A spec of both models, with one property for each function of the first that a function of the
@@ -5064,6 +5092,11 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
                 .iter()
                 .find_map(|line| line.strip_prefix(&mark)?.trim_end().parse().ok())
                 .unwrap_or(0);
+            let mark = format!("{UNSEEDED_MARK} {function} ");
+            let unseeded = printed
+                .iter()
+                .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())
+                .unwrap_or_default();
             Ok(Evaluated {
                 function: function.clone(),
                 code: code.clone(),
@@ -5071,6 +5104,7 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
                 answers,
                 same: None,
                 left_out,
+                unseeded,
             })
         })
         .collect()
@@ -5947,6 +5981,7 @@ mod tests {
                 answers: Vec::new(),
                 same: None,
                 left_out: 0,
+                unseeded: Vec::new(),
             };
             bounded_spec.code_advice(&[evaluated]).len()
         };
@@ -6303,6 +6338,7 @@ mod tests {
                 answers: vec![0.into(), 2.into()],
                 same: None,
                 left_out: 0,
+                unseeded: Vec::new(),
             }]
         );
     }
@@ -6316,6 +6352,7 @@ mod tests {
             answers: vec![0.into(), 2.into(), 4.into()],
             same: None,
             left_out: 0,
+            unseeded: Vec::new(),
         };
         assert_eq!(
             evaluated.first_difference(&[0.into(), 2.into(), 4.into()]),
