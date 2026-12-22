@@ -103,6 +103,26 @@ pub fn runs_code(lean_code: &str) -> Option<String> {
         .map(|found| found.as_str().to_string())
 }
 
+fn own_command_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN
+        .get_or_init(|| Regex::new(r"#formal_\w*|formal_maybe").expect("the pattern is a literal"))
+}
+
+/// What formal refuses in a proof or a spec: anything that [`runs_code`], and any command of
+/// formal's own, which could keep Lean from reporting the command after it.
+///
+/// `formal_maybe` is the name that `#formal_maybe` had before 3.8.2. A proof that an older formal
+/// kept in the cache can still hold it.
+#[must_use]
+pub fn screened(lean_code: &str) -> Option<String> {
+    runs_code(lean_code).or_else(|| {
+        own_command_pattern()
+            .find(&blank_comments(lean_code))
+            .map(|found| found.as_str().to_string())
+    })
+}
+
 pub(crate) fn names_code(text: &str) -> bool {
     runs_code_pattern().is_match(text)
 }
@@ -493,6 +513,35 @@ mod tests {
             .filter(|code| runs_code(code).is_none() && blank_comments(code).contains("#eval"))
             .collect();
         assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn each_command_of_formal_is_refused_in_a_proof() {
+        for command in [
+            "#formal_maybe example : (1 : Nat) = 2 := by decide",
+            "#formal_history \"m\" S step A init",
+            "#formal_holds \"P.a\"",
+        ] {
+            let code = format!("import FormalLearn\n\n{command}\n\ntheorem ok : True := trivial");
+            let named = command.split(' ').next();
+            assert_eq!(screened(&code).as_deref(), named, "{code}");
+            assert_eq!(
+                screened(&format!("-- {command}\ntheorem ok : True := trivial")),
+                None
+            );
+        }
+        assert_eq!(screened("theorem t : p := by formal_ground"), None);
+    }
+
+    #[test]
+    fn a_command_of_formal_right_after_another_token_is_refused_in_a_proof() {
+        for before in ["3", "0b1", "s\u{1d9c}", "\u{2b0}", "x", ")"] {
+            let code =
+                format!("def x := {before}#formal_maybe example : (1 : Nat) = 2 := by decide");
+            assert_eq!(screened(&code).as_deref(), Some("#formal_maybe"), "{code}");
+            let older = code.replace('#', "");
+            assert_eq!(screened(&older).as_deref(), Some("formal_maybe"), "{older}");
+        }
     }
 
     #[test]

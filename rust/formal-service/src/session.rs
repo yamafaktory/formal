@@ -72,7 +72,7 @@ use formal_core::{
     },
     lean_text::{
         key_text,
-        runs_code,
+        screened,
     },
     proof_cache::sha256_hex,
     property::{
@@ -92,6 +92,7 @@ use formal_lean::{
     verifier::{
         LeanError,
         LeanResult,
+        check_syntax,
     },
 };
 use thiserror::Error;
@@ -1024,7 +1025,7 @@ fn cached_proof(
     let verified = |key: &str| {
         cache
             .load_trusted::<PropertyResult>(key)
-            .filter(|cached| cached.verified)
+            .filter(|cached| cached.verified && check_syntax(&cached.lean_code).0)
     };
     let cached = verified(key)?;
     let Some(spec) = lean_spec else {
@@ -1910,7 +1911,7 @@ pub fn dead_ends<V: Verifier>(
         let unsolved = unsolved(&error);
         let count = unsolved.len();
         for (at, goal) in unsolved.into_iter().enumerate() {
-            if runs_code(&goal.proposition).is_some() {
+            if screened(&goal.proposition).is_some() {
                 continue;
             }
             let name = match goal.case {

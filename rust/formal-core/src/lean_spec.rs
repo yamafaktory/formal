@@ -25,7 +25,7 @@ use crate::{
         imports,
         key_text,
         names_code,
-        runs_code,
+        screened,
         without_comments,
         without_strings,
     },
@@ -2638,7 +2638,7 @@ fn visit(
             import: import.module.clone(),
             path: imported.clone(),
         })?;
-        if let Some(found) = runs_code(&imported_text) {
+        if let Some(found) = screened(&imported_text) {
             return Err(SpecError::RunsCode {
                 path: imported,
                 found,
@@ -2744,7 +2744,7 @@ impl LeanSpec {
     }
 
     fn parse(path: &Path, text: &str) -> Result<Self, SpecError> {
-        if let Some(found) = runs_code(text) {
+        if let Some(found) = screened(text) {
             return Err(SpecError::RunsCode {
                 path: path.to_path_buf(),
                 found,
@@ -5160,7 +5160,7 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
 }
 
 fn maybe(size: Option<u32>) -> &'static str {
-    if size.is_some() { "" } else { "formal_maybe " }
+    if size.is_some() { "" } else { "#formal_maybe " }
 }
 
 /// `lean_code` with `memory` as the branch `formal_first` tries first on each goal it saw

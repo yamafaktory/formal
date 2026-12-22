@@ -455,6 +455,36 @@ mod cache_round_trip {
     }
 
     #[test]
+    fn a_cached_proof_that_formal_refuses_now_is_work_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = Fake::accepting();
+        let sessions = Sessions::default();
+
+        let first = sessions.open(&cache, specs(), Vec::new());
+        first
+            .lock()
+            .expect("a fresh session")
+            .check(&Checker::new(&fake, table()), &cache, &proofs(&["p1"]))
+            .expect("p1 is registered");
+        for entry in std::fs::read_dir(dir.path().join("cache")).expect("the cache was written") {
+            let path = entry.expect("readable").path();
+            let mut saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).expect("readable"))
+                    .expect("an entry is JSON");
+            saved["lean_code"] = serde_json::json!(
+                "import FormalLearn\ndef x := 3formal_maybe example : (1 : Nat) = 2 := by decide\ntheorem ok : True := trivial"
+            );
+            std::fs::write(&path, saved.to_string()).expect("writable");
+        }
+
+        let second = sessions.open(&cache, specs(), Vec::new());
+        let second = second.lock().expect("a fresh session");
+        assert_eq!(second.cached_ids(), Vec::<&str>::new());
+        assert_eq!(second.work_ids(), ["p1", "p2"]);
+    }
+
+    #[test]
     fn a_hit_carries_the_modelling_the_proof_was_accepted_under() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);

@@ -647,7 +647,7 @@ def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (limits : Limi
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
 
-elab "formal_maybe " c:command : command => do
+elab "#formal_maybe " c:command : command => do
   let saved ← get
   try
     Command.elabCommand c
