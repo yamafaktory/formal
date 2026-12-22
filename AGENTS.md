@@ -373,9 +373,12 @@ its values. Without it, a step that reads a function twice takes time exponentia
 gets no table when its argument type has no `DecidableEq` that Lean can derive, or when it sits in
 a structure with a proof about it.
 A step without an action stands for one unknown action. `explain` keeps every state that fits the
-log so far, and merges equal states only when the state holds no function (`View.whole`). It tries
-`LeanSpec::known_actions`, and stops after `TRACE_BUDGET` of them. Lean compares there with `fits`,
-and Rust compares the chosen path again with `cover`, so a green line never rests on `fits` alone.
+log so far, and merges two states only when `DecidableEq` says that they are equal: `none` and
+`some none` print the same JSON. It tries `LeanSpec::known_actions`, and stops after
+`TRACE_BUDGET` steps. Lean compares there with `fits`, and Rust compares the chosen path again with
+`cover`, so a green line never rests on `fits` alone. `lean_and_rust_agree_on_what_fits` holds the
+two together. Each such trace gets a Lean run of its own, so that one that is not settled costs
+the others nothing.
 When nothing fits, the states end at that step.
 
 `LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and

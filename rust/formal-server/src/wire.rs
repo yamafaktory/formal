@@ -17,7 +17,6 @@ use formal_service::{
         Session,
         Step,
         TraceCheck,
-        present,
     },
 };
 use indexmap::IndexMap;
@@ -267,15 +266,23 @@ impl From<Comparison> for CompareResponse {
 
 /// One step of a trace recorded from the real system.
 #[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(from = "Step")]
 pub struct StepIn {
     /// The action, in the JSON formal prints for the spec's actions. A step may leave out its
     /// action when the log does not say which one the system took.
-    #[serde(default, deserialize_with = "present")]
     pub action: Option<serde_json::Value>,
     /// What the system recorded of the state after the action. It may leave out fields, and a
     /// step may leave out its state.
-    #[serde(default, deserialize_with = "present")]
     pub state: Option<serde_json::Value>,
+}
+
+impl From<Step> for StepIn {
+    fn from(step: Step) -> Self {
+        Self {
+            action: step.action,
+            state: step.state,
+        }
+    }
 }
 
 impl From<StepIn> for Step {

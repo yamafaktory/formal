@@ -775,7 +775,7 @@ A real log seldom records everything, so a trace may leave out what the system d
   unknown action. A log that misses two actions in a row holds two such steps, as in `[{}, {}]`.
   **formal** tries each constructor of the action type when none takes an argument, or
   `<Action>.samples`. It prints one explanation, and others can fit too. When none of these
-  actions fits, the trace departs. After 100,000 tried actions it is not settled, and it fails.
+  actions fits, the trace departs. After 100,000 steps of the spec it is not settled, and it fails.
 
 Under a trace the spec allows, **formal** says what it did not
 compare, and the HTTP answer lists it under `partial`. A trace that records no value fails,

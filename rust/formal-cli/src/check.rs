@@ -500,7 +500,8 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
                     .into_iter()
                     .filter(|(_, said)| !said.is_empty())
                     .map(|(kind, said)| format!("\n  {kind}: {said}"))
-                    .collect::<String>()
+                    .collect::<Vec<_>>()
+                    .concat()
                 })
                 .unwrap_or_default();
             (
@@ -516,7 +517,7 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
                     departure.trace,
                     departure.step,
                     if departure.searched {
-                        "and no action to try explains it. One attempt is "
+                        "and no choice for the steps without an action fits. After "
                     } else {
                         ""
                     },
@@ -537,8 +538,9 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
         (
             trace,
             format!(
-                "✗ trace {trace}  not settled: formal tried {TRACE_BUDGET} actions by step {step}. \
-                 Record more of the state, or more actions"
+                "✗ trace {trace}  not settled: the log can mean too many things. formal took \
+                 {TRACE_BUDGET} steps of the spec by step {step}. Record more of the state, or \
+                 more actions"
             ),
         )
     }));
@@ -1204,6 +1206,38 @@ mod tests {
              ✗ trace 1  departs at step 3, \"inc\": spec {\"count\":4}, trace {\"count\":5}\n\
              ✓ trace 2  allowed by the spec\n\
              0 of 0 properties hold, 2 of 3 traces allowed"
+        );
+    }
+
+    #[test]
+    fn a_trace_names_the_actions_formal_chose_and_the_ones_it_could_not() {
+        let check = TraceCheck {
+            allowed: vec![0],
+            partial: vec![Partial {
+                steps: 7,
+                chosen: (0..7).map(|step| (step, json!("inc"))).collect(),
+                ..Partial::default()
+            }],
+            departed: vec![Departure {
+                trace: 1,
+                step: 1,
+                action: json!("reset"),
+                searched: true,
+                spec: json!(0),
+                recorded: json!(4),
+            }],
+            unrecorded: vec![2],
+            unsettled: vec![(3, 11)],
+        };
+        assert_eq!(
+            traced_lines(&check).join("\n"),
+            "✓ trace 0  allowed by the spec\n  one explanation: step 0 \"inc\", step 1 \"inc\", \
+             step 2 \"inc\", step 3 \"inc\", step 4 \"inc\", and 2 more\n\
+             ✗ trace 1  departs at step 1, and no choice for the steps without an action fits. \
+             After \"reset\": spec 0, trace 4\n\
+             ✗ trace 2  records no value of any state, so nothing was compared\n\
+             ✗ trace 3  not settled: the log can mean too many things. formal took 100000 steps \
+             of the spec by step 11. Record more of the state, or more actions"
         );
     }
 

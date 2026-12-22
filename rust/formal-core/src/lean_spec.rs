@@ -670,7 +670,7 @@ fn read_floats(value: &mut serde_json::Value) {
     }
 }
 
-/// How many actions the trace check tries on one trace once a step names none.
+/// How many steps the trace check takes on one trace to explain the steps that name no action.
 pub const TRACE_BUDGET: u32 = 100_000;
 
 /// What starts each line the trace check prints, before the states of one trace.
@@ -2022,6 +2022,9 @@ fn constructors(code: &str, action: &str) -> Option<Vec<String>> {
         let line = line.trim();
         if line.is_empty() {
             continue;
+        }
+        if line.starts_with(['(', '{', '[', '⦃', ':']) {
+            return None;
         }
         if !line.starts_with('|') {
             break;
@@ -3604,7 +3607,7 @@ impl LeanSpec {
     fn trace_of(&self, trace: &Recorded) -> String {
         let namespace = &self.namespace;
         format!(
-            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) {} {TRACE_BUDGET} {namespace}.init {namespace}.step {} {}",
+            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) (formal_equal% {namespace}.init) {} {TRACE_BUDGET} {namespace}.init {namespace}.step {} {}",
             self.action().unwrap_or_default(),
             self.known_actions().filter(|_| trace.hides).unwrap_or("[]"),
             serde_json::Value::String(trace.actions.clone()),
@@ -5307,7 +5310,7 @@ impl Recorded {
 }
 
 /// What the trace check printed for one trace.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Traced {
     /// The state after each action.
     States {
@@ -8724,6 +8727,17 @@ mod tests {
             matches!(LeanSpec::load(&path), Err(SpecError::RunsCode { ref found, .. }) if found == "#eval"),
             "{:?}",
             LeanSpec::load(&path)
+        );
+    }
+
+    #[test]
+    fn a_constructor_that_goes_on_past_its_line_is_not_plain() {
+        let listed =
+            |cases: &str| constructors(&format!("inductive Action where\n{cases}\n"), "Action");
+        assert_eq!(listed("  | inc\n  | add\n      (n : Nat)\n  | last"), None);
+        assert_eq!(
+            listed("  | inc\n  | last\n  deriving Repr"),
+            Some(vec!["inc".to_string(), "last".to_string()])
         );
     }
 }

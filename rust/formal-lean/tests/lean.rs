@@ -831,6 +831,89 @@ fn a_step_without_an_action_gets_one_that_explains_the_log() {
     assert!(matches!(read[2], Traced::TooMany(_)), "{:?}", read[2]);
 }
 
+const VOTES: &str = "namespace Votes\n\nstructure State where\n  vote : Option (Option Nat)\n  won : Bool\n  count : Nat\n\ninductive Action where\n  | wait\n  | abstain\n  | close\n\ndef init : State := ⟨none, false, 0⟩\n\ndef step (s : State) : Action → State\n  | .wait => s\n  | .abstain => { s with vote := some none }\n  | .close => { s with won := s.vote == some none }\n\ndef fine (s : State) : Prop := s.count = 0\n\nend Votes\n";
+
+#[test]
+fn states_that_print_the_same_are_not_merged_and_the_named_steps_are_compared_first() {
+    let hidden = serde_json::json!(
+        std::iter::once("wait")
+            .chain(std::iter::repeat_n(HIDDEN, 30))
+            .collect::<Vec<_>>()
+    )
+    .to_string();
+    let mut states = vec![serde_json::json!([]); 31];
+    states[0] = serde_json::json!([{ "count": 9 }]);
+    let states = serde_json::Value::from(states).to_string();
+    let Some(read) = traced(
+        "Votes",
+        VOTES,
+        &[
+            (r#"["?","close"]"#, r#"[[],[{"won":true}]]"#),
+            (&hidden, &states),
+        ],
+    ) else {
+        return;
+    };
+    assert!(
+        matches!(&read[0], Traced::States { states, taken } if states.len() == 2 && taken[0] == "abstain"),
+        "{:?}",
+        read[0]
+    );
+    assert!(
+        matches!(&read[1], Traced::States { states, .. } if states.len() == 1),
+        "{:?}",
+        read[1]
+    );
+}
+
+const RICH: &str = "namespace Rich\n\nstructure Inner where\n  a : Nat\n  b? : Option Nat\n\nstructure State where\n  x : Float\n  pair : Inner × Int\n  list : List Inner\n  maybe : Option Nat\n  f : Nat → Inner\n\ninductive Action where\n  | go\n\ndef init : State := ⟨0, (⟨0, none⟩, 0), [], none, fun _ => ⟨0, none⟩⟩\n\ndef step (s : State) : Action → State\n  | .go => ⟨0.1, (⟨1, some 2⟩, -3), [⟨4, none⟩], none, fun n => ⟨n, some n⟩⟩\n\ndef fine (s : State) : Prop := s.maybe = none\n\nend Rich\n";
+
+#[test]
+fn lean_and_rust_agree_on_what_fits_a_recorded_state() {
+    let cases = [
+        (r#"{"x":0.1}"#, true),
+        (r#"{"x":0.2}"#, false),
+        (r#"{"x":"0.1"}"#, false),
+        (r#"{"pair":[{"a":1,"b":2},-3]}"#, true),
+        (r#"{"pair":[{"b":2},-3]}"#, true),
+        (r#"{"pair":[{"a":1},-3]}"#, false),
+        (r#"{"pair":[{"a":1,"b":2}]}"#, false),
+        (r#"{"list":[{"a":4}]}"#, true),
+        (r#"{"list":[{"a":4,"b":null}]}"#, false),
+        (r#"{"list":[{}]}"#, false),
+        (r#"{"maybe":null}"#, true),
+        (r#"{"maybe":0}"#, false),
+        (r#"{"f":[[3,{"a":3,"b":3}],[4,{"b":4}]]}"#, true),
+        (r#"{"f":[[3,{"a":3,"b":4}]]}"#, false),
+        (r#"{"f":[[3,{"a":3}]]}"#, false),
+        (r#"{"other":1}"#, false),
+        ("null", false),
+        ("[]", false),
+    ];
+    let states: Vec<String> = cases
+        .iter()
+        .map(|(state, _)| format!("[[{state}],[]]"))
+        .collect();
+    let traces: Vec<(&str, &str)> = states
+        .iter()
+        .map(|states| (r#"["?","go"]"#, states.as_str()))
+        .collect();
+    let Some(read) = traced("Rich", RICH, &traces) else {
+        return;
+    };
+    for ((recorded, fits), read) in cases.iter().zip(&read) {
+        let Traced::States { states, .. } = read else {
+            panic!("states, got {read:?}");
+        };
+        assert_eq!(states.len() == 2, *fits, "Lean on {recorded}");
+        assert_eq!(
+            holds_to(&states[0], recorded).0,
+            *fits,
+            "Rust on {recorded}"
+        );
+    }
+}
+
 const CLOCKS: &str = "namespace Clocks\n\nstructure State where\n  clock : Nat → Nat\n\ninductive Action where\n  | send (a b : Nat)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send a b => { s with clock := fun m => if m = b then max (s.clock a) (s.clock b) + 1 else s.clock m }\n\ndef fine (s : State) : Prop := s.clock 0 = s.clock 0\n\nend Clocks\n";
 
 const UNCLOSED: &str = "namespace Unclosed\n\nstructure Name where\n  «my-c» : Char\n  seat : Fin 3\n\nstructure State where\n  last : Name × Nat\n  log : Nat → List Char\n\ninductive Action where\n  | put (c : Char) (s : List Char)\n\ndef init : State := ⟨(⟨'z', 0⟩, 0), fun _ => []⟩\n\ndef step (s : State) : Action → State\n  | .put c t => ⟨(⟨c, 2⟩, 1), fun n => if n = 0 then t else s.log n⟩\n\ndef fine (s : State) : Prop := s.last.2 < 100\n";

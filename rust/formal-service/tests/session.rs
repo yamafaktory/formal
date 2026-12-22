@@ -3329,6 +3329,32 @@ mod tracing {
     }
 
     #[test]
+    fn a_step_without_an_action_that_holds_another_key_is_refused() {
+        for (step, reads) in [
+            (json!({ "Action": "inc", "state": { "count": 1 } }), false),
+            (json!({ "state": { "count": 1 } }), true),
+            (json!({ "action": "inc", "at": 1.5, "state": null }), true),
+        ] {
+            let read = serde_json::from_value::<Step>(step.clone());
+            assert_eq!(read.is_ok(), reads, "{step} {read:?}");
+        }
+    }
+
+    #[test]
+    fn a_trace_with_too_many_explanations_runs_lean_once() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir, SAMPLED);
+        let fake = printing(&["formal-trace {\"too_many\":1}\n"]);
+        let trace = vec![serde_json::from_value(json!([{}, {}])).expect("it is a trace")];
+        for _ in 0..2 {
+            let check = check_traces(&fake, &cache, &spec, &trace).expect("Lean read the trace");
+            assert_eq!(check.unsettled, [(0, 1)]);
+        }
+        assert_eq!(*fake.calls.lock(), 1);
+    }
+
+    #[test]
     fn a_step_without_an_action_needs_a_list_of_actions() {
         let trace = json!([{ "action": "inc" }, { "state": { "count": 3 } }]);
         let refused = searched(SPEC, "{}", &trace);

@@ -2269,25 +2269,30 @@ fn separate<V: Verifier>(
 
 /// One step of a trace recorded from the real system.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(try_from = "serde_json::Map<String, serde_json::Value>")]
 pub struct Step {
     /// The action, in the JSON formal prints for the spec's actions, or nothing when the log
     /// does not say which one the system took.
-    #[serde(default, deserialize_with = "present")]
     pub action: Option<serde_json::Value>,
     /// What the system recorded of the state after the action, or nothing.
-    #[serde(default, deserialize_with = "present")]
     pub state: Option<serde_json::Value>,
 }
 
-/// Read a value that is there, so that `null` is a value and only a missing field is `None`.
-///
-/// # Errors
-///
-/// What the deserializer reports.
-pub fn present<'de, D: serde::Deserializer<'de>>(
-    from: D,
-) -> Result<Option<serde_json::Value>, D::Error> {
-    serde::Deserialize::deserialize(from).map(Some)
+impl TryFrom<serde_json::Map<String, serde_json::Value>> for Step {
+    type Error = String;
+
+    fn try_from(
+        mut fields: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, Self::Error> {
+        let action = fields.remove("action");
+        let state = fields.remove("state");
+        match fields.keys().next() {
+            Some(other) if action.is_none() => Err(format!(
+                "a step without an `action` can hold a `state` only, and this one holds `{other}`"
+            )),
+            _ => Ok(Self { action, state }),
+        }
+    }
 }
 
 /// The first step of a trace where the spec reaches another state than the one recorded.
@@ -2409,12 +2414,6 @@ fn unprinted<E>(
     }
 }
 
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-struct Stepped {
-    states: Vec<serde_json::Value>,
-    taken: Vec<serde_json::Value>,
-}
-
 /// Check each trace against the spec: run `step` from `init` along its actions, and compare
 /// each recorded value with the one the spec reaches. The states of each trace are cached, and
 /// the traces the cache misses run in one Lean file.
@@ -2450,53 +2449,65 @@ pub fn check_traces<V: Verifier>(
         })
         .collect();
     let keys: Vec<String> = recorded.iter().map(|trace| spec.trace_key(trace)).collect();
-    let mut stepped: Vec<Option<Stepped>> = keys.iter().map(|key| cache.load(key)).collect();
-    let missing: Vec<usize> = (0..traces.len())
-        .filter(|&i| stepped[i].is_none())
+    let mut answers: Vec<Option<Traced>> = keys.iter().map(|key| cache.load(key)).collect();
+    let (searched, named): (Vec<usize>, Vec<usize>) = (0..traces.len())
+        .filter(|&i| answers[i].is_none())
+        .partition(|&i| recorded[i].hides);
+    let runs: Vec<Vec<usize>> = std::iter::once(named)
+        .chain(searched.into_iter().map(|i| vec![i]))
+        .filter(|run| !run.is_empty())
         .collect();
-    let mut check = TraceCheck::default();
-    if !missing.is_empty() {
-        let asked: Vec<&Recorded> = missing.iter().map(|&i| &recorded[i]).collect();
+    let read = in_parallel(&runs, verifier.lanes(), |run| {
+        let asked: Vec<&Recorded> = run.iter().map(|&i| &recorded[i]).collect();
         let result = verifier.verify(&spec.trace_check(&asked), None);
         let printed = result.printed();
         let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
         let read = read_traces(asked.len(), &printed).map_err(|unread| {
             unprinted(&result, unread, TraceError::Evaluation, TraceError::Unrun)
         })?;
-        for (&i, traced) in missing.iter().zip(read) {
-            match traced {
-                Traced::States { states, taken } => {
-                    let found = Stepped { states, taken };
-                    cache.save(&keys[i], &found);
-                    stepped[i] = Some(found);
-                }
-                Traced::TooMany(step) => check.unsettled.push((i, step)),
-                Traced::Unread(reason) => return Err(TraceError::Unread { trace: i, reason }),
-                Traced::Misread(reason) => {
-                    return Err(TraceError::Misread { trace: i, reason });
-                }
+        for (&i, traced) in run.iter().zip(&read) {
+            if matches!(traced, Traced::States { .. } | Traced::TooMany(_)) {
+                cache.save(&keys[i], traced);
             }
         }
+        Ok(read)
+    });
+    for (run, read) in runs.iter().zip(read) {
+        for (&i, found) in run.iter().zip(read?) {
+            answers[i] = Some(found);
+        }
     }
-    for (i, (trace, stepped)) in traces.iter().zip(&stepped).enumerate() {
-        if let Some(stepped) = stepped {
-            compare_trace(&mut check, i, trace, stepped);
+    let mut check = TraceCheck::default();
+    for (trace, (steps, traced)) in traces.iter().zip(answers.into_iter().flatten()).enumerate() {
+        match traced {
+            Traced::States { states, taken } => {
+                compare_trace(&mut check, trace, steps, &states, &taken);
+            }
+            Traced::TooMany(step) => check.unsettled.push((trace, step)),
+            Traced::Unread(reason) => return Err(TraceError::Unread { trace, reason }),
+            Traced::Misread(reason) => return Err(TraceError::Misread { trace, reason }),
         }
     }
     Ok(check)
 }
 
-fn compare_trace(check: &mut TraceCheck, trace: usize, steps: &[Step], stepped: &Stepped) {
+fn compare_trace(
+    check: &mut TraceCheck,
+    trace: usize,
+    steps: &[Step],
+    states: &[serde_json::Value],
+    taken: &[serde_json::Value],
+) {
     let mut partial = Partial {
         trace,
         steps: steps.len(),
         ..Partial::default()
     };
     let mut compared = 0;
-    let unexplained = (stepped.states.len() < steps.len()).then(|| stepped.states.len() - 1);
-    for (at, (step, state)) in steps.iter().zip(&stepped.states).enumerate() {
+    let unexplained = (states.len() < steps.len()).then(|| states.len() - 1);
+    for (at, (step, state)) in steps.iter().zip(states).enumerate() {
         if step.action.is_none() {
-            partial.chosen.insert(at, stepped.taken[at].clone());
+            partial.chosen.insert(at, taken[at].clone());
         }
         let Some(recorded) = &step.state else {
             partial.stateless += 1;
@@ -2507,10 +2518,7 @@ fn compare_trace(check: &mut TraceCheck, trace: usize, steps: &[Step], stepped: 
             check.departed.push(Departure {
                 trace,
                 step: at,
-                action: step
-                    .action
-                    .clone()
-                    .unwrap_or_else(|| stepped.taken[at].clone()),
+                action: step.action.clone().unwrap_or_else(|| taken[at].clone()),
                 searched: !partial.chosen.is_empty(),
                 spec: unmarked(state),
                 recorded: recorded.clone(),

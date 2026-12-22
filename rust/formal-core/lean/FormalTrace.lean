@@ -20,18 +20,15 @@ abbrev Show (α : Type) := α → Option Json → Except String Json
 structure View (α : Type) where
   json : Show α
   keep : α → ST Unit α
-  whole : Bool
 
 structure Part (α : Type) where
   name : String
   optional : Bool
   json : Show α
-  whole : Bool
 
 def plain {α : Type} [ToJson α] : View α where
   json value _ := pure (toJson value)
   keep := pure
-  whole := true
 
 abbrev Table (α β : Type) := ST.Ref Unit (Std.HashMap String (List (α × β)))
 
@@ -64,7 +61,6 @@ def untabled {α : Type} (value : α) : ST Unit α := pure value
 def pointwise {α β : Type} [FromJson α] [ToJson α] (path : String)
     (keep : (α → β) → ST Unit (α → β)) (value : View β) : View (α → β) where
   keep := keep
-  whole := false
   json f recorded := do
     let path := if path.isEmpty then "the state" else path
     let pairs ← match recorded with
@@ -88,14 +84,12 @@ def both {α β : Type} (first : View α) (second : View β) : View (α × β) w
     let item (i : Nat) := recorded.bind fun j => j.getArr?.toOption.bind (·[i]?)
     pure (Json.arr #[← first.json a (item 0), ← second.json b (item 1)])
   keep := fun (a, b) => return (← first.keep a, ← second.keep b)
-  whole := first.whole && second.whole
 
 def along {α β : Type} (name : String) (optional : Bool) (get : α → β) (part : View β) : Part α :=
-  ⟨name, optional, fun value => part.json (get value), part.whole⟩
+  ⟨name, optional, fun value => part.json (get value)⟩
 
 def structured {α : Type} (parts : List (Part α)) (keep : α → ST Unit α) : View α where
   keep := keep
-  whole := parts.all (·.whole)
   json value recorded := do
     let shown ← parts.mapM fun part => do
       let field := recorded.bind fun j => (j.getObjVal? part.name).toOption
@@ -192,6 +186,13 @@ elab "formal_view% " state:term : term => do
   let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
   return (← view type "" []).1
 
+elab "formal_equal% " state:term : term => do
+  let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
+  let equal ← mkAppM ``DecidableEq #[type]
+  match ← synthInstance? equal with
+  | some found => mkAppM ``some #[found]
+  | none => mkAppOptM ``none #[equal]
+
 open Command in
 elab "#formal_try " command:command : command => do
   let before ← get
@@ -201,15 +202,6 @@ elab "#formal_try " command:command : command => do
     pure (← get).messages.hasErrors
   catch _ => pure true
   if failed then set before else modify ({ · with messages := before.messages })
-
-def states {σ α : Type} (keep : σ → ST Unit σ) (init : σ) (step : σ → α → σ)
-    (actions : List α) : ST Unit (Array σ) := do
-  let mut state := init
-  let mut reached := #[]
-  for action in actions do
-    state ← keep (step state action)
-    reached := reached.push state
-  return reached
 
 partial def fits (spec recorded : Json) : Bool :=
   let fields (j : Json) := (j.getObj?.toOption.map (·.toList)).getD []
@@ -241,42 +233,45 @@ structure Logged (α : Type) where
   action : Option α
   state : Option Json
 
-inductive Explained (α : Type) where
-  | via (taken : List α)
+inductive Explained (σ α : Type) where
+  | via (path : List (α × σ))
   | tooMany (step : Nat)
 
-def explain {σ α : Type} (view : View σ) (candidates : List α) (budget : Nat) (init : σ)
-    (step : σ → α → σ) (steps : List (Logged α)) :
-    ExceptT String (ST Unit) (Explained α) := do
-  let mut paths : Array (σ × List α) := #[(init, [])]
-  let mut searching := false
-  let mut tried := 0
+def explain {σ α : Type} (view : View σ) (equal : Option (DecidableEq σ)) (candidates : List α)
+    (budget : Nat) (init : σ) (step : σ → α → σ) (steps : List (Logged α)) :
+    ExceptT String (ST Unit) (Explained σ α) := do
+  let searching := steps.any (·.action.isNone)
+  let mut paths : Array (List (α × σ)) := #[[]]
+  let mut taken := 0
   for (logged, place) in steps.zipIdx do
-    searching := searching || logged.action.isNone
     if logged.action.isNone && candidates.isEmpty then
       throw s!"step {place} names no action, and the list of actions to try is empty"
     let mut next := #[]
-    let mut seen : Std.HashSet String := {}
+    let mut seen : Std.HashMap String (List σ) := {}
     let mut rejected := none
-    for (state, taken) in paths do
+    for path in paths do
+      let state := (path.head?.map (·.2)).getD init
       for action in (logged.action.map ([·])).getD candidates do
         let reached ← view.keep (step state action)
+        let path := (action, reached) :: path
         if searching then
-          tried := tried + 1
-          if tried > budget then return .tooMany place
+          if logged.action.isNone || paths.size > 1 then
+            taken := taken + 1
+            if taken > budget then return .tooMany place
           let shown ← view.json reached logged.state
           if let some recorded := logged.state then
             unless fits shown recorded do
-              rejected := rejected <|> some (action :: taken)
+              rejected := rejected <|> some path
               continue
-          if view.whole then
+          if let some equal := equal then
             let key := shown.compress
-            if seen.contains key then continue
-            seen := seen.insert key
-        next := next.push (reached, action :: taken)
+            let alike := seen.getD key []
+            if alike.any fun other => (equal other reached).decide then continue
+            seen := seen.insert key (reached :: alike)
+        next := next.push path
     if next.isEmpty then return .via (rejected.getD []).reverse
     paths := next
-  return .via ((paths[0]?.map (·.2)).getD []).reverse
+  return .via (paths[0]?.getD []).reverse
 
 def logged {α : Type} [FromJson α] (actions recorded : String) :
     Except (String × String) (List (Logged α)) := do
@@ -287,18 +282,19 @@ def logged {α : Type} [FromJson α] (actions recorded : String) :
     let action ← ((first action).mapM fromJson?).mapError (("unread", ·))
     return { action, state := first state }
 
-def report {σ α : Type} [FromJson α] [ToJson α] (view : View σ) (candidates : List α)
-    (budget : Nat) (init : σ) (step : σ → α → σ) (actions recorded : String) : IO Unit := do
+def report {σ α : Type} [FromJson α] [ToJson α] (view : View σ)
+    (equal : Option (DecidableEq σ)) (candidates : List α) (budget : Nat) (init : σ)
+    (step : σ → α → σ) (actions recorded : String) : IO Unit := do
   let answer := do
     let steps ← logged (α := α) actions recorded
-    let found ← (run (explain view candidates budget init step steps).run).mapError (("misread", ·))
+    let found ← (run (explain view equal candidates budget init step steps).run).mapError
+      (("misread", ·))
     match found with
     | .tooMany place => return [("too_many", toJson place)]
-    | .via taken =>
-      let reached := (run (states view.keep init step taken)).toList
-      let shown ← ((reached.zip steps).mapM fun (state, (at_ : Logged α)) =>
-        view.json state at_.state).mapError (("misread", ·))
-      return [("states", toJson shown), ("taken", toJson taken)]
+    | .via path =>
+      let shown ← ((path.zip steps).mapM fun ((reached : α × σ), (logged : Logged α)) =>
+        view.json reached.2 logged.state).mapError (("misread", ·))
+      return [("states", toJson shown), ("taken", toJson (path.map (Prod.fst (α := α) (β := σ))))]
   let answer := match answer with
     | .ok answer => answer
     | .error (kind, reason) => [(kind, Json.str reason)]
