@@ -38,6 +38,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `TokenRingSeven` | the same, with 7 nodes and 7 values | formal's own change |
 | `CountUp` | none, and its walk stops at its depth before its stable property holds | formal's own |
 | `FairClimb` | none, and a fair action raises a level until the top, while the other actions keep it | formal's own |
+| `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
 
 What differs from Veil and Endive:
@@ -85,6 +86,9 @@ Papers:
   Communications of the ACM 17(11), 1974, https://doi.org/10.1145/361179.361202. It has no
   arXiv version. `TokenRing` is its ring of K-state machines.
 
+- Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
+  Arquint and Ilya Sergey, "Efficient Multi-modal Verification of Distributed Protocols",
+  https://arxiv.org/abs/2612.22330. `Election` is the leader election of its Fig. 1.
 - Pascal Berrang, Mirco Giacobbe, Jacob Swales and Xiao Yang, "Zero-Knowledge Model
   Checking", https://arxiv.org/abs/2605.00487, and Jianan Yao, Runzhou Tao, Ronghui Gu and
   Jason Nieh, "Mostly Automated Verification of Liveness Properties for Distributed Protocols

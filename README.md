@@ -803,6 +803,24 @@ invariant. When several such invariants are kept by every step together,
 "inductive_together": ["Cycle.count_at_most_two.always", "Cycle.count_is_not_five.always"]
 ```
 
+When these draws find no such step, `formal check` searches again for an invariant that it cannot
+prove. It changes one or two values of a state that a small instance reaches, keeps the states
+where every invariant holds, and prints the shortest one that a step breaks. For an election
+without its helper invariants:
+
+```
+  not inductive: from { term := fun _ => 1, role := fun | 0 => Election.Role.leader | _ => Election.Role.candidate, votedFor := fun | 2 => some 2 | _ => some 1, voted := fun | 0, 1, 1 => true | 1, 1, 1 => true | 2, 2, 1 => true | _, _, _ => false }, Election.Action.lead 1 [0, 1] leads to { role := fun | 2 => Election.Role.candidate | _ => Election.Role.leader, and the rest as before }
+```
+
+No run may reach that state, so the line is no counterexample. Here node 0 leads without the
+votes of a majority. The missing invariant says that this never happens.
+
+To show the step that an invariant does not survive follows Yueyang Feng, Qiyuan Zhao, Dipesh
+Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard Arquint and Ilya Sergey,
+["Efficient Multi-modal Verification of Distributed Protocols"](https://arxiv.org/abs/2612.22330),
+and Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma,
+["Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language Models"](https://arxiv.org/abs/2605.24619).
+
 `<State>.samples` steers the drawn states, as `<Type>.samples` steers the search.
 
 A liveness property states that something good eventually happens.

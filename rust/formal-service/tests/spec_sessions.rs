@@ -890,6 +890,46 @@ fn a_replayed_machine_with_text_in_its_state_and_an_unrelated_type_still_opens()
 const CYCLE: &str = "namespace Cycle\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨if s.count = 2 then 0 else s.count + 1⟩\n  | .reset => ⟨0⟩\n\ndef count_at_most_two : State → Prop := fun s => s.count ≤ 2\n\ndef count_is_not_five : State → Prop := fun s => s.count ≠ 5\n\nend Cycle\n";
 
 #[test]
+fn an_unproved_invariant_comes_with_a_step_that_really_breaks_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = repository().join("tests/fixtures/machines/Election.lean");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let session = Sessions::default()
+        .open_spec(&runner, &cache, load(&path))
+        .expect("the spec compares nothing");
+    let mut session = session.lock().expect("a fresh session");
+    let id = "Election.safe.always";
+    session.prove(&Checker::new(&runner, table), &cache, &[id.to_string()]);
+    assert!(session.verified.is_empty());
+    let step = session
+        .not_inductive
+        .iter()
+        .find(|step| step.id == id)
+        .expect("a step that breaks the invariant");
+    let two_lead = |state: &str| {
+        format!(
+            "∃ a ∈ List.range 3, ∃ b ∈ List.range 3, a ≠ b ∧ ({state}).role a = .leader ∧ ({state}).role b = .leader ∧ ({state}).term a = ({state}).term b"
+        )
+    };
+    let from = format!("({} : Election.State)", step.state);
+    let reached = format!("Election.step {from} ({})", step.action);
+    let spec = fs::read_to_string(&path).expect("readable");
+    let file = format!(
+        "{spec}\nexample : ¬ ({}) := by decide\nexample : {} := by decide\n",
+        two_lead(&from),
+        two_lead(&reached)
+    );
+    let checked = runner.verify(&file, None);
+    assert!(checked.success, "{file}\n{}", checked.output);
+}
+
+#[test]
 fn an_invariant_a_step_breaks_from_an_unreachable_state_comes_back_with_that_state() {
     let Some(runner) = runner() else {
         return;
