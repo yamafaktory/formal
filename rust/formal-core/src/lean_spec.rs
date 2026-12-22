@@ -4885,6 +4885,19 @@ impl LeanSpec {
         self.learner(invariants, None, kind, &body)
     }
 
+    /// The program of [`LeanSpec::program`] for a machine whose actions hold a list. It draws each
+    /// list of distinct values.
+    #[must_use]
+    pub fn listing_program(&self, invariants: &[&str]) -> Option<String> {
+        let open = "open scoped FormalFinite\n";
+        let program = self.program(invariants, Clauses::Plain)?;
+        Some(program.replacen(
+            open,
+            &format!("{open}attribute [local instance] FormalFinite.lists\n"),
+            1,
+        ))
+    }
+
     /// The file that learns the clauses true in every state an instance of the machine reaches.
     #[must_use]
     pub fn candidates(&self, invariants: &[&str], size: u32, kind: Clauses) -> Option<String> {

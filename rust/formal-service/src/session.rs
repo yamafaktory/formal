@@ -643,33 +643,7 @@ impl Session {
                 .into_iter()
                 .filter(|outcome| ids.contains(&outcome.id)),
         );
-        let unproved: Vec<String> = open
-            .iter()
-            .map(|name| spec.always(name))
-            .filter(|id| {
-                proved.iter().all(|outcome| outcome.id != *id)
-                    && settled.refuted.iter().all(|refuted| refuted.id != *id)
-                    && self.not_inductive.iter().all(|step| step.id != *id)
-            })
-            .collect();
-        if !unproved.is_empty() {
-            let steps = remembered(
-                cache,
-                &versioned(spec, "breaking", &candidates.join(" ")),
-                || checker.breaking(spec, &candidates),
-            );
-            self.not_inductive.extend(
-                steps
-                    .into_iter()
-                    .map(|[name, state, action, next]| NotInductive {
-                        id: spec.always(&name),
-                        state,
-                        action,
-                        next,
-                    })
-                    .filter(|step| unproved.contains(&step.id)),
-            );
-        }
+        self.not_inductive.extend(settled.breaking);
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
@@ -781,11 +755,30 @@ impl Session {
         for key in &skipped {
             unsettled(cache, key);
         }
-        let symbolic = waiting
-            .into_iter()
-            .filter(|name| !explored.contains(name))
-            .filter_map(|name| survived(checker, cache, spec, name, until))
-            .collect();
+        let unbroken = |id: &str| {
+            waiting.iter().any(|name| spec.always(name) == id)
+                && self.not_inductive.iter().all(|step| step.id != id)
+        };
+        let (breaking, symbolic) = thread::scope(|scope| {
+            let steps = scope.spawn(|| {
+                if !waiting.iter().any(|name| unbroken(&spec.always(name))) {
+                    return Vec::new();
+                }
+                breaking(checker, cache, spec, candidates)
+                    .into_iter()
+                    .filter(|step| unbroken(&step.id))
+                    .collect()
+            });
+            let symbolic = waiting
+                .iter()
+                .filter(|name| !explored.contains(name))
+                .filter_map(|name| survived(checker, cache, spec, name, until))
+                .collect();
+            let steps = steps
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (steps, symbolic)
+        });
         let refuted = refuted
             .into_iter()
             .map(|(name, found)| Refutation {
@@ -800,6 +793,7 @@ impl Session {
             refuted,
             learned,
             symbolic,
+            breaking,
         }
     }
 
@@ -1686,6 +1680,26 @@ struct Settling {
     refuted: Vec<Refutation>,
     learned: Vec<String>,
     symbolic: Vec<Symbolic>,
+    breaking: Vec<NotInductive>,
+}
+
+/// A step that breaks each invariant it can, from the cache or from the native program.
+fn breaking<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    candidates: &[&str],
+) -> Vec<NotInductive> {
+    let key = versioned(spec, "breaking", &candidates.join(" "));
+    remembered(cache, &key, || checker.breaking(spec, candidates))
+        .into_iter()
+        .map(|[name, state, action, next]| NotInductive {
+            id: spec.always(&name),
+            state,
+            action,
+            next,
+        })
+        .collect()
 }
 
 fn survived<V: Verifier>(

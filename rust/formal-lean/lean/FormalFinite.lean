@@ -28,7 +28,7 @@ def distinct {α : Type} : List α → List (List α)
   | [] => [[]]
   | a :: rest => (distinct rest).flatMap fun l => [l, a :: l]
 
-instance {α : Type} [Samples α] : Samples (List α) := ⟨distinct Samples.all⟩
+abbrev lists {α : Type} [Samples α] : Samples (List α) := ⟨distinct Samples.all⟩
 
 scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop}
     [DecidablePred p] :

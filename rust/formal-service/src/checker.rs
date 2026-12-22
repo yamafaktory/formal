@@ -907,13 +907,13 @@ impl<'a, V: Verifier> Checker<'a, V> {
         spec: &LeanSpec,
         invariants: &[&str],
     ) -> Settled<Vec<[String; 4]>> {
-        let ran = spec
-            .program(invariants, Clauses::Plain)
-            .and_then(|program| {
-                let input = format!("breaking {LEARN_SIZE}\n");
-                self.verifier
-                    .compute(&program, &input, LEARN_TIMEOUT, &|| false)
-            });
+        let input = format!("breaking {LEARN_SIZE}\n");
+        let run = |program: Option<String>| {
+            self.verifier
+                .compute(&program?, &input, LEARN_TIMEOUT, &|| false)
+        };
+        let ran = run(spec.program(invariants, Clauses::Plain))
+            .or_else(|| run(spec.listing_program(invariants)));
         Settled {
             by_lean: ran.as_ref().is_none_or(|ran| ran.code == Some(0)),
             found: ran.map_or_else(Vec::new, |ran| read_breaking(&ran.stdout)),
