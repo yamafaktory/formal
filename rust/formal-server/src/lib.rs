@@ -86,6 +86,7 @@ pub use wire::{
     StepIn,
     TraceRequest,
     TraceResponse,
+    UnsearchedOut,
 };
 
 const COMPARE_BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -266,7 +267,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     info(title = "formal", version = env!("CARGO_PKG_VERSION")),
     paths(health, read_guide, read_guide_topic, open_session, read_session, check_session, compare_session, trace_session, read_proof, close_session),
     components(schemas(
-        BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest, CompareResponse, DepartureOut, Detail, DifferenceOut, FailureOut, IdleOut, NotInductiveOut, ReachedOut, RefutationOut,
+        BoundOut, CacheHitOut, CheckRequest, CheckResponse, CompareOut, CompareRequest, CompareResponse, DepartureOut, Detail, DifferenceOut, FailureOut, IdleOut, NotInductiveOut, ReachedOut, RefutationOut, UnsearchedOut,
         ProofOut, PropertySpecIn, ProvedOut, SessionRequest, SessionResponse, Status, StepIn, TopicOut, TraceRequest, TraceResponse,
     )),
 )]
@@ -372,6 +373,14 @@ fn describe(session: &Session, cache: &ProofCache) -> SessionResponse {
             })
             .collect(),
         vacuous: session.vacuous.clone(),
+        unsearched: session
+            .unsearched
+            .iter()
+            .map(|lost| UnsearchedOut {
+                id: lost.id.clone(),
+                why: lost.to_string(),
+            })
+            .collect(),
         bounded: session.bounded.iter().map(bound_out).collect(),
         not_inductive: session
             .not_inductive

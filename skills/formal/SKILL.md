@@ -51,6 +51,7 @@ Each line of the answer is one thing to do:
 
 - `✓` holds. Leave it.
 - `✗ … refuted` comes with a counterexample. Run it on the real code. Either the code is wrong, or the spec is. Never weaken a property only to make it pass.
+- `not searched for a counterexample` means that the search gave no answer, so nothing says that the property is true. Read the property again before you write a proof.
 - `maybe vacuous` means that a hypothesis failed on each input the search drew. For each part of the property that has hypotheses, name one input that meets them. The parts of a case split need different inputs. A part that no input reaches proves nothing: correct that part.
 - `inputs too few` names a change to the model that gives the same answers on every input formal tried. formal also searches 1,000 larger inputs for one that tells the change apart, when that search finishes in 30 seconds. Add an input where the change answers differently, when you know one.
 - `too weak` names a change to the model that the property still accepts. The inputs tell that change apart, so the comparison with the code already rejects it on those inputs. Strengthen the property only when it must rule the change out on every input. Otherwise leave it.

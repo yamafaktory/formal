@@ -359,6 +359,8 @@ pub struct Session {
     pub refuted: Vec<Refutation>,
     /// The properties of the Lean spec where a hypothesis failed on each input the search drew.
     pub vacuous: Vec<String>,
+    /// The properties of the Lean spec the search did not answer.
+    pub unsearched: Vec<Unsearched>,
     /// The invariants the bounded check found to hold in every state up to its depth, and the
     /// liveness properties that held on a walk that reached every state.
     pub bounded: Vec<Bound>,
@@ -451,6 +453,7 @@ struct Checked {
     evaluated: Vec<Evaluated>,
     refuted: Vec<Refutation>,
     vacuous: Vec<String>,
+    unsearched: Vec<Unsearched>,
     not_inductive: Vec<NotInductive>,
     inductive_together: Vec<String>,
     walked: Walked,
@@ -1047,6 +1050,26 @@ pub struct Found {
     pub refuted: Vec<Refutation>,
     /// The properties where a hypothesis failed on each input it drew.
     pub vacuous: Vec<String>,
+    /// The properties it did not answer.
+    pub unsearched: Vec<Unsearched>,
+}
+
+/// A property that the search for a counterexample did not answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unsearched {
+    /// The property, as `<namespace>.<name>`.
+    pub id: String,
+    /// What Lean said when it could not run the search. Nothing when the search ran out of time.
+    pub said: Option<String>,
+}
+
+impl std::fmt::Display for Unsearched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.said {
+            None => write!(f, "not searched for a counterexample: Lean ran out of time"),
+            Some(said) => write!(f, "not searched for a counterexample: {said}"),
+        }
+    }
 }
 
 fn exploration_timeout(budget: u32) -> Duration {
@@ -1837,27 +1860,57 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
         match found {
             Some(Answer::Refuted(refutation)) => answer.refuted.push(refutation),
             Some(Answer::Vacuous) => answer.vacuous.push(id.clone()),
-            _ => {}
+            Some(Answer::OutOfTime) => answer.unsearched.push(Unsearched {
+                id: id.clone(),
+                said: None,
+            }),
+            Some(Answer::Untested { said }) => answer.unsearched.push(Unsearched {
+                id: id.clone(),
+                said: Some(said),
+            }),
+            Some(Answer::Unrefuted | Answer::Silent) | None => {}
         }
     }
     answer
 }
 
 /// The answer of each search under `keys`, from the cache or from one Lean run of the file
-/// `search` builds for those the cache misses. Only an answer Lean gave is cached.
+/// `search` builds for those the cache misses. An answer Lean gave is cached, and a search that
+/// ran out of time is not run again for an hour.
 fn searched<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
     keys: &[String],
     search: impl FnOnce(&[usize]) -> Search,
 ) -> Vec<Option<Answer>> {
-    let mut found: Vec<Option<Answer>> = keys.iter().map(|key| cache.load(key)).collect();
+    let late = |key: &str| sha256_hex(&format!("lean-spec-search-late:{key}"));
+    let mut found: Vec<Option<Answer>> = keys
+        .iter()
+        .map(|key| cache.load(key).or_else(|| fresh(cache, &late(key))))
+        .collect();
     let missing: Vec<usize> = (0..keys.len()).filter(|&at| found[at].is_none()).collect();
     if missing.is_empty() {
         return found;
     }
     let search = search(&missing);
-    let said = verifier.verify(&search.lean_code, None).said();
+    let result = verifier.verify(&search.lean_code, None);
+    if result
+        .first_error()
+        .is_some_and(|error| error.data == "timeout")
+    {
+        for at in missing {
+            found[at] = Some(kept(
+                cache,
+                &late(&keys[at]),
+                Settled {
+                    found: Answer::OutOfTime,
+                    by_lean: false,
+                },
+            ));
+        }
+        return found;
+    }
+    let said = result.said();
     for (at, answer) in missing.into_iter().zip(read_search(&search, &said)) {
         if answer != Answer::Silent {
             cache.save(&keys[at], &answer);
@@ -2689,6 +2742,7 @@ impl Sessions {
         let Found {
             refuted: searched,
             vacuous,
+            unsearched,
         } = found.into_inner().expect(ran);
         let searched: Vec<Refutation> = searched
             .into_iter()
@@ -2699,6 +2753,10 @@ impl Sessions {
             .into_iter()
             .filter(|id| refuted.iter().all(|known| known.id != *id))
             .filter(|id| walked.bounded.iter().all(|held| held.id != *id))
+            .collect();
+        let unsearched: Vec<Unsearched> = unsearched
+            .into_iter()
+            .filter(|lost| refuted.iter().all(|known| known.id != lost.id))
             .collect();
         let (not_inductive, inductive_together) =
             induct(verifier, cache, &spec, &walked.bounded, &refuted);
@@ -2719,6 +2777,7 @@ impl Sessions {
                     evaluated,
                     refuted,
                     vacuous,
+                    unsearched,
                     not_inductive,
                     inductive_together,
                     walked,
@@ -2764,6 +2823,7 @@ impl Sessions {
             evaluated,
             refuted,
             vacuous,
+            unsearched,
             not_inductive,
             inductive_together,
             walked,
@@ -2783,6 +2843,7 @@ impl Sessions {
             evaluated,
             refuted,
             vacuous,
+            unsearched,
             bounded: walked.bounded,
             not_inductive,
             inductive_together,

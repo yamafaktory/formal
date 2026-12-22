@@ -498,7 +498,10 @@ a reason.
 with Plausible, one property per line, and reads Lean's answer on that line. The file
 defines a `Testable` instance for `∀ x ∈ l`, and draws half of the values of each type
 the spec lists `<Type>.samples` for from that list. formal runs it when the session
-opens and caches each answer Lean gave. A refuted property stays work.
+opens and caches each answer Lean gave. A refuted property stays work. `read_search` counts only
+Plausible's own wording as "nothing found". Any other text on the line is `Answer::Untested`. A run
+that ends at its time limit is `Answer::OutOfTime`, which the cache keeps for an hour. Both reach
+`Session::unsearched`.
 
 `formal check` also searches the goals a failed proof leaves. Lean's text of a goal drops the types
 of its coercions and numerals, so `LeanSpec::typed_goals` runs the proof again with both printed.

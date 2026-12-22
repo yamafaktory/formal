@@ -920,6 +920,8 @@ def withSamples {α : Type} [Arbitrary α] (samples : List α) : Gen α :=
 
 end FormalRefute";
 
+const UNREFUTED_MARK: &str = "Unable to find a counter-example";
+
 const COUNTEREXAMPLE_MARK: &str = "Found a counter-example!";
 
 const GAVE_UP_MARK: &str =
@@ -1336,6 +1338,13 @@ pub enum Answer {
     Refuted(Refutation),
     /// A hypothesis failed on each input the search drew.
     Vacuous,
+    /// Lean ran out of time, so nothing is known.
+    OutOfTime,
+    /// Lean could not run the search.
+    Untested {
+        /// The first line of what Lean said.
+        said: String,
+    },
 }
 
 /// A proof by induction, and the lines where its theorems start.
@@ -5288,10 +5297,14 @@ pub fn read_search(search: &Search, said: &[(u32, String)]) -> Vec<Answer> {
                 Answer::Refuted(found)
             } else if on_line.iter().any(|data| data.starts_with(GAVE_UP_MARK)) {
                 Answer::Vacuous
-            } else if on_line.is_empty() {
-                Answer::Silent
-            } else {
+            } else if on_line.iter().any(|data| data.starts_with(UNREFUTED_MARK)) {
                 Answer::Unrefuted
+            } else {
+                on_line
+                    .first()
+                    .map_or(Answer::Silent, |data| Answer::Untested {
+                        said: data.lines().next().unwrap_or_default().to_string(),
+                    })
             }
         })
         .collect()
@@ -6935,6 +6948,22 @@ mod tests {
         assert_eq!(
             read_search(&search, &said[1..3]),
             [Answer::Silent, Answer::Unrefuted, Answer::Silent]
+        );
+    }
+
+    #[test]
+    fn a_search_line_where_lean_reports_an_error_is_not_read_as_nothing_found() {
+        let spec = parse(SEARCHED).expect("it parses");
+        let search = spec.search(&["Demo.double_mono"]);
+        let said = [(
+            search.lines[0].1,
+            "Failed to create a `testable` instance for `p`.\nWhat to do:".to_string(),
+        )];
+        assert_eq!(
+            read_search(&search, &said),
+            [Answer::Untested {
+                said: "Failed to create a `testable` instance for `p`.".to_string()
+            }]
         );
     }
 

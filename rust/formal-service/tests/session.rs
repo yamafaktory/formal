@@ -49,6 +49,7 @@ use formal_service::{
         Sessions,
         accepted_key,
         dead_ends,
+        search,
     },
 };
 use support::Shared;
@@ -2095,6 +2096,48 @@ mod searching {
         let search_file = spec
             .search(&["Demo.double_odd", "Demo.double_mono"])
             .lean_code;
+        let searches = fake
+            .seen
+            .lock()
+            .iter()
+            .filter(|code| **code == search_file)
+            .count();
+        assert_eq!(searches, 1);
+    }
+
+    #[test]
+    fn a_search_that_ran_out_of_time_is_said_and_not_run_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let fake = Fake {
+            result: Some(LeanResult {
+                errors: vec![LeanError {
+                    severity: "error".to_string(),
+                    data: "timeout".to_string(),
+                    line: Some(0),
+                    col: Some(0),
+                    pos: None,
+                }],
+                ..LeanResult::default()
+            }),
+            ..Fake::default()
+        };
+        let search_file = spec
+            .search(&["Demo.double_odd", "Demo.double_mono"])
+            .lean_code;
+        for _ in 0..2 {
+            let found = search(&fake, &cache, &spec);
+            let lost: Vec<(&str, bool)> = found
+                .unsearched
+                .iter()
+                .map(|lost| (lost.id.as_str(), lost.said.is_none()))
+                .collect();
+            assert_eq!(
+                lost,
+                [("Demo.double_odd", true), ("Demo.double_mono", true)]
+            );
+        }
         let searches = fake
             .seen
             .lock()

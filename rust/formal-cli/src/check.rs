@@ -317,6 +317,16 @@ fn passed(session: &Session, comparison: &Comparison) -> bool {
     session.complete() && compared
 }
 
+/// The line that says why the search gave no answer on `id`. An error of Lean matters only when
+/// nothing else settled the property.
+fn unsearched(session: &Session, id: &str) -> Option<String> {
+    let lost = session.unsearched.iter().find(|lost| lost.id == id)?;
+    let settled = session.verified.contains_key(id)
+        || session.bounded.iter().any(|bound| bound.id == id)
+        || session.stopped.iter().any(|stopped| stopped.id == id);
+    (lost.said.is_none() || !settled).then(|| format!("  {lost}"))
+}
+
 fn render(
     session: &Session,
     outcomes: &[Outcome],
@@ -335,6 +345,7 @@ fn render(
                 "  maybe vacuous: on each input the search drew, a hypothesis failed".to_string(),
             );
         }
+        lines.extend(unsearched(session, id));
         advise(&session.too_weak, id, &mut lines);
         if let Some(bound) = session.bounded.iter().find(|bound| bound.id == id) {
             lines.push(if id.ends_with(".always") {
@@ -816,6 +827,7 @@ mod tests {
         Reached,
         Stop,
         Stopped,
+        Unsearched,
     };
 
     use super::*;
@@ -856,6 +868,7 @@ mod tests {
             evaluated: Vec::new(),
             refuted: Vec::new(),
             vacuous: Vec::new(),
+            unsearched: Vec::new(),
             bounded: Vec::new(),
             not_inductive: Vec::new(),
             inductive_together: Vec::new(),
@@ -992,6 +1005,26 @@ mod tests {
              1 of 1 properties hold"
         );
         assert!(passed(&session, &Comparison::default()));
+    }
+
+    #[test]
+    fn a_lost_search_is_said_and_an_untestable_property_only_when_nothing_settles_it() {
+        let lost = |verified: bool, said: Option<&str>| {
+            let mut session = session(&["R.p"]);
+            if verified {
+                session.verified.insert("R.p".to_string(), String::new());
+            }
+            session.unsearched.push(Unsearched {
+                id: "R.p".to_string(),
+                said: said.map(ToString::to_string),
+            });
+            render(&session, &[], &Comparison::default(), None, &[], None)
+        };
+        let line = "  not searched for a counterexample: ";
+        assert!(lost(true, None).contains(&format!("{line}Lean ran out of time\n")));
+        assert!(lost(false, None).contains(&format!("{line}Lean ran out of time\n")));
+        assert!(lost(false, Some("no instance")).contains(&format!("{line}no instance\n")));
+        assert!(!lost(true, Some("no instance")).contains(line));
     }
 
     #[test]
