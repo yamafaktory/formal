@@ -1530,12 +1530,7 @@ fn a_constant_in_a_large_tree_meets_the_default_of_each_leaf() {
     let Some(runner) = runner() else {
         return;
     };
-    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
-    let sum = constants
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(" + ");
+    let (constants, sum) = sixteen_constants();
     let inputs = inputs_of(
         &runner,
         "namespace L\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | add (l r : E)\n  | sub (l r : E)\n  | mul (l r : E)\n  | div (l r : E)\n  | lt (l r : E)\n  | letE (s : String) (v b : E)\n  | ite (c t e : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n",
@@ -1557,27 +1552,106 @@ fn a_constant_in_a_large_tree_meets_the_default_of_each_leaf() {
     }
 }
 
+fn sixteen_constants() -> (Vec<i64>, String) {
+    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
+    let shown: Vec<String> = constants.iter().map(i64::to_string).collect();
+    (constants, shown.join(" + "))
+}
+
+#[test]
+fn a_constant_in_a_recursive_type_meets_each_shape_beside_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let code = ["a", "t", "o", "l", "r", "p"]
+        .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
+        .concat();
+    let inputs = inputs_of(
+        &runner,
+        "namespace M\n\nmutual\ninductive A where\n  | stop\n  | mk (x : Int) (b : B)\ninductive B where\n  | b1\n  | b2\n  | b3\n  | b4\n  | b5\n  | b6\n  | more (a : A)\nend\n\ninductive T where\n  | t1\n  | t2\n  | t3\n  | t4\n  | t5\n  | t6\n  | node (x : Int) (cs : List T)\n\ninductive O where\n  | k1\n  | k2\n  | k3\n  | k4\n  | k5\n  | opt (o : Option O) (x : Int)\n\ninductive L where\n  | num (n : Int)\n  | lim (x : Int) (lo hi : L)\n\ninductive P where\n  | p1\n  | p2\n  | both (x : Int) (lo hi : List P)\n\nabbrev OI := Option Int\n\nstructure R where\n  x : Int\n  lo : OI\n  hi : OI\n\n/-- code: m.rs a -/\ndef a (_ : A) : Int := 0\n\ndef a.inputs : List A := []\n\n/-- code: m.rs t -/\ndef t (_ : T) : Int := 0\n\ndef t.inputs : List T := []\n\n/-- code: m.rs o -/\ndef o (_ : O) : Int := 0\n\ndef o.inputs : List O := []\n\n/-- code: m.rs l -/\ndef l (_ : L) : Int := 0\n\ndef l.inputs : List L := []\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend M\n",
+        &code,
+    );
+    let [mutual, listed, optional, twice, pairs, lists] = &inputs[..] else {
+        panic!("six functions are evaluated");
+    };
+    let mut missing = Vec::new();
+    for constant in constants {
+        let mut expect = |inputs: &[serde_json::Value], shape: serde_json::Value| {
+            if !inputs.contains(&shape) {
+                missing.push(shape.to_string());
+            }
+        };
+        for k in 1..=6 {
+            expect(
+                mutual,
+                serde_json::json!({"mk": {"x": constant, "b": format!("b{k}")}}),
+            );
+            expect(
+                listed,
+                serde_json::json!({"node": {"x": constant, "cs": [format!("t{k}")]}}),
+            );
+        }
+        for k in 1..=5 {
+            expect(
+                optional,
+                serde_json::json!({"opt": {"o": format!("k{k}"), "x": constant}}),
+            );
+        }
+        let mut differs = |met: bool, what: &str| {
+            if !met {
+                missing.push(format!("{constant} {what}"));
+            }
+        };
+        let lims = || twice.iter().map(|l| &l["lim"]).filter(|l| l.is_object());
+        differs(
+            lims().any(|l| l["x"] == constant && l["lo"] != l["hi"]),
+            "in x next to unequal subtrees",
+        );
+        differs(
+            lists
+                .iter()
+                .map(|p| &p["both"])
+                .any(|p| p["x"] == constant && p["lo"] != p["hi"]),
+            "in x next to unequal lists",
+        );
+        for (one, other) in [("lo", "hi"), ("hi", "lo")] {
+            differs(
+                lims().any(|l| l[one]["num"]["n"] == constant && l[other]["num"]["n"] == -1),
+                &format!("in {one} next to -1"),
+            );
+            differs(
+                pairs
+                    .iter()
+                    .any(|r| r["x"] == constant && r[one].is_null() && !r[other].is_null()),
+                &format!("next to only {other}"),
+            );
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {:#?}",
+        missing.len(),
+        &missing[..missing.len().min(12)]
+    );
+}
+
 #[test]
 fn a_constant_meets_a_numeric_parameter_each_recursive_constructor_and_unequal_options() {
     let Some(runner) = runner() else {
         return;
     };
-    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
-    let sum = constants
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(" + ");
-    let code = ["vec", "q", "r", "e"]
+    let (constants, sum) = sixteen_constants();
+    let code = ["vec", "q", "r"]
         .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
         .concat();
     let evaluated = evaluated_of(
         &runner,
-        "namespace G\n\nstructure Vec (n : Nat) where\n  x : Int\n  y : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec 2) : Int := 0\n\ndef vec.inputs : List (Vec 2) := []\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure Q where\n  e : E\n  x : Int\n\n/-- code: m.rs q -/\ndef q (_ : Q) : Int := 0\n\ndef q.inputs : List Q := []\n\nstructure R where\n  lo : Option Int\n  hi : Option Int\n  x : Int\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\n/-- code: m.rs e -/\ndef e (_ : E) : Int := 0\n\ndef e.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend G\n",
+        "namespace G\n\nstructure Vec (n : Nat) where\n  x : Int\n  y : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec 2) : Int := 0\n\ndef vec.inputs : List (Vec 2) := []\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure Q where\n  e : E\n  x : Int\n\n/-- code: m.rs q -/\ndef q (_ : Q) : Int := 0\n\ndef q.inputs : List Q := []\n\nstructure R where\n  lo : Option Int\n  hi : Option Int\n  x : Int\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend G\n",
         &code,
     );
-    let [vec, q, r, e] = &evaluated[..] else {
-        panic!("four functions are evaluated");
+    let [vec, q, r] = &evaluated[..] else {
+        panic!("three functions are evaluated");
     };
     assert_eq!(vec.unseeded, Vec::<String>::new());
     let mut missing = Vec::new();
@@ -1623,8 +1697,6 @@ fn a_constant_meets_a_numeric_parameter_each_recursive_constructor_and_unequal_o
         missing.len(),
         &missing[..missing.len().min(8)]
     );
-    let far = |n: i64| (17..=90).contains(&n);
-    assert!(e.inputs.iter().flat_map(leaves).any(far), "a large number");
 }
 
 #[test]
@@ -1632,12 +1704,7 @@ fn a_constant_in_a_heavy_tree_meets_a_negative_number_near_it() {
     let Some(runner) = runner() else {
         return;
     };
-    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
-    let sum = constants
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(" + ");
+    let (constants, sum) = sixteen_constants();
     let inputs = inputs_of(
         &runner,
         "namespace L\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | bool (b : Bool)\n  | add (l r : E)\n  | sub (l r : E)\n  | mul (l r : E)\n  | div (l r : E)\n  | lt (l r : E)\n  | letE (s : String) (v b : E)\n  | ite (c t e : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n",

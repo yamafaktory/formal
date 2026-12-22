@@ -211,8 +211,7 @@ defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what t
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
 fields, and draws a recursive type to a depth of 4: `formalArbitrary` bounds the generator of the
 type before a type that holds it derives its own. It draws no number
-past 16 there, because a power or a list of lists multiplies the sizes. One draw in four is one level
-deep and holds larger numbers, unless the type reaches a list, an array or another recursive type. A
+past 16 there, because a power or a list of lists multiplies the sizes. A
 type that recurses through a list or through a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
 there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
 function on a type that gets no JSON, and names the type. When Lean rejects the edges or the seeds
@@ -221,8 +220,11 @@ it. So never drop the answer of `tried` there. `tried` turns
 `Elab.async` off, because Lean otherwise reports a compile error after `tried` answers.
 `Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 32 times,
 as many as the part of the type that needs the most (`Edges.passes`). A type counts the lists of the
-types it holds (`FormalDraw.held`), and two more passes when it holds the same option or list twice,
-so that one is empty while the other is not.
+types it holds (`FormalDraw.held`), and three more passes when it holds the same option or list twice,
+so that one is empty while the other is not. The values of a recursive constructor come last in
+`Edges.beside`, after the first `Edges.plain` ones. A field that leads back to the type takes the
+plain ones alone (`FormalDraw.within`), and one more pass when the constructor holds that field type
+twice.
 Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
 caps those lists. So any rule on what a constant must meet belongs in `Edges.beside`:
 - a scalar lists its default, a positive value and a negative one
