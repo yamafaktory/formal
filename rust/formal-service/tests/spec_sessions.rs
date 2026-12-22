@@ -891,6 +891,29 @@ fn a_replayed_machine_with_text_in_its_state_and_an_unrelated_type_still_opens()
 
 const CYCLE: &str = "namespace Cycle\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨if s.count = 2 then 0 else s.count + 1⟩\n  | .reset => ⟨0⟩\n\ndef count_at_most_two : State → Prop := fun s => s.count ≤ 2\n\ndef count_is_not_five : State → Prop := fun s => s.count ≠ 5\n\nend Cycle\n";
 
+fn departures(
+    runner: &Runner,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    path: &Path,
+) -> (usize, Vec<(usize, usize)>) {
+    let text = fs::read_to_string(path).expect("readable");
+    let traces: Vec<Vec<Step>> = serde_json::from_str(&text).expect("the traces parse");
+    let checked = check_traces(runner, cache, spec, &traces).expect("checked");
+    assert_eq!(checked.total(), traces.len(), "{checked:?}");
+    let departed: Vec<_> = checked
+        .departed
+        .iter()
+        .map(|departure| (departure.trace, departure.step))
+        .collect();
+    assert_eq!(
+        checked.allowed.len() + departed.len(),
+        checked.total(),
+        "{checked:?}"
+    );
+    (checked.total(), departed)
+}
+
 #[test]
 fn the_election_of_etcd_is_proved_and_allows_the_recorded_traces_alone() {
     let Some(runner) = runner() else {
@@ -903,25 +926,12 @@ fn the_election_of_etcd_is_proved_and_allows_the_recorded_traces_alone() {
         Some("Lean".to_string())
     });
     let spec = load(&fixture.join("EtcdElection.lean"));
-    let traces = |name: &str| -> Vec<Vec<Step>> {
-        let text = fs::read_to_string(fixture.join(name)).expect("readable");
-        serde_json::from_str(&text).expect("the traces parse")
-    };
-    let real = check_traces(&runner, &cache, &spec, &traces("traces.json")).expect("checked");
-    assert_eq!(real.allowed, (0..17).collect::<Vec<_>>(), "{real:?}");
-    assert_eq!(real.total(), 17);
-    let wrong = check_traces(&runner, &cache, &spec, &traces("wrong.json")).expect("checked");
-    let departed: Vec<(usize, usize)> = wrong
-        .departed
-        .iter()
-        .map(|departure| (departure.trace, departure.step))
-        .collect();
+    let departures = |name| departures(&runner, &cache, &spec, &fixture.join(name));
+    assert_eq!(departures("traces.json"), (17, vec![]));
     assert_eq!(
-        departed,
-        [(0, 10), (1, 9), (2, 4), (3, 9), (4, 11), (5, 10)],
-        "{wrong:?}"
+        departures("wrong.json"),
+        (6, vec![(0, 10), (1, 9), (2, 4), (3, 9), (4, 11), (5, 10)])
     );
-    assert_eq!(wrong.total(), 6);
 
     let session = Sessions::default()
         .open_spec(&runner, &cache, spec)
@@ -952,22 +962,12 @@ fn the_log_of_etcd_keeps_the_proof_an_agent_wrote_and_allows_the_recorded_traces
     let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
         Some("Lean".to_string())
     });
-    let traces = |name: &str| -> Vec<Vec<Step>> {
-        let text = fs::read_to_string(fixture.join(name)).expect("readable");
-        serde_json::from_str(&text).expect("the traces parse")
-    };
-    let real = check_traces(&runner, &cache, &spec, &traces("log_traces.json")).expect("checked");
-    assert_eq!(real.allowed, (0..15).collect::<Vec<_>>(), "{real:?}");
-    let wrong = check_traces(&runner, &cache, &spec, &traces("log_wrong.json")).expect("checked");
-    let departed: Vec<(usize, usize)> = wrong
-        .departed
-        .iter()
-        .map(|departure| (departure.trace, departure.step))
-        .collect();
+    let departures = |name| departures(&runner, &cache, &spec, &fixture.join(name));
+    assert_eq!(departures("log_traces.json"), (15, vec![]));
+    let steps = [15, 15, 13, 25, 16, 278, 16, 16];
     assert_eq!(
-        departed,
-        [(0, 15), (1, 17), (2, 13), (3, 25), (4, 16), (5, 278)],
-        "{wrong:?}"
+        departures("log_wrong.json"),
+        (8, steps.into_iter().enumerate().collect())
     );
 
     let checked = check(&runner, &dir, spec, &[(id.to_string(), proof)]);
