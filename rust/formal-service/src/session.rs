@@ -640,6 +640,8 @@ impl Session {
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
+        self.unsearched
+            .retain(|lost| !self.refuted.iter().any(|refuted| refuted.id == lost.id));
         self.accept(checker, cache, &proved);
         proved
     }
@@ -1860,17 +1862,18 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     let (found, lost) = if fresh::<Vec<String>>(cache, &late).is_some() {
         (known(cache, &keys), NoAnswer::Time)
     } else {
-        searched(verifier, cache, &keys, |missing| {
+        let answered = searched(verifier, cache, &keys, |missing| {
             let ids: Vec<&str> = missing
                 .iter()
                 .map(|&at| spec.properties[at].as_str())
                 .collect();
             spec.search(&ids)
-        })
+        });
+        if answered.1 == NoAnswer::Time {
+            unsettled(cache, &late);
+        }
+        answered
     };
-    if lost == NoAnswer::Time {
-        unsettled(cache, &late);
-    }
     let mut answer = Found::default();
     for (id, found) in spec.properties.iter().zip(found) {
         let why = match found {

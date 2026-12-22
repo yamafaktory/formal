@@ -55,6 +55,7 @@ pub const COMPARE_MARK: &str = "formal-compare";
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
 const TRACE_IMPORT: &str = "FormalTrace";
+const SEARCHABLE: &str = "open scoped FormalRefute in #formal_searchable";
 
 const DRAW_IMPORT: &str = "Plausible";
 
@@ -999,7 +1000,7 @@ pub struct LeanSpec {
     tail: String,
     ranges: BTreeMap<Vec<String>, Vec<Cut>>,
     unbounded: BTreeSet<String>,
-    searchable: Vec<String>,
+    searchable: bool,
 }
 
 /// A declaration the key of another property can leave out: where it starts and ends in the
@@ -1965,47 +1966,6 @@ fn definitions<'a>(code: &'a str, blocks: &[(String, usize, usize)]) -> HashMap<
         .collect()
 }
 
-/// What the search adds after the spec: random values of the types it defines, and a definition of
-/// each condition that Lean may unfold to decide it.
-fn searchable(
-    code: &str,
-    blocks: &[(String, usize, usize)],
-    namespace: &str,
-    draws: bool,
-) -> Vec<String> {
-    static CONDITION: OnceLock<Regex> = OnceLock::new();
-    let types = if draws {
-        captured_in_block(declared_type_pattern(), code, blocks)
-    } else {
-        Vec::new()
-    };
-    let conditions = pattern(&CONDITION, || {
-        format!(
-            r"{COMMAND_START}{DEFINITION}({IDENTIFIER})\s*([({{\[:][^=|]*?)\bProp\s*(?::=|\n\s*\|)"
-        )
-    });
-    let mut lines = deriving(
-        &types,
-        &derived(code, &types, namespace),
-        &["Repr", "Plausible.Shrinkable", "Plausible.Arbitrary"],
-        "",
-        namespace,
-    );
-    lines.extend(
-        conditions
-            .captures_iter(code)
-            .filter(|found| {
-                found[2].trim() != ":"
-                    && in_block(blocks, found.get(1).map_or(0, |name| name.start()))
-            })
-            .map(|found| format!(
-                    "set_option allowUnsafeReducibility true in attribute [reducible] {namespace}.{}",
-                    &found[1]
-                )),
-    );
-    lines
-}
-
 fn deriving(
     types: &[String],
     derived: &[(String, String)],
@@ -2030,6 +1990,28 @@ fn deriving(
                 })
         })
         .collect()
+}
+
+/// Whether the specs hold a condition or a type that the search needs an instance for, beyond the
+/// properties, the invariants and the types that the machine already brings.
+fn searchable(parts: &[(PathBuf, String)], machine: Option<&Machine>) -> bool {
+    static PROPOSITION: OnceLock<Regex> = OnceLock::new();
+    static STATED: OnceLock<Regex> = OnceLock::new();
+    let proposition = pattern(&PROPOSITION, || r"\bProp\b".to_string());
+    let stated = pattern(&STATED, || {
+        format!(r"{COMMAND_START}{DEFINITION}{IDENTIFIER}\s*:\s*Prop\s*:=")
+    });
+    let (mut conditions, mut types) = (0, 0);
+    for (_, text) in parts
+        .iter()
+        .filter(|(path, _)| !path.starts_with(LIBRARY_PATH))
+    {
+        let code = without_strings(text);
+        conditions += proposition.find_iter(&code).count() - stated.find_iter(&code).count();
+        types += declared_type_pattern().find_iter(&code).count();
+    }
+    conditions > machine.map_or(0, |machine| machine.invariants.len())
+        || types > machine.map_or(0, |machine| machine.types.len())
 }
 
 fn in_block(blocks: &[(String, usize, usize)], at: usize) -> bool {
@@ -2907,12 +2889,6 @@ impl LeanSpec {
         if properties.is_empty() {
             return Err(SpecError::NoLeanProperties(path.to_path_buf()));
         }
-        let searchable = searchable(
-            &masked,
-            &blocks,
-            &namespace,
-            machine.is_none() || running.is_some(),
-        );
         let compared = compared_functions(path, text, &namespace, &defined, running)?;
         let sampled = sampled_types(&defined);
         let imported = imported_specs(path, &blank)?;
@@ -2921,6 +2897,7 @@ impl LeanSpec {
             .cloned()
             .chain(std::iter::once((path.to_path_buf(), blank.clone())))
             .collect();
+        let searchable = searchable(&parts, machine.as_ref());
         let tail = running
             .map(|machine| format!("\n{}\n", machine.definitions(&namespace)))
             .unwrap_or_default();
@@ -3587,12 +3564,7 @@ impl LeanSpec {
                 tail: String::new(),
                 ranges: BTreeMap::new(),
                 unbounded: BTreeSet::new(),
-                searchable: self
-                    .searchable
-                    .iter()
-                    .chain(&other.searchable)
-                    .cloned()
-                    .collect(),
+                searchable: self.searchable || other.searchable,
             },
             pairs,
         })
@@ -3794,6 +3766,10 @@ impl LeanSpec {
     fn line_key(&self, line: &str) -> String {
         let helpers = std::iter::once(SEARCH_HELPERS.to_string())
             .chain(self.derived())
+            .chain(
+                self.searchable
+                    .then(|| format!("{TRACE_SOURCE}\n{SEARCHABLE}")),
+            )
             .chain(self.folded().map(|fold| format!("{TRACE_SOURCE}\n{fold}")))
             .collect::<Vec<_>>()
             .join("\n");
@@ -3842,8 +3818,13 @@ impl LeanSpec {
             )
         })
     }
+
     fn derived(&self) -> Vec<String> {
-        self.searchable.clone()
+        self.deriving(
+            self.machine.as_ref().filter(|machine| machine.runs()),
+            &["Repr", "Plausible.Shrinkable", "Plausible.Arbitrary"],
+            "",
+        )
     }
 
     fn exploration_of(
@@ -4347,8 +4328,10 @@ impl LeanSpec {
     fn plausible_prelude(&self, extra: &[&str]) -> Vec<String> {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
+        let instances = self.searchable.then_some(TRACE_IMPORT);
         let mut lines = import_lines(
             std::iter::once(SEARCH_IMPORT)
+                .chain(instances.filter(|import| !extra.contains(import)))
                 .chain(extra.iter().copied())
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
@@ -4356,6 +4339,7 @@ impl LeanSpec {
         lines.extend(SEARCH_HELPERS.split('\n').map(str::to_string));
         let namespace = &self.namespace;
         lines.extend(self.derived());
+        lines.extend(self.searchable.then(|| SEARCHABLE.to_string()));
         lines.extend(self.sampled.iter().map(|sampled| {
             format!(
                 "open {namespace} in instance (priority := high) : Plausible.Arbitrary {sampled} := \
@@ -8984,25 +8968,22 @@ mod tests {
     }
 
     #[test]
-    fn a_search_draws_the_types_of_a_spec_and_opens_its_conditions() {
-        let text = "namespace Demo\n\nstructure Pair where\n  a : Nat\n  deriving Repr\n\ndef small (p : Pair) : Prop := p.a < 3\n\ndef near : Nat → Nat → Prop\n  | a, b => a = b\n\ndef twice (n : Nat) : Nat := n + n\n\ndef p : Prop := ∀ q : Pair, small q\n\nend Demo\n";
-        let file = parse(text)
+    fn a_search_asks_lean_for_instances_only_when_the_spec_brings_a_type_or_a_condition() {
+        let asks = |body: &str| {
+            parse(&format!(
+                "namespace Demo\n\n{body}def p : Prop := ∀ n : Nat, n = n\n\nend Demo\n"
+            ))
             .expect("it parses")
             .search(&["Demo.p"])
-            .lean_code;
-        let added: Vec<&str> = file
-            .lines()
-            .filter(|line| line.contains("deriving instance") || line.contains("[reducible]"))
-            .collect();
-        let opened = "set_option allowUnsafeReducibility true in attribute [reducible] Demo.";
-        assert_eq!(
-            added,
-            [
-                "deriving instance Plausible.Shrinkable for Demo.Pair".to_string(),
-                "deriving instance Plausible.Arbitrary for Demo.Pair".to_string(),
-                format!("{opened}small"),
-                format!("{opened}near"),
-            ]
-        );
+            .lean_code
+            .contains("#formal_searchable")
+        };
+        assert!(!asks(""));
+        assert!(!asks("def twice (n : Nat) : Nat := n + n\n\n"));
+        assert!(asks("structure Pair where\n  a : Nat\n\n"));
+        assert!(asks(
+            "def Nat.near (a : Nat) (gap : Nat := 3) : Prop := a < gap\n\n"
+        ));
+        assert!(asks("def near : Nat → Prop := fun n => n < 9\n\n"));
     }
 }

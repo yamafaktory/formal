@@ -43,6 +43,7 @@ use formal_service::{
         Session,
         Sessions,
         Step,
+        Stop,
         TraceCheck,
         TraceError,
         accepted_key,
@@ -326,7 +327,9 @@ fn unsearched(session: &Session, id: &str) -> Option<String> {
         || session.bounded.iter().any(|bound| bound.id == id)
         || session.unreached.iter().any(|bound| bound.id == id)
         || session.symbolic.iter().any(|found| found.id == id)
-        || session.stopped.iter().any(|stopped| stopped.id == id);
+        || session.stopped.iter().any(|stopped| {
+            stopped.id == id && matches!(stopped.stop, Stop::Time(_) | Stop::States(_))
+        });
     (lost.why == NoAnswer::Time || !settled).then(|| format!("  {lost}"))
 }
 
@@ -828,7 +831,6 @@ mod tests {
         Native,
         NoAnswer,
         Reached,
-        Stop,
         Stopped,
         Unsearched,
     };
@@ -1033,6 +1035,26 @@ mod tests {
         );
         assert!(lost(false, NoAnswer::Silent).contains(&format!("{line}printed no answer\n")));
         assert!(!lost(true, error()).contains(line));
+    }
+
+    #[test]
+    fn a_walk_that_gave_no_answer_does_not_hide_a_lost_search() {
+        let shown = |stop: Stop| {
+            let mut session = session(&["R.p"]);
+            session.unsearched.push(Unsearched {
+                id: "R.p".to_string(),
+                why: NoAnswer::Error("no instance".to_string()),
+            });
+            session.stopped.push(Stopped {
+                id: "R.p".to_string(),
+                stop,
+            });
+            render(&session, &[], &Comparison::default(), None, &[], None)
+                .contains("not searched for a counterexample")
+        };
+        assert!(shown(Stop::Unsettled));
+        assert!(shown(Stop::Unwalked(Native::Uncompiled, NoAnswer::Silent)));
+        assert!(!shown(Stop::States(3)));
     }
 
     #[test]

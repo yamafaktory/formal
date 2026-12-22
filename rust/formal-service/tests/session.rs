@@ -2150,6 +2150,45 @@ mod searching {
     }
 
     #[test]
+    fn a_remembered_timeout_is_not_remembered_for_longer_by_a_second_open() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let written = || -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
+            let mut files = vec![dir.path().to_path_buf()];
+            let mut found = Vec::new();
+            while let Some(path) = files.pop() {
+                if path.is_dir() {
+                    files.extend(
+                        std::fs::read_dir(&path)
+                            .expect("the directory reads")
+                            .map(|entry| entry.expect("the entry reads").path()),
+                    );
+                } else {
+                    let changed = path.metadata().and_then(|found| found.modified());
+                    found.push((path, changed.expect("the file has a time")));
+                }
+            }
+            found.sort();
+            found
+        };
+        search(
+            &ending(Some("timeout"), Duration::from_secs(6)),
+            &cache,
+            &spec,
+        );
+        let before = written();
+        assert!(before.len() > 1);
+        std::thread::sleep(Duration::from_millis(20));
+        search(
+            &ending(Some("timeout"), Duration::from_secs(6)),
+            &cache,
+            &spec,
+        );
+        assert_eq!(written(), before);
+    }
+
+    #[test]
     fn a_search_where_lean_died_is_said_and_run_again() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);

@@ -387,6 +387,16 @@ fn every_machine_gets_the_recorded_result() {
                 .collect();
             assert_eq!(found(start, end), want, "{name} {kind}\n{report}");
         }
+        let mut refuted = false;
+        for line in report.lines() {
+            if !line.starts_with(' ') {
+                refuted = line.starts_with('✗');
+            }
+            assert!(
+                !refuted || !line.contains("not searched"),
+                "{name}\n{report}"
+            );
+        }
         let survives: Vec<&str> = report
             .lines()
             .filter_map(|line| line.strip_prefix("  proved for any "))

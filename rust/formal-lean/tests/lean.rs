@@ -855,6 +855,47 @@ fn a_search_decides_a_split_of_a_list_and_a_list_that_does_not_start_with_a_valu
     }
 }
 
+fn refuted_by_the_search(runner: &Runner, text: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Spec.lean");
+    fs::write(&path, text).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+    let search = spec.search(&ids);
+    let result = runner.verify(&search.lean_code, None);
+    ids.iter()
+        .zip(read_search(&search, &result.said()))
+        .filter(|(_, answer)| matches!(answer, Answer::Refuted(_)))
+        .map(|(id, _)| (*id).to_string())
+        .collect()
+}
+
+#[test]
+fn a_recursive_type_costs_no_other_property_its_counterexample() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let nested = "namespace NestTrue\n\ninductive Value where\n  | num (n : Nat)\n  | arr (l : List Value)\n\ndef Value.flag : Value → Bool\n  | .num _ => true\n  | .arr _ => true\n\ndef small : Prop := ∀ n : Nat, n < 2\n\ndef flagged : Prop := ∀ v w : Value, v.flag = w.flag\n\nend NestTrue\n";
+    assert_eq!(refuted_by_the_search(&runner, nested), ["NestTrue.small"]);
+    let tree = "namespace Tree\n\ninductive Tree where\n  | leaf (n : Nat)\n  | node (l r : Tree)\n\ndef Tree.size : Tree → Nat\n  | .leaf _ => 1\n  | .node l r => l.size + r.size\n\ndef sized : Prop := ∀ t : Tree, 0 < t.size\n\ndef small : Prop := ∀ n : Nat, n < 5\n\nend Tree\n";
+    assert_eq!(refuted_by_the_search(&runner, tree), ["Tree.small"]);
+}
+
+#[test]
+fn a_condition_keeps_the_instance_its_spec_writes_and_gets_one_otherwise() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let own = "namespace Own\n\ndef covers (a b : Nat) : Prop := ∃ k, b = a + k\n\ninstance (a b : Nat) : Decidable (covers a b) :=\n  decidable_of_iff (a ≤ b) ⟨fun h => ⟨b - a, by omega⟩, fun ⟨_, h⟩ => by omega⟩\n\ndef total : Prop := ∀ a b : Nat, covers a b\n\ndef self : Prop := ∀ a : Nat, covers a a\n\nend Own\n";
+    assert_eq!(refuted_by_the_search(&runner, own), ["Own.total"]);
+    let shapes = "namespace Shapes\n\nstructure Pair where\n  a : Nat\n  b : Nat\n\ndef Pair.ok (p : Pair) : Prop := p.a ≤ p.b\n\ndef near (a : Nat) (gap : Nat := 3) : Prop := a < gap\n\nprivate def hidden (a : Nat) : Prop := a < 4\n\ndef multi\n    (a : Nat)\n    (b : Nat) :\n    Prop :=\n  a < b\n\ndef byMatch : List Nat → Prop\n  | [] => True\n  | x :: xs => x < 5 ∧ byMatch xs\n\ndef arrow : Nat → Prop := fun n => n < 9\n\ndef dotted : Prop := ∀ p : Pair, p.ok\n\ndef defaulted : Prop := ∀ a : Nat, near a\n\ndef privately : Prop := ∀ a : Nat, hidden a\n\ndef lines : Prop := ∀ a b : Nat, multi a b\n\ndef recursion : Prop := ∀ l : List Nat, byMatch l\n\ndef arrowed : Prop := ∀ a : Nat, arrow a\n\nend Shapes\n";
+    assert_eq!(
+        refuted_by_the_search(&runner, shapes),
+        ["dotted", "defaulted", "privately", "lines", "arrowed"]
+            .map(|name| format!("Shapes.{name}"))
+    );
+}
+
 const TICKS: &str = "namespace Ticks\n\ninductive Node where\n  | a\n  | b\n  deriving DecidableEq\n\nstructure State where\n  clock : Node → Nat\n\ninductive Action where\n  | send (i j : Node)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send i j => { s with clock := fun m => if m == i then max (s.clock i) (s.clock j) + 1 else s.clock m }\n\ndef same (s : State) : Prop := s.clock .a = s.clock .a\n\ndef small (s : State) : Prop := s.clock .a < 3\n\nend Ticks\n";
 
 #[test]
