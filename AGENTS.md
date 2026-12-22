@@ -207,7 +207,9 @@ A spec function that names its code in a `code:` line of its doc comment is comp
 with that code. `def <name>.inputs` lists the inputs, and a spec without it is refused.
 `LeanSpec::evaluation` builds one file that prints the inputs and the spec's answers.
 formal runs it when the session opens and caches the answers per spec text. The caller
-runs its code and sends the answers to `POST /session/{id}/compare`. The evaluation
+runs its code and sends the answers to `POST /session/{id}/compare`. `formal check --run` runs a
+shell command for them instead (`Runner::run_code`), in the sandbox. It refuses to run without one
+unless `--run-unconfined` or `FORMAL_SANDBOX=off` says so. The evaluation
 prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 
 `LeanSpec::load` reads the code each `code:` line names, from the directory of the spec upward

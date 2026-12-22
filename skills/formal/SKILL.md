@@ -62,7 +62,7 @@ Each line of the answer is one thing to do:
 - `` `%` with no guard ``, `` `/` with no guard `` and `Nat subtraction stops at 0` mark operations that Lean totalizes. Check what the code does there, and guard the operation or add an input that reaches it.
 - `dead end` under a failed proof names a goal it leaves and values that make the goal false. No tactic proves a false goal. Go back to the step that made it, such as the wrong side of an `∨`, a wrong witness or a lemma that does not fit.
 - `· … no proof` names the file and the theorem to write.
-- `· … compare` gives the inputs. Pass `--inputs inputs.json` to write them to a file. Run the real code on each one, in order, with a script such as the one below. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json`. formal keeps a match while the spec and the file of the code read the same. After a change to either, or to a file the code imports, run the code again.
+- `· … compare` gives the inputs. Pass `--inputs inputs.json` to write them to a file. Run the real code on each one, in order, with a script such as the one below. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json`. Better, let formal run the script: `--run "python answers.py"` gives it the inputs on standard input and reads the answers it prints. That command runs in the sandbox. When it fails there because the code needs the network or files outside the current directory, ask the user before you add `--run-unconfined`. formal keeps a match while the spec and the file of the code read the same. After a change to either, or to a file the code imports, run the code again.
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.
 - `✗ trace … departs at step` means that the real system took a step the model does not allow. Correct the model, or report the bug in the code. Never edit the recorded trace.
 - `one explanation` under a trace names the actions formal chose for steps that log none. Another choice can be the real one.
@@ -72,16 +72,17 @@ Each line of the answer is one thing to do:
 - `not inductive: from … leads to …` names a state where every invariant holds and a step from it that breaks this one. formal does not know whether a run reaches that state. If one does, the property is false. If none does, add an invariant that rules the state out, and check again.
 - `held in every state`, `held in all`, `not settled`, `not reached`, `never changes a state` and `inductive together` concern a state machine: `formal guide machines` explains them.
 
-The script for `ring.py`:
+The script for `ring.py`, saved as `answers.py`. Without `--run`, start it as `python answers.py < inputs.json > answers.json`:
 
 ```python
 import json
+import sys
 
 from ring import wrap
 
-inputs = json.load(open("inputs.json"))
+inputs = json.load(sys.stdin)
 answers = {"Ring.wrap": [wrap(index, size) for index, size in inputs["Ring.wrap"]]}
-json.dump(answers, open("answers.json", "w"))
+json.dump(answers, sys.stdout)
 ```
 
 When the user asks for a second model, or `formal check` suggests one under `inputs too few` and the user agrees, start a fresh agent run with the code and this skill, and without your spec. It writes its own spec, in a namespace of its own, with the same `code:` lines. Then run `formal check Ring.lean --second RingSecond.lean`. formal tries to prove each pair of functions equal, and otherwise searches for an input where they answer apart.

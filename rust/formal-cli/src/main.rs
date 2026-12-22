@@ -87,6 +87,16 @@ enum Action {
         /// The code's answers, as `{"<function>": [answers]}`.
         #[arg(long)]
         answers: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "COMMAND",
+            conflicts_with = "answers",
+            help = "Run this shell command for the code's answers: it reads what --inputs writes from its standard input, and prints what --answers reads"
+        )]
+        run: Option<String>,
+        /// Run that command outside the sandbox, with your files and the network.
+        #[arg(long, requires = "run")]
+        run_unconfined: bool,
         /// Write the inputs of each compared function here, as `{"<function>": [inputs]}`.
         #[arg(long)]
         inputs: Option<PathBuf>,
@@ -250,6 +260,8 @@ fn main() -> ExitCode {
             spec,
             proofs,
             answers,
+            run,
+            run_unconfined,
             inputs,
             trace,
             second,
@@ -259,6 +271,10 @@ fn main() -> ExitCode {
                 spec: &spec,
                 proofs: &proofs,
                 answers: answers.as_deref(),
+                run: run.as_deref().map(|command| check::Command {
+                    command,
+                    confined: !run_unconfined,
+                }),
                 inputs: inputs.as_deref(),
                 trace: trace.as_deref(),
                 second: second.as_deref(),

@@ -169,7 +169,8 @@ impl Sandbox {
     }
 
     /// Whether the sandbox was turned off on purpose.
-    pub(crate) fn turned_off(&self) -> bool {
+    #[must_use]
+    pub fn turned_off(&self) -> bool {
         self.mode == Mode::Off
     }
 
@@ -212,6 +213,18 @@ impl Sandbox {
         dir: &Path,
     ) -> Result<Wrapped, NotInstalled> {
         self.confine(cmd, &[(Access::Read, dir)])
+    }
+
+    pub(crate) fn wrap_code<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        inputs: &Path,
+        dir: &Path,
+    ) -> Result<Wrapped, NotInstalled> {
+        if self.mode != Mode::Off && self.confiner.is_none() {
+            return Err(NotInstalled);
+        }
+        self.confine(cmd, &[(Access::Read, inputs), (Access::Read, dir)])
     }
 
     fn confine<S: AsRef<std::ffi::OsStr>>(

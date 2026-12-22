@@ -288,6 +288,42 @@ pub struct Captured {
     pub timed_out: bool,
 }
 
+/// Why the command that answers for the code gave no answer.
+#[derive(Debug, Error)]
+pub enum CodeError {
+    /// No sandbox can run here, and nobody turned it off.
+    #[error("no sandbox can run here")]
+    NoSandbox,
+    /// The command did not end in time.
+    #[error("it did not end in {} s", .0.as_secs())]
+    TimedOut(Duration),
+    /// The command ended with another exit code than 0.
+    #[error("it ended with {}: {}", ended(*code), last_lines(stderr))]
+    Failed {
+        /// The exit code, or nothing when a signal ended it.
+        code: Option<i32>,
+        /// What it printed as errors.
+        stderr: String,
+    },
+    /// The command could not start.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+const ERROR_LINES: usize = 5;
+
+fn ended(code: Option<i32>) -> String {
+    code.map_or("a signal".to_string(), |code| format!("exit code {code}"))
+}
+
+fn last_lines(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(ERROR_LINES)..].join("\n")
+}
+
 /// Run a command to completion, or kill it when the deadline passes.
 ///
 /// Both pipes are drained on their own threads. A Lean run producing more output
@@ -1226,6 +1262,52 @@ impl Runner {
         self.note_unconfined();
         let env = BTreeMap::from([("FORMAL_INPUT".into(), told.path().into())]);
         run_command_until(&wrapped.argv, dir, &env, timeout, stop).ok()
+    }
+
+    /// Run the shell command that answers for the code, in `dir`, and return what it prints. It
+    /// reads `inputs` from its standard input. It runs in the sandbox, which hides the home
+    /// directory but for `dir`, unless `confined` is false or `FORMAL_SANDBOX` turns the sandbox
+    /// off.
+    ///
+    /// # Errors
+    ///
+    /// The [`CodeError`] that says why the command gave no answer.
+    pub fn run_code(
+        &self,
+        command: &str,
+        inputs: &str,
+        dir: &Path,
+        confined: bool,
+    ) -> Result<String, CodeError> {
+        let given = Builder::new().prefix("formal-inputs-").tempdir()?;
+        let file = given.path().join("inputs.json");
+        std::fs::write(&file, inputs)?;
+        let shell = [
+            OsString::from("/bin/sh"),
+            "-c".into(),
+            format!("{{ {command}\n}} < \"$FORMAL_INPUTS\"").into(),
+        ];
+        let argv = if confined {
+            self.sandbox
+                .wrap_code(&shell, given.path(), dir)
+                .map_err(|_| CodeError::NoSandbox)?
+                .argv
+        } else {
+            shell.to_vec()
+        };
+        let mut env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+        env.insert("FORMAL_INPUTS".into(), file.into());
+        let ran = run_command(&argv, dir, &env, self.timeout)?;
+        if ran.timed_out {
+            return Err(CodeError::TimedOut(self.timeout));
+        }
+        if ran.code == Some(0) {
+            return Ok(ran.stdout);
+        }
+        Err(CodeError::Failed {
+            code: ran.code,
+            stderr: ran.stderr,
+        })
     }
 
     /// Compile `program` now, so that [`Runner::compute`] finds it compiled. Once `stop` is

@@ -1,4 +1,5 @@
 use std::{
+    fmt::Write as _,
     fs,
     path::{
         Path,
@@ -24,6 +25,7 @@ use formal_core::{
 use formal_lean::{
     env::Env,
     logger,
+    run::Runner,
     toolchain::Toolchain,
 };
 use formal_server::AppState;
@@ -77,10 +79,17 @@ const LONGEST_TRACE: usize = 200;
 
 const CHOSEN_SHOWN: usize = 5;
 
+#[derive(Clone, Copy)]
+pub(crate) struct Command<'a> {
+    pub(crate) command: &'a str,
+    pub(crate) confined: bool,
+}
+
 pub(crate) struct Paths<'a> {
     pub(crate) spec: &'a Path,
     pub(crate) proofs: &'a Path,
     pub(crate) answers: Option<&'a Path>,
+    pub(crate) run: Option<Command<'a>>,
     pub(crate) inputs: Option<&'a Path>,
     pub(crate) trace: Option<&'a Path>,
     pub(crate) second: Option<&'a Path>,
@@ -120,11 +129,20 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
         state.runner.start_formal_leans();
     }
     let checked = check(env, &state, paths, spec);
-    let unconfined = state
+    let mut unconfined = state
         .runner
         .unconfined()
         .map(|reason| format!("\n! {reason}"))
         .unwrap_or_default();
+    if let Some(run) = paths.run
+        && (!run.confined || state.runner.sandbox().turned_off())
+    {
+        let _ = write!(
+            unconfined,
+            "\n! `{}` ran outside the sandbox, with your files and the network.",
+            run.command
+        );
+    }
     match checked {
         Ok((report, true)) => {
             println!("{report}{unconfined}");
@@ -177,18 +195,7 @@ fn check(
     if let Some(file) = paths.inputs {
         write_inputs(&session, file)?;
     }
-    let comparison = session
-        .compare(&state.cache, &answers.unwrap_or_default())
-        .map_err(|e| match (e, paths.inputs) {
-            (e @ CompareError::Count { .. }, Some(file)) => format!(
-                "{e}. Run the code on each input in {}, in order.",
-                file.display()
-            ),
-            (e @ CompareError::Count { .. }, None) => format!(
-                "{e}. Write the inputs with --inputs <file>, and run the code on each, in order."
-            ),
-            (e, _) => e.to_string(),
-        })?;
+    let comparison = compare(state, &session, paths, answers)?;
     let traced = recorded
         .map(|recorded| {
             let spec = session
@@ -282,7 +289,53 @@ fn read_traces(path: &Path) -> Result<Vec<Vec<Step>>, String> {
     })
 }
 
-fn write_inputs(session: &Session, file: &Path) -> Result<(), String> {
+fn compare(
+    state: &AppState,
+    session: &Session,
+    paths: &Paths<'_>,
+    answers: Option<Vec<(String, Vec<Value>)>>,
+) -> Result<Comparison, String> {
+    let answers = match paths.run {
+        Some(run) => Some(ask(&state.runner, session, run)?),
+        None => answers,
+    };
+    session
+        .compare(&state.cache, &answers.unwrap_or_default())
+        .map_err(|e| match (e, paths.inputs) {
+            (e @ CompareError::Count { .. }, Some(file)) => format!(
+                "{e}. Run the code on each input in {}, in order.",
+                file.display()
+            ),
+            (e @ CompareError::Count { .. }, None) => format!(
+                "{e}. Write the inputs with --inputs <file>, and run the code on each, in order."
+            ),
+            (e, _) => e.to_string(),
+        })
+}
+
+fn ask(
+    runner: &Runner,
+    session: &Session,
+    run: Command<'_>,
+) -> Result<Vec<(String, Vec<Value>)>, String> {
+    let Command { command, confined } = run;
+    let dir = std::env::current_dir().map_err(|e| e.to_string())?;
+    let said = runner
+        .run_code(command, &inputs_of(session), &dir, confined)
+        .map_err(|e| {
+            let advice = if confined {
+                "\nIn the sandbox, a command sees the current directory and the system. It has no \
+                 network, sees nothing else of the home directory and writes to /tmp only. When \
+                 it needs more, add --run-unconfined."
+            } else {
+                ""
+            };
+            format!("`{command}` gave no answers: {e}{advice}")
+        })?;
+    parse_answers(&said).map_err(|e| format!("`{command}`: {e}"))
+}
+
+fn inputs_of(session: &Session) -> String {
     let inputs: serde_json::Map<String, Value> = session
         .evaluated
         .iter()
@@ -293,8 +346,11 @@ fn write_inputs(session: &Session, file: &Path) -> Result<(), String> {
             )
         })
         .collect();
-    fs::write(file, Value::Object(inputs).to_string())
-        .map_err(|e| format!("{}: {e}", file.display()))
+    Value::Object(inputs).to_string()
+}
+
+fn write_inputs(session: &Session, file: &Path) -> Result<(), String> {
+    fs::write(file, inputs_of(session)).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
@@ -1423,6 +1479,7 @@ mod tests {
                     spec: &spec,
                     proofs: dir.path(),
                     answers: None,
+                    run: None,
                     inputs: None,
                     trace: None,
                     second: None,
