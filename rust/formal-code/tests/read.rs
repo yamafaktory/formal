@@ -330,6 +330,16 @@ const WIDE: &[(&str, &str, bool)] = &[
     ),
     ("m.ts", "const f: (n: bigint) => bigint = (n) => n;", true),
     (
+        "m.ts",
+        "function f(n: number): number { const g: (x: bigint) => bigint = helper; return Number(g(BigInt(n))); }",
+        false,
+    ),
+    (
+        "m.ts",
+        "function f(n: number): number { let g: (x: bigint) => bigint; return 1; }",
+        false,
+    ),
+    (
         "m.scala",
         "def f(n: Long): Long = { val x: BigInt = n; 1 }",
         false,

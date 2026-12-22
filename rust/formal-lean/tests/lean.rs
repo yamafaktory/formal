@@ -1217,40 +1217,81 @@ fn a_structure_of_many_fields_is_drawn_in_time() {
     }
 }
 
+fn sign_missing(drawn: &[Vec<i64>], constants: &[i64]) -> Option<String> {
+    let width = drawn[0].len();
+    constants.iter().find_map(|constant| {
+        (0..width).find_map(|at| {
+            (0..width).filter(|other| *other != at).find_map(|other| {
+                [-1, 0, 1].into_iter().find_map(|sign| {
+                    (!drawn
+                        .iter()
+                        .any(|q| q[at] == *constant && q[other].signum() == sign))
+                    .then(|| format!("{constant} at {at} with sign {sign} at {other}"))
+                })
+            })
+        })
+    })
+}
+
+fn leaves(value: &serde_json::Value) -> Vec<i64> {
+    match value {
+        serde_json::Value::Array(items) => items.iter().flat_map(leaves).collect(),
+        serde_json::Value::Object(fields) => fields.values().flat_map(leaves).collect(),
+        other => other.as_i64().into_iter().collect(),
+    }
+}
+
 #[test]
-fn each_constant_meets_each_sign_in_a_triple_and_in_a_structure() {
+fn each_constant_meets_each_sign_in_a_tuple_and_in_a_structure() {
     let Some(runner) = runner() else {
         return;
     };
-    let sum: Vec<String> = (1..=8).map(|k| (k * 100).to_string()).collect();
-    let sum = sum.join(" + ");
+    let constants: Vec<i64> = (1..=12).map(|k| k * 100).collect();
+    let code = |name: &str, few: usize| {
+        let sum: Vec<String> = constants[..few].iter().map(ToString::to_string).collect();
+        format!("fn {name}(a: i64) -> i64 {{ a + {} }}\n", sum.join(" + "))
+    };
     let inputs = inputs_of(
         &runner,
-        "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\n/-- code: m.rs f -/\ndef f (q : Int × Int × Int) : Int := q.1\n\ndef f.inputs : List (Int × Int × Int) := []\n\n/-- code: m.rs g -/\ndef g (t : T) : Int := t.a\n\ndef g.inputs : List T := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
-        &format!("fn f(a: i64) -> i64 {{ a + {sum} }}\nfn g(a: i64) -> i64 {{ a + {sum} }}\n"),
+        "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\n/-- code: m.rs f -/\ndef f (q : Int × Int × Int) : Int := q.1\n\ndef f.inputs : List (Int × Int × Int) := []\n\n/-- code: m.rs g -/\ndef g (t : T) : Int := t.a\n\ndef g.inputs : List T := []\n\n/-- code: m.rs h -/\ndef h (q : Int × Int × Int × Int × Int) : Int := q.1\n\ndef h.inputs : List (Int × Int × Int × Int × Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        &format!("{}{}{}", code("f", 12), code("g", 12), code("h", 3)),
     );
-    let triple = |q: &serde_json::Value| [&q[0], &q[1][0], &q[1][1]].map(serde_json::Value::as_i64);
-    let named = |t: &serde_json::Value| [&t["a"], &t["b"], &t["c"]].map(serde_json::Value::as_i64);
-    let drawn = [
-        ("a triple", inputs[0].iter().map(triple).collect::<Vec<_>>()),
-        ("a structure", inputs[1].iter().map(named).collect()),
-    ];
-    for (shape, drawn) in drawn {
-        for k in 1..=8 {
-            for at in 0..3 {
-                for other in (0..3).filter(|other| *other != at) {
-                    for sign in [-1, 0, 1] {
-                        assert!(
-                            drawn.iter().any(|q| q[at] == Some(k * 100)
-                                && q[other].map(i64::signum) == Some(sign)),
-                            "{shape}: {} at {at} with sign {sign} at {other}",
-                            k * 100
-                        );
-                    }
-                }
-            }
-        }
+    for (drawn, few) in inputs.iter().zip([12, 12, 3]) {
+        let drawn: Vec<Vec<i64>> = drawn.iter().map(leaves).collect();
+        assert_eq!(sign_missing(&drawn, &constants[..few]), None);
     }
+}
+
+#[test]
+fn a_recursive_type_with_many_constructors_is_drawn_and_stays_small() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constructors: Vec<String> = (0..20)
+        .map(|k| format!("  | b{k} (l r : S) (k : Int)"))
+        .collect();
+    let sum: Vec<String> = (1..=16).map(|k| (k * 100).to_string()).collect();
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace B\n\ninductive S where\n  | num (n : Int)\n{}\n\nmutual\ninductive X where\n  | num (n : Int)\n  | var (n : Nat)\n  | bin (l r : X) (k : Int)\n  | cal (a : Args)\n  | blk (b : Blk)\ninductive Args where\n  | none\n  | one (a : X)\n  | two (a b : X)\ninductive Stm where\n  | set (n : Nat) (e : X)\n  | iff (c : X) (t e : Blk)\n  | whl (c : X) (b : Blk)\n  | ret (e : X)\ninductive Blk where\n  | nil\n  | seq (s : Stm)\nend\n\n/-- code: m.rs f -/\ndef f (s : S) : Int := match s with | .num n => n | _ => 0\n\ndef f.inputs : List S := []\n\n/-- code: m.rs g -/\ndef g (x : X) : Int := match x with | .num n => n | _ => 0\n\ndef g.inputs : List X := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend B\n",
+            constructors.join("\n")
+        ),
+        &format!(
+            "fn f(n: i64) -> i64 {{ n + {} }}\nfn g(n: i64) -> i64 {{ n + 700 }}\n",
+            sum.join(" + ")
+        ),
+    );
+    assert!(inputs[0].len() < 20_000, "{}", inputs[0].len());
+    for k in 0..20 {
+        let name = format!("b{k}");
+        assert!(inputs[0].iter().any(|s| s[&name]["k"] == 1600), "{name}");
+    }
+    assert!(
+        inputs[1]
+            .iter()
+            .any(|x| x["cal"]["a"]["one"]["a"]["num"]["n"] == 700)
+    );
 }
 
 #[test]

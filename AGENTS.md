@@ -209,10 +209,11 @@ fields, and draws a recursive type to a depth of 5: `formalArbitrary` bounds the
 type before a type that holds it derives its own. A type that recurses through a list or through
 a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
 there. A generator that the spec writes itself for a mutual type stays. When a type is recursive,
-`FormalDraw.seedType` runs twice, so that a constant also reaches a value inside another one.
+`FormalDraw.seedType` runs twice, so that a constant also reaches a value inside another one. The
+second round keeps the list of the first and adds at most `FormalDraw.most` values to it.
 It refuses a function on a type that gets no JSON, and names the type. `Seeded.alone` puts each seed
-in each position, first next to defaults and then next to `Edges.other` values
-(`Seeds.beside`), and nothing caps those lists. `Edges.other` is a value of a type with no default
+in each position, next to defaults, then next to `Edges.other` values, then next to the third edge,
+which is −1 for an `Int` (`Seeds.beside`), and nothing caps those lists. `Edges.other` is a value of a type with no default
 part when the types of its fields have one, so that a `valid` that refuses the defaults keeps some of them. `Seeded.seeded` adds combinations,
 which `FormalDraw.spread` takes in turn from each position and `FormalDraw.most` caps, so no position
 loses its seeds to an earlier one. A combination of a pair takes every seed next to one edge

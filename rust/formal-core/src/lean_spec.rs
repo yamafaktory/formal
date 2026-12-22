@@ -93,8 +93,9 @@ structure Seeds where
   strings : List String := []
   floats : List Float := []
   single : Bool := false
-  beside : Bool := false
-def neighbour {α : Type} [Edges α] [Inhabited α] (s : Seeds) : α := if s.beside then other else default
+  beside : Nat := 0
+def neighbour {α : Type} [Edges α] [Inhabited α] (s : Seeds) : α :=
+  match s.beside with | 0 => default | 1 => other | _ => third
 class Seeded (α : Type) where
   alone : Seeds → List α
   seeded : Seeds → List α := alone
@@ -137,9 +138,9 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   match ReaderT.run drawn ⟨i % size⟩ with
   | Except.ok (a, _) => some a
   | Except.error _ => none⟩
-def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
+@[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let alone := Seeded.alone seeds ++ Seeded.alone { seeds with beside := true }
+  let alone := [0, 1, 2].flatMap fun beside => Seeded.alone { seeds with beside }
   let all := listed ++ Edges.edges ++ alone ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
@@ -287,20 +288,26 @@ def derived (type wanted : Name) : CommandElabM Bool := do
     unless bounded do set before
   return done
 open Lean Meta Elab Command in
+def edgeType (type : Name) (round : Nat) : CommandElabM Unit := do
+  let some (.inductInfo info) := (← getEnv).find? type | return
+  if info.type.getForallBody.isProp then return
+  let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
+  let (whole, parts) ← fieldwise type (← `(Edges.edges)) #[← `(default)]
+  let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
+  discard <| tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
+    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← otherOf info)⟩))
+open Lean Meta Elab Command in
 def seedType (type : Name) (round : Nat) : CommandElabM Unit := do
   let some (.inductInfo info) := (← getEnv).find? type | return
   if info.type.getForallBody.isProp then return
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
-  let (zero, one) := (← `(default), ← `(other))
-  let (whole, parts) ← fieldwise type (← `(Edges.edges)) #[zero]
-  let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
-  discard <| tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
-    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← otherOf info)⟩))
-  let (_, alone) ← fieldwise type (← `(Seeded.alone seeds)) #[← `(neighbour seeds)]
-  let (whole, parts) ← fieldwise type (← `(Seeded.seeded seeds)) #[zero, one, ← `(third)]
+  let (_, parts) ← fieldwise type (← `(Seeded.alone seeds)) #[← `(neighbour seeds)]
+  let alone ← if round == 0 then `((List.flatten [$parts,*]).flatten) else
+    `(Seeded.alone (α := $named) seeds ++ (spread (List.flatten [$parts,*])).take most)
+  let (whole, parts) ← fieldwise type (← `(Seeded.seeded seeds)) #[← `(default), ← `(other)]
   let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
   discard <| tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
-    ⟨fun seeds => (List.flatten [$alone,*]).flatten,
+    ⟨fun seeds => $alone,
       fun seeds => (spread ([$whole,*] ++ List.flatten [$parts,*])).take most⟩))
 open Lean Meta Elab Command in
 elab \"#formal_derive \" id:ident : command => do
@@ -323,7 +330,10 @@ elab \"#formal_derive \" id:ident : command => do
   let recursive := types.any fun type => (env.find? type).any fun
     | .inductInfo info => info.isRec
     | _ => false
-  for round in List.range (if recursive then 2 else 1) do
+  let rounds := List.range (if recursive then 2 else 1)
+  for round in rounds do
+    for type in types do edgeType type round
+  for round in rounds do
     for type in types do seedType type round
 end FormalDraw";
 
@@ -6217,7 +6227,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "da51ef2b543160ffdce4991a4548b93a38c5e6e0f0abcd5b259066db17379f2e"
+            "d0669e7ba6c3bde27b3415df85cd72ce6aad06fc647ffd299e0be781c32acc87"
         );
     }
 
