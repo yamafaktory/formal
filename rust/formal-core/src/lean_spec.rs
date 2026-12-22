@@ -3592,7 +3592,7 @@ impl LeanSpec {
     fn trace_lines(&self) -> Vec<String> {
         self.deriving(
             self.machine.as_ref(),
-            &["Lean.ToJson", "Lean.FromJson", "DecidableEq"],
+            &["Lean.ToJson", "Lean.FromJson", "DecidableEq", "Hashable"],
             "open FormalCompare FormalTrace in\n#formal_try ",
         )
     }
@@ -4251,6 +4251,11 @@ impl LeanSpec {
             return self.plausible_prelude(extra);
         };
         let mut lines = self.plausible_prelude(&[&[TRACE_IMPORT], extra].concat());
+        lines.extend(self.deriving(
+            self.machine.as_ref(),
+            &["DecidableEq", "Hashable"],
+            "#formal_try ",
+        ));
         lines.push(folded);
         lines
     }
@@ -4259,7 +4264,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         self.machine
             .as_ref()
-            .filter(|machine| machine.runs() && machine.computable)
+            .filter(|machine| machine.runs() && machine.computable && names_a_function_type(&self.source))
             .map(|_| {
                 format!(
                     "#formal_fold _root_.{namespace}.run _root_.{namespace}.init _root_.{namespace}.step"
@@ -5166,6 +5171,26 @@ pub fn remembering(lean_code: &str, memory: &str) -> String {
         &format!("\nset_option formal.memory \"{memory}\"\n"),
         1,
     )
+}
+
+/// Whether a type that the spec defines may hold a function. A definition counts when it says that
+/// it is a type, or says nothing.
+fn names_a_function_type(source: &str) -> bool {
+    static TYPE: OnceLock<Regex> = OnceLock::new();
+    static NEXT: OnceLock<Regex> = OnceLock::new();
+    let code = without_strings(&without_comments(source));
+    let starts = pattern(&TYPE, || {
+        r"\b(?:structure|inductive|class|abbrev)\s|\bdef\s+\S+\s*(?::\s*Type\b[^:=]*)?:="
+            .to_string()
+    });
+    let next = pattern(&NEXT, || {
+        r"(?m)^\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial)\s+)*(?:def|theorem|instance|structure|inductive|class|abbrev|namespace|end|open|section|variable)\b".to_string()
+    });
+    starts.find_iter(&code).any(|start| {
+        let rest = &code[start.end()..];
+        let body = next.find(rest).map_or(rest, |end| &rest[..end.start()]);
+        body.contains('→') || body.contains("->")
+    })
 }
 
 fn softened(source: &str) -> String {
@@ -8760,5 +8785,52 @@ mod tests {
             listed("  | inc\n  | last\n  deriving Repr"),
             Some(vec!["inc".to_string(), "last".to_string()])
         );
+    }
+
+    #[test]
+    fn only_a_machine_whose_types_may_hold_a_function_gets_the_tables() {
+        let folds = |text: &str| {
+            let search = parse(text)
+                .expect("it parses")
+                .search(&["Counter.count_below_three.always"]);
+            let imported = search.lean_code.contains("import FormalTrace");
+            assert_eq!(imported, search.lean_code.contains("#formal_fold"));
+            imported
+        };
+        let with = |declared: &str| COUNTER.replace("def init", &format!("{declared}\n\ndef init"));
+        assert!(!folds(COUNTER));
+        assert!(!folds(&with(
+            "def holds : Prop := ∀ n : Nat, n = 0 → n < 1"
+        )));
+        assert!(!folds(&with(
+            "def next (n : Nat) : Nat → Nat := fun m => m + n"
+        )));
+        for held in [
+            "structure Table where\n  at_ : Nat → Nat",
+            "structure Table where\n  at_ : Nat -> Nat",
+            "abbrev Table := Nat → Nat",
+            "def Table := Nat → Nat",
+            "def Table : Type := Nat → Nat",
+        ] {
+            assert!(folds(&with(held)), "{held}");
+        }
+    }
+
+    #[test]
+    fn a_trace_and_a_search_hash_the_types_of_the_spec() {
+        let spec = parse(&COUNTER.replace(
+            "def init",
+            "structure Table where\n  at_ : Nat → Nat\n\ndef init",
+        ))
+        .expect("it parses");
+        for file in [
+            spec.trace_check(&[]),
+            spec.search(&["Counter.count_below_three.always"]).lean_code,
+        ] {
+            assert!(
+                file.contains("deriving instance Hashable for Counter.Table"),
+                "{file}"
+            );
+        }
     }
 }

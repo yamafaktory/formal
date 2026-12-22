@@ -833,25 +833,71 @@ fn a_step_without_an_action_gets_one_that_explains_the_log() {
     assert!(matches!(read[2], Traced::TooMany(_)), "{:?}", read[2]);
 }
 
-const TICKS: &str = "namespace Ticks\n\ninductive Node where\n  | a\n  | b\n  deriving DecidableEq\n\nstructure State where\n  clock : Node → Nat\n\ninductive Action where\n  | send (i j : Node)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send i j => ⟨fun m => if m == i then max (s.clock i) (s.clock j) + 1 else s.clock m⟩\n\ndef same (s : State) : Prop := s.clock .a = s.clock .a\n\ndef small (s : State) : Prop := s.clock .a < 3\n\nend Ticks\n";
+const TICKS: &str = "namespace Ticks\n\ninductive Node where\n  | a\n  | b\n  deriving DecidableEq\n\nstructure State where\n  clock : Node → Nat\n\ninductive Action where\n  | send (i j : Node)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send i j => { s with clock := fun m => if m == i then max (s.clock i) (s.clock j) + 1 else s.clock m }\n\ndef same (s : State) : Prop := s.clock .a = s.clock .a\n\ndef small (s : State) : Prop := s.clock .a < 3\n\nend Ticks\n";
 
 #[test]
 fn a_search_ends_on_a_state_that_holds_a_function_which_reads_itself_twice() {
     let Some(runner) = runner() else {
         return;
     };
+    let state = "structure State where\n  clock : Node → Nat\n";
+    let init = "⟨fun _ => 0⟩";
+    let wrapped = TICKS
+        .replace("{ s with clock := fun m =>", ".mk (fun m =>")
+        .replace(" }\n", ")\n");
+    let shapes = [
+        ("a structure", TICKS.to_string()),
+        (
+            "an abbreviation",
+            TICKS.replace(state, "structure Core where\n  clock : Node → Nat\n\nabbrev State := Core\n"),
+        ),
+        (
+            "a definition",
+            TICKS
+                .replace(state, "def State := Node → Nat\n\ndef State.clock (s : State) : Node → Nat := s\n")
+                .replace(init, "fun _ => 0")
+                .replace("{ s with clock := fun m =>", "fun m =>")
+                .replace(" }\n", "\n"),
+        ),
+        ("a type with `BEq` only", TICKS.replace("deriving DecidableEq", "deriving BEq, Repr")),
+        (
+            "a field that needs another field",
+            TICKS
+                .replace(state, "structure State where\n  n : Nat\n  f : Fin (n + 1) → Nat\n  clock : Node → Nat\n")
+                .replace(init, "⟨1, fun _ => 0, fun _ => 0⟩"),
+        ),
+        (
+            "a proof about another field",
+            TICKS
+                .replace(state, "structure State where\n  up : Node → Nat\n  ok : up .a = 0\n  clock : Node → Nat\n")
+                .replace(init, "⟨fun _ => 0, rfl, fun _ => 0⟩"),
+        ),
+        (
+            "an inductive type",
+            wrapped
+                .replace(state, "inductive State where\n  | off\n  | mk (clock : Node → Nat)\n\ndef State.clock : State → Node → Nat\n  | .off => fun _ => 0\n  | .mk f => f\n")
+                .replace(init, ".off"),
+        ),
+        (
+            "a spec that takes the name",
+            TICKS.replace("def same", "def run.formal_kept (_ : List Action) : State := ⟨fun _ => 9⟩\n\ndef same"),
+        ),
+    ];
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let path = dir.path().join("Ticks.lean");
-    fs::write(&path, TICKS).expect("the spec is written");
-    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
-    let search = spec.search(&["Ticks.same.always", "Ticks.small.always"]);
-    let result = runner.verify(&search.lean_code, Some(Duration::from_mins(1)));
-    let answers = read_search(&search, &result.said());
-    assert!(
-        matches!(&answers[..], [Answer::Unrefuted, Answer::Refuted(_)]),
-        "{answers:?}: {}",
-        result.output
-    );
+    for (at, (shape, text)) in shapes.iter().enumerate() {
+        let path = dir.path().join(format!("Ticks{at}.lean"));
+        fs::write(&path, text).expect("the spec is written");
+        let spec =
+            LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+        let search = spec.search(&["Ticks.same.always", "Ticks.small.always"]);
+        let result = runner.verify(&search.lean_code, Some(Duration::from_secs(20)));
+        let answers = read_search(&search, &result.said());
+        assert!(
+            matches!(&answers[..], [Answer::Unrefuted, Answer::Refuted(found)] if !found.counterexample.concat().contains(":= []")),
+            "{shape}: {answers:?}: {}",
+            result.output
+        );
+    }
 }
 
 const VOTES: &str = "namespace Votes\n\nstructure State where\n  vote : Option (Option Nat)\n  won : Bool\n  count : Nat\n\ninductive Action where\n  | wait\n  | abstain\n  | close\n\ndef init : State := ⟨none, false, 0⟩\n\ndef step (s : State) : Action → State\n  | .wait => s\n  | .abstain => { s with vote := some none }\n  | .close => { s with won := s.vote == some none }\n\ndef fine (s : State) : Prop := s.count = 0\n\nend Votes\n";

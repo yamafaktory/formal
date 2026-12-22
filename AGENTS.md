@@ -370,11 +370,14 @@ spec (`STRUCTURE_MARK`), and prints each function at the recorded
 arguments only (`FUNCTION_MARK`). So the trace check gets the recorded states too (`Recorded`), and
 its key digests them. After each step `formal_keep%` puts each function of the state behind a table of
 its values. Without it, a step that reads a function twice takes time exponential in the trace. A function
-gets no table when its argument type has no `DecidableEq` that Lean can derive, or when it sits in
-a structure with a proof about it.
+gets no table when its argument type has no `DecidableEq` that Lean can derive, or when a proof in
+the state is about it. The table hashes its arguments, so a file that uses it derives `Hashable` for
+the types of the spec. `keeper?` builds each constructor again from its fields, and leaves out a
+field whose type needs another field.
 The search has the same problem, because it runs the machine on random lists of actions. So
-`#formal_fold` gives `run` a compiled version with those tables (`LeanSpec::folded`). It adds nothing
-when the state holds no function that can get a table. Only the search file has it, so no proof sees it.
+`#formal_fold` gives `run` a compiled version with those tables. Only the files that search have it
+(`LeanSpec::search_prelude`), so no proof sees it. They have it only when a type of the spec may
+hold a function (`names_a_function_type`), because a file with it cannot use the warm Lean.
 A step without an action stands for one unknown action. `explain` keeps every state that fits the
 log so far, and merges two states only when `DecidableEq` says that they are equal: `none` and
 `some none` print the same JSON. It tries `LeanSpec::known_actions`, and stops after

@@ -52,13 +52,7 @@ def tabled {α β : Type} [DecidableEq α] (hash : α → UInt64) (keep : β →
 
 def untabled {α : Type} (value : α) : ST Unit α := pure value
 
-def hashed {α : Type} [Hashable α] (x : α) : UInt64 := hash x
-
 def alike {α : Type} (_ : α) : UInt64 := 0
-
-def keptPair {α β : Type} (first : α → ST Unit α) (second : β → ST Unit β) (pair : α × β) :
-    ST Unit (α × β) :=
-  return (← first pair.1, ← second pair.2)
 
 def pointwise {α β : Type} [FromJson α] [ToJson α] (path : String) (value : Show β) :
     Show (α → β) :=
@@ -146,50 +140,70 @@ partial def fieldwise (whole : Expr) (name : Name) (path : String) (within : Lis
     let .str _ text := field | throwError "formal cannot name the field {field}"
     let key := (text.dropEndWhile (· == '?')).copy
     let inner := if path.isEmpty then key else s!"{path}.{key}"
+    if type.hasFVar then throwError "formal cannot print {inner}: its type needs another field"
     let optional := key != text && (← whnf type).isAppOf ``Option
     mkAppM ``along #[toExpr key, toExpr optional, get, ← view type inner within]
   mkAppOptM ``structured #[whole, ← mkListLit (← mkAppM ``Part #[whole]) parts.toList]
 
 end
 
-partial def keeper? (type : Expr) (within : List Expr) : TermElabM (Option Expr) := do
+def rebuilt (whole : Expr) (info : InductiveVal) (keeps : List (Name × Nat × Expr)) :
+    MetaM Expr := do
+  let levels := whole.getAppFn.constLevels!
+  let params := whole.getAppArgs
+  let answer ← mkAppM ``ST #[mkConst ``Unit, whole]
+  withLocalDeclD `state whole fun state => do
+    let minors ← info.ctors.mapM fun name => do
+      let made := mkAppN (mkConst name levels) params
+      forallTelescope (← inferType made) fun fields _ => do
+        let rec go (values : Array Expr) : List (Name × Nat × Expr) → MetaM Expr
+          | [] => mkAppOptM ``Pure.pure #[mkApp (mkConst ``ST) (mkConst ``Unit), none, whole,
+              mkAppN made values]
+          | (at_, i, keep) :: rest => do
+            if at_ != name then return ← go values rest
+            withLocalDeclD `kept (← inferType fields[i]!) fun kept => do
+              let next ← mkLambdaFVars #[kept] (← go (values.set! i kept) rest)
+              mkAppM ``Bind.bind #[mkApp keep fields[i]!, next]
+        mkLambdaFVars fields (← go fields keeps)
+    let motive ← mkLambdaFVars #[state] answer
+    let cases := mkConst (mkCasesOnName info.name) (Level.one :: levels)
+    let body := mkAppN cases (params ++ #[motive, state] ++ minors.toArray)
+    let keep ← mkLambdaFVars #[state] body
+    check keep
+    return keep
+
+partial def keeper? (type : Expr) (within : List Expr) : MetaM (Option Expr) := do
   let whole ← whnf type
-  let idle (type : Expr) := mkAppOptM ``untabled #[type]
   if let .forallE _ argument result _ := whole then
     if result.hasLooseBVars then return none
-    let some equal ← synthInstance? (← mkAppM ``DecidableEq #[argument]) | return none
-    let hash ← match ← synthInstance? (← mkAppM ``Hashable #[argument]) with
-      | some found => mkAppOptM ``hashed #[argument, found]
+    let some equal ← instance? ``DecidableEq argument | return none
+    let hash ← match ← instance? ``Hashable argument with
+      | some found => mkAppOptM ``Hashable.hash #[argument, found]
       | none => mkAppOptM ``alike #[argument]
-    let keep := (← keeper? result within).getD (← idle result)
+    let keep := (← keeper? result within).getD (← mkAppOptM ``untabled #[result])
     return some (← mkAppOptM ``tabled #[argument, result, equal, hash, keep])
-  if whole.isAppOfArity ``Prod 2 then
-    let (one, two) := (whole.getAppArgs[0]!, whole.getAppArgs[1]!)
-    let (first, second) := (← keeper? one within, ← keeper? two within)
-    if first.isNone && second.isNone then return none
-    return some (← mkAppM ``keptPair #[first.getD (← idle one), second.getD (← idle two)])
-  let some name ← ownStructure? whole | return none
-  if within.contains whole then return none
-  let held ← (← dataFields whole name).filterMapM fun (field, type, _) => do
-    return (← keeper? type (whole :: within)).map (field, ·)
+  let some name := whole.getAppFn.constName? | return none
+  let some (.inductInfo info) := (← getEnv).find? name | return none
+  let own := ((← getEnv).getModuleIdxFor? name).isNone || name == ``Prod
+  if !own || info.numIndices != 0 || within.contains whole then return none
+  let mut held := []
+  for ctor in info.ctors do
+    let made := mkAppN (mkConst ctor whole.getAppFn.constLevels!) whole.getAppArgs
+    let types ← forallTelescope (← inferType made) fun fields _ => fields.mapM (inferType ·)
+    for (type, i) in types.toList.zipIdx do
+      if type.hasFVar then continue
+      if let some keep ← keeper? type (whole :: within) then held := held ++ [(ctor, i, keep)]
   if held.isEmpty then return none
-  let fields := held.map fun (field, _) => mkIdent field
-  let values ← held.mapM fun _ => return mkIdent (← mkFreshUserName `kept)
-  let state := mkIdent (← mkFreshUserName `state)
-  let mut body ← `(pure { $state:ident with $[$fields:ident := $values],* })
-  for ((field, keep), value) in (held.zip values).reverse do
-    let keep ← Term.exprToSyntax keep
-    body ← `(bind ($keep (($state).$(mkIdent field))) (fun $value => $body))
-  let expected ← mkArrow whole (← mkAppM ``ST #[mkConst ``Unit, whole])
-  let saved ← saveState
-  try
-    let kept ← Term.withoutErrToSorry <|
-      Term.elabTermEnsuringType (← `(fun $state => $body)) expected
-    Term.synthesizeSyntheticMVarsNoPostponing
-    return some (← instantiateMVars kept)
+  try return some (← rebuilt whole info held)
   catch _ =>
-    saved.restore
-    return none
+    let mut found := none
+    let mut kept := []
+    for one in held do
+      try
+        found := some (← rebuilt whole info (kept ++ [one]))
+        kept := kept ++ [one]
+      catch _ => pure ()
+    return found
 
 elab "formal_view% " state:term : term => do
   let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
@@ -322,14 +336,19 @@ def report {σ α : Type} [FromJson α] [ToJson α] (view : Show σ)
   IO.println s!"formal-trace {(Json.mkObj answer).compress}"
 
 open Command in
-elab "#formal_fold " fold:ident init:ident step:ident : command => do
-  let holds ← liftTermElabM do
-    let type ← inferType (← Term.elabTermAndSynthesize init none)
-    return (← keeper? (← instantiateMVars type) []).isSome
-  if holds then
-    let name ← liftCoreM (realizeGlobalConstNoOverload fold)
-    let kept := mkIdent (`_root_ ++ name ++ `formal_kept)
-    elabCommand (← `(#formal_try def $kept := folded (formal_keep% $init) $init $step))
-    elabCommand (← `(#formal_try attribute [implemented_by $kept] $fold))
+elab "#formal_fold " fold:ident init:ident step:ident : command => liftTermElabM do
+  let saved ← getEnv
+  try
+    let fold ← realizeGlobalConstNoOverload fold
+    let init ← mkConstWithLevelParams (← realizeGlobalConstNoOverload init)
+    let step ← mkConstWithLevelParams (← realizeGlobalConstNoOverload step)
+    let some keep ← keeper? (← inferType init) [] | return
+    let mut kept := fold ++ `formal_kept
+    while (← getEnv).contains kept do kept := kept.str "next"
+    addAndCompile <| .defnDecl {
+      name := kept, levelParams := [], type := (← getConstInfo fold).type
+      value := ← mkAppM ``folded #[keep, init, step], hints := .abbrev, safety := .safe }
+    setEnv (← ofExcept (Compiler.setImplementedBy (← getEnv) fold kept))
+  catch _ => setEnv saved
 
 end FormalTrace
