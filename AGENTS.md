@@ -163,6 +163,11 @@ property and the spec's definitions. A Mathlib tactic in a file without Mathlib 
 whole chain, so the chain holds one only when the composed file imports Mathlib.
 `formal check` runs the chain on each property that has no proof file.
 
+`lean_text::screened` is the screen of a proof and of a spec. It refuses what `runs_code` finds and
+each command of formal's own, because `formal_maybe` drops the errors of the command after it. A new
+command gets a name that starts with `#formal_`, so that the screen refuses it. `warm_command` asks
+`runs_code` alone, because the files formal writes hold these commands.
+
 A check can print any verdict, because the screen is a list of words. So `Checker::check_batch`
 hands each pass of a proof someone sent to `Verifier::recheck`, or a whole batch to
 `Verifier::recheck_batch`. `Verifier::check` ends the file with `#formal_export`, which writes the

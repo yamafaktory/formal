@@ -72,7 +72,7 @@ use formal_core::{
     },
     lean_text::{
         key_text,
-        runs_code,
+        screened,
     },
     proof_cache::sha256_hex,
     property::{
@@ -1910,7 +1910,7 @@ pub fn dead_ends<V: Verifier>(
         let unsolved = unsolved(&error);
         let count = unsolved.len();
         for (at, goal) in unsolved.into_iter().enumerate() {
-            if runs_code(&goal.proposition).is_some() {
+            if screened(&goal.proposition).is_some() {
                 continue;
             }
             let name = match goal.case {

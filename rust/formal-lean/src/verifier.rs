@@ -21,7 +21,7 @@ use formal_core::{
     lean_text::{
         self,
         is_module_name,
-        runs_code,
+        screened,
     },
     pystr,
 };
@@ -278,7 +278,7 @@ pub fn check_syntax(lean_code: &str) -> (bool, String) {
     if lean_code.trim().is_empty() {
         return (false, "Empty Lean code".to_string());
     }
-    if let Some(found) = runs_code(lean_code) {
+    if let Some(found) = screened(lean_code) {
         return (
             false,
             format!(
@@ -581,6 +581,7 @@ mod tests {
         time::UNIX_EPOCH,
     };
 
+    use formal_core::lean_text::runs_code;
     use tempfile::TempDir;
 
     use super::*;
