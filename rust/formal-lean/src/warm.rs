@@ -63,12 +63,15 @@ use crate::{
 /// The header of a proof that uses Mathlib, the one warm Lean the server starts at once.
 pub const WARM_IMPORT: &str = "import Mathlib";
 
+/// The headers of a proof that a warm Lean reads when one asks for it.
+const PROOF_IMPORTS: [&str; 2] = [WARM_IMPORT, "import Plausible"];
+
 /// The headers of the files formal writes for a spec in core Lean.
 pub const FORMAL_HEADERS: [&str; 4] = [
     "",
     "import FormalGround",
     "import FormalLearn",
-    "import Plausible",
+    "import Plausible\nimport FormalSearch",
 ];
 
 const OFF: [&str; 4] = ["off", "none", "0", "false"];
@@ -89,17 +92,19 @@ pub fn warm_command(lean_code: &str) -> Option<(String, String)> {
     }
     let lean_code = lean_code.trim_start_matches('\u{feff}');
     let mut command = String::with_capacity(lean_code.len());
-    let mut header = "";
+    let mut header = String::new();
     let mut in_header = true;
     for segment in lean_code.split_inclusive('\n') {
         let line = segment.trim_end_matches(['\n', '\r']);
         let trimmed = line.trim();
         if trimmed.starts_with("import") {
-            let known = trimmed == WARM_IMPORT || FORMAL_HEADERS.contains(&trimmed);
-            if !in_header || !header.is_empty() || !known {
+            if !in_header {
                 return None;
             }
-            header = trimmed;
+            if !header.is_empty() {
+                header.push('\n');
+            }
+            header.push_str(trimmed);
             command.push_str(&segment[line.len()..]);
             continue;
         }
@@ -108,7 +113,10 @@ pub fn warm_command(lean_code: &str) -> Option<(String, String)> {
         }
         command.push_str(segment);
     }
-    Some((header.to_string(), command))
+    let known = header.is_empty()
+        || PROOF_IMPORTS.contains(&header.as_str())
+        || FORMAL_HEADERS.contains(&header.as_str());
+    known.then_some((header, command))
 }
 
 #[derive(Deserialize)]
@@ -590,7 +598,12 @@ mod tests {
 
         #[test]
         fn the_modules_formal_writes_files_with_are_checked_warm_under_their_header() {
-            for module in ["FormalGround", "FormalLearn", "Plausible"] {
+            for module in [
+                "FormalGround",
+                "FormalLearn",
+                "Plausible",
+                "Plausible\nimport FormalSearch",
+            ] {
                 let header = format!("import {module}");
                 assert_eq!(
                     warm_command(&format!("{header}\ntheorem t : True := trivial")).map(|w| w.0),

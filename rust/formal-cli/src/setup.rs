@@ -794,8 +794,6 @@ mod tests {
     }
 
     mod installing {
-        use std::os::unix::fs::PermissionsExt;
-
         use super::*;
 
         struct Machine {
@@ -803,6 +801,18 @@ mod tests {
             paths: Paths,
             toolchain: Toolchain,
             log: PathBuf,
+        }
+
+        /// Linux refuses to run a file that a process holds open for writing. A test that starts a
+        /// program while another writes its script would hand that open file to the program.
+        fn written_by_another_process(path: &Path, script: &str) {
+            let written = Command::new("/bin/sh")
+                .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .arg(path)
+                .arg(script)
+                .status()
+                .expect("a shell starts");
+            assert!(written.success());
         }
 
         impl Machine {
@@ -818,9 +828,7 @@ mod tests {
                         "#!/bin/sh\necho \"{name} $1 $2 $3\" >> '{}'\n{body}\n",
                         log.display()
                     );
-                    fs::write(bin.join(name), script).expect("writable");
-                    fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755))
-                        .expect("the mode is settable");
+                    written_by_another_process(&bin.join(name), &script);
                 }
                 Self {
                     paths: Paths::under(root.join("home")),

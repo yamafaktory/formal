@@ -44,11 +44,14 @@ use formal_service::{
     },
     session::{
         CompareError,
+        NoAnswer,
         Origin,
         Session,
         Sessions,
+        Unsearched,
         accepted_key,
         dead_ends,
+        search,
     },
 };
 use support::Shared;
@@ -102,6 +105,8 @@ struct Fake {
     running: Shared<usize>,
     entered: Shared<Vec<usize>>,
     lanes: usize,
+    limit: Duration,
+    takes_its_time: bool,
 }
 
 impl Fake {
@@ -171,11 +176,14 @@ impl Verifier for Fake {
         results
     }
 
-    fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+    fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
         self.wait();
         *self.calls.lock() += 1;
         self.seen.lock().push(lean_code.to_string());
         let answered = self.answers.iter().find(|(code, _)| code == lean_code);
+        if self.takes_its_time && answered.is_none() {
+            std::thread::sleep(timeout.unwrap_or(self.limit));
+        }
         answered.map_or_else(
             || self.result.clone().unwrap_or_default(),
             |(_, result)| result.clone(),
@@ -192,6 +200,10 @@ impl Verifier for Fake {
         self.programs.lock().push(program.to_string());
         self.told.lock().push((input.to_string(), timeout));
         self.computed.clone()
+    }
+
+    fn limit(&self) -> Duration {
+        self.limit
     }
 
     fn lanes(&self) -> usize {
@@ -2132,6 +2144,320 @@ mod searching {
             .filter(|code| **code == search_file)
             .count();
         assert_eq!(searches, 1);
+    }
+
+    fn ending(data: Option<&str>, limit: Duration) -> Fake {
+        Fake {
+            result: Some(LeanResult {
+                errors: data
+                    .map(|data| LeanError {
+                        severity: "error".to_string(),
+                        data: data.to_string(),
+                        ..LeanError::default()
+                    })
+                    .into_iter()
+                    .collect(),
+                ..LeanResult::default()
+            }),
+            limit,
+            ..Fake::default()
+        }
+    }
+
+    #[test]
+    fn a_search_that_ran_out_of_time_is_run_again_only_under_another_limit() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        for (seconds, runs) in [(6, 4), (6, 0), (90, 4), (90, 0)] {
+            let fake = ending(Some("timeout"), Duration::from_secs(seconds));
+            let found = search(&fake, &cache, &spec);
+            assert_eq!(found.unsearched.len(), spec.properties.len());
+            assert!(
+                found
+                    .unsearched
+                    .iter()
+                    .all(|lost| lost.why == NoAnswer::Time)
+            );
+            assert_eq!(fake.seen.lock().len(), runs, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn a_search_that_runs_out_of_time_keeps_what_the_bare_one_finds() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let bare = answering(
+            &spec.bare(),
+            &[
+                ("Demo.double_odd", FOUND),
+                (
+                    "Demo.double_mono",
+                    "Failed to create an instance.\nWhat to do:",
+                ),
+            ],
+        );
+        let late = Fake {
+            answers: vec![(
+                spec.search(&["Demo.double_odd", "Demo.double_mono"])
+                    .lean_code,
+                ending(Some("timeout"), Duration::ZERO)
+                    .result
+                    .expect("the run ends"),
+            )],
+            ..bare
+        };
+        let found = search(&late, &cache, &spec);
+        assert_eq!(found.refuted.len(), 1);
+        assert_eq!(found.refuted[0].id, "Demo.double_odd");
+        assert_eq!(
+            found.unsearched,
+            [Unsearched {
+                id: "Demo.double_mono".to_string(),
+                why: NoAnswer::Time,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_goal_search_that_ran_out_of_time_is_not_run_again_at_the_next_check() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let failed = [Outcome::rejected("Demo.double_odd", "", SPLIT, "")];
+        let runs = || {
+            let late = ending(Some("timeout"), Duration::from_secs(6));
+            let fake = rerunning(late, &spec, &failed);
+            assert_eq!(dead_ends(&fake, &cache, &spec, &failed), []);
+            let seen = fake.seen.lock();
+            seen.iter()
+                .filter(|code| code.contains("plausible (config"))
+                .count()
+        };
+        assert_eq!(runs(), 4);
+        assert_eq!(runs(), 0);
+    }
+
+    #[test]
+    fn a_remembered_timeout_is_not_remembered_for_longer_by_a_second_open() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let written = || -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
+            let mut files = vec![dir.path().to_path_buf()];
+            let mut found = Vec::new();
+            while let Some(path) = files.pop() {
+                if path.is_dir() {
+                    files.extend(
+                        std::fs::read_dir(&path)
+                            .expect("the directory reads")
+                            .map(|entry| entry.expect("the entry reads").path()),
+                    );
+                } else {
+                    let changed = path.metadata().and_then(|found| found.modified());
+                    found.push((path, changed.expect("the file has a time")));
+                }
+            }
+            found.sort();
+            found
+        };
+        search(
+            &ending(Some("timeout"), Duration::from_secs(6)),
+            &cache,
+            &spec,
+        );
+        let before = written();
+        assert!(before.len() > 1);
+        std::thread::sleep(Duration::from_millis(20));
+        search(
+            &ending(Some("timeout"), Duration::from_secs(6)),
+            &cache,
+            &spec,
+        );
+        assert_eq!(written(), before);
+    }
+
+    #[test]
+    fn a_search_where_lean_died_is_said_and_run_again_only_after_an_hour() {
+        for (said, runs) in [(None, [2, 2]), (Some(UNAUDITED), [4, 0])] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            for runs in runs {
+                let fake = ending(said, Duration::from_secs(60));
+                let found = search(&fake, &cache, &spec);
+                assert_eq!(found.unsearched.len(), spec.properties.len());
+                assert!(
+                    found
+                        .unsearched
+                        .iter()
+                        .all(|lost| lost.why == NoAnswer::Silent)
+                );
+                assert_eq!(fake.seen.lock().len(), runs);
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_property_leaves_time_for_the_others_on_any_number_of_lanes() {
+        for lanes in [1, 2, 4] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            let last = spec.properties.last().expect("a property").clone();
+            let alone = spec.search(&[last.as_str()]);
+            let found = json!({
+                "severity": "error",
+                "data": FOUND,
+                "pos": { "line": alone.lines[0].1, "column": 0 },
+            });
+            let fake = Fake {
+                answers: vec![(
+                    alone.lean_code,
+                    LeanResult {
+                        output: found.to_string(),
+                        ..LeanResult::default()
+                    },
+                )],
+                takes_its_time: true,
+                lanes,
+                ..ending(Some("timeout"), Duration::from_millis(600))
+            };
+            let answers = search(&fake, &cache, &spec);
+            assert_eq!(answers.refuted.len(), 1, "{lanes} lanes");
+            assert_eq!(answers.refuted[0].id, last);
+            assert!(
+                answers
+                    .unsearched
+                    .iter()
+                    .all(|lost| lost.why == NoAnswer::Time)
+            );
+        }
+    }
+
+    #[test]
+    fn each_property_without_an_answer_says_what_its_own_search_did() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let first = spec.search(&[spec.properties[0].as_str()]).lean_code;
+        let timed_out = ending(Some("timeout"), Duration::ZERO)
+            .result
+            .expect("the run ends");
+        let fake = Fake {
+            answers: vec![(first, timed_out)],
+            ..ending(Some(UNAUDITED), Duration::from_secs(60))
+        };
+        for _ in 0..2 {
+            let why: Vec<NoAnswer> = search(&fake, &cache, &spec)
+                .unsearched
+                .into_iter()
+                .map(|lost| lost.why)
+                .collect();
+            assert_eq!(why, [NoAnswer::Time, NoAnswer::Silent]);
+        }
+    }
+
+    #[test]
+    fn a_property_that_kills_lean_costs_no_other_its_answer() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let alone = spec.search(&["Demo.double_mono"]);
+        let found = json!({
+            "severity": "error",
+            "data": FOUND,
+            "pos": { "line": alone.lines[0].1, "column": 0 },
+        });
+        let fake = Fake {
+            answers: vec![(
+                alone.lean_code,
+                LeanResult {
+                    output: found.to_string(),
+                    ..LeanResult::default()
+                },
+            )],
+            ..ending(Some(UNAUDITED), Duration::from_secs(60))
+        };
+        let answers = search(&fake, &cache, &spec);
+        let refuted: Vec<&str> = answers.refuted.iter().map(|one| one.id.as_str()).collect();
+        assert_eq!(refuted, ["Demo.double_mono"]);
+        assert_eq!(answers.unsearched.len(), spec.properties.len() - 1);
+        assert_eq!(fake.seen.lock().len(), 4);
+    }
+
+    #[test]
+    fn a_search_that_dies_partway_keeps_its_answers_and_asks_only_for_the_rest() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let mut early = answering(&spec, &[("Demo.double_odd", FOUND)])
+            .result
+            .expect("the run ends");
+        early.errors = [FOUND, UNAUDITED]
+            .map(|data| LeanError {
+                severity: "error".to_string(),
+                data: data.to_string(),
+                ..LeanError::default()
+            })
+            .to_vec();
+        let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+        let rest = spec.bare().search(&["Demo.double_mono"]);
+        let found = json!({
+            "severity": "error",
+            "data": FOUND,
+            "pos": { "line": rest.lines[0].1, "column": 0 },
+        });
+        let fake = Fake {
+            answers: vec![
+                (spec.search(&ids).lean_code, early),
+                (
+                    rest.lean_code,
+                    LeanResult {
+                        output: found.to_string(),
+                        ..LeanResult::default()
+                    },
+                ),
+            ],
+            ..Fake::default()
+        };
+        let refuted: Vec<String> = search(&fake, &cache, &spec)
+            .refuted
+            .into_iter()
+            .map(|refuted| refuted.id)
+            .collect();
+        assert_eq!(refuted, ids);
+    }
+
+    #[test]
+    fn a_statement_that_lean_wraps_is_said_whole_and_an_old_answer_is_asked_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        for id in &spec.properties {
+            cache.save(&spec.search_key(id), &json!({ "answer": "Unrefuted" }));
+        }
+        let fake = answering(
+            &spec,
+            &[
+                (
+                    "Demo.double_odd",
+                    "Failed to create an instance for `∀ (a : Nat),\n  a = b`.\nWhat to do:",
+                ),
+                ("Demo.double_mono", "Unable to find a counter-example"),
+            ],
+        );
+        let found = search(&fake, &cache, &spec);
+        assert_eq!(
+            found.unsearched,
+            [Unsearched {
+                id: "Demo.double_odd".to_string(),
+                why: NoAnswer::Error(
+                    "Failed to create an instance for `∀ (a : Nat), a = b`.".to_string()
+                ),
+            }]
+        );
     }
 
     #[test]

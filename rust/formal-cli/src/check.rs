@@ -36,12 +36,14 @@ use formal_service::{
     session::{
         CompareError,
         Comparison,
+        NoAnswer,
         Origin,
         Partial,
         SecondModel,
         Session,
         Sessions,
         Step,
+        Stop,
         TraceCheck,
         TraceError,
         accepted_key,
@@ -317,6 +319,20 @@ fn passed(session: &Session, comparison: &Comparison) -> bool {
     session.complete() && compared
 }
 
+/// The line that says why the search gave no answer on `id`. A reason other than the time matters
+/// only when nothing else looked at the property.
+fn unsearched(session: &Session, id: &str) -> Option<String> {
+    let lost = session.unsearched.iter().find(|lost| lost.id == id)?;
+    let settled = session.verified.contains_key(id)
+        || session.bounded.iter().any(|bound| bound.id == id)
+        || session.unreached.iter().any(|bound| bound.id == id)
+        || session.symbolic.iter().any(|found| found.id == id)
+        || session.stopped.iter().any(|stopped| {
+            stopped.id == id && matches!(stopped.stop, Stop::Time(_) | Stop::States(_))
+        });
+    (lost.why == NoAnswer::Time || !settled).then(|| format!("  {lost}"))
+}
+
 fn render(
     session: &Session,
     outcomes: &[Outcome],
@@ -335,6 +351,7 @@ fn render(
                 "  maybe vacuous: on each input the search drew, a hypothesis failed".to_string(),
             );
         }
+        lines.extend(unsearched(session, id));
         advise(&session.too_weak, id, &mut lines);
         if let Some(bound) = session.bounded.iter().find(|bound| bound.id == id) {
             lines.push(if id.ends_with(".always") {
@@ -811,11 +828,11 @@ mod tests {
         DeadEnd,
         Departure,
         Idle,
-        Interpreted,
         Native,
+        NoAnswer,
         Reached,
-        Stop,
         Stopped,
+        Unsearched,
     };
 
     use super::*;
@@ -856,6 +873,7 @@ mod tests {
             evaluated: Vec::new(),
             refuted: Vec::new(),
             vacuous: Vec::new(),
+            unsearched: Vec::new(),
             bounded: Vec::new(),
             not_inductive: Vec::new(),
             inductive_together: Vec::new(),
@@ -995,6 +1013,51 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_search_is_said_and_an_untestable_property_only_when_nothing_settles_it() {
+        let lost = |verified: bool, why: NoAnswer| {
+            let mut session = session(&["R.p"]);
+            if verified {
+                session.verified.insert("R.p".to_string(), String::new());
+            }
+            session.unsearched.push(Unsearched {
+                id: "R.p".to_string(),
+                why,
+            });
+            render(&session, &[], &Comparison::default(), None, &[], None)
+        };
+        let line = "  not searched for a counterexample: Lean ";
+        for verified in [false, true] {
+            assert!(lost(verified, NoAnswer::Time).contains(&format!("{line}ran out of time\n")));
+        }
+        let error = || NoAnswer::Error("no instance".to_string());
+        assert!(
+            lost(false, error()).contains(&format!("{line}stopped on an error: no instance\n"))
+        );
+        assert!(lost(false, NoAnswer::Silent).contains(&format!("{line}printed no answer\n")));
+        assert!(!lost(true, error()).contains(line));
+    }
+
+    #[test]
+    fn a_walk_that_gave_no_answer_does_not_hide_a_lost_search() {
+        let shown = |stop: Stop| {
+            let mut session = session(&["R.p"]);
+            session.unsearched.push(Unsearched {
+                id: "R.p".to_string(),
+                why: NoAnswer::Error("no instance".to_string()),
+            });
+            session.stopped.push(Stopped {
+                id: "R.p".to_string(),
+                stop,
+            });
+            render(&session, &[], &Comparison::default(), None, &[], None)
+                .contains("not searched for a counterexample")
+        };
+        assert!(shown(Stop::Unsettled));
+        assert!(shown(Stop::Unwalked(Native::Uncompiled, NoAnswer::Silent)));
+        assert!(!shown(Stop::States(3)));
+    }
+
+    #[test]
     fn a_liveness_bound_says_the_walk_reached_every_state() {
         let id = "Live.a_fair_reset_empties_it";
         let mut session = session(&[id]);
@@ -1112,7 +1175,7 @@ mod tests {
         let mut session = session(&["R.inv.always"]);
         session.stopped.push(Stopped {
             id: "R.inv.always".to_string(),
-            stop: Stop::Unwalked(Native::Unbuilt, Interpreted::Time),
+            stop: Stop::Unwalked(Native::Unbuilt, NoAnswer::Time),
         });
         let report = render(
             &session,

@@ -121,6 +121,9 @@ pub struct SessionResponse {
     /// The properties of the Lean spec where a hypothesis failed on each input the search drew.
     /// A part of one that no input reaches proves nothing.
     pub vacuous: Vec<String>,
+    /// The properties of the Lean spec the search for a counterexample did not answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unsearched: Vec<UnsearchedOut>,
     /// The invariants that held in every state the bounded check reached, and the liveness
     /// properties that held on a walk that reached every state.
     pub bounded: Vec<BoundOut>,
@@ -134,6 +137,15 @@ pub struct SessionResponse {
     pub reached: Vec<ReachedOut>,
     /// The reachability properties the walk did not settle.
     pub unreached: Vec<BoundOut>,
+}
+
+/// A property that the search for a counterexample did not answer.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct UnsearchedOut {
+    /// The property, as `<namespace>.<name>`.
+    pub id: String,
+    /// Why the search gave no answer.
+    pub why: String,
 }
 
 /// An action that changes no state the walk reached.

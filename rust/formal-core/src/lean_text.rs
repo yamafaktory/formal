@@ -103,6 +103,35 @@ pub fn runs_code(lean_code: &str) -> Option<String> {
         .map(|found| found.as_str().to_string())
 }
 
+fn wanted_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new("(?:theorem|proof|def|instance)_wanted").expect("the pattern is a literal")
+    })
+}
+
+/// The first command in `lean_code` that states something and leaves its proof to someone else,
+/// such as `proof_wanted` from Batteries. Lean reports no error for it.
+#[must_use]
+pub fn states_only(lean_code: &str) -> Option<String> {
+    let code = blank_comments(lean_code);
+    wanted_pattern()
+        .find_iter(&code)
+        .find(|found| !inside_a_name(&code, found.start(), found.end()))
+        .map(|found| found.as_str().to_string())
+}
+
+/// Whether the text from `start` to `end` is a part of a longer name. A number ends where a letter
+/// that it cannot hold starts, so text right after one is not.
+fn inside_a_name(code: &str, start: usize, end: usize) -> bool {
+    let goes_on = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '\'';
+    let before = &code[..start];
+    let before = before.strip_suffix('.').unwrap_or(before);
+    let part = &before[before.trim_end_matches(goes_on).len()..];
+    part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || code[end..].starts_with(goes_on)
+}
+
 fn own_command_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN
@@ -516,10 +545,46 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_states_without_a_proof_is_named() {
+        for command in [
+            "theorem_wanted",
+            "proof_wanted",
+            "def_wanted",
+            "instance_wanted",
+        ] {
+            for before in ["", "def x : Nat := 3"] {
+                let code = format!("{before}{command} bad : (1 : Nat) = 2");
+                assert_eq!(states_only(&code).as_deref(), Some(command), "{code}");
+            }
+            assert_eq!(states_only(&format!("-- {command}\n")), None);
+        }
+        for code in [
+            "theorem is_wanted : True := trivial",
+            "have : r.instance_wanted = false := h",
+            "theorem my_proof_wanted_lemma : True := trivial",
+            "theorem proof_wanted' : True := trivial",
+        ] {
+            assert_eq!(states_only(code), None, "{code}");
+        }
+        for before in ["a.1", "a.1.", "0x1f", "\u{2b0}", "'a'", "x y\u{b2}", ")"] {
+            let code = format!("def x := {before}proof_wanted bad : (1 : Nat) = 2");
+            assert_eq!(
+                states_only(&code).as_deref(),
+                Some("proof_wanted"),
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
     fn each_command_of_formal_is_refused_in_a_proof() {
         for command in [
             "#formal_maybe example : (1 : Nat) = 2 := by decide",
             "#formal_history \"m\" S step A init",
+            "#formal_direct a b example : (1 : Nat) = 2 := by decide",
+            "#formal_unsampled a example : (1 : Nat) = 2 := by decide",
+            "#formal_missing deriving instance Repr for T",
+            "#formal_searchable",
             "#formal_holds \"P.a\"",
         ] {
             let code = format!("import FormalLearn\n\n{command}\n\ntheorem ok : True := trivial");

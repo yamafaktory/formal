@@ -20,6 +20,10 @@ use std::{
         Arc,
         Mutex,
         OnceLock,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
     },
     thread,
     time::{
@@ -34,6 +38,7 @@ use formal_core::{
     goals::unsolved,
     hints::Table,
     lean_spec::{
+        AID_SOURCE,
         Advice,
         Answer,
         Apart,
@@ -360,6 +365,8 @@ pub struct Session {
     pub refuted: Vec<Refutation>,
     /// The properties of the Lean spec where a hypothesis failed on each input the search drew.
     pub vacuous: Vec<String>,
+    /// The properties of the Lean spec the search did not answer.
+    pub unsearched: Vec<Unsearched>,
     /// The invariants the bounded check found to hold in every state up to its depth, and the
     /// liveness properties that held on a walk that reached every state.
     pub bounded: Vec<Bound>,
@@ -452,6 +459,7 @@ struct Checked {
     evaluated: Vec<Evaluated>,
     refuted: Vec<Refutation>,
     vacuous: Vec<String>,
+    unsearched: Vec<Unsearched>,
     not_inductive: Vec<NotInductive>,
     inductive_together: Vec<String>,
     walked: Walked,
@@ -638,6 +646,8 @@ impl Session {
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
+        self.unsearched
+            .retain(|lost| !self.refuted.iter().any(|refuted| refuted.id == lost.id));
         self.accept(checker, cache, &proved);
         proved
     }
@@ -1048,6 +1058,23 @@ pub struct Found {
     pub refuted: Vec<Refutation>,
     /// The properties where a hypothesis failed on each input it drew.
     pub vacuous: Vec<String>,
+    /// The properties it did not answer.
+    pub unsearched: Vec<Unsearched>,
+}
+
+/// A property that the search for a counterexample did not answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unsearched {
+    /// The property, as `<namespace>.<name>`.
+    pub id: String,
+    /// Why Lean gave no answer.
+    pub why: NoAnswer,
+}
+
+impl std::fmt::Display for Unsearched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not searched for a counterexample: Lean {}", self.why)
+    }
 }
 
 fn exploration_timeout(budget: u32) -> Duration {
@@ -1074,7 +1101,7 @@ pub enum Stop {
     /// finished.
     States(u32),
     /// No walk answered: what stopped the native walk, then the interpreter.
-    Unwalked(Native, Interpreted),
+    Unwalked(Native, NoAnswer),
     /// The walk of a liveness or stable property missed part of the machine, so it gave no
     /// answer.
     Unsettled,
@@ -1095,15 +1122,33 @@ pub enum Native {
     Killed,
 }
 
-/// What stopped the walk in the interpreter.
+/// Why a Lean run gave no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Interpreted {
+pub enum NoAnswer {
     /// It ran out of its time.
     Time,
     /// Lean stopped on this error.
     Error(String),
     /// Lean printed no answer.
     Silent,
+}
+
+impl NoAnswer {
+    fn of(result: &LeanResult) -> Self {
+        let named = |data: &str| result.errors.iter().any(|error| error.data == data);
+        if named("timeout") {
+            return Self::Time;
+        }
+        if named(UNAUDITED) {
+            return Self::Silent;
+        }
+        result
+            .errors
+            .iter()
+            .map(|error| sentence(&error.data))
+            .find(|said| !said.is_empty())
+            .map_or(Self::Silent, Self::Error)
+    }
 }
 
 /// The first line of a Lean message and the lines Lean indents under it, as one line.
@@ -1138,7 +1183,7 @@ impl std::fmt::Display for Native {
     }
 }
 
-impl std::fmt::Display for Interpreted {
+impl std::fmt::Display for NoAnswer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Time => write!(f, "ran out of time"),
@@ -1277,11 +1322,7 @@ fn walk<V: Verifier>(verifier: &V, spec: &LeanSpec, missing: &[&str]) -> Walk {
             });
         }
     }
-    let why = match result.first_error() {
-        Some(error) if error.data == "timeout" => Interpreted::Time,
-        Some(error) => Interpreted::Error(sentence(&error.data)),
-        None => Interpreted::Silent,
-    };
+    let why = NoAnswer::of(&result);
     for id in left {
         if !walk.answers.iter().any(|answer| answer.id == id) {
             walk.stopped.push(Stopped {
@@ -1819,14 +1860,15 @@ struct Answered {
 /// each input the search drew, from the cache or from Lean.
 ///
 /// The search only advises: a property it cannot test, or a Lean that never
-/// ran, refutes nothing, and only a search Lean answered is cached.
+/// ran, refutes nothing. Only a search Lean answered is cached. A run that ended at the time limit
+/// is not tried again for an hour under the same limit.
 pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Found {
     let keys: Vec<String> = spec
         .properties
         .iter()
         .map(|id| spec.search_key(id))
         .collect();
-    let found = searched(verifier, cache, &keys, |missing| {
+    let found = searched(verifier, cache, spec, &keys, |spec, missing| {
         let ids: Vec<&str> = missing
             .iter()
             .map(|&at| spec.properties[at].as_str())
@@ -1835,35 +1877,147 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     });
     let mut answer = Found::default();
     for (id, found) in spec.properties.iter().zip(found) {
-        match found {
-            Some(Answer::Refuted(refutation)) => answer.refuted.push(refutation),
-            Some(Answer::Vacuous) => answer.vacuous.push(id.clone()),
-            _ => {}
-        }
+        let why = match found {
+            Ok(Answer::Refuted(refutation)) => {
+                answer.refuted.push(refutation);
+                continue;
+            }
+            Ok(Answer::Vacuous) => {
+                answer.vacuous.push(id.clone());
+                continue;
+            }
+            Ok(Answer::Unrefuted) => continue,
+            Ok(Answer::Untested { said }) => NoAnswer::Error(sentence(&said)),
+            Ok(Answer::Silent) => NoAnswer::Silent,
+            Err(lost) => lost,
+        };
+        answer.unsearched.push(Unsearched {
+            id: id.clone(),
+            why,
+        });
     }
     answer
 }
 
+/// A search alone in its file gets at least this part of the time of one check, because Lean needs
+/// some of it to start.
+const SHORTEST_SHARE: u32 = 6;
+
+/// Whether Lean ran out of time or died before the end of the file.
+fn unfinished(result: &LeanResult) -> bool {
+    NoAnswer::of(result) == NoAnswer::Time
+        || result.errors.iter().any(|error| error.data == UNAUDITED)
+}
+
+fn cut_short(result: &LeanResult, answers: &[Answer]) -> bool {
+    unfinished(result) || answers.iter().all(|answer| *answer == Answer::Silent)
+}
+
 /// The answer of each search under `keys`, from the cache or from one Lean run of the file
-/// `search` builds for those the cache misses. Only an answer Lean gave is cached.
+/// `search` builds for those the cache misses, or why it has none. Only an answer Lean gave is
+/// cached.
+///
+/// When Lean does not reach the end of that file, each search runs again in a file of its own.
+/// Those runs share the time of one check, so that a slow one leaves time for the rest.
 fn searched<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
+    spec: &LeanSpec,
     keys: &[String],
-    search: impl FnOnce(&[usize]) -> Search,
-) -> Vec<Option<Answer>> {
-    let mut found: Vec<Option<Answer>> = keys.iter().map(|key| cache.load(key)).collect();
-    let missing: Vec<usize> = (0..keys.len()).filter(|&at| found[at].is_none()).collect();
+    search: impl Fn(&LeanSpec, &[usize]) -> Search + Sync,
+) -> Vec<Result<Answer, NoAnswer>> {
+    let late = sha256_hex(&format!(
+        "lean-spec-search-late:{}:{}",
+        verifier.limit().as_secs(),
+        keys.join(",")
+    ));
+    let mut found: Vec<Result<Answer, NoAnswer>> = keys
+        .iter()
+        .map(|key| cache.load(key).ok_or(NoAnswer::Silent))
+        .collect();
+    let open = |found: &[Result<Answer, NoAnswer>]| -> Vec<usize> {
+        (0..keys.len()).filter(|&at| found[at].is_err()).collect()
+    };
+    let missing = open(&found);
     if missing.is_empty() {
         return found;
     }
-    let search = search(&missing);
-    let said = verifier.verify(&search.lean_code, None).said();
-    for (at, answer) in missing.into_iter().zip(read_search(&search, &said)) {
-        if answer != Answer::Silent {
-            cache.save(&keys[at], &answer);
-            found[at] = Some(answer);
+    if let Some(timed_out) = fresh::<Vec<usize>>(cache, &late) {
+        for at in missing {
+            if timed_out.contains(&at) {
+                found[at] = Err(NoAnswer::Time);
+            }
         }
+        return found;
+    }
+    let run = |spec: &LeanSpec, asked: &[usize], limit: Option<Duration>| {
+        let search = search(spec, asked);
+        let result = verifier.verify(&search.lean_code, limit);
+        let answers = read_search(&search, &result.said());
+        (result, answers)
+    };
+    let keep = |found: &mut Vec<Result<Answer, NoAnswer>>, asked: &[usize], answers: &[Answer]| {
+        for (&at, answer) in asked.iter().zip(answers) {
+            if found[at].is_err() && *answer != Answer::Silent {
+                cache.save(&keys[at], answer);
+                found[at] = Ok(answer.clone());
+            }
+        }
+    };
+    let (result, answers) = run(spec, &missing, None);
+    for &at in &missing {
+        found[at] = Err(NoAnswer::of(&result));
+    }
+    keep(&mut found, &missing, &answers);
+    if !cut_short(&result, &answers) {
+        return found;
+    }
+    let left = open(&found);
+    let mut again = vec![None];
+    if unfinished(&result) && left.len() > 1 {
+        again.extend(left.iter().copied().map(Some));
+    }
+    let lanes = verifier.lanes().max(1);
+    let waiting = AtomicUsize::new(again.len() - 1);
+    let started = Instant::now();
+    let read = in_parallel(&again, lanes + 1, |alone| {
+        let Some(at) = *alone else {
+            let mut answers = run(&spec.bare(), &left, None).1;
+            for answer in &mut answers {
+                if matches!(answer, Answer::Untested { .. }) {
+                    *answer = Answer::Silent;
+                }
+            }
+            return (None, answers);
+        };
+        let turns = waiting.fetch_sub(1, Ordering::Relaxed).div_ceil(lanes);
+        let time = verifier.limit().saturating_sub(started.elapsed());
+        if time.is_zero() {
+            return (Some(NoAnswer::Time), Vec::new());
+        }
+        let share = time / u32::try_from(turns).unwrap_or(u32::MAX);
+        let least = verifier.limit() / SHORTEST_SHARE;
+        let (result, answers) = run(spec, &[at], Some(share.max(least).min(time)));
+        (Some(NoAnswer::of(&result)), answers)
+    });
+    for (alone, (lost, answers)) in again.iter().zip(read).rev() {
+        if let (Some(at), Some(lost)) = (*alone, lost) {
+            found[at] = Err(lost);
+            keep(&mut found, &[at], &answers);
+        } else {
+            keep(&mut found, &left, &answers);
+        }
+    }
+    let open = open(&found);
+    if unfinished(&result) && !open.is_empty() {
+        let entry = Settled {
+            found: open
+                .into_iter()
+                .filter(|&at| found[at] == Err(NoAnswer::Time))
+                .collect::<Vec<usize>>(),
+            by_lean: false,
+        };
+        kept(cache, &late, entry);
     }
     found
 }
@@ -1926,7 +2080,7 @@ pub fn dead_ends<V: Verifier>(
         .iter()
         .map(|(_, _, proposition)| spec.goal_key(proposition))
         .collect();
-    let found = searched(verifier, cache, &keys, |missing| {
+    let found = searched(verifier, cache, spec, &keys, |spec, missing| {
         let propositions: Vec<&str> = missing.iter().map(|&at| goals[at].2.as_str()).collect();
         spec.goal_search(&propositions)
     });
@@ -1934,7 +2088,7 @@ pub fn dead_ends<V: Verifier>(
         .into_iter()
         .zip(found)
         .filter_map(|((id, goal, _), found)| match found {
-            Some(Answer::Refuted(refutation)) => Some(DeadEnd {
+            Ok(Answer::Refuted(refutation)) => Some(DeadEnd {
                 id,
                 goal,
                 refutation,
@@ -2044,12 +2198,20 @@ fn weak<V: Verifier>(
         .iter()
         .map(|mutant| (mutant.function.as_str(), mutant.index))
         .collect();
-    let search = spec.weak_search(&pairs, standing);
-    let key = versioned(spec, "weak", &search.lean_code);
+    let aided = spec.weak_search(&pairs, standing).lean_code;
+    let key = versioned(spec, "weak", &format!("{AID_SOURCE}\n{aided}"));
     let passed: Vec<String> = remembered(cache, &key, || {
-        let result = verifier.verify(&search.lean_code, None);
-        let read = read_search(&search, &result.said());
-        let by_lean = answered(&result) || read.iter().any(|answer| *answer != Answer::Silent);
+        let run = |spec: &LeanSpec| {
+            let search = spec.weak_search(&pairs, standing);
+            let result = verifier.verify(&search.lean_code, None);
+            let read = read_search(&search, &result.said());
+            (search, result, read)
+        };
+        let aided = run(spec);
+        let bare = cut_short(&aided.1, &aided.2);
+        let (search, result, read) = if bare { run(&spec.bare()) } else { aided };
+        let by_lean =
+            !bare && (answered(&result) || read.iter().any(|answer| *answer != Answer::Silent));
         let erred: Vec<u32> = result
             .messages()
             .into_iter()
@@ -2690,6 +2852,7 @@ impl Sessions {
         let Found {
             refuted: searched,
             vacuous,
+            unsearched,
         } = found.into_inner().expect(ran);
         let searched: Vec<Refutation> = searched
             .into_iter()
@@ -2700,6 +2863,10 @@ impl Sessions {
             .into_iter()
             .filter(|id| refuted.iter().all(|known| known.id != *id))
             .filter(|id| walked.bounded.iter().all(|held| held.id != *id))
+            .collect();
+        let unsearched: Vec<Unsearched> = unsearched
+            .into_iter()
+            .filter(|lost| refuted.iter().all(|known| known.id != lost.id))
             .collect();
         let (not_inductive, inductive_together) =
             induct(verifier, cache, &spec, &walked.bounded, &refuted);
@@ -2720,6 +2887,7 @@ impl Sessions {
                     evaluated,
                     refuted,
                     vacuous,
+                    unsearched,
                     not_inductive,
                     inductive_together,
                     walked,
@@ -2765,6 +2933,7 @@ impl Sessions {
             evaluated,
             refuted,
             vacuous,
+            unsearched,
             not_inductive,
             inductive_together,
             walked,
@@ -2784,6 +2953,7 @@ impl Sessions {
             evaluated,
             refuted,
             vacuous,
+            unsearched,
             bounded: walked.bounded,
             not_inductive,
             inductive_together,

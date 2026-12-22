@@ -55,6 +55,8 @@ pub const COMPARE_MARK: &str = "formal-compare";
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
 const TRACE_IMPORT: &str = "FormalTrace";
+const AID_IMPORT: &str = "FormalSearch";
+const SEARCHABLE: &str = "open scoped FormalRefute in #formal_searchable";
 
 const DRAW_IMPORT: &str = "Plausible";
 
@@ -680,6 +682,10 @@ pub const TRACE_MARK: &str = "formal-trace";
 /// and each function at the recorded arguments.
 pub const TRACE_SOURCE: &str = include_str!("../lean/FormalTrace.lean");
 
+/// The module that lets a search test what a spec defines: random values of its types, and a
+/// decision for each of its conditions.
+pub const AID_SOURCE: &str = include_str!("../lean/FormalSearch.lean");
+
 const SEARCH_IMPORT: &str = "Plausible";
 
 const ALWAYS: &str = "always";
@@ -914,11 +920,86 @@ scoped instance (priority := high) {α : Type u} [Repr α] {l : List α} {β : �
     Testable (NamedBinder n (∀ x, NamedBinder n' (x ∈ l → β x))) where
   run cfg min := boundedRun n cfg min l
 
+theorem suffix_iff {α : Type u} {s a : List α} {p : List α → Prop} :
+    (∃ z, s = a ++ z ∧ p z) ↔ a ++ s.drop a.length = s ∧ p (s.drop a.length) := by
+  constructor
+  · rintro ⟨z, rfl, h⟩
+    simpa using h
+  · rintro ⟨h, hp⟩
+    exact ⟨_, h.symm, hp⟩
+
+scoped instance (priority := high) {α : Type u} [DecidableEq α] {s a : List α}
+    {p : List α → Prop} [DecidablePred p] : Decidable (∃ z, s = a ++ z ∧ p z) :=
+  decidable_of_iff _ suffix_iff.symm
+
+theorem around_iff {α : Type u} {s a : List α} {p : List α → List α → Prop} :
+    (∃ x z, s = x ++ a ++ z ∧ p x z) ↔
+      ∃ n ∈ List.range (s.length + 1), s.take n ++ a ++ s.drop (n + a.length) = s ∧
+        p (s.take n) (s.drop (n + a.length)) := by
+  constructor
+  · rintro ⟨x, z, rfl, h⟩
+    refine ⟨x.length, by simp; omega, ?_⟩
+    have cut : (x ++ a ++ z).drop (x.length + a.length) = z := by
+      rw [← List.length_append, List.drop_left]
+    rw [cut]
+    simpa [List.append_assoc] using h
+  · rintro ⟨n, _, h, hp⟩
+    exact ⟨_, _, h.symm, hp⟩
+
+scoped instance (priority := high) {α : Type u} [DecidableEq α] {s a : List α}
+    {p : List α → List α → Prop} [∀ x z, Decidable (p x z)] :
+    Decidable (∃ x z, s = x ++ a ++ z ∧ p x z) :=
+  decidable_of_iff _ around_iff.symm
+
+theorem start_iff {α : Type u} {b : List α} {a : α} : (∀ t, b ≠ a :: t) ↔ b.head? ≠ some a := by
+  cases b with
+  | nil => simp
+  | cons x xs =>
+    constructor
+    · intro h e
+      exact h xs (by simp_all)
+    · intro h t e
+      simp_all
+
+scoped instance (priority := high) {α : Type u} [DecidableEq α] {b : List α} {a : α} :
+    Decidable (∀ t, b ≠ a :: t) := decidable_of_iff _ start_iff.symm
+
+class Keys (α : Type) where
+  keys : List α
+  other : Option α
+
+scoped instance : Keys Nat := ⟨List.range 4, some 4⟩
+scoped instance : Keys Bool := ⟨[false, true], none⟩
+scoped instance {n : Nat} : Keys (Fin n) := ⟨(List.finRange n).take 4, (List.finRange n)[4]?⟩
+
+scoped instance : Keys Int := ⟨[-1, 0, 1, 2], some 3⟩
+
+scoped instance : Keys String := ⟨[\"\", \"a\", \"b\"], some \"c\"⟩
+
+scoped instance (priority := low) {α β : Type} [Keys α] [DecidableEq α] [Arbitrary β] :
+    Arbitrary (α → β) where
+  arbitrary := do
+    let rest ← (Arbitrary.arbitrary : Gen β)
+    let rows ← (Keys.keys (α := α)).mapM fun key => return (key, ← (Arbitrary.arbitrary : Gen β))
+    return fun a => ((rows.find? (·.1 = a)).map (·.2)).getD rest
+
+scoped instance (priority := low) {α β : Type} [Keys α] [Repr α] [Repr β] : Repr (α → β) where
+  reprPrec f _ :=
+    let other := (Keys.other (α := α)).map fun a => (repr a, repr (f a))
+    let shared := other.map (toString ·.2)
+    let rows := (Keys.keys (α := α)).filterMap fun a =>
+      let said := repr (f a)
+      if shared == some (toString said) then none else some f!\"| {repr a} => {said} \"
+    let rest := (other.map fun (a, said) => f!\"| {a} => {said} | …\").getD .nil
+    f!\"(fun {Std.Format.join rows}{rest})\"
+
 def withSamples {α : Type} [Arbitrary α] (samples : List α) : Gen α :=
   Gen.frequency Arbitrary.arbitrary
     [(1, Arbitrary.arbitrary), (1, Gen.oneOfWithDefault Arbitrary.arbitrary (samples.map pure))]
 
 end FormalRefute";
+
+const UNREFUTED_MARK: &str = "Unable to find a counter-example";
 
 const COUNTEREXAMPLE_MARK: &str = "Found a counter-example!";
 
@@ -953,6 +1034,7 @@ pub struct LeanSpec {
     tail: String,
     ranges: BTreeMap<Vec<String>, Vec<Cut>>,
     unbounded: BTreeSet<String>,
+    bare: bool,
 }
 
 /// A declaration the key of another property can leave out: where it starts and ends in the
@@ -1330,12 +1412,19 @@ pub struct Refutation {
 pub enum Answer {
     /// Lean said nothing, because the search never ran.
     Silent,
-    /// The search ran and found no counterexample.
+    /// The search ran and found no counterexample. An older formal saved an error of Lean as
+    /// `Unrefuted`, so the name in the cache is another one.
+    #[serde(rename = "Searched")]
     Unrefuted,
     /// The search found a counterexample.
     Refuted(Refutation),
     /// A hypothesis failed on each input the search drew.
     Vacuous,
+    /// Lean could not run the search.
+    Untested {
+        /// What Lean said.
+        said: String,
+    },
 }
 
 /// A proof by induction, and the lines where its theorems start.
@@ -1907,6 +1996,32 @@ fn definitions<'a>(code: &'a str, blocks: &[(String, usize, usize)]) -> HashMap<
                 found.get(1)?.as_str(),
                 in_block(blocks, found.get(0)?.start()),
             ))
+        })
+        .collect()
+}
+
+fn deriving(
+    types: &[String],
+    derived: &[(String, String)],
+    classes: &[&str],
+    scope: &str,
+    namespace: &str,
+) -> Vec<String> {
+    let known = |declared: &str, class: &str| {
+        let name = class.rsplit('.').next().unwrap_or(class);
+        derived
+            .iter()
+            .any(|(by, derived)| by == declared && derived == name)
+    };
+    types
+        .iter()
+        .flat_map(|declared| {
+            classes
+                .iter()
+                .filter(|class| !known(declared, class))
+                .map(move |class| {
+                    format!("{scope}deriving instance {class} for {namespace}.{declared}")
+                })
         })
         .collect()
 }
@@ -2836,6 +2951,7 @@ impl LeanSpec {
             tail,
             ranges: BTreeMap::new(),
             unbounded: BTreeSet::new(),
+            bare: false,
         })
     }
 
@@ -3459,6 +3575,7 @@ impl LeanSpec {
                 tail: String::new(),
                 ranges: BTreeMap::new(),
                 unbounded: BTreeSet::new(),
+                bare: false,
             },
             pairs,
         })
@@ -3570,7 +3687,8 @@ impl LeanSpec {
             ));
             for id in &ids {
                 let weak = Self::weak_id(id, position);
-                lines.push(search_of(&weak, &format!("_root_.{weak}")));
+                let line = search_of(&weak, &format!("_root_.{weak}"));
+                lines.push(format!("#formal_direct {function} {id} {line}"));
                 searched.push((weak, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
             }
         }
@@ -3659,7 +3777,8 @@ impl LeanSpec {
 
     fn line_key(&self, line: &str) -> String {
         let helpers = std::iter::once(SEARCH_HELPERS.to_string())
-            .chain(self.derived())
+            .chain(self.derived(""))
+            .chain([AID_SOURCE.to_string(), SEARCHABLE.to_string()])
             .chain(self.folded().map(|fold| format!("{TRACE_SOURCE}\n{fold}")))
             .collect::<Vec<_>>()
             .join("\n");
@@ -3698,33 +3817,22 @@ impl LeanSpec {
     }
 
     fn deriving(&self, machine: Option<&Machine>, classes: &[&str], scope: &str) -> Vec<String> {
-        let namespace = &self.namespace;
-        machine
-            .into_iter()
-            .flat_map(|machine| {
-                machine.types.iter().flat_map(move |declared| {
-                    classes
-                        .iter()
-                        .filter(move |class| {
-                            let name = class.rsplit('.').next().unwrap_or(class);
-                            !machine
-                                .derived
-                                .iter()
-                                .any(|(by, derived)| by == declared && derived == name)
-                        })
-                        .map(move |class| {
-                            format!("{scope}deriving instance {class} for {namespace}.{declared}")
-                        })
-                })
-            })
-            .collect()
+        machine.map_or_else(Vec::new, |machine| {
+            deriving(
+                &machine.types,
+                &machine.derived,
+                classes,
+                scope,
+                &self.namespace,
+            )
+        })
     }
 
-    fn derived(&self) -> Vec<String> {
+    fn derived(&self, scope: &str) -> Vec<String> {
         self.deriving(
             self.machine.as_ref().filter(|machine| machine.runs()),
             &["Repr", "Plausible.Shrinkable", "Plausible.Arbitrary"],
-            "",
+            scope,
         )
     }
 
@@ -4226,7 +4334,7 @@ impl LeanSpec {
         })
     }
 
-    fn plausible_prelude(&self, extra: &[&str]) -> Vec<String> {
+    fn plausible_prelude(&self, extra: &[&str], aid: Option<&str>, scope: &str) -> Vec<String> {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
@@ -4237,27 +4345,58 @@ impl LeanSpec {
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
         lines.extend(SEARCH_HELPERS.split('\n').map(str::to_string));
         let namespace = &self.namespace;
-        lines.extend(self.derived());
+        lines.extend(aid.map(str::to_string));
+        lines.extend(self.derived(scope));
         lines.extend(self.sampled.iter().map(|sampled| {
+            let unsampled = if scope.is_empty() {
+                String::new()
+            } else {
+                format!("#formal_unsampled {namespace}.{sampled} ")
+            };
             format!(
-                "open {namespace} in instance (priority := high) : Plausible.Arbitrary {sampled} := \
+                "{unsampled}open {namespace} in instance (priority := high) : Plausible.Arbitrary {sampled} := \
                  ⟨FormalRefute.withSamples {namespace}.{sampled}.samples⟩"
             )
         }));
         lines
     }
 
+    /// The same spec, whose search gets no generator and no decision beyond those of a machine.
+    /// A search that runs out of time runs again on it, so that a slow one costs no other its answer.
+    #[must_use]
+    pub fn bare(&self) -> Self {
+        Self {
+            bare: true,
+            ..self.clone()
+        }
+    }
+
+    /// Whether this is what [`LeanSpec::bare`] gives.
+    #[must_use]
+    pub fn is_bare(&self) -> bool {
+        self.bare
+    }
+
     fn search_prelude(&self, extra: &[&str]) -> Vec<String> {
-        let Some(folded) = self.folded() else {
-            return self.plausible_prelude(extra);
-        };
-        let mut lines = self.plausible_prelude(&[&[TRACE_IMPORT], extra].concat());
-        lines.extend(self.deriving(
-            self.machine.as_ref(),
-            &["DecidableEq", "Hashable"],
-            "#formal_try ",
-        ));
-        lines.push(folded);
+        let folded = self.folded();
+        let tables = folded.as_ref().map(|_| TRACE_IMPORT);
+        let imports: Vec<&str> = std::iter::once(AID_IMPORT)
+            .chain(tables)
+            .chain(extra.iter().copied())
+            .collect();
+        let mut lines = self.plausible_prelude(
+            &imports,
+            (!self.bare).then_some(SEARCHABLE),
+            "#formal_missing ",
+        );
+        if let Some(folded) = folded {
+            lines.extend(self.deriving(
+                self.machine.as_ref(),
+                &["DecidableEq", "Hashable"],
+                "#formal_try ",
+            ));
+            lines.push(folded);
+        }
         lines
     }
 
@@ -4300,7 +4439,7 @@ impl LeanSpec {
             &self.key_source(),
             &format!(
                 "{SEARCH_HELPERS}\n{WALK_SOURCE}\n{INDUCTION_HELPERS}\n{}",
-                self.derived().join("\n")
+                self.derived("").join("\n")
             ),
             &format!("inductive:{line}"),
         )
@@ -4310,7 +4449,7 @@ impl LeanSpec {
     /// whether all of them are kept together.
     #[must_use]
     pub fn induction(&self, ids: &[&str]) -> Induction {
-        let mut lines = self.plausible_prelude(&[EXPLORATION_IMPORT]);
+        let mut lines = self.plausible_prelude(&[EXPLORATION_IMPORT], None, "");
         lines.push(INDUCTION_HELPERS.to_string());
         let mut groups = Vec::new();
         if let Some((_, actions)) = self.explored() {
@@ -5288,13 +5427,30 @@ pub fn read_search(search: &Search, said: &[(u32, String)]) -> Vec<Answer> {
                 Answer::Refuted(found)
             } else if on_line.iter().any(|data| data.starts_with(GAVE_UP_MARK)) {
                 Answer::Vacuous
-            } else if on_line.is_empty() {
-                Answer::Silent
-            } else {
+            } else if on_line.iter().any(|data| data.starts_with(UNREFUTED_MARK)) {
                 Answer::Unrefuted
+            } else {
+                on_line
+                    .first()
+                    .map_or(Answer::Silent, |data| Answer::Untested {
+                        said: (*data).to_string(),
+                    })
             }
         })
         .collect()
+}
+
+const LONGEST_VALUE: usize = 10_000;
+
+fn shortened(value: &str) -> String {
+    match value.char_indices().nth(LONGEST_VALUE) {
+        Some((end, _)) => format!(
+            "{} … ({} more characters)",
+            &value[..end],
+            value[end..].chars().count()
+        ),
+        None => value.to_string(),
+    }
 }
 
 fn refutation(id: &str, data: &str) -> Option<Refutation> {
@@ -5320,9 +5476,9 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
         counterexample: entries
             .iter()
             .filter(|entry| !entry.starts_with("issue: ") && !entry.starts_with("guard:"))
-            .cloned()
+            .map(|entry| shortened(entry))
             .collect(),
-        issue: issue.to_string(),
+        issue: shortened(issue),
     })
 }
 
@@ -6897,6 +7053,17 @@ mod tests {
     const SEARCHED: &str = "namespace Demo\n\ndef double (n : Nat) : Nat := n + n\n\ndef double_odd : Prop := ∀ n, double n % 2 = 1\n\ndef double_mono : Prop := ∀ a b, a ≤ b → double a ≤ double b\n\ndef Char.samples : List Char := ['\\u2028']\n\ndef space_free : Prop := ∀ s : List Char, ∀ c ∈ s, c.toNat < 128\n\nend Demo\n";
 
     #[test]
+    fn a_very_long_value_or_issue_says_how_much_it_leaves_out() {
+        let long = "é".repeat(LONGEST_VALUE + 7);
+        let said = format!(
+            "\n===================\n{COUNTEREXAMPLE_MARK}\nn := {long}\nissue: {long} does not hold\n(1 shrinks)\n-------------------"
+        );
+        let found = refutation("P.a", &said).expect("a counterexample");
+        assert!(found.counterexample[0].ends_with("é … (12 more characters)"));
+        assert!(found.issue.ends_with("é … (21 more characters)"));
+    }
+
+    #[test]
     fn what_lean_said_on_a_search_line_is_read_as_a_refutation_or_as_nothing_found() {
         let spec = parse(SEARCHED).expect("it parses");
         let search = spec.search(&["Demo.double_odd", "Demo.double_mono", "Demo.space_free"]);
@@ -6935,6 +7102,22 @@ mod tests {
         assert_eq!(
             read_search(&search, &said[1..3]),
             [Answer::Silent, Answer::Unrefuted, Answer::Silent]
+        );
+    }
+
+    #[test]
+    fn a_search_line_where_lean_reports_an_error_is_not_read_as_nothing_found() {
+        let spec = parse(SEARCHED).expect("it parses");
+        let search = spec.search(&["Demo.double_mono"]);
+        let said = [(
+            search.lines[0].1,
+            "Failed to create a `testable` instance for `p`.\nWhat to do:".to_string(),
+        )];
+        assert_eq!(
+            read_search(&search, &said),
+            [Answer::Untested {
+                said: said[0].1.clone()
+            }]
         );
     }
 
@@ -8843,5 +9026,15 @@ mod tests {
                 "{file}"
             );
         }
+    }
+
+    #[test]
+    fn a_bare_search_leaves_out_only_what_formal_adds_to_it() {
+        let spec = parse("namespace Demo\n\ndef p : Prop := ∀ n : Nat, n = n\n\nend Demo\n")
+            .expect("it parses");
+        let aided = spec.search(&["Demo.p"]).lean_code;
+        let bare = spec.bare().search(&["Demo.p"]).lean_code;
+        assert_eq!(aided.replace(&format!("{SEARCHABLE}\n"), ""), bare);
+        assert_ne!(aided, bare);
     }
 }

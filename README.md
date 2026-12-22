@@ -1001,6 +1001,12 @@ Hypotheses that contradict each other prove anything, so a part of a property be
 proves nothing. A rare input gives the same answer, and so does a case split joined with
 `∧`. So the line is advice and fails nothing.
 
+The search can also give no answer: Lean runs out of time, dies, or cannot test the property. The
+session names the property under `unsearched`, with the reason. `formal check` prints
+`not searched for a counterexample` under a property whose search ran out of time. For another
+reason, it prints that line only when no proof and no walk looked at the property. formal tries a
+search that ran out of time again after an hour, or at once when you change `LEAN_TIMEOUT`.
+
 ### How much the spec pins down
 
 A spec can pass every check and still say too little. `formal check` looks for that in three
