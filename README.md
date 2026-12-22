@@ -1084,8 +1084,8 @@ $ formal check EtcdElection.lean --trace traces.json
 4 of 4 properties hold, 17 of 17 traces allowed
 ```
 
-The property is not vacuous: the random search drew no state with a leader, but each trace reaches one.
- The proof covers the model, and the traces cover those 17 runs. Neither proves the Go code.
+The property is not vacuous: the random search drew no state with a leader, but each trace reaches
+one. The proof covers the model, and the traces cover those 17 runs. Neither proves the Go code.
 The model leaves out log replication and the pre vote, and the 11 scenarios that change the cluster
 are not checked.
 
@@ -1093,8 +1093,8 @@ To do the same for your own system:
 
 1. Record each event of the system with the state after it. One added test file does it for etcd.
 2. Turn each event into an action of the model, as `convert.py` does in 70 lines of Python.
-3. Run `formal check <spec> --trace <file>`. For a trace that departs,
-   **formal** names the first step where the states differ.
+3. Run `formal check <spec> --trace <file>`. For a trace that departs, **formal**
+   names the first step where the states differ.
 4. Plant a mistake in a trace and check that **formal** rejects it. Six such traces are in
    `wrong.json`.
 
