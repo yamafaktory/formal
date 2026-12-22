@@ -940,6 +940,41 @@ fn the_election_of_etcd_is_proved_and_allows_the_recorded_traces_alone() {
 }
 
 #[test]
+fn the_log_of_etcd_keeps_the_proof_an_agent_wrote_and_allows_the_recorded_traces_alone() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = TempDir::new().expect("a temporary directory");
+    let fixture = repository().join("tests/fixtures/etcd_raft");
+    let spec = load(&fixture.join("EtcdRaft.lean"));
+    let id = "EtcdRaft.safe.always";
+    let proof = fs::read_to_string(spec.proof_path(&fixture.join("proofs"), id)).expect("readable");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let traces = |name: &str| -> Vec<Vec<Step>> {
+        let text = fs::read_to_string(fixture.join(name)).expect("readable");
+        serde_json::from_str(&text).expect("the traces parse")
+    };
+    let real = check_traces(&runner, &cache, &spec, &traces("log_traces.json")).expect("checked");
+    assert_eq!(real.allowed, (0..15).collect::<Vec<_>>(), "{real:?}");
+    let wrong = check_traces(&runner, &cache, &spec, &traces("log_wrong.json")).expect("checked");
+    let departed: Vec<(usize, usize)> = wrong
+        .departed
+        .iter()
+        .map(|departure| (departure.trace, departure.step))
+        .collect();
+    assert_eq!(
+        departed,
+        [(0, 15), (1, 17), (2, 13), (3, 25), (4, 16), (5, 278)],
+        "{wrong:?}"
+    );
+
+    let checked = check(&runner, &dir, spec, &[(id.to_string(), proof)]);
+    assert!(checked.outcomes[0].verified(), "{:?}", checked.outcomes[0]);
+}
+
+#[test]
 fn an_unproved_invariant_comes_with_a_step_that_really_breaks_it() {
     let Some(runner) = runner() else {
         return;

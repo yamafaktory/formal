@@ -505,7 +505,7 @@ proof and never into the spec.
 `FormalGround.majorities_meet`
 states that two majorities of the nodes below `n` meet, and `majorities_meet_in` states it for the
 nodes of any list. The closing chain hands both to `grind`. `tests/fixtures/etcd_raft/` needs the
-second one, and `spec_sessions.rs` holds its model to the traces of a real system.
+second one, and `spec_sessions.rs` holds its two models to the traces of a real system.
 `FormalLearn` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
