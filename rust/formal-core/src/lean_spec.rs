@@ -541,20 +541,25 @@ elab \"formal_numerals% \" id:ident : term => do
 def near (numbers : List Int) (wide : Bool) : List Int :=
   let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
   if wide then all else all.filter fun n => -(2 ^ 63) ≤ n && n < 2 ^ 64
-partial def place (wanted : List Lean.Json) (json : Lean.Json) : Nat :=
+partial def parts (json : Lean.Json) : List Lean.Json :=
   let inside := match json with
     | .arr values => values.toList
     | .obj fields => fields.foldl (fun all _ value => value :: all) []
     | _ => []
-  (inside.map (place wanted)).foldl min (wanted.findIdx (· == json))
+  json :: inside.flatMap parts
 def refused {α : Type} [Lean.ToJson α] (valid : α → Bool) (wanted : List Lean.Json) (drawn : List α) :
     Lean.Json :=
+  let empty : List Lean.Json := [.num 0, .str \"\", .str \"0\", .arr #[], .null, .bool false]
+  let rank (json : Lean.Json) : Nat × Nat :=
+    let parts := parts json
+    (wanted.findIdx parts.contains, parts.countP empty.contains)
   let out := drawn.filterMap fun x => if valid x then none else some (Lean.toJson x)
-  let first := out.foldl (init := none) fun first x =>
-    let at_ := place wanted x
+  let first := out.foldl (init := none) fun first json =>
+    let new := rank json
     match first with
-    | some (best, _) => if at_ < best then some (at_, x) else first
-    | none => some (at_, x)
+    | some (old, _) =>
+      if new.1 < old.1 || new.1 == old.1 && new.2 < old.2 then some (new, json) else first
+    | none => some (new, json)
   Lean.toJson (out.length, drawn.length, (first.map (·.2)).getD .null)
 end FormalDraw";
 
@@ -2985,16 +2990,43 @@ impl LeanSpec {
         if !self.has_valid(function) || !self.replay_lines(function).is_empty() {
             return None;
         }
-        let mut numbers: Vec<i128> = self
-            .code_of(function)
-            .map(|code| code.numbers.iter().take(SEEDS).copied().collect())
-            .unwrap_or_default();
-        numbers.retain(|number| number.unsigned_abs() > 2);
-        numbers.sort_by_key(|number| std::cmp::Reverse(number.unsigned_abs()));
-        let wanted: Vec<String> = numbers
-            .iter()
-            .map(|number| format!("Lean.toJson ({number} : Int)"))
-            .collect();
+        let mut wanted: Vec<String> = Vec::new();
+        if let Some(code) = self.code_of(function) {
+            let mut numbers: Vec<i128> = code.numbers.iter().take(SEEDS).copied().collect();
+            numbers.retain(|number| number.unsigned_abs() > 2);
+            numbers.sort_by_key(|number| std::cmp::Reverse(number.unsigned_abs()));
+            wanted.extend(numbers.iter().flat_map(|number| {
+                [
+                    format!("Lean.toJson ({number} : Int)"),
+                    format!("Lean.toJson (-({number}) : Int)"),
+                    format!("Lean.Json.str \"{number}\""),
+                ]
+            }));
+            if names(&self.key_source(), &["Float"]) {
+                wanted.extend(
+                    code.floats
+                        .iter()
+                        .take(SEEDS)
+                        .filter_map(|text| {
+                            if code.single && !code.double {
+                                text.parse::<f32>().ok().map(f64::from)
+                            } else {
+                                text.parse::<f64>().ok()
+                            }
+                        })
+                        .filter(|float| float.is_finite())
+                        .flat_map(|float| [float, -float])
+                        .map(|float| format!("Lean.toJson ({})", of_bits(float))),
+                );
+            }
+            wanted.extend(
+                code.strings
+                    .iter()
+                    .take(SEEDS)
+                    .filter(|string| !string.is_empty())
+                    .map(|string| format!("Lean.Json.str \"{}\"", string.replace('"', "\\\""))),
+            );
+        }
         Some(format!(
             "open FormalCompare in\n#eval IO.println (\"{REFUSED_MARK} {function} \" ++ \
              (FormalDraw.refused (fun input => decide (_root_.{function}.valid input)) [{}] \
@@ -3251,12 +3283,12 @@ impl LeanSpec {
         let mut lines = self.compare_prelude(extra);
         lines.extend(replay);
         lines.extend(functions.iter().map(|function| self.drawn_line(function)));
-        lines.extend(functions.iter().map(|function| evaluation_of(function)));
         lines.extend(
             functions
                 .iter()
                 .filter_map(|function| self.refused_line(function)),
         );
+        lines.extend(functions.iter().map(|function| evaluation_of(function)));
         format!("{}\n", lines.join("\n"))
     }
 

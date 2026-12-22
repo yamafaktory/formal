@@ -69,7 +69,7 @@ struct Proof {
 
 const INLINE_INPUTS: usize = 200;
 
-const INLINE_EXAMPLE: usize = 80;
+const LONGEST_EXAMPLE: usize = 80;
 
 const LONGEST_TRACE: usize = 200;
 
@@ -602,14 +602,13 @@ fn compared(
             ));
         }
         if let Some(refused) = &function.refused {
-            let example = refused.example.to_string();
-            let example = if example.len() <= INLINE_EXAMPLE {
-                format!(", such as {example}")
-            } else {
-                String::new()
-            };
+            let mut example: String = refused.example.to_string();
+            if let Some((end, _)) = example.char_indices().nth(LONGEST_EXAMPLE) {
+                example.truncate(end);
+                example.push('…');
+            }
             lines.push(format!(
-                "  {name}.valid leaves out {} of {} inputs{example}: does the code refuse them?",
+                "  {name}.valid leaves out {} of {} inputs, such as {example}: does the code refuse them?",
                 refused.count, refused.drawn
             ));
         }
@@ -1261,8 +1260,8 @@ mod tests {
     #[test]
     fn inputs_that_valid_refuses_are_counted_under_the_function() {
         for (example, said) in [
-            (json!([500, 1]), ", such as [500,1]"),
-            (json!("a".repeat(100)), ""),
+            (json!([500, 1]), "[500,1]".to_string()),
+            (json!("é".repeat(100)), format!("\"{}…", "é".repeat(79))),
         ] {
             let mut session = session(&[]);
             session.evaluated.push(Evaluated {
@@ -1276,7 +1275,7 @@ mod tests {
             let report = render(&session, &[], &Comparison::default(), None, &[], None);
             assert!(
                 report.contains(&format!(
-                    "\n  R.wrap.valid leaves out 38 of 48 inputs{said}: does the code refuse them?\n"
+                    "\n  R.wrap.valid leaves out 38 of 48 inputs, such as {said}: does the code refuse them?\n"
                 )),
                 "{report}"
             );

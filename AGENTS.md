@@ -282,7 +282,9 @@ method, it captures `@method` and `@member` too. It captures each fixed-width in
 suffixes of a number are read in Rust, by language (`literal` and `is_single`). A type inside
 another captured type is dropped, such as the `int` of `unsigned int`.
 `FormalDraw.refused` counts the inputs that `<name>.valid` refuses (`Evaluated::refused`). Its example
-holds the largest constant of the code that it can. A machine's `run` gets no such count, because
+holds a constant of the code when a refused input does: the largest integer first, then a float,
+then a text. Among those it has the fewest zero or empty parts, because `valid` often refuses these
+for a good reason. A machine's `run` gets no such count, because
 its inputs are traces.
 `LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none, and
 says so when no evaluated input reaches a bound of one. A

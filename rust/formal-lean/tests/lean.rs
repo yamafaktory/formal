@@ -1968,6 +1968,40 @@ fn the_inputs_that_valid_refuses_are_counted_with_a_constant_of_the_code() {
 }
 
 #[test]
+fn a_refused_example_holds_each_kind_of_constant_and_few_empty_parts() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let evaluated = evaluated_of(
+        &runner,
+        "namespace V\n\n/-- code: m.rs neg -/\ndef neg (_ : Int) : Int := 0\n\ndef neg.valid (n : Int) : Bool := 0 ≤ n\n\ndef neg.inputs : List (Int) := []\n\n/-- code: m.rs word -/\ndef word (_ : String) : Int := 0\n\ndef word.valid (n : String) : Bool := n.length < 3 && n != \"\"\n\ndef word.inputs : List (String) := []\n\n/-- code: m.rs part -/\ndef part (_ : Float) : Int := 0\n\ndef part.valid (n : Float) : Bool := n < 3.0\n\ndef part.inputs : List (Float) := []\n\n/-- code: m.rs wide -/\ndef wide (_ : UInt64) : Int := 0\n\ndef wide.valid (n : UInt64) : Bool := n < 10\n\ndef wide.inputs : List (UInt64) := []\n\n/-- code: m.rs pair -/\ndef pair (_ : Int × Int) : Int := 0\n\ndef pair.valid (n : Int × Int) : Bool := n.1 < 10 && n.2 != 0\n\ndef pair.inputs : List (Int × Int) := []\n\n/-- code: m.rs bare -/\ndef bare (_ : Int × Int) : Int := 0\n\ndef bare.valid (n : Int × Int) : Bool := n.2 != 0 && n.1 < 1\n\ndef bare.inputs : List (Int × Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend V\n",
+        "fn neg(n: i64) -> i64 { if n == -500 { 1 } else { 0 } }\nfn word(n: &str) -> i64 { if n == \"admin\" { 1 } else { 0 } }\nfn part(n: f64) -> i64 { if n == 7.25 { 1.0 } else { 0.0 } }\nfn wide(n: u64) -> i64 { if n == 500 { 1 } else { 0 } }\nfn pair(n: (i64, i64)) -> i64 { if n.0 == 500 { 1 } else { 0 } }\nfn bare(n: (i64, i64)) -> i64 { n.0 }\n",
+    );
+    let examples: Vec<&serde_json::Value> = evaluated
+        .iter()
+        .map(|evaluated| {
+            &evaluated
+                .refused
+                .as_ref()
+                .expect("some are refused")
+                .example
+        })
+        .collect();
+    let wanted = [
+        serde_json::json!(-500),
+        serde_json::json!("admin"),
+        serde_json::json!(7.25),
+        serde_json::json!("500"),
+        serde_json::json!([500, 1]),
+    ];
+    for (example, wanted) in examples.iter().zip(&wanted) {
+        assert_eq!(*example, wanted, "{examples:?}");
+    }
+    let bare = examples[5].as_array().expect("a pair");
+    assert!(bare.iter().all(|part| *part != 0), "{bare:?}");
+}
+
+#[test]
 fn a_long_chain_of_types_gets_the_constants_and_stays_small() {
     let Some(runner) = runner() else {
         return;
