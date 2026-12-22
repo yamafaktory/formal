@@ -501,25 +501,28 @@ the spec lists `<Type>.samples` for from that list. formal runs it when the sess
 opens and caches each answer Lean gave. A refuted property stays work. `#formal_searchable`, in
 `formal-core/lean/FormalSearch.lean`, gives the search what lets Lean test a property. It runs in
 each search file, whose two imports a warm Lean holds.
-- It makes a generator for each type the specs define, but not for one with parameters. `grow`
-  bounds the depth of a type that recurses, also through a list, a mutual type or a function. A type
-  with three or more lists inside each other draws from a smaller size, because the lengths multiply.
+- It makes a generator for each type the specs define, but not for one with parameters, and keeps a
+  generator the spec writes. `grow` bounds the depth of a type that recurses, also through a list, an
+  option, a mutual type or a function. It allows fewer levels when a function multiplies the values.
+  A type with three or more lists inside each other draws from a smaller size, because the lengths
+  multiply.
 - `FormalRefute.Keys` lists the arguments at which a drawn function differs: 0 to 3 and the first 8
   larger numerals of the spec. Each other argument gets one shared answer, so the search misses a
-  property that fails only between two of those.
+  property that fails only between two of those. A printed function shows its value at those
+  arguments and ends in `…`, because a generator of the spec may draw another kind of function.
 - It decides each condition the specs define by its body, and keeps an instance the spec writes. A
   condition that recurses gets none.
 
-One slow property costs all of them their answer, because they share a Lean run. So a search that
-runs out of time runs again on `LeanSpec::bare`, without this command. `#formal_direct` skips the
-weak search of a property that also reaches the function through another definition, because the
-mutant replaces it only in the property itself. `SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`,
-`∃ x z, s = x ++ a ++ z ∧ …` and `∀ t, b ≠ a :: t`, with proofs.
+It runs before the `<Type>.samples` instances, which need the generator of the type. One slow
+property costs all of them their answer, because they share a Lean run. So a search that runs out of
+time, or whose Lean dies, runs again on `LeanSpec::bare`, without this command. `#formal_direct` skips the weak search of a property that also reaches the function through
+another definition, because the mutant replaces it only in the property itself. `SEARCH_HELPERS` decides
+`∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …` and `∀ t, b ≠ a :: t`, with proofs.
 `formal-lean/tests/spec.rs` requires a search of each property in `spec/`. `read_search` counts only
 Plausible's own wording as "nothing found". Any other text on the line is `Answer::Untested`. That,
 a run at its time limit and a Lean that died reach `Session::unsearched` with a `NoAnswer`. A run
-at its limit is not tried again for an hour under the same `LEAN_TIMEOUT`. The search of the goals
-a proof leaves says and remembers nothing of this.
+at its limit is not tried again for an hour under the same `LEAN_TIMEOUT`. That
+holds for the goals a failed proof leaves too, but nothing says that their search was lost.
 
 `formal check` also searches the goals a failed proof leaves. Lean's text of a goal drops the types
 of its coercions and numerals, so `LeanSpec::typed_goals` runs the proof again with both printed.

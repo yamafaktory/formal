@@ -882,6 +882,68 @@ fn a_recursive_type_costs_no_other_property_its_counterexample() {
 }
 
 #[test]
+fn a_search_keeps_the_generators_of_the_spec_and_ends_on_each_recursion() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for (text, wrong) in [
+        (
+            "namespace Plain\n\nstructure Req where\n  path : Nat\n  body : Nat\n\ndef Req.samples : List Req := [⟨7, 9⟩, ⟨1, 2⟩]\n\ndef wrong : Prop := ∀ r : Req, r.path = 7 → r.body < 9\n\nstructure Other where\n  path : Nat\n\ndef other_wrong : Prop := ∀ r : Other, r.path < 5\n\nend Plain\n",
+            "Plain.wrong",
+        ),
+        (
+            "namespace Mach\n\nstructure State where\n  held : Nat → Bool\n  count : Nat\n\ninductive Action where\n  | take (n : Nat)\n  | drop\n\ndef init : State := ⟨fun _ => false, 0⟩\n\ndef step (s : State) : Action → State\n  | .take n => { s with held := fun m => if m = n then true else s.held m, count := s.count + 1 }\n  | .drop => init\n\ndef pos (s : State) : Prop := 0 ≤ s.count\n\ndef grows : Prop := ∀ (s : State) (n : Nat), (step s (.take n)).count < 3\n\nend Mach\n",
+            "Mach.grows",
+        ),
+        (
+            "namespace Mfn\n\nstructure State where\n  held : Nat → Bool\n\n\ndef quiet : Prop := ∀ s : State, s.held (15 + 15) = true → s.held 0 = true\n\ninductive Action where\n  | set (f : Nat → Bool)\n\n\ndef init : State := ⟨fun _ => false⟩\n\ndef step (_ : State) : Action → State\n  | .set f => ⟨f⟩\n\ndef low (s : State) : Prop := s.held 1 = s.held 0\n\nend Mfn\n",
+            "Mfn.quiet",
+        ),
+        (
+            "namespace Crowd3\n\nstructure State where\n  n : Nat\n  bb : Nat\n  ccc : Nat\n  dddd : Nat\n  eeeee : Nat\n  ffffff : Nat\n  ggggggg : Nat\n  hhhhhhhh : Nat\n  iiiiiiiii : Nat\n\ninductive Action where\n  | tick\n  | add (n : Nat)\n\ndef init : State := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0⟩\n\ndef step (s : State) : Action → State\n  | .tick => { s with n := s.n + 1 }\n  | .add k => { s with bb := k }\n\ndef pos (s : State) : Prop := 0 ≤ s.n\n\nstructure Store where\n  held : Nat → Bool\n\ndef Store.owner (s : Store) : Bool := s.held 77\n\ndef Store.other (s : Store) : Bool := s.held 78\n\ndef wrong : Prop := ∀ s : Store, s.owner = s.other\n\nend Crowd3\n",
+            "Crowd3.wrong",
+        ),
+        (
+            "import Plausible\n\nnamespace Mut2\n\nmutual\ninductive Even where\n  | zero\n  | succ (n : Nat) (o : Odd)\ninductive Odd where\n  | succ (n : Nat) (e : Even)\nend\n\nderiving instance Repr for Even, Odd\n\ninstance : Plausible.Shrinkable Even := ⟨fun _ => []⟩\n\ndef Even.tag : Even → Nat\n  | .zero => 0\n  | .succ n _ => n\n\ninstance : Plausible.Arbitrary Even := ⟨pure (.succ 5000 (.succ 1 .zero))⟩\n\ndef odd_true : Prop := ∀ o : Odd, o = o\ndef wrong : Prop := ∀ e : Even, e.tag = 5000 → e.tag < 10\n\nend Mut2\n",
+            "Mut2.wrong",
+        ),
+        (
+            "namespace Hand2\n\nstructure Hand2ler (α : Type) where\n  run : Nat → α\n\ninductive Go where\n  | stop\n  | go (f : Option (Nat → Nat → Go))\n\ninductive Big where\n  | stop\n  | go (f g : Nat → Nat → Nat → Big)\n\ndef Go.stops : Go → Bool\n  | .stop => true\n  | .go _ => false\n\ndef Big.stops : Big → Bool\n  | .stop => true\n  | .go .. => false\n\ndef near (n : Nat) : Prop := n ∈ [10, 20, 30, 40, 50, 60, 70, 80, 90]\n\ndef go_true : Prop := ∀ n : Big, n.stops = n.stops\n\ndef small : Prop := ∀ n : Nat, n < 5\n\nend Hand2\n",
+            "Hand2.small",
+        ),
+        (
+            "namespace OptTrue\n\nstructure Node where\n  val : Nat\n  next : Option Node\n\ndef Node.len : Node → Nat\n  | ⟨_, none⟩ => 1\n  | ⟨_, some n⟩ => n.len + 1\n\ndef positive : Prop := ∀ n : Node, 0 < n.len\ndef rare : Prop := ∀ n : Node, n.len = 3 → n.val < 9\n\nend OptTrue\n",
+            "OptTrue.rare",
+        ),
+    ] {
+        let refuted = refuted_by_the_search(&runner, text);
+        assert!(refuted.contains(&wrong.to_string()), "{wrong}: {refuted:?}");
+    }
+}
+
+#[test]
+fn a_function_in_a_counterexample_claims_a_value_only_where_it_was_read() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Own3.lean");
+    fs::write(&path, "import Plausible\n\nnamespace Own3\n\nstructure State where\n  held : Nat → Bool\n\n\n\ninstance : Plausible.Arbitrary State := ⟨pure ⟨fun n => decide (n > 20)⟩⟩\n\ndef wrong : Prop := ∀ s : State, s.held (3 * 3) = true\n\nend Own3\n").expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let search = spec.search(&["Own3.wrong"]);
+    let said = runner.verify(&search.lean_code, None).said();
+    let found = read_search(&search, &said);
+    let Answer::Refuted(refutation) = &found[0] else {
+        panic!("{found:?}");
+    };
+    let shown = refutation.counterexample.join(" ");
+    assert!(
+        shown.contains("| 21 => true | …") && !shown.contains("| _"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn a_property_that_reaches_the_function_through_a_condition_is_not_called_weak() {
     let Some(runner) = runner() else {
         return;

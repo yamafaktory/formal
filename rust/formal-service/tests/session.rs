@@ -2187,6 +2187,25 @@ mod searching {
     }
 
     #[test]
+    fn a_goal_search_that_ran_out_of_time_is_not_run_again_at_the_next_check() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let failed = [Outcome::rejected("Demo.double_odd", "", SPLIT, "")];
+        let runs = || {
+            let late = ending(Some("timeout"), Duration::from_secs(6));
+            let fake = rerunning(late, &spec, &failed);
+            assert_eq!(dead_ends(&fake, &cache, &spec, &failed), []);
+            let seen = fake.seen.lock();
+            seen.iter()
+                .filter(|code| code.contains("plausible (config"))
+                .count()
+        };
+        assert_eq!(runs(), 2);
+        assert_eq!(runs(), 0);
+    }
+
+    #[test]
     fn a_remembered_timeout_is_not_remembered_for_longer_by_a_second_open() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
@@ -2239,7 +2258,7 @@ mod searching {
                     .iter()
                     .all(|lost| lost.why == NoAnswer::Silent)
             );
-            assert_eq!(fake.seen.lock().len(), 1);
+            assert_eq!(fake.seen.lock().len(), 2);
         }
     }
 

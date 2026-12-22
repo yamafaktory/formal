@@ -986,7 +986,7 @@ scoped instance (priority := low) {α β : Type} [Keys α] [DecidableEq α] [Arb
 scoped instance (priority := low) {α β : Type} [Keys α] [Repr α] [Repr β] : Repr (α → β) where
   reprPrec f _ :=
     let rows := (Keys.keys (α := α)).map fun a => f!\"| {repr a} => {repr (f a)} \"
-    let rest := ((Keys.other (α := α)).map fun a => f!\"| _ => {repr (f a)}\").getD \"\"
+    let rest := ((Keys.other (α := α)).map fun a => f!\"| {repr a} => {repr (f a)} | …\").getD \"\"
     f!\"(fun {Std.Format.join rows}{rest})\"
 
 def withSamples {α : Type} [Arbitrary α] (samples : List α) : Gen α :=
@@ -3773,7 +3773,7 @@ impl LeanSpec {
 
     fn line_key(&self, line: &str) -> String {
         let helpers = std::iter::once(SEARCH_HELPERS.to_string())
-            .chain(self.derived())
+            .chain(self.derived(""))
             .chain([AID_SOURCE.to_string(), SEARCHABLE.to_string()])
             .chain(self.folded().map(|fold| format!("{TRACE_SOURCE}\n{fold}")))
             .collect::<Vec<_>>()
@@ -3824,11 +3824,11 @@ impl LeanSpec {
         })
     }
 
-    fn derived(&self) -> Vec<String> {
+    fn derived(&self, scope: &str) -> Vec<String> {
         self.deriving(
             self.machine.as_ref().filter(|machine| machine.runs()),
             &["Repr", "Plausible.Shrinkable", "Plausible.Arbitrary"],
-            "",
+            scope,
         )
     }
 
@@ -4330,7 +4330,7 @@ impl LeanSpec {
         })
     }
 
-    fn plausible_prelude(&self, extra: &[&str]) -> Vec<String> {
+    fn plausible_prelude(&self, extra: &[&str], aid: Option<&str>, scope: &str) -> Vec<String> {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
@@ -4341,7 +4341,8 @@ impl LeanSpec {
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
         lines.extend(SEARCH_HELPERS.split('\n').map(str::to_string));
         let namespace = &self.namespace;
-        lines.extend(self.derived());
+        lines.extend(aid.map(str::to_string));
+        lines.extend(self.derived(scope));
         lines.extend(self.sampled.iter().map(|sampled| {
             format!(
                 "open {namespace} in instance (priority := high) : Plausible.Arbitrary {sampled} := \
@@ -4368,10 +4369,11 @@ impl LeanSpec {
             .chain(tables)
             .chain(extra.iter().copied())
             .collect();
-        let mut lines = self.plausible_prelude(&imports);
-        if !self.bare {
-            lines.push(SEARCHABLE.to_string());
-        }
+        let mut lines = self.plausible_prelude(
+            &imports,
+            (!self.bare).then_some(SEARCHABLE),
+            "#formal_missing ",
+        );
         if let Some(folded) = folded {
             lines.extend(self.deriving(
                 self.machine.as_ref(),
@@ -4422,7 +4424,7 @@ impl LeanSpec {
             &self.key_source(),
             &format!(
                 "{SEARCH_HELPERS}\n{WALK_SOURCE}\n{INDUCTION_HELPERS}\n{}",
-                self.derived().join("\n")
+                self.derived("").join("\n")
             ),
             &format!("inductive:{line}"),
         )
@@ -4432,7 +4434,7 @@ impl LeanSpec {
     /// whether all of them are kept together.
     #[must_use]
     pub fn induction(&self, ids: &[&str]) -> Induction {
-        let mut lines = self.plausible_prelude(&[EXPLORATION_IMPORT]);
+        let mut lines = self.plausible_prelude(&[EXPLORATION_IMPORT], None, "");
         lines.push(INDUCTION_HELPERS.to_string());
         let mut groups = Vec::new();
         if let Some((_, actions)) = self.explored() {
