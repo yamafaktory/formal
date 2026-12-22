@@ -1059,11 +1059,22 @@ fn a_search_keeps_the_instances_a_spec_writes() {
 }
 
 #[test]
+fn a_search_ends_when_a_type_hides_its_lists_and_still_draws_large_numbers() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    holds_to_its_names(
+        &runner,
+        include_str!("../../../tests/fixtures/search/Hidden.lean"),
+    );
+}
+
+#[test]
 fn a_condition_that_calls_itself_too_often_costs_no_other_property_its_search() {
     let Some(runner) = runner() else {
         return;
     };
-    let text = "namespace Fib\n\ndef fib : Nat → Prop\n  | 0 => True\n  | 1 => True\n  | n + 2 => fib n ∧ fib (n + 1)\n\ndef fib_right : Prop := ∀ n : Nat, fib n\ndef sum_wrong : Prop := ∀ a b : Nat, a + b < 9\ndef len_wrong : Prop := ∀ l : List Nat, l.length < 3\ndef low_wrong : Prop := ∀ n : Nat, n < 60\n\nend Fib\n";
+    let text = "namespace Fib\n\ndef fib : Nat → Prop\n  | 0 => True\n  | 1 => True\n  | n + 2 => fib n ∧ fib (n + 1)\n\ndef noDup : List Nat → Prop\n  | [] => True\n  | a :: rest => (∀ b ∈ rest, a ≠ b ∨ a = b) ∧ noDup rest\n\ndef pairs (l : List Nat) : Prop := ∀ a ∈ l, ∀ b ∈ l, ∀ c ∈ l, a + b + c < 9999 ∧ noDup l\n\ndef fib_right : Prop := ∀ n : Nat, fib n\ndef pairs_right : Prop := ∀ l : List Nat, pairs l\ndef sum_wrong : Prop := ∀ a b : Nat, a + b < 9\ndef len_wrong : Prop := ∀ l : List Nat, l.length < 3\ndef low_wrong : Prop := ∀ n : Nat, n < 60\n\nend Fib\n";
     let dir = tempfile::tempdir().expect("a temporary directory");
     let path = dir.path().join("Fib.lean");
     fs::write(&path, text).expect("the spec is written");
@@ -1072,11 +1083,13 @@ fn a_condition_that_calls_itself_too_often_costs_no_other_property_its_search() 
     let search = spec.search(&ids);
     let answers = read_search(&search, &runner.verify(&search.lean_code, None).said());
     assert!(
-        matches!(&answers[0], Answer::Untested { said } if said.contains("too often")),
+        answers[..2].iter().all(
+            |answer| matches!(answer, Answer::Untested { said } if said.contains("too often"))
+        ),
         "{answers:?}"
     );
     assert!(
-        answers[1..]
+        answers[2..]
             .iter()
             .all(|answer| matches!(answer, Answer::Refuted(_))),
         "{answers:?}"
