@@ -103,6 +103,22 @@ pub fn runs_code(lean_code: &str) -> Option<String> {
         .map(|found| found.as_str().to_string())
 }
 
+fn wanted_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new("(?:theorem|proof|def|instance)_wanted").expect("the pattern is a literal")
+    })
+}
+
+/// The first command in `lean_code` that states something and leaves its proof to someone else,
+/// such as `proof_wanted` from Batteries. Lean reports no error for it.
+#[must_use]
+pub fn states_only(lean_code: &str) -> Option<String> {
+    wanted_pattern()
+        .find(&blank_comments(lean_code))
+        .map(|found| found.as_str().to_string())
+}
+
 fn own_command_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN
@@ -513,6 +529,23 @@ mod tests {
             .filter(|code| runs_code(code).is_none() && blank_comments(code).contains("#eval"))
             .collect();
         assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn a_command_that_states_without_a_proof_is_named() {
+        for command in [
+            "theorem_wanted",
+            "proof_wanted",
+            "def_wanted",
+            "instance_wanted",
+        ] {
+            for before in ["", "def x : Nat := 3"] {
+                let code = format!("{before}{command} bad : (1 : Nat) = 2");
+                assert_eq!(states_only(&code).as_deref(), Some(command), "{code}");
+            }
+            assert_eq!(states_only(&format!("-- {command}\n")), None);
+        }
+        assert_eq!(states_only("theorem is_wanted : True := trivial"), None);
     }
 
     #[test]

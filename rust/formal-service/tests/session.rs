@@ -106,6 +106,7 @@ struct Fake {
     entered: Shared<Vec<usize>>,
     lanes: usize,
     limit: Duration,
+    takes_its_time: bool,
 }
 
 impl Fake {
@@ -175,11 +176,14 @@ impl Verifier for Fake {
         results
     }
 
-    fn verify(&self, lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+    fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
         self.wait();
         *self.calls.lock() += 1;
         self.seen.lock().push(lean_code.to_string());
         let answered = self.answers.iter().find(|(code, _)| code == lean_code);
+        if self.takes_its_time && answered.is_none() {
+            std::thread::sleep(timeout.unwrap_or(self.limit));
+        }
         answered.map_or_else(
             || self.result.clone().unwrap_or_default(),
             |(_, result)| result.clone(),
@@ -2276,12 +2280,12 @@ mod searching {
 
     #[test]
     fn a_search_where_lean_died_is_said_and_run_again_only_after_an_hour() {
-        for (said, again) in [(None, 2), (Some(UNAUDITED), 0)] {
+        for (said, runs) in [(None, [2, 2]), (Some(UNAUDITED), [4, 0])] {
             let dir = TempDir::new().expect("a temporary directory");
             let cache = cache(&dir);
             let spec = lean_spec(&dir);
-            for runs in [2, again] {
-                let fake = ending(said, Duration::ZERO);
+            for runs in runs {
+                let fake = ending(said, Duration::from_secs(60));
                 let found = search(&fake, &cache, &spec);
                 assert_eq!(found.unsearched.len(), spec.properties.len());
                 assert!(
@@ -2292,6 +2296,66 @@ mod searching {
                 );
                 assert_eq!(fake.seen.lock().len(), runs);
             }
+        }
+    }
+
+    #[test]
+    fn a_slow_property_leaves_time_for_the_others_on_any_number_of_lanes() {
+        for lanes in [1, 2, 4] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            let last = spec.properties.last().expect("a property").clone();
+            let alone = spec.search(&[last.as_str()]);
+            let found = json!({
+                "severity": "error",
+                "data": FOUND,
+                "pos": { "line": alone.lines[0].1, "column": 0 },
+            });
+            let fake = Fake {
+                answers: vec![(
+                    alone.lean_code,
+                    LeanResult {
+                        output: found.to_string(),
+                        ..LeanResult::default()
+                    },
+                )],
+                takes_its_time: true,
+                lanes,
+                ..ending(Some("timeout"), Duration::from_millis(600))
+            };
+            let answers = search(&fake, &cache, &spec);
+            assert_eq!(answers.refuted.len(), 1, "{lanes} lanes");
+            assert_eq!(answers.refuted[0].id, last);
+            assert!(
+                answers
+                    .unsearched
+                    .iter()
+                    .all(|lost| lost.why == NoAnswer::Time)
+            );
+        }
+    }
+
+    #[test]
+    fn each_property_without_an_answer_says_what_its_own_search_did() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let first = spec.search(&[spec.properties[0].as_str()]).lean_code;
+        let timed_out = ending(Some("timeout"), Duration::ZERO)
+            .result
+            .expect("the run ends");
+        let fake = Fake {
+            answers: vec![(first, timed_out)],
+            ..ending(Some(UNAUDITED), Duration::from_secs(60))
+        };
+        for _ in 0..2 {
+            let why: Vec<NoAnswer> = search(&fake, &cache, &spec)
+                .unsearched
+                .into_iter()
+                .map(|lost| lost.why)
+                .collect();
+            assert_eq!(why, [NoAnswer::Time, NoAnswer::Silent]);
         }
     }
 

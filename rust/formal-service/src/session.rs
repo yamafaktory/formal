@@ -20,6 +20,10 @@ use std::{
         Arc,
         Mutex,
         OnceLock,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
     },
     thread,
     time::{
@@ -1864,7 +1868,7 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
         .iter()
         .map(|id| spec.search_key(id))
         .collect();
-    let (found, lost) = searched(verifier, cache, spec, &keys, |spec, missing| {
+    let found = searched(verifier, cache, spec, &keys, |spec, missing| {
         let ids: Vec<&str> = missing
             .iter()
             .map(|&at| spec.properties[at].as_str())
@@ -1874,17 +1878,18 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     let mut answer = Found::default();
     for (id, found) in spec.properties.iter().zip(found) {
         let why = match found {
-            Some(Answer::Refuted(refutation)) => {
+            Ok(Answer::Refuted(refutation)) => {
                 answer.refuted.push(refutation);
                 continue;
             }
-            Some(Answer::Vacuous) => {
+            Ok(Answer::Vacuous) => {
                 answer.vacuous.push(id.clone());
                 continue;
             }
-            Some(Answer::Unrefuted) => continue,
-            Some(Answer::Untested { said }) => NoAnswer::Error(sentence(&said)),
-            Some(Answer::Silent) | None => lost.clone(),
+            Ok(Answer::Unrefuted) => continue,
+            Ok(Answer::Untested { said }) => NoAnswer::Error(sentence(&said)),
+            Ok(Answer::Silent) => NoAnswer::Silent,
+            Err(lost) => lost,
         };
         answer.unsearched.push(Unsearched {
             id: id.clone(),
@@ -1893,6 +1898,10 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     }
     answer
 }
+
+/// A search alone in its file gets at least this part of the time of one check, because Lean needs
+/// some of it to start.
+const SHORTEST_SHARE: u32 = 6;
 
 /// Whether Lean ran out of time or died before the end of the file.
 fn unfinished(result: &LeanResult) -> bool {
@@ -1905,36 +1914,41 @@ fn cut_short(result: &LeanResult, answers: &[Answer]) -> bool {
 }
 
 /// The answer of each search under `keys`, from the cache or from one Lean run of the file
-/// `search` builds for those the cache misses, and why that run left some without an answer.
+/// `search` builds for those the cache misses, or why it has none. Only an answer Lean gave is
+/// cached.
+///
 /// When Lean does not reach the end of that file, each search runs again in a file of its own.
-/// Those runs share the time of one check. Only an answer Lean gave is cached.
+/// Those runs share the time of one check, so that a slow one leaves time for the rest.
 fn searched<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
     spec: &LeanSpec,
     keys: &[String],
     search: impl Fn(&LeanSpec, &[usize]) -> Search + Sync,
-) -> (Vec<Option<Answer>>, NoAnswer) {
+) -> Vec<Result<Answer, NoAnswer>> {
     let late = sha256_hex(&format!(
         "lean-spec-search-late:{}:{}",
         verifier.limit().as_secs(),
         keys.join(",")
     ));
-    let mut found: Vec<Option<Answer>> = keys.iter().map(|key| cache.load(key)).collect();
-    let open = |found: &[Option<Answer>]| -> Vec<usize> {
-        (0..keys.len()).filter(|&at| found[at].is_none()).collect()
+    let mut found: Vec<Result<Answer, NoAnswer>> = keys
+        .iter()
+        .map(|key| cache.load(key).ok_or(NoAnswer::Silent))
+        .collect();
+    let open = |found: &[Result<Answer, NoAnswer>]| -> Vec<usize> {
+        (0..keys.len()).filter(|&at| found[at].is_err()).collect()
     };
     let missing = open(&found);
     if missing.is_empty() {
-        return (found, NoAnswer::Silent);
+        return found;
     }
-    if let Some(timed_out) = fresh::<bool>(cache, &late) {
-        let lost = if timed_out {
-            NoAnswer::Time
-        } else {
-            NoAnswer::Silent
-        };
-        return (found, lost);
+    if let Some(timed_out) = fresh::<Vec<usize>>(cache, &late) {
+        for at in missing {
+            if timed_out.contains(&at) {
+                found[at] = Err(NoAnswer::Time);
+            }
+        }
+        return found;
     }
     let run = |spec: &LeanSpec, asked: &[usize], limit: Option<Duration>| {
         let search = search(spec, asked);
@@ -1942,50 +1956,70 @@ fn searched<V: Verifier>(
         let answers = read_search(&search, &result.said());
         (result, answers)
     };
-    let keep =
-        |found: &mut Vec<Option<Answer>>, bare: bool, asked: &[usize], answers: &[Answer]| {
-            for (&at, answer) in asked.iter().zip(answers) {
-                let untested = matches!(answer, Answer::Untested { .. });
-                if found[at].is_none() && *answer != Answer::Silent && !(bare && untested) {
-                    cache.save(&keys[at], answer);
-                    found[at] = Some(answer.clone());
-                }
+    let keep = |found: &mut Vec<Result<Answer, NoAnswer>>, asked: &[usize], answers: &[Answer]| {
+        for (&at, answer) in asked.iter().zip(answers) {
+            if found[at].is_err() && *answer != Answer::Silent {
+                cache.save(&keys[at], answer);
+                found[at] = Ok(answer.clone());
             }
-        };
+        }
+    };
     let (result, answers) = run(spec, &missing, None);
-    keep(&mut found, false, &missing, &answers);
-    let lost = NoAnswer::of(&result);
+    for &at in &missing {
+        found[at] = Err(NoAnswer::of(&result));
+    }
+    keep(&mut found, &missing, &answers);
     if !cut_short(&result, &answers) {
-        return (found, lost);
+        return found;
     }
     let left = open(&found);
-    let bare = spec.bare();
-    let mut again: Vec<(bool, Vec<usize>)> = vec![(true, left.clone())];
+    let mut again = vec![None];
     if unfinished(&result) && left.len() > 1 {
-        again.extend(left.iter().map(|&at| (false, vec![at])));
+        again.extend(left.iter().copied().map(Some));
     }
+    let lanes = verifier.lanes().max(1);
+    let waiting = AtomicUsize::new(again.len() - 1);
     let started = Instant::now();
-    let read = in_parallel(&again, verifier.lanes(), |(plain, asked)| {
-        if *plain {
-            return run(&bare, asked, None).1;
-        }
+    let read = in_parallel(&again, lanes + 1, |alone| {
+        let Some(at) = *alone else {
+            let mut answers = run(&spec.bare(), &left, None).1;
+            for answer in &mut answers {
+                if matches!(answer, Answer::Untested { .. }) {
+                    *answer = Answer::Silent;
+                }
+            }
+            return (None, answers);
+        };
+        let turns = waiting.fetch_sub(1, Ordering::Relaxed).div_ceil(lanes);
         let time = verifier.limit().saturating_sub(started.elapsed());
         if time.is_zero() {
-            return Vec::new();
+            return (Some(NoAnswer::Time), Vec::new());
         }
-        run(spec, asked, Some(time)).1
+        let share = time / u32::try_from(turns).unwrap_or(u32::MAX);
+        let least = verifier.limit() / SHORTEST_SHARE;
+        let (result, answers) = run(spec, &[at], Some(share.max(least).min(time)));
+        (Some(NoAnswer::of(&result)), answers)
     });
-    for ((plain, asked), answers) in again.iter().zip(&read).rev() {
-        keep(&mut found, *plain, asked, answers);
+    for (alone, (lost, answers)) in again.iter().zip(read).rev() {
+        if let (Some(at), Some(lost)) = (*alone, lost) {
+            found[at] = Err(lost);
+            keep(&mut found, &[at], &answers);
+        } else {
+            keep(&mut found, &left, &answers);
+        }
     }
-    if unfinished(&result) && !open(&found).is_empty() {
+    let open = open(&found);
+    if unfinished(&result) && !open.is_empty() {
         let entry = Settled {
-            found: lost == NoAnswer::Time,
+            found: open
+                .into_iter()
+                .filter(|&at| found[at] == Err(NoAnswer::Time))
+                .collect::<Vec<usize>>(),
             by_lean: false,
         };
         kept(cache, &late, entry);
     }
-    (found, lost)
+    found
 }
 
 /// A goal a failed proof leaves, with values that make it false.
@@ -2046,7 +2080,7 @@ pub fn dead_ends<V: Verifier>(
         .iter()
         .map(|(_, _, proposition)| spec.goal_key(proposition))
         .collect();
-    let (found, _) = searched(verifier, cache, spec, &keys, |spec, missing| {
+    let found = searched(verifier, cache, spec, &keys, |spec, missing| {
         let propositions: Vec<&str> = missing.iter().map(|&at| goals[at].2.as_str()).collect();
         spec.goal_search(&propositions)
     });
@@ -2054,7 +2088,7 @@ pub fn dead_ends<V: Verifier>(
         .into_iter()
         .zip(found)
         .filter_map(|((id, goal, _), found)| match found {
-            Some(Answer::Refuted(refutation)) => Some(DeadEnd {
+            Ok(Answer::Refuted(refutation)) => Some(DeadEnd {
                 id,
                 goal,
                 refutation,

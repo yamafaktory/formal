@@ -22,6 +22,7 @@ use formal_core::{
         self,
         is_module_name,
         screened,
+        states_only,
     },
     pystr,
 };
@@ -289,6 +290,15 @@ pub fn check_syntax(lean_code: &str) -> (bool, String) {
                  unsafe, implemented_by, extern, simproc, println!, timeit, attributes that register code, or \
                  the IO, Lean and Meta namespaces. The word may be in a comment that follows \
                  text with two readings, such as an interpolated string."
+            ),
+        );
+    }
+    if let Some(found) = states_only(lean_code) {
+        return (
+            false,
+            format!(
+                "The proof contains `{found}`, which states something and proves nothing. \
+                 Prove the statement, or take it out."
             ),
         );
     }
@@ -588,6 +598,15 @@ mod tests {
 
     fn table() -> &'static Table {
         Table::shipped().expect("the shipped table is valid")
+    }
+
+    #[test]
+    fn a_proof_that_only_states_something_is_refused_with_the_reason() {
+        let (ok, why) = check_syntax(
+            "import Batteries\n\nproof_wanted bad : (1 : Nat) = 2\n\ntheorem ok : True := trivial",
+        );
+        assert!(!ok);
+        assert!(why.contains("`proof_wanted`, which states something and proves nothing"));
     }
 
     #[test]

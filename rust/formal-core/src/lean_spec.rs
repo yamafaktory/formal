@@ -5478,7 +5478,7 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
             .filter(|entry| !entry.starts_with("issue: ") && !entry.starts_with("guard:"))
             .map(|entry| shortened(entry))
             .collect(),
-        issue: issue.to_string(),
+        issue: shortened(issue),
     })
 }
 
@@ -7051,6 +7051,17 @@ mod tests {
     }
 
     const SEARCHED: &str = "namespace Demo\n\ndef double (n : Nat) : Nat := n + n\n\ndef double_odd : Prop := ∀ n, double n % 2 = 1\n\ndef double_mono : Prop := ∀ a b, a ≤ b → double a ≤ double b\n\ndef Char.samples : List Char := ['\\u2028']\n\ndef space_free : Prop := ∀ s : List Char, ∀ c ∈ s, c.toNat < 128\n\nend Demo\n";
+
+    #[test]
+    fn a_very_long_value_or_issue_says_how_much_it_leaves_out() {
+        let long = "é".repeat(LONGEST_VALUE + 7);
+        let said = format!(
+            "\n===================\n{COUNTEREXAMPLE_MARK}\nn := {long}\nissue: {long} does not hold\n(1 shrinks)\n-------------------"
+        );
+        let found = refutation("P.a", &said).expect("a counterexample");
+        assert!(found.counterexample[0].ends_with("é … (12 more characters)"));
+        assert!(found.issue.ends_with("é … (21 more characters)"));
+    }
 
     #[test]
     fn what_lean_said_on_a_search_line_is_read_as_a_refutation_or_as_nothing_found() {

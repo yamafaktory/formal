@@ -164,10 +164,11 @@ whole chain, so the chain holds one only when the composed file imports Mathlib.
 `formal check` runs the chain on each property that has no proof file.
 
 `lean_text::screened` is the screen of a proof and of a spec. It refuses what `runs_code` finds and
-each command of formal's own, because `#formal_maybe` drops the errors of the command after it. A new
-command gets a name that starts with `#formal_`, so that the screen refuses it. `cached_proof` screens
-a cached proof again, so a new rule also reaches the proofs an older formal kept. `warm_command` asks
-`runs_code` alone, because the files formal writes hold these commands.
+each command of formal's own, because `#formal_maybe` drops the errors of the command after it. A
+new command gets a name that starts with `#formal_`, so that the screen refuses it. `cached_proof`
+screens a cached proof again, so a new rule also reaches the proofs an older formal kept.
+`states_only` refuses `proof_wanted` and its kind in a proof, because Lean reports no error for
+them. `warm_command` asks `runs_code` alone, because the files formal writes hold these commands.
 
 A check can print any verdict, because the screen is a list of words. So `Checker::check_batch`
 hands each pass of a proof someone sent to `Verifier::recheck`, or a whole batch to
@@ -522,9 +523,10 @@ each search file, whose two imports a warm Lean holds.
 It declares `<Type>.samples` as a generator right after the type's own, so that a type that holds
 the sampled one draws them too. All searches share one Lean run, and Lean prints nothing when it
 dies or when its time ends. So `searched` then runs each search in a file of its own on the lanes.
-Those runs share the time of one check, and a property alone in its file gets none. Beside them it
+Those runs share the time of one check: each gets its part of what is left, and at least a sixth of
+the limit. A property alone in its file gets no such run. Beside them, on one more lane, `searched`
 runs the whole file on `LeanSpec::bare`, without this command, because the command itself can take
-the time. `#formal_direct` skips the weak search of a property that also reaches the function
+the time. Each property keeps the reason of its own run. `#formal_direct` skips the weak search of a property that also reaches the function
 through another definition, because the mutant replaces it only in the property itself.
 `SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …` and
 `∀ t, b ≠ a :: t`, with proofs. `formal-lean/tests/spec.rs` requires a search of
