@@ -1559,6 +1559,85 @@ fn sixteen_constants() -> (Vec<i64>, String) {
 }
 
 #[test]
+fn a_constant_meets_each_relation_of_the_two_fields_beside_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let names = ["s", "q5", "q6", "q7", "ps", "r", "far"];
+    let code = names
+        .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
+        .concat();
+    let enums: String = (5..=7)
+        .map(|k| {
+            let made: Vec<String> = (0..k).map(|c| format!("  | c{c}\n")).collect();
+            format!(
+                "inductive Op{k} where\n{}\nstructure Q{k} where\n  x : Int\n  y : Int\n  z : Int\n  op : Op{k}\n\n",
+                made.concat()
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let types = ["S", "Q5", "Q6", "Q7", "List P", "R", "Far"];
+    let functions: String = names
+        .iter()
+        .zip(types)
+        .map(|(name, of)| {
+            format!(
+                "/-- code: m.rs {name} -/\ndef {name} (_ : {of}) : Int := 0\n\ndef {name}.inputs : List ({of}) := []\n\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace W\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure S where\n  x : Int\n  a : E\n  b : E\n  c : E\n\n{enums}structure P where\n  x : Int\n  y : Int\n  z : Int\n\nstructure R where\n  x : Int\n  lo : Option P\n  hi : Option P\n\nstructure Far where\n  lo : Option Bool\n  x : Int\n  k : Bool\n  j : Bool\n  hi : Option Bool\n\n{functions}def one : Prop := (0 : Nat) = 0\n\nend W\n"
+        ),
+        &code,
+    );
+    let mut missing = Vec::new();
+    let zero = |v: &serde_json::Value| {
+        v.is_null() || *v == 0 || *v == serde_json::json!({ "num": { "n": 0 } })
+    };
+    for constant in &constants {
+        for (name, drawn, fields) in [
+            ("s", &inputs[0], vec!["a", "b", "c"]),
+            ("q5", &inputs[1], vec!["y", "z"]),
+            ("q6", &inputs[2], vec!["y", "z"]),
+            ("q7", &inputs[3], vec!["y", "z"]),
+            ("ps", &inputs[4], vec!["y", "z"]),
+            ("r", &inputs[5], vec!["lo", "hi"]),
+            ("far", &inputs[6], vec!["lo", "hi"]),
+        ] {
+            let found: Vec<&serde_json::Value> = drawn
+                .iter()
+                .map(|v| if name == "ps" { &v[0] } else { v })
+                .filter(|v| v["x"] == *constant)
+                .collect();
+            for one in &fields {
+                for other in fields.iter().filter(|other| *other != one) {
+                    if !found.iter().any(|v| v[one] != v[other]) {
+                        missing.push(format!("{name} {constant}: {one} != {other}"));
+                    }
+                    if matches!(name, "r" | "far")
+                        && !found.iter().any(|v| !zero(&v[one]) && zero(&v[other]))
+                    {
+                        missing.push(format!("{name} {constant}: {one} alone"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {:#?}",
+        missing.len(),
+        &missing[..missing.len().min(12)]
+    );
+}
+
+#[test]
 fn a_constant_in_a_recursive_type_meets_each_shape_beside_it() {
     let Some(runner) = runner() else {
         return;

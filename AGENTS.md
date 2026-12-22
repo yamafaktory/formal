@@ -210,28 +210,27 @@ formal could not read, may not hold such an input. A spec that names `Float` get
 defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what the comparison needs
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
 fields, and draws a recursive type to a depth of 4: `formalArbitrary` bounds the generator of the
-type before a type that holds it derives its own. It draws no number
-past 16 there, because a power or a list of lists multiplies the sizes. A
-type that recurses through a list or through a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
+type before a type that holds it derives its own. It draws no number past 16 there, because a power
+or a list of lists multiplies the sizes. A type that recurses through a list or through a mutual
+type gets edges and seeds but no drawn value, because Plausible's generator does not stop
 there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
 function on a type that gets no JSON, and names the type. When Lean rejects the edges or the seeds
 of a type of the inputs, it names that type too (`Evaluated::unseeded`), and `formal check` prints
 it. So never drop the answer of `tried` there. `tried` turns
 `Elab.async` off, because Lean otherwise reports a compile error after `tried` answers.
 `Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 32 times,
-as many as the part of the type that needs the most (`Edges.passes`). A type counts the lists of the
-types it holds (`FormalDraw.held`), and three more passes when it holds the same option or list twice,
-so that one is empty while the other is not. The values of a recursive constructor come last in
-`Edges.beside`, after the first `Edges.plain` ones. A field that leads back to the type takes the
-plain ones alone (`FormalDraw.within`), and one more pass when the constructor holds that field type
-twice.
+as many as the part of the type that needs the most (`Edges.passes`). Then it makes up to 32 later
+passes (`Edges.later`, `FormalDraw.split`). They put each recursive constructor
+(`Edges.recursive`) next to a constant in a type that holds the recursive one. They also fill one of
+two equal option or list fields and leave the other empty, in both directions. A new kind of
+neighbour belongs in a later pass, because a change to the first passes loses inputs.
 Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
 caps those lists. So any rule on what a constant must meet belongs in `Edges.beside`:
 - a scalar lists its default, a positive value and a negative one
 - a pair or a structure joins the lists of its parts, and one more value has unequal parts
 - an option or a list adds its empty value
-- a type with several constructors takes a value of each constructor in turn, and ends with one
-  value of each recursive constructor when it has others
+- a type with several constructors takes a value of each constructor in turn, without the recursive
+  ones when it has others
 `Seeded.seeded` adds combinations, which `FormalDraw.spread` takes in turn from each position and
 `FormalDraw.most` caps. A combination of a pair takes every seed next to one edge before it takes the
 next edge.
