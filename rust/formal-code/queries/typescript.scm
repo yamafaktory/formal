@@ -3,3 +3,4 @@
 (generator_function_declaration parameters: (_) @parameters)
 (method_definition parameters: (_) @parameters)
 (variable_declarator value: [(arrow_function parameters: (_) @parameters) (function_expression parameters: (_) @parameters)])
+(variable_declarator type: (type_annotation (function_type parameters: (_) @parameters)))

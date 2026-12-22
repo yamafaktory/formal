@@ -15,3 +15,4 @@
 ((user_type (identifier) @float.f64) (#eq? @float.f64 "Double"))
 ((user_type (identifier) @wide) (#eq? @wide "BigInteger"))
 (function_declaration (function_value_parameters) @parameters)
+(function_declaration (user_type) @parameters name: (identifier))

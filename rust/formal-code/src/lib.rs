@@ -220,6 +220,7 @@ struct Found<'a> {
     doubles: Vec<Range<usize>>,
     wide: Vec<Range<usize>>,
     parameters: Vec<Range<usize>>,
+    bodies: Vec<Range<usize>>,
     strings: Vec<(Range<usize>, String)>,
     integers: Vec<(Range<usize>, &'static str)>,
 }
@@ -240,6 +241,10 @@ impl<'a> Found<'a> {
                     && !self.definitions.iter().any(|(_, inner)| {
                         inner != range && holds(range, inner) && holds(inner, parameters)
                     })
+                    && !self
+                        .bodies
+                        .iter()
+                        .any(|body| holds(range, body) && holds(body, parameters))
             }) && self.wide.iter().any(|wide| holds(parameters, wide))
         })
     }
@@ -283,6 +288,7 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
         doubles: Vec::new(),
         wide: Vec::new(),
         parameters: Vec::new(),
+        bodies: Vec::new(),
         strings: Vec::new(),
         integers: Vec::new(),
     };
@@ -319,6 +325,7 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                 "float.f64" => found.doubles.push(range),
                 "wide" => found.wide.push(range),
                 "parameters" => found.parameters.push(range),
+                "body" => found.bodies.push(range),
                 "string" => found
                     .strings
                     .push((range.clone(), text(&range).to_string())),

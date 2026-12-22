@@ -10,3 +10,4 @@
 ((type_constructor_path) @int.i64 (#any-of? @int.i64 "Int64.t" "Nativeint.t"))
 ((type_constructor_path) @wide (#eq? @wide "Z.t"))
 (let_binding (parameter) @parameters)
+(let_binding body: (fun_expression (parameter) @parameters))

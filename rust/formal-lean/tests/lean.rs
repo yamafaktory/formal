@@ -1153,6 +1153,107 @@ fn a_neighbour_has_no_default_part_whatever_the_types_of_its_fields() {
 }
 
 #[test]
+fn a_constant_reaches_each_field_of_a_recursive_type() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace R\n\ninductive E where\n  | add (l r : E) (k : Int)\n  | lit (n : Int)\n  | neg (e : E)\n\ndef E.ok : E → Bool\n  | .lit n => n != 0\n  | .add l r _ => l.ok && r.ok\n  | .neg e => e.ok\n\n/-- code: m.rs f -/\ndef f (e : E) : Bool := e.ok\n\ndef f.valid (e : E) : Bool := e.ok\n\ndef f.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend R\n",
+        "fn f(n: i64) -> bool { n == 5000 }\n",
+    );
+    assert!(inputs[0].iter().any(|e| e["add"]["k"] == 5000));
+    assert!(inputs[0].iter().any(|e| e["neg"]["e"]["lit"]["n"] == 5000));
+}
+
+#[test]
+fn a_generator_the_spec_writes_for_a_mutual_type_is_kept() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "import Plausible\n\nnamespace W\n\nmutual\ninductive Ex where\n  | num (n : Int)\n  | call (g : Group)\ninductive Group where\n  | mk (a b : Ex)\nend\n\ninstance : Plausible.Arbitrary Ex := ⟨do\n  let a ← Plausible.Arbitrary.arbitrary\n  return .call (.mk (.num a) (.num 4321))⟩\n\n/-- code: m.rs f -/\ndef f (e : Ex) : Bool := match e with | .num _ => true | _ => false\n\ndef f.inputs : List Ex := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend W\n",
+        "fn f(n: i64) -> bool { true }\n",
+    );
+    assert!(
+        inputs[0]
+            .iter()
+            .any(|e| e["call"]["g"]["mk"]["b"]["num"]["n"] == 4321)
+    );
+}
+
+#[test]
+fn a_constant_reaches_a_field_of_a_fixed_width_type() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace U\n\n/-- code: m.rs f -/\ndef f (q : UInt64 × Int) : Bool := q.1 != 0\n\ndef f.valid (q : UInt64 × Int) : Bool := q.1 != 0\n\ndef f.inputs : List (UInt64 × Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend U\n",
+        "fn f(a: u64, n: i64) -> bool { n == 5000 }\n",
+    );
+    let has = |at: usize| inputs[0].iter().any(|q| q[at] == 5000 || q[at] == "5000");
+    assert!(has(0) && has(1), "{:?}", inputs[0]);
+}
+
+#[test]
+fn a_structure_of_many_fields_is_drawn_in_time() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let fields: Vec<String> = (0..100).map(|k| format!("  a{k} : Int")).collect();
+    let fields = fields.join("\n");
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace L\n\nstructure S where\n{fields}\n\n/-- code: m.rs f -/\ndef f (s : S) : Int := s.a0\n\ndef f.inputs : List S := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n"
+        ),
+        "fn f(a: i64) -> i64 { a + 5000 }\n",
+    );
+    for k in 0..100 {
+        let field = format!("a{k}");
+        assert!(inputs[0].iter().any(|s| s[&field] == 5000), "{field}");
+    }
+}
+
+#[test]
+fn each_constant_meets_each_sign_in_a_triple_and_in_a_structure() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let sum: Vec<String> = (1..=8).map(|k| (k * 100).to_string()).collect();
+    let sum = sum.join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\n/-- code: m.rs f -/\ndef f (q : Int × Int × Int) : Int := q.1\n\ndef f.inputs : List (Int × Int × Int) := []\n\n/-- code: m.rs g -/\ndef g (t : T) : Int := t.a\n\ndef g.inputs : List T := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        &format!("fn f(a: i64) -> i64 {{ a + {sum} }}\nfn g(a: i64) -> i64 {{ a + {sum} }}\n"),
+    );
+    let triple = |q: &serde_json::Value| [&q[0], &q[1][0], &q[1][1]].map(serde_json::Value::as_i64);
+    let named = |t: &serde_json::Value| [&t["a"], &t["b"], &t["c"]].map(serde_json::Value::as_i64);
+    let drawn = [
+        ("a triple", inputs[0].iter().map(triple).collect::<Vec<_>>()),
+        ("a structure", inputs[1].iter().map(named).collect()),
+    ];
+    for (shape, drawn) in drawn {
+        for k in 1..=8 {
+            for at in 0..3 {
+                for other in (0..3).filter(|other| *other != at) {
+                    for sign in [-1, 0, 1] {
+                        assert!(
+                            drawn.iter().any(|q| q[at] == Some(k * 100)
+                                && q[other].map(i64::signum) == Some(sign)),
+                            "{shape}: {} at {at} with sign {sign} at {other}",
+                            k * 100
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_type_lean_derives_no_json_for_is_refused_by_name() {
     let Some(runner) = runner() else {
         return;

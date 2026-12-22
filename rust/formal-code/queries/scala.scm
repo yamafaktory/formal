@@ -11,4 +11,4 @@
 ((type_identifier) @float.f32 (#eq? @float.f32 "Float"))
 ((type_identifier) @float.f64 (#eq? @float.f64 "Double"))
 ((type_identifier) @wide (#any-of? @wide "BigInt" "BigInteger"))
-(function_definition parameters: (_) @parameters)
+(function_definition (parameters) @parameters)

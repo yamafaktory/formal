@@ -578,7 +578,7 @@ integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, becaus
 them. A number that `valid` computes from its input is not one. **formal** reads the first 16
 numbers, and `formal check` says when there are more. **formal** draws no such input
 below −2^63 or above 2^64 − 1 unless it knows that the code can read one. Python, Ruby and Elixir
-can. In another language, a parameter must name a 128 bit type or one of these types:
+can. In another language, a parameter must name a 128 bit type or one of these types, and not only through an alias:
 
 - `BigInteger` in Java, Kotlin, C# and Scala, and `BigInt` in Scala, Swift, Dart, Julia and Rust
 - `BigUint` in Rust, `big.Int` in Go, `bigint` in TypeScript, and `mpz_class` in C++
@@ -609,7 +609,7 @@ spec defines, and draws inputs of that type:
 Lean derives no JSON for a type that holds a function, a proof, or a type outside this list, such
 as `Fin 5`. **formal** cannot compare a function on such a type, so it refuses the spec and names
 the type. Each constant of the code reaches each field of a structure and each side of a pair, next
-to the default value of the others. **formal** adds up to 2,000 combinations of constants and edge
+to the default value of the others, and next to a value that is not the default. **formal** adds up to 2,000 combinations of constants and edge
 values. With `--second`, both specs must import a type of their own from one shared file.
 The caller runs its own code on each input and sends the answers to
 `POST /session/{id}/compare`. **formal** does not reveal the spec's answers. It answers with

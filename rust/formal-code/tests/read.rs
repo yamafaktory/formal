@@ -315,6 +315,20 @@ const WIDE: &[(&str, &str, bool)] = &[
     ),
     ("m.scala", "def f(n: BigInt): BigInt = n", true),
     ("m.scala", "def f(n: BigInteger): Long = 1", true),
+    ("m.scala", "def f(k: Int)(n: BigInt): BigInt = n", true),
+    (
+        "m.hs",
+        "f :: Int -> Int\nf n = (fromInteger :: Integer -> Int) (toInteger n `mod` 7)\n",
+        false,
+    ),
+    ("m.ml", "let f = fun (n : Z.t) -> n", true),
+    ("m.kt", "fun BigInteger.f(k: Int): Int { return k }", true),
+    (
+        "m.kt",
+        "fun f(k: Int): BigInteger { return BigInteger.ONE }",
+        false,
+    ),
+    ("m.ts", "const f: (n: bigint) => bigint = (n) => n;", true),
     (
         "m.scala",
         "def f(n: Long): Long = { val x: BigInt = n; 1 }",

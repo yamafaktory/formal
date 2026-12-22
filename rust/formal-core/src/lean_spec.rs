@@ -69,8 +69,13 @@ class Edges (α : Type) where
   other : Option α := edges[1]?
 instance (priority := low) {α : Type} : Edges α := { edges := [] }
 def other {α : Type} [Edges α] [Inhabited α] : α := (Edges.other (α := α)).getD default
+def third {α : Type} [Edges α] [Inhabited α] : α := (Edges.edges (α := α))[2]?.getD other
+def beside (α : Type) [Edges α] [Inhabited α] : List α :=
+  if (Edges.edges (α := α)).isEmpty then [default] else Edges.edges
 instance : Edges Nat := { edges := [0, 1, 2] }
 instance : Edges Int := { edges := [0, 1, -1, 2, -2] }
+instance : Edges UInt64 := { edges := [0, 1, 2] }
+instance : Edges USize := { edges := [0, 1, 2] }
 instance : Edges Bool := { edges := [false, true] }
 instance : Edges Char := { edges := ['a', ' ', '\\t', '\\n', 'é', '😀'] }
 instance : Edges String := { edges := [\"\", \" \", \"a\\n\", \"é\", \"😀\"] }
@@ -97,6 +102,10 @@ instance (priority := low) {α : Type} : Seeded α := { alone := fun _ => [] }
 instance : Seeded Int := { alone := Seeds.ints }
 instance : Seeded Nat :=
   { alone := fun s => s.ints.filterMap fun i => if 0 ≤ i then some i.toNat else none }
+instance : Seeded UInt64 := { alone := fun s => (Seeded.alone s).filterMap fun (n : Nat) =>
+  if n < UInt64.size then some (.ofNat n) else none }
+instance : Seeded USize := { alone := fun s => (Seeded.alone s).filterMap fun (n : Nat) =>
+  if n < USize.size then some (.ofNat n) else none }
 instance : Seeded String := { alone := Seeds.strings }
 instance : Seeded Char :=
   { alone := fun s => s.strings.filterMap fun t => if t.length == 1 then t.toList.head? else none }
@@ -118,9 +127,8 @@ instance {α β : Type} [Seeded α] [Seeded β] [Edges α] [Edges β] [Inhabited
   ⟨fun s => (Seeded.alone (α := α) s).map ((·, neighbour s)) ++
       (Seeded.alone (α := β) s).map ((neighbour s, ·)), fun s =>
     let (as, bs) := (Seeded.seeded (α := α) s, Seeded.seeded (α := β) s)
-    let (left, right) := (default :: Edges.edges (α := α), default :: Edges.edges (α := β))
-    (spread [spread (right.map fun b => as.map ((·, b))),
-      spread (left.map fun a => bs.map ((a, ·)))]).take most⟩
+    (spread [(beside β).flatMap fun b => as.map ((·, b)),
+      (beside α).flatMap fun a => bs.map ((a, ·))]).take most⟩
 class Draw (α : Type) where
   draw : Nat → Nat → List α
 instance (priority := low) {α : Type} : Draw α := ⟨fun _ _ => []⟩
@@ -214,21 +222,30 @@ def fieldwise (type : Name) (source : Term) (others : Array Term) :
   for constructor in info.ctors do
     let some (.ctorInfo made) := (← getEnv).find? constructor | throwError \"not a constructor\"
     let make := mkCIdent constructor
-    for at_ in List.range made.numFields do
-      for other in others do
-        let arguments ← (Array.range made.numFields).mapM fun k =>
-          if k == at_ then `(x) else pure other
-        parts := parts.push (← `(($source).map fun x => $make $arguments*))
     let mut together ← `([$make])
     for _ in List.range made.numFields do together ← `(applied $together $source)
     whole := whole.push together
+    if made.numFields == 1 then parts := parts.push (← `([($source).map $make]))
+    if made.numFields < 2 then continue
+    let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
+    let fields ← (Array.range made.numFields).mapM fun at_ => do
+      let arguments := (names.map fun name => (name : Term)).set! at_ (← `(x))
+      `(($source).map fun x => $make $arguments*)
+    for other in others do
+      let given := names.map fun _ => other
+      parts := parts.push (← `((fun $names* => [$fields,*]) $given*))
   return (whole, parts)
+def mentions (names : List Lean.Name) : Lean.Expr → Bool
+  | .forallE _ field rest _ => field.getUsedConstants.any names.contains || mentions names rest
+  | _ => false
 open Lean Meta Elab Command in
 def otherOf (info : InductiveVal) : CommandElabM Term := do
   let mut made : Array ConstructorVal := #[]
   for constructor in info.ctors do
     if let some (.ctorInfo one) := (← getEnv).find? constructor then made := made.push one
-  let some one := (made.find? (·.numFields != 0)).orElse fun _ => made[1]? | `(none)
+  let filled := made.filter (·.numFields != 0)
+  let some one := (filled.find? (!mentions info.all ·.type)).orElse fun _ =>
+    filled[0]?.orElse fun _ => made[1]? | `(none)
   let arguments ← (Array.range one.numFields).mapM fun _ => `(other)
   `(some ($(mkCIdent one.name) $arguments*))
 open Lean Meta Elab Command in
@@ -250,13 +267,16 @@ def derived (type wanted : Name) : CommandElabM Bool := do
     return true
   let recursive := info.isRec && wanted == ``Plausible.Arbitrary
   let (own, named, binders) ← header info [wanted]
+  let plain := info.numParams == 0 && info.numIndices == 0
+  let has (wanted : Name) : CommandElabM Bool := do
+    unless plain do return false
+    return (← liftTermElabM do synthInstance? (← mkAppM wanted #[mkConst type])).isSome
   if recursive && info.all.length > 1 then
+    if (← has wanted) && !(← has ``Plausible.ArbitraryFueled) then return true
     return ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
       Plausible.Arbitrary $named := ⟨throw Plausible.Gen.genericFailure⟩))
   let before ← get
-  let mut done := false
-  if info.numParams == 0 && info.numIndices == 0 then
-    done := (← liftTermElabM do synthInstance? (← mkAppM wanted #[mkConst type])).isSome
+  let mut done ← has wanted
   unless done do
     let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
     done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
@@ -267,21 +287,21 @@ def derived (type wanted : Name) : CommandElabM Bool := do
     unless bounded do set before
   return done
 open Lean Meta Elab Command in
-def seedType (type : Name) : CommandElabM Unit := do
+def seedType (type : Name) (round : Nat) : CommandElabM Unit := do
   let some (.inductInfo info) := (← getEnv).find? type | return
   if info.type.getForallBody.isProp then return
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
   let (zero, one) := (← `(default), ← `(other))
   let (whole, parts) ← fieldwise type (← `(Edges.edges)) #[zero]
-  let lists := whole ++ parts
-  for name in if info.isRec then [`formalEdges, `formalDeeperEdges] else [`formalEdges] do
-    discard <| tried (← `(instance $(own name):ident $binders* : Edges $named :=
-      ⟨(spread [$lists,*]).take most, $(← otherOf info)⟩))
+  let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
+  discard <| tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
+    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← otherOf info)⟩))
   let (_, alone) ← fieldwise type (← `(Seeded.alone seeds)) #[← `(neighbour seeds)]
-  let (whole, parts) ← fieldwise type (← `(Seeded.seeded seeds)) #[zero, one]
-  let lists := whole ++ parts
-  discard <| tried (← `(instance $(own `formalSeeded):ident $binders* : Seeded $named :=
-    ⟨fun seeds => List.flatten [$alone,*], fun seeds => (spread [$lists,*]).take most⟩))
+  let (whole, parts) ← fieldwise type (← `(Seeded.seeded seeds)) #[zero, one, ← `(third)]
+  let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
+  discard <| tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
+    ⟨fun seeds => (List.flatten [$alone,*]).flatten,
+      fun seeds => (spread ([$whole,*] ++ List.flatten [$parts,*])).take most⟩))
 open Lean Meta Elab Command in
 elab \"#formal_derive \" id:ident : command => do
   let function ← liftTermElabM do getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)
@@ -299,7 +319,12 @@ elab \"#formal_derive \" id:ident : command => do
         let shown ← liftTermElabM (ppExpr side)
         let named := if without.isEmpty then toString shown else \", \".intercalate without.toList
         throwError \"formal cannot compare {id.getId}: Lean derives no JSON for {named}, as for a type that holds a function or a proof, or for mutual types when one of them also holds itself. Compare a function on a simpler type, or remove the code line. Write another name for a type with `abbrev`.\"
-  for type in types do seedType type
+  let env ← getEnv
+  let recursive := types.any fun type => (env.find? type).any fun
+    | .inductInfo info => info.isRec
+    | _ => false
+  for round in List.range (if recursive then 2 else 1) do
+    for type in types do seedType type round
 end FormalDraw";
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
@@ -6192,7 +6217,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "42ebcd97d2358943a4bd6782a67f0f50a61c54b6d88a34fc51912a8e25564432"
+            "da51ef2b543160ffdce4991a4548b93a38c5e6e0f0abcd5b259066db17379f2e"
         );
     }
 

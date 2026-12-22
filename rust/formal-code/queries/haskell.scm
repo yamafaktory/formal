@@ -17,3 +17,4 @@
 ((name) @float.f64 (#eq? @float.f64 "Double"))
 ((name) @wide (#any-of? @wide "Integer" "Natural"))
 (function parameter: (_) @parameters)
+[(function name: (_)) (bind)] @body
