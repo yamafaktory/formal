@@ -8247,7 +8247,7 @@ mod tests {
         ];
         assert_eq!(read_learned(&printed), ["∀ v0 : Nat, s.a v0", "s.b"]);
         assert_eq!(read_learned(&["formal-learned \n"]), Vec::<String>::new());
-        let said = "formal-learned p\u{1f}(0)\u{1f}[A.go]\nformal-learned q\u{1f}\u{1f}{ n := 1 }\u{1f}A.go\u{1f}{ n := 2 }\nformal-learned r\u{1f}\u{1f}[by simp]\nformal-learned s\n";
+        let said = "formal-learned p\u{1f}(0)\u{1f}[A.go]\nformal-learned q\u{1f}\u{1f}{ n := 1 }\u{1f}A.go\u{1f}{ n := 2 }\nformal-learned r\u{1f}\u{1f}[by run_tac x]\nformal-learned s\n";
         assert_eq!(
             read_breaking(said),
             [
