@@ -282,7 +282,8 @@ the mutants no input tells apart (`FormalDraw.separated`). `Session` runs it wit
 those inputs to the compared ones, and keeps the indices in `Evaluated::same`, which are
 `inputs too few`. When the file fails or runs out of time, the session compares the drawn inputs
 alone, and caches that answer too, for an hour when Lean ran out of time, so that `--inputs` and
-`--answers` see the same inputs. The
+`--answers` see the same inputs within that hour. After it the inputs can change, and a caller who
+holds old answers must ask for the inputs again. `Session::pair` keeps its search the same way. The
 answers key digests `FormalMutate`, so an edit to it moves the answers. `LeanSpec::weak_search`
 searches each property that is not an invariant again with a mutant the inputs tell apart, through
 `#formal_weak`, and a property that passes is `too weak`. A search line where Lean reports an

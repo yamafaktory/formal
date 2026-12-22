@@ -1704,6 +1704,47 @@ mod comparing {
         assert_eq!(again.evaluated[0].inputs, [json!(0), json!(1), json!(2)]);
     }
 
+    fn entries(dir: &TempDir) -> Vec<std::path::PathBuf> {
+        fs::read_dir(dir.path().join("cache"))
+            .expect("the cache is a directory")
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .collect()
+    }
+
+    #[test]
+    fn a_search_that_lean_did_not_finish_is_tried_again_after_an_hour() {
+        for data in ["timeout", UNAUDITED] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let (second, cache) = paired(&dir);
+            let mut session = opened(&cache, &dir);
+            let before = entries(&dir);
+            let fake = Fake {
+                result: Some(failing(data)),
+                ..Fake::rejecting()
+            };
+            session.pair(&fake, &cache, &second, &[]);
+            assert_eq!(session.paired[0].1, SecondModel::Unanswered);
+            let added: Vec<_> = entries(&dir)
+                .into_iter()
+                .filter(|path| !before.contains(path))
+                .collect();
+            assert_eq!(added.len(), 1, "{added:?}");
+            let text = fs::read_to_string(&added[0]).expect("the entry reads");
+            let mut entry: Value = serde_json::from_str(&text).expect("the entry is JSON");
+            assert!(entry["until"].is_u64(), "{data}: {text}");
+
+            let mut soon = opened(&cache, &dir);
+            soon.pair(&printing(APART), &cache, &second, &[]);
+            assert_eq!(soon.paired[0].1, SecondModel::Unanswered);
+
+            entry["until"] = json!(1);
+            fs::write(&added[0], entry.to_string()).expect("written");
+            let mut later = opened(&cache, &dir);
+            later.pair(&printing(APART), &cache, &second, &[]);
+            assert!(matches!(later.paired[0].1, SecondModel::Searched(_)));
+        }
+    }
+
     #[test]
     fn a_second_model_that_fails_at_the_bounds_is_searched_without_them() {
         let dir = TempDir::new().expect("a temporary directory");

@@ -884,10 +884,13 @@ impl Session {
             .collect();
         let file = spec.apart(second, &searched);
         let key = versioned(&second.spec, "apart", &file);
-        let found: BTreeMap<String, Apart> = cache.load(&key).unwrap_or_else(|| {
-            let search = |spec: &LeanSpec, pairs: &[&Pair]| -> BTreeMap<String, Apart> {
+        let found: BTreeMap<String, Apart> = fresh(cache, &key).unwrap_or_else(|| {
+            let mut by_lean = true;
+            let mut search = |spec: &LeanSpec, pairs: &[&Pair]| -> BTreeMap<String, Apart> {
                 let file = spec.apart(second, pairs);
-                let said = verifier.verify(&file, Some(SEPARATION_TIMEOUT)).printed();
+                let result = verifier.verify(&file, Some(SEPARATION_TIMEOUT));
+                by_lean &= result.success || lean_answered(&result);
+                let said = result.printed();
                 let said: Vec<&str> = said.iter().map(String::as_str).collect();
                 pairs
                     .iter()
@@ -908,8 +911,7 @@ impl Session {
             if !left.is_empty() {
                 found.extend(search(&spec.without_bounds(&bounded), &left));
             }
-            cache.save(&key, &found);
-            found
+            kept(cache, &key, Settled { found, by_lean })
         });
         self.paired = second
             .pairs
