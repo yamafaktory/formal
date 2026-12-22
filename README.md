@@ -611,7 +611,7 @@ as `Fin 5`. **formal** cannot compare a function on such a type, so it refuses t
 the type. Each constant of the code reaches each field of a structure and each side of a pair, next
 to the default value of the others, and next to a value that is not the default. **formal** adds
 up to 2,000 combinations of constants and edge values. When Lean rejects what this takes for a
-type, such as a long chain of types that hold each other, `formal check` names the type.
+type, `formal check` names the type.
 With `--second`, both specs must import a type of their own from one shared file.
 The caller runs its own code on each input and sends the answers to
 `POST /session/{id}/compare`. **formal** does not reveal the spec's answers. It answers with

@@ -169,10 +169,11 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   | Except.error _ => none⟩
 @[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let alone := (List.range (max 4 (min 32 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
-  let later := (List.range (min 32 (Edges.later (α := α)))).flatMap fun beside =>
-    Seeded.alone { seeds with beside, later := true }
-  let all := listed ++ Edges.edges ++ alone ++ later ++ Seeded.seeded seeds ++ Draw.draw n size
+  let first := (List.range (max 4 (min 32 (Edges.passes (α := α))))).map ((·, false))
+  let last := (List.range (min 32 (Edges.later (α := α)))).map ((·, true))
+  let alone := (first ++ last).foldl (init := (#[] : Array α)) fun made (beside, later) =>
+    if made.size > 30 * most then made else made ++ (Seeded.alone { seeds with beside, later } : List α)
+  let all := listed ++ Edges.edges ++ alone.toList ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
@@ -279,8 +280,11 @@ def called (made : ConstructorVal) : CommandElabM Term := do
   let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"f{k}\")
   let given := holes ++ names.map fun name => (name : Term)
   `(fun $names* => @$(mkCIdent made.name) $given*)
+def varied {α β : Type} (value : α) (source : List α) (row : (α → β) × List (List (α → β))) :
+    β × List (List β) :=
+  (row.1 value, row.2.map (·.map (· value)) ++ [source.map row.1])
 open Lean Meta Elab Command in
-def fieldwise (info : InductiveVal) (named source : Term) (others : Array (Nat → CommandElabM Term)) :
+def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → CommandElabM Term)) :
     CommandElabM (Array Term × Array Term) := do
   let mut whole : Array Term := #[]
   let mut parts : Array Term := #[]
@@ -291,16 +295,10 @@ def fieldwise (info : InductiveVal) (named source : Term) (others : Array (Nat �
     whole := whole.push together
     if made.numFields == 1 then parts := parts.push (← `([($source).map $make]))
     if made.numFields < 2 then continue
-    let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
-    let fields ← (Array.range made.numFields).mapM fun at_ => do
-      let arguments := (names.map fun name => (name : Term)).set! at_ (← `(x))
-      `(($source).map fun x => $make $arguments*)
-    let rows ← others.mapM fun other => do
-      let given ← (Array.range made.numFields).mapM other
-      `(row $given*)
-    parts := parts.push (← `(
-      let row := fun $names* => ([$fields,*] : List (List $named))
-      List.flatten [$rows,*]))
+    for other in others do
+      let mut row ← `(($make, []))
+      for k in List.range made.numFields do row ← `(varied $(← other k) $source $row)
+      parts := parts.push (← `(($row).2))
   return (whole, parts)
 def mentions (names : List Lean.Name) (made : Lean.ConstructorVal) : Bool :=
   (fieldTypes made).any fun field => field.getUsedConstants.any names.contains
@@ -354,6 +352,30 @@ def header (info : InductiveVal) (classes : List Name) :
     for wanted in classes do
       binders := binders.push (← `(bracketedBinder| [$(mkCIdent wanted) $p]))
   return (fun last => mkIdent (`_root_ ++ info.name ++ last), named, binders)
+structure Values (α : Type) where
+  edges : List α
+  beside : List α
+  recursive : List α
+  passes : Nat
+  later : Nat
+def drawnBy {α β : Type} [Plausible.Arbitrary α] (make : Plausible.Gen (α → β)) : Plausible.Gen β := do
+  let f ← make
+  return f (← Plausible.Arbitrary.arbitrary)
+def once {α : Type} (drawn : Plausible.Gen α) : Plausible.Gen α :=
+  Plausible.Gen.frequency drawn [(1, drawn)]
+partial def nesting (known : Lean.NameMap Nat) : Lean.Expr → Nat
+  | .app (.const ``List _) held | .app (.const ``Array _) held => 2 + nesting known held
+  | .app f held => max (nesting known f) (nesting known held)
+  | .const name _ => (known.find? name).getD 0
+  | _ => 0
+def nestings (env : Lean.Environment) (types : Array Lean.Name) : Lean.NameMap Nat :=
+  types.foldl (init := {}) fun known name => match env.find? name with
+    | some (.inductInfo info) =>
+      let fields := info.ctors.flatMap fun made => match env.find? made with
+        | some (.ctorInfo made) => fieldTypes made
+        | _ => []
+      known.insert name ((if info.isRec then 1 else 0) + (fields.map (nesting known)).foldl max 0)
+    | _ => known
 open Lean Meta Elab Command in
 def derived (type wanted : Name) : CommandElabM Bool := do
   let some (.inductInfo info) := (← getEnv).find? type | return true
@@ -371,13 +393,31 @@ def derived (type wanted : Name) : CommandElabM Bool := do
       Plausible.Arbitrary $named := ⟨throw Plausible.Gen.genericFailure⟩))
   let before ← get
   let mut done ← has wanted
+  if done && !recursive then return true
+  let drawn ← match wanted == ``Plausible.Arbitrary && !recursive, ← constructors info with
+    | true, [made] =>
+      let mut drawn ← `(pure $(← called made))
+      for _ in List.range made.numFields do drawn ← `(drawnBy $drawn)
+      pure (if made.numFields == 0 then none else some drawn)
+    | _, _ => pure none
+  if let some drawn := drawn then
+    done ← tried (← `(instance $(own `formalDrawn):ident $binders* :
+      Plausible.Arbitrary $named := ⟨once $drawn⟩))
   unless done do
     let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
     done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
-  if done && recursive then
+  if !done || wanted != ``Plausible.Arbitrary then return done
+  let (_, within) ← liftTermElabM do ownTypes (mkConst type) {} #[]
+  let deep := ((nestings (← getEnv) within).find? type).getD 0 ≥ 6
+  let smaller ← `(fun size => 2 ^ ((Nat.log2 size + 1) / 2))
+  if deep && !recursive then
+    return ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
+      Plausible.Arbitrary $named := ⟨Plausible.Gen.resize $smaller Plausible.Arbitrary.arbitrary⟩))
+  if recursive then
+    let size ← if deep then pure smaller else `(fun size => min 16 (size / 2 + 1))
     let bounded ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
       Plausible.Arbitrary $named := ⟨do
-        Plausible.Gen.resize (fun size => min 16 (size / 2 + 1)) do
+        Plausible.Gen.resize $size do
           Plausible.ArbitraryFueled.arbitraryFueled (Nat.log2 (← Plausible.Gen.getSize))⟩))
     unless bounded do set before
   return done
@@ -385,18 +425,24 @@ open Lean Meta Elab Command in
 def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   if (← getEnv).contains (info.name ++ .mkSimple s!\"formalEdges{round}\") then return true
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
-  let (whole, parts) ← fieldwise info named (← `(Edges.edges)) #[fun _ => `(default)]
+  let (whole, parts) ← fieldwise info (← `(Edges.edges)) #[fun _ => `(default)]
   let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
   let (plain, nested) ← besideOf info
   let (passes, later) ← fieldPasses info named
-  tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
-    { edges := (spread ([$whole,*] ++ List.flatten [$parts,*])).take most, beside := $plain
-      passes := $passes ($plain : List $named).length, recursive := $nested, later := $later }))
+  let values := own (.mkSimple s!\"formalValues{round}\")
+  tried (← `(
+    def $values:ident $binders* : Values $named :=
+      { edges := (spread ([$whole,*] ++ List.flatten [$parts,*])).take most, beside := $plain
+        passes := $passes ($plain : List $named).length, recursive := $nested, later := $later }
+    instance $edgesOf:ident $binders* : Edges $named :=
+      let values : Values $named := $values
+      { edges := values.edges, beside := values.beside, passes := values.passes
+        recursive := values.recursive, later := values.later }))
 open Lean Meta Elab Command in
 def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   if (← getEnv).contains (info.name ++ .mkSimple s!\"formalSeeded{round}\") then return true
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
-  let (_, parts) ← fieldwise info named (← `(Seeded.alone seeds)) #[fun k => `(neighbour seeds $(quote k))]
+  let (_, parts) ← fieldwise info (← `(Seeded.alone seeds)) #[fun k => `(neighbour seeds $(quote k))]
   let alone ← if round == 0 || !info.isRec then `((List.flatten [$parts,*]).flatten) else do
     let types := (← constructors info).flatMap fun made => (fieldTypes made).map unwrapped
     let groups : Array Term := (types.map fun type => quote (types.idxOf type)).toArray
@@ -406,12 +452,16 @@ def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
       else if seeds.beside < 2 then nested
       else if seeds.beside > Edges.passes (α := $named) then []
       else sampled seeds.beside (seeds.beside * nested.length / (2 * most) + 1) nested)
-  let (whole, parts) ← fieldwise info named (← `(Seeded.seeded seeds))
+  let (whole, parts) ← fieldwise info (← `(Seeded.seeded seeds))
     #[fun _ => `(default), fun _ => `(pick 1 0), fun _ => `(pick 2 0)]
   let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
-  tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
-    ⟨fun seeds => $alone,
-      fun seeds => (spread ([$whole,*] ++ List.flatten [$parts,*])).take most⟩))
+  let aloneOf := own (.mkSimple s!\"formalAlone{round}\")
+  let togetherOf := own (.mkSimple s!\"formalTogether{round}\")
+  tried (← `(
+    def $aloneOf:ident $binders* (seeds : Seeds) : List $named := $alone
+    def $togetherOf:ident $binders* (seeds : Seeds) : List $named :=
+      (spread ([$whole,*] ++ List.flatten [$parts,*])).take most
+    instance $seededOf:ident $binders* : Seeded $named := ⟨$aloneOf, $togetherOf⟩))
 open Lean Meta Elab Command in
 elab \"#formal_derive \" id:ident : command => do
   let function ← liftTermElabM do getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)
@@ -6352,7 +6402,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "6cdcd7221b2b3e43aa962a5f2c4a6209f6ce6b78128ffd4c79c7db545311682f"
+            "0508cd85156fe584ed116889d3d6a9ac6b535c791fda7345237a24b568aea325"
         );
     }
 

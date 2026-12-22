@@ -1812,26 +1812,45 @@ fn a_constant_in_a_heavy_tree_meets_a_negative_number_near_it() {
 }
 
 #[test]
-fn a_long_chain_of_types_gets_the_constants_or_says_which_type_does_not() {
+fn a_long_chain_of_types_gets_the_constants_and_stays_small() {
     let Some(runner) = runner() else {
         return;
     };
-    let chain: String = (1..10)
-        .map(|k| {
-            let held = k - 1;
-            format!("inductive C{k} where\n  | t (k : Int)\n  | o (a : Option C{held}) (b : C{held})\n\n")
-        })
-        .collect::<Vec<_>>()
-        .concat();
+    let chain = |name: &str, held: &str, length: usize| -> String {
+        (1..length)
+            .map(|k| {
+                format!(
+                    "inductive {name}{k} where\n  | t (k : Int)\n  | o (a : Option {name}{0}) (b : {1})\n\n",
+                    k - 1,
+                    held.replace('_', &format!("{name}{}", k - 1))
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat()
+    };
     let evaluated = evaluated_of(
         &runner,
         &format!(
-            "namespace H\n\nstructure C0 where\n  k : Int\n\n{chain}/-- code: m.rs f -/\ndef f (_ : C9) : Int := 0\n\ndef f.inputs : List C9 := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend H\n"
+            "namespace H\n\nstructure C0 where\n  k : Int\n\nstructure D0 where\n  k : Int\n\n{}{}/-- code: m.rs f -/\ndef f (_ : C9) : Int := 0\n\ndef f.inputs : List C9 := []\n\n/-- code: m.rs g -/\ndef g (_ : D5) : Int := 0\n\ndef g.inputs : List D5 := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend H\n",
+            chain("C", "_", 10),
+            chain("D", "List _", 6)
         ),
-        "fn f(n: i64) -> i64 { n + 700 }\n",
+        "fn f(n: i64) -> i64 { n + 700 }\nfn g(n: i64) -> i64 { n + 700 }\n",
     );
-    let met = evaluated[0].inputs.iter().any(|c| c["t"]["k"] == 700);
-    assert!(met || !evaluated[0].unseeded.is_empty(), "silent");
+    for function in &evaluated {
+        assert_eq!(function.unseeded, Vec::<String>::new());
+        assert!(function.inputs.iter().any(|c| c["t"]["k"] == 700));
+        assert!(
+            function
+                .inputs
+                .iter()
+                .any(|c| c["o"]["a"]["o"]["a"]["t"]["k"] == 700)
+        );
+        let size = serde_json::Value::from(function.inputs.clone())
+            .to_string()
+            .len();
+        assert!(size < 60_000_000, "{size}");
+    }
 }
 
 #[test]
