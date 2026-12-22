@@ -517,8 +517,9 @@ the spec lists `<Type>.samples` for from that list. formal runs it when the sess
 opens and caches each answer Lean gave. A refuted property stays work. `#formal_searchable`, in
 `formal-core/lean/FormalSearch.lean`, gives the search what lets Lean test a property. It runs in
 each search file, whose two imports a warm Lean holds.
-- It makes a generator for each type the specs define, but not for one with parameters, and keeps a
-  generator the spec writes. `grow` bounds the depth of a type that recurses, also through a list, an
+- It makes a generator for each type the specs define, and keeps a generator the spec writes. For a
+  type with parameters, `binders` takes the class of each parameter that is a type, so one
+  definition draws `Tree Nat` and `Tree Bool`. `grow` bounds the depth of a type that recurses, also through a list, an
   option, a mutual type or a function. It allows fewer levels when a function multiplies the values.
   A type with three or more lists inside each other draws from a smaller size, because the lengths
   multiply.
@@ -527,7 +528,13 @@ each search file, whose two imports a warm Lean holds.
   property that fails only between two of those. A printed function shows its value at those
   arguments and ends in `…`, because a generator of the spec may draw another kind of function.
 - It decides each condition the specs define by its body, and keeps an instance the spec writes. A
-  condition that recurses gets none.
+  condition may take a predicate, when Lean can decide that one (`withHeld`). `decideByCalls`
+  decides a condition that calls itself: `<name>.formal_calls` unfolds one call at a
+  time, so it ends where the definition ends. It is `unsafe`, because Lean does not see that it ends.
+  It serves the search alone, where nothing it says becomes a proof.
+- `decideMatch` decides a `match` that a property or a condition holds. `compare` gives `DecidableEq`
+  to a type that holds a list of itself, which Lean does not derive.
+- `tests/fixtures/search/` holds a false property, named `_wrong`, and a true one for each kind.
 
 It declares `<Type>.samples` as a generator right after the type's own, so that a type that holds
 the sampled one draws them too. All searches share one Lean run, and Lean prints nothing when it

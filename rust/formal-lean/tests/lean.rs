@@ -993,12 +993,9 @@ fn a_property_that_reaches_the_function_through_a_condition_is_not_called_weak()
     );
 }
 
-#[test]
-fn a_search_draws_each_kind_of_type_a_spec_can_define() {
-    let Some(runner) = runner() else {
-        return;
-    };
-    let text = "namespace Kinds\n\ninductive Tree where\n  | leaf (n : Nat)\n  | node (l r : Tree)\n\ndef Tree.size : Tree → Nat\n  | .leaf _ => 1\n  | .node l r => l.size + r.size\n\ninductive Value where\n  | num (n : Nat)\n  | arr (l : List Value)\n\ndef Value.width : Value → Nat\n  | .num _ => 0\n  | .arr l => l.length\n\nmutual\ninductive Even where\n  | zero\n  | succ (o : Odd)\ninductive Odd where\n  | succ (e : Even)\nend\n\nmutual\ndef Even.count : Even → Nat\n  | .zero => 0\n  | .succ o => o.count + 1\ndef Odd.count : Odd → Nat\n  | .succ e => e.count + 1\nend\n\ninductive Fn where\n  | stop\n  | go (f : Nat → Fn)\n\ndef Fn.depth : Nat → Fn → Nat\n  | 0, _ => 0\n  | _, .stop => 0\n  | n + 1, .go f => (f n).depth n + 1\n\ninductive Color where\n  | red\n  | green\n\n@[ext] structure Store where\n  held : Nat → Bool\n  paint : Color → Nat\n\nprivate structure Cell where\n  runs : List (List Char)\n\nstructure Row where\n  cells : List Cell\n\nstructure Table where\n  rows : List Row\n\ndef near (a : Nat) := a < 3\n\ndef tree : Prop := ∀ t : Tree, 0 < t.size\ndef tree_wrong : Prop := ∀ t : Tree, t.size < 3\ndef value : Prop := ∀ v : Value, 0 ≤ v.width\ndef value_wrong : Prop := ∀ v : Value, v.width < 2\ndef mutual_ : Prop := ∀ o : Odd, o.count % 2 = 1\ndef mutual_wrong : Prop := ∀ e : Even, e.count = 0\ndef function : Prop := ∀ f : Fn, f.depth 3 ≤ 3\ndef function_wrong : Prop := ∀ f : Fn, f.depth 3 < 2\ndef store : Prop := ∀ s : Store, s.held 2 = s.held 2 ∧ s.paint .red = s.paint .red\ndef store_wrong : Prop := ∀ s : Store, s.paint .red = s.paint .green\ndef numeral_wrong : Prop := ∀ s : Store, s.held 77 = s.held 78\ndef table : Prop := ∀ t : Table, t.rows.length = t.rows.length\ndef inferred_wrong : Prop := ∀ a : Nat, near a\n\nend Kinds\n";
+/// Every property of `text` gets an answer, and the search refutes those whose name ends in `_wrong`
+/// and no other.
+fn holds_to_its_names(runner: &Runner, text: &str) {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let path = dir.path().join("Kinds.lean");
     fs::write(&path, text).expect("the spec is written");
@@ -1020,6 +1017,48 @@ fn a_search_draws_each_kind_of_type_a_spec_can_define() {
 }
 
 #[test]
+fn a_search_draws_each_kind_of_type_a_spec_can_define() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let text = "namespace Kinds\n\ninductive Tree where\n  | leaf (n : Nat)\n  | node (l r : Tree)\n\ndef Tree.size : Tree → Nat\n  | .leaf _ => 1\n  | .node l r => l.size + r.size\n\ninductive Value where\n  | num (n : Nat)\n  | arr (l : List Value)\n\ndef Value.width : Value → Nat\n  | .num _ => 0\n  | .arr l => l.length\n\nmutual\ninductive Even where\n  | zero\n  | succ (o : Odd)\ninductive Odd where\n  | succ (e : Even)\nend\n\nmutual\ndef Even.count : Even → Nat\n  | .zero => 0\n  | .succ o => o.count + 1\ndef Odd.count : Odd → Nat\n  | .succ e => e.count + 1\nend\n\ninductive Fn where\n  | stop\n  | go (f : Nat → Fn)\n\ndef Fn.depth : Nat → Fn → Nat\n  | 0, _ => 0\n  | _, .stop => 0\n  | n + 1, .go f => (f n).depth n + 1\n\ninductive Color where\n  | red\n  | green\n\n@[ext] structure Store where\n  held : Nat → Bool\n  paint : Color → Nat\n\nprivate structure Cell where\n  runs : List (List Char)\n\nstructure Row where\n  cells : List Cell\n\nstructure Table where\n  rows : List Row\n\ndef near (a : Nat) := a < 3\n\ndef tree : Prop := ∀ t : Tree, 0 < t.size\ndef tree_wrong : Prop := ∀ t : Tree, t.size < 3\ndef value : Prop := ∀ v : Value, 0 ≤ v.width\ndef value_wrong : Prop := ∀ v : Value, v.width < 2\ndef mutual_ : Prop := ∀ o : Odd, o.count % 2 = 1\ndef mutual_wrong : Prop := ∀ e : Even, e.count = 0\ndef function : Prop := ∀ f : Fn, f.depth 3 ≤ 3\ndef function_wrong : Prop := ∀ f : Fn, f.depth 3 < 2\ndef store : Prop := ∀ s : Store, s.held 2 = s.held 2 ∧ s.paint .red = s.paint .red\ndef store_wrong : Prop := ∀ s : Store, s.paint .red = s.paint .green\ndef numeral_wrong : Prop := ∀ s : Store, s.held 77 = s.held 78\ndef table : Prop := ∀ t : Table, t.rows.length = t.rows.length\ndef inferred_wrong : Prop := ∀ a : Nat, near a\n\nend Kinds\n";
+    holds_to_its_names(&runner, text);
+}
+
+#[test]
+fn a_search_decides_a_condition_that_calls_itself() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    holds_to_its_names(
+        &runner,
+        include_str!("../../../tests/fixtures/search/Recursive.lean"),
+    );
+}
+
+#[test]
+fn a_search_draws_a_type_at_each_of_its_parameters() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    holds_to_its_names(
+        &runner,
+        include_str!("../../../tests/fixtures/search/Parameters.lean"),
+    );
+}
+
+#[test]
+fn a_search_decides_a_match_and_the_equality_of_a_type_that_lists_itself() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    holds_to_its_names(
+        &runner,
+        include_str!("../../../tests/fixtures/search/Matches.lean"),
+    );
+}
+
+#[test]
 fn a_condition_keeps_the_instance_its_spec_writes_and_gets_one_otherwise() {
     let Some(runner) = runner() else {
         return;
@@ -1031,8 +1070,15 @@ fn a_condition_keeps_the_instance_its_spec_writes_and_gets_one_otherwise() {
     let shapes = "namespace Shapes\n\nstructure Pair where\n  a : Nat\n  b : Nat\n\ndef Pair.ok (p : Pair) : Prop := p.a ≤ p.b\n\ndef near (a : Nat) (gap : Nat := 3) : Prop := a < gap\n\nprivate def hidden (a : Nat) : Prop := a < 4\n\ndef multi\n    (a : Nat)\n    (b : Nat) :\n    Prop :=\n  a < b\n\ndef byMatch : List Nat → Prop\n  | [] => True\n  | x :: xs => x < 5 ∧ byMatch xs\n\ndef arrow : Nat → Prop := fun n => n < 9\n\ndef dotted : Prop := ∀ p : Pair, p.ok\n\ndef defaulted : Prop := ∀ a : Nat, near a\n\ndef privately : Prop := ∀ a : Nat, hidden a\n\ndef lines : Prop := ∀ a b : Nat, multi a b\n\ndef recursion : Prop := ∀ l : List Nat, byMatch l\n\ndef arrowed : Prop := ∀ a : Nat, arrow a\n\nend Shapes\n";
     assert_eq!(
         refuted_by_the_search(&runner, shapes),
-        ["dotted", "defaulted", "privately", "lines", "arrowed"]
-            .map(|name| format!("Shapes.{name}"))
+        [
+            "dotted",
+            "defaulted",
+            "privately",
+            "lines",
+            "recursion",
+            "arrowed"
+        ]
+        .map(|name| format!("Shapes.{name}"))
     );
 }
 
