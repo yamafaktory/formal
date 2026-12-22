@@ -36,6 +36,7 @@ use formal_service::{
         CompareError,
         Comparison,
         Origin,
+        Partial,
         SecondModel,
         Session,
         Sessions,
@@ -240,7 +241,8 @@ fn check(
             &files,
             paths.inputs,
         ),
-        passed(&session, &comparison) && traced.is_none_or(|check| check.departed.is_empty()),
+        passed(&session, &comparison)
+            && traced.is_none_or(|check| check.departed.is_empty() && check.unrecorded.is_empty()),
     ))
 }
 
@@ -437,11 +439,50 @@ fn equal(state: &AppState, second: &Second) -> Result<Vec<String>, String> {
     Ok(joint.cached_ids().into_iter().map(String::from).collect())
 }
 
+fn named(field: &str) -> &str {
+    if field.is_empty() { "the state" } else { field }
+}
+
+fn left_out(partial: &Partial) -> String {
+    let states = partial.steps - partial.stateless;
+    let stateless = (partial.stateless > 0).then(|| {
+        format!(
+            "the state of {} of {} steps",
+            partial.stateless, partial.steps
+        )
+    });
+    let fields = partial
+        .left_out
+        .iter()
+        .map(|(field, count)| format!("{} in {count} of {states} states", named(field)));
+    let functions = partial
+        .functions
+        .iter()
+        .map(|function| format!("{} at unrecorded arguments", named(function)));
+    stateless
+        .into_iter()
+        .chain(fields)
+        .chain(functions)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn traced_lines(check: &TraceCheck) -> Vec<String> {
     let mut lines: Vec<(usize, String)> = check
         .allowed
         .iter()
-        .map(|&trace| (trace, format!("✓ trace {trace}  allowed by the spec")))
+        .map(|&trace| {
+            let left_out = check
+                .partial
+                .iter()
+                .find(|partial| partial.trace == trace)
+                .map(|partial| format!("\n  not compared: {}", left_out(partial)))
+                .unwrap_or_default();
+            (
+                trace,
+                format!("✓ trace {trace}  allowed by the spec{left_out}"),
+            )
+        })
         .chain(check.departed.iter().map(|departure| {
             (
                 departure.trace,
@@ -456,6 +497,12 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
             )
         }))
         .collect();
+    lines.extend(check.unrecorded.iter().map(|&trace| {
+        (
+            trace,
+            format!("✗ trace {trace}  records no value of any state, so nothing was compared"),
+        )
+    }));
     lines.sort_by_key(|(trace, _)| *trace);
     lines.into_iter().map(|(_, line)| line).collect()
 }
@@ -694,7 +741,7 @@ fn summary(session: &Session, comparison: &Comparison, traced: Option<&TraceChec
     }
     if let Some(check) = traced {
         let allowed = check.allowed.len();
-        let total = allowed + check.departed.len();
+        let total = allowed + check.departed.len() + check.unrecorded.len();
         parts.push(format!("{allowed} of {total} traces allowed"));
     }
     parts.join(", ")
@@ -1092,6 +1139,8 @@ mod tests {
         let session = session(&[]);
         let check = TraceCheck {
             allowed: vec![0, 2],
+            partial: Vec::new(),
+            unrecorded: Vec::new(),
             departed: vec![Departure {
                 trace: 1,
                 step: 3,

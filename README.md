@@ -747,10 +747,9 @@ A trace recorded from the real system is checked in the other direction. Each st
 action and the state the system recorded after it, from `init`. Send the traces to
 `POST /session/{id}/trace`, or pass the file to `formal check --trace`. **formal** runs `step`
 along the actions in Lean and compares each state with the recorded one. A trace whose every
-state matches comes back under `allowed`. Each other trace comes back under `departed`, with
+recorded value matches comes back under `allowed`. Each other trace comes back under `departed`, with
 the first step where the spec reaches another state, its action, the spec's state and the
-recorded one. The state must be a type Lean can derive JSON for, so it holds no function.
-Each recorded state must be exactly the JSON **formal** prints, `null` fields included:
+recorded one. Each recorded value must be the JSON **formal** prints:
 
 ```
 $ formal check Counter.lean --trace trace.json
@@ -760,6 +759,31 @@ $ formal check Counter.lean --trace trace.json
 ✗ trace 1  departs at step 1, "twice": spec {"count":4}, trace {"count":5}
 1 of 1 properties hold, 1 of 2 traces allowed
 ```
+
+A real log seldom records everything, so a trace may leave out what the system did not log:
+
+- A state may leave out the fields of a structure. A field that the spec does not have is a
+  departure. Lean's JSON leaves out an optional field named `leader?` when it is `none`, so
+  leaving out `leader` records `none`. A structure inside a list or an option is compared whole.
+- A step may leave out its `state`. **formal** still runs its action, and compares at the next
+  recorded state. The wrong step can then come before the one that **formal** names.
+- A field that holds a function is a list of `[argument, value]` pairs. A function of two
+  arguments nests them, as in `[[1, [[2, true]]]]`. **formal** compares it at those arguments,
+  and each argument must be complete.
+
+Each step needs its action. Under a trace the spec allows, **formal** says what it did not
+compare, and the HTTP answer lists it under `partial`. A trace that records no value fails,
+because nothing was compared, and the HTTP answer lists it under `unrecorded`:
+
+```
+✓ trace 0  allowed by the spec
+  not compared: the state of 1 of 3 steps, votedFor in 2 of 2 states, term at unrecorded arguments
+```
+
+Trace validation follows Horatiu Cirstea, Markus A. Kuppe, Benjamin Loillier and Stephan Merz,
+["Validating Traces of Distributed Programs Against TLA+ Specifications"](https://arxiv.org/abs/2404.16075),
+and Heidi Howard, Chris Jensen, Amaury Chamayou and Edward Ashton,
+["Lean Mean Tracing Machines"](https://arxiv.org/abs/2612.24719).
 
 **formal** also tests whether each invariant the checks did not refute is inductive, the
 shape a proof by induction needs. It draws states where the invariant holds, takes every

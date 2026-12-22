@@ -54,6 +54,8 @@ pub const COMPARE_MARK: &str = "formal-compare";
 
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
+const TRACE_IMPORT: &str = "FormalTrace";
+
 const DRAW_IMPORT: &str = "Plausible";
 
 const DRAWS: u32 = 100;
@@ -671,24 +673,9 @@ fn read_floats(value: &mut serde_json::Value) {
 /// What starts each line the trace check prints, before the states of one trace.
 pub const TRACE_MARK: &str = "formal-trace";
 
-const TRACE_HELPERS: &str = "namespace FormalCompare
-scoped instance (priority := high) : Lean.FromJson Char := ⟨fun j => do
-  let s ← j.getStr?
-  match s.toList with
-  | [c] => pure c
-  | _ => throw s!\"expected one character, got {s}\"⟩
-scoped instance (priority := high) : Lean.FromJson (List Char) := ⟨fun j => (·.toList) <$> j.getStr?⟩
-end FormalCompare
-namespace FormalTrace
-def states {σ α : Type} (init : σ) (step : σ → α → σ) (actions : List α) : List σ :=
-  (actions.scanl step init).tail
-def report {σ α : Type} [Lean.ToJson σ] [Lean.FromJson α] (init : σ) (step : σ → α → σ)
-    (text : String) : String :=
-  let answer := match Lean.Json.parse text >>= Lean.fromJson? (α := List α) with
-    | .ok actions => Lean.Json.mkObj [(\"states\", Lean.toJson (states init step actions))]
-    | .error e => Lean.Json.mkObj [(\"unread\", Lean.Json.str e)]
-  s!\"formal-trace {answer.compress}\"
-end FormalTrace";
+/// The module that prints the states of a trace: each structure with its fields named as such,
+/// and each function at the recorded arguments.
+pub const TRACE_SOURCE: &str = include_str!("../lean/FormalTrace.lean");
 
 const SEARCH_IMPORT: &str = "Plausible";
 
@@ -1591,6 +1578,124 @@ pub fn same_json(spec: &serde_json::Value, code: &serde_json::Value) -> bool {
                     .all(|(key, a)| code.get(key).is_some_and(|b| same_json(a, b)))
         }
         _ => spec == code,
+    }
+}
+
+const FUNCTION_MARK: &str = "formal-function";
+
+const STRUCTURE_MARK: &str = "formal-structure";
+
+type Fields = serde_json::Map<String, serde_json::Value>;
+
+fn function_pairs(spec: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    spec.get(FUNCTION_MARK)?.as_array()
+}
+
+fn structure_fields(spec: &serde_json::Value) -> Option<(&Fields, Vec<&str>)> {
+    let optional = spec.get("optional")?.as_array()?;
+    let optional = optional.iter().filter_map(serde_json::Value::as_str);
+    Some((spec.get(STRUCTURE_MARK)?.as_object()?, optional.collect()))
+}
+
+/// What a comparison of one recorded state with the spec's state covered.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Coverage {
+    /// Whether every recorded value is the spec's.
+    pub same: bool,
+    /// How many values were compared.
+    pub compared: usize,
+    /// The fields the recorded state leaves out.
+    pub left_out: BTreeSet<String>,
+    /// The functions, which are compared at the recorded arguments only.
+    pub functions: BTreeSet<String>,
+}
+
+/// Compare a recorded state with the state the spec reaches, as the trace check prints it. The
+/// recorded one may leave out the fields of a structure, and records a function as a list of
+/// `[argument, value]` pairs. A field that Lean's JSON leaves out for `none` is `none` when the
+/// recorded state leaves it out.
+#[must_use]
+pub fn cover(spec: &serde_json::Value, recorded: &serde_json::Value) -> Coverage {
+    let mut coverage = Coverage {
+        same: true,
+        ..Coverage::default()
+    };
+    cover_at(spec, recorded, "", &mut coverage);
+    coverage
+}
+
+fn cover_at(
+    spec: &serde_json::Value,
+    recorded: &serde_json::Value,
+    path: &str,
+    coverage: &mut Coverage,
+) {
+    if let Some(pairs) = function_pairs(spec) {
+        let kind = if pairs.is_empty() {
+            &mut coverage.left_out
+        } else {
+            &mut coverage.functions
+        };
+        kind.insert(path.to_string());
+        for (pair, recorded) in pairs.iter().zip(recorded.as_array().into_iter().flatten()) {
+            cover_at(&pair[1], &recorded[1], path, coverage);
+        }
+    } else if let Some((fields, optional)) = structure_fields(spec) {
+        let Some(recorded) = recorded.as_object() else {
+            coverage.same = false;
+            return;
+        };
+        coverage.same &= recorded.keys().all(|name| fields.contains_key(name));
+        for (name, value) in fields {
+            let path = if path.is_empty() {
+                name.clone()
+            } else {
+                format!("{path}.{name}")
+            };
+            if let Some(recorded) = recorded.get(name) {
+                cover_at(value, recorded, &path, coverage);
+            } else if optional.contains(&name.as_str()) {
+                coverage.same &= value.is_null();
+            } else {
+                coverage.left_out.insert(path);
+            }
+        }
+        let complete =
+            |name: &String| recorded.contains_key(name) || optional.contains(&name.as_str());
+        coverage.compared += usize::from(fields.keys().all(complete));
+    } else if let (Some([first, second]), Some([one, two])) = (as_pair(spec), as_pair(recorded)) {
+        cover_at(first, one, path, coverage);
+        cover_at(second, two, path, coverage);
+    } else {
+        coverage.compared += 1;
+        coverage.same &= same_json(spec, recorded);
+    }
+}
+
+fn as_pair(value: &serde_json::Value) -> Option<&[serde_json::Value; 2]> {
+    value.as_array()?.as_slice().try_into().ok()
+}
+
+/// The spec's state as a trace records it: without the marks of the trace check, and without
+/// the functions the trace leaves out.
+#[must_use]
+pub fn unmarked(spec: &serde_json::Value) -> serde_json::Value {
+    if let Some(pairs) = function_pairs(spec) {
+        return pairs.iter().map(unmarked).collect();
+    }
+    if let Some((fields, optional)) = structure_fields(spec) {
+        return fields
+            .iter()
+            .filter(|(name, value)| {
+                !(value.is_null() && optional.contains(&name.as_str()))
+                    && function_pairs(value).is_none_or(|pairs| !pairs.is_empty())
+            })
+            .map(|(name, value)| (name.clone(), unmarked(value)))
+            .collect();
+    }
+    match spec.as_array() {
+        Some(values) => values.iter().map(unmarked).collect(),
+        None => spec.clone(),
     }
 }
 
@@ -3479,48 +3584,50 @@ impl LeanSpec {
     }
 
     fn trace_lines(&self) -> Vec<String> {
-        std::iter::once(TRACE_HELPERS.to_string())
-            .chain(self.deriving(
-                self.machine.as_ref(),
-                &["Lean.ToJson", "Lean.FromJson"],
-                "open FormalCompare in ",
-            ))
-            .collect()
-    }
-
-    fn trace_of(&self, actions: &str) -> String {
-        let namespace = &self.namespace;
-        format!(
-            "open FormalCompare in\n#eval IO.println (FormalTrace.report (α := {}) {namespace}.init {namespace}.step {})",
-            self.action().unwrap_or_default(),
-            serde_json::Value::String(actions.to_string())
+        self.deriving(
+            self.machine.as_ref(),
+            &["Lean.ToJson", "Lean.FromJson", "DecidableEq"],
+            "open FormalCompare FormalTrace in\n#formal_try ",
         )
     }
 
-    /// The cache key of the states the spec reaches along `actions`, a JSON list of actions.
+    fn trace_of(&self, trace: &Recorded) -> String {
+        let namespace = &self.namespace;
+        format!(
+            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) {namespace}.init {namespace}.step {} {}",
+            self.action().unwrap_or_default(),
+            serde_json::Value::String(trace.actions.clone()),
+            serde_json::Value::String(trace.states.clone())
+        )
+    }
+
+    /// The cache key of the states the spec reaches along the actions of `trace`.
     #[must_use]
-    pub fn trace_key(&self, actions: &str) -> String {
-        let helpers = std::iter::once(ENCODING.to_string())
+    pub fn trace_key(&self, trace: &Recorded) -> String {
+        let helpers = [ENCODING, TRACE_SOURCE]
+            .into_iter()
+            .map(String::from)
             .chain(self.trace_lines())
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_answers_key(&self.key_source(), &helpers, &self.trace_of(actions))
+        lean_spec_answers_key(&self.key_source(), &helpers, &self.trace_of(trace))
     }
 
     /// The file that runs `step` from `init` along the actions of each trace, and prints the
     /// states it reaches.
     #[must_use]
-    pub fn trace_check(&self, traces: &[&str]) -> String {
+    pub fn trace_check(&self, traces: &[&Recorded]) -> String {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
-            std::iter::once(EVALUATION_IMPORT)
+            [EVALUATION_IMPORT, TRACE_IMPORT]
+                .into_iter()
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.push(blanked(spec, &spec_imports));
         lines.push(ENCODING.to_string());
         lines.extend(self.trace_lines());
-        lines.extend(traces.iter().map(|actions| self.trace_of(actions)));
+        lines.extend(traces.iter().map(|trace| self.trace_of(trace)));
         format!("{}\n", lines.join("\n"))
     }
 
@@ -5156,6 +5263,15 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
     })
 }
 
+/// A trace from the real system, as the trace check reads it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Recorded {
+    /// The actions, as a JSON list.
+    pub actions: String,
+    /// One JSON list per action, with the recorded state in it when there is one.
+    pub states: String,
+}
+
 /// What the trace check printed for one trace.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Traced {
@@ -5163,6 +5279,8 @@ pub enum Traced {
     States(Vec<serde_json::Value>),
     /// Why Lean could not read the actions.
     Unread(String),
+    /// Why Lean could not read what a state records of a function.
+    Misread(String),
 }
 
 /// What the trace check printed, one answer per trace.
@@ -5179,14 +5297,14 @@ pub fn read_traces(count: usize, printed: &[&str]) -> Result<Vec<Traced>, String
         .map(|line| {
             let answer: serde_json::Value = from_lean(line)
                 .map_err(|e| format!("the trace check printed something else than JSON: {e}"))?;
-            match (answer.get("states"), answer.get("unread")) {
-                (Some(serde_json::Value::Array(states)), None) => {
-                    Ok(Traced::States(states.clone()))
-                }
-                (None, Some(serde_json::Value::String(reason))) => {
-                    Ok(Traced::Unread(reason.clone()))
-                }
-                _ => Err(format!("the trace check printed {answer}")),
+            if let Some(serde_json::Value::Array(states)) = answer.get("states") {
+                Ok(Traced::States(states.clone()))
+            } else if let Some(serde_json::Value::String(reason)) = answer.get("unread") {
+                Ok(Traced::Unread(reason.clone()))
+            } else if let Some(serde_json::Value::String(reason)) = answer.get("misread") {
+                Ok(Traced::Misread(reason.clone()))
+            } else {
+                Err(format!("the trace check printed {answer}"))
             }
         })
         .collect::<Result<_, String>>()?;

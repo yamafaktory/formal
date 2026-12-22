@@ -12,6 +12,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
     },
     path::Path,
@@ -51,12 +52,14 @@ use formal_core::{
         Pair,
         RANKED_STATES,
         Ranking,
+        Recorded,
         Refutation,
         STATE_BUDGET,
         Search,
         Second,
         Traced,
         WALK_SOURCE,
+        cover,
         read_apart,
         read_evaluation,
         read_exploration,
@@ -65,7 +68,7 @@ use formal_core::{
         read_search,
         read_separation,
         read_traces,
-        same_json,
+        unmarked,
     },
     lean_text::{
         key_text,
@@ -2269,8 +2272,20 @@ fn separate<V: Verifier>(
 pub struct Step {
     /// The action, in the JSON formal prints for the spec's actions.
     pub action: serde_json::Value,
-    /// The state the system recorded after the action.
-    pub state: serde_json::Value,
+    /// What the system recorded of the state after the action, or nothing.
+    #[serde(default, deserialize_with = "present")]
+    pub state: Option<serde_json::Value>,
+}
+
+/// Read a value that is there, so that `null` is a value and only a missing field is `None`.
+///
+/// # Errors
+///
+/// What the deserializer reports.
+pub fn present<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde::Deserialize::deserialize(from).map(Some)
 }
 
 /// The first step of a trace where the spec reaches another state than the one recorded.
@@ -2288,13 +2303,32 @@ pub struct Departure {
     pub recorded: serde_json::Value,
 }
 
+/// What formal could not compare on a trace the spec allows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Partial {
+    /// The trace, counted from 0.
+    pub trace: usize,
+    /// How many steps the trace has.
+    pub steps: usize,
+    /// How many of them record no state.
+    pub stateless: usize,
+    /// Each field a recorded state leaves out, with the number of states that do.
+    pub left_out: BTreeMap<String, usize>,
+    /// The functions, which are compared at the recorded arguments only.
+    pub functions: BTreeSet<String>,
+}
+
 /// What came of checking traces against the spec.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TraceCheck {
-    /// The traces whose every state is the one the spec reaches.
+    /// The traces whose every recorded value is the one the spec reaches.
     pub allowed: Vec<usize>,
-    /// The other traces, each with its first departure.
+    /// What the allowed traces left out, for each one that left out something.
+    pub partial: Vec<Partial>,
+    /// The traces where a recorded value is another one, each with its first departure.
     pub departed: Vec<Departure>,
+    /// The traces that record no value of any state, so that formal compared nothing.
+    pub unrecorded: Vec<usize>,
 }
 
 /// Why traces could not be checked against the spec.
@@ -2310,6 +2344,14 @@ pub enum TraceError {
     /// Lean could not read the actions of one trace.
     #[error("Trace {trace}: Lean could not read its actions: {reason}")]
     Unread {
+        /// The trace, counted from 0.
+        trace: usize,
+        /// What Lean said.
+        reason: String,
+    },
+    /// Lean could not read what a state of one trace records of a function.
+    #[error("Trace {trace}: Lean could not read its states: {reason}")]
+    Misread {
         /// The trace, counted from 0.
         trace: usize,
         /// What Lean said.
@@ -2345,8 +2387,8 @@ struct Stepped {
 }
 
 /// Check each trace against the spec: run `step` from `init` along its actions, and compare
-/// each state with the recorded one. The states of each trace are cached, and the traces the
-/// cache misses run in one Lean file.
+/// each recorded value with the one the spec reaches. The states of each trace are cached, and
+/// the traces the cache misses run in one Lean file.
 ///
 /// # Errors
 ///
@@ -2360,24 +2402,31 @@ pub fn check_traces<V: Verifier>(
     if !spec.traceable() {
         return Err(TraceError::NoMachine);
     }
-    let actions: Vec<String> = traces
+    let recorded: Vec<Recorded> = traces
         .iter()
-        .map(|trace| {
-            serde_json::Value::Array(trace.iter().map(|step| step.action.clone()).collect())
-                .to_string()
+        .map(|trace| Recorded {
+            actions: trace
+                .iter()
+                .map(|step| step.action.clone())
+                .collect::<serde_json::Value>()
+                .to_string(),
+            states: serde_json::json!(
+                trace
+                    .iter()
+                    .map(|step| step.state.as_slice())
+                    .collect::<Vec<_>>()
+            )
+            .to_string(),
         })
         .collect();
-    let keys: Vec<String> = actions
-        .iter()
-        .map(|actions| spec.trace_key(actions))
-        .collect();
+    let keys: Vec<String> = recorded.iter().map(|trace| spec.trace_key(trace)).collect();
     let mut states: Vec<Option<Vec<serde_json::Value>>> = keys
         .iter()
         .map(|key| cache.load::<Stepped>(key).map(|stepped| stepped.states))
         .collect();
     let missing: Vec<usize> = (0..traces.len()).filter(|&i| states[i].is_none()).collect();
     if !missing.is_empty() {
-        let asked: Vec<&str> = missing.iter().map(|&i| actions[i].as_str()).collect();
+        let asked: Vec<&Recorded> = missing.iter().map(|&i| &recorded[i]).collect();
         let result = verifier.verify(&spec.trace_check(&asked), None);
         let printed = result.printed();
         let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
@@ -2396,24 +2445,54 @@ pub fn check_traces<V: Verifier>(
                     states[i] = Some(found);
                 }
                 Traced::Unread(reason) => return Err(TraceError::Unread { trace: i, reason }),
+                Traced::Misread(reason) => {
+                    return Err(TraceError::Misread { trace: i, reason });
+                }
             }
         }
     }
     let mut check = TraceCheck::default();
     for (i, (trace, states)) in traces.iter().zip(states.into_iter().flatten()).enumerate() {
-        match trace
-            .iter()
-            .zip(&states)
-            .position(|(step, spec)| !same_json(spec, &step.state))
-        {
-            Some(at) => check.departed.push(Departure {
-                trace: i,
-                step: at,
-                action: trace[at].action.clone(),
-                spec: states[at].clone(),
-                recorded: trace[at].state.clone(),
-            }),
-            None => check.allowed.push(i),
+        let mut partial = Partial {
+            trace: i,
+            steps: trace.len(),
+            ..Partial::default()
+        };
+        let mut compared = 0;
+        let mut departure = None;
+        for (at, (step, state)) in trace.iter().zip(&states).enumerate() {
+            let Some(recorded) = &step.state else {
+                partial.stateless += 1;
+                continue;
+            };
+            let coverage = cover(state, recorded);
+            if !coverage.same {
+                departure = Some(Departure {
+                    trace: i,
+                    step: at,
+                    action: step.action.clone(),
+                    spec: unmarked(state),
+                    recorded: recorded.clone(),
+                });
+                break;
+            }
+            compared += coverage.compared;
+            partial.functions.extend(coverage.functions);
+            for field in coverage.left_out {
+                *partial.left_out.entry(field).or_default() += 1;
+            }
+        }
+        if let Some(departure) = departure {
+            check.departed.push(departure);
+            continue;
+        }
+        if compared == 0 && !trace.is_empty() {
+            check.unrecorded.push(i);
+            continue;
+        }
+        check.allowed.push(i);
+        if partial.stateless > 0 || !partial.left_out.is_empty() || !partial.functions.is_empty() {
+            check.partial.push(partial);
         }
     }
     Ok(check)

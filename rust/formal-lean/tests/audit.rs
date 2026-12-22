@@ -82,6 +82,8 @@ fn no_module_of_formal_rests_on_an_axiom_of_its_own() {
             "FormalFinite",
             "FormalLearn",
             "FormalWalk",
+            "FormalMutate",
+            "FormalTrace",
         ] {
             let code = format!(
                 "import {module}\nimport Lean\nopen Lean Elab Command in\nrun_cmd do\n  let env ← getEnv\n  let some at_ := env.getModuleIdx? `{module} | throwError \"no module\"\n  for n in env.header.moduleData[at_.toNat]!.constNames do\n    if let some (.axiomInfo _) := env.find? n then throwError m!\"{{n}}\"\n    for a in ← liftCoreM (collectAxioms n) do\n      unless [``propext, ``Classical.choice, ``Quot.sound].contains a do throwError m!\"{{n}} rests on {{a}}\"\n"
