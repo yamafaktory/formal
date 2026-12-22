@@ -17,29 +17,23 @@ scoped instance (priority := low) {n : Nat} : FromJson (Fin n) := ⟨fun j => do
 
 abbrev Show (α : Type) := α → Option Json → Except String Json
 
-structure View (α : Type) where
-  json : Show α
-  keep : α → ST Unit α
-
 structure Part (α : Type) where
   name : String
   optional : Bool
   json : Show α
 
-def plain {α : Type} [ToJson α] : View α where
-  json value _ := pure (toJson value)
-  keep := pure
+def plain {α : Type} [ToJson α] : Show α := fun value _ => pure (toJson value)
 
-abbrev Table (α β : Type) := ST.Ref Unit (Std.HashMap String (List (α × β)))
+abbrev Table (α β : Type) := ST.Ref Unit (Std.HashMap UInt64 (List (α × β)))
 
 def run {α : Type} (action : ST Unit α) : α :=
   match action (ST.Internal.Void.mk ()) with
   | .mk value _ => value
 
-def recalled {α β : Type} [ToJson α] [DecidableEq α] (keep : β → ST Unit β)
+def recalled {α β : Type} [DecidableEq α] (hash : α → UInt64) (keep : β → ST Unit β)
     (table : Table α β) (f : α → β) (x : α) : β :=
   run do
-    let key := (toJson x).compress
+    let key := hash x
     let seen := (← table.get).getD key []
     if let some (_, y) := seen.find? (·.1 = x) then return y
     let y ← keep (f x)
@@ -47,21 +41,28 @@ def recalled {α β : Type} [ToJson α] [DecidableEq α] (keep : β → ST Unit 
     return y
 
 @[implemented_by recalled]
-def lookup {α β : Type} [ToJson α] [DecidableEq α] (_keep : β → ST Unit β)
+def lookup {α β : Type} [DecidableEq α] (_hash : α → UInt64) (_keep : β → ST Unit β)
     (_table : Table α β) (f : α → β) (x : α) : β :=
   f x
 
-def tabled {α β : Type} [ToJson α] [DecidableEq α] (value : View β) (f : α → β) :
-    ST Unit (α → β) := do
+def tabled {α β : Type} [DecidableEq α] (hash : α → UInt64) (keep : β → ST Unit β)
+    (f : α → β) : ST Unit (α → β) := do
   let table ← ST.mkRef {}
-  return lookup value.keep table f
+  return lookup hash keep table f
 
 def untabled {α : Type} (value : α) : ST Unit α := pure value
 
-def pointwise {α β : Type} [FromJson α] [ToJson α] (path : String)
-    (keep : (α → β) → ST Unit (α → β)) (value : View β) : View (α → β) where
-  keep := keep
-  json f recorded := do
+def hashed {α : Type} [Hashable α] (x : α) : UInt64 := hash x
+
+def alike {α : Type} (_ : α) : UInt64 := 0
+
+def keptPair {α β : Type} (first : α → ST Unit α) (second : β → ST Unit β) (pair : α × β) :
+    ST Unit (α × β) :=
+  return (← first pair.1, ← second pair.2)
+
+def pointwise {α β : Type} [FromJson α] [ToJson α] (path : String) (value : Show β) :
+    Show (α → β) :=
+  fun f recorded => do
     let path := if path.isEmpty then "the state" else path
     let pairs ← match recorded with
       | none => pure #[]
@@ -75,22 +76,20 @@ def pointwise {α β : Type} [FromJson α] [ToJson α] (path : String)
           throw s!"{path}: formal cannot compare a function at a Float argument"
         unless toJson x == argument do
           throw s!"{path}: the argument {argument.compress} reads as {(toJson x).compress}"
-        pure (Json.arr #[argument, ← value.json (f x) (some result)])
+        pure (Json.arr #[argument, ← value (f x) (some result)])
       | other => throw s!"{path}: expected an [argument, value] pair, got {other.compress}"
     pure (Json.mkObj [("formal-function", Json.arr pairs)])
 
-def both {α β : Type} (first : View α) (second : View β) : View (α × β) where
-  json := fun (a, b) recorded => do
+def both {α β : Type} (first : Show α) (second : Show β) : Show (α × β) :=
+  fun (a, b) recorded => do
     let item (i : Nat) := recorded.bind fun j => j.getArr?.toOption.bind (·[i]?)
-    pure (Json.arr #[← first.json a (item 0), ← second.json b (item 1)])
-  keep := fun (a, b) => return (← first.keep a, ← second.keep b)
+    pure (Json.arr #[← first a (item 0), ← second b (item 1)])
 
-def along {α β : Type} (name : String) (optional : Bool) (get : α → β) (part : View β) : Part α :=
-  ⟨name, optional, fun value => part.json (get value)⟩
+def along {α β : Type} (name : String) (optional : Bool) (get : α → β) (part : Show β) : Part α :=
+  ⟨name, optional, fun value => part (get value)⟩
 
-def structured {α : Type} (parts : List (Part α)) (keep : α → ST Unit α) : View α where
-  keep := keep
-  json value recorded := do
+def structured {α : Type} (parts : List (Part α)) : Show α :=
+  fun value recorded => do
     let shown ← parts.mapM fun part => do
       let field := recorded.bind fun j => (j.getObjVal? part.name).toOption
       pure (part.name, ← part.json value field)
@@ -101,90 +100,106 @@ def instance? (name : Name) (type : Expr) : MetaM (Option Expr) := do
   if let some found ← synthInstance? (← mkAppM name #[type]) then return some found
   synthInstance? (← mkAppM name #[← whnf type])
 
+def ownStructure? (whole : Expr) : MetaM (Option Name) := do
+  let some name := whole.getAppFn.constName? | return none
+  let own := isStructure (← getEnv) name && ((← getEnv).getModuleIdxFor? name).isNone
+  return if own then some name else none
+
+def dataFields (whole : Expr) (name : Name) : MetaM (Array (Name × Expr × Expr)) :=
+  withLocalDeclD `value whole fun value => do
+    let fields := getStructureFieldsFlattened (← getEnv) name (includeSubobjectFields := false)
+    fields.filterMapM fun field => do
+      let projected ← mkProjection value field
+      if ← isProof projected then return none
+      return some (field, ← inferType projected, ← mkLambdaFVars #[value] projected)
+
 mutual
 
-partial def view (type : Expr) (path : String) (within : List Expr) : TermElabM (Expr × Bool) := do
+partial def view (type : Expr) (path : String) (within : List Expr) : MetaM Expr := do
   let json ← instance? ``ToJson type
   let whole ← whnf type
-  if let some name := whole.getAppFn.constName? then
-    let own := isStructure (← getEnv) name && ((← getEnv).getModuleIdxFor? name).isNone
-    if own && !within.contains whole then
+  if let some name ← ownStructure? whole then
+    if !within.contains whole then
       try return ← fieldwise whole name path (whole :: within)
       catch e => if json.isNone then throw e
-    if name == ``Prod then
-      try
-        let (first, one) ← view whole.getAppArgs[0]! path within
-        let (second, two) ← view whole.getAppArgs[1]! path within
-        return (← mkAppM ``both #[first, second], one || two)
-      catch e => if json.isNone then throw e
-  if let some json := json then
-    return (← mkAppOptM ``plain #[type, json], false)
+  if whole.isAppOfArity ``Prod 2 then
+    try
+      let first ← view whole.getAppArgs[0]! path within
+      let second ← view whole.getAppArgs[1]! path within
+      return ← mkAppM ``both #[first, second]
+    catch e => if json.isNone then throw e
+  if let some json := json then return ← mkAppOptM ``plain #[type, json]
   if let .forallE _ argument result _ := whole then
     unless result.hasLooseBVars do
       let some read ← instance? ``FromJson argument
         | throwError "formal cannot read an argument of {path}: Lean derives no JSON for {argument}"
       let some print ← instance? ``ToJson argument
         | throwError "formal cannot print arguments of {path}: Lean derives no JSON for {argument}"
-      let (value, _) ← view result path within
-      let keep ← match ← synthInstance? (← mkAppM ``DecidableEq #[argument]) with
-        | some equal => mkAppOptM ``tabled #[argument, result, print, equal, value]
-        | none => mkAppOptM ``untabled #[type]
-      return (← mkAppOptM ``pointwise
-        #[argument, result, read, print, toExpr path, keep, value], true)
+      let value ← view result path within
+      return ← mkAppOptM ``pointwise #[argument, result, read, print, toExpr path, value]
   let place := if path.isEmpty then "the state" else path
   throwError "formal cannot print {place}: Lean derives no JSON for {type}"
 
-partial def fieldwise (whole : Expr) (name : Name) (path : String)
-    (within : List Expr) : TermElabM (Expr × Bool) := do
-  let mut parts := #[]
-  let mut held := #[]
-  for field in getStructureFieldsFlattened (← getEnv) name (includeSubobjectFields := false) do
+partial def fieldwise (whole : Expr) (name : Name) (path : String) (within : List Expr) :
+    MetaM Expr := do
+  let parts ← (← dataFields whole name).mapM fun (field, type, get) => do
     let .str _ text := field | throwError "formal cannot name the field {field}"
     let key := (text.dropEndWhile (· == '?')).copy
     let inner := if path.isEmpty then key else s!"{path}.{key}"
-    let found ← withLocalDeclD `value whole fun value => do
-      let projected ← mkProjection value field
-      if ← isProof projected then return none
-      let type ← inferType projected
-      let optional := key != text && (← whnf type).isAppOf ``Option
-      let (shown, holds) ← view type inner within
-      let get ← mkLambdaFVars #[value] projected
-      return some (← mkAppM ``along #[toExpr key, toExpr optional, get, shown], shown, holds)
-    if let some (part, shown, holds) := found then
-      parts := parts.push part
-      if holds then held := held.push (field, shown)
-  let part ← mkAppM ``Part #[whole]
-  let keep ← keeping whole held
-  let shown ← mkAppOptM ``structured #[whole, ← mkListLit part parts.toList, keep]
-  return (shown, !held.isEmpty)
+    let optional := key != text && (← whnf type).isAppOf ``Option
+    mkAppM ``along #[toExpr key, toExpr optional, get, ← view type inner within]
+  mkAppOptM ``structured #[whole, ← mkListLit (← mkAppM ``Part #[whole]) parts.toList]
 
-partial def keeping (whole : Expr) (held : Array (Name × Expr)) : TermElabM Expr := do
-  let idle ← mkAppOptM ``untabled #[whole]
-  if held.isEmpty then return idle
-  let expected ← mkArrow whole (← mkAppM ``ST #[mkConst ``Unit, whole])
+end
+
+partial def keeper? (type : Expr) (within : List Expr) : TermElabM (Option Expr) := do
+  let whole ← whnf type
+  let idle (type : Expr) := mkAppOptM ``untabled #[type]
+  if let .forallE _ argument result _ := whole then
+    if result.hasLooseBVars then return none
+    let some equal ← synthInstance? (← mkAppM ``DecidableEq #[argument]) | return none
+    let hash ← match ← synthInstance? (← mkAppM ``Hashable #[argument]) with
+      | some found => mkAppOptM ``hashed #[argument, found]
+      | none => mkAppOptM ``alike #[argument]
+    let keep := (← keeper? result within).getD (← idle result)
+    return some (← mkAppOptM ``tabled #[argument, result, equal, hash, keep])
+  if whole.isAppOfArity ``Prod 2 then
+    let (one, two) := (whole.getAppArgs[0]!, whole.getAppArgs[1]!)
+    let (first, second) := (← keeper? one within, ← keeper? two within)
+    if first.isNone && second.isNone then return none
+    return some (← mkAppM ``keptPair #[first.getD (← idle one), second.getD (← idle two)])
+  let some name ← ownStructure? whole | return none
+  if within.contains whole then return none
+  let held ← (← dataFields whole name).filterMapM fun (field, type, _) => do
+    return (← keeper? type (whole :: within)).map (field, ·)
+  if held.isEmpty then return none
   let fields := held.map fun (field, _) => mkIdent field
   let values ← held.mapM fun _ => return mkIdent (← mkFreshUserName `kept)
   let state := mkIdent (← mkFreshUserName `state)
   let mut body ← `(pure { $state:ident with $[$fields:ident := $values],* })
-  for ((field, shown), value) in (held.zip values).reverse do
-    let shown ← Term.exprToSyntax shown
-    let field := mkIdent field
-    body ← `(bind (View.keep $shown (($state).$field)) fun $value => $body)
+  for ((field, keep), value) in (held.zip values).reverse do
+    let keep ← Term.exprToSyntax keep
+    body ← `(bind ($keep (($state).$(mkIdent field))) (fun $value => $body))
+  let expected ← mkArrow whole (← mkAppM ``ST #[mkConst ``Unit, whole])
   let saved ← saveState
   try
     let kept ← Term.withoutErrToSorry <|
       Term.elabTermEnsuringType (← `(fun $state => $body)) expected
     Term.synthesizeSyntheticMVarsNoPostponing
-    instantiateMVars kept
+    return some (← instantiateMVars kept)
   catch _ =>
     saved.restore
-    return idle
-
-end
+    return none
 
 elab "formal_view% " state:term : term => do
   let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
-  return (← view type "" []).1
+  view type "" []
+
+elab "formal_keep% " state:term : term => do
+  let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
+  match ← keeper? type [] with
+  | some keep => return keep
+  | none => mkAppOptM ``untabled #[type]
 
 elab "formal_equal% " state:term : term => do
   let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
@@ -192,6 +207,10 @@ elab "formal_equal% " state:term : term => do
   match ← synthInstance? equal with
   | some found => mkAppM ``some #[found]
   | none => mkAppOptM ``none #[equal]
+
+def folded {σ α : Type} (keep : σ → ST Unit σ) (init : σ) (step : σ → α → σ)
+    (actions : List α) : σ :=
+  run (actions.foldlM (fun state action => keep (step state action)) init)
 
 open Command in
 elab "#formal_try " command:command : command => do
@@ -237,8 +256,9 @@ inductive Explained (σ α : Type) where
   | via (path : List (α × σ))
   | tooMany (step : Nat)
 
-def explain {σ α : Type} (view : View σ) (equal : Option (DecidableEq σ)) (candidates : List α)
-    (budget : Nat) (init : σ) (step : σ → α → σ) (steps : List (Logged α)) :
+def explain {σ α : Type} (view : Show σ) (keep : σ → ST Unit σ)
+    (equal : Option (DecidableEq σ)) (candidates : List α) (budget : Nat) (init : σ)
+    (step : σ → α → σ) (steps : List (Logged α)) :
     ExceptT String (ST Unit) (Explained σ α) := do
   let searching := steps.any (·.action.isNone)
   let mut paths : Array (List (α × σ)) := #[[]]
@@ -252,13 +272,13 @@ def explain {σ α : Type} (view : View σ) (equal : Option (DecidableEq σ)) (c
     for path in paths do
       let state := (path.head?.map (·.2)).getD init
       for action in (logged.action.map ([·])).getD candidates do
-        let reached ← view.keep (step state action)
+        let reached ← keep (step state action)
         let path := (action, reached) :: path
         if searching then
           if logged.action.isNone || paths.size > 1 then
             taken := taken + 1
             if taken > budget then return .tooMany place
-          let shown ← view.json reached logged.state
+          let shown ← view reached logged.state
           if let some recorded := logged.state then
             unless fits shown recorded do
               rejected := rejected <|> some path
@@ -282,22 +302,34 @@ def logged {α : Type} [FromJson α] (actions recorded : String) :
     let action ← ((first action).mapM fromJson?).mapError (("unread", ·))
     return { action, state := first state }
 
-def report {σ α : Type} [FromJson α] [ToJson α] (view : View σ)
-    (equal : Option (DecidableEq σ)) (candidates : List α) (budget : Nat) (init : σ)
+def report {σ α : Type} [FromJson α] [ToJson α] (view : Show σ)
+    (keep : σ → ST Unit σ) (equal : Option (DecidableEq σ)) (candidates : List α)
+    (budget : Nat) (init : σ)
     (step : σ → α → σ) (actions recorded : String) : IO Unit := do
   let answer := do
     let steps ← logged (α := α) actions recorded
-    let found ← (run (explain view equal candidates budget init step steps).run).mapError
+    let found ← (run (explain view keep equal candidates budget init step steps).run).mapError
       (("misread", ·))
     match found with
     | .tooMany place => return [("too_many", toJson place)]
     | .via path =>
       let shown ← ((path.zip steps).mapM fun ((reached : α × σ), (logged : Logged α)) =>
-        view.json reached.2 logged.state).mapError (("misread", ·))
+        view reached.2 logged.state).mapError (("misread", ·))
       return [("states", toJson shown), ("taken", toJson (path.map (Prod.fst (α := α) (β := σ))))]
   let answer := match answer with
     | .ok answer => answer
     | .error (kind, reason) => [(kind, Json.str reason)]
   IO.println s!"formal-trace {(Json.mkObj answer).compress}"
+
+open Command in
+elab "#formal_fold " fold:ident init:ident step:ident : command => do
+  let holds ← liftTermElabM do
+    let type ← inferType (← Term.elabTermAndSynthesize init none)
+    return (← keeper? (← instantiateMVars type) []).isSome
+  if holds then
+    let name ← liftCoreM (realizeGlobalConstNoOverload fold)
+    let kept := mkIdent (`_root_ ++ name ++ `formal_kept)
+    elabCommand (← `(#formal_try def $kept := folded (formal_keep% $init) $init $step))
+    elabCommand (← `(#formal_try attribute [implemented_by $kept] $fold))
 
 end FormalTrace

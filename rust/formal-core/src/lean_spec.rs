@@ -3607,7 +3607,7 @@ impl LeanSpec {
     fn trace_of(&self, trace: &Recorded) -> String {
         let namespace = &self.namespace;
         format!(
-            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) (formal_equal% {namespace}.init) {} {TRACE_BUDGET} {namespace}.init {namespace}.step {} {}",
+            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) (formal_keep% {namespace}.init) (formal_equal% {namespace}.init) {} {TRACE_BUDGET} {namespace}.init {namespace}.step {} {}",
             self.action().unwrap_or_default(),
             self.known_actions().filter(|_| trace.hides).unwrap_or("[]"),
             serde_json::Value::String(trace.actions.clone()),
@@ -4226,14 +4226,17 @@ impl LeanSpec {
     }
 
     fn plausible_prelude(&self, extra: Option<&str>) -> Vec<String> {
+        let folded = self.folded();
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
             std::iter::once(SEARCH_IMPORT)
+                .chain(folded.is_some().then_some(TRACE_IMPORT))
                 .chain(extra)
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
+        lines.extend(folded);
         lines.extend(SEARCH_HELPERS.split('\n').map(str::to_string));
         let namespace = &self.namespace;
         lines.extend(self.derived());
@@ -4244,6 +4247,18 @@ impl LeanSpec {
             )
         }));
         lines
+    }
+
+    fn folded(&self) -> Option<String> {
+        let namespace = &self.namespace;
+        self.machine
+            .as_ref()
+            .filter(|machine| machine.runs() && machine.computable)
+            .map(|_| {
+                format!(
+                    "#formal_fold _root_.{namespace}.run _root_.{namespace}.init _root_.{namespace}.step"
+                )
+            })
     }
 
     fn induction_of(&self, actions: &Actions, invariants: &[&str], key: &str) -> String {

@@ -17,6 +17,7 @@ use std::{
 use formal_core::{
     hints::Table,
     lean_spec::{
+        Answer,
         Evaluated,
         Explored,
         LeanSpec,
@@ -26,6 +27,7 @@ use formal_core::{
         read_apart,
         read_evaluation,
         read_exploration,
+        read_search,
         read_separation,
         read_traces,
         unmarked,
@@ -829,6 +831,27 @@ fn a_step_without_an_action_gets_one_that_explains_the_log() {
         "the states end where no action explains the log"
     );
     assert!(matches!(read[2], Traced::TooMany(_)), "{:?}", read[2]);
+}
+
+const TICKS: &str = "namespace Ticks\n\ninductive Node where\n  | a\n  | b\n  deriving DecidableEq\n\nstructure State where\n  clock : Node → Nat\n\ninductive Action where\n  | send (i j : Node)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send i j => ⟨fun m => if m == i then max (s.clock i) (s.clock j) + 1 else s.clock m⟩\n\ndef same (s : State) : Prop := s.clock .a = s.clock .a\n\ndef small (s : State) : Prop := s.clock .a < 3\n\nend Ticks\n";
+
+#[test]
+fn a_search_ends_on_a_state_that_holds_a_function_which_reads_itself_twice() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Ticks.lean");
+    fs::write(&path, TICKS).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let search = spec.search(&["Ticks.same.always", "Ticks.small.always"]);
+    let result = runner.verify(&search.lean_code, Some(Duration::from_mins(1)));
+    let answers = read_search(&search, &result.said());
+    assert!(
+        matches!(&answers[..], [Answer::Unrefuted, Answer::Refuted(_)]),
+        "{answers:?}: {}",
+        result.output
+    );
 }
 
 const VOTES: &str = "namespace Votes\n\nstructure State where\n  vote : Option (Option Nat)\n  won : Bool\n  count : Nat\n\ninductive Action where\n  | wait\n  | abstain\n  | close\n\ndef init : State := ⟨none, false, 0⟩\n\ndef step (s : State) : Action → State\n  | .wait => s\n  | .abstain => { s with vote := some none }\n  | .close => { s with won := s.vote == some none }\n\ndef fine (s : State) : Prop := s.count = 0\n\nend Votes\n";

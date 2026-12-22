@@ -368,10 +368,13 @@ JSON does not tell these apart, so Lean marks them. `formal_view%`, in
 `formal-core/lean/FormalTrace.lean`, prints a state from its type. It marks each structure of the
 spec (`STRUCTURE_MARK`), and prints each function at the recorded
 arguments only (`FUNCTION_MARK`). So the trace check gets the recorded states too (`Recorded`), and
-its key digests them. After each step `View.keep` puts each function of the state behind a table of
+its key digests them. After each step `formal_keep%` puts each function of the state behind a table of
 its values. Without it, a step that reads a function twice takes time exponential in the trace. A function
 gets no table when its argument type has no `DecidableEq` that Lean can derive, or when it sits in
 a structure with a proof about it.
+The search has the same problem, because it runs the machine on random lists of actions. So
+`#formal_fold` gives `run` a compiled version with those tables (`LeanSpec::folded`). It adds nothing
+when the state holds no function that can get a table. Only the search file has it, so no proof sees it.
 A step without an action stands for one unknown action. `explain` keeps every state that fits the
 log so far, and merges two states only when `DecidableEq` says that they are equal: `none` and
 `some none` print the same JSON. It tries `LeanSpec::known_actions`, and stops after
