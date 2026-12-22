@@ -307,7 +307,7 @@ def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
   let (whole, parts, _) ← fieldwise info.name (← `(Edges.edges)) #[← `(default)]
   let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
   discard <| tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
-    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, 
+    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most,
       $(← filled info (← `(other))), $(← filled info (← `(third)))⟩))
 open Lean Meta Elab Command in
 def seedType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
