@@ -334,6 +334,45 @@ def near {σ : Type} [Draw σ] (reached : Array σ) (most : Nat) : Array σ :=
   (Array.range most).filterMap fun i => (reached[mixed (2 * i) % reached.size]?).map fun s =>
     (List.range (1 + i % 2)).foldl (fun s k => Draw.vary (mixed (2 * i + 1 + k * most * 2)) s) s
 
+class Shown (α : Type) where
+  text : α → String
+
+instance (priority := low) {α : Type} : Shown α := ⟨fun _ => "?"⟩
+instance {α : Type} [Repr α] : Shown α := ⟨fun a => (repr a).pretty 1000000000⟩
+
+def usual {β : Type} (shown : List (String × β)) : Option (String × β) :=
+  (shown.foldl (fun (best : Option (String × β) × Nat) one =>
+    let n := shown.countP (·.1 == one.1)
+    if n > best.2 then (some one, n) else best) (none, 0)).1
+
+instance (priority := low) {α β : Type} [Samples α] [Repr α] [Repr β] : Repr (α → β) where
+  reprPrec f _ :=
+    let cases := (Samples.all (α := α)).map fun a =>
+      ((repr (f a)).pretty 1000000000, reprStr a)
+    let most := ((usual cases).map (·.1)).getD "_"
+    let odd := cases.filterMap fun (value, a) =>
+      if value == most then none else some s!"| {a} => {value} "
+    if odd.isEmpty then s!"fun _ => {most}" else s!"fun {String.join odd}| _ => {most}"
+
+def breaking {σ α : Type} [Draw σ] (reached : Array σ) (most : Nat) (step : σ → α → σ)
+    (actions : List α) (invariants : List (String × (σ → Bool))) :
+    List (String × σ × α × σ) := Id.run do
+  let mut left := invariants
+  let mut found := []
+  for changes in [1, 2] do
+    for i in [0:most] do
+      if left.isEmpty then return found
+      let some base := reached[i / 8 % reached.size]? | return found
+      let s := (List.range changes).foldl (fun s k => Draw.vary (mixed (2 * i + k)) s) base
+      unless invariants.all (·.2 s) do continue
+      for a in actions do
+        let t := step s a
+        for (name, holds) in left do
+          unless holds t do
+            found := found ++ [(name, s, a, t)]
+            left := left.filter (·.1 != name)
+  return found
+
 def pack {σ : Type} (states : Array σ) (f : σ → Bool) : Nat := Id.run do
   let mut out := 0
   let mut part := 0
@@ -623,9 +662,11 @@ structure Limits where
   most : Nat
   rounds : Nat
 
-def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (limits : Limits) (init : σ)
-    (step : σ → α → σ) (actions : List α) (target : σ → Bool) (lang : Lang σ) (wide : Bool)
-    (stage clauses : String) : IO Unit := do
+def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
+    (limits : Limits) (init : σ) (step : σ → α → σ) (actions : List α)
+    (invariants : List (String × (σ → Bool)))
+    (lang : Lang σ) (wide : Bool) (stage clauses : String) : IO Unit := do
+  let target := fun s => invariants.all (·.2 s)
   let cs := readClauses clauses
   if stage == "candidates" then
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
@@ -646,6 +687,12 @@ def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (limits : Limi
       choose all step actions target lang cs limits.most limits.rounds
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
+  else if stage == "breaking" then
+    let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
+    let found ← IO.lazyPure fun _ => breaking reached limits.near step actions invariants
+    for (name, s, a, t) in found do
+      let parts := [name, Shown.text s, Shown.text a, Shown.text t]
+      IO.println s!"{limits.mark} {"\x1f".intercalate parts}"
 
 elab "#formal_maybe " c:command : command => do
   let saved ← get

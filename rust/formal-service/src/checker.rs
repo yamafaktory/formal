@@ -35,6 +35,7 @@ use formal_core::{
         Ranking,
         Search,
         declared_theorems,
+        read_breaking,
         read_finite,
         read_learned,
         read_ranking,
@@ -896,6 +897,26 @@ impl<'a, V: Verifier> Checker<'a, V> {
         Settled {
             found: None,
             by_lean,
+        }
+    }
+
+    /// A step that breaks each invariant it can from a state close to a reachable one, where all
+    /// of `invariants` hold. Nothing when the machine does not run as a native program.
+    pub(crate) fn breaking(
+        &self,
+        spec: &LeanSpec,
+        invariants: &[&str],
+    ) -> Settled<Vec<[String; 4]>> {
+        let ran = spec
+            .program(invariants, Clauses::Plain)
+            .and_then(|program| {
+                let input = format!("breaking {LEARN_SIZE}\n");
+                self.verifier
+                    .compute(&program, &input, LEARN_TIMEOUT, &|| false)
+            });
+        Settled {
+            by_lean: ran.as_ref().is_none_or(|ran| ran.code == Some(0)),
+            found: ran.map_or_else(Vec::new, |ran| read_breaking(&ran.stdout)),
         }
     }
 

@@ -643,6 +643,33 @@ impl Session {
                 .into_iter()
                 .filter(|outcome| ids.contains(&outcome.id)),
         );
+        let unproved: Vec<String> = open
+            .iter()
+            .map(|name| spec.always(name))
+            .filter(|id| {
+                proved.iter().all(|outcome| outcome.id != *id)
+                    && settled.refuted.iter().all(|refuted| refuted.id != *id)
+                    && self.not_inductive.iter().all(|step| step.id != *id)
+            })
+            .collect();
+        if !unproved.is_empty() {
+            let steps = remembered(
+                cache,
+                &versioned(spec, "breaking", &candidates.join(" ")),
+                || checker.breaking(spec, &candidates),
+            );
+            self.not_inductive.extend(
+                steps
+                    .into_iter()
+                    .map(|[name, state, action, next]| NotInductive {
+                        id: spec.always(&name),
+                        state,
+                        action,
+                        next,
+                    })
+                    .filter(|step| unproved.contains(&step.id)),
+            );
+        }
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);

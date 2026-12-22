@@ -4865,18 +4865,22 @@ impl LeanSpec {
         }
         let namespace = &self.namespace;
         let state = self.state()?;
-        let target: Vec<String> = invariants
+        let held: Vec<String> = invariants
             .iter()
-            .map(|name| format!("(FormalFinite.Witness.run ({namespace}.{name} s)).isNone"))
+            .map(|name| {
+                format!(
+                    "(\"{name}\", fun (s : {namespace}.{state}) => (FormalFinite.Witness.run ({namespace}.{name} s)).isNone)"
+                )
+            })
             .collect();
         let wide = kind == Clauses::Existential;
         let body = format!(
             "open {namespace} in\n\
              def main : IO Unit :=\n  \
              FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩\n    \
-             {namespace}.init {namespace}.step FormalLearn.actions (fun (s : {namespace}.{state}) => {}) FormalLearn.lang {wide}\n    \
+             {namespace}.init {namespace}.step FormalLearn.actions [{}] FormalLearn.lang {wide}\n    \
              (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
-            target.join(" && ")
+            held.join(", ")
         );
         self.learner(invariants, None, kind, &body)
     }
@@ -5295,6 +5299,20 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
         .flat_map(|message| message.split(LEARN_MARK))
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty() && !names_code(text))
+        .collect()
+}
+
+/// The steps that break an invariant, as the program of [`LeanSpec::program`] printed them: the
+/// invariant, the state, the action and the next state.
+#[must_use]
+pub fn read_breaking(printed: &str) -> Vec<[String; 4]> {
+    printed
+        .lines()
+        .filter_map(|line| line.strip_prefix(LEARN_MARK))
+        .filter_map(|line| {
+            let mut parts = line.trim().split('\u{1f}').map(ToString::to_string);
+            Some([parts.next()?, parts.next()?, parts.next()?, parts.next()?])
+        })
         .collect()
 }
 
