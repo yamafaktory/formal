@@ -490,6 +490,7 @@ fn the_example_in_the_skill_holds() {
     let ran = Command::new("python3")
         .current_dir(dir.path())
         .arg("answer.py")
+        .stdin(fs::File::open(dir.path().join("inputs.json")).expect("readable"))
         .output()
         .expect("python runs");
     assert!(
@@ -497,6 +498,7 @@ fn the_example_in_the_skill_holds() {
         "{}",
         String::from_utf8_lossy(&ran.stderr)
     );
+    fs::write(dir.path().join("answers.json"), &ran.stdout).expect("writable");
     let read = |path: PathBuf| -> serde_json::Value {
         serde_json::from_str(&fs::read_to_string(path).expect("readable")).expect("JSON")
     };

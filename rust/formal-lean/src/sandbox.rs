@@ -21,6 +21,7 @@ use crate::{
         home_dir,
         resolved,
     },
+    run::CodeError,
     toolchain::Toolchain,
 };
 
@@ -32,6 +33,8 @@ const REQUIRED: [&str; 2] = ["bwrap", "sandbox-exec"];
 const NIX_SYSTEM: &str = "/run/current-system";
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+const BWRAP_HIDDEN: [&str; 4] = ["/tmp", "/run", "/proc", "/dev"];
 
 const SEATBELT_HIDDEN: [&str; 2] = ["/private/tmp", "/private/var/folders"];
 
@@ -169,7 +172,8 @@ impl Sandbox {
     }
 
     /// Whether the sandbox was turned off on purpose.
-    pub(crate) fn turned_off(&self) -> bool {
+    #[must_use]
+    pub fn turned_off(&self) -> bool {
         self.mode == Mode::Off
     }
 
@@ -212,6 +216,38 @@ impl Sandbox {
         dir: &Path,
     ) -> Result<Wrapped, NotInstalled> {
         self.confine(cmd, &[(Access::Read, dir)])
+    }
+
+    pub(crate) fn wrap_code<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        inputs: &Path,
+        dir: &Path,
+    ) -> Result<Wrapped, CodeError> {
+        if self.mode != Mode::Off {
+            if self.confiner.is_none() {
+                return Err(CodeError::NoSandbox);
+            }
+            if let Some(hidden) = self.hidden_in(dir) {
+                return Err(CodeError::Exposes {
+                    dir: dir.to_path_buf(),
+                    hidden,
+                });
+            }
+        }
+        self.confine(cmd, &[(Access::Read, inputs), (Access::Read, dir)])
+            .map_err(|_| CodeError::NoSandbox)
+    }
+
+    fn hidden_in(&self, dir: &Path) -> Option<PathBuf> {
+        let dir = resolved(dir);
+        let masked: &[&str] = match self.confiner {
+            Some(Confiner::Seatbelt) => &SEATBELT_HIDDEN,
+            _ => &BWRAP_HIDDEN,
+        };
+        std::iter::once(self.home.clone())
+            .chain(masked.iter().map(PathBuf::from))
+            .find(|hidden| resolved(hidden).starts_with(&dir))
     }
 
     fn confine<S: AsRef<std::ffi::OsStr>>(
@@ -399,6 +435,35 @@ mod tests {
     fn the_default_is_auto() {
         assert_eq!(Mode::parse(None), Mode::Auto);
         assert_eq!(Mode::parse(Some("auto")), Mode::Auto);
+    }
+
+    #[test]
+    fn a_command_for_the_code_needs_a_sandbox_and_a_directory_that_holds_nothing_hidden() {
+        let ask = |mode, bwrap, dir: &str| {
+            sandbox(mode, bwrap).wrap_code(&CMD, Path::new("/tmp/inputs"), Path::new(dir))
+        };
+        let bwrap = Some("/usr/bin/bwrap");
+        assert!(matches!(
+            ask(Mode::Auto, None, "/srv/code"),
+            Err(CodeError::NoSandbox)
+        ));
+        let home = home_dir();
+        let homes = home.parent().expect("a home has a parent");
+        for dir in ["/", "/tmp", "/run", "/proc"]
+            .map(Path::new)
+            .into_iter()
+            .chain([home.as_path(), homes])
+        {
+            let dir = dir.to_string_lossy();
+            assert!(
+                matches!(ask(Mode::Auto, bwrap, &dir), Err(CodeError::Exposes { .. })),
+                "{dir}"
+            );
+            assert!(ask(Mode::Off, bwrap, &dir).is_ok(), "{dir}");
+        }
+        for dir in ["/srv/code", "/tmp/code"] {
+            assert!(ask(Mode::Auto, bwrap, dir).is_ok(), "{dir}");
+        }
     }
 
     #[test]

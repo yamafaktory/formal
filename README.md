@@ -356,6 +356,21 @@ $ formal check Ring.lean --answers answers.json
 1 of 1 properties hold, 1 of 1 functions match the code
 ```
 
+- `--run <command>` lets **formal** run the code itself. The command reads what `--inputs` writes
+  from its standard input, and prints what `--answers` reads. So a match rests on a run that
+  **formal** started, and not on a file from an earlier one:
+
+  ```
+  $ formal check Ring.lean --run "python answers.py"
+  ```
+
+  The command runs in the sandbox. It sees the current directory and the system, and nothing else of
+  your home directory. It has no network, and on Linux it writes to a `/tmp` of its own only. When
+  the code needs more, such as a database, add `--run-unconfined`. **formal** refuses the command
+  when no sandbox can run, and in a directory that holds one the sandbox hides, such as `/` or your
+  home directory. The command gets your environment variables. Outside the sandbox, it can go on
+  after you stop **formal**. A command can still print answers that the code never gave, so read
+  it.
 - `--proofs <dir>` reads the proofs from another directory. The default, `proofs`, is
   relative to the current directory, not to the spec.
 - `--inputs <file>` writes the inputs of each compared function to that file, as

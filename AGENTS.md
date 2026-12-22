@@ -207,7 +207,10 @@ A spec function that names its code in a `code:` line of its doc comment is comp
 with that code. `def <name>.inputs` lists the inputs, and a spec without it is refused.
 `LeanSpec::evaluation` builds one file that prints the inputs and the spec's answers.
 formal runs it when the session opens and caches the answers per spec text. The caller
-runs its code and sends the answers to `POST /session/{id}/compare`. The evaluation
+runs its code and sends the answers to `POST /session/{id}/compare`. `formal check --run` runs a
+shell command for them instead (`Runner::run_code`), in the sandbox. It refuses to run without one
+unless `--run-unconfined` or `FORMAL_SANDBOX=off` says so, and it refuses a current directory that
+holds one the sandbox hides, such as `/` or the home directory. The evaluation
 prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 
 `LeanSpec::load` reads the code each `code:` line names, from the directory of the spec upward
@@ -601,10 +604,11 @@ cargo test -p formal-lean --test guide_lemmas  # every lemma the guide names sti
 cargo test -p formal-lean --test spec          # the Rust answers what the spec answers
 cargo test -p formal-service --test spec_sessions  # every proof of the spec holds, and no cheat does
 cargo test -p formal-cli --test budget             # formal check prints what was recorded
+cargo test -p formal-cli --test run_code           # formal runs the command that answers for the code
 ```
 
-CI runs all eight sandboxed, in the four parallel jobs of `lean-suite`: the six `formal-lean`
-suites, `spec_sessions`, `budget` and the GitHub Action. Each job fails before its tests if Lean
+CI runs all nine sandboxed, in the four parallel jobs of `lean-suite`: the six `formal-lean`
+suites, `spec_sessions`, `budget` with `run_code`, and the GitHub Action. Each job fails before its tests if Lean
 or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
 requires, passes only when all four passed.
 
