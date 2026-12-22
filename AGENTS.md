@@ -209,7 +209,8 @@ with that code. `def <name>.inputs` lists the inputs, and a spec without it is r
 formal runs it when the session opens and caches the answers per spec text. The caller
 runs its code and sends the answers to `POST /session/{id}/compare`. `formal check --run` runs a
 shell command for them instead (`Runner::run_code`), in the sandbox. It refuses to run without one
-unless `--run-unconfined` or `FORMAL_SANDBOX=off` says so. The evaluation
+unless `--run-unconfined` or `FORMAL_SANDBOX=off` says so, and it refuses a current directory that
+holds one the sandbox hides, such as `/` or the home directory. The evaluation
 prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 
 `LeanSpec::load` reads the code each `code:` line names, from the directory of the spec upward
@@ -504,7 +505,7 @@ proof and never into the spec.
 `FormalGround.majorities_meet`
 states that two majorities of the nodes below `n` meet, and `majorities_meet_in` states it for the
 nodes of any list. The closing chain hands both to `grind`. `tests/fixtures/etcd_raft/` needs the
-second one, and `spec_sessions.rs` holds it to the traces of a real system.
+second one, and `spec_sessions.rs` holds its model to the traces of a real system.
 `FormalLearn` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
@@ -541,7 +542,7 @@ each search file, whose two imports a warm Lean holds.
   arguments and ends in `…`, because a generator of the spec may draw another kind of function.
 - It decides each condition the specs define by its body, and keeps an instance the spec writes. A
   condition may take a predicate, when Lean can decide that one (`withHeld`), and may compare values
-  of a type parameter (`withEqual`). `decideByCalls`
+  of a type parameter (`withEach`). `decideByCalls`
   decides a condition that calls itself: `<name>.formal_calls` unfolds one call at a
   time, so it ends where the definition ends. It is `unsafe`, because Lean does not see that it ends.
   It serves the search alone, where nothing it says becomes a proof.
@@ -604,10 +605,11 @@ cargo test -p formal-lean --test guide_lemmas  # every lemma the guide names sti
 cargo test -p formal-lean --test spec          # the Rust answers what the spec answers
 cargo test -p formal-service --test spec_sessions  # every proof of the spec holds, and no cheat does
 cargo test -p formal-cli --test budget             # formal check prints what was recorded
+cargo test -p formal-cli --test run_code           # formal runs the command that answers for the code
 ```
 
-CI runs all eight sandboxed, in the four parallel jobs of `lean-suite`: the six `formal-lean`
-suites, `spec_sessions`, `budget` and the GitHub Action. Each job fails before its tests if Lean
+CI runs all nine sandboxed, in the four parallel jobs of `lean-suite`: the six `formal-lean`
+suites, `spec_sessions`, `budget` with `run_code`, and the GitHub Action. Each job fails before its tests if Lean
 or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
 requires, passes only when all four passed.
 

@@ -84,7 +84,14 @@ fn a_command_answers_for_the_code_inside_the_sandbox_unless_told_otherwise() {
         "{said}"
     );
     assert_eq!(code, Some(1));
-    let (_, errors, code) = check(dir, &["--run", "echo hello"]);
-    assert_eq!(code, Some(2), "{errors}");
-    assert!(errors.contains("echo hello"), "{errors}");
+    for (command, why) in [
+        ("echo hello", "expected {"),
+        ("echo '{}'", "0 answers for the 103 inputs of Ring.wrap"),
+        ("cat /nowhere | cat", "/nowhere"),
+    ] {
+        let (_, errors, code) = check(dir, &["--run", command]);
+        assert_eq!(code, Some(2), "{errors}");
+        assert!(errors.contains(why), "{errors}");
+        assert!(errors.contains("--run-unconfined"), "{errors}");
+    }
 }

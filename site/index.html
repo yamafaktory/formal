@@ -268,16 +268,17 @@ end Live</code></pre>
     <p>An invariant that is not inductive needs supporting invariants. <b>formal</b> learns them, and Lean proves them together with the invariant. A wrong guess therefore costs time, never a wrong <code>✓</code>.</p>
   </div>
   <div class="panels single">
-    <p class="note">Veil and Quint also verify such machines. The table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint 0.35.0. We ran neither tool for it. Veil handles larger protocols than <b>formal</b> has shown so far.</p>
+    <p class="note">Veil and Quint also verify such machines. The table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint 0.35.0. We ran neither tool for it. A model check covers one size of the system, in all three tools. Veil handles larger protocols than <b>formal</b> has shown so far.</p>
     <div class="scroll">
-      <table class="results tools">
+      <table class="results">
         <thead><tr><th></th><th><b>formal</b></th><th>Veil</th><th>Quint</th></tr></thead>
         <tbody>
-          <tr><td>A safety property for any number of nodes</td><td>proved by its own tactics, or by the agent’s proof</td><td>proved through an SMT solver, or by a Lean proof</td><td>proved through Veil</td></tr>
-          <tr><td>Liveness</td><td>checked on every reachable state. Small machines are proved without help, others by the agent</td><td>model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean</td><td>model checked, or proved in Lean through Veil</td></tr>
-          <tr><td>What a proof trusts</td><td>Lean’s kernel, and a second kernel replays each proof</td><td>the solver, by default. An option replays its proof in Lean</td><td>the same as Veil</td></tr>
-          <tr><td>Published results</td><td>the machines below, and the election of etcd</td><td>all 92 tasks its authors kept from TLAPS-Bench, with an agent, among them the safety of etcd’s full Raft specification</td><td>four large models, checked in 29 to 81 s</td></tr>
-          <tr><td>Real code against the model</td><td>a trace from any language, or the answers of a function</td><td>not in the tool. The paper names verified implementations as the next step</td><td>Quint Connect runs Rust code along traces of the model. The documentation plans a page on recorded traces</td></tr>
+          <tr><td>A safety property for any number of nodes</td><td>proved by its own tactics, or by a proof your agent writes</td><td>proved through an SMT solver, or by a Lean proof</td><td>proved through Veil, or by a Lean proof</td></tr>
+          <tr><td>Supporting invariants</td><td>found by its own learner, or written by you</td><td>found by <code>#updr</code>, or written by you</td><td>found by Veil with <code>--synthesize-invariant</code>, or written by you</td></tr>
+          <tr><td>Liveness</td><td>checked on every reachable state. Small machines are proved without help, others by your agent</td><td>model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean</td><td>model checked, or proved in Lean through Veil</td></tr>
+          <tr><td>What a proof trusts</td><td>Lean’s kernel. A second kernel also replays each proof that your agent sends</td><td>the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone</td><td>the solver for an inductive invariant. A proof file may rest on Lean’s standard axioms alone, unless <code>--trust-smt</code> allows the solver. Quint’s parser and its translation are trusted too</td></tr>
+          <tr><td>Published results</td><td>the machines below, and the election of etcd</td><td>InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of etcd’s full Raft specification is one of the 92</td><td>two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled</td></tr>
+          <tr><td>Real code against the model</td><td>a trace from any language, or the answers of a function</td><td>not in the tool. The paper names verified implementations as the next step</td><td>Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces</td></tr>
         </tbody>
       </table>
     </div>
@@ -331,7 +332,7 @@ end Live</code></pre>
     <h2>Traces recorded from a real system</h2>
     <p>A proof covers the model. Traces connect the model to the code: the system records what it does, and <b>formal</b> checks that the model allows each recorded step. A trace is plain JSON, so any language can write one.</p>
     <p><a href="https://github.com/etcd-io/raft">etcd-io/raft</a> is a Raft library in Go. <b>formal</b> proves that a model of its leader election never has two leaders in one term, for a cluster of any size. The model allows all 17 traces recorded from the library's own test scenarios.</p>
-    <p>The proof covers the model and not the Go code. The model leaves out log replication, and the 11 scenarios that change the cluster are not checked.</p>
+    <p>The proof covers the model and not the Go code. The model leaves out log replication and the pre vote, and the 11 scenarios that change the cluster are not checked. The random search drew no state with a leader, so <b>formal</b> prints “maybe vacuous”. Each trace reaches a leader.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">EtcdElection.lean</span><code class="lean">def one_leader (s : State) : Prop :=
@@ -340,6 +341,7 @@ end Live</code></pre>
     s.term a = s.term b → a = b</code></pre>
     <pre class="panel out"><span class="file">formal check --trace traces.json</span><code>…
 ✓ EtcdElection.one_leader.always  verified by formal's own tactics
+  maybe vacuous: on each input the search drew, a hypothesis failed
 …
 4 of 4 properties hold, 17 of 17 traces allowed</code></pre>
     <p class="note wide">The model, the traces and the commands that record them again are in <a href="https://github.com/yamafaktory/formal/tree/main/tests/fixtures/etcd_raft"><code>tests/fixtures/etcd_raft/</code></a>. Trace validation follows Heidi Howard, Chris Jensen, Amaury Chamayou and Edward Ashton, “Lean Mean Tracing Machines: Continuous Validation of the Confidential Consortium Framework”, <a href="https://arxiv.org/abs/2612.24719">arXiv:2612.24719</a>.</p>

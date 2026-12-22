@@ -19,7 +19,10 @@ use std::{
 use formal_lean::{
     env::Env,
     paths::Paths,
-    run::Runner,
+    run::{
+        CodeError,
+        Runner,
+    },
     sandbox::{
         Confiner,
         Mode,
@@ -295,4 +298,63 @@ fn a_program_that_does_not_compile_is_none_and_one_that_does_not_end_times_out()
         .compute(endless, "", Duration::from_secs(5), &|| false)
         .expect("it compiles");
     assert!(ran.timed_out && ran.code.is_none(), "{ran:?}");
+}
+
+fn asking(seconds: &str) -> Option<Runner> {
+    Confiner::find(&Env::process())?;
+    let asked = [("LEAN_TIMEOUT", seconds), ("FORMAL_SANDBOX", "auto")];
+    let asked = asked.map(|(key, value)| (key.to_string(), value.to_string()));
+    Some(Runner::resolve(&Env::from_pairs(
+        std::env::vars().chain(asked),
+    )))
+}
+
+#[test]
+fn the_command_for_the_code_reads_its_directory_and_its_inputs_alone() {
+    let Some(runner) = asking("20") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let elsewhere = tempfile::tempdir().expect("a temporary directory");
+    let secret = elsewhere.path().join("secret");
+    std::fs::write(&secret, "secret").expect("writable");
+    std::fs::write(dir.path().join("code"), "code").expect("writable");
+    let ask = |command: &str, dir: &Path, confined| runner.run_code(command, "[1]", dir, confined);
+
+    let said =
+        ask("cat code; cat; echo why >&2 # a comment", dir.path(), true).expect("it answers");
+    assert_eq!(
+        (said.answers.as_str(), said.errors.as_str()),
+        ("code[1]", "why")
+    );
+    let read = format!("cat {}", secret.display());
+    assert!(matches!(
+        ask(&read, dir.path(), true),
+        Err(CodeError::Failed { code: Some(1), .. })
+    ));
+    assert_eq!(
+        ask(&read, dir.path(), false).expect("it answers").answers,
+        "secret"
+    );
+    assert!(ask("echo changed > code", dir.path(), true).is_err());
+    assert!(matches!(
+        ask("cat", Path::new("/"), true),
+        Err(CodeError::Exposes { .. })
+    ));
+}
+
+#[test]
+fn a_command_for_the_code_that_does_not_end_or_prints_without_end_is_stopped() {
+    let Some(runner) = asking("5") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let ask = |command: &str| runner.run_code(command, "[]", dir.path(), true);
+    assert!(matches!(ask("sleep 60"), Err(CodeError::TimedOut(_))));
+    assert!(matches!(ask("yes"), Err(CodeError::TooLong)));
+    let long = ask("head -c 100000 /dev/zero | tr '\\0' x >&2; exit 3");
+    assert!(
+        matches!(&long, Err(CodeError::Failed { code: Some(3), errors }) if errors.len() == 2000),
+        "{long:?}"
+    );
 }

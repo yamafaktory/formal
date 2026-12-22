@@ -133,7 +133,7 @@ jobs:
           - suite: spec_sessions
             run: cargo +stable test --locked -p formal-service --test spec_sessions -- --test-threads=1
           - suite: budget
-            run: cargo +stable test --locked -p formal-cli --test budget -- --test-threads=1
+            run: cargo +stable test --locked -p formal-cli --test budget --test run_code -- --test-threads=1
           - suite: action
             run: >-
               cargo +stable build --locked -p formal-cli &&

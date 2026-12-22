@@ -911,8 +911,17 @@ fn the_election_of_etcd_is_proved_and_allows_the_recorded_traces_alone() {
     assert_eq!(real.allowed, (0..17).collect::<Vec<_>>(), "{real:?}");
     assert_eq!(real.total(), 17);
     let wrong = check_traces(&runner, &cache, &spec, &traces("wrong.json")).expect("checked");
-    assert_eq!(wrong.departed.len(), 5, "{wrong:?}");
-    assert_eq!(wrong.total(), 5);
+    let departed: Vec<(usize, usize)> = wrong
+        .departed
+        .iter()
+        .map(|departure| (departure.trace, departure.step))
+        .collect();
+    assert_eq!(
+        departed,
+        [(0, 10), (1, 9), (2, 4), (3, 9), (4, 11), (5, 10)],
+        "{wrong:?}"
+    );
+    assert_eq!(wrong.total(), 6);
 
     let session = Sessions::default()
         .open_spec(&runner, &cache, spec)

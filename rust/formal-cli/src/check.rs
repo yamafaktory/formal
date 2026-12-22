@@ -1,5 +1,4 @@
 use std::{
-    fmt::Write as _,
     fs,
     path::{
         Path,
@@ -11,6 +10,7 @@ use std::{
 use formal_core::{
     lean_spec::{
         Advice,
+        Evaluated,
         LeanSpec,
         Pair,
         SEEDS,
@@ -25,7 +25,10 @@ use formal_core::{
 use formal_lean::{
     env::Env,
     logger,
-    run::Runner,
+    run::{
+        CodeError,
+        Runner,
+    },
     toolchain::Toolchain,
 };
 use formal_server::AppState;
@@ -129,20 +132,11 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
         state.runner.start_formal_leans();
     }
     let checked = check(env, &state, paths, spec);
-    let mut unconfined = state
+    let unconfined = state
         .runner
         .unconfined()
         .map(|reason| format!("\n! {reason}"))
         .unwrap_or_default();
-    if let Some(run) = paths.run
-        && (!run.confined || state.runner.sandbox().turned_off())
-    {
-        let _ = write!(
-            unconfined,
-            "\n! `{}` ran outside the sandbox, with your files and the network.",
-            run.command
-        );
-    }
     match checked {
         Ok((report, true)) => {
             println!("{report}{unconfined}");
@@ -195,6 +189,10 @@ fn check(
     if let Some(file) = paths.inputs {
         write_inputs(&session, file)?;
     }
+    let answers = match paths.run {
+        Some(run) => Some(ask(&state.runner, &session, run)?),
+        None => answers,
+    };
     let comparison = compare(state, &session, paths, answers)?;
     let traced = recorded
         .map(|recorded| {
@@ -244,15 +242,16 @@ fn check(
         }
     }
 
+    let report = render(
+        &session,
+        &outcomes,
+        &comparison,
+        traced.as_ref(),
+        &files,
+        paths.inputs,
+    );
     Ok((
-        render(
-            &session,
-            &outcomes,
-            &comparison,
-            traced.as_ref(),
-            &files,
-            paths.inputs,
-        ),
+        report + &ran_outside(&state.runner, paths.run),
         passed(&session, &comparison)
             && traced.is_none_or(|check| check.allowed.len() == check.total()),
     ))
@@ -295,10 +294,6 @@ fn compare(
     paths: &Paths<'_>,
     answers: Option<Vec<(String, Vec<Value>)>>,
 ) -> Result<Comparison, String> {
-    let answers = match paths.run {
-        Some(run) => Some(ask(&state.runner, session, run)?),
-        None => answers,
-    };
     session
         .compare(&state.cache, &answers.unwrap_or_default())
         .map_err(|e| match (e, paths.inputs) {
@@ -313,26 +308,78 @@ fn compare(
         })
 }
 
+fn confined(runner: &Runner, run: Command<'_>) -> bool {
+    run.confined && !runner.sandbox().turned_off()
+}
+
+fn ran_outside(runner: &Runner, run: Option<Command<'_>>) -> String {
+    run.filter(|run| !confined(runner, *run))
+        .map(|run| {
+            format!(
+                "\n! `{}` ran outside the sandbox, with your files and the network.",
+                run.command
+            )
+        })
+        .unwrap_or_default()
+}
+
 fn ask(
     runner: &Runner,
     session: &Session,
     run: Command<'_>,
 ) -> Result<Vec<(String, Vec<Value>)>, String> {
-    let Command { command, confined } = run;
+    let command = run.command;
+    let asked: Vec<&Evaluated> = session
+        .evaluated
+        .iter()
+        .filter(|function| !function.inputs.is_empty())
+        .collect();
+    if asked.is_empty() {
+        return Err(format!(
+            "no function of the spec has inputs to compare, so `{command}` did not run"
+        ));
+    }
+    let advice = if confined(runner, run) {
+        "\nIn the sandbox, a command reads the current directory and the system, and nothing else \
+         of your home directory. It has no network. When it needs more, add --run-unconfined."
+    } else {
+        ""
+    };
     let dir = std::env::current_dir().map_err(|e| e.to_string())?;
     let said = runner
-        .run_code(command, &inputs_of(session), &dir, confined)
+        .run_code(command, &inputs_of(session), &dir, run.confined)
         .map_err(|e| {
-            let advice = if confined {
-                "\nIn the sandbox, a command sees the current directory and the system. It has no \
-                 network, sees nothing else of the home directory and writes to /tmp only. When \
-                 it needs more, add --run-unconfined."
-            } else {
-                ""
+            let advice = match e {
+                CodeError::Failed { .. } => advice,
+                _ => "",
             };
             format!("`{command}` gave no answers: {e}{advice}")
         })?;
-    parse_answers(&said).map_err(|e| format!("`{command}`: {e}"))
+    parse_answers(&said.answers)
+        .and_then(|answers| {
+            for function in asked {
+                let (name, wanted) = (&function.function, function.inputs.len());
+                let given = answers
+                    .iter()
+                    .find(|(answered, _)| answered == name)
+                    .map_or(0, |(_, answers)| answers.len());
+                if given != wanted {
+                    return Err(format!(
+                        "{given} answers for the {wanted} inputs of {name}. It must print one \
+                         answer for each input, in order"
+                    ));
+                }
+            }
+            Ok(answers)
+        })
+        .map_err(|e| {
+            let errors = if said.errors.is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", said.errors)
+            };
+            format!("`{command}` printed no usable answers: {e}{errors}{advice}")
+        })
 }
 
 fn inputs_of(session: &Session) -> String {
