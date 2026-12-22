@@ -3561,7 +3561,7 @@ impl LeanSpec {
             .copied()
             .filter(|id| self.invariant_of(id).is_none())
             .collect();
-        let mut lines = self.plausible_prelude(Some(MUTATION_IMPORT));
+        let mut lines = self.search_prelude(&[MUTATION_IMPORT]);
         let mut searched = Vec::new();
         for (position, (function, index)) in mutants.iter().enumerate() {
             lines.push(format!(
@@ -4225,18 +4225,15 @@ impl LeanSpec {
         })
     }
 
-    fn plausible_prelude(&self, extra: Option<&str>) -> Vec<String> {
-        let folded = self.folded();
+    fn plausible_prelude(&self, extra: &[&str]) -> Vec<String> {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
             std::iter::once(SEARCH_IMPORT)
-                .chain(folded.is_some().then_some(TRACE_IMPORT))
-                .chain(extra)
+                .chain(extra.iter().copied())
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
-        lines.extend(folded);
         lines.extend(SEARCH_HELPERS.split('\n').map(str::to_string));
         let namespace = &self.namespace;
         lines.extend(self.derived());
@@ -4246,6 +4243,15 @@ impl LeanSpec {
                  ⟨FormalRefute.withSamples {namespace}.{sampled}.samples⟩"
             )
         }));
+        lines
+    }
+
+    fn search_prelude(&self, extra: &[&str]) -> Vec<String> {
+        let Some(folded) = self.folded() else {
+            return self.plausible_prelude(extra);
+        };
+        let mut lines = self.plausible_prelude(&[&[TRACE_IMPORT], extra].concat());
+        lines.push(folded);
         lines
     }
 
@@ -4298,7 +4304,7 @@ impl LeanSpec {
     /// whether all of them are kept together.
     #[must_use]
     pub fn induction(&self, ids: &[&str]) -> Induction {
-        let mut lines = self.plausible_prelude(Some(EXPLORATION_IMPORT));
+        let mut lines = self.plausible_prelude(&[EXPLORATION_IMPORT]);
         lines.push(INDUCTION_HELPERS.to_string());
         let mut groups = Vec::new();
         if let Some((_, actions)) = self.explored() {
@@ -4353,7 +4359,7 @@ impl LeanSpec {
     }
 
     fn searching(&self, commands: impl Iterator<Item = (String, String)>) -> Search {
-        let mut lines = self.plausible_prelude(None);
+        let mut lines = self.search_prelude(&[]);
         let mut searched = Vec::new();
         for (id, line) in commands {
             lines.push(line);
