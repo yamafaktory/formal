@@ -1497,6 +1497,38 @@ fn a_constant_in_a_tree_meets_each_sign_and_a_wide_sum_meets_each_operand() {
 }
 
 #[test]
+fn a_constant_in_a_large_tree_meets_the_default_of_each_leaf() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
+    let sum = constants
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        "namespace L\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | add (l r : E)\n  | sub (l r : E)\n  | mul (l r : E)\n  | div (l r : E)\n  | lt (l r : E)\n  | letE (s : String) (v b : E)\n  | ite (c t e : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n",
+        &format!("fn eval(n: i64) -> i64 {{ n + {sum} }}\n"),
+    );
+    for constant in constants {
+        for sibling in [
+            serde_json::json!({"num": {"n": 0}}),
+            serde_json::json!({"var": {"s": ""}}),
+        ] {
+            let beside = |e: &serde_json::Value| {
+                e.as_object().is_some_and(|e| {
+                    e.values()
+                        .any(|made| made["l"]["num"]["n"] == constant && made["r"] == sibling)
+                })
+            };
+            assert!(inputs[0].iter().any(beside), "{constant} next to {sibling}");
+        }
+    }
+}
+
+#[test]
 fn a_type_lean_derives_no_json_for_is_refused_by_name() {
     let Some(runner) = runner() else {
         return;

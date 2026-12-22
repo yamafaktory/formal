@@ -272,9 +272,6 @@ def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → Com
   return (whole, parts)
 def mentions (names : List Lean.Name) (made : Lean.ConstructorVal) : Bool :=
   (fieldTypes made).any fun field => field.getUsedConstants.any names.contains
-def signsFirst {α : Type} : List (List α) → List α
-  | [] => []
-  | first :: rest => first.take 3 ++ spread (first.drop 3 :: rest)
 open Lean Meta Elab Command in
 def besideOf (info : InductiveVal) : CommandElabM Term := do
   let all ← constructors info
@@ -283,7 +280,7 @@ def besideOf (info : InductiveVal) : CommandElabM Term := do
     let mut together ← `([$(mkCIdent made.name)])
     for k in List.range made.numFields do together ← `(joined $(quote k) $together)
     pure together
-  `(signsFirst [$lists,*])
+  `(spread [$lists,*])
 open Lean Meta Elab Command in
 def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM Term := do
   let counts ← (← constructors info).toArray.filterMapM fun made => do

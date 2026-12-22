@@ -218,8 +218,8 @@ caps those lists. So any rule on what a constant must meet belongs in `Edges.bes
 - a scalar lists its default, a positive value and a negative one
 - a pair or a structure joins the lists of its parts, and one more value has unequal parts
 - an option or a list adds its empty value
-- a type with several constructors lists the first three values of its first constructor, then a
-  value of each constructor in turn, without the recursive ones when it has others
+- a type with several constructors takes a value of each constructor in turn, without the recursive
+  ones when it has others
 `Seeded.seeded` adds combinations, which `FormalDraw.spread` takes in turn from each position and
 `FormalDraw.most` caps. A combination of a pair takes every seed next to one edge before it takes the
 next edge.
