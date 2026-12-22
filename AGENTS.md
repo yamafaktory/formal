@@ -146,6 +146,10 @@ threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Th
 failed goes through the recovery chain alone, in the order asked, so its tactics never share the
 warm Lean or their time. `Runner::try_problems` replays the proofs of a batch in con-ron on the
 same lanes. The lanes count for one check: two requests at once run twice as many Leans.
+Once Lean gives a spec's answers, `Sessions::open_spec` runs the files that do not depend on each
+other on the same lanes: the separation, the walk and the search, and the mutation when
+`Sessions::open_weighed` opens the spec for `formal check`. The evaluation runs alone before them,
+because it can fail, and it settles which functions draw no input at their bounds.
 On a spec property the recovery chain starts with `LeanSpec::opening`, which unfolds the
 property and the spec's definitions. A Mathlib tactic in a file without Mathlib fails the
 whole chain, so the chain holds one only when the composed file imports Mathlib.
@@ -233,8 +237,8 @@ of a number (`arbitrary_precision`) and compares numbers as text, so an answer f
 state of a trace go through `same_json`, which compares floats by value. `ENCODING`
 prints a `Float` as its bits in a marked string, and `from_lean` reads it back as a number, because
 Lean prints `1e-20` as `0`. When Lean cannot evaluate a function with these
-inputs, `evaluate` goes on with `LeanSpec::without_bounds` for that function, the cache remembers
-it, for an hour after a timeout, and `code_advice` says so. `Session::pair` searches again without
+inputs, `answer` goes on with `LeanSpec::without_bounds` for that function, the cache remembers
+it, for an hour when Lean ran out of time or died, and `code_advice` says so. `Session::pair` searches again without
 them when the second model fails there.
 Its helper (`NUMERAL_HELPERS`) goes only into the files of a spec that defines a `valid`, so the
 keys of other specs stay where they were. `LeanSpec::code_advice` names each function of the same
@@ -264,7 +268,8 @@ caches its answer, an empty one too, and adds each input where they answer apart
 function's inputs. `LeanSpec::match_key` covers the inputs, so a match is kept only for the inputs
 it was compared on.
 
-`formal check` calls `Session::weigh`, and an HTTP session does not. `LeanSpec::mutation` builds
+`formal check` opens its session with `Sessions::open_weighed`, which weighs it, and an HTTP
+session is not weighed. `LeanSpec::mutation` builds
 one more file, which imports `FormalMutate` (`formal-core/lean/FormalMutate.lean`) and runs
 `#formal_mutate` on each compared function but a machine's `run`. The command changes one operation or numeral of the elaborated definition at
 a time, defines each change as `<f>.formal_mutant_<k>`, and prints its answers on the inputs. It
@@ -276,7 +281,9 @@ on the drawn inputs, it adds the first input of a larger pool that tells the two
 the mutants no input tells apart (`FormalDraw.separated`). `Session` runs it with 30 seconds, adds
 those inputs to the compared ones, and keeps the indices in `Evaluated::same`, which are
 `inputs too few`. When the file fails or runs out of time, the session compares the drawn inputs
-alone, and caches that answer too, so that `--inputs` and `--answers` see the same inputs. The
+alone, and caches that answer too, for an hour when Lean ran out of time, so that `--inputs` and
+`--answers` see the same inputs within that hour. After it the inputs can change, and a caller who
+holds old answers must ask for the inputs again. `Session::pair` keeps its search the same way. The
 answers key digests `FormalMutate`, so an edit to it moves the answers. `LeanSpec::weak_search`
 searches each property that is not an invariant again with a mutant the inputs tell apart, through
 `#formal_weak`, and a property that passes is `too weak`. A search line where Lean reports an

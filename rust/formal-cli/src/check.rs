@@ -156,7 +156,7 @@ fn check(
     let text = blank_comments(&text);
     let session = state
         .sessions
-        .open_spec(&state.runner, &state.cache, spec)
+        .open_weighed(&state.runner, &state.cache, spec)
         .map_err(|e| match e {
             CompareError::Rejected(error) => rejection(&error, &source, &text, paths.spec),
             e => e.to_string(),
@@ -164,7 +164,6 @@ fn check(
     let mut session = session
         .lock()
         .map_err(|_| "the session lock is poisoned".to_string())?;
-    session.weigh(&state.runner, &state.cache);
     if let Some(second) = &second {
         session.pair(&state.runner, &state.cache, second, &equal(state, second)?);
     }

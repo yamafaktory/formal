@@ -18,6 +18,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        OnceLock,
     },
     thread,
     time::{
@@ -79,6 +80,7 @@ use formal_core::{
 use formal_lean::{
     audit::UNAUDITED,
     env::Env,
+    lanes::in_parallel,
     logger::{
         Tag,
         log,
@@ -177,7 +179,11 @@ pub fn accepted_key(source: &str) -> String {
 fn lean_answered(alone: &LeanResult) -> bool {
     alone
         .first_error()
-        .is_some_and(|error| error.data != "timeout" && error.data != UNAUDITED)
+        .is_some_and(|error| of_lean(&error.data))
+}
+
+fn of_lean(error: &str) -> bool {
+    error != "timeout" && error != UNAUDITED
 }
 
 /// Why `alone`, Lean's verdict on the spec `source` from the file `spec` that reads `text`,
@@ -461,11 +467,8 @@ impl Session {
     /// Advise on how much the spec pins its compared functions down: the inputs that cannot
     /// tell a changed function from the spec's, the properties that still pass the search with
     /// one, and the operations Lean defines where the code may not. The advice fails nothing.
-    pub fn weigh<V: Verifier>(&mut self, verifier: &V, cache: &ProofCache) {
-        let Some(spec) = &self.lean_spec else {
-            return;
-        };
-        let Some(mutation) = mutation(verifier, cache, spec) else {
+    fn weigh<V: Verifier>(&mut self, verifier: &V, cache: &ProofCache, mutation: Option<Mutation>) {
+        let (Some(spec), Some(mutation)) = (&self.lean_spec, mutation) else {
             return;
         };
         let (too_few, differing) = sort_mutants(&mutation, &self.evaluated);
@@ -881,10 +884,13 @@ impl Session {
             .collect();
         let file = spec.apart(second, &searched);
         let key = versioned(&second.spec, "apart", &file);
-        let found: BTreeMap<String, Apart> = cache.load(&key).unwrap_or_else(|| {
-            let search = |spec: &LeanSpec, pairs: &[&Pair]| -> BTreeMap<String, Apart> {
+        let found: BTreeMap<String, Apart> = fresh(cache, &key).unwrap_or_else(|| {
+            let mut by_lean = true;
+            let mut search = |spec: &LeanSpec, pairs: &[&Pair]| -> BTreeMap<String, Apart> {
                 let file = spec.apart(second, pairs);
-                let said = verifier.verify(&file, Some(SEPARATION_TIMEOUT)).printed();
+                let result = verifier.verify(&file, Some(SEPARATION_TIMEOUT));
+                by_lean &= result.success || lean_answered(&result);
+                let said = result.printed();
                 let said: Vec<&str> = said.iter().map(String::as_str).collect();
                 pairs
                     .iter()
@@ -905,8 +911,7 @@ impl Session {
             if !left.is_empty() {
                 found.extend(search(&spec.without_bounds(&bounded), &left));
             }
-            cache.save(&key, &found);
-            found
+            kept(cache, &key, Settled { found, by_lean })
         });
         self.paired = second
             .pairs
@@ -1964,7 +1969,7 @@ struct Typed {
     unsolved: String,
 }
 
-fn mutation<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Option<Mutation> {
+fn mutate<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Option<Mutation> {
     let functions = spec.mutable();
     if functions.is_empty() {
         return None;
@@ -2073,24 +2078,30 @@ fn weak<V: Verifier>(
         .collect()
 }
 
+struct Fetched {
+    evaluated: Evaluated,
+    cached: bool,
+}
+
 /// The inputs of each function `spec` compares, and the spec's answer to each.
 ///
 /// The cache answers for a spec text it has seen; Lean evaluates the rest, in
 /// one run. When Lean cannot evaluate a function at the bounds of its `<name>.valid`, `spec`
-/// stops drawing there, and the cache remembers that it did, for an hour when Lean ran out of time.
+/// stops drawing there, and the cache remembers that it did, for an hour when Lean ran out of time
+/// or died.
 ///
 /// # Errors
 ///
 /// [`CompareError::Evaluation`] when Lean did not print the answers, and
 /// [`CompareError::Unrun`] when formal could not run Lean.
-pub fn evaluate<V: Verifier>(
+fn answer<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
     spec: &mut LeanSpec,
-) -> Result<Vec<Evaluated>, CompareError> {
+) -> Result<Vec<Fetched>, CompareError> {
     let bounded = spec.bounded();
     if bounded.is_empty() {
-        return evaluated(verifier, cache, spec, None);
+        return answers(verifier, cache, spec, None);
     }
     let functions: Vec<&str> = spec
         .compared
@@ -2100,11 +2111,11 @@ pub fn evaluate<V: Verifier>(
     let key = versioned(spec, "without bounds", &spec.evaluation(&functions));
     if let Some(unbounded) = fresh::<Vec<String>>(cache, &key) {
         *spec = spec.without_bounds(&unbounded);
-        return evaluated(verifier, cache, spec, None);
+        return answers(verifier, cache, spec, None);
     }
-    let mut by_lean = match evaluated(verifier, cache, spec, Some(SEPARATION_TIMEOUT)) {
+    let mut by_lean = match answers(verifier, cache, spec, Some(SEPARATION_TIMEOUT)) {
         Ok(found) => return Ok(found),
-        Err(error) => !matches!(error, CompareError::Unrun(_)),
+        Err(error) => settles(&error),
     };
     let mut unbounded = Vec::new();
     for function in bounded {
@@ -2114,12 +2125,12 @@ pub fn evaluate<V: Verifier>(
             .filter(|compared| compared.function == function)
             .collect();
         if let Err(error) = answers_of(verifier, spec, &alone, Some(SEPARATION_TIMEOUT)) {
-            by_lean &= !matches!(error, CompareError::Unrun(_));
+            by_lean &= settles(&error);
             unbounded.push(function);
         }
     }
     let plain = spec.without_bounds(&unbounded);
-    let found = evaluated(verifier, cache, &plain, None)?;
+    let found = answers(verifier, cache, &plain, None)?;
     kept(
         cache,
         &key,
@@ -2130,6 +2141,14 @@ pub fn evaluate<V: Verifier>(
     );
     *spec = plain;
     Ok(found)
+}
+
+fn settles(error: &CompareError) -> bool {
+    match error {
+        CompareError::Unrun(_) => false,
+        CompareError::Evaluation(said) => of_lean(said),
+        _ => true,
+    }
 }
 
 fn answers_of<V: Verifier>(
@@ -2155,22 +2174,22 @@ fn answers_of<V: Verifier>(
     })
 }
 
-fn evaluated<V: Verifier>(
+fn answers<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
     spec: &LeanSpec,
     timeout: Option<Duration>,
-) -> Result<Vec<Evaluated>, CompareError> {
+) -> Result<Vec<Fetched>, CompareError> {
     let found: Vec<Option<Evaluated>> = spec
         .compared
         .iter()
         .map(|compared| {
-            cache
-                .load::<Evaluated>(&spec.answers_key(&compared.function))
-                .map(|evaluated| Evaluated {
+            fresh::<Evaluated>(cache, &spec.answers_key(&compared.function)).map(|evaluated| {
+                Evaluated {
                     code: compared.code.clone(),
                     ..evaluated
-                })
+                }
+            })
         })
         .collect();
     let missing: Vec<&Compared> = spec
@@ -2180,29 +2199,51 @@ fn evaluated<V: Verifier>(
         .filter(|(_, found)| found.is_none())
         .map(|(compared, _)| compared)
         .collect();
-    if missing.is_empty() {
-        return Ok(found.into_iter().flatten().collect());
+    let mut read = if missing.is_empty() {
+        Vec::new()
+    } else {
+        answers_of(verifier, spec, &missing, timeout)?
     }
-    let functions: Vec<&str> = missing
-        .iter()
-        .map(|compared| compared.function.as_str())
-        .collect();
-    let read = answers_of(verifier, spec, &missing, timeout)?;
+    .into_iter();
+    Ok(found
+        .into_iter()
+        .filter_map(|found| {
+            let cached = found.is_some();
+            let evaluated = found.or_else(|| read.next())?;
+            Some(Fetched { evaluated, cached })
+        })
+        .collect())
+}
+
+fn separate<V: Verifier>(
+    verifier: &V,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    answered: &[Fetched],
+) -> Vec<Evaluated> {
     let mutable = spec.mutable();
-    let separable: Vec<&str> = functions
+    let separable: Vec<&str> = answered
         .iter()
-        .copied()
+        .filter(|answered| !answered.cached)
+        .map(|answered| answered.evaluated.function.as_str())
         .filter(|function| mutable.contains(function))
         .collect();
     let separation = (!separable.is_empty())
         .then(|| verifier.verify(&spec.separation(&separable), Some(SEPARATION_TIMEOUT)));
+    let by_lean = separation
+        .as_ref()
+        .is_none_or(|result| result.success || lean_answered(result));
     let said = separation
         .map(|result| result.printed())
         .unwrap_or_default();
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
-    let read: Vec<Evaluated> = read
-        .into_iter()
-        .map(|mut evaluated| {
+    answered
+        .iter()
+        .map(|answered| {
+            let mut evaluated = answered.evaluated.clone();
+            if answered.cached {
+                return evaluated;
+            }
             if let Some(separated) = read_separation(&evaluated.function, &said) {
                 for (input, answer) in separated.added {
                     evaluated.inputs.push(input);
@@ -2210,17 +2251,17 @@ fn evaluated<V: Verifier>(
                 }
                 evaluated.same = Some(separated.same);
             }
-            evaluated
+            let key = spec.answers_key(&evaluated.function);
+            kept(
+                cache,
+                &key,
+                Settled {
+                    found: evaluated,
+                    by_lean,
+                },
+            )
         })
-        .collect();
-    for evaluated in &read {
-        cache.save(&spec.answers_key(&evaluated.function), evaluated);
-    }
-    let mut read = read.into_iter();
-    Ok(found
-        .into_iter()
-        .filter_map(|found| found.or_else(|| read.next()))
-        .collect())
+        .collect()
 }
 
 /// One step of a trace recorded from the real system.
@@ -2453,6 +2494,30 @@ impl Sessions {
         cache: &ProofCache,
         spec: LeanSpec,
     ) -> Result<Arc<Mutex<Session>>, CompareError> {
+        self.open_lean(verifier, cache, spec, false)
+    }
+
+    /// The same, with advice on how much the spec pins its compared functions down.
+    ///
+    /// # Errors
+    ///
+    /// The ones of [`Sessions::open_spec`].
+    pub fn open_weighed<V: Verifier>(
+        &self,
+        verifier: &V,
+        cache: &ProofCache,
+        spec: LeanSpec,
+    ) -> Result<Arc<Mutex<Session>>, CompareError> {
+        self.open_lean(verifier, cache, spec, true)
+    }
+
+    fn open_lean<V: Verifier>(
+        &self,
+        verifier: &V,
+        cache: &ProofCache,
+        spec: LeanSpec,
+        weighs: bool,
+    ) -> Result<Arc<Mutex<Session>>, CompareError> {
         if let Some(module) = verifier.missing_import(&spec.source) {
             return Err(CompareError::NoMathlib(module));
         }
@@ -2464,13 +2529,37 @@ impl Sessions {
                 ranged(verifier, cache, &mut spec, &cached.lean_code);
             }
         }
-        let evaluated = evaluate(verifier, cache, &mut spec)?;
-        let mut walked = explore(verifier, cache, &spec);
+        let answered = answer(verifier, cache, &mut spec)?;
+        let (evaluated, walked, found, mutation) = (
+            OnceLock::new(),
+            OnceLock::new(),
+            OnceLock::new(),
+            OnceLock::new(),
+        );
+        let runs: [&(dyn Fn() + Sync); 4] = [
+            &|| {
+                evaluated.get_or_init(|| separate(verifier, cache, &spec, &answered));
+            },
+            &|| {
+                walked.get_or_init(|| explore(verifier, cache, &spec));
+            },
+            &|| {
+                found.get_or_init(|| search(verifier, cache, &spec));
+            },
+            &|| {
+                mutation.get_or_init(|| weighs.then(|| mutate(verifier, cache, &spec)).flatten());
+            },
+        ];
+        in_parallel(&runs, verifier.lanes(), |run| run());
+        let ran = "each run fills its cell";
+        let evaluated = evaluated.into_inner().expect(ran);
+        let mut walked = walked.into_inner().expect(ran);
+        let mutation = mutation.into_inner().expect(ran);
         let falsified = std::mem::take(&mut walked.refuted);
         let Found {
             refuted: searched,
             vacuous,
-        } = search(verifier, cache, &spec);
+        } = found.into_inner().expect(ran);
         let searched: Vec<Refutation> = searched
             .into_iter()
             .filter(|found| falsified.iter().all(|known| known.id != found.id))
@@ -2488,7 +2577,7 @@ impl Sessions {
             .iter()
             .map(|id| (id.clone(), spec.key(id)))
             .collect();
-        Ok(self.register(
+        let session = self.register(
             Uuid::new_v4().simple().to_string(),
             cache,
             spec.property_specs(),
@@ -2505,7 +2594,11 @@ impl Sessions {
                     walked,
                 },
             )),
-        ))
+        );
+        if let Ok(mut session) = session.lock() {
+            session.weigh(verifier, cache, mutation);
+        }
+        Ok(session)
     }
 
     /// The same, under an id chosen by the caller rather than generated.

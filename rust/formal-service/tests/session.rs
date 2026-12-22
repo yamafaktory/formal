@@ -26,6 +26,7 @@ use formal_core::{
     },
 };
 use formal_lean::{
+    audit::UNAUDITED,
     run::Captured,
     verifier::{
         BatchEntry,
@@ -1175,11 +1176,6 @@ mod comparing {
     }
 
     fn weighing(dir: &TempDir, weak: Option<(&str, &str)>) -> Session {
-        let cache = cache(dir);
-        let session = Sessions::default()
-            .open_spec(&evaluating(), &cache, lean_spec(dir))
-            .expect("Lean evaluates the spec");
-        let mut session = session.lock().expect("a fresh session").clone();
         let spec = lean_spec(dir);
         let mutation = spec.mutation(&spec.mutable());
         let printed = [
@@ -1217,10 +1213,12 @@ mod comparing {
                     },
                 ),
             ],
-            ..Fake::default()
+            ..evaluating()
         };
-        session.weigh(&fake, &cache);
-        session
+        let session = Sessions::default()
+            .open_weighed(&fake, &cache(dir), spec)
+            .expect("Lean evaluates the spec");
+        session.lock().expect("a fresh session").clone()
     }
 
     fn advice(subject: &str, said: &str) -> Advice {
@@ -1432,6 +1430,148 @@ mod comparing {
         assert!(remembered[0]["until"].is_u64(), "{remembered:?}");
     }
 
+    fn failing(data: &str) -> LeanResult {
+        LeanResult {
+            errors: vec![LeanError {
+                severity: "error".to_string(),
+                data: data.to_string(),
+                ..LeanError::default()
+            }],
+            ..LeanResult::default()
+        }
+    }
+
+    #[test]
+    fn a_lean_that_dies_at_the_bounds_is_remembered_for_an_hour_only() {
+        for data in ["timeout", UNAUDITED] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let (spec, fake) = failing_at_the_bounds(&dir, &cache, &failing(data));
+            Sessions::default()
+                .open_spec(&fake, &cache, spec)
+                .expect("Lean evaluates the spec without the bounds");
+            let remembered = remembered_without_bounds(&dir);
+            assert_eq!(remembered.len(), 1);
+            assert!(remembered[0]["until"].is_u64(), "{data}: {remembered:?}");
+        }
+    }
+
+    #[test]
+    fn answers_whose_separation_ran_out_of_time_are_kept_for_an_hour_only() {
+        for (separated, forever) in [
+            (failing("timeout"), false),
+            (failing(UNAUDITED), false),
+            (failing("unknown constant"), true),
+            (evaluating().result.expect("a result"), true),
+        ] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            let fake = Fake {
+                answers: vec![(spec.separation(&["Demo.double"]), separated)],
+                ..evaluating()
+            };
+            let key = spec.answers_key("Demo.double");
+            Sessions::default()
+                .open_spec(&fake, &cache, spec)
+                .expect("Lean evaluates the spec");
+            let entry: Value = cache.load(&key).expect("the answers are cached");
+            assert_eq!(entry["until"].is_null(), forever, "{entry}");
+        }
+    }
+
+    #[test]
+    fn a_spec_lean_cannot_evaluate_costs_no_other_run() {
+        for lanes in [1, 4] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            cache.save(
+                &accepted_key(&spec.key_source()),
+                &json!({ "accepted": true }),
+            );
+            let fake = Fake {
+                lanes,
+                ..Fake::rejecting()
+            };
+            let refused = Sessions::default().open_weighed(&fake, &cache, spec);
+            assert!(matches!(refused, Err(CompareError::Evaluation(_))));
+            assert_eq!(*fake.calls.lock(), 1, "{lanes} lanes: the evaluation");
+        }
+    }
+
+    #[test]
+    fn the_runs_that_open_a_spec_share_the_lanes_and_leave_the_same_cache() {
+        let kept = |lanes: usize| {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let failure = Fake::rejecting().result.expect("a result");
+            let (spec, fake) = failing_at_the_bounds(&dir, &cache, &failure);
+            let fake = Fake {
+                lanes,
+                pause: Some(Duration::from_millis(50)),
+                ..fake
+            };
+            Sessions::default()
+                .open_weighed(&fake, &cache, spec)
+                .expect("Lean evaluates the spec without the bounds");
+            assert_eq!(fake.entered.lock().iter().max(), Some(&lanes));
+            assert_eq!(mutations(&fake), 1);
+            let mut entries: Vec<_> = fs::read_dir(dir.path().join("cache"))
+                .expect("the cache is a directory")
+                .filter_map(|entry| {
+                    let entry = entry.ok()?;
+                    Some((entry.file_name(), fs::read_to_string(entry.path()).ok()?))
+                })
+                .collect();
+            entries.sort();
+            (entries, *fake.calls.lock())
+        };
+        let alone = kept(1);
+        assert_eq!(kept(2), alone);
+        assert_eq!(kept(3), alone);
+    }
+
+    fn mutations(fake: &Fake) -> usize {
+        fake.seen
+            .lock()
+            .iter()
+            .filter(|code| code.contains("#formal_mutate "))
+            .count()
+    }
+
+    #[test]
+    fn only_a_weighed_session_asks_for_the_mutation() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = evaluating();
+        let cache = cache(&dir);
+        let sessions = Sessions::default();
+        sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("Lean evaluates the spec");
+        assert_eq!(mutations(&fake), 0);
+        sessions
+            .open_weighed(&fake, &cache, lean_spec(&dir))
+            .expect("Lean evaluates the spec");
+        assert_eq!(mutations(&fake), 1);
+    }
+
+    #[test]
+    fn a_spec_that_needs_a_missing_mathlib_costs_no_run() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("Demo.lean");
+        fs::write(&path, format!("import Mathlib\n\n{SPEC}")).expect("the spec is written");
+        let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("it loads");
+        let fake = Fake {
+            without_mathlib: true,
+            lanes: 4,
+            ..evaluating()
+        };
+        let refused = Sessions::default().open_weighed(&fake, &cache(&dir), spec);
+        assert!(matches!(refused, Err(CompareError::NoMathlib(_))));
+        assert_eq!(*fake.calls.lock(), 0);
+    }
+
     #[test]
     fn a_function_with_no_input_to_compare_never_matches() {
         let dir = TempDir::new().expect("a temporary directory");
@@ -1562,6 +1702,47 @@ mod comparing {
         again.pair(&printing(APART), &cache, &second, &[]);
         assert_eq!(again.paired[0].1, SecondModel::Unanswered);
         assert_eq!(again.evaluated[0].inputs, [json!(0), json!(1), json!(2)]);
+    }
+
+    fn entries(dir: &TempDir) -> Vec<std::path::PathBuf> {
+        fs::read_dir(dir.path().join("cache"))
+            .expect("the cache is a directory")
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .collect()
+    }
+
+    #[test]
+    fn a_search_that_lean_did_not_finish_is_tried_again_after_an_hour() {
+        for data in ["timeout", UNAUDITED] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let (second, cache) = paired(&dir);
+            let mut session = opened(&cache, &dir);
+            let before = entries(&dir);
+            let fake = Fake {
+                result: Some(failing(data)),
+                ..Fake::rejecting()
+            };
+            session.pair(&fake, &cache, &second, &[]);
+            assert_eq!(session.paired[0].1, SecondModel::Unanswered);
+            let added: Vec<_> = entries(&dir)
+                .into_iter()
+                .filter(|path| !before.contains(path))
+                .collect();
+            assert_eq!(added.len(), 1, "{added:?}");
+            let text = fs::read_to_string(&added[0]).expect("the entry reads");
+            let mut entry: Value = serde_json::from_str(&text).expect("the entry is JSON");
+            assert!(entry["until"].is_u64(), "{data}: {text}");
+
+            let mut soon = opened(&cache, &dir);
+            soon.pair(&printing(APART), &cache, &second, &[]);
+            assert_eq!(soon.paired[0].1, SecondModel::Unanswered);
+
+            entry["until"] = json!(1);
+            fs::write(&added[0], entry.to_string()).expect("written");
+            let mut later = opened(&cache, &dir);
+            later.pair(&printing(APART), &cache, &second, &[]);
+            assert!(matches!(later.paired[0].1, SecondModel::Searched(_)));
+        }
     }
 
     #[test]

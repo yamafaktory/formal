@@ -13,7 +13,6 @@ use formal_core::{
     hints::Table,
     lean_spec::{
         Clauses,
-        Evaluated,
         LeanSpec,
         read_learned,
     },
@@ -134,11 +133,17 @@ fn a_change_formal_cannot_run_leaves_the_comparison_to_the_drawn_inputs() {
     assert_eq!(compared, [("Part.halve", None), ("Part.count", None)]);
     let spec = load(&path);
     for evaluated in &session.evaluated {
+        let entry: serde_json::Value = cache
+            .load(&spec.answers_key(&evaluated.function))
+            .expect("the answers are cached");
+        assert_eq!(entry["found"]["function"], evaluated.function);
         assert_eq!(
-            cache
-                .load::<Evaluated>(&spec.answers_key(&evaluated.function))
-                .as_ref(),
-            Some(evaluated)
+            entry["found"]["answers"],
+            serde_json::json!(evaluated.answers)
+        );
+        assert!(
+            entry["until"].is_u64(),
+            "a change of count never ends: {entry}"
         );
     }
 }
