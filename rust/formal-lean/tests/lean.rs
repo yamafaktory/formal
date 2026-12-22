@@ -1812,6 +1812,47 @@ fn a_constant_in_a_heavy_tree_meets_a_negative_number_near_it() {
 }
 
 #[test]
+fn a_type_that_holds_large_types_keeps_each_pair_and_its_random_draws() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let colors: Vec<String> = (0..24).map(|k| format!("  | c{k}\n")).collect();
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace K\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | add (l r : E)\n  | mul (l r : E)\n  | neg (e : E)\n\ninductive S where\n  | e (e : E)\n  | seq (a b : S)\n\ninductive Q where\n  | s (s : S)\n  | par (a b : Q)\n  | n (k : Int)\n\n/-- code: m.rs q -/\ndef q (_ : Q) : Int := 0\n\ndef q.inputs : List Q := []\n\ninductive Color where\n{}\nstructure I where\n  c : Color\n  w : Int\n  x : Int\n  y : Int\n  z : Int\n\ninductive P where\n  | done\n  | step (i : I) (rest : P)\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\ninductive T where\n  | l (n : Int)\n  | n (a b : T)\n\ninductive R where\n  | t (ts : List T)\n  | r (a b : R)\n\nstructure G where\n  rs : List R\n  m : Int\n\n/-- code: m.rs g -/\ndef g (_ : G) : Int := 0\n\ndef g.inputs : List G := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
+            colors.concat()
+        ),
+        &format!(
+            "fn q(n: i64) -> i64 {{ n + {sum} }}\nfn p(n: i64) -> i64 {{ n + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 100 }}\nfn g(n: i64) -> i64 {{ n + {sum} }}\n"
+        ),
+    );
+    let mut missing = Vec::new();
+    for constant in constants.iter().flat_map(|c| [c - 1, *c, c + 1]) {
+        for (a, b) in [(constant, -1), (-1, constant)] {
+            let pair = serde_json::json!({"par": {"a": {"n": {"k": a}}, "b": {"n": {"k": b}}}});
+            if !inputs[0].contains(&pair) {
+                missing.push(pair.to_string());
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {missing:#?}",
+        missing.len()
+    );
+    for near in [1, 3, 4, -99, -101] {
+        let held = |w: i64| serde_json::json!({"c": "c20", "w": w, "x": -1, "y": -1, "z": -1});
+        let step = serde_json::json!({
+            "step": {"i": held(-1), "rest": {"step": {"i": held(near), "rest": "done"}}}
+        });
+        assert!(inputs[1].contains(&step), "{step}");
+    }
+    assert!(inputs[2].contains(&serde_json::json!({"m": -6, "rs": []})));
+}
+
+#[test]
 fn a_long_chain_of_types_gets_the_constants_and_stays_small() {
     let Some(runner) = runner() else {
         return;
