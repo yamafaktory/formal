@@ -36,6 +36,7 @@ use formal_service::{
     session::{
         CompareError,
         Comparison,
+        NoAnswer,
         Origin,
         Partial,
         SecondModel,
@@ -317,14 +318,16 @@ fn passed(session: &Session, comparison: &Comparison) -> bool {
     session.complete() && compared
 }
 
-/// The line that says why the search gave no answer on `id`. An error of Lean matters only when
-/// nothing else settled the property.
+/// The line that says why the search gave no answer on `id`. A reason other than the time matters
+/// only when nothing else looked at the property.
 fn unsearched(session: &Session, id: &str) -> Option<String> {
     let lost = session.unsearched.iter().find(|lost| lost.id == id)?;
     let settled = session.verified.contains_key(id)
         || session.bounded.iter().any(|bound| bound.id == id)
+        || session.unreached.iter().any(|bound| bound.id == id)
+        || session.symbolic.iter().any(|found| found.id == id)
         || session.stopped.iter().any(|stopped| stopped.id == id);
-    (lost.said.is_none() || !settled).then(|| format!("  {lost}"))
+    (lost.why == NoAnswer::Time || !settled).then(|| format!("  {lost}"))
 }
 
 fn render(
@@ -822,8 +825,8 @@ mod tests {
         DeadEnd,
         Departure,
         Idle,
-        Interpreted,
         Native,
+        NoAnswer,
         Reached,
         Stop,
         Stopped,
@@ -1009,22 +1012,27 @@ mod tests {
 
     #[test]
     fn a_lost_search_is_said_and_an_untestable_property_only_when_nothing_settles_it() {
-        let lost = |verified: bool, said: Option<&str>| {
+        let lost = |verified: bool, why: NoAnswer| {
             let mut session = session(&["R.p"]);
             if verified {
                 session.verified.insert("R.p".to_string(), String::new());
             }
             session.unsearched.push(Unsearched {
                 id: "R.p".to_string(),
-                said: said.map(ToString::to_string),
+                why,
             });
             render(&session, &[], &Comparison::default(), None, &[], None)
         };
-        let line = "  not searched for a counterexample: ";
-        assert!(lost(true, None).contains(&format!("{line}Lean ran out of time\n")));
-        assert!(lost(false, None).contains(&format!("{line}Lean ran out of time\n")));
-        assert!(lost(false, Some("no instance")).contains(&format!("{line}no instance\n")));
-        assert!(!lost(true, Some("no instance")).contains(line));
+        let line = "  not searched for a counterexample: Lean ";
+        for verified in [false, true] {
+            assert!(lost(verified, NoAnswer::Time).contains(&format!("{line}ran out of time\n")));
+        }
+        let error = || NoAnswer::Error("no instance".to_string());
+        assert!(
+            lost(false, error()).contains(&format!("{line}stopped on an error: no instance\n"))
+        );
+        assert!(lost(false, NoAnswer::Silent).contains(&format!("{line}printed no answer\n")));
+        assert!(!lost(true, error()).contains(line));
     }
 
     #[test]
@@ -1145,7 +1153,7 @@ mod tests {
         let mut session = session(&["R.inv.always"]);
         session.stopped.push(Stopped {
             id: "R.inv.always".to_string(),
-            stop: Stop::Unwalked(Native::Unbuilt, Interpreted::Time),
+            stop: Stop::Unwalked(Native::Unbuilt, NoAnswer::Time),
         });
         let report = render(
             &session,

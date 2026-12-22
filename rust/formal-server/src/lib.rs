@@ -378,7 +378,7 @@ fn describe(session: &Session, cache: &ProofCache) -> SessionResponse {
             .iter()
             .map(|lost| UnsearchedOut {
                 id: lost.id.clone(),
-                why: lost.to_string(),
+                why: format!("Lean {}", lost.why),
             })
             .collect(),
         bounded: session.bounded.iter().map(bound_out).collect(),

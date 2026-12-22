@@ -1332,17 +1332,17 @@ pub struct Refutation {
 pub enum Answer {
     /// Lean said nothing, because the search never ran.
     Silent,
-    /// The search ran and found no counterexample.
+    /// The search ran and found no counterexample. An older formal saved an error of Lean as
+    /// `Unrefuted`, so the name in the cache is another one.
+    #[serde(rename = "Searched")]
     Unrefuted,
     /// The search found a counterexample.
     Refuted(Refutation),
     /// A hypothesis failed on each input the search drew.
     Vacuous,
-    /// Lean ran out of time, so nothing is known.
-    OutOfTime,
     /// Lean could not run the search.
     Untested {
-        /// The first line of what Lean said.
+        /// What Lean said.
         said: String,
     },
 }
@@ -5303,7 +5303,7 @@ pub fn read_search(search: &Search, said: &[(u32, String)]) -> Vec<Answer> {
                 on_line
                     .first()
                     .map_or(Answer::Silent, |data| Answer::Untested {
-                        said: data.lines().next().unwrap_or_default().to_string(),
+                        said: (*data).to_string(),
                     })
             }
         })
@@ -6962,7 +6962,7 @@ mod tests {
         assert_eq!(
             read_search(&search, &said),
             [Answer::Untested {
-                said: "Failed to create a `testable` instance for `p`.".to_string()
+                said: said[0].1.clone()
             }]
         );
     }

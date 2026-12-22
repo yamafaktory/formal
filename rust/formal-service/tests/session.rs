@@ -44,9 +44,11 @@ use formal_service::{
     },
     session::{
         CompareError,
+        NoAnswer,
         Origin,
         Session,
         Sessions,
+        Unsearched,
         accepted_key,
         dead_ends,
         search,
@@ -103,6 +105,7 @@ struct Fake {
     running: Shared<usize>,
     entered: Shared<Vec<usize>>,
     lanes: usize,
+    limit: Duration,
 }
 
 impl Fake {
@@ -193,6 +196,10 @@ impl Verifier for Fake {
         self.programs.lock().push(program.to_string());
         self.told.lock().push((input.to_string(), timeout));
         self.computed.clone()
+    }
+
+    fn limit(&self) -> Duration {
+        self.limit
     }
 
     fn lanes(&self) -> usize {
@@ -2105,46 +2112,89 @@ mod searching {
         assert_eq!(searches, 1);
     }
 
+    fn ending(data: Option<&str>, limit: Duration) -> Fake {
+        Fake {
+            result: Some(LeanResult {
+                errors: data
+                    .map(|data| LeanError {
+                        severity: "error".to_string(),
+                        data: data.to_string(),
+                        ..LeanError::default()
+                    })
+                    .into_iter()
+                    .collect(),
+                ..LeanResult::default()
+            }),
+            limit,
+            ..Fake::default()
+        }
+    }
+
     #[test]
-    fn a_search_that_ran_out_of_time_is_said_and_not_run_again() {
+    fn a_search_that_ran_out_of_time_is_run_again_only_under_another_limit() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
         let spec = lean_spec(&dir);
-        let fake = Fake {
-            result: Some(LeanResult {
-                errors: vec![LeanError {
-                    severity: "error".to_string(),
-                    data: "timeout".to_string(),
-                    line: Some(0),
-                    col: Some(0),
-                    pos: None,
-                }],
-                ..LeanResult::default()
-            }),
-            ..Fake::default()
-        };
-        let search_file = spec
-            .search(&["Demo.double_odd", "Demo.double_mono"])
-            .lean_code;
-        for _ in 0..2 {
+        for (seconds, runs) in [(6, 1), (6, 0), (90, 1), (90, 0)] {
+            let fake = ending(Some("timeout"), Duration::from_secs(seconds));
             let found = search(&fake, &cache, &spec);
-            let lost: Vec<(&str, bool)> = found
-                .unsearched
-                .iter()
-                .map(|lost| (lost.id.as_str(), lost.said.is_none()))
-                .collect();
-            assert_eq!(
-                lost,
-                [("Demo.double_odd", true), ("Demo.double_mono", true)]
+            assert_eq!(found.unsearched.len(), spec.properties.len());
+            assert!(
+                found
+                    .unsearched
+                    .iter()
+                    .all(|lost| lost.why == NoAnswer::Time)
             );
+            assert_eq!(fake.seen.lock().len(), runs, "{seconds}");
         }
-        let searches = fake
-            .seen
-            .lock()
-            .iter()
-            .filter(|code| **code == search_file)
-            .count();
-        assert_eq!(searches, 1);
+    }
+
+    #[test]
+    fn a_search_where_lean_died_is_said_and_run_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        for said in [None, Some(UNAUDITED)] {
+            let fake = ending(said, Duration::ZERO);
+            let found = search(&fake, &cache, &spec);
+            assert!(
+                found
+                    .unsearched
+                    .iter()
+                    .all(|lost| lost.why == NoAnswer::Silent)
+            );
+            assert_eq!(fake.seen.lock().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_statement_that_lean_wraps_is_said_whole_and_an_old_answer_is_asked_again() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        for id in &spec.properties {
+            cache.save(&spec.search_key(id), &json!({ "answer": "Unrefuted" }));
+        }
+        let fake = answering(
+            &spec,
+            &[
+                (
+                    "Demo.double_odd",
+                    "Failed to create an instance for `∀ (a : Nat),\n  a = b`.\nWhat to do:",
+                ),
+                ("Demo.double_mono", "Unable to find a counter-example"),
+            ],
+        );
+        let found = search(&fake, &cache, &spec);
+        assert_eq!(
+            found.unsearched,
+            [Unsearched {
+                id: "Demo.double_odd".to_string(),
+                why: NoAnswer::Error(
+                    "Failed to create an instance for `∀ (a : Nat), a = b`.".to_string()
+                ),
+            }]
+        );
     }
 
     #[test]

@@ -244,6 +244,16 @@
    "session_id": "<lean-spec-session>",
    "stale": [],
    "unreached": [],
+   "unsearched": [
+    {
+     "id": "Demo.double_even",
+     "why": "Lean printed no answer"
+    },
+    {
+     "id": "Demo.double_mono",
+     "why": "Lean printed no answer"
+    }
+   ],
    "vacuous": [],
    "work": [
     "Demo.double_even",
@@ -266,6 +276,12 @@
    "session_id": "<importing-session>",
    "stale": [],
    "unreached": [],
+   "unsearched": [
+    {
+     "id": "Uses.twice_even",
+     "why": "Lean printed no answer"
+    }
+   ],
    "vacuous": [],
    "work": [
     "Uses.twice_even"
@@ -287,6 +303,12 @@
    "session_id": "<machine-session>",
    "stale": [],
    "unreached": [],
+   "unsearched": [
+    {
+     "id": "Bounded.count_at_most_two.always",
+     "why": "Lean printed no answer"
+    }
+   ],
    "vacuous": [],
    "work": [
     "Bounded.count_at_most_two.always"

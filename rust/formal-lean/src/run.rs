@@ -727,6 +727,12 @@ impl Runner {
         self.lanes
     }
 
+    /// How long a run may take when the caller names no time.
+    #[must_use]
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
     /// The same runner, keeping up to `processes` warm Leans for the proofs that
     /// can use one.
     #[must_use]

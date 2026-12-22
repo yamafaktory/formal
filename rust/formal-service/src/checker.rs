@@ -414,6 +414,11 @@ pub trait Verifier: Sync {
         1
     }
 
+    /// How long a check may take when it names no time of its own.
+    fn limit(&self) -> Duration {
+        Duration::ZERO
+    }
+
     /// What the native program `program` prints for `input`, or nothing when there is no native
     /// program. Once `stop` holds, the compile and the run end.
     fn compute(
@@ -518,6 +523,10 @@ impl Verifier for formal_lean::run::Runner {
 
     fn lanes(&self) -> usize {
         Self::lanes(self)
+    }
+
+    fn limit(&self) -> Duration {
+        self.timeout()
     }
 }
 
