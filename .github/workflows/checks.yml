@@ -79,6 +79,7 @@ jobs:
       - run: scripts/check-lean-format.test.sh
       - run: scripts/touches-core.test.sh
       - run: scripts/install.test.sh
+      - run: python3 tests/fixtures/etcd_raft/test_convert.py
 
   action:
     needs: changes

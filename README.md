@@ -1104,10 +1104,29 @@ one. The proof covers the model, and the traces cover those 17 runs. Neither pro
 The model leaves out log replication and the pre vote, and the 11 scenarios that change the cluster
 are not checked.
 
+A second model, `EtcdRaft.lean`, adds log replication. Its proof states that no two leaders share a
+term at once, and that no two nodes disagree on an entry both committed, for a cluster of any size.
+An agent wrote the proof, 1,786 lines. **formal** alone proves the property only for runs of one action.
+It checks the proof and 15 recorded traces in about 30 seconds on an Intel Core i9-13900H:
+
+```
+$ formal check EtcdRaft.lean --trace log_traces.json
+✓ EtcdRaft.safe.always  verified
+  maybe vacuous: on each input the search drew, a hypothesis failed
+…
+1 of 1 properties hold, 15 of 15 traces allowed
+```
+
+One of those traces first departed. It showed that the model was too strict about what a follower may
+commit after a change of leader, so the model and its proof changed.
+
+In this model an entry is only the term of its leader, so a wrong command in an entry passes. The
+model has no messages, no restart and no disk. `tests/fixtures/etcd_raft/README.md` lists each limit.
+
 To do the same for your own system:
 
 1. Record each event of the system with the state after it. One added test file does it for etcd.
-2. Turn each event into an action of the model, as `convert.py` does in 70 lines of Python.
+2. Turn each event into an action of the model, as `convert.py` does in Python.
 3. Run `formal check <spec> --trace <file>`. For a trace that departs, **formal**
    names the first step where the states differ.
 4. Plant a mistake in a trace and check that **formal** rejects it. Six such traces are in
@@ -1128,7 +1147,7 @@ table says what their documentation and papers said on 22 December 2026, for Vei
 | Supporting invariants | found by its own learner, or written by you | found by `#updr`, or written by you | found by Veil with `--synthesize-invariant`, or written by you |
 | Liveness | checked on every reachable state. Small machines are proved without help, others by your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
 | What a proof trusts | Lean's kernel. A second kernel also replays each proof that your agent sends | the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone | the solver for an inductive invariant. A proof file may rest on Lean's standard axioms alone, unless `--trust-smt` allows the solver. Quint's parser and its translation are trusted too |
-| Published results | the machines below, and the election of etcd | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of etcd's full Raft specification is one of the 92 | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
+| Published results | the machines below, and a model of etcd's Raft with log replication, for any number of nodes | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of etcd's full Raft specification is one of the 92 | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
 | Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |
 
 Veil handles larger protocols than **formal** has shown so far. **formal** trusts no solver, and it
