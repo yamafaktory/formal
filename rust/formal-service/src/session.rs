@@ -59,7 +59,6 @@ use formal_core::{
         Second,
         Traced,
         WALK_SOURCE,
-        as_recorded,
         cover,
         read_apart,
         read_evaluation,
@@ -69,6 +68,7 @@ use formal_core::{
         read_search,
         read_separation,
         read_traces,
+        unmarked,
     },
     lean_text::{
         key_text,
@@ -2325,8 +2325,10 @@ pub struct TraceCheck {
     pub allowed: Vec<usize>,
     /// What the allowed traces left out, for each one that left out something.
     pub partial: Vec<Partial>,
-    /// The other traces, each with its first departure.
+    /// The traces where a recorded value is another one, each with its first departure.
     pub departed: Vec<Departure>,
+    /// The traces that record no value of any state, so that formal compared nothing.
+    pub unrecorded: Vec<usize>,
 }
 
 /// Why traces could not be checked against the spec.
@@ -2355,9 +2357,6 @@ pub enum TraceError {
         /// What Lean said.
         reason: String,
     },
-    /// A trace records nothing that formal can compare.
-    #[error("Trace {0} records no value of any state, so formal has nothing to compare")]
-    Nothing(usize),
     /// Lean did not print the states.
     #[error("Lean could not run the spec on the traces: {0}")]
     Evaluation(String),
@@ -2472,7 +2471,7 @@ pub fn check_traces<V: Verifier>(
                     trace: i,
                     step: at,
                     action: step.action.clone(),
-                    spec: as_recorded(state, Some(recorded)),
+                    spec: unmarked(state),
                     recorded: recorded.clone(),
                 });
                 break;
@@ -2488,7 +2487,8 @@ pub fn check_traces<V: Verifier>(
             continue;
         }
         if compared == 0 && !trace.is_empty() {
-            return Err(TraceError::Nothing(i));
+            check.unrecorded.push(i);
+            continue;
         }
         check.allowed.push(i);
         if partial.stateless > 0 || !partial.left_out.is_empty() || !partial.functions.is_empty() {

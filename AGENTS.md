@@ -362,10 +362,14 @@ the evaluation derives `Lean.ToJson` for the spec's types.
 `LeanSpec::trace_check` builds one file that runs `step` from `init` along the actions of each
 trace and prints the states. `check_traces` compares them with the states the trace records,
 and caches the states of each trace. A trace may leave out fields and states, so `cover` compares
-what it records and counts the rest (`Partial`), and a trace that records no value is refused.
-Lean derives no JSON for a state that holds a function. `formal_show%` then prints that state from
-its type, with each function at the recorded arguments only, under `FUNCTION_MARK`. So the trace
-check gets the recorded states too (`Recorded`), and its key digests them.
+what it records and counts the rest (`Partial`), and a trace that records no value fails. Only the
+fields of a structure can be left out: a missing key of a map or of a constructor is a departure.
+JSON does not tell these apart, so Lean marks them. `formal_view%`, in
+`formal-core/lean/FormalTrace.lean`, prints a state from its type. It marks each structure of the
+spec whose JSON is its fields (`STRUCTURE_MARK`), and prints each function at the recorded
+arguments only (`FUNCTION_MARK`). So the trace check gets the recorded states too (`Recorded`), and
+its key digests them. After each step `View.keep` puts each function of the state behind a table of
+its values. Without it, a step that reads a function twice takes time exponential in the trace.
 
 `LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and
 runs it, and the session runs the interpreter file only when there is no program or the program

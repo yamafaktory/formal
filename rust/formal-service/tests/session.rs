@@ -3191,7 +3191,7 @@ mod tracing {
         )
     }
 
-    const HIDDEN: &str = r#"{"states":[{"count":1,"hidden":7},{"count":2,"hidden":8}]}"#;
+    const HIDDEN: &str = r#"{"states":[{"formal-structure":{"count":1,"hidden":7},"optional":[]},{"formal-structure":{"count":2,"hidden":8},"optional":[]}]}"#;
 
     #[test]
     fn a_trace_that_leaves_out_a_field_or_a_state_says_what_was_not_compared() {
@@ -3228,17 +3228,35 @@ mod tracing {
     }
 
     #[test]
-    fn a_trace_that_records_no_value_is_refused() {
+    fn a_trace_that_records_no_value_is_not_allowed() {
         for state in [
             json!([{ "action": "inc" }, { "action": "inc" }]),
             json!([{ "action": "inc", "state": {} }, { "action": "inc" }]),
         ] {
-            let refused = checked(HIDDEN, &state);
-            assert!(
-                matches!(refused, Err(TraceError::Nothing(0))),
-                "{refused:?}"
-            );
+            let check = checked(HIDDEN, &state).expect("Lean read the trace");
+            assert!(check.allowed.is_empty(), "{state}");
+            assert_eq!(check.unrecorded, [0], "{state}");
         }
+    }
+
+    #[test]
+    fn an_object_that_is_no_structure_is_compared_whole() {
+        let trace = json!([{ "action": "inc", "state": { "a": 1 } }]);
+        let check = checked(r#"{"states":[{"a":1,"b":1}]}"#, &trace).expect("Lean read the trace");
+        assert_eq!(check.departed.len(), 1);
+    }
+
+    #[test]
+    fn an_optional_field_the_trace_leaves_out_is_none() {
+        let trace = json!([{ "action": "inc", "state": { "count": 0 } }]);
+        let check = |leader: &str| {
+            let printed = format!(
+                r#"{{"states":[{{"formal-structure":{{"count":0,"leader":{leader}}},"optional":["leader"]}}]}}"#
+            );
+            checked(&printed, &trace).expect("Lean read the trace")
+        };
+        assert_eq!(check("null").allowed, [0]);
+        assert_eq!(check("1").departed.len(), 1);
     }
 
     #[test]
@@ -3253,8 +3271,7 @@ mod tracing {
 
     #[test]
     fn a_function_is_compared_at_the_recorded_arguments() {
-        let printed =
-            r#"{"states":[{"term":{"formal-function":[4,0]},"log":{"formal-function":[]}}]}"#;
+        let printed = r#"{"states":[{"formal-structure":{"term":{"formal-function":[[0,4],[2,0]]},"log":{"formal-function":[]}},"optional":[]}]}"#;
         let trace =
             |last: u32| json!([{ "action": "inc", "state": { "term": [[0, 4], [2, last]] } }]);
         let check = checked(printed, &trace(0)).expect("Lean read the trace");

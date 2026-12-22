@@ -54,7 +54,7 @@ pub const COMPARE_MARK: &str = "formal-compare";
 
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
-const TRACE_IMPORT: &str = "Lean";
+const TRACE_IMPORT: &str = "FormalTrace";
 
 const DRAW_IMPORT: &str = "Plausible";
 
@@ -673,91 +673,9 @@ fn read_floats(value: &mut serde_json::Value) {
 /// What starts each line the trace check prints, before the states of one trace.
 pub const TRACE_MARK: &str = "formal-trace";
 
-const TRACE_HELPERS: &str = "namespace FormalCompare
-scoped instance (priority := high) : Lean.FromJson Char := ⟨fun j => do
-  let s ← j.getStr?
-  match s.toList with
-  | [c] => pure c
-  | _ => throw s!\"expected one character, got {s}\"⟩
-scoped instance (priority := high) : Lean.FromJson (List Char) := ⟨fun j => (·.toList) <$> j.getStr?⟩
-scoped instance {n : Nat} : Lean.ToJson (Fin n) := ⟨fun i => Lean.toJson i.val⟩
-scoped instance {n : Nat} : Lean.FromJson (Fin n) := ⟨fun j => do
-  let i ← j.getNat?
-  if h : i < n then pure ⟨i, h⟩ else throw s!\"expected a number below {n}, got {i}\"⟩
-end FormalCompare
-namespace FormalTrace
-open Lean Meta Elab
-abbrev Show (α : Type) := α → Option Json → Except String Json
-def plain {α : Type} [ToJson α] : Show α := fun value _ => pure (toJson value)
-def pointwise {α β : Type} [FromJson α] (path : String) (value : Show β) : Show (α → β) := fun f recorded => do
-  let pairs ← match recorded with
-    | none => pure #[]
-    | some (.arr pairs) => pure pairs
-    | some other => throw s!\"{path}: expected a list of [argument, value] pairs, got {other.compress}\"
-  let values ← pairs.mapM fun
-    | .arr #[argument, result] => do
-      match fromJson? argument with
-      | .ok x => value (f x) (some result)
-      | .error e => throw s!\"{path}: {e}\"
-    | other => throw s!\"{path}: expected an [argument, value] pair, got {other.compress}\"
-  pure (Json.mkObj [(\"formal-function\", Json.arr values)])
-def fields {α : Type} (parts : List (String × Show α)) : Show α := fun value recorded => do
-  let shown ← parts.mapM fun (name, part) => do
-    pure (name, ← part value (recorded.bind fun j => (j.getObjVal? name).toOption))
-  pure (Json.mkObj shown)
-def along {α β : Type} (get : α → β) (part : Show β) : Show α := fun value => part (get value)
-partial def show? (type : Expr) (path : String) (within : List Name) : MetaM Expr := do
-  if let some json ← synthInstance? (← mkAppM ``ToJson #[type]) then
-    return ← mkAppOptM ``plain #[type, json]
-  let whole ← whnf type
-  if let .forallE _ argument result _ := whole then
-    unless result.hasLooseBVars do
-      let some read ← synthInstance? (← mkAppM ``FromJson #[argument])
-        | throwError \"formal cannot read an argument of {path}: Lean derives no JSON for {argument}\"
-      return ← mkAppOptM ``pointwise #[argument, result, read, toExpr path, ← show? result path within]
-  if let some name := whole.getAppFn.constName? then
-    if isStructure (← getEnv) name && !within.contains name then
-      let mut parts := #[]
-      for field in getStructureFieldsFlattened (← getEnv) name (includeSubobjectFields := false) do
-        let part? ← withLocalDeclD `value whole fun value => do
-          let projected ← mkProjection value field
-          if ← isProof projected then return none
-          let inner := if path.isEmpty then field.toString else s!\"{path}.{field}\"
-          let shown ← show? (← inferType projected) inner (name :: within)
-          let along ← mkAppM ``along #[← mkLambdaFVars #[value] projected, shown]
-          return some (← mkAppM ``Prod.mk #[toExpr field.toString, along])
-        parts := parts ++ part?.toArray
-      let entry ← mkAppM ``Prod #[mkConst ``String, ← mkAppM ``Show #[whole]]
-      return ← mkAppOptM ``fields #[whole, ← mkListLit entry parts.toList]
-  throwError \"formal cannot print {if path.isEmpty then \"the state\" else path}: Lean derives no JSON for {type}\"
-elab \"formal_show% \" state:term : term => do
-  let type ← inferType (← Term.elabTermAndSynthesize state none)
-  show? (← instantiateMVars type) \"\" []
-open Command in
-elab \"#formal_try \" command:command : command => do
-  let before ← get
-  let failed ← try
-    modify ({ · with messages := {} })
-    withScope (fun s => { s with opts := Elab.async.set s.opts false }) (elabCommand command)
-    pure (← get).messages.hasErrors
-  catch _ => pure true
-  if failed then set before else modify ({ · with messages := before.messages })
-def states {σ α : Type} (init : σ) (step : σ → α → σ) (actions : List α) : List σ :=
-  (actions.scanl step init).tail
-def report {σ α : Type} [FromJson α] (print : Show σ) (init : σ) (step : σ → α → σ)
-    (actions recorded : String) : String :=
-  let answer := match Json.parse actions >>= fromJson? (α := List α) with
-    | .error e => Json.mkObj [(\"unread\", Json.str e)]
-    | .ok actions =>
-      let shown := do
-        let recorded ← Json.parse recorded >>= (·.getArr?)
-        ((states init step actions).zip recorded.toList).mapM fun (state, (step : Json)) =>
-          print state (step.getArr?.toOption.bind (·[0]?))
-      match shown with
-      | .ok states => Json.mkObj [(\"states\", toJson states)]
-      | .error e => Json.mkObj [(\"misread\", Json.str e)]
-  s!\"formal-trace {answer.compress}\"
-end FormalTrace";
+/// The module that prints the states of a trace: each structure with its fields named as such,
+/// and each function at the recorded arguments.
+pub const TRACE_SOURCE: &str = include_str!("../lean/FormalTrace.lean");
 
 const SEARCH_IMPORT: &str = "Plausible";
 
@@ -1665,9 +1583,18 @@ pub fn same_json(spec: &serde_json::Value, code: &serde_json::Value) -> bool {
 
 const FUNCTION_MARK: &str = "formal-function";
 
-fn function_values(spec: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
-    let fields = spec.as_object().filter(|fields| fields.len() == 1)?;
-    fields.get(FUNCTION_MARK)?.as_array()
+const STRUCTURE_MARK: &str = "formal-structure";
+
+type Fields = serde_json::Map<String, serde_json::Value>;
+
+fn function_pairs(spec: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    spec.get(FUNCTION_MARK)?.as_array()
+}
+
+fn structure_fields(spec: &serde_json::Value) -> Option<(&Fields, Vec<&str>)> {
+    let optional = spec.get("optional")?.as_array()?;
+    let optional = optional.iter().filter_map(serde_json::Value::as_str);
+    Some((spec.get(STRUCTURE_MARK)?.as_object()?, optional.collect()))
 }
 
 /// What a comparison of one recorded state with the spec's state covered.
@@ -1683,8 +1610,10 @@ pub struct Coverage {
     pub functions: BTreeSet<String>,
 }
 
-/// Compare a recorded state with the state the spec reaches. The recorded one may leave out
-/// fields, and records a function as a list of `[argument, value]` pairs.
+/// Compare a recorded state with the state the spec reaches, as the trace check prints it. The
+/// recorded one may leave out the fields of a structure, and records a function as a list of
+/// `[argument, value]` pairs. A field that Lean's JSON leaves out for `none` is `none` when the
+/// recorded state leaves it out.
 #[must_use]
 pub fn cover(spec: &serde_json::Value, recorded: &serde_json::Value) -> Coverage {
     let mut coverage = Coverage {
@@ -1701,70 +1630,71 @@ fn cover_at(
     path: &str,
     coverage: &mut Coverage,
 ) {
-    use serde_json::Value;
-    if let Some(values) = function_values(spec) {
-        coverage.functions.insert(path.to_string());
-        for (value, pair) in values.iter().zip(recorded.as_array().into_iter().flatten()) {
-            cover_at(value, &pair[1], path, coverage);
+    if let Some(pairs) = function_pairs(spec) {
+        let kind = if pairs.is_empty() {
+            &mut coverage.left_out
+        } else {
+            &mut coverage.functions
+        };
+        kind.insert(path.to_string());
+        for (pair, recorded) in pairs.iter().zip(recorded.as_array().into_iter().flatten()) {
+            cover_at(&pair[1], &recorded[1], path, coverage);
         }
-        return;
-    }
-    match (spec, recorded) {
-        (Value::Object(spec), Value::Object(recorded)) if !spec.is_empty() => {
-            coverage.same &= recorded.keys().all(|name| spec.contains_key(name));
-            for (name, value) in spec {
-                let path = if path.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{path}.{name}")
-                };
-                match recorded.get(name) {
-                    Some(recorded) => cover_at(value, recorded, &path, coverage),
-                    None => {
-                        coverage.left_out.insert(path);
-                    }
-                }
+    } else if let Some((fields, optional)) = structure_fields(spec) {
+        let Some(recorded) = recorded.as_object() else {
+            coverage.same = false;
+            return;
+        };
+        coverage.same &= recorded.keys().all(|name| fields.contains_key(name));
+        coverage.compared += usize::from(fields.is_empty());
+        for (name, value) in fields {
+            let path = if path.is_empty() {
+                name.clone()
+            } else {
+                format!("{path}.{name}")
+            };
+            if let Some(recorded) = recorded.get(name) {
+                cover_at(value, recorded, &path, coverage);
+            } else if optional.contains(&name.as_str()) {
+                coverage.compared += 1;
+                coverage.same &= value.is_null();
+            } else {
+                coverage.left_out.insert(path);
             }
         }
-        (Value::Array(spec), Value::Array(recorded)) if !spec.is_empty() => {
-            coverage.same &= spec.len() == recorded.len();
-            for (value, recorded) in spec.iter().zip(recorded) {
-                cover_at(value, recorded, path, coverage);
-            }
-        }
-        _ => {
-            coverage.compared += 1;
-            coverage.same &= same_json(spec, recorded);
-        }
+    } else if let (Some([first, second]), Some([one, two])) = (as_pair(spec), as_pair(recorded)) {
+        cover_at(first, one, path, coverage);
+        cover_at(second, two, path, coverage);
+    } else {
+        coverage.compared += 1;
+        coverage.same &= same_json(spec, recorded);
     }
 }
 
-/// The spec's state as a trace records it: a function as the recorded arguments with the
-/// spec's values, and without the functions the trace leaves out.
+fn as_pair(value: &serde_json::Value) -> Option<&[serde_json::Value; 2]> {
+    value.as_array()?.as_slice().try_into().ok()
+}
+
+/// The spec's state as a trace records it: without the marks of the trace check, and without
+/// the functions the trace leaves out.
 #[must_use]
-pub fn as_recorded(
-    spec: &serde_json::Value,
-    recorded: Option<&serde_json::Value>,
-) -> serde_json::Value {
-    use serde_json::Value;
-    if let Some(values) = function_values(spec) {
-        let pairs = recorded.and_then(Value::as_array).into_iter().flatten();
-        return values
+pub fn unmarked(spec: &serde_json::Value) -> serde_json::Value {
+    if let Some(pairs) = function_pairs(spec) {
+        return pairs.iter().map(unmarked).collect();
+    }
+    if let Some((fields, optional)) = structure_fields(spec) {
+        return fields
             .iter()
-            .zip(pairs)
-            .map(|(value, pair)| {
-                Value::Array(vec![pair[0].clone(), as_recorded(value, pair.get(1))])
+            .filter(|(name, value)| {
+                !(value.is_null() && optional.contains(&name.as_str()))
+                    && function_pairs(value).is_none_or(|pairs| !pairs.is_empty())
             })
+            .map(|(name, value)| (name.clone(), unmarked(value)))
             .collect();
     }
-    match spec {
-        Value::Object(fields) => fields
-            .iter()
-            .map(|(name, value)| (name, value, recorded.and_then(|state| state.get(name))))
-            .filter(|(_, value, recorded)| recorded.is_some() || function_values(value).is_none())
-            .map(|(name, value, recorded)| (name.clone(), as_recorded(value, recorded)))
-            .collect(),
-        _ => spec.clone(),
+    match spec.as_array() {
+        Some(values) => values.iter().map(unmarked).collect(),
+        None => spec.clone(),
     }
 }
 
@@ -3653,19 +3583,17 @@ impl LeanSpec {
     }
 
     fn trace_lines(&self) -> Vec<String> {
-        std::iter::once(TRACE_HELPERS.to_string())
-            .chain(self.deriving(
-                self.machine.as_ref(),
-                &["Lean.ToJson", "Lean.FromJson"],
-                "open FormalCompare in\n#formal_try ",
-            ))
-            .collect()
+        self.deriving(
+            self.machine.as_ref(),
+            &["Lean.ToJson", "Lean.FromJson"],
+            "open FormalCompare in\n#formal_try ",
+        )
     }
 
     fn trace_of(&self, trace: &Recorded) -> String {
         let namespace = &self.namespace;
         format!(
-            "open FormalCompare in\n#eval IO.println (FormalTrace.report (α := {}) (formal_show% {namespace}.init) {namespace}.init {namespace}.step {} {})",
+            "open FormalCompare in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) {namespace}.init {namespace}.step {} {}",
             self.action().unwrap_or_default(),
             serde_json::Value::String(trace.actions.clone()),
             serde_json::Value::String(trace.states.clone())
@@ -3675,7 +3603,9 @@ impl LeanSpec {
     /// The cache key of the states the spec reaches along the actions of `trace`.
     #[must_use]
     pub fn trace_key(&self, trace: &Recorded) -> String {
-        let helpers = std::iter::once(ENCODING.to_string())
+        let helpers = [ENCODING, TRACE_SOURCE]
+            .into_iter()
+            .map(String::from)
             .chain(self.trace_lines())
             .collect::<Vec<_>>()
             .join("\n");
@@ -3689,7 +3619,8 @@ impl LeanSpec {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
-            std::iter::once(TRACE_IMPORT)
+            [EVALUATION_IMPORT, TRACE_IMPORT]
+                .into_iter()
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.push(blanked(spec, &spec_imports));

@@ -331,14 +331,18 @@ pub struct TraceResponse {
     /// What the allowed traces left out, for each one that left out something.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial: Vec<PartialOut>,
-    /// The other traces, each with its first departure.
+    /// The traces where a recorded value is another one, each with its first departure.
     pub departed: Vec<DepartureOut>,
+    /// The traces that record no value of any state, so that formal compared nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unrecorded: Vec<usize>,
 }
 
 impl From<TraceCheck> for TraceResponse {
     fn from(check: TraceCheck) -> Self {
         Self {
             allowed: check.allowed,
+            unrecorded: check.unrecorded,
             partial: check
                 .partial
                 .into_iter()
