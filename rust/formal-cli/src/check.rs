@@ -69,8 +69,6 @@ struct Proof {
 
 const INLINE_INPUTS: usize = 200;
 
-const LONGEST_EXAMPLE: usize = 80;
-
 const LONGEST_TRACE: usize = 200;
 
 pub(crate) struct Paths<'a> {
@@ -603,7 +601,7 @@ fn compared(
         }
         if let Some(refused) = &function.refused {
             let mut example: String = refused.example.to_string();
-            if let Some((end, _)) = example.char_indices().nth(LONGEST_EXAMPLE) {
+            if let Some((end, _)) = example.char_indices().nth(INLINE_INPUTS) {
                 example.truncate(end);
                 example.push('…');
             }
@@ -1261,7 +1259,7 @@ mod tests {
     fn inputs_that_valid_refuses_are_counted_under_the_function() {
         for (example, said) in [
             (json!([500, 1]), "[500,1]".to_string()),
-            (json!("é".repeat(100)), format!("\"{}…", "é".repeat(79))),
+            (json!("é".repeat(300)), format!("\"{}…", "é".repeat(199))),
         ] {
             let mut session = session(&[]);
             session.evaluated.push(Evaluated {

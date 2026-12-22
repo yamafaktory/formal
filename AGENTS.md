@@ -282,12 +282,11 @@ method, it captures `@method` and `@member` too. It captures each fixed-width in
 suffixes of a number are read in Rust, by language (`literal` and `is_single`). A type inside
 another captured type is dropped, such as the `int` of `unsigned int`.
 The evaluation draws the inputs of a function with a `<name>.valid` once. It prints how many `valid`
-refuses and the first 1,000 of them (`REFUSED`), and Rust picks the example (`telling`). So this
-advice costs no second draw, which could take the time that the answers need. The example holds a
-constant of the code when one of those inputs does: the largest integer first, then a float, a text,
+refuses and at most 1,000 of them, spread over the whole list (`REFUSED`), and Rust picks the
+example (`telling`). So this advice costs no second draw, which could take the time that the answers
+need. The example holds a constant of the code when one of those inputs does: the largest integer first, then a float, a text,
 and 1 or 2 last. Among those it has the fewest zero or empty parts, because `valid` often refuses
-these for a good reason. A machine's `run` gets no such count, because
-its inputs are traces.
+these for a good reason. A machine's `run` gets no such count, because its inputs are traces.
 `LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none, and
 says so when no evaluated input reaches a bound of one. A
 new language needs its grammar crate, a query and a sample in

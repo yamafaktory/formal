@@ -541,6 +541,9 @@ elab \"formal_numerals% \" id:ident : term => do
 def near (numbers : List Int) (wide : Bool) : List Int :=
   let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
   if wide then all else all.filter fun n => -(2 ^ 63) ≤ n && n < 2 ^ 64
+def sample {α : Type} [Lean.ToJson α] (most : Nat) (all : List α) : List Lean.Json :=
+  let step := all.length / most + 1
+  all.zipIdx.filterMap fun (x, i) => if i % step == 0 then some (Lean.toJson x) else none
 end FormalDraw";
 
 const OWN_TYPES: &[&str] = &["inductive", "structure"];
@@ -2976,7 +2979,7 @@ impl LeanSpec {
              let drawn := FormalDraw.inputs _root_.{function}.inputs {DRAWS}{}\n  \
              let (kept, refused) := drawn.partition fun input => decide (_root_.{function}.valid input)\n  \
              IO.println (\"{REFUSED_MARK} {function} \" ++ \
-             (Lean.toJson (refused.length, drawn.length, refused.take {REFUSED})).compress)\n  \
+             (Lean.toJson (refused.length, drawn.length, FormalDraw.sample {REFUSED} refused)).compress)\n  \
              IO.println (\"{COMPARE_MARK} {function} \" ++ \
              (Lean.toJson (kept.map fun input => (input, _root_.{function} input))).compress)",
             self.seeds(function)
@@ -6380,6 +6383,10 @@ mod tests {
         assert!(evaluation.contains(
             "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid) false, strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
         ));
+        assert!(evaluation.contains(
+            "let (kept, refused) := drawn.partition fun input => decide (_root_.Demo.twice.valid input)\n"
+        ));
+        assert!(evaluation.contains("(kept.map fun input => (input, _root_.Demo.twice input))"));
         assert_ne!(
             spec.answers_key("Demo.twice"),
             with(COMPARED).expect("it parses").answers_key("Demo.twice")
