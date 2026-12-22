@@ -524,17 +524,18 @@ It declares `<Type>.samples` as a generator right after the type's own, so that 
 the sampled one draws them too. All searches share one Lean run, and Lean prints nothing when it
 dies or when its time ends. So `searched` then runs each search in a file of its own on the lanes.
 Those runs share the time of one check: each gets its part of what is left, and at least a sixth of
-the limit. A property alone in its file gets no such run. Beside them, on one more lane, `searched`
-runs the whole file on `LeanSpec::bare`, without this command, because the command itself can take
-the time. Each property keeps the reason of its own run. `#formal_direct` skips the weak search of a property that also reaches the function
-through another definition, because the mutant replaces it only in the property itself.
-`SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …` and
-`∀ t, b ≠ a :: t`, with proofs. `formal-lean/tests/spec.rs` requires a search of
-each property in `spec/`. `read_search` counts only Plausible's own wording as "nothing found". Any
-other text on the line is `Answer::Untested`. That, a run at its time limit and a Lean that died
-reach `Session::unsearched` with a `NoAnswer`. Such a run is not tried again for an hour under the
-same `LEAN_TIMEOUT`. That holds for the goals a failed proof leaves too, but nothing says that
-their search was lost.
+the limit. More than six slow properties for each lane still cost the later ones their answer. A
+property alone in its file gets no such run. Beside them, on one more lane, `searched` runs the
+whole file on `LeanSpec::bare`, without this command, because the command itself can take the time.
+Each property keeps the reason of its own run. `#formal_direct` skips the weak search of a property
+that also reaches the function through another definition, because the mutant replaces it only in
+the property itself. `SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …`
+and `∀ t, b ≠ a :: t`, with proofs. `formal-lean/tests/spec.rs` requires a search of each property
+in `spec/`. `read_search` counts only Plausible's own wording as "nothing found". Any other text on
+the line is `Answer::Untested`. That, a run at its time limit and a Lean that died reach
+`Session::unsearched` with a `NoAnswer`. Such a run is not tried again for an hour under the same
+`LEAN_TIMEOUT`. That holds for the goals a failed proof leaves too, but nothing says that their
+search was lost.
 
 `formal check` also searches the goals a failed proof leaves. Lean's text of a goal drops the types
 of its coercions and numerals, so `LeanSpec::typed_goals` runs the proof again with both printed.
