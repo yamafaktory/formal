@@ -1096,6 +1096,33 @@ To do the same for your own system:
 
 [The README of the example](tests/fixtures/etcd_raft/README.md) gives the commands and the papers.
 
+### Other tools: Veil and Quint
+
+[Veil](https://github.com/verse-lab/veil) verifies protocols inside Lean, and
+[Quint](https://github.com/quint-co/quint) is a specification language with several checkers. This
+table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint
+0.35.0. We ran neither tool for it.
+
+| | **formal** | Veil | Quint |
+|---|---|---|---|
+| A safety property for any number of nodes | proved by its own tactics, or by the agent's proof | proved through an SMT solver, or by a Lean proof | proved through Veil |
+| Liveness | checked on every reachable state. Small machines are proved without help, others by the agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
+| What a proof trusts | Lean's kernel, and a second kernel replays each proof | the solver, by default. An option replays its proof in Lean | the same as Veil |
+| Published results | the machines below, and the election of etcd | all 92 tasks its authors kept from TLAPS-Bench, with an agent, among them the safety of etcd's full Raft specification | four large models, checked in 29 to 81 s |
+| Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model. The documentation plans a page on recorded traces |
+
+Veil handles larger protocols than **formal** has shown so far. **formal** trusts no solver, and it
+holds a model to traces that a real system records.
+
+- Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
+  Arquint and Ilya Sergey, "Efficient Multi-modal Verification of Distributed Protocols",
+  https://arxiv.org/abs/2612.22330.
+- Arbenit Kamberi, Qiyuan Zhao and Ilya Sergey, "Lasso: Fast Verified LTL Model Checking with
+  Fairness Assumptions in Lean", draft, https://verse-lab.org/papers/lasso.pdf. No arXiv version is
+  known.
+- Gabriela Moreira, "Specify with Quint, prove with Lean", https://quint.sh/posts/quint-and-lean.
+- Quint, "Model-based testing", https://quint.sh/docs/model-based-testing.
+
 ### Protocols from other tools
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
@@ -1123,9 +1150,10 @@ The last column compares unlike measurements:
 
 - The other times come from other machines. The Veil paper ran on an Apple M4, and the
   IC3Syn paper on an Apple M4 Pro.
-- The Veil and Ivy times are from Fig. 5 of the Veil paper. Veil and Ivy check the
-  invariants that a person added to each file. **formal** proves the same properties, and those
-  invariants are among them. **formal**'s Ring starts empty and adds five properties of its own.
+- The Veil and Ivy times are from Fig. 5 of the Veil paper of 2025, and Veil changed since. Veil
+  and Ivy check the invariants that a person added to each file. **formal** proves the same
+  properties, and those invariants are among them. **formal**'s Ring starts empty and adds five
+  properties of its own.
 - The Endive, IC3PO, SWISS, DistAI and IC3Syn times are from Table 1 of the IC3Syn paper.
   Each of those tools infers an inductive invariant on a small instance, and the paper
   then proves it for any number of nodes. **formal** fixes 3 nodes in QuorumLeaderElection and

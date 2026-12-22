@@ -268,7 +268,20 @@ end Live</code></pre>
     <p>An invariant that is not inductive needs supporting invariants. <b>formal</b> learns them, and Lean proves them together with the invariant. A wrong guess therefore costs time, never a wrong <code>✓</code>.</p>
   </div>
   <div class="panels single">
-    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory). The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
+    <p class="note">Veil and Quint also verify such machines. The table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint 0.35.0. We ran neither tool for it. Veil handles larger protocols than <b>formal</b> has shown so far.</p>
+    <div class="scroll">
+      <table class="results tools">
+        <thead><tr><th></th><th><b>formal</b></th><th>Veil</th><th>Quint</th></tr></thead>
+        <tbody>
+          <tr><td>A safety property for any number of nodes</td><td>proved by its own tactics, or by the agent’s proof</td><td>proved through an SMT solver, or by a Lean proof</td><td>proved through Veil</td></tr>
+          <tr><td>Liveness</td><td>checked on every reachable state. Small machines are proved without help, others by the agent</td><td>model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean</td><td>model checked, or proved in Lean through Veil</td></tr>
+          <tr><td>What a proof trusts</td><td>Lean’s kernel, and a second kernel replays each proof</td><td>the solver, by default. An option replays its proof in Lean</td><td>the same as Veil</td></tr>
+          <tr><td>Published results</td><td>the machines below, and the election of etcd</td><td>all 92 tasks its authors kept from TLAPS-Bench, with an agent, among them the safety of etcd’s full Raft specification</td><td>four large models, checked in 29 to 81 s</td></tr>
+          <tr><td>Real code against the model</td><td>a trace from any language, or the answers of a function</td><td>not in the tool. The paper names verified implementations as the next step</td><td>Quint Connect runs Rust code along traces of the model. The documentation plans a page on recorded traces</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory). The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper of 2025</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
     <div class="scroll">
       <table class="results">
         <thead><tr><th>Protocol</th><th>Source</th><th><b>formal</b></th><th>Time</th><th>Other tools, as published</th></tr></thead>
@@ -296,6 +309,10 @@ end Live</code></pre>
     </ul>
     <p class="note">We have not measured how a <b>formal</b> run splits its time across these steps.</p>
     <ul class="note sources">
+      <li>Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard Arquint and Ilya Sergey, “Efficient Multi-modal Verification of Distributed Protocols”, <a href="https://arxiv.org/abs/2612.22330">arXiv:2612.22330</a>.</li>
+      <li>Arbenit Kamberi, Qiyuan Zhao and Ilya Sergey, “Lasso: Fast Verified LTL Model Checking with Fairness Assumptions in Lean”, draft, <a href="https://verse-lab.org/papers/lasso.pdf">verse-lab.org</a>. No arXiv version is known.</li>
+      <li>Gabriela Moreira, “Specify with Quint, prove with Lean”, <a href="https://quint.sh/posts/quint-and-lean">quint.sh</a>.</li>
+      <li>Quint, “Model-based testing”, <a href="https://quint.sh/docs/model-based-testing">quint.sh</a>.</li>
       <li>George Pîrlea, Vladimir Gladshtein, Elad Kinsbruner, Qiyuan Zhao and Ilya Sergey, “Veil: A Framework for Automated and Interactive Verification of Transition Systems”, CAV 2025, <a href="https://doi.org/10.1007/978-3-031-98682-6_2">doi:10.1007/978-3-031-98682-6_2</a>. It has no arXiv version.</li>
       <li>Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, “Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language Models”, <a href="https://arxiv.org/abs/2605.24619">arXiv:2605.24619</a>.</li>
       <li>William Schultz, Ian Dardik and Stavros Tripakis, “Plain and Simple Inductive Invariant Inference for Distributed Protocols in TLA+”, FMCAD 2022, <a href="https://arxiv.org/abs/2205.06360">arXiv:2205.06360</a>.</li>
