@@ -163,6 +163,12 @@ property and the spec's definitions. A Mathlib tactic in a file without Mathlib 
 whole chain, so the chain holds one only when the composed file imports Mathlib.
 `formal check` runs the chain on each property that has no proof file.
 
+`lean_text::screened` is the screen of a proof and of a spec. It refuses what `runs_code` finds and
+each command of formal's own, because `#formal_maybe` drops the errors of the command after it. A new
+command gets a name that starts with `#formal_`, so that the screen refuses it. `cached_proof` screens
+a cached proof again, so a new rule also reaches the proofs an older formal kept. `warm_command` asks
+`runs_code` alone, because the files formal writes hold these commands.
+
 A check can print any verdict, because the screen is a list of words. So `Checker::check_batch`
 hands each pass of a proof someone sent to `Verifier::recheck`, or a whole batch to
 `Verifier::recheck_batch`. `Verifier::check` ends the file with `#formal_export`, which writes the
@@ -520,10 +526,8 @@ Those runs share the time of one check, and a property alone in its file gets no
 runs the whole file on `LeanSpec::bare`, without this command, because the command itself can take
 the time. `#formal_direct` skips the weak search of a property that also reaches the function
 through another definition, because the mutant replaces it only in the property itself.
-`lean_text::screened` refuses each `#formal_` command in a proof or a spec: one of them could keep
-Lean from reading the command after it. `warm_command` asks `runs_code` alone, because the files
-formal writes hold these commands. `SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++
-a ++ z ∧ …` and `∀ t, b ≠ a :: t`, with proofs. `formal-lean/tests/spec.rs` requires a search of
+`SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …` and
+`∀ t, b ≠ a :: t`, with proofs. `formal-lean/tests/spec.rs` requires a search of
 each property in `spec/`. `read_search` counts only Plausible's own wording as "nothing found". Any
 other text on the line is `Answer::Untested`. That, a run at its time limit and a Lean that died
 reach `Session::unsearched` with a `NoAnswer`. Such a run is not tried again for an hour under the
