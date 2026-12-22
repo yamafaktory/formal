@@ -314,7 +314,7 @@ end Live</code></pre>
     <h2>Traces recorded from a real system</h2>
     <p>A proof covers the model. Traces connect the model to the code: the system records what it does, and <b>formal</b> checks that the model allows each recorded step. A trace is plain JSON, so any language can write one.</p>
     <p><a href="https://github.com/etcd-io/raft">etcd-io/raft</a> is a Raft library in Go. <b>formal</b> proves that a model of its leader election never has two leaders in one term, for a cluster of any size. The model allows all 17 traces recorded from the library's own test scenarios.</p>
-    <p>The proof covers the model and not the Go code. The model leaves out log replication, and the 11 scenarios that change the cluster are not checked.</p>
+    <p>The proof covers the model and not the Go code. The model leaves out log replication and the pre vote, and the 11 scenarios that change the cluster are not checked. The random search drew no state with a leader, so <b>formal</b> prints “maybe vacuous”. Each trace reaches a leader.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">EtcdElection.lean</span><code class="lean">def one_leader (s : State) : Prop :=
@@ -323,6 +323,7 @@ end Live</code></pre>
     s.term a = s.term b → a = b</code></pre>
     <pre class="panel out"><span class="file">formal check --trace traces.json</span><code>…
 ✓ EtcdElection.one_leader.always  verified by formal's own tactics
+  maybe vacuous: on each input the search drew, a hypothesis failed
 …
 4 of 4 properties hold, 17 of 17 traces allowed</code></pre>
     <p class="note wide">The model, the traces and the commands that record them again are in <a href="https://github.com/yamafaktory/formal/tree/main/tests/fixtures/etcd_raft"><code>tests/fixtures/etcd_raft/</code></a>. Trace validation follows Heidi Howard, Chris Jensen, Amaury Chamayou and Edward Ashton, “Lean Mean Tracing Machines: Continuous Validation of the Confidential Consortium Framework”, <a href="https://arxiv.org/abs/2612.24719">arXiv:2612.24719</a>.</p>

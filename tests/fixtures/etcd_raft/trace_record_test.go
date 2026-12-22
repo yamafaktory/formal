@@ -14,9 +14,16 @@ import (
 	"go.etcd.io/raft/v3/rafttest"
 )
 
-type recorder struct{ out *json.Encoder }
+type recorder struct {
+	t   *testing.T
+	out *json.Encoder
+}
 
-func (r *recorder) TraceEvent(event *raft.TracingEvent) { _ = r.out.Encode(event) }
+func (r *recorder) TraceEvent(event *raft.TracingEvent) {
+	if err := r.out.Encode(event); err != nil {
+		r.t.Error(err)
+	}
+}
 
 func TestRecordTraces(t *testing.T) {
 	dir := os.Getenv("TRACE_DIR")
@@ -29,9 +36,9 @@ func TestRecordTraces(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer file.Close()
-		log := &recorder{out: json.NewEncoder(file)}
+		log := &recorder{t: t, out: json.NewEncoder(file)}
 		env := rafttest.NewInteractionEnv(&rafttest.InteractionOpts{
-			OnConfig: func(cfg *raft.Config) { cfg.TraceLogger = log },
+			OnConfig:                     func(cfg *raft.Config) { cfg.TraceLogger = log },
 			SetRandomizedElectionTimeout: raft.SetRandomizedElectionTimeout,
 		})
 		datadriven.RunTest(t, path, func(t *testing.T, d *datadriven.TestData) string {

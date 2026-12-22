@@ -13,13 +13,21 @@ This says nothing about the library beyond those 17 runs. The proof covers the m
 | `trace_record_test.go` | the one file to add to the library, a test that records its trace events |
 | `convert.py` | turns the recorded events into the traces formal reads |
 | `traces.json` | 17 traces, 356 steps |
-| `wrong.json` | five copies of a real trace, each with one planted mistake |
+| `wrong.json` | six copies of a real trace, each with one planted mistake |
 
 ## What the model leaves out
-- Log replication, the pre vote and the check of a candidate's log.
+- Log replication and the check of a candidate's log.
+- The pre vote. Three of the recorded scenarios use it. `convert.py` leaves out the role
+  `StatePreCandidate`, so nothing checks that role.
+- The leader a node knows. The library grants no vote to a new candidate while a node knows one. The
+  model allows that vote.
+- A vote that a node refuses. `convert.py` makes no action from it.
 - A change of the cluster. 11 of the 28 scenarios change it, and `convert.py` leaves them out.
 - The library reports a vote before it stores it. So the step of a vote records no `vote`, and the
-  next event of that node does.
+  next event of that node does. The step records the vote in `granted` instead.
+
+The library validates traces of these events itself, against its own TLA+ model:
+https://github.com/etcd-io/raft/tree/main/tla
 
 ## Record the traces again
 The library is at commit `2acdff9d79e3242acdf7ed1e9a556e1f7f5024e8`.
