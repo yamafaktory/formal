@@ -5,3 +5,5 @@
 [(identifier) (property_identifier)] @use
 (number) @number
 (string_fragment) @string
+(member_expression property: (property_identifier) @member)
+(method_definition) @method

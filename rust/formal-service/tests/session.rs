@@ -1392,7 +1392,7 @@ mod comparing {
             let spec = session.lean_spec.as_ref().expect("a spec");
             assert_eq!(spec.bounded(), ["Demo.same"]);
             let said: Vec<Advice> = spec
-                .code_advice()
+                .code_advice(&[])
                 .into_iter()
                 .filter(|advice| advice.said.contains("bounds"))
                 .collect();

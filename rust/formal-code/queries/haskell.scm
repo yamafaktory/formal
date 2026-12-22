@@ -1,7 +1,7 @@
 (function name: (variable) @name) @function
 (bind name: (variable) @name) @function
 (variable) @use
-(integer) @number
+[(integer) (float)] @number
 (string) @string.quoted
 (char) @string.quoted
 (signature name: (variable) @name) @function
@@ -13,3 +13,8 @@
 ((name) @int.u16 (#eq? @int.u16 "Word16"))
 ((name) @int.u32 (#eq? @int.u32 "Word32"))
 ((name) @int.u64 (#any-of? @int.u64 "Word64" "Word"))
+((name) @float.f32 (#eq? @float.f32 "Float"))
+((name) @float.f64 (#eq? @float.f64 "Double"))
+((name) @wide (#any-of? @wide "Integer" "Natural"))
+(function parameter: (_) @parameters)
+[(function name: (_)) (bind)] @body

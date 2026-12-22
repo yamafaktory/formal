@@ -26,14 +26,14 @@ struct Grammar {
 
 macro_rules! grammar {
     ($name:literal, [$($extension:literal),+], $language:expr) => {
-        grammar!($name, $name, [$($extension),+], $language)
+        grammar!($name, [$name], [$($extension),+], $language)
     };
-    ($name:literal, $query:literal, [$($extension:literal),+], $language:expr) => {
+    ($name:literal, [$($query:literal),+], [$($extension:literal),+], $language:expr) => {
         Grammar {
             name: $name,
             extensions: &[$($extension),+],
             language: || $language.into(),
-            query: include_str!(concat!("../queries/", $query, ".scm")),
+            query: concat!($(include_str!(concat!("../queries/", $query, ".scm"))),+),
         }
     };
 }
@@ -74,13 +74,13 @@ const GRAMMARS: [Grammar; 24] = [
     grammar!("swift", ["swift"], tree_sitter_swift::LANGUAGE),
     grammar!(
         "tsx",
-        "javascript",
+        ["javascript", "typescript"],
         ["tsx"],
         tree_sitter_typescript::LANGUAGE_TSX
     ),
     grammar!(
         "typescript",
-        "javascript",
+        ["javascript", "typescript"],
         ["ts", "mts", "cts"],
         tree_sitter_typescript::LANGUAGE_TYPESCRIPT
     ),
@@ -95,11 +95,19 @@ pub struct Function {
     pub uses: Vec<String>,
     /// Its integer literals, in the order they first appear.
     pub numbers: Vec<i128>,
+    /// Its floating-point literals as decimal text, in the order they first appear.
+    pub floats: Vec<String>,
+    /// Whether it names a 32 bit floating-point type, or holds a literal of one.
+    pub single: bool,
+    /// Whether it names a 64 bit floating-point type, or holds a literal of one.
+    pub double: bool,
     /// Its string and character literals without escapes, in the order they first appear.
     pub strings: Vec<String>,
     /// The fixed-width integer types it names, such as `i64` or `u32`, in the order they first
     /// appear.
     pub integers: Vec<&'static str>,
+    /// Whether a parameter names a type that holds integers past 64 bits.
+    pub wide: bool,
 }
 
 /// Why formal could not read a function.
@@ -154,6 +162,16 @@ pub fn read(file: &str, source: &str, name: &str) -> Result<Function, Unread> {
                 .filter(|(at, _)| within(at))
                 .flat_map(|(_, text)| numbers(text)),
         ),
+        floats: unique(
+            found
+                .numbers
+                .iter()
+                .filter(|(at, _)| within(at))
+                .filter_map(|(_, text)| float(text)),
+        ),
+        wide: found.takes_wide(&ranges),
+        single: found.singles.iter().any(within),
+        double: found.doubles.iter().any(within),
         strings: unique(
             found
                 .strings
@@ -194,8 +212,15 @@ fn query(index: usize) -> &'static Query {
 
 struct Found<'a> {
     definitions: Vec<(&'a str, Range<usize>)>,
+    methods: BTreeSet<usize>,
     uses: Vec<(Range<usize>, &'a str)>,
-    numbers: Vec<(Range<usize>, &'a str)>,
+    members: BTreeSet<usize>,
+    numbers: Vec<(Range<usize>, String)>,
+    singles: Vec<Range<usize>>,
+    doubles: Vec<Range<usize>>,
+    wide: Vec<Range<usize>>,
+    parameters: Vec<Range<usize>>,
+    bodies: Vec<Range<usize>>,
     strings: Vec<(Range<usize>, String)>,
     integers: Vec<(Range<usize>, &'static str)>,
 }
@@ -209,12 +234,30 @@ impl<'a> Found<'a> {
             .collect()
     }
 
+    fn takes_wide(&self, ranges: &[Range<usize>]) -> bool {
+        self.parameters.iter().any(|parameters| {
+            ranges.iter().any(|range| {
+                holds(range, parameters)
+                    && !self.definitions.iter().any(|(_, inner)| {
+                        inner != range && holds(range, inner) && holds(inner, parameters)
+                    })
+                    && !self
+                        .bodies
+                        .iter()
+                        .any(|body| holds(range, body) && holds(body, parameters))
+            }) && self.wide.iter().any(|wide| holds(parameters, wide))
+        })
+    }
+
     fn uses_of(&self, name: &str) -> Vec<&'a str> {
         let ranges = self.ranges_of(name);
         let mut uses: Vec<&'a str> = Vec::new();
         for (at, used) in &self.uses {
             if ranges.iter().any(|range| range.contains(&at.start))
-                && self.definitions.iter().any(|(defined, _)| defined == used)
+                && self.definitions.iter().any(|(defined, body)| {
+                    defined == used
+                        && (!self.methods.contains(&body.start) || self.members.contains(&at.start))
+                })
                 && !uses.contains(used)
             {
                 uses.push(used);
@@ -222,6 +265,10 @@ impl<'a> Found<'a> {
         }
         uses
     }
+}
+
+fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
 }
 
 fn found(index: usize, source: &str) -> Option<Found<'_>> {
@@ -233,8 +280,15 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
     let text = |range: &Range<usize>| source.get(range.clone()).unwrap_or_default();
     let mut found = Found {
         definitions: Vec::new(),
+        methods: BTreeSet::new(),
         uses: Vec::new(),
+        members: BTreeSet::new(),
         numbers: Vec::new(),
+        singles: Vec::new(),
+        doubles: Vec::new(),
+        wide: Vec::new(),
+        parameters: Vec::new(),
+        bodies: Vec::new(),
         strings: Vec::new(),
         integers: Vec::new(),
     };
@@ -249,7 +303,29 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                 "function" => function = Some(range),
                 "name" => name = Some(range),
                 "use" => found.uses.push((range.clone(), text(&range))),
-                "number" => found.numbers.push((range.clone(), text(&range))),
+                "member" => {
+                    found.members.insert(range.start);
+                }
+                "method" => {
+                    found.methods.insert(range.start);
+                }
+                "number" => {
+                    let language = GRAMMARS[index].name;
+                    let number = text(&range).trim_start_matches('-').to_ascii_lowercase();
+                    match is_single(&number, language) {
+                        Some(true) => found.singles.push(range.clone()),
+                        Some(false) => found.doubles.push(range.clone()),
+                        None => {}
+                    }
+                    found
+                        .numbers
+                        .push((range.clone(), literal(&number, language)));
+                }
+                "float.f32" => found.singles.push(range),
+                "float.f64" => found.doubles.push(range),
+                "wide" => found.wide.push(range),
+                "parameters" => found.parameters.push(range),
+                "body" => found.bodies.push(range),
                 "string" => found
                     .strings
                     .push((range.clone(), text(&range).to_string())),
@@ -258,6 +334,9 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                     .push((range.clone(), unquoted(text(&range)).to_string())),
                 other => {
                     if let Some(width) = other.strip_prefix("int.") {
+                        if width.ends_with("128") {
+                            found.wide.push(range.clone());
+                        }
                         found.integers.push((range, width));
                     }
                 }
@@ -268,18 +347,20 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
         }
     }
     found.uses.sort_by_key(|(at, _)| at.start);
-    found.numbers.sort_by_key(|(at, _)| at.start);
+    outermost(&mut found.numbers);
     found.strings.sort_by_key(|(at, _)| at.start);
-    found
-        .integers
-        .sort_by_key(|(at, _)| (at.start, std::cmp::Reverse(at.end)));
+    outermost(&mut found.integers);
+    Some(found)
+}
+
+fn outermost<T>(captures: &mut Vec<(Range<usize>, T)>) {
+    captures.sort_by_key(|(at, _)| (at.start, std::cmp::Reverse(at.end)));
     let mut end = 0;
-    found.integers.retain(|(at, _)| {
+    captures.retain(|(at, _)| {
         let outermost = at.end > end;
         end = end.max(at.end);
         outermost
     });
-    Some(found)
 }
 
 fn unique<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Vec<T> {
@@ -287,12 +368,32 @@ fn unique<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Vec<T> {
     items.filter(|item| seen.insert(item.clone())).collect()
 }
 
+fn literal(text: &str, language: &str) -> String {
+    match language {
+        "fortran" => text.split('_').next().unwrap_or_default().replace('d', "e"),
+        "julia" if !text.starts_with("0x") => text.replace('_', "").replace('f', "e"),
+        _ => text.replace(['_', '\''], ""),
+    }
+}
+
+fn is_single(text: &str, language: &str) -> Option<bool> {
+    if text.starts_with("0x") {
+        return None;
+    }
+    match language {
+        "fortran" => {
+            let (number, kind) = text.split_once('_').unwrap_or((text, "4"));
+            number
+                .contains(['.', 'e', 'd'])
+                .then(|| !number.contains('d') && matches!(kind, "4" | "sp" | "real32"))
+        }
+        "julia" => text.contains('f').then_some(true),
+        _ if text.ends_with("f64") => Some(false),
+        _ => (text.ends_with('f') || text.ends_with("f32")).then_some(true),
+    }
+}
+
 fn numbers(text: &str) -> Vec<i128> {
-    let text: String = text
-        .chars()
-        .filter(|c| !matches!(c, '_' | '\''))
-        .collect::<String>()
-        .to_ascii_lowercase();
     let (radices, digits): (&[u32], &str) = [("0x", 16), ("0o", 8), ("0b", 2)]
         .iter()
         .find_map(|(prefix, radix)| {
@@ -300,9 +401,9 @@ fn numbers(text: &str) -> Vec<i128> {
                 .map(|rest| (std::slice::from_ref(radix), rest))
         })
         .unwrap_or(if text.len() > 1 && text.starts_with('0') {
-            (&[8, 10], text.as_str())
+            (&[8, 10], text)
         } else {
-            (&[10], text.as_str())
+            (&[10], text)
         });
     radices
         .iter()
@@ -318,6 +419,29 @@ fn numbers(text: &str) -> Vec<i128> {
             i128::from_str_radix(value, *radix).ok()
         })
         .collect()
+}
+
+fn float(text: &str) -> Option<String> {
+    let digits = |text: &str| {
+        text.find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len())
+    };
+    let whole = digits(text);
+    let mut end = whole;
+    if text[end..].starts_with('.') {
+        end += 1 + digits(&text[end + 1..]);
+    }
+    let mut decimal = text[..end].to_string();
+    if let Some(rest) = text[end..].strip_prefix(['e', 'd']) {
+        let sign = usize::from(rest.starts_with(['+', '-']));
+        let exponent = sign + digits(&rest[sign..]);
+        if exponent > sign {
+            decimal.push('e');
+            decimal.push_str(&rest[..exponent]);
+        }
+    }
+    let value: f64 = decimal.parse().ok()?;
+    (decimal.len() > whole && value.is_finite()).then_some(decimal)
 }
 
 fn unquoted(text: &str) -> &str {

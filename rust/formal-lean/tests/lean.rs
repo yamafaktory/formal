@@ -819,6 +819,822 @@ fn a_float_crosses_from_lean_with_its_exact_value() {
 }
 
 #[test]
+fn floats_are_drawn_between_zero_and_one_and_far_outside() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        dir.path().join("mix.py"),
+        "def part(x):\n    return 1.0 if x < 0.35 else 0.0\n",
+    )
+    .expect("the code is written");
+    let path = dir.path().join("Mix.lean");
+    fs::write(
+        &path,
+        "namespace Mix\n\n/-- code: mix.py mix -/\ndef mix (x : Float × List Float) : Float := x.1\n\ndef mix.inputs : List (Float × List Float) := []\n\n/-- code: mix.py far -/\ndef far (x : Float) : Float := x\n\ndef far.valid (x : Float) : Bool := x.abs < 1e300\n\ndef far.inputs : List Float := []\n\n/-- code: mix.py part -/\ndef part (x : Float) : Float := x\n\ndef part.valid (x : Float) : Bool := 0 ≤ x && x ≤ 1\n\ndef part.inputs : List Float := []\n\ndef mix_zero : Prop := (0 : Nat) = 0\n\nend Mix\n",
+    )
+    .expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let result = runner.verify(
+        &spec.evaluation(&["Mix.mix", "Mix.far", "Mix.part"]),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    let evaluated = read_evaluation(&compared, &printed).expect("Lean printed the answers");
+    let drawn = |at: usize| -> Vec<f64> {
+        evaluated[at]
+            .answers
+            .iter()
+            .map(|answer| answer.as_f64().expect("each drawn float is a number"))
+            .collect()
+    };
+    let mixed = drawn(0);
+    assert!(mixed.iter().any(|x| *x != 0.0 && x.abs() < 1e-12));
+    assert!(mixed.iter().all(|x| x.abs() < 1e3));
+    assert!(drawn(1).iter().any(|x| *x > 1e12) && drawn(1).iter().any(|x| *x < -1e12));
+    assert!(mixed.iter().any(|x| *x < 0.0));
+    assert!(evaluated[0].inputs.iter().any(|input| {
+        input[1]
+            .as_array()
+            .is_some_and(|list| list.len() > 1 && list.iter().all(serde_json::Value::is_f64))
+    }));
+    let part = drawn(2);
+    for seed in [0.35_f64.next_down(), 0.35, 0.35_f64.next_up()] {
+        assert!(part.contains(&seed), "{seed}");
+    }
+    assert!(part.iter().filter(|x| 0.0 < **x && **x < 1.0).count() > 20);
+    assert!(part.iter().all(|x| (0.0..=1.0).contains(x)));
+}
+
+fn inputs_of(runner: &Runner, spec: &str, code: &str) -> Vec<Vec<serde_json::Value>> {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Drawn.lean");
+    fs::write(&path, spec).expect("the spec is written");
+    fs::write(dir.path().join("m.rs"), code).expect("the code is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let functions: Vec<&str> = spec
+        .compared
+        .iter()
+        .map(|compared| compared.function.as_str())
+        .collect();
+    let result = runner.verify(&spec.evaluation(&functions), Some(Duration::from_mins(1)));
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    read_evaluation(&compared, &printed)
+        .expect("Lean printed the answers")
+        .into_iter()
+        .map(|evaluated| evaluated.inputs)
+        .collect()
+}
+
+#[test]
+fn recursive_types_get_the_constants_of_the_code_and_bounded_depth() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace R\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n\ninductive Rose where\n  | tip (n : Nat)\n  | all (cs : List Rose)\n\ninductive Chain where\n  | on (n : Nat) (next : Option Chain)\n\ninductive Held : Prop where\n  | yes\n\n/-- code: m.rs tree -/\ndef tree (t : Tree) : Nat := match t with | .leaf => 0 | .node _ n _ => n\n\ndef tree.inputs : List Tree := []\n\n/-- code: m.rs rose -/\ndef rose (t : Rose) : Nat := match t with | .tip n => n | .all cs => cs.length\n\ndef rose.inputs : List Rose := []\n\n/-- code: m.rs chain -/\ndef chain (t : Chain) : Nat := match t with | .on n _ => n\n\ndef chain.inputs : List Chain := []\n\ndef held (_ : Held) : Nat := 0\n\ndef one : Prop := (0 : Nat) = 0\n\nend R\n",
+        "fn tree(n: u64) -> u64 { if n > 700 { 1 } else { n } }\nfn rose(n: u64) -> u64 { if n > 700 { 1 } else { n } }\nfn chain(n: u64) -> u64 { if n > 700 { 1 } else { n } }\n",
+    );
+    let [tree, rose, chain] = &inputs[..] else {
+        panic!("three functions are evaluated");
+    };
+    assert!(tree.iter().any(|t| t["node"]["n"] == 701));
+    assert!(tree.iter().any(|t| t["node"]["l"]["node"]["l"].is_object()));
+    assert!(
+        tree.iter()
+            .any(|t| t["node"]["n"].as_u64() > Some(10) && t["node"]["n"].as_u64() < Some(60))
+    );
+    assert!(rose.contains(&serde_json::json!({ "tip": { "n": 701 } })));
+    assert!(rose.contains(&serde_json::json!({ "all": { "cs": [{ "tip": { "n": 1 } }] } })));
+    assert!(chain.iter().any(|t| t["on"]["n"] == 701));
+}
+
+#[test]
+fn a_structure_reaches_the_bounds_that_need_another_field_and_stays_small() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace S\n\nstructure Req where\n  index : Int\n  size : Int\n\nstructure Wide where\n  a : Int\n  b : Int\n  c : Int\n  d : Int\n\n/-- code: m.rs req -/\ndef req (r : Req) : Int := r.index % r.size\n\ndef req.valid (r : Req) : Bool := 0 < r.size && r.size < 100 && -2 ^ 63 ≤ r.index && r.index < 2 ^ 63\n\ndef req.inputs : List Req := []\n\n/-- code: m.rs wide -/\ndef wide (w : Wide × Wide × Wide) : Int := w.1.a\n\ndef wide.inputs : List (Wide × Wide × Wide) := []\n\n/-- code: m.rs far -/\ndef far (n : Nat) : Nat := n\n\ndef far.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef far.inputs : List Nat := []\n\n/-- code: m.rs near -/\ndef near (n : Nat) : Nat := n\n\ndef near.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef near.inputs : List Nat := []\n\n/-- code: m.rs ticks -/\ndef ticks (n : Nat) : Nat := n\n\ndef ticks.valid (n : Nat) : Bool := n < 2 ^ 128\n\ndef ticks.inputs : List Nat := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend S\n",
+        "fn req(i: i64) -> i64 { i }\nfn wide(a: i64) -> i64 { a + 11 + 222 + 3333 + 44444 + 555555 }\nfn far(n: u128) -> u128 { n }\nfn near(n: u64) -> u64 { n }\nfn ticks(n: Ticks) -> Ticks { n }\n",
+    );
+    let [req, wide, far, near, ticks] = &inputs[..] else {
+        panic!("five functions are evaluated");
+    };
+    assert!(req.iter().any(|r| r["index"] == i64::MIN));
+    assert!(req.iter().any(|r| r["index"] == i64::MAX));
+    assert!(wide.len() < 2500, "{}", wide.len());
+    for part in 0..3 {
+        let part = |w: &serde_json::Value| match part {
+            0 => w[0].clone(),
+            1 => w[1][0].clone(),
+            _ => w[1][1].clone(),
+        };
+        for field in ["a", "b", "c", "d"] {
+            assert!(wide.iter().any(|w| part(w)[field] == 555_555), "{field}");
+        }
+    }
+    let largest: serde_json::Value =
+        serde_json::from_str(&u128::MAX.to_string()).expect("a number");
+    assert!(far.contains(&largest));
+    assert!(near.iter().chain(ticks).all(|n| n.as_u64().is_some()));
+}
+
+#[test]
+fn a_float_constant_is_drawn_below_zero_and_in_the_width_of_the_code() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace F\n\n/-- code: m.rs small -/\ndef small (x : Float) : Bool := x < -0.35\n\ndef small.inputs : List Float := []\n\n/-- code: m.rs full -/\ndef full (x : Float) : Bool := x < -0.35\n\ndef full.inputs : List Float := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend F\n",
+        "fn small(x: f32) -> bool { x < -0.35 }\nfn full(x: f64) -> bool { x < -0.35 }\n",
+    );
+    let [small, full] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    let floats = |inputs: &[serde_json::Value]| -> Vec<f64> {
+        inputs
+            .iter()
+            .map(|x| x.as_f64().expect("a float"))
+            .collect()
+    };
+    for x in [0.35_f32.next_down(), 0.35, 0.35_f32.next_up()] {
+        assert!(floats(small).contains(&f64::from(-x)), "{x}");
+    }
+    assert!(
+        floats(small)
+            .iter()
+            .all(|x| x.to_bits().trailing_zeros() >= 29)
+    );
+    for x in [0.35_f64.next_down(), 0.35, 0.35_f64.next_up()] {
+        assert!(floats(full).contains(&-x), "{x}");
+    }
+}
+
+#[test]
+fn each_constant_reaches_each_position_of_a_wide_input() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<i64> = (1..=15).map(|n| n * 110).collect();
+    let sum: Vec<String> = constants.iter().map(ToString::to_string).collect();
+    let sum = sum.join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        "namespace W\n\nstructure P where\n  x : Int\n  y : Int\n  z : Int\n\nstructure D where\n  a : P\n  b : P\n  c : P\n\ninductive K where\n  | a (x y : Int)\n  | b (x y : Int)\n  | c (x y : Int)\n  | d (x y : Int)\n  | e (x y : Int)\n  | f (x y : Int)\n  | g (x y : Int)\n\n/-- code: m.rs five -/\ndef five (t : Int × Int × Int × Int × Int) : Int := t.1\n\ndef five.inputs : List (Int × Int × Int × Int × Int) := []\n\n/-- code: m.rs deep -/\ndef deep (d : D) : Int := d.a.x\n\ndef deep.inputs : List D := []\n\n/-- code: m.rs kind -/\ndef kind (k : K) : Int := match k with | .a x _ => x | _ => 0\n\ndef kind.inputs : List K := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend W\n",
+        &format!(
+            "fn five(a: i64) -> i64 {{ a + {sum} }}\nfn deep(a: i64) -> i64 {{ a + {sum} }}\nfn kind(a: i64) -> i64 {{ a + {sum} }}\n"
+        ),
+    );
+    let [five, deep, kind] = &inputs[..] else {
+        panic!("three functions are evaluated");
+    };
+    for inputs in &inputs {
+        assert!(inputs.len() < 5000, "{}", inputs.len());
+    }
+    for constant in constants {
+        let after = constant + 1;
+        for at in ["/0", "/1/0", "/1/1/0", "/1/1/1/0", "/1/1/1/1"] {
+            assert!(
+                five.iter()
+                    .any(|t| *t.pointer(at).expect("a position") == after),
+                "{at} {after}"
+            );
+        }
+        for part in ["a", "b", "c"] {
+            for field in ["x", "y", "z"] {
+                assert!(
+                    deep.iter().any(|d| d[part][field] == after),
+                    "{part}.{field} {after}"
+                );
+            }
+        }
+        for constructor in ["a", "b", "c", "d", "e", "f", "g"] {
+            for field in ["x", "y"] {
+                assert!(
+                    kind.iter().any(|k| k[constructor][field] == after),
+                    "{constructor} {field} {after}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_type_with_a_parameter_and_a_mutual_type_get_the_constants_of_the_code() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace M\n\nstructure Box (α : Type) where\n  v : α\n\nmutual\ninductive Ev where\n  | z\n  | s (n : Nat) (o : Od)\ninductive Od where\n  | s (e : Ev)\nend\n\n/-- code: m.rs box -/\ndef box (b : Box Nat) : Nat := b.v\n\ndef box.inputs : List (Box Nat) := []\n\n/-- code: m.rs ev -/\ndef ev (e : Ev) : Nat := match e with | .z => 0 | .s n _ => n\n\ndef ev.inputs : List Ev := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend M\n",
+        "fn box(n: u64) -> u64 { n + 700 }\nfn ev(n: u64) -> u64 { n + 700 }\n",
+    );
+    let [boxed, ev] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    assert!(boxed.iter().any(|b| b["v"] == 701), "{boxed:?}");
+    assert!(ev.iter().any(|e| e["s"]["n"] == 701), "{ev:?}");
+}
+
+#[test]
+fn a_type_that_holds_a_recursive_one_is_drawn_to_a_bounded_depth() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace T\n\ninductive Tree where\n  | leaf (n : Int)\n  | node (l r : Tree)\n\nstructure Req where\n  t : Tree\n  x : Int\n\ninductive Tr (α : Type) where\n  | leaf (a : α)\n  | node (l r : Tr α)\n\n/-- code: m.rs req -/\ndef req (q : Req) : Int := q.x\n\ndef req.inputs : List Req := []\n\n/-- code: m.rs tr -/\ndef tr (t : Tr Int) : Int := match t with | .leaf a => a | _ => 0\n\ndef tr.inputs : List (Tr Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend T\n",
+        "fn req(n: i64) -> i64 { n + 700 }\nfn tr(n: i64) -> i64 { n + 700 }\n",
+    );
+    let [req, tr] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    assert!(req.iter().any(|q| q["t"]["node"]["l"]["node"].is_object()));
+    assert!(tr.iter().any(|t| t["node"]["l"]["node"].is_object()));
+    assert!(tr.iter().any(|t| t["leaf"]["a"] == 701));
+}
+
+#[test]
+fn a_constant_meets_a_neighbour_whose_fields_are_not_the_default() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace N\n\nstructure Range where\n  start : Int\n  step : Int\n\nstructure Req where\n  r : Range\n  x : Int\n\n/-- code: m.rs f -/\ndef f (q : Req) : Bool := q.x < 7000\n\ndef f.valid (q : Req) : Bool := q.r.step != 0 && q.r.start != 0\n\ndef f.inputs : List Req := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        "fn f(x: i64) -> bool { x < 7000 }\n",
+    );
+    assert!(inputs[0].iter().any(|q| q["x"] == 7000), "{:?}", inputs[0]);
+}
+
+#[test]
+fn a_mutual_type_and_one_with_its_own_generator_stay_finite() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "import Plausible\n\nnamespace G\n\nmutual\ninductive Ex where\n  | num (n : Int)\n  | call (g : Group)\ninductive Group where\n  | mk (a b c : Ex)\nend\n\ninductive Tree where\n  | leaf (n : Int)\n  | node (l r : Tree)\n  deriving Plausible.Arbitrary\n\n/-- code: m.rs ex -/\ndef ex (e : Ex) : Int := match e with | .num n => n | _ => 0\n\ndef ex.inputs : List Ex := []\n\n/-- code: m.rs tree -/\ndef tree (t : Tree) : Int := match t with | .leaf n => n | _ => 0\n\ndef tree.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend G\n",
+        "fn ex(n: i64) -> i64 { n + 700 }\nfn tree(n: i64) -> i64 { n + 700 }\n",
+    );
+    let [ex, tree] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    assert!(ex.iter().any(|e| e["num"]["n"] == 701));
+    assert!(tree.iter().any(|t| t["leaf"]["n"] == 701));
+    assert!(tree.iter().any(|t| t["node"]["l"]["node"].is_object()));
+}
+
+#[test]
+fn many_constructors_leave_room_for_a_constant_next_to_a_neighbour() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constructors: Vec<String> = (1..=21).map(|k| format!("  | c{k} (x y : Int)")).collect();
+    let constructors = constructors.join("\n");
+    let sum: Vec<String> = (1..=16).map(|k| (k * 1100).to_string()).collect();
+    let sum = sum.join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace C\n\ninductive K where\n{constructors}\n\n/-- code: m.rs f -/\ndef f (k : K) : Int := match k with | .c1 x _ => x | _ => 0\n\ndef f.inputs : List K := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend C\n"
+        ),
+        &format!("fn f(a: i64) -> i64 {{ a + {sum} }}\n"),
+    );
+    for k in 1..=21 {
+        let name = format!("c{k}");
+        assert!(
+            inputs[0]
+                .iter()
+                .any(|i| i[&name]["x"] == 1100 && i[&name]["y"] == 1),
+            "{name}"
+        );
+        assert!(
+            inputs[0]
+                .iter()
+                .any(|i| i[&name]["y"] == 1100 && i[&name]["x"] == 1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_neighbour_has_no_default_part_whatever_the_types_of_its_fields() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace A\n\nstructure Range where\n  start : Int\n  tag : Array Int\n  step : Int\n\nstructure Req where\n  r : Range\n  x : Int\n\n/-- code: m.rs f -/\ndef f (q : Req) : Bool := q.x < 700\n\ndef f.valid (q : Req) : Bool := q.r.start != 0 && q.r.step != 0\n\ndef f.inputs : List Req := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend A\n",
+        "fn f(x: i64) -> bool { x < 700 }\n",
+    );
+    assert!(inputs[0].iter().any(|q| q["x"] == 700));
+    let pairs = inputs_of(
+        &runner,
+        "namespace B\n\n/-- code: m.rs f -/\ndef f (q : (Int × Int) × Int) : Bool := q.2 < 700\n\ndef f.valid (q : (Int × Int) × Int) : Bool := q.1.1 != 0 && q.1.2 != 0\n\ndef f.inputs : List ((Int × Int) × Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend B\n",
+        "fn f(x: i64) -> bool { x < 700 }\n",
+    );
+    assert!(
+        pairs[0].iter().any(|q| q[1] == 700 || q[1][1] == 700),
+        "{:?}",
+        pairs[0]
+    );
+}
+
+#[test]
+fn a_constant_reaches_each_field_of_a_recursive_type() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace R\n\ninductive E where\n  | add (l r : E) (k : Int)\n  | lit (n : Int)\n  | neg (e : E)\n\ndef E.ok : E → Bool\n  | .lit n => n != 0\n  | .add l r _ => l.ok && r.ok\n  | .neg e => e.ok\n\n/-- code: m.rs f -/\ndef f (e : E) : Bool := e.ok\n\ndef f.valid (e : E) : Bool := e.ok\n\ndef f.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend R\n",
+        "fn f(n: i64) -> bool { n == 5000 }\n",
+    );
+    assert!(inputs[0].iter().any(|e| e["add"]["k"] == 5000));
+    assert!(inputs[0].iter().any(|e| e["neg"]["e"]["lit"]["n"] == 5000));
+}
+
+#[test]
+fn a_generator_the_spec_writes_for_a_mutual_type_is_kept() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "import Plausible\n\nnamespace W\n\nmutual\ninductive Ex where\n  | num (n : Int)\n  | call (g : Group)\ninductive Group where\n  | mk (a b : Ex)\nend\n\ninstance : Plausible.Arbitrary Ex := ⟨do\n  let a ← Plausible.Arbitrary.arbitrary\n  return .call (.mk (.num a) (.num 4321))⟩\n\n/-- code: m.rs f -/\ndef f (e : Ex) : Bool := match e with | .num _ => true | _ => false\n\ndef f.inputs : List Ex := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend W\n",
+        "fn f(n: i64) -> bool { true }\n",
+    );
+    assert!(
+        inputs[0]
+            .iter()
+            .any(|e| e["call"]["g"]["mk"]["b"]["num"]["n"] == 4321)
+    );
+}
+
+#[test]
+fn a_constant_reaches_a_field_of_a_fixed_width_type() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace U\n\n/-- code: m.rs f -/\ndef f (q : UInt64 × Int) : Bool := q.1 != 0\n\ndef f.valid (q : UInt64 × Int) : Bool := q.1 != 0\n\ndef f.inputs : List (UInt64 × Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend U\n",
+        "fn f(a: u64, n: i64) -> bool { n == 5000 }\n",
+    );
+    let has = |at: usize| inputs[0].iter().any(|q| q[at] == 5000 || q[at] == "5000");
+    assert!(has(0) && has(1), "{:?}", inputs[0]);
+}
+
+#[test]
+fn a_structure_of_many_fields_is_drawn_in_time() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let fields: Vec<String> = (0..100).map(|k| format!("  a{k} : Int")).collect();
+    let fields = fields.join("\n");
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace L\n\nstructure S where\n{fields}\n\n/-- code: m.rs f -/\ndef f (s : S) : Int := s.a0\n\ndef f.inputs : List S := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n"
+        ),
+        "fn f(a: i64) -> i64 { a + 5000 }\n",
+    );
+    for k in 0..100 {
+        let field = format!("a{k}");
+        assert!(inputs[0].iter().any(|s| s[&field] == 5000), "{field}");
+    }
+}
+
+fn sign_missing(drawn: &[Vec<i64>], constants: &[i64]) -> Option<String> {
+    let width = drawn[0].len();
+    constants.iter().find_map(|constant| {
+        (0..width).find_map(|at| {
+            (0..width).filter(|other| *other != at).find_map(|other| {
+                [-1, 0, 1].into_iter().find_map(|sign| {
+                    (!drawn
+                        .iter()
+                        .any(|q| q[at] == *constant && q[other].signum() == sign))
+                    .then(|| format!("{constant} at {at} with sign {sign} at {other}"))
+                })
+            })
+        })
+    })
+}
+
+fn leaves(value: &serde_json::Value) -> Vec<i64> {
+    match value {
+        serde_json::Value::Array(items) => items.iter().flat_map(leaves).collect(),
+        serde_json::Value::Object(fields) => fields.values().flat_map(leaves).collect(),
+        other => other.as_i64().into_iter().collect(),
+    }
+}
+
+#[test]
+fn each_constant_meets_each_sign_at_each_other_position() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<i64> = (1..=16).map(|k| k * 100).collect();
+    let shapes = [
+        ("Int × Int × Int", 3),
+        ("Int × Int × Int × Int", 4),
+        ("Int × Int × Int × Int × Int", 5),
+        ("(Int × Int) × Int × Int", 4),
+        ("T", 3),
+        ("S", 5),
+        ("Outer", 3),
+        ("Box (Box Int) × Int", 4),
+        ("Two Int (Int × Int)", 4),
+    ];
+    let sum: Vec<String> = constants.iter().map(ToString::to_string).collect();
+    let mut functions = Vec::new();
+    let mut code = Vec::new();
+    for (k, (shape, _)) in shapes.iter().enumerate() {
+        functions.push(format!("/-- code: m.rs f{k} -/\ndef f{k} (_ : {shape}) : Int := 0\n\ndef f{k}.inputs : List ({shape}) := []\n"));
+        code.push(format!(
+            "fn f{k}(a: i64) -> i64 {{ a + {} }}\n",
+            sum.join(" + ")
+        ));
+    }
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\nstructure P where\n  x : Int\n  y : Int\n\nstructure S where\n  p : P\n  q : Int × Int\n  c : Int\n\nstructure Outer where\n  t : P\n  k : Int\n\nstructure Box (α : Type) where\n  v : α\n  n : Int\n\nstructure Two (α β : Type) where\n  a : α\n  b : β\n  n : Int\n\n{}\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+            functions.join("\n")
+        ),
+        &code.concat(),
+    );
+    for (drawn, (shape, width)) in inputs.iter().zip(shapes) {
+        let drawn: Vec<Vec<i64>> = drawn.iter().map(leaves).collect();
+        assert_eq!(drawn[0].len(), width, "{shape}");
+        assert_eq!(sign_missing(&drawn, &constants), None, "{shape}");
+    }
+}
+
+#[test]
+fn a_constant_meets_a_negative_value_inside_an_option_and_a_list() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace O\n\nstructure R where\n  r : Option Int\n  l : List Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : R) : Int := 0\n\ndef f.inputs : List R := []\n\n/-- code: m.rs g -/\ndef g (_ : (Int × Int) × Int) : Int := 0\n\ndef g.inputs : List ((Int × Int) × Int) := []\n\nstructure Inner where\n  a : Int\n  b : Int\n\nstructure Outer where\n  t : Inner\n  k : Int\n\n/-- code: m.rs h -/\ndef h (_ : Outer) : Int := 0\n\ndef h.inputs : List Outer := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend O\n",
+        "fn f(a: i64) -> i64 { a + 700 }\nfn g(a: i64) -> i64 { a + 700 }\nfn h(a: i64) -> i64 { a + 700 }\n",
+    );
+    assert!(inputs[0].iter().any(|r| r["x"] == 700 && r["r"] == -1));
+    assert!(inputs[0].iter().any(|r| r["x"] == 700 && r["l"][0] == -1));
+    assert!(inputs[1].iter().any(|q| {
+        let q = leaves(q);
+        q[0] == 700 && q[1] == 0 && q[2] < 0
+    }));
+    assert!(
+        inputs[2].iter().any(|o| o["t"]["a"] == 700
+            && o["t"]["b"] == 0
+            && o["k"].as_i64().is_some_and(|k| k < 0))
+    );
+}
+
+#[test]
+fn a_recursive_type_with_many_constructors_is_drawn_and_stays_small() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constructors: Vec<String> = (0..20)
+        .map(|k| format!("  | b{k} (l r : S) (k : Int)"))
+        .collect();
+    let sum: Vec<String> = (1..=16).map(|k| (k * 100).to_string()).collect();
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace B\n\ninductive S where\n  | num (n : Int)\n{}\n\nmutual\ninductive X where\n  | num (n : Int)\n  | var (n : Nat)\n  | bin (l r : X) (k : Int)\n  | cal (a : Args)\n  | blk (b : Blk)\ninductive Args where\n  | none\n  | one (a : X)\n  | two (a b : X)\ninductive Stm where\n  | set (n : Nat) (e : X)\n  | iff (c : X) (t e : Blk)\n  | whl (c : X) (b : Blk)\n  | ret (e : X)\ninductive Blk where\n  | nil\n  | seq (s : Stm)\nend\n\n/-- code: m.rs f -/\ndef f (s : S) : Int := match s with | .num n => n | _ => 0\n\ndef f.inputs : List S := []\n\n/-- code: m.rs g -/\ndef g (x : X) : Int := match x with | .num n => n | _ => 0\n\ndef g.inputs : List X := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend B\n",
+            constructors.join("\n")
+        ),
+        &format!(
+            "fn f(n: i64) -> i64 {{ n + {} }}\nfn g(n: i64) -> i64 {{ n + 700 }}\n",
+            sum.join(" + ")
+        ),
+    );
+    assert!(inputs[0].len() < 20_000, "{}", inputs[0].len());
+    for k in 0..20 {
+        let name = format!("b{k}");
+        assert!(inputs[0].iter().any(|s| s[&name]["k"] == 1600), "{name}");
+        for seed in 1..=16 {
+            let nested = |s: &serde_json::Value| {
+                s.as_object().is_some_and(|made| {
+                    made.values()
+                        .any(|b| ["l", "r"].iter().any(|at| b[at][&name]["k"] == seed * 100))
+                })
+            };
+            assert!(inputs[0].iter().any(nested), "{name} holds {}", seed * 100);
+        }
+    }
+    assert!(
+        inputs[1]
+            .iter()
+            .any(|x| x["cal"]["a"]["one"]["a"]["num"]["n"] == 700)
+    );
+}
+
+#[test]
+fn chained_recursive_types_are_drawn_in_time_and_stay_small() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<String> = (1..=16).map(|k| (k * 100).to_string()).collect();
+    let inputs = inputs_of(
+        &runner,
+        "namespace C\n\nmutual\ninductive M0 where\n  | lit (k : Int) (j : Int)\n  | back (z : M2) (k : Int)\ninductive M1 where\n  | lit (k : Int) (j : Int)\n  | c0 (a : M0) (l : List M0) (o : Option M0)\n  | back (z : M2) (k : Int)\ninductive M2 where\n  | lit (k : Int) (j : Int)\n  | c0 (a : M0) (l : List M0) (o : Option M0)\n  | c1 (a : M1) (l : List M1) (o : Option M1)\nend\n\ninductive H0 where\n  | lit (k : Int)\n  | add (l r : H0)\n\ninductive H1 where\n  | w (l : List H0) (a : H0) (o : Option H0)\n  | seq (x y : H1)\n\ninductive H2 where\n  | w (l : List H1) (a : H1) (o : Option H1)\n  | seq (x y : H2)\n\n/-- code: m.rs f -/\ndef f (_ : M2) : Int := 0\n\ndef f.inputs : List M2 := []\n\n/-- code: m.rs g -/\ndef g (_ : H2) : Int := 0\n\ndef g.inputs : List H2 := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend C\n",
+        &format!(
+            "fn f(a: i64) -> i64 {{ a + {0} }}\nfn g(a: i64) -> i64 {{ a + {0} }}\n",
+            constants.join(" + ")
+        ),
+    );
+    for drawn in &inputs {
+        assert!(drawn.len() < 60_000, "{}", drawn.len());
+    }
+    assert!(inputs[0].iter().any(|m| m["c1"]["a"]["lit"]["k"] == 1600));
+    assert!(
+        inputs[1]
+            .iter()
+            .any(|h| h["w"]["a"]["w"]["a"]["lit"]["k"] == 1600)
+    );
+}
+
+#[test]
+fn a_constant_meets_each_constructor_and_bounds_in_order() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<i64> = (1..=16).map(|k| k * 100).collect();
+    let sum: Vec<String> = constants.iter().map(ToString::to_string).collect();
+    let sum = sum.join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        "namespace K\n\ninductive Kind where\n  | a\n  | b\n  | c\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag (n : Int)\n\nstructure Q where\n  kind : Kind\n  shape : Shape\n  x : Int\n  r : Option Int\n\nstructure Req where\n  r : Int × Int\n  x : Int\n\nstructure Flat where\n  a : Int\n  b : Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : Q) : Int := 0\n\ndef f.inputs : List Q := []\n\n/-- code: m.rs g -/\ndef g (_ : Req) : Int := 0\n\ndef g.inputs : List Req := []\n\n/-- code: m.rs h -/\ndef h (_ : Flat) : Int := 0\n\ndef h.inputs : List Flat := []\n\n/-- code: m.rs k -/\ndef k (_ : Int × Int × Int) : Int := 0\n\ndef k.inputs : List (Int × Int × Int) := []\n\ninductive Op where\n  | add\n  | sub\n  | mul\n  | div\n  | mod\n\ninductive Figure where\n  | dot\n  | box (k : Op) (w : Int)\n  | tag (n : Int)\n\nstructure R where\n  s : Figure\n  o : Option Op\n  x : Int\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\ninductive Tree where\n  | tip\n  | node (l r : Tree) (k j : Int) (op : Op)\n\n/-- code: m.rs t -/\ndef t (_ : Tree) : Int := 0\n\ndef t.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
+        &format!(
+            "fn f(a: i64) -> i64 {{ a + {sum} }}\nfn g(a: i64) -> i64 {{ a + {sum} }}\nfn h(a: i64) -> i64 {{ a + {sum} }}\nfn k(a: i64) -> i64 {{ a + {sum} }}\nfn t(a: i64) -> i64 {{ a + {sum} }}\nfn r(a: i64) -> i64 {{ a + {sum} }}\n"
+        ),
+    );
+    let [_, _, _, _, holders, trees] = &inputs[..] else {
+        panic!("six functions are evaluated");
+    };
+    for constant in constants {
+        let holds = |test: &dyn Fn(&serde_json::Value) -> bool| {
+            inputs[0].iter().any(|q| q["x"] == constant && test(q))
+        };
+        for kind in ["a", "b", "c"] {
+            assert!(holds(&|q| q["kind"] == kind), "{constant} {kind}");
+        }
+        for shape in ["box", "tag"] {
+            assert!(
+                holds(&|q| q["shape"][shape].is_object()),
+                "{constant} {shape}"
+            );
+        }
+        assert!(holds(&|q| q["shape"] == "dot"), "{constant} dot");
+        assert!(holds(&|q| q["r"] == 0), "{constant} some 0");
+        for sign in [-1, 0, 1] {
+            let beside = |t: &serde_json::Value| {
+                t["node"]["k"] == constant && t["node"]["j"].as_i64().map(i64::signum) == Some(sign)
+            };
+            assert!(
+                trees.iter().any(beside),
+                "{constant} in a tree next to {sign}"
+            );
+        }
+        for op in ["add", "sub", "mul", "div", "mod"] {
+            let beside =
+                |t: &serde_json::Value| t["node"]["k"] == constant && t["node"]["op"] == op;
+            assert!(
+                trees.iter().any(beside),
+                "{constant} in a tree next to {op}"
+            );
+            let holds = |test: &dyn Fn(&serde_json::Value) -> bool| {
+                holders.iter().any(|r| r["x"] == constant && test(r))
+            };
+            assert!(
+                holds(&|r| r["s"]["box"]["k"] == op),
+                "{constant} next to a box of {op}"
+            );
+            assert!(holds(&|r| r["o"] == op), "{constant} next to some {op}");
+            assert!(
+                holds(&|r| r["s"]["tag"]["n"] == 0),
+                "{constant} next to tag 0"
+            );
+        }
+        for drawn in &inputs[1..4] {
+            let ordered = drawn
+                .iter()
+                .map(leaves)
+                .any(|q| q[2] == constant && q[0] < q[1]);
+            assert!(ordered, "{constant}");
+        }
+    }
+}
+
+#[test]
+fn an_evaluator_with_a_power_and_types_behind_a_structure_end_in_time() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace V\n\ninductive E where\n  | num (n : Nat)\n  | add (a b : E)\n  | pow (b : E) (n : Nat)\n\n/-- code: m.rs eval -/\ndef eval : E → Nat\n  | .num n => n\n  | .add a b => eval a + eval b\n  | .pow b n => eval b ^ n % 1000003\n\ndef eval.inputs : List E := []\n\ninductive Ex where\n  | lit (k : Int)\n  | add (l r : Ex)\n\nstructure Args where\n  es : List Ex\n  k : Int\n\ninductive Stmt where\n  | call (a : Args)\n  | seq (x y : Stmt)\n\nstructure Body where\n  ss : List Stmt\n  k : Int\n\ninductive Module where\n  | fn (b : Body)\n  | both (x y : Module)\n\n/-- code: m.rs g -/\ndef g (_ : Module) : Int := 0\n\ndef g.inputs : List Module := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend V\n",
+        "fn eval(n: u64) -> u64 { n + 7 }\nfn g(n: i64) -> i64 { n + 700 }\n",
+    );
+    assert!(inputs[0].iter().any(|e| e["pow"]["n"] == 7));
+    let printed = serde_json::to_string(&inputs[1]).expect("it prints");
+    assert!(printed.len() < 10_000_000, "{}", printed.len());
+}
+
+#[test]
+fn a_constant_in_a_tree_meets_each_sign_and_a_wide_sum_meets_each_operand() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace W\n\ninductive E where\n  | num (n : Int)\n  | var (s : String)\n  | bool (b : Bool)\n  | div (l r : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ninductive Reg where\n  | a\n  | b\n  | c\n  | d\n  | e\n\ninductive Instr where\n  | push (r : Reg)\n  | pop (r : Reg)\n  | mov (r s : Reg)\n  | inc (r : Reg) (n : Int)\n  | jmp (n : Int)\n\nstructure Q where\n  s : Instr\n  x : Int\n\n/-- code: m.rs run -/\ndef run (_ : Q) : Int := 0\n\ndef run.inputs : List Q := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend W\n",
+        "fn eval(n: i64) -> i64 { n + 100 + 300 + 5000 }\nfn run(n: i64) -> i64 { n + 100 + 300 + 5000 }\n",
+    );
+    for constant in [100, 300, 5000, -100, 5001] {
+        for sign in [-1, 0, 1] {
+            let apart = |e: &serde_json::Value| {
+                let (l, r) = (&e["div"]["l"]["num"]["n"], &e["div"]["r"]["num"]["n"]);
+                *l == constant && r != l && r.as_i64().map(i64::signum) == Some(sign)
+            };
+            assert!(inputs[0].iter().any(apart), "{constant} over {sign}");
+        }
+        for (made, field) in [
+            ("push", "r"),
+            ("pop", "r"),
+            ("mov", "r"),
+            ("mov", "s"),
+            ("inc", "r"),
+        ] {
+            for reg in ["a", "b", "c", "d", "e"] {
+                let beside =
+                    |q: &serde_json::Value| q["x"] == constant && q["s"][made][field] == reg;
+                assert!(
+                    inputs[1].iter().any(beside),
+                    "{constant} next to {made} {reg}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_constant_in_a_large_tree_meets_the_default_of_each_leaf() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
+    let sum = constants
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        "namespace L\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | add (l r : E)\n  | sub (l r : E)\n  | mul (l r : E)\n  | div (l r : E)\n  | lt (l r : E)\n  | letE (s : String) (v b : E)\n  | ite (c t e : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n",
+        &format!("fn eval(n: i64) -> i64 {{ n + {sum} }}\n"),
+    );
+    for constant in constants {
+        for sibling in [
+            serde_json::json!({"num": {"n": 0}}),
+            serde_json::json!({"var": {"s": ""}}),
+        ] {
+            let beside = |e: &serde_json::Value| {
+                e.as_object().is_some_and(|e| {
+                    e.values()
+                        .any(|made| made["l"]["num"]["n"] == constant && made["r"] == sibling)
+                })
+            };
+            assert!(inputs[0].iter().any(beside), "{constant} next to {sibling}");
+        }
+    }
+}
+
+#[test]
+fn a_type_lean_derives_no_json_for_is_refused_by_name() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for field in ["go : Nat → Nat", "n : Nat\n  small : n < 5"] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("H.lean");
+        fs::write(
+            &path,
+            format!("namespace H\n\nstructure Small where\n  {field}\n\n/-- code: h.rs f -/\ndef f (_ : Small) : Nat := 0\n\ndef f.inputs : List Small := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend H\n"),
+        )
+        .expect("the spec is written");
+        let spec =
+            LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+        let result = runner.verify(&spec.evaluation(&["H.f"]), Some(Duration::from_mins(1)));
+        let said = format!("{:?}", result.errors);
+        assert!(!result.success);
+        assert!(
+            said.contains("formal cannot compare H.f: Lean derives no JSON for H.Small"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn code_that_mixes_32_and_64_bit_floats_gets_the_neighbours_of_both() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace X\n\n/-- code: m.rs both -/\ndef both (x : Float) : Bool := x < 0.1\n\ndef both.inputs : List Float := []\n\n/-- code: m.rs big -/\ndef big (x : Float) : Bool := x > 16777216\n\ndef big.inputs : List Float := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend X\n",
+        "fn both(x: f64) -> f64 { if x < 0.1 { 1.0 } else { f64::from(2.0f32) } }\nfn big(x: f32) -> bool { x > 16777216 as f32 }\n",
+    );
+    let [both, big] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    let floats = |inputs: &[serde_json::Value]| -> Vec<f64> {
+        inputs
+            .iter()
+            .map(|x| x.as_f64().expect("a float"))
+            .collect()
+    };
+    for x in [
+        0.1_f64.next_down(),
+        0.1,
+        0.1_f64.next_up(),
+        f64::from(0.1_f32),
+    ] {
+        assert!(floats(both).contains(&x), "{x}");
+    }
+    assert!(floats(big).contains(&16_777_216.0));
+    assert!(
+        floats(big)
+            .iter()
+            .all(|x| x.to_bits().trailing_zeros() >= 29)
+    );
+}
+
+#[test]
+fn a_function_on_the_types_of_the_spec_gets_inputs() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Own.lean");
+    fs::write(
+        &path,
+        "namespace Own\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag : Nat → Shape\n  deriving Repr\n\nstructure Point where\n  x : Int\n  shape : Shape\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n\nstructure Made where\n  f : Nat → Nat\n\n/-- code: own.py near -/\ndef near (p : Point × List Point) : Int := p.1.x\n\ndef near.valid (p : Point × List Point) : Bool := p.1.x < 2 ^ 40\n\ndef near.inputs : List (Point × List Point) := [(⟨7, .tag 3⟩, [])]\n\n/-- code: own.py grow -/\ndef grow (n : Nat) : Tree := .node .leaf n .leaf\n\ndef grow.inputs : List Nat := [4]\n\n/-- code: own.py size -/\ndef size : Tree → Nat\n  | .leaf => 0\n  | .node l _ r => size l + 1 + size r\n\ndef size.inputs : List Tree := []\n\ndef made (m : Made) : Nat := m.f 0\n\ndef near_zero : Prop := (0 : Nat) = 0\n\nend Own\n",
+    )
+    .expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let functions = ["Own.near", "Own.grow", "Own.size"];
+    let result = runner.verify(&spec.evaluation(&functions), Some(Duration::from_mins(2)));
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let compared: Vec<_> = spec.compared.iter().collect();
+    let evaluated = read_evaluation(&compared, &printed).expect("Lean printed the answers");
+    let [near, grow, size] = &evaluated[..] else {
+        panic!("three functions are evaluated");
+    };
+    assert_eq!(
+        near.inputs[0],
+        serde_json::json!([{ "x": 7, "shape": { "tag": 3 } }, []])
+    );
+    let shapes: Vec<&serde_json::Value> =
+        near.inputs.iter().map(|input| &input[0]["shape"]).collect();
+    assert!(shapes.contains(&&serde_json::json!("dot")));
+    assert!(shapes.contains(&&serde_json::json!({ "box": { "w": 0, "h": 1 } })));
+    assert!(near.answers.contains(&serde_json::json!((1_i64 << 40) - 1)));
+    assert!(
+        near.inputs
+            .iter()
+            .any(|input| { input[1].as_array().is_some_and(|points| points.len() > 1) })
+    );
+    assert_eq!(
+        grow.answers[0],
+        serde_json::json!({ "node": { "l": "leaf", "n": 4, "r": "leaf" } })
+    );
+    assert!(size.answers.iter().any(|size| size.as_u64() > Some(3)));
+    let result = runner.verify(&spec.separation(&functions), Some(Duration::from_secs(30)));
+    assert!(result.success, "{:?}", result.errors);
+}
+
+#[test]
 fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
     let Some(runner) = runner() else {
         return;

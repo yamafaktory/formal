@@ -145,7 +145,7 @@ The sandbox has limits:
 `translate.py` measures a narrower question with no agent: when a Lean model gets the code
 wrong, which inputs of `formal check` show it? It answers issue #160.
 
-Each folder of `models/` takes one of 9 functions of `vendor/`, in Go, Python, Rust and
+Each folder of `models/` takes one of 12 functions of `vendor/`, in Go, Python, Rust and
 TypeScript. It holds two Lean models that match the code, and the `code:` line of each names the
 function:
 
@@ -153,7 +153,8 @@ function:
 - `Second.lean`, a second model written another way, in its own namespace.
 
 `models/seeds.toml` plants one translation bug per seed in a copy of `Spec.lean`. Each seed names
-its kind: division, rounding, overflow, string indexing, boundary or comparison. Its `witness` is
+its kind: division, rounding, overflow, string indexing, boundary, comparison, float or past 64
+bits. Its `witness` is
 an input where the seeded model and the code answer apart. `models/answer/` runs the real code on
 the inputs formal draws: `answer.py` for Python, `answer.ts` for TypeScript, a small crate over
 the vendored `num-integer` for Rust, and a Go program over `math/bits` for Go.
@@ -185,44 +186,51 @@ The first input where the seeded model differs counts for the first source that 
 
 A record also says whether the spec's own examples alone show the bug.
 
-The run of 2026-12-21 with formal 3.4.0:
+The run of 2026-12-22 with formal 3.6.0:
 
 | Caught by | Bugs | Share |
 |---|---|---|
-| edges and draws | 9 | 60% |
-| the numerals of `valid` | 4 | 27% |
-| the code's constants | 2 | 13% |
+| edges and draws | 7 | 33% |
+| the numerals of `valid` | 7 | 33% |
+| the code's constants | 6 | 29% |
 | inputs that tell mutants apart | 0 | 0% |
-| a second model | 0 | 0% |
+| a second model | 1 | 5% |
 | no input | 0 | 0% |
 
-The spec's own examples alone catch 9 of the 15.
+The spec's own examples alone catch 9 of the 21.
 
 | Kind | Bugs | Missed |
 |---|---|---|
 | boundary | 4 | 0 |
 | comparison | 2 | 0 |
-| division | 4 | 0 |
+| division | 5 | 0 |
+| float | 3 | 0 |
 | overflow | 2 | 0 |
-| rounding | 2 | 0 |
+| past 64 bits | 1 | 0 |
+| rounding | 3 | 0 |
 | string indexing | 1 | 0 |
 
-Every correct model matches its code. `formal check --inputs` and `--answers` take 4.0 s
-together on a cold cache, and 5.5 s with `--second`.
+Every correct model matches its code. `formal check --inputs` and `--answers` take 4.3 s
+together on a cold cache, and 5.8 s with `--second`.
 
 The two overflows show only through the numerals of `valid`. Each model bounds its inputs to the
 range of the code's type: `gcd` to the range of `i64`, and `Add64` to the range of `uint64`. Their
 numerals give the inputs −2^63 and 2^64 − 1, where the code wraps. With formal 3.3.0, before
 these numerals, no input showed the `gcd` overflow: the draws stay small.
 
-The draws reach the inputs where truncating and floor division differ, so the division bugs need
-no Lean file per language. The code's constants show both bugs of `pad` first. The draws
+The table counts the first input that shows each bug. The numerals of `valid` and the code's
+constants sit before the random draws, so they get the credit for some bugs that the draws also
+show. The draws reach the inputs where truncating and floor division differ, so the division bugs
+need no Lean file per language. The code's constants show both bugs of `pad` first. The draws
 pair each edge string with the length 0 only, and the constant 2 of `pad.ts` adds the lengths
-where `😀` counts as two UTF-16 units. The numerals of `valid` sit before the draws among the
-inputs, so they show first the `mod_floor` bug, at (−1, −2), which the draws also show. They also
-hold (−1, 0, 2), where the rounding bug of `range` shows, which the code's constants hold too. The mutant
-inputs and the second model show no bug first in this run, because an earlier source reaches each
-bug before them.
+where `😀` counts as two UTF-16 units. The mutant inputs show no bug first in this run, because an
+earlier source reaches each bug before them.
+
+Two bugs need more than the draws. `float-quotient` divides through a `Float`, which loses digits
+past 2^53. The input that shows it is the bound 10^30 of `valid`. formal draws it because the code
+is Python, whose integers have no bound, so the table counts it for the code. `small-as-zero`
+rounds a sum below 10^-12 to 0. Only the search for an input where the two models answer apart
+draws three numbers that small at once.
 
 ## The script's own tests
 

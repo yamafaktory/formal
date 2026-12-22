@@ -196,8 +196,39 @@ prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 drawn inputs (`FormalDraw.Seeds`). The integer numerals of `<name>.valid`, and of the spec's
 functions it calls, seed them too: `formal_numerals%` reads them from the elaborated definition.
 It evaluates each closed term of type `Nat` or `Int`, so `2 ^ 63` is a numeral. It keeps the
-first 16 and logs how many it left out (`Evaluated::left_out`). It draws none past
-64 bits, because code with fixed-width integers cannot read them. `serde_json` keeps every digit
+first 16 and logs how many it left out (`Evaluated::left_out`). It draws none
+past 64 bits unless a parameter of the code names a 128 bit type, or a type its query captures as
+`@wide` (`Function::wide`). A query captures the parameters of each function as `@parameters`,
+because a big integer in the body says nothing about what a caller can pass. The Haskell query
+captures a clause as `@body`, because a type annotation in it looks like a signature. Other code, and code
+formal could not read, may not hold such an input. A spec that names `Float` gets
+`FLOAT_HELPERS`, which draw floats, and the keys of other specs stay where they were. A spec that
+defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what the comparison needs
+for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
+fields, and draws a recursive type to a depth of 4: `formalArbitrary` bounds the generator of the
+type before a type that holds it derives its own. It draws no number
+past 16 there, because a power or a list of lists multiplies the sizes. A type that recurses through a list or through
+a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
+there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
+function on a type that gets no JSON, and names the type.
+`Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 32 times,
+as many as the part of the type that needs the most (`Edges.passes`).
+Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
+caps those lists. So any rule on what a constant must meet belongs in `Edges.beside`:
+- a scalar lists its default, a positive value and a negative one
+- a pair or a structure joins the lists of its parts, and one more value has unequal parts
+- an option or a list adds its empty value
+- a type with several constructors takes a value of each constructor in turn, without the recursive
+  ones when it has others
+`Seeded.seeded` adds combinations, which `FormalDraw.spread` takes in turn from each position and
+`FormalDraw.most` caps. A combination of a pair takes every seed next to one edge before it takes the
+next edge.
+When a type is recursive, `FormalDraw.edgeType` and `FormalDraw.seedType` run twice, so that a
+constant also reaches a value inside another one. The second round keeps the list of the first and
+adds to it in as many passes as the type itself needs, or in two when more passes would add more
+than twice `FormalDraw.most` values. `FormalDraw.share` splits the values of a type over the fields that hold
+that type, also in a list or an option. So each value sits in one of them, and the list does not grow
+with the number of fields. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a
 state of a trace go through `same_json`, which compares floats by value. `ENCODING`
 prints a `Float` as its bits in a marked string, and `from_lean` reads it back as a number, because
@@ -212,10 +243,13 @@ starts at the root or climbs with `..` is not read. Each compare saves its last 
 or not, under `LeanSpec::match_key`: the answers key and the digest of the whole file, when the
 file still reads the same at the compare. `Session::kept` keeps a match while the file reads
 the same. A query captures `@function`
-and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. It captures each fixed-width
-integer type as `@int.i<bits>` or `@int.u<bits>`, so no Rust code names a language. A type
-inside another captured type is dropped, such as the `int` of `unsigned int`.
-`LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none. A
+and `@name`, `@use`, `@number`, and `@string` or `@string.quoted`. Where a bare name never reaches a
+method, it captures `@method` and `@member` too. It captures each fixed-width integer type as
+`@int.i<bits>` or `@int.u<bits>`, and each float type as `@float.f32` or `@float.f64`. Only the
+suffixes of a number are read in Rust, by language (`literal` and `is_single`). A type inside
+another captured type is dropped, such as the `int` of `unsigned int`.
+`LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none, and
+says so when no evaluated input reaches a bound of one. A
 new language needs its grammar crate, a query and a sample in
 `tests/fixtures/code/expected.toml`.
 

@@ -8,3 +8,6 @@
 ((type_constructor) @int.i64 (#any-of? @int.i64 "int64" "nativeint"))
 ((type_constructor_path) @int.i32 (#eq? @int.i32 "Int32.t"))
 ((type_constructor_path) @int.i64 (#any-of? @int.i64 "Int64.t" "Nativeint.t"))
+((type_constructor_path) @wide (#eq? @wide "Z.t"))
+(let_binding (parameter) @parameters)
+(let_binding body: (fun_expression (parameter) @parameters))

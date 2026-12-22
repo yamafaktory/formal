@@ -66,33 +66,85 @@ const POOL: u32 = 1_000;
 const DRAW_HELPERS: &str = "namespace FormalDraw
 class Edges (α : Type) where
   edges : List α
-instance (priority := low) {α : Type} : Edges α := ⟨[]⟩
-instance : Edges Nat := ⟨[0, 1, 2]⟩
-instance : Edges Int := ⟨[0, 1, -1, 2, -2]⟩
-instance : Edges Bool := ⟨[false, true]⟩
-instance : Edges Char := ⟨['a', ' ', '\\t', '\\n', 'é', '😀']⟩
-instance : Edges String := ⟨[\"\", \" \", \"a\\n\", \"é\", \"😀\"]⟩
-instance {α : Type} [Edges α] : Edges (List α) := ⟨[] :: (Edges.edges (α := α)).map ([·])⟩
-instance {α : Type} [Edges α] : Edges (Option α) := ⟨none :: (Edges.edges (α := α)).map some⟩
+  beside : List α := edges.take 3
+  passes : Nat := beside.length
+instance (priority := low) {α : Type} : Edges α := { edges := [] }
+def pick {α : Type} [Edges α] [Inhabited α] (k shift : Nat) : α :=
+  let all := (Edges.beside (α := α)).toArray
+  all[(k + shift * (k / all.size)) % all.size]?.getD default
+def passesOf {α : Type} [Edges α] (_ : α) : Nat := Edges.passes (α := α)
+def edged (α : Type) [Edges α] [Inhabited α] : List α :=
+  if (Edges.edges (α := α)).isEmpty then [default] else Edges.edges
+def joined {α β : Type} [Edges α] [Inhabited α] (shift : Nat) (fs : List (α → β)) : List β :=
+  let fs := fs.toArray
+  let size := (Edges.beside (α := α)).length
+  let length := if shift == 0 then max 1 size else max 4 (max fs.size size)
+  (List.range length).filterMap fun k => fs[k % fs.size]?.map (· (pick k shift))
+instance : Edges Nat := { edges := [0, 1, 2] }
+instance : Edges Int := { edges := [0, 1, -1, 2, -2] }
+instance : Edges UInt64 := { edges := [0, 1, 2] }
+instance : Edges USize := { edges := [0, 1, 2] }
+instance : Edges Bool := { edges := [false, true] }
+instance : Edges Char := { edges := ['a', ' ', '\\t', '\\n', 'é', '😀'] }
+instance : Edges String := { edges := [\"\", \" \", \"a\\n\", \"é\", \"😀\"] }
+def wrapped {α β : Type} [Edges α] (f : α → β) : List β :=
+  let all := (Edges.beside (α := α)).map f
+  all.drop 1 ++ all.take 1
+instance {α : Type} [Edges α] : Edges (List α) :=
+  ⟨[] :: (Edges.edges (α := α)).map ([·]), [] :: wrapped (α := α) ([·]),
+    max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)⟩
+instance {α : Type} [Edges α] : Edges (Array α) :=
+  ⟨(Edges.edges (α := List α)).map List.toArray, (Edges.beside (α := List α)).map List.toArray,
+    Edges.passes (α := List α)⟩
+instance {α : Type} [Edges α] : Edges (Option α) :=
+  ⟨none :: (Edges.edges (α := α)).map some, none :: wrapped (α := α) some,
+    max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)⟩
 instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Edges (α × β) :=
-  ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·))⟩
+  ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·)),
+    joined 1 (joined (α := α) 0 [Prod.mk]), max (Edges.passes (α := α)) (Edges.passes (α := β))⟩
 structure Seeds where
   ints : List Int := []
   strings : List String := []
+  floats : List Float := []
+  single : Bool := false
+  beside : Nat := 0
+  shift : Nat := 0
+def neighbour {α : Type} [Edges α] [Inhabited α] (s : Seeds) (field : Nat := 0) : α :=
+  pick s.beside (s.shift + field)
 class Seeded (α : Type) where
-  seeded : Seeds → List α
-instance (priority := low) {α : Type} : Seeded α := ⟨fun _ => []⟩
-instance : Seeded Int := ⟨Seeds.ints⟩
-instance : Seeded Nat := ⟨fun s => s.ints.filterMap fun i => if 0 ≤ i then some i.toNat else none⟩
-instance : Seeded String := ⟨Seeds.strings⟩
-instance : Seeded Char := ⟨fun s => s.strings.filterMap fun t => if t.length == 1 then t.toList.head? else none⟩
-instance {α : Type} [Seeded α] : Seeded (List α) := ⟨fun s => (Seeded.seeded s).map ([·])⟩
-instance : Seeded (List Char) := ⟨fun s => s.strings.map String.toList⟩
-instance {α : Type} [Seeded α] : Seeded (Option α) := ⟨fun s => (Seeded.seeded s).map some⟩
+  alone : Seeds → List α
+  seeded : Seeds → List α := alone
+instance (priority := low) {α : Type} : Seeded α := { alone := fun _ => [] }
+instance : Seeded Int := { alone := Seeds.ints }
+instance : Seeded Nat :=
+  { alone := fun s => s.ints.filterMap fun i => if 0 ≤ i then some i.toNat else none }
+instance : Seeded UInt64 := { alone := fun s => (Seeded.alone s).filterMap fun (n : Nat) =>
+  if n < UInt64.size then some (.ofNat n) else none }
+instance : Seeded USize := { alone := fun s => (Seeded.alone s).filterMap fun (n : Nat) =>
+  if n < USize.size then some (.ofNat n) else none }
+instance : Seeded String := { alone := Seeds.strings }
+instance : Seeded Char :=
+  { alone := fun s => s.strings.filterMap fun t => if t.length == 1 then t.toList.head? else none }
+instance {α : Type} [Seeded α] : Seeded (List α) :=
+  ⟨fun s => (Seeded.alone s).map ([·]), fun s => (Seeded.seeded s).map ([·])⟩
+instance {α : Type} [Seeded α] : Seeded (Array α) :=
+  ⟨fun s => (Seeded.alone (α := List α) s).map List.toArray,
+    fun s => (Seeded.seeded (α := List α) s).map List.toArray⟩
+instance : Seeded (List Char) := { alone := fun s => s.strings.map String.toList }
+instance {α : Type} [Seeded α] : Seeded (Option α) :=
+  ⟨fun s => (Seeded.alone s).map some, fun s => (Seeded.seeded s).map some⟩
+def most : Nat := 2000
+def spread {α : Type} (lists : List (List α)) : List α :=
+  let arrays := lists.map List.toArray
+  let longest := arrays.foldl (fun n a => max n a.size) 0
+  (List.range longest).flatMap fun i => arrays.filterMap (·[i]?)
 instance {α β : Type} [Seeded α] [Seeded β] [Edges α] [Edges β] [Inhabited α] [Inhabited β] :
-    Seeded (α × β) := ⟨fun s =>
-  (Seeded.seeded (α := α) s).flatMap (fun a => (default :: Edges.edges (α := β)).map ((a, ·))) ++
-    (Seeded.seeded (α := β) s).flatMap (fun b => (default :: Edges.edges (α := α)).map ((·, b)))⟩
+    Seeded (α × β) :=
+  ⟨fun s => (Seeded.alone (α := α) s).map ((·, neighbour s 1)) ++
+      (Seeded.alone (α := β) { s with shift := s.shift + 1 }).map ((neighbour s, ·)), fun s =>
+    let (as, bs) := (Seeded.seeded (α := α) s, Seeded.seeded (α := β) s)
+    (spread [(edged β).flatMap fun b => as.map ((·, b)),
+      (edged α).flatMap fun a => bs.map ((a, ·))]).take most⟩
 class Draw (α : Type) where
   draw : Nat → Nat → List α
 instance (priority := low) {α : Type} : Draw α := ⟨fun _ _ => []⟩
@@ -101,9 +153,10 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   match ReaderT.run drawn ⟨i % size⟩ with
   | Except.ok (a, _) => some a
   | Except.error _ => none⟩
-def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
+@[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let all := listed ++ Edges.edges ++ Seeded.seeded seeds ++ Draw.draw n size
+  let alone := (List.range (max 4 (min 32 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
+  let all := listed ++ Edges.edges ++ alone ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
@@ -127,6 +180,207 @@ def separated {α β : Type} [Lean.ToJson α] [Lean.ToJson β] (f : α → β)
 end FormalDraw";
 
 const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
+
+const FLOAT_HELPERS: &str = "namespace FormalDraw
+instance : Edges Float := { edges := [0, 1, -1, 0.5, 2] }
+instance : Seeded Float := { alone := fun s => s.floats ++ s.ints.map fun i =>
+  if s.single then (Float.ofInt i).toFloat32.toFloat else Float.ofInt i }
+def between : Plausible.Gen Float := do
+  let base ← Plausible.Gen.elements [2, 10, 100, 255, 1000] (by decide)
+  let ⟨n, _⟩ ← Plausible.Gen.choose Nat 0 base (Nat.zero_le _)
+  return (n.toFloat / base.toFloat).toFloat32.toFloat
+def anywhere : Plausible.Gen Float := do
+  let n ← (Plausible.Arbitrary.arbitrary : Plausible.Gen Int)
+  let part ← between
+  let scale ← Plausible.Gen.elements [1, 1, 1, 1e-20, 1e-9] (by decide)
+  return ((Float.ofInt n + part) * scale).toFloat32.toFloat
+instance (priority := low) : Plausible.Arbitrary Float := ⟨do
+  if (← Plausible.Gen.getSize) % 2 == 0 then between else anywhere⟩
+end FormalDraw";
+
+const DERIVE_HELPERS: &str = "namespace FormalDraw
+def applied {α β : Type} [Inhabited α] (fs : List (α → β)) (xs : List α) : List β :=
+  let (fs, xs) := (fs.toArray, if xs.isEmpty then #[default] else xs.toArray)
+  (List.range (max fs.size xs.size)).filterMap fun i =>
+    (fs[i % fs.size]?).bind fun f => (xs[i % xs.size]?).map f
+open Lean Meta in
+partial def ownTypes (e : Expr) (seen : NameSet) (found : Array Name) : MetaM (NameSet × Array Name) := do
+  let env ← getEnv
+  let mut seen := seen
+  let mut found := found
+  for name in e.getUsedConstants do
+    if seen.contains name || (env.getModuleIdxFor? name).isSome then continue
+    seen := seen.insert name
+    match env.find? name with
+    | some (.inductInfo info) =>
+      for constructor in info.ctors do
+        (seen, found) ← ownTypes (← getConstInfo constructor).type seen found
+      found := found.push name
+    | some (.defnInfo info) => (seen, found) ← ownTypes info.value seen found
+    | _ => pure ()
+  return (seen, found)
+open Lean Elab Command in
+def tried (command : Syntax) : CommandElabM Bool := do
+  let before ← get
+  let failed ← try
+    modify ({ · with messages := {} })
+    withScope (fun s => { s with opts := maxRecDepth.set s.opts 20000 }) (elabCommand command)
+    pure (← get).messages.hasErrors
+  catch _ => pure true
+  if failed then set before else modify ({ · with messages := before.messages })
+  return !failed
+def share {α : Type} (groups : List Nat) (lists : List (List α)) : List α :=
+  let least := most / max 1 lists.length
+  (List.range lists.length).zip (groups.zip lists) |>.flatMap fun (i, group, list) =>
+    let fields := groups.count group
+    let part := (list.length + fields - 1) / fields
+    (list.rotateLeft ((groups.take i).count group * part)).take (max part least)
+partial def domains : Lean.Expr → Nat → List Lean.Expr
+  | .forallE _ field rest _, k => field :: domains (rest.instantiate1 (.const (.num .anonymous k) [])) (k + 1)
+  | _, _ => []
+def unwrapped : Lean.Expr → Lean.Expr
+  | .app (.const ``List _) inner | .app (.const ``Option _) inner | .app (.const ``Array _) inner =>
+    unwrapped inner
+  | other => other
+def fieldTypes (made : Lean.ConstructorVal) : List Lean.Expr :=
+  (domains made.type 0).drop made.numParams
+open Lean Meta Elab Command in
+def constructors (info : InductiveVal) : CommandElabM (List ConstructorVal) := do
+  let env ← getEnv
+  return info.ctors.filterMap fun name => match env.find? name with
+    | some (.ctorInfo made) => some made
+    | _ => none
+open Lean Meta Elab Command in
+def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → CommandElabM Term)) :
+    CommandElabM (Array Term × Array Term) := do
+  let mut whole : Array Term := #[]
+  let mut parts : Array Term := #[]
+  for made in ← constructors info do
+    let make := mkCIdent made.name
+    let mut together ← `([$make])
+    for _ in List.range made.numFields do together ← `(applied $together $source)
+    whole := whole.push together
+    if made.numFields == 1 then parts := parts.push (← `([($source).map $make]))
+    if made.numFields < 2 then continue
+    let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
+    let fields ← (Array.range made.numFields).mapM fun at_ => do
+      let arguments := (names.map fun name => (name : Term)).set! at_ (← `(x))
+      `(($source).map fun x => $make $arguments*)
+    for other in others do
+      let given ← (Array.range made.numFields).mapM other
+      parts := parts.push (← `((fun $names* => [$fields,*]) $given*))
+  return (whole, parts)
+def mentions (names : List Lean.Name) (made : Lean.ConstructorVal) : Bool :=
+  (fieldTypes made).any fun field => field.getUsedConstants.any names.contains
+open Lean Meta Elab Command in
+def besideOf (info : InductiveVal) : CommandElabM Term := do
+  let all ← constructors info
+  let plain := all.filter (!mentions info.all ·)
+  let lists ← (if plain.isEmpty then all else plain).toArray.mapM fun made => do
+    let mut together ← `([$(mkCIdent made.name)])
+    for k in List.range made.numFields do together ← `(joined $(quote k) $together)
+    pure together
+  `(spread [$lists,*])
+open Lean Meta Elab Command in
+def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM Term := do
+  let counts ← (← constructors info).toArray.filterMapM fun made => do
+    if made.numFields == 0 then return none
+    let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
+    let given ← names.mapM fun _ => `(default)
+    let fields ← names.mapM fun name => `(passesOf $name)
+    some <$> `((fun $names* => let _ : $named := $(mkCIdent made.name) $names*; [$fields,*]) $given*)
+  `((List.flatten [$counts,*]).foldl max)
+open Lean Meta Elab Command in
+def header (info : InductiveVal) (classes : List Name) :
+    CommandElabM ((Name → Ident) × Term × Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) := do
+  let parameters := (Array.range info.numParams).map fun k => mkIdent (.mkSimple s!\"p{k}\")
+  let named ← if parameters.isEmpty then `($(mkCIdent info.name))
+    else `($(mkCIdent info.name) $parameters*)
+  let mut binders := #[]
+  for p in parameters do
+    binders := binders.push (← `(bracketedBinder| {$p : Type}))
+    for wanted in classes do
+      binders := binders.push (← `(bracketedBinder| [$(mkCIdent wanted) $p]))
+  return (fun last => mkIdent (`_root_ ++ info.name ++ last), named, binders)
+open Lean Meta Elab Command in
+def derived (type wanted : Name) : CommandElabM Bool := do
+  let some (.inductInfo info) := (← getEnv).find? type | return true
+  if info.type.getForallBody.isProp || (wanted == ``Plausible.Arbitrary && info.numNested != 0) then
+    return true
+  let recursive := info.isRec && wanted == ``Plausible.Arbitrary
+  let (own, named, binders) ← header info [wanted]
+  let plain := info.numParams == 0 && info.numIndices == 0
+  let has (wanted : Name) : CommandElabM Bool := do
+    unless plain do return false
+    return (← liftTermElabM do synthInstance? (← mkAppM wanted #[mkConst type])).isSome
+  if recursive && info.all.length > 1 then
+    if (← has wanted) && !(← has ``Plausible.ArbitraryFueled) then return true
+    return ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
+      Plausible.Arbitrary $named := ⟨throw Plausible.Gen.genericFailure⟩))
+  let before ← get
+  let mut done ← has wanted
+  unless done do
+    let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
+    done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
+  if done && recursive then
+    let bounded ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
+      Plausible.Arbitrary $named := ⟨do
+        Plausible.Gen.resize (fun size => min 16 (size / 2 + 1)) do
+          Plausible.ArbitraryFueled.arbitraryFueled (Nat.log2 (← Plausible.Gen.getSize))⟩))
+    unless bounded do set before
+  return done
+open Lean Meta Elab Command in
+def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
+  let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
+  let (whole, parts) ← fieldwise info (← `(Edges.edges)) #[fun _ => `(default)]
+  let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
+  discard <| tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
+    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← besideOf info),
+      $(← fieldPasses info named) ($(← besideOf info) : List $named).length⟩))
+open Lean Meta Elab Command in
+def seedType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
+  let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
+  let (_, parts) ← fieldwise info (← `(Seeded.alone seeds)) #[fun k => `(neighbour seeds $(quote k))]
+  let alone ← if round == 0 || !info.isRec then `((List.flatten [$parts,*]).flatten) else do
+    let types := (← constructors info).flatMap fun made => (fieldTypes made).map unwrapped
+    let groups : Array Term := (types.map fun type => quote (types.idxOf type)).toArray
+    `(Seeded.alone (α := $named) seeds ++
+      let nested := share [$groups,*] (List.flatten [$parts,*])
+      if seeds.beside > 1 && (seeds.beside > Edges.passes (α := $named) ||
+        seeds.beside * nested.length > 2 * most) then [] else nested)
+  let (whole, parts) ← fieldwise info (← `(Seeded.seeded seeds))
+    #[fun _ => `(default), fun _ => `(pick 1 0), fun _ => `(pick 2 0)]
+  let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
+  discard <| tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
+    ⟨fun seeds => $alone,
+      fun seeds => (spread ([$whole,*] ++ List.flatten [$parts,*])).take most⟩))
+open Lean Meta Elab Command in
+elab \"#formal_derive \" id:ident : command => do
+  let function ← liftTermElabM do getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)
+  let (_, types) ← liftTermElabM do ownTypes function.type {} #[]
+  let mut missing := types.flatMap fun type =>
+    #[``Lean.ToJson, ``Inhabited, ``Plausible.Arbitrary].map ((type, ·))
+  for _ in types do
+    missing ← missing.filterM fun (type, wanted) => return !(← derived type wanted)
+  let without := missing.filterMap fun (type, wanted) =>
+    if wanted == ``Lean.ToJson then some type.toString else none
+  if let .forallE _ input output _ := function.type then
+    for side in [input, output] do
+      if side.hasLooseBVars then continue
+      if (← liftTermElabM do synthInstance? (← mkAppM ``Lean.ToJson #[side])).isNone then
+        let shown ← liftTermElabM (ppExpr side)
+        let named := if without.isEmpty then toString shown else \", \".intercalate without.toList
+        throwError \"formal cannot compare {id.getId}: Lean derives no JSON for {named}, as for a type that holds a function or a proof, or for mutual types when one of them also holds itself. Compare a function on a simpler type, or remove the code line. Write another name for a type with `abbrev`.\"
+  let env ← getEnv
+  let infos := types.filterMap fun type => match env.find? type with
+    | some (.inductInfo info) => if info.type.getForallBody.isProp then none else some info
+    | _ => none
+  let rounds := List.range (if infos.any (·.isRec) then 2 else 1)
+  for round in rounds do
+    for info in infos do edgeType info round
+  for round in rounds do
+    for info in infos do seedType info round
+end FormalDraw";
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
 open Lean Meta in
@@ -167,10 +421,12 @@ elab \"formal_numerals% \" id:ident : term => do
   let numbers := found.toList.eraseDups
   if numbers.length > 16 then logInfo m!\"formal-left-out {id.getId} {numbers.length - 16}\"
   return toExpr (numbers.take 16)
-def near (numbers : List Int) : List Int :=
+def near (numbers : List Int) (wide : Bool) : List Int :=
   let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
-  all.filter fun n => -9223372036854775808 ≤ n && n ≤ 18446744073709551615
+  if wide then all else all.filter fun n => -(2 ^ 63) ≤ n && n < 2 ^ 64
 end FormalDraw";
+
+const OWN_TYPES: &[&str] = &["inductive", "structure"];
 
 const MUTATION_IMPORT: &str = "FormalMutate";
 
@@ -206,6 +462,63 @@ scoped instance (priority := high) : Lean.ToJson Float := ⟨fun x => match Lean
 end FormalCompare";
 
 const FLOAT_MARK: &str = "formal-float:";
+
+fn reaches_a_bound(integers: &[&str], numbers: &[String]) -> bool {
+    let bounds: Vec<String> = integers
+        .iter()
+        .filter_map(|integer| Some((integer.get(..1)?, integer.get(1..)?.parse().ok()?)))
+        .flat_map(|(sign, bits): (&str, u32)| {
+            if sign == "u" {
+                vec![(u128::MAX >> (128 - bits)).to_string()]
+            } else {
+                vec![
+                    (i128::MIN >> (128 - bits)).to_string(),
+                    (i128::MAX >> (128 - bits)).to_string(),
+                ]
+            }
+        })
+        .collect();
+    numbers.iter().any(|number| bounds.contains(number))
+}
+
+fn integers_in(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::Number(number) if !number.is_f64() => vec![number.to_string()],
+        serde_json::Value::Array(items) => items.iter().flat_map(integers_in).collect(),
+        serde_json::Value::Object(fields) => fields.values().flat_map(integers_in).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn of_bits(float: f64) -> String {
+    format!("Float.ofBits {}", float.to_bits())
+}
+
+fn around(text: &str, code: &formal_code::Function) -> Vec<f64> {
+    let single = code.single.then(|| text.parse::<f32>().ok()).flatten();
+    let double = (code.double || !code.single)
+        .then(|| text.parse::<f64>().ok())
+        .flatten();
+    let single = single
+        .into_iter()
+        .flat_map(|float| [float.next_down(), float, float.next_up()].map(f64::from));
+    let double = double
+        .into_iter()
+        .flat_map(|float| [float.next_down(), float, float.next_up()]);
+    single.chain(double).collect()
+}
+
+fn names(source: &str, wanted: &[&str]) -> bool {
+    source
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|word| wanted.contains(&word))
+}
+
+fn type_helpers(source: &str) -> Vec<&'static str> {
+    let float = names(source, &["Float"]).then_some(FLOAT_HELPERS);
+    let own = names(source, OWN_TYPES).then_some(DERIVE_HELPERS);
+    float.into_iter().chain(own).collect()
+}
 
 fn from_lean<T: serde::de::DeserializeOwned>(printed: &str) -> serde_json::Result<T> {
     let mut value = serde_json::from_str(printed.trim_end())?;
@@ -2473,7 +2786,11 @@ impl LeanSpec {
         if self.has_valid(function) {
             helpers = format!("{helpers}\n{NUMERAL_HELPERS}");
         }
-        lean_spec_answers_key(&self.key_source(), &helpers, &command)
+        let source = self.key_source();
+        for helper in type_helpers(&source) {
+            helpers = format!("{helpers}\n{helper}");
+        }
+        lean_spec_answers_key(&source, &helpers, &command)
     }
 
     /// The cache key of a match of `function` with its code on `inputs`, when formal read the
@@ -2496,8 +2813,13 @@ impl LeanSpec {
         if !self.replay_lines(function).is_empty() {
             return format!("def _root_.{function}.formal_drawn := _root_.{function}.inputs");
         }
+        let derive = if names(&self.key_source(), OWN_TYPES) {
+            format!("open FormalCompare in #formal_derive {function}\n")
+        } else {
+            String::new()
+        };
         format!(
-            "open FormalCompare in def _root_.{function}.formal_drawn := \
+            "{derive}open FormalCompare in def _root_.{function}.formal_drawn := \
              FormalDraw.inputs _root_.{function}.inputs {DRAWS}{}{}",
             self.seeds(function),
             self.valid_filter(function)
@@ -2509,37 +2831,72 @@ impl LeanSpec {
             .compared
             .iter()
             .find(|compared| compared.function == function)
-            .and_then(|compared| compared.read.as_ref().ok());
+            .and_then(|compared| compared.read.as_ref().ok())
+            .map(|code| &code.function);
+        let on_floats = names(&self.key_source(), &["Float"]);
         let mut ints: Vec<i128> = Vec::new();
         let mut strings: Vec<String> = Vec::new();
+        let mut floats: Vec<String> = Vec::new();
         if let Some(code) = code {
-            for number in code.function.numbers.iter().take(SEEDS) {
-                for near in [number.checked_sub(1), Some(*number), number.checked_add(1)] {
-                    if let Some(near) = near.filter(|near| !ints.contains(near)) {
+            for number in code.numbers.iter().take(SEEDS) {
+                let near = [number.checked_sub(1), Some(*number), number.checked_add(1)];
+                let below = near.map(|near| near.and_then(i128::checked_neg));
+                for near in near.into_iter().chain(below).flatten() {
+                    if !ints.contains(&near) {
                         ints.push(near);
                     }
                 }
             }
             strings.extend(
-                code.function
-                    .strings
+                code.strings
                     .iter()
                     .take(SEEDS)
                     .map(|string| format!("\"{}\"", string.replace('"', "\\\""))),
             );
+            if on_floats {
+                floats.extend(
+                    code.floats
+                        .iter()
+                        .take(SEEDS)
+                        .flat_map(|float| around(float, code))
+                        .flat_map(|float| [float, -float])
+                        .filter(|float| float.is_finite())
+                        .map(of_bits),
+                );
+            }
         }
         let valid = self.draws_bounds(function);
-        if ints.is_empty() && strings.is_empty() && !valid {
+        if valid && on_floats {
+            let large = [2f64.powi(30), 2f64.powi(57)];
+            floats.extend(
+                large
+                    .into_iter()
+                    .flat_map(|float| [float, -float])
+                    .map(of_bits),
+            );
+        }
+        if ints.is_empty() && strings.is_empty() && floats.is_empty() && !valid {
             return String::new();
         }
         let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
         let numerals = if valid {
-            format!(" ++ FormalDraw.near (formal_numerals% _root_.{function}.valid)")
+            let wide = code.is_some_and(|code| code.wide);
+            format!(" ++ FormalDraw.near (formal_numerals% _root_.{function}.valid) {wide}")
         } else {
             String::new()
         };
+        let floats = if floats.is_empty() {
+            String::new()
+        } else {
+            format!(", floats := [{}]", floats.join(", "))
+        };
+        let single = if on_floats && code.is_some_and(|code| code.single && !code.double) {
+            ", single := true"
+        } else {
+            ""
+        };
         format!(
-            " (seeds := {{ ints := [{}]{numerals}, strings := [{}] }})",
+            " (seeds := {{ ints := [{}]{numerals}, strings := [{}]{floats}{single} }})",
             ints.join(", "),
             strings.join(", ")
         )
@@ -2574,9 +2931,10 @@ impl LeanSpec {
     /// Advice on the code of each compared function: why formal could not read it, each
     /// function of the same file it names that no spec function is compared with, and the
     /// fixed-width integer types it names when the spec defines no `<name>.valid` for it. A
-    /// function whose `<name>.valid` seeded no input gets advice that says so.
+    /// function whose `<name>.valid` seeded no input gets advice that says so, and so does one
+    /// whose inputs in `evaluated` reach no bound of those types.
     #[must_use]
-    pub fn code_advice(&self) -> Vec<Advice> {
+    pub fn code_advice(&self, evaluated: &[Evaluated]) -> Vec<Advice> {
         let mutable = self.mutable();
         let mut advice = Vec::new();
         for compared in &self.compared {
@@ -2623,6 +2981,23 @@ impl LeanSpec {
                                  for, and formal draws integer inputs at its bounds",
                                 code.function.integers.join(", "),
                                 formal_code::bare(&compared.function)
+                            ),
+                        });
+                    }
+                    let short = self.draws_bounds(&compared.function)
+                        && evaluated.iter().any(|evaluated| {
+                            let numbers: Vec<String> =
+                                evaluated.inputs.iter().flat_map(integers_in).collect();
+                            evaluated.function == compared.function
+                                && !numbers.is_empty()
+                                && !reaches_a_bound(&code.function.integers, &numbers)
+                        });
+                    if short && !code.function.integers.is_empty() {
+                        advice.push(Advice {
+                            subject: compared.function.clone(),
+                            said: format!(
+                                "code names {}, and no input reaches a bound of it",
+                                code.function.integers.join(", ")
                             ),
                         });
                     }
@@ -2710,6 +3085,11 @@ impl LeanSpec {
         );
         lines.push(blanked(spec, &spec_imports));
         lines.extend(COMPARE_HELPERS.map(str::to_string));
+        lines.extend(
+            type_helpers(&self.key_source())
+                .into_iter()
+                .map(str::to_string),
+        );
         if self
             .definitions
             .iter()
@@ -4753,7 +5133,7 @@ mod tests {
         );
         assert!(
             file.ends_with(
-                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Ring.wrap.valid), strings := [] }) |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
+                "def _root_.Ring.wrap.formal_drawn := FormalDraw.inputs _root_.Ring.wrap.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Ring.wrap.valid) false, strings := [] }) |>.filter fun input => decide (_root_.Ring.wrap.valid input)\n#formal_mutate Ring.wrap\n"
             ),
             "{file}"
         );
@@ -5455,7 +5835,7 @@ mod tests {
         );
         assert!(
             spec.evaluation(&["Small.small"]).contains(
-                "FormalDraw.inputs _root_.Small.small.inputs 100 (seeds := { ints := [59, 60, 61, 1, 2, 3], strings := [\"x\\\"y\"] })\n"
+                "FormalDraw.inputs _root_.Small.small.inputs 100 (seeds := { ints := [59, 60, 61, -59, -60, -61, 1, 2, 3, -1, -2, -3], strings := [\"x\\\"y\"] })\n"
             ),
             "{}",
             spec.evaluation(&["Small.small"])
@@ -5492,7 +5872,7 @@ mod tests {
                 &[("src/small.py", "def small(n):\n    return n < 60\n")],
             );
             assert_eq!(
-                spec.code_advice(),
+                spec.code_advice(&[]),
                 [Advice {
                     subject: "Small.small".to_string(),
                     said: format!(
@@ -5509,7 +5889,7 @@ mod tests {
         let helped = "def half(n):\n    return n // 2\n\n\ndef small(n):\n    return half(n) < 9\n";
         let spec = in_directory(&dir, SMALL, &[("src/small.py", helped)]);
         assert_eq!(
-            spec.code_advice(),
+            spec.code_advice(&[]),
             [Advice {
                 subject: "Small.small".to_string(),
                 said: "code uses half from the same file, which no spec function is compared with"
@@ -5522,12 +5902,12 @@ mod tests {
         );
         let dir = TempDir::new().expect("a temporary directory");
         assert_eq!(
-            in_directory(&dir, &both, &[("src/small.py", helped)]).code_advice(),
+            in_directory(&dir, &both, &[("src/small.py", helped)]).code_advice(&[]),
             []
         );
         let dir = TempDir::new().expect("a temporary directory");
         assert_eq!(
-            in_directory(&dir, SMALL, &[]).code_advice(),
+            in_directory(&dir, SMALL, &[]).code_advice(&[]),
             [Advice {
                 subject: "Small.small".to_string(),
                 said: "code not read: no file src/small.py next to the spec or above it"
@@ -5545,7 +5925,7 @@ mod tests {
         )];
         let dir = TempDir::new().expect("a temporary directory");
         assert_eq!(
-            in_directory(&dir, &rust, &code).code_advice(),
+            in_directory(&dir, &rust, &code).code_advice(&[]),
             [Advice {
                 subject: "Small.small".to_string(),
                 said: "code names i64: define small.valid with the inputs the model holds for, \
@@ -5558,7 +5938,23 @@ mod tests {
             "def small.valid (n : Int) : Bool := n < 9223372036854775808\n\ndef below",
         );
         let dir = TempDir::new().expect("a temporary directory");
-        assert_eq!(in_directory(&dir, &bounded, &code).code_advice(), []);
+        let bounded_spec = in_directory(&dir, &bounded, &code);
+        let on = |inputs: serde_json::Value| {
+            let evaluated = Evaluated {
+                function: bounded_spec.compared[0].function.clone(),
+                code: String::new(),
+                inputs: inputs.as_array().expect("a list").clone(),
+                answers: Vec::new(),
+                same: None,
+                left_out: 0,
+            };
+            bounded_spec.code_advice(&[evaluated]).len()
+        };
+        assert_eq!(on(serde_json::json!([1, [{ "x": 99 }]])), 1);
+        assert_eq!(on(serde_json::json!([[{ "x": i64::MAX }]])), 0);
+        assert_eq!(on(serde_json::json!([i64::MIN])), 0);
+        assert_eq!(on(serde_json::json!(["text", 0.5])), 0);
+        assert_eq!(in_directory(&dir, &bounded, &code).code_advice(&[]), []);
     }
 
     #[test]
@@ -5572,7 +5968,7 @@ mod tests {
             "fn step(count: u32, reset: bool) -> u32 {\n    if reset { 0 } else { count + 1 }\n}\n",
         )];
         let dir = TempDir::new().expect("a temporary directory");
-        assert_eq!(in_directory(&dir, &machine, &code).code_advice(), []);
+        assert_eq!(in_directory(&dir, &machine, &code).code_advice(&[]), []);
     }
 
     #[test]
@@ -5709,7 +6105,7 @@ mod tests {
         .expect("it parses");
         let evaluation = spec.evaluation(&["Demo.twice"]);
         assert!(evaluation.contains(
-            "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid), strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
+            "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid) false, strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
         ));
         assert_ne!(
             spec.answers_key("Demo.twice"),
@@ -5794,6 +6190,22 @@ mod tests {
     }
 
     #[test]
+    fn a_spec_gets_only_the_helpers_its_types_need() {
+        for (spec, helpers) in [
+            ("def f (x : Float) : Bool := x < 1", vec![FLOAT_HELPERS]),
+            ("def f (x : Nat) : Nat := x -- not a Float", vec![]),
+            ("def f (x : Nat) : Nat := Floats.g x", vec![]),
+            (
+                "structure P where\n  x : Float",
+                vec![FLOAT_HELPERS, DERIVE_HELPERS],
+            ),
+            ("inductive S where\n  | dot", vec![DERIVE_HELPERS]),
+        ] {
+            assert_eq!(type_helpers(&without_comments(spec)), helpers, "{spec}");
+        }
+    }
+
+    #[test]
     fn each_line_lean_prints_gives_its_floats_as_numbers() {
         let half = bits(0.5);
         let number = serde_json::json!(0.5);
@@ -5860,7 +6272,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "e81b5ac99d3599bb9bc9e98ae0e43af8cb903568fe85fa5852fbe62ad432332e"
+            "0674d47c7fda78c752804d64db81745cfbb50df6751c87b2473913cbfb5a4dac"
         );
     }
 
