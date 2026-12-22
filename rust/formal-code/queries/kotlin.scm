@@ -13,4 +13,5 @@
 ((user_type (identifier) @int.u64) (#eq? @int.u64 "ULong"))
 ((user_type (identifier) @float.f32) (#eq? @float.f32 "Float"))
 ((user_type (identifier) @float.f64) (#eq? @float.f64 "Double"))
-((user_type (identifier) @unbounded) (#eq? @unbounded "BigInteger"))
+((user_type (identifier) @wide) (#eq? @wide "BigInteger"))
+(function_declaration (function_value_parameters) @parameters)

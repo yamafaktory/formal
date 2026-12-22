@@ -283,49 +283,122 @@ fn a_method_called_inside_a_macro_is_a_use() {
     );
 }
 
+const WIDE: &[(&str, &str, bool)] = &[
+    ("m.py", "def f(n):\n    return n\n", true),
+    ("m.rb", "def f(n)\n  n\nend\n", true),
+    ("m.ex", "defmodule M do\n  def f(n), do: n\nend\n", true),
+    ("m.hs", "f :: Integer -> Integer\nf n = n\n", true),
+    (
+        "m.hs",
+        "f :: Int -> Int\nf n = fromIntegral (fromIntegral n * 2 :: Integer)\n",
+        false,
+    ),
+    (
+        "M.java",
+        "class M { BigInteger f(BigInteger n, int e) { return n; } }",
+        true,
+    ),
+    (
+        "M.java",
+        "class M { long f(long n) { BigInteger x = BigInteger.valueOf(n); return 1; } }",
+        false,
+    ),
+    (
+        "m.kt",
+        "fun f(n: BigInteger): BigInteger { return n }",
+        true,
+    ),
+    (
+        "m.kt",
+        "fun f(n: Long): Long { val x: BigInteger = n.toBigInteger(); return 1 }",
+        false,
+    ),
+    ("m.scala", "def f(n: BigInt): BigInt = n", true),
+    ("m.scala", "def f(n: BigInteger): Long = 1", true),
+    (
+        "m.scala",
+        "def f(n: Long): Long = { val x: BigInt = n; 1 }",
+        false,
+    ),
+    (
+        "m.cs",
+        "class M { BigInteger f(BigInteger n) { return n; } }",
+        true,
+    ),
+    (
+        "m.cs",
+        "class M { long f(long n) { return (long)(BigInteger.Multiply(n, n) % 7); } }",
+        false,
+    ),
+    ("m.jl", "function f(n::BigInt)\n  n\nend", true),
+    (
+        "m.jl",
+        "function f(n::Int64)\n  Int64(BigInt(n) % 7)\nend",
+        false,
+    ),
+    ("m.jl", "f(n::BigInt) = n", true),
+    ("m.jl", "f(n::Int64) = Int64(BigInt(n) % 7)", false),
+    (
+        "m.go",
+        "package m\nfunc f(n *big.Int) *big.Int { return n }",
+        true,
+    ),
+    (
+        "m.go",
+        "package m\nfunc f(n int64) int64 { x := new(big.Int); return x.Int64() }",
+        false,
+    ),
+    ("m.dart", "BigInt f(BigInt n) { return n; }", true),
+    (
+        "m.dart",
+        "int f(int n) { BigInt x = BigInt.from(n); return 1; }",
+        false,
+    ),
+    ("m.rs", "fn f(n: BigUint, k: u32) -> BigUint { n }", true),
+    (
+        "m.rs",
+        "fn f(n: u64) -> u64 { let x: BigUint = n.into(); 1 }",
+        false,
+    ),
+    ("m.rs", "fn f(n: u128) -> u128 { n }", true),
+    (
+        "m.rs",
+        "fn f(a: u64, b: u64, m: u64) -> u64 { (a as u128 * b as u128 % m as u128) as u64 }",
+        false,
+    ),
+    ("m.c", "int64_t f(__int128 a) { return a; }", true),
+    (
+        "m.c",
+        "int64_t f(int64_t a) { return (__int128) a * a; }",
+        false,
+    ),
+    ("m.cpp", "mpz_class f(mpz_class n) { return n; }", true),
+    ("m.swift", "func f(n: BigInt) -> BigInt { return n }", true),
+    ("m.swift", "func f(n: Int128) -> Int128 { return n }", true),
+    (
+        "m.php",
+        "<?php function f(GMP $n): GMP { return $n; }",
+        true,
+    ),
+    ("m.ts", "function f(n: bigint): bigint { return n; }", true),
+    ("m.ts", "const f = (n: bigint): bigint => n;", true),
+    (
+        "m.ts",
+        "function f(n: number): number { const x: bigint = BigInt(n); return 1; }",
+        false,
+    ),
+    ("m.js", "function f(n) { return BigInt(n) * 2n; }", false),
+    ("m.rs", "fn f(n: Ticks) -> Ticks { n }", false),
+    ("m.lua", "function f(n) return n end", false),
+];
+
 #[test]
-fn only_a_language_whose_integers_have_no_bound_is_unbounded() {
-    for (file, source, unbounded) in [
-        ("m.py", "def f(n):\n    return n\n", true),
-        ("m.rb", "def f(n)\n  n\nend\n", true),
-        ("m.ex", "defmodule M do\n  def f(n), do: n\nend\n", true),
-        ("m.hs", "f :: Integer -> Integer\nf n = n\n", true),
-        ("m.hs", "f :: Int -> Int\nf n = n\n", false),
-        (
-            "M.java",
-            "class M { BigInteger f(BigInteger n) { return n; } }",
-            true,
-        ),
-        ("M.java", "class M { long f(long n) { return n; } }", false),
-        (
-            "m.kt",
-            "fun f(n: BigInteger): BigInteger { return n }",
-            true,
-        ),
-        ("m.scala", "def f(n: BigInt): BigInt = n", true),
-        (
-            "m.cs",
-            "class M { BigInteger f(BigInteger n) { return n; } }",
-            true,
-        ),
-        ("m.jl", "function f(n::BigInt)\n  n\nend", true),
-        (
-            "m.go",
-            "package m\nfunc f(n *big.Int) *big.Int { return n }",
-            true,
-        ),
-        ("m.dart", "BigInt f(BigInt n) { return n; }", true),
-        ("m.rs", "fn f(n: BigUint) -> BigUint { n }", true),
-        ("m.ts", "function f(n: bigint): bigint { return n; }", true),
-        ("m.js", "function f(n) { return n * 2n; }", true),
-        ("m.rs", "fn f(n: Ticks) -> Ticks { n }", false),
-        ("m.js", "function f(n) { return n; }", false),
-        ("m.lua", "function f(n) return n end", false),
-    ] {
+fn only_a_parameter_of_a_big_integer_type_is_wide() {
+    for (file, source, wide) in WIDE {
         assert_eq!(
-            read(file, source, "f").expect("it reads").unbounded,
-            unbounded,
-            "{file}"
+            read(file, source, "f").expect("it reads").wide,
+            *wide,
+            "{file} {source}"
         );
     }
 }

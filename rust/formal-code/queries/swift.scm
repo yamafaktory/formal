@@ -15,3 +15,5 @@
 ((type_identifier) @int.u128 (#eq? @int.u128 "UInt128"))
 ((type_identifier) @float.f32 (#eq? @float.f32 "Float"))
 ((type_identifier) @float.f64 (#eq? @float.f64 "Double"))
+(function_declaration (parameter) @parameters)
+((type_identifier) @wide (#eq? @wide "BigInt"))

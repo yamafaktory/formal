@@ -17,4 +17,7 @@
 ((identifier) @int.u128 (#eq? @int.u128 "UInt128"))
 ((predefined_type) @float.f32 (#eq? @float.f32 "float"))
 ((predefined_type) @float.f64 (#eq? @float.f64 "double"))
-((identifier) @unbounded (#eq? @unbounded "BigInteger"))
+((identifier) @wide (#eq? @wide "BigInteger"))
+(method_declaration parameters: (_) @parameters)
+(local_function_statement parameters: (_) @parameters)
+(constructor_declaration parameters: (_) @parameters)

@@ -1079,6 +1079,80 @@ fn a_constant_meets_a_neighbour_whose_fields_are_not_the_default() {
 }
 
 #[test]
+fn a_mutual_type_and_one_with_its_own_generator_stay_finite() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "import Plausible\n\nnamespace G\n\nmutual\ninductive Ex where\n  | num (n : Int)\n  | call (g : Group)\ninductive Group where\n  | mk (a b c : Ex)\nend\n\ninductive Tree where\n  | leaf (n : Int)\n  | node (l r : Tree)\n  deriving Plausible.Arbitrary\n\n/-- code: m.rs ex -/\ndef ex (e : Ex) : Int := match e with | .num n => n | _ => 0\n\ndef ex.inputs : List Ex := []\n\n/-- code: m.rs tree -/\ndef tree (t : Tree) : Int := match t with | .leaf n => n | _ => 0\n\ndef tree.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend G\n",
+        "fn ex(n: i64) -> i64 { n + 700 }\nfn tree(n: i64) -> i64 { n + 700 }\n",
+    );
+    let [ex, tree] = &inputs[..] else {
+        panic!("two functions are evaluated");
+    };
+    assert!(ex.iter().any(|e| e["num"]["n"] == 701));
+    assert!(tree.iter().any(|t| t["leaf"]["n"] == 701));
+    assert!(tree.iter().any(|t| t["node"]["l"]["node"].is_object()));
+}
+
+#[test]
+fn many_constructors_leave_room_for_a_constant_next_to_a_neighbour() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constructors: Vec<String> = (1..=21).map(|k| format!("  | c{k} (x y : Int)")).collect();
+    let constructors = constructors.join("\n");
+    let sum: Vec<String> = (1..=16).map(|k| (k * 1100).to_string()).collect();
+    let sum = sum.join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace C\n\ninductive K where\n{constructors}\n\n/-- code: m.rs f -/\ndef f (k : K) : Int := match k with | .c1 x _ => x | _ => 0\n\ndef f.inputs : List K := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend C\n"
+        ),
+        &format!("fn f(a: i64) -> i64 {{ a + {sum} }}\n"),
+    );
+    for k in 1..=21 {
+        let name = format!("c{k}");
+        assert!(
+            inputs[0]
+                .iter()
+                .any(|i| i[&name]["x"] == 1100 && i[&name]["y"] == 1),
+            "{name}"
+        );
+        assert!(
+            inputs[0]
+                .iter()
+                .any(|i| i[&name]["y"] == 1100 && i[&name]["x"] == 1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_neighbour_has_no_default_part_whatever_the_types_of_its_fields() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace A\n\nstructure Range where\n  start : Int\n  tag : Array Int\n  step : Int\n\nstructure Req where\n  r : Range\n  x : Int\n\n/-- code: m.rs f -/\ndef f (q : Req) : Bool := q.x < 700\n\ndef f.valid (q : Req) : Bool := q.r.start != 0 && q.r.step != 0\n\ndef f.inputs : List Req := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend A\n",
+        "fn f(x: i64) -> bool { x < 700 }\n",
+    );
+    assert!(inputs[0].iter().any(|q| q["x"] == 700));
+    let pairs = inputs_of(
+        &runner,
+        "namespace B\n\n/-- code: m.rs f -/\ndef f (q : (Int × Int) × Int) : Bool := q.2 < 700\n\ndef f.valid (q : (Int × Int) × Int) : Bool := q.1.1 != 0 && q.1.2 != 0\n\ndef f.inputs : List ((Int × Int) × Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend B\n",
+        "fn f(x: i64) -> bool { x < 700 }\n",
+    );
+    assert!(
+        pairs[0].iter().any(|q| q[1] == 700 || q[1][1] == 700),
+        "{:?}",
+        pairs[0]
+    );
+}
+
+#[test]
 fn a_type_lean_derives_no_json_for_is_refused_by_name() {
     let Some(runner) = runner() else {
         return;

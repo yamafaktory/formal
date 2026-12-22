@@ -25,3 +25,5 @@
 ((sized_type_specifier) @int.u128 (#match? @int.u128 "unsigned") (#match? @int.u128 "__int128"))
 ((primitive_type) @float.f32 (#eq? @float.f32 "float"))
 ((primitive_type) @float.f64 (#eq? @float.f64 "double"))
+(function_definition declarator: (function_declarator parameters: (_) @parameters))
+(function_definition declarator: (pointer_declarator declarator: (function_declarator parameters: (_) @parameters)))

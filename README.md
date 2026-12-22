@@ -578,8 +578,13 @@ integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, becaus
 them. A number that `valid` computes from its input is not one. **formal** reads the first 16
 numbers, and `formal check` says when there are more. **formal** draws no such input
 below −2^63 or above 2^64 − 1 unless it knows that the code can read one. Python, Ruby and Elixir
-can. In another language, the function must name a 128 bit type or a big integer type, such as
-`BigInteger`, `bigint` or Haskell's `Integer`.
+can. In another language, a parameter must name a 128 bit type or one of these types:
+
+- `BigInteger` in Java, Kotlin, C# and Scala, and `BigInt` in Scala, Swift, Dart, Julia and Rust
+- `BigUint` in Rust, `big.Int` in Go, `bigint` in TypeScript, and `mpz_class` in C++
+- `Integer` and `Natural` in Haskell, `Z.t` in OCaml, and `GMP` in PHP
+
+For any other code, such as JavaScript on `BigInt`, list the larger inputs in `<name>.inputs`.
 
 A model that recurses up to a bound can crash Lean there, or run out of time. **formal** then
 draws the function's inputs without its bounds, and `formal check` prints

@@ -15,4 +15,5 @@
 ((name) @int.u64 (#any-of? @int.u64 "Word64" "Word"))
 ((name) @float.f32 (#eq? @float.f32 "Float"))
 ((name) @float.f64 (#eq? @float.f64 "Double"))
-((name) @unbounded (#any-of? @unbounded "Integer" "Natural"))
+((name) @wide (#any-of? @wide "Integer" "Natural"))
+(function parameter: (_) @parameters)

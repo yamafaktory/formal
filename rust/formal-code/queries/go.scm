@@ -15,4 +15,6 @@
 ((type_identifier) @int.u64 (#any-of? @int.u64 "uint64" "uint" "uintptr"))
 ((type_identifier) @float.f32 (#eq? @float.f32 "float32"))
 ((type_identifier) @float.f64 (#eq? @float.f64 "float64"))
-((qualified_type) @unbounded (#eq? @unbounded "big.Int"))
+((qualified_type) @wide (#eq? @wide "big.Int"))
+(function_declaration parameters: (_) @parameters)
+(method_declaration parameters: (_) @parameters)

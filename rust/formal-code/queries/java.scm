@@ -11,4 +11,6 @@
 ((integral_type) @int.u16 (#eq? @int.u16 "char"))
 ((floating_point_type) @float.f32 (#eq? @float.f32 "float"))
 ((floating_point_type) @float.f64 (#eq? @float.f64 "double"))
-((type_identifier) @unbounded (#eq? @unbounded "BigInteger"))
+((type_identifier) @wide (#eq? @wide "BigInteger"))
+(method_declaration parameters: (_) @parameters)
+(constructor_declaration parameters: (_) @parameters)

@@ -8,4 +8,4 @@
 (identifier) @use
 [(integer) (float)] @number
 (quoted_content) @string
-(call) @unbounded
+(call) @parameters @wide

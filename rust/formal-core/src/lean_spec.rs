@@ -66,21 +66,30 @@ const POOL: u32 = 1_000;
 const DRAW_HELPERS: &str = "namespace FormalDraw
 class Edges (α : Type) where
   edges : List α
-instance (priority := low) {α : Type} : Edges α := ⟨[]⟩
-instance : Edges Nat := ⟨[0, 1, 2]⟩
-instance : Edges Int := ⟨[0, 1, -1, 2, -2]⟩
-instance : Edges Bool := ⟨[false, true]⟩
-instance : Edges Char := ⟨['a', ' ', '\\t', '\\n', 'é', '😀']⟩
-instance : Edges String := ⟨[\"\", \" \", \"a\\n\", \"é\", \"😀\"]⟩
-instance {α : Type} [Edges α] : Edges (List α) := ⟨[] :: (Edges.edges (α := α)).map ([·])⟩
-instance {α : Type} [Edges α] : Edges (Option α) := ⟨none :: (Edges.edges (α := α)).map some⟩
+  other : Option α := edges[1]?
+instance (priority := low) {α : Type} : Edges α := { edges := [] }
+def other {α : Type} [Edges α] [Inhabited α] : α := (Edges.other (α := α)).getD default
+instance : Edges Nat := { edges := [0, 1, 2] }
+instance : Edges Int := { edges := [0, 1, -1, 2, -2] }
+instance : Edges Bool := { edges := [false, true] }
+instance : Edges Char := { edges := ['a', ' ', '\\t', '\\n', 'é', '😀'] }
+instance : Edges String := { edges := [\"\", \" \", \"a\\n\", \"é\", \"😀\"] }
+instance {α : Type} [Edges α] : Edges (List α) :=
+  ⟨[] :: (Edges.edges (α := α)).map ([·]), (Edges.other (α := α)).map ([·])⟩
+instance {α : Type} [Edges α] : Edges (Array α) :=
+  ⟨(Edges.edges (α := List α)).map List.toArray, (Edges.other (α := List α)).map List.toArray⟩
+instance {α : Type} [Edges α] : Edges (Option α) :=
+  ⟨none :: (Edges.edges (α := α)).map some, (Edges.other (α := α)).map some⟩
 instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Edges (α × β) :=
-  ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·))⟩
+  ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·)),
+    some (other, other)⟩
 structure Seeds where
   ints : List Int := []
   strings : List String := []
   floats : List Float := []
   single : Bool := false
+  beside : Bool := false
+def neighbour {α : Type} [Edges α] [Inhabited α] (s : Seeds) : α := if s.beside then other else default
 class Seeded (α : Type) where
   alone : Seeds → List α
   seeded : Seeds → List α := alone
@@ -93,6 +102,9 @@ instance : Seeded Char :=
   { alone := fun s => s.strings.filterMap fun t => if t.length == 1 then t.toList.head? else none }
 instance {α : Type} [Seeded α] : Seeded (List α) :=
   ⟨fun s => (Seeded.alone s).map ([·]), fun s => (Seeded.seeded s).map ([·])⟩
+instance {α : Type} [Seeded α] : Seeded (Array α) :=
+  ⟨fun s => (Seeded.alone (α := List α) s).map List.toArray,
+    fun s => (Seeded.seeded (α := List α) s).map List.toArray⟩
 instance : Seeded (List Char) := { alone := fun s => s.strings.map String.toList }
 instance {α : Type} [Seeded α] : Seeded (Option α) :=
   ⟨fun s => (Seeded.alone s).map some, fun s => (Seeded.seeded s).map some⟩
@@ -103,12 +115,11 @@ def spread {α : Type} (lists : List (List α)) : List α :=
   (List.range longest).flatMap fun i => arrays.filterMap (·[i]?)
 instance {α β : Type} [Seeded α] [Seeded β] [Edges α] [Edges β] [Inhabited α] [Inhabited β] :
     Seeded (α × β) :=
-  let alone s := spread [(Seeded.alone (α := α) s).map ((·, default)),
-    (Seeded.alone (α := β) s).map ((default, ·))]
-  ⟨alone, fun s =>
+  ⟨fun s => (Seeded.alone (α := α) s).map ((·, neighbour s)) ++
+      (Seeded.alone (α := β) s).map ((neighbour s, ·)), fun s =>
     let (as, bs) := (Seeded.seeded (α := α) s, Seeded.seeded (α := β) s)
     let (left, right) := (default :: Edges.edges (α := α), default :: Edges.edges (α := β))
-    alone s ++ (spread [spread (right.map fun b => as.map ((·, b))),
+    (spread [spread (right.map fun b => as.map ((·, b))),
       spread (left.map fun a => bs.map ((a, ·)))]).take most⟩
 class Draw (α : Type) where
   draw : Nat → Nat → List α
@@ -120,7 +131,8 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   | Except.error _ => none⟩
 def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let all := listed ++ Edges.edges ++ Seeded.seeded seeds ++ Draw.draw n size
+  let alone := Seeded.alone seeds ++ Seeded.alone { seeds with beside := true }
+  let all := listed ++ Edges.edges ++ alone ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
@@ -146,7 +158,7 @@ end FormalDraw";
 const COMPARE_HELPERS: [&str; 2] = [ENCODING, DRAW_HELPERS];
 
 const FLOAT_HELPERS: &str = "namespace FormalDraw
-instance : Edges Float := ⟨[0, 1, -1, 0.5, 2]⟩
+instance : Edges Float := { edges := [0, 1, -1, 0.5, 2] }
 instance : Seeded Float := { alone := fun s => s.floats ++ s.ints.map fun i =>
   if s.single then (Float.ofInt i).toFloat32.toFloat else Float.ofInt i }
 def between : Plausible.Gen Float := do
@@ -163,8 +175,8 @@ instance (priority := low) : Plausible.Arbitrary Float := ⟨do
 end FormalDraw";
 
 const DERIVE_HELPERS: &str = "namespace FormalDraw
-def applied {α β : Type} (fs : List (α → β)) (xs : List α) : List β :=
-  let (fs, xs) := (fs.toArray, xs.toArray)
+def applied {α β : Type} [Inhabited α] (fs : List (α → β)) (xs : List α) : List β :=
+  let (fs, xs) := (fs.toArray, if xs.isEmpty then #[default] else xs.toArray)
   (List.range (max fs.size xs.size)).filterMap fun i =>
     (fs[i % fs.size]?).bind fun f => (xs[i % xs.size]?).map f
 open Lean Meta in
@@ -183,8 +195,6 @@ partial def ownTypes (e : Expr) (seen : NameSet) (found : Array Name) : MetaM (N
     | some (.defnInfo info) => (seen, found) ← ownTypes info.value seen found
     | _ => pure ()
   return (seen, found)
-def edge {α : Type} [Edges α] [Inhabited α] (k : Nat) : α :=
-  if k == 0 then default else (Edges.edges (α := α))[k]?.getD default
 open Lean Elab Command in
 def tried (command : Syntax) : CommandElabM Bool := do
   let before ← get
@@ -196,25 +206,31 @@ def tried (command : Syntax) : CommandElabM Bool := do
   if failed then set before else modify ({ · with messages := before.messages })
   return !failed
 open Lean Meta Elab Command in
-def fieldwise (type : Name) (source : Term) (others : List Nat) : CommandElabM Term := do
+def fieldwise (type : Name) (source : Term) (others : Array Term) :
+    CommandElabM (Array Term × Array Term) := do
   let mut whole : Array Term := #[]
   let mut parts : Array Term := #[]
   let some (.inductInfo info) := (← getEnv).find? type | throwError \"not a type\"
   for constructor in info.ctors do
     let some (.ctorInfo made) := (← getEnv).find? constructor | throwError \"not a constructor\"
     let make := mkCIdent constructor
-    if made.numFields == 0 then
-      whole := whole.push (← `([$make]))
-      continue
     for at_ in List.range made.numFields do
       for other in others do
         let arguments ← (Array.range made.numFields).mapM fun k =>
-          if k == at_ then `(x) else `(edge $(quote other))
+          if k == at_ then `(x) else pure other
         parts := parts.push (← `(($source).map fun x => $make $arguments*))
-    let mut together ← `(($source).map $make)
-    for _ in List.range (made.numFields - 1) do together ← `(applied $together $source)
+    let mut together ← `([$make])
+    for _ in List.range made.numFields do together ← `(applied $together $source)
     whole := whole.push together
-  `(List.flatten [$whole,*] ++ spread [$parts,*])
+  return (whole, parts)
+open Lean Meta Elab Command in
+def otherOf (info : InductiveVal) : CommandElabM Term := do
+  let mut made : Array ConstructorVal := #[]
+  for constructor in info.ctors do
+    if let some (.ctorInfo one) := (← getEnv).find? constructor then made := made.push one
+  let some one := (made.find? (·.numFields != 0)).orElse fun _ => made[1]? | `(none)
+  let arguments ← (Array.range one.numFields).mapM fun _ => `(other)
+  `(some ($(mkCIdent one.name) $arguments*))
 open Lean Meta Elab Command in
 def header (info : InductiveVal) (classes : List Name) :
     CommandElabM ((Name → Ident) × Term × Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) := do
@@ -232,14 +248,19 @@ def derived (type wanted : Name) : CommandElabM Bool := do
   let some (.inductInfo info) := (← getEnv).find? type | return true
   if info.type.getForallBody.isProp || (wanted == ``Plausible.Arbitrary && info.numNested != 0) then
     return true
-  if info.numParams == 0 && info.numIndices == 0 then
-    if (← liftTermElabM do synthInstance? (← mkAppM wanted #[mkConst type])).isSome then
-      return true
-  let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
+  let recursive := info.isRec && wanted == ``Plausible.Arbitrary
+  let (own, named, binders) ← header info [wanted]
+  if recursive && info.all.length > 1 then
+    return ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
+      Plausible.Arbitrary $named := ⟨throw Plausible.Gen.genericFailure⟩))
   let before ← get
-  let done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
-  if done && info.isRec && wanted == ``Plausible.Arbitrary then
-    let (own, named, binders) ← header info [wanted]
+  let mut done := false
+  if info.numParams == 0 && info.numIndices == 0 then
+    done := (← liftTermElabM do synthInstance? (← mkAppM wanted #[mkConst type])).isSome
+  unless done do
+    let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
+    done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
+  if done && recursive then
     let bounded ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
       Plausible.Arbitrary $named := ⟨do
         Plausible.ArbitraryFueled.arbitraryFueled (min 5 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
@@ -250,14 +271,17 @@ def seedType (type : Name) : CommandElabM Unit := do
   let some (.inductInfo info) := (← getEnv).find? type | return
   if info.type.getForallBody.isProp then return
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
-  let edges ← fieldwise type (← `(Edges.edges)) [0]
+  let (zero, one) := (← `(default), ← `(other))
+  let (whole, parts) ← fieldwise type (← `(Edges.edges)) #[zero]
+  let lists := whole ++ parts
   for name in if info.isRec then [`formalEdges, `formalDeeperEdges] else [`formalEdges] do
     discard <| tried (← `(instance $(own name):ident $binders* : Edges $named :=
-      ⟨($edges).take most⟩))
-  let alone ← fieldwise type (← `(Seeded.alone seeds)) [0]
-  let seeded ← fieldwise type (← `(Seeded.seeded seeds)) [0, 1]
+      ⟨(spread [$lists,*]).take most, $(← otherOf info)⟩))
+  let (_, alone) ← fieldwise type (← `(Seeded.alone seeds)) #[← `(neighbour seeds)]
+  let (whole, parts) ← fieldwise type (← `(Seeded.seeded seeds)) #[zero, one]
+  let lists := whole ++ parts
   discard <| tried (← `(instance $(own `formalSeeded):ident $binders* : Seeded $named :=
-    ⟨fun seeds => $alone, fun seeds => $alone ++ ($seeded).take most⟩))
+    ⟨fun seeds => List.flatten [$alone,*], fun seeds => (spread [$lists,*]).take most⟩))
 open Lean Meta Elab Command in
 elab \"#formal_derive \" id:ident : command => do
   let function ← liftTermElabM do getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)
@@ -274,7 +298,7 @@ elab \"#formal_derive \" id:ident : command => do
       if (← liftTermElabM do synthInstance? (← mkAppM ``Lean.ToJson #[side])).isNone then
         let shown ← liftTermElabM (ppExpr side)
         let named := if without.isEmpty then toString shown else \", \".intercalate without.toList
-        throwError \"formal cannot compare {id.getId}: Lean derives no JSON for {named}, as for each type that holds a function or a proof. Compare a function on a simpler type, or remove the code line. Write another name for a type with `abbrev`.\"
+        throwError \"formal cannot compare {id.getId}: Lean derives no JSON for {named}, as for a type that holds a function or a proof, or for mutual types when one of them also holds itself. Compare a function on a simpler type, or remove the code line. Write another name for a type with `abbrev`.\"
   for type in types do seedType type
 end FormalDraw";
 
@@ -2776,9 +2800,7 @@ impl LeanSpec {
         }
         let ints: Vec<String> = ints.iter().map(ToString::to_string).collect();
         let numerals = if valid {
-            let wide = code.is_some_and(|code| {
-                code.unbounded || code.integers.iter().any(|width| width.ends_with("128"))
-            });
+            let wide = code.is_some_and(|code| code.wide);
             format!(" ++ FormalDraw.near (formal_numerals% _root_.{function}.valid) {wide}")
         } else {
             String::new()
@@ -6170,7 +6192,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "d4aa5908167f464ae8f80087332ede0edd5e9fed53417d0822ce95066056233b"
+            "42ebcd97d2358943a4bd6782a67f0f50a61c54b6d88a34fc51912a8e25564432"
         );
     }
 

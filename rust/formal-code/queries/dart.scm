@@ -8,4 +8,5 @@
 (template_chars_double) @string
 (template_chars_single) @string
 ((type_identifier) @int.i64 (#eq? @int.i64 "int"))
-((type_identifier) @unbounded (#eq? @unbounded "BigInt"))
+((type_identifier) @wide (#eq? @wide "BigInt"))
+(function_signature (formal_parameter_list) @parameters)

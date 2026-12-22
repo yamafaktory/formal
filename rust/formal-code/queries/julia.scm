@@ -17,4 +17,7 @@
 ((identifier) @int.u128 (#eq? @int.u128 "UInt128"))
 ((identifier) @float.f32 (#eq? @float.f32 "Float32"))
 ((identifier) @float.f64 (#eq? @float.f64 "Float64"))
-((identifier) @unbounded (#eq? @unbounded "BigInt"))
+((identifier) @wide (#eq? @wide "BigInt"))
+(function_definition (signature (call_expression (argument_list) @parameters)))
+(function_definition (signature (typed_expression (call_expression (argument_list) @parameters))))
+(assignment . (call_expression (argument_list) @parameters))

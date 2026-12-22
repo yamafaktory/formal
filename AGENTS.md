@@ -197,16 +197,21 @@ drawn inputs (`FormalDraw.Seeds`). The integer numerals of `<name>.valid`, and o
 functions it calls, seed them too: `formal_numerals%` reads them from the elaborated definition.
 It evaluates each closed term of type `Nat` or `Int`, so `2 ^ 63` is a numeral. It keeps the
 first 16 and logs how many it left out (`Evaluated::left_out`). It draws none
-past 64 bits unless the code names a 128 bit type, or its query captures the function or a type in
-it as `@unbounded`. Other code, and code formal could not read, may not hold them. A spec that names `Float` gets
+past 64 bits unless a parameter of the code names a 128 bit type, or a type its query captures as
+`@wide` (`Function::wide`). A query captures the parameters of each function as `@parameters`,
+because a big integer in the body says nothing about what a caller can pass. Other code, and code
+formal could not read, may not hold such an input. A spec that names `Float` gets
 `FLOAT_HELPERS`, which draw floats, and the keys of other specs stay where they were. A spec that
 defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what the comparison needs
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
 fields, and draws a recursive type to a depth of 5: `formalArbitrary` bounds the generator of the
-type before a type that holds it derives its own. A type that recurses through another, such as
-a list, gets edges and seeds but no drawn value, because Plausible's generator does not stop there.
+type before a type that holds it derives its own. A type that recurses through a list or through
+a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
+there.
 It refuses a function on a type that gets no JSON, and names the type. `Seeded.alone` puts each seed
-in each position next to defaults, and nothing caps that list. `Seeded.seeded` adds combinations,
+in each position, first next to defaults and then next to `Edges.other` values
+(`Seeds.beside`), and nothing caps those lists. `Edges.other` is a value of a type with no default
+part, so that a `valid` that refuses the defaults keeps some of them. `Seeded.seeded` adds combinations,
 which `FormalDraw.spread` takes in turn from each position and `FormalDraw.most` caps, so no position
 loses its seeds to an earlier one. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a

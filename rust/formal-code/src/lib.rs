@@ -106,8 +106,8 @@ pub struct Function {
     /// The fixed-width integer types it names, such as `i64` or `u32`, in the order they first
     /// appear.
     pub integers: Vec<&'static str>,
-    /// Whether the integers of its language have no bound.
-    pub unbounded: bool,
+    /// Whether a parameter names a type that holds integers past 64 bits.
+    pub wide: bool,
 }
 
 /// Why formal could not read a function.
@@ -169,7 +169,7 @@ pub fn read(file: &str, source: &str, name: &str) -> Result<Function, Unread> {
                 .filter(|(at, _)| within(at))
                 .filter_map(|(_, text)| float(text)),
         ),
-        unbounded: found.unbounded.iter().any(within),
+        wide: found.takes_wide(&ranges),
         single: found.singles.iter().any(within),
         double: found.doubles.iter().any(within),
         strings: unique(
@@ -218,7 +218,8 @@ struct Found<'a> {
     numbers: Vec<(Range<usize>, String)>,
     singles: Vec<Range<usize>>,
     doubles: Vec<Range<usize>>,
-    unbounded: Vec<Range<usize>>,
+    wide: Vec<Range<usize>>,
+    parameters: Vec<Range<usize>>,
     strings: Vec<(Range<usize>, String)>,
     integers: Vec<(Range<usize>, &'static str)>,
 }
@@ -230,6 +231,17 @@ impl<'a> Found<'a> {
             .filter(|(defined, _)| *defined == name)
             .map(|(_, range)| range.clone())
             .collect()
+    }
+
+    fn takes_wide(&self, ranges: &[Range<usize>]) -> bool {
+        self.parameters.iter().any(|parameters| {
+            ranges.iter().any(|range| {
+                holds(range, parameters)
+                    && !self.definitions.iter().any(|(_, inner)| {
+                        inner != range && holds(range, inner) && holds(inner, parameters)
+                    })
+            }) && self.wide.iter().any(|wide| holds(parameters, wide))
+        })
     }
 
     fn uses_of(&self, name: &str) -> Vec<&'a str> {
@@ -250,6 +262,10 @@ impl<'a> Found<'a> {
     }
 }
 
+fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
 fn found(index: usize, source: &str) -> Option<Found<'_>> {
     let mut parser = Parser::new();
     parser.set_language(&(GRAMMARS[index].language)()).ok()?;
@@ -265,7 +281,8 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
         numbers: Vec::new(),
         singles: Vec::new(),
         doubles: Vec::new(),
-        unbounded: Vec::new(),
+        wide: Vec::new(),
+        parameters: Vec::new(),
         strings: Vec::new(),
         integers: Vec::new(),
     };
@@ -288,18 +305,20 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                 }
                 "number" => {
                     let language = GRAMMARS[index].name;
-                    match is_single(text(&range), language) {
+                    let number = text(&range).trim_start_matches('-').to_ascii_lowercase();
+                    match is_single(&number, language) {
                         Some(true) => found.singles.push(range.clone()),
                         Some(false) => found.doubles.push(range.clone()),
                         None => {}
                     }
                     found
                         .numbers
-                        .push((range.clone(), literal(text(&range), language)));
+                        .push((range.clone(), literal(&number, language)));
                 }
                 "float.f32" => found.singles.push(range),
                 "float.f64" => found.doubles.push(range),
-                "unbounded" => found.unbounded.push(range),
+                "wide" => found.wide.push(range),
+                "parameters" => found.parameters.push(range),
                 "string" => found
                     .strings
                     .push((range.clone(), text(&range).to_string())),
@@ -308,6 +327,9 @@ fn found(index: usize, source: &str) -> Option<Found<'_>> {
                     .push((range.clone(), unquoted(text(&range)).to_string())),
                 other => {
                     if let Some(width) = other.strip_prefix("int.") {
+                        if width.ends_with("128") {
+                            found.wide.push(range.clone());
+                        }
                         found.integers.push((range, width));
                     }
                 }
@@ -340,7 +362,6 @@ fn unique<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Vec<T> {
 }
 
 fn literal(text: &str, language: &str) -> String {
-    let text = text.trim_start_matches('-').to_ascii_lowercase();
     match language {
         "fortran" => text.split('_').next().unwrap_or_default().replace('d', "e"),
         "julia" if !text.starts_with("0x") => text.replace('_', "").replace('f', "e"),
@@ -349,13 +370,12 @@ fn literal(text: &str, language: &str) -> String {
 }
 
 fn is_single(text: &str, language: &str) -> Option<bool> {
-    let text = text.trim_start_matches('-').to_ascii_lowercase();
     if text.starts_with("0x") {
         return None;
     }
     match language {
         "fortran" => {
-            let (number, kind) = text.split_once('_').unwrap_or((&text, "4"));
+            let (number, kind) = text.split_once('_').unwrap_or((text, "4"));
             number
                 .contains(['.', 'e', 'd'])
                 .then(|| !number.contains('d') && matches!(kind, "4" | "sp" | "real32"))
