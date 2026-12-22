@@ -1048,6 +1048,42 @@ fn a_search_draws_a_type_at_each_of_its_parameters() {
 }
 
 #[test]
+fn a_search_keeps_the_instances_a_spec_writes() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    holds_to_its_names(
+        &runner,
+        include_str!("../../../tests/fixtures/search/Instances.lean"),
+    );
+}
+
+#[test]
+fn a_condition_that_calls_itself_too_often_costs_no_other_property_its_search() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let text = "namespace Fib\n\ndef fib : Nat → Prop\n  | 0 => True\n  | 1 => True\n  | n + 2 => fib n ∧ fib (n + 1)\n\ndef fib_right : Prop := ∀ n : Nat, fib n\ndef sum_wrong : Prop := ∀ a b : Nat, a + b < 9\ndef len_wrong : Prop := ∀ l : List Nat, l.length < 3\ndef low_wrong : Prop := ∀ n : Nat, n < 60\n\nend Fib\n";
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Fib.lean");
+    fs::write(&path, text).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+    let search = spec.search(&ids);
+    let answers = read_search(&search, &runner.verify(&search.lean_code, None).said());
+    assert!(
+        matches!(&answers[0], Answer::Untested { said } if said.contains("too often")),
+        "{answers:?}"
+    );
+    assert!(
+        answers[1..]
+            .iter()
+            .all(|answer| matches!(answer, Answer::Refuted(_))),
+        "{answers:?}"
+    );
+}
+
+#[test]
 fn a_search_decides_a_match_and_the_equality_of_a_type_that_lists_itself() {
     let Some(runner) = runner() else {
         return;

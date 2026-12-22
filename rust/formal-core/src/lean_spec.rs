@@ -56,6 +56,8 @@ const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
 const TRACE_IMPORT: &str = "FormalTrace";
 const AID_IMPORT: &str = "FormalSearch";
+const COUNTED: &str = "#formal_counted";
+
 const SEARCHABLE: &str = "open scoped FormalRefute in #formal_searchable";
 
 const DRAW_IMPORT: &str = "Plausible";
@@ -3688,7 +3690,10 @@ impl LeanSpec {
             for id in &ids {
                 let weak = Self::weak_id(id, position);
                 let line = search_of(&weak, &format!("_root_.{weak}"));
-                lines.push(format!("#formal_direct {function} {id} {line}"));
+                lines.extend([
+                    COUNTED.to_string(),
+                    format!("#formal_direct {function} {id} {line}"),
+                ]);
                 searched.push((weak, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
             }
         }
@@ -4507,7 +4512,7 @@ impl LeanSpec {
         let mut lines = self.search_prelude(&[]);
         let mut searched = Vec::new();
         for (id, line) in commands {
-            lines.push(line);
+            lines.extend([COUNTED.to_string(), line]);
             searched.push((id, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
         }
         Search {

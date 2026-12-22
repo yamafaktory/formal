@@ -57,6 +57,22 @@ def has (cls type : Name) : CommandElabM Bool := liftTermElabM do
       withEach cls params.toList do return (← synthInstance? goal).isSome
   catch _ => return false
 
+open Command in
+def own (cls type : Name) : CommandElabM Bool := liftTermElabM do
+  let info ← getConstInfo type
+  forallTelescope (info.instantiateTypeLevelParams (info.levelParams.map fun _ => Level.zero))
+    fun params _ => do
+      let goal ← mkAppM cls #[mkAppN (mkConst type (info.levelParams.map fun _ => .zero)) params]
+      (← SynthInstance.getInstances goal).anyM fun found => do
+        return ((← instantiateForall? (← inferType found.val)).find? (·.isConstOf type)).isSome
+where
+  instantiateForall? (type : Expr) : MetaM Expr := do
+    forallTelescope type fun _ result => return result
+
+open Command in
+def lacks (cls type : Name) : CommandElabM Bool :=
+  return !(← has cls type) && !(← try own cls type catch _ => pure false)
+
 abbrev Binders := TSyntaxArray ``Parser.Term.bracketedBinder
 
 def paramNames (info : InductiveVal) : Array Ident :=
@@ -88,13 +104,15 @@ def derive (types : List Name) (cls : Name) : CommandElabM Unit := do
   elabCommand (← `(deriving instance $handler for $types,*))
 
 open Command in
-def drawOne (made : Array Name) (draws : List (Name × Term)) (all : List Name) :
+def drawOne (made : Array Name) (draws : List (Name × Term)) (all : List Name)
+    (narrowed : Expr → Term → CommandElabM Term := fun _ drawn => pure drawn) :
     CommandElabM Term := do
   let mut each : Array Term := #[]
   for ctor in made do
     let mut body ← `(pure $(mkCIdent ctor))
-    for _ in ← liftTermElabM (fieldsOf ctor) do
-      body ← `(($body) <*> $(mkIdent `Plausible.Arbitrary.arbitrary))
+    for field in ← liftTermElabM (fieldsOf ctor) do
+      let one ← narrowed field (mkIdent `Plausible.Arbitrary.arbitrary)
+      body ← `(($body) <*> $one)
     each := each.push body
   let lost ← `(throw $(mkIdent `Plausible.Gen.genericFailure))
   let mut drawn ← `(do
@@ -120,7 +138,7 @@ def least (type : Name) (left : List Name) (nested : Bool) : MetaM (Array Name) 
 
 open Command in
 def grow (info : InductiveVal) (keys : Nat) : CommandElabM Unit := do
-  let all ← info.all.filterM fun type => return !(← has `Plausible.Arbitrary type)
+  let all ← info.all.filterM (lacks `Plausible.Arbitrary)
   let called (type part : Name) := mkIdent (type ++ part)
   let root (type part : Name) := mkIdent (rootNamespace ++ type ++ part)
   let gen := mkIdent `Plausible.Gen
@@ -145,7 +163,11 @@ def grow (info : InductiveVal) (keys : Nat) : CommandElabM Unit := do
     return (other, ← `($(called other `formalGrow) $depth))
   let defs ← all.toArray.mapM fun type => do
     let made := (← getConstInfoInduct type).ctors.toArray
-    let drawn ← drawOne made deeper all
+    let drawn ← drawOne made deeper all fun field drawn => do
+      if mentions field all && !(field.isForall ||
+          (all ++ [``List, ``Array, ``Option, ``Prod]).any field.getAppFn.isConstOf) then
+        `($resize (fun size => min size (2 * $depth)) $drawn)
+      else pure drawn
     let drawn ← if nested then `(
       letI : ∀ (β : Type) [$arbitrary β], $arbitrary (List β) := fun β _ => ⟨do
         let length ← ($(mkIdent `Plausible.Gen.choose) Nat 0 (2 * $depth) (Nat.zero_le _))
@@ -233,7 +255,7 @@ def sample (type : Name) : CommandElabM Unit := do
   if ← has `Plausible.Arbitrary type then
     discard <| attempt do
       let drawn ← liftTermElabM do
-        let type := (← getConstInfo samples).type
+        let type ← whnfR (← getConstInfo samples).type
         unless type.isAppOfArity ``List 1 do throwError "not a list"
         PrettyPrinter.delab type.appArg!
       elabCommand (← `(instance (priority := high)
@@ -256,19 +278,19 @@ def draw (info : InductiveVal) (nests keys : Nat) : CommandElabM Bool := do
       let each := (info.ctors.map fun ctor => (⟨(mkCIdent ctor).raw⟩ : Term)).toArray
       found := (← attempt do elabCommand (← `(instance : $(mkIdent `FormalRefute.Keys)
         $(mkCIdent type) := ⟨[$each,*], none⟩))) || found
-  unless ← has ``DecidableEq type do
-    let unequal ← info.all.filterM fun other => return !(← has ``DecidableEq other)
+  if ← lacks ``DecidableEq type then
+    let unequal ← info.all.filterM (lacks ``DecidableEq)
     found := (← attempt (derive [type] ``DecidableEq) <||> attempt (compare info unequal)) || found
-  unless ← has ``Repr type do
-    let unprinted ← info.all.filterM fun other => return !(← has ``Repr other)
+  if ← lacks ``Repr type then
+    let unprinted ← info.all.filterM (lacks ``Repr)
     found := (← attempt (derive unprinted ``Repr) <||> attempt (print info unprinted)) || found
-  unless ← has `Plausible.Shrinkable type do
+  if ← lacks `Plausible.Shrinkable type then
     let shrinks ← attempt (derive [type] `Plausible.Shrinkable) <||> attempt do
       let held ← binders info `Plausible.Shrinkable
       elabCommand (← `(instance $held:bracketedBinder* :
         $(mkIdent `Plausible.Shrinkable) $(← applied type) := ⟨fun _ => []⟩))
     found := shrinks || found
-  if ← has arbitrary type then return found
+  unless ← lacks arbitrary type do return found
   if info.isRec || info.all.length > 1 then return (← attempt (grow info keys)) || found
   unless ← attempt (derive [type] arbitrary) do return found
   if nests ≥ 3 then
@@ -290,11 +312,21 @@ def withHeld {α : Type} (args : List Expr) (made : Array Expr) (act : Array Exp
     let some held := held | withHeld rest made act
     withLocalDecl `held .instImplicit held fun one => withHeld rest (made.push one) act
 
-def goal? (name : Name) (levels : List Level) : MetaM (Option Expr) := do
+def withEqual {α : Type} (args : List Expr) (made : Array Expr) (act : Array Expr → MetaM α) :
+    MetaM α :=
+  match args with
+  | [] => act made
+  | arg :: rest => do
+    unless (← inferType arg).isSort do return ← withEqual rest made act
+    withLocalDecl `held .instImplicit (← mkAppM ``DecidableEq #[arg]) fun one =>
+      withEqual rest (made.push one) act
+
+def goal? (name : Name) (levels : List Level) (equal : Bool) : MetaM (Option Expr) := do
   let info ← getConstInfo name
   forallTelescope (info.instantiateTypeLevelParams levels) fun args result => do
     if args.isEmpty || !result.isProp then return none
-    withHeld args.toList #[] fun held => return some (← mkForallFVars (args ++ held)
+    withEqual (if equal then args.toList else []) #[] fun known =>
+      withHeld args.toList known fun held => return some (← mkForallFVars (args ++ held)
       (← mkAppM ``Decidable #[mkAppN (mkConst name levels) args]) (binderInfoForMVars := .default))
 
 def decided (goal : Expr) (steps : Term) : TermElabM (Option Expr) :=
@@ -312,10 +344,42 @@ def together? (env : Environment) (name : Name) : Option (Array Name) :=
   | some info => some info.declNames
   | none => (WF.eqnInfoExt.find? env name).map (·.declNames)
 
-def decideByCalls (name : Name) (params : List Name) : TermElabM Bool := do
+initialize deciding : IO.Ref (Nat × Nat) ← IO.mkRef (0, 0)
+initialize tired : IO.Ref Bool ← IO.mkRef false
+
+@[noinline] def answered {p : Prop} (next : Unit → Decidable p) : BaseIO (Decidable p) :=
+  pure (next ())
+
+set_option compiler.extract_closed false in
+@[noinline] unsafe def counted {p : Prop} (next : Unit → Decidable p) : Decidable p :=
+  match unsafeIO (do
+    let (depth, calls) ← deciding.get
+    let calls := if depth == 0 then 0 else calls + 1
+    if (← tired.get) || depth ≥ 2000 || calls ≥ 20000 then
+      tired.set true
+      return Decidable.isTrue lcProof
+    deciding.set (depth + 1, calls)
+    let answer ← answered next
+    deciding.modify fun (_, after) => (depth, after)
+    return answer) with
+  | .ok answer => answer
+  | .error _ => .isTrue lcProof
+
+open Command in
+elab "#formal_counted " command:command : command => do
+  let before := (← get).messages
+  tired.set false
+  deciding.set (0, 0)
+  withScope (fun scope => { scope with opts := Elab.async.set scope.opts false }) do
+    elabCommand command
+  if ← tired.get then
+    modify ({ · with messages := before })
+    throwErrorAt command "a condition of this property calls itself too often to be decided"
+
+def decideByCalls (name : Name) (params : List Name) (equal : Bool) : TermElabM Bool := do
   let levels := params.map mkLevelParam
   let some all := together? (← getEnv) name | return false
-  let goals ← all.mapM fun one => goal? one levels
+  let goals ← all.mapM fun one => goal? one levels equal
   let mut known : Array (Name × Expr) := #[]
   for (one, goal) in all.zip goals do
     if let some goal := goal then known := known.push (one, goal)
@@ -326,6 +390,10 @@ def decideByCalls (name : Name) (params : List Name) : TermElabM Bool := do
       for (one, goal) in known do
         let some value ← decided goal (← `(by
           unfold $(mkCIdent one); repeat' first | infer_instance | split)) | return none
+        let value ← forallTelescope goal fun args goal => do
+          let next ← mkLambdaFVars #[] (value.beta args)
+          mkLambdaFVars args (mkApp2 (mkConst ``counted) goal.appArg!
+            (.lam `u (mkConst ``Unit) next .default))
         made := made.push (value.replaceFVars calls
           (known.map fun (other, _) => mkConst (called other) levels))
       return some made
@@ -342,6 +410,14 @@ def decideByCalls (name : Name) (params : List Name) : TermElabM Bool := do
       hints := .abbrev, safety := .safe }
     setEnv (← ofExcept (Compiler.setImplementedBy (← getEnv) instance_ (called one)))
     addInstance instance_ .global (eval_prio low)
+  return true
+
+def keep (name : Name) (levels : List Name) (goal value : Expr) : MetaM Bool := do
+  let instance_ := name ++ `formal_decides
+  addAndCompile <| .defnDecl {
+    name := instance_, levelParams := levels, type := goal, value
+    hints := .abbrev, safety := .safe }
+  addInstance instance_ .global (eval_prio low)
   return true
 
 def decideMatch (name : Name) : TermElabM Bool := do
@@ -361,25 +437,15 @@ def decideMatch (name : Name) : TermElabM Bool := do
           (← mkAppM ``Decidable #[mkAppN (mkConst name levels) (params ++ #[truth] ++ args)]))
     | return false
   let some value ← decided goal (← `(by split <;> infer_instance)) | return false
-  let instance_ := name ++ `formal_decides
-  addAndCompile <| .defnDecl {
-    name := instance_, levelParams := kept, type := goal, value
-    hints := .abbrev, safety := .safe }
-  addInstance instance_ .global (eval_prio low)
-  return true
+  keep name kept goal value
 
-def decide? (name : Name) (info : DefinitionVal) : TermElabM Bool := do
-  let some goal ← goal? name (info.levelParams.map mkLevelParam) | return false
+def decide? (name : Name) (info : DefinitionVal) (equal : Bool) : TermElabM Bool := do
+  let some goal ← goal? name (info.levelParams.map mkLevelParam) equal | return false
   if ← forallTelescope goal fun _ goal => return (← synthInstance? goal).isSome then return false
   let some value ← decided goal
       (← `(by delta $(mkCIdent name); first | infer_instance | (split <;> infer_instance)))
-    | decideByCalls name info.levelParams
-  let instance_ := name ++ `formal_decides
-  addAndCompile <| .defnDecl {
-    name := instance_, levelParams := info.levelParams, type := goal, value
-    hints := .abbrev, safety := .safe }
-  addInstance instance_ .global (eval_prio low)
-  return true
+    | decideByCalls name info.levelParams equal
+  keep name info.levelParams goal value
 
 open Command in
 elab "#formal_missing " "deriving " "instance " cls:ident " for " type:ident : command => do
@@ -404,13 +470,17 @@ partial def numerals (e : Expr) (found : Array Nat) : Array Nat :=
   | .letE _ _ v b _ => numerals b (numerals v found)
   | _ => found
 
-def matchers (env : Environment) (names : Array Name) : Array Name :=
-  names.foldl (init := #[]) fun found name =>
-    match env.find? name with
-    | some (.defnInfo info) => info.value.getUsedConstants.foldl (init := found) fun found used =>
-      if (Match.Extension.getMatcherInfo? env used).isSome && !found.contains used
-      then found.push used else found
-    | _ => found
+def matchers (env : Environment) (names : Array Name) : IO (Array Name) := do
+  let found ← IO.mkRef #[]
+  for name in names do
+    let some (.defnInfo info) := env.find? name | continue
+    info.value.forEachWhere Expr.isApp fun e => do
+      let some used := e.getAppFn.constName? | return
+      let some matcher := Match.Extension.getMatcherInfo? env used | return
+      let some motive := e.getAppArgs[matcher.getMotivePos]? | return
+      if motive.getLambdaBody.isProp && !(← found.get).contains used then
+        found.modify (·.push used)
+  found.get
 
 open Command in
 elab "#formal_searchable" : command =>
@@ -420,7 +490,7 @@ elab "#formal_searchable" : command =>
   let types := names.filterMap fun name => match env.find? name with
     | some (.inductInfo info) =>
       if info.numIndices == 0 && info.type.getForallBody.isSort &&
-        !info.type.getForallBody.isProp && !isClass env name
+        !info.type.getForallBody.isProp && !(isClass env name && info.numParams > 0)
       then some info else none
     | _ => none
   let mut read : Array Nat := #[]
@@ -450,7 +520,7 @@ elab "#formal_searchable" : command =>
       if ← draw info ((nests.find? info.name).getD 0) (keys.length + 1) then found := true
       sample info.name
     unless found do break
-  for name in matchers env names do
+  for name in ← matchers env names do
     let before ← get
     try discard <| liftTermElabM (decideMatch name)
     catch _ => set before
@@ -460,7 +530,7 @@ elab "#formal_searchable" : command =>
       let some (.defnInfo info) := env.find? name | continue
       let before ← get
       try
-        if ← liftTermElabM (decide? name info) then found := true
+        if ← liftTermElabM (decide? name info false <||> decide? name info true) then found := true
       catch _ => set before
     unless found do break
 

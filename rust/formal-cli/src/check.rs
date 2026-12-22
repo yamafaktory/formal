@@ -1230,6 +1230,11 @@ mod tests {
             ),
             "{report}"
         );
+        session.dead_ends[0].refutation.issue.clear();
+        assert_eq!(
+            session.dead_ends[0].to_string(),
+            "dead end: case right fails for l := [0]. No tactic proves it, so go back to the step that made it."
+        );
         assert!(!report.contains("Close each one."), "{report}");
     }
 
