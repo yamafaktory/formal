@@ -2257,8 +2257,8 @@ fn mutate<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Opt
 }
 
 /// The mutants no input tells apart, one per function, and the mutants the inputs tell apart,
-/// at most [`MUTANTS_SEARCHED`] of them. Without a search that answered, a mutant whose answers
-/// equal the spec's is one no input tells apart.
+/// at most [`MUTANTS_SEARCHED`] of them. Without a search that answered, a mutant with the
+/// function's answers on the drawn inputs is one no input tells apart.
 #[must_use]
 pub fn sort_mutants<'a>(
     mutation: &'a Mutation,
@@ -2272,13 +2272,10 @@ pub fn sort_mutants<'a>(
         }) else {
             continue;
         };
-        let same = evaluated.same.as_ref().map_or_else(
-            || {
-                mutant.answers.len() == evaluated.answers.len()
-                    && evaluated.first_difference(&mutant.answers).is_none()
-            },
-            |same| same.contains(&mutant.index),
-        );
+        let same = evaluated
+            .same
+            .as_ref()
+            .map_or(mutant.same, |same| same.contains(&mutant.index));
         if same {
             if too_few.iter().all(|known| known.subject != mutant.function) {
                 too_few.push(Advice {
@@ -2286,7 +2283,7 @@ pub fn sort_mutants<'a>(
                     said: format!("inputs too few: {} gives the same answers", mutant.said),
                 });
             }
-        } else if evaluated.same.is_some() || mutant.answers.len() == evaluated.answers.len() {
+        } else {
             differing.push(mutant);
         }
     }
@@ -3346,14 +3343,14 @@ mod tests {
 
     #[test]
     fn a_search_that_answered_decides_which_changes_no_input_tells_apart() {
-        let mutant = |index: u32, answers: &[i64]| Mutant {
+        let mutant = |index: u32, same: bool| Mutant {
             function: "R.f".to_string(),
             index,
             said: format!("change {index}"),
-            answers: answers.iter().map(|answer| (*answer).into()).collect(),
+            same,
         };
         let mutation = Mutation {
-            mutants: vec![mutant(0, &[1, 2]), mutant(1, &[1, 3])],
+            mutants: vec![mutant(0, true), mutant(1, false)],
             lints: Vec::new(),
         };
         let evaluated = |same: Option<Vec<u32>>, answers: &[i64]| Evaluated {

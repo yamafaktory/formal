@@ -117,6 +117,12 @@ def defineAll (f : Name) (value : Expr) : CommandElabM (Array (Nat × String)) :
     if ← define f k then defined := defined.push (k, sites[k])
   return defined
 
+def sameAnswers {α β : Type} (answer : β → String) (f : α → β) (drawn : List α)
+    (mutants : List (String × (α → β))) : IO Unit := do
+  let drawn := drawn.map fun x => (x, answer (f x))
+  for (label, mutant) in mutants do
+    IO.println (label ++ toString (drawn.all fun (x, given) => answer (mutant x) == given))
+
 syntax (name := formalMutate) "#formal_mutate " ident : command
 
 @[command_elab formalMutate] def elabMutate : CommandElab := fun stx => do
@@ -126,15 +132,13 @@ syntax (name := formalMutate) "#formal_mutate " ident : command
   let lints ← liftTermElabM (lint [] value)
   for said in lints.toList.eraseDups do
     logInfo m!"formal-lint {f}\x1f{said}"
-  for (k, said) in ← defineAll f value do
-    let label := s!"formal-mutant {f}\x1f{k}\x1f{said}\x1f"
-    let inputs := mkIdent (`_root_ ++ f ++ `formal_drawn)
-    let mutant := mkIdent (`_root_ ++ mutantName f k)
-    try
-      elabCommand (← `(command|
-        open $(mkIdent `FormalCompare):ident in
-        #eval IO.println ($(quote label) ++ (Lean.toJson (($inputs).map $mutant)).compress)))
-    catch _ => pure ()
+  let mutants ← (← defineAll f value).mapM fun (k, said) =>
+    `(($(quote s!"formal-mutant {f}\x1f{k}\x1f{said}\x1f"), $(mkIdent (`_root_ ++ mutantName f k))))
+  if mutants.isEmpty then return
+  elabCommand (← `(command|
+    open $(mkIdent `FormalCompare):ident in
+    #eval sameAnswers (fun x => $(mkIdent `FormalDraw.answer) (Lean.toJson x))
+      $(mkIdent (`_root_ ++ f)) $(mkIdent (`_root_ ++ f ++ `formal_drawn)) [$mutants,*]))
 
 syntax (name := formalSeparate) "#formal_separate " ident term : command
 

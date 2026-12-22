@@ -316,7 +316,8 @@ it was compared on.
 session is not weighed. `LeanSpec::mutation` builds
 one more file, which imports `FormalMutate` (`formal-core/lean/FormalMutate.lean`) and runs
 `#formal_mutate` on each compared function but a machine's `run`. The command changes one operation or numeral of the elaborated definition at
-a time, defines each change as `<f>.formal_mutant_<k>`, and prints its answers on the inputs. It
+a time, defines each change as `<f>.formal_mutant_<k>`, and prints whether it gives the function's
+answers on the drawn inputs, up to the first input that differs. It
 also prints the lints: `/` or `%` on `Nat` or `Int` with an unguarded divisor, and Nat
 subtraction. A divisor known to be positive gets no floor mutant, because floor and Euclidean
 division agree on it. After the evaluation, `LeanSpec::separation` builds one more file, which

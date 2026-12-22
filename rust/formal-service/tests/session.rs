@@ -1221,8 +1221,8 @@ mod comparing {
         let spec = lean_spec(dir);
         let mutation = spec.mutation(&spec.mutable());
         let printed = [
-            "formal-mutant Demo.double\u{1f}0\u{1f}`-` for `+`\u{1f}[0,0,0]",
-            "formal-mutant Demo.double\u{1f}1\u{1f}`n` for `n + n`\u{1f}[0,2,4]",
+            "formal-mutant Demo.double\u{1f}0\u{1f}`-` for `+`\u{1f}false",
+            "formal-mutant Demo.double\u{1f}1\u{1f}`n` for `n + n`\u{1f}true",
             "formal-lint Demo.double\u{1f}Nat subtraction stops at 0",
         ]
         .map(|data| json!({ "severity": "information", "data": data }).to_string())

@@ -1594,8 +1594,8 @@ pub struct Mutant {
     pub index: u32,
     /// The change, such as "`Int.fmod` for `%`".
     pub said: String,
-    /// The answer of the changed function to each input.
-    pub answers: Vec<serde_json::Value>,
+    /// Whether the changed function gives the function's answer to each drawn input.
+    pub same: bool,
 }
 
 /// Advice about one function or property of the spec, which fails nothing.
@@ -5897,9 +5897,10 @@ fn constant_rank(part: &serde_json::Value, code: &formal_code::Function) -> Opti
 pub fn read_mutation(printed: &[&str]) -> Mutation {
     let mutants = printed
         .iter()
+        .flat_map(|said| said.lines())
         .filter_map(|line| {
             let mut fields = line.strip_prefix(MUTANT_MARK)?.split('\u{1f}');
-            let (function, index, said, answers) = (
+            let (function, index, said, same) = (
                 fields.next()?,
                 fields.next()?,
                 fields.next()?,
@@ -5909,7 +5910,7 @@ pub fn read_mutation(printed: &[&str]) -> Mutation {
                 function: function.to_string(),
                 index: index.parse().ok()?,
                 said: said.to_string(),
-                answers: from_lean(answers).ok()?,
+                same: same.trim_end().parse().ok()?,
             })
         })
         .collect();
@@ -5959,8 +5960,8 @@ mod tests {
     fn mutants_and_lints_are_read_from_what_lean_printed() {
         let printed = [
             "formal-lint Ring.wrap\u{1f}`%` with no guard that the divisor is not 0",
-            "formal-mutant Ring.wrap\u{1f}0\u{1f}`Int.fmod` for `%`\u{1f}[1,2,0,-2,-1]\n",
-            "formal-mutant Ring.wrap\u{1f}1\u{1f}`Int.tmod` for `%`\u{1f}[1,-1,0,1,-1]",
+            "formal-mutant Ring.wrap\u{1f}0\u{1f}`Int.fmod` for `%`\u{1f}true\n\
+             formal-mutant Ring.wrap\u{1f}1\u{1f}`Int.tmod` for `%`\u{1f}false\n",
             "formal-mutant Ring.wrap\u{1f}2\u{1f}broken",
             "something else",
         ];
@@ -5972,18 +5973,17 @@ mod tests {
                 said: "`%` with no guard that the divisor is not 0".to_string(),
             }]
         );
-        let said: Vec<(u32, &str)> = read
+        let said: Vec<(u32, &str, bool)> = read
             .mutants
             .iter()
-            .map(|mutant| (mutant.index, mutant.said.as_str()))
+            .map(|mutant| (mutant.index, mutant.said.as_str(), mutant.same))
             .collect();
-        assert_eq!(said, [(0, "`Int.fmod` for `%`"), (1, "`Int.tmod` for `%`")]);
         assert_eq!(
-            read.mutants[0].answers,
-            serde_json::json!([1, 2, 0, -2, -1])
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+            said,
+            [
+                (0, "`Int.fmod` for `%`", true),
+                (1, "`Int.tmod` for `%`", false)
+            ]
         );
     }
 
@@ -5991,7 +5991,7 @@ mod tests {
     fn a_function_whose_name_holds_a_space_keeps_its_mutants_and_lints() {
         let printed = [
             "formal-lint T.«my fn»\u{1f}Nat subtraction stops at 0",
-            "formal-mutant T.«my fn»\u{1f}0\u{1f}`1` for `0`\u{1f}[1]",
+            "formal-mutant T.«my fn»\u{1f}0\u{1f}`1` for `0`\u{1f}false",
         ];
         let read = read_mutation(&printed);
         assert_eq!(read.lints[0].subject, "T.«my fn»");
@@ -7040,11 +7040,6 @@ mod tests {
             apart.apart,
             [(number.clone(), number.clone(), number.clone())]
         );
-        let line = format!("{MUTANT_MARK}D.f\u{1f}0\u{1f}`-` for `+`\u{1f}[{half}]");
-        assert_eq!(
-            read_mutation(&[line.as_str()]).mutants[0].answers,
-            std::slice::from_ref(&number)
-        );
         let line = format!("{TRACE_MARK} {{\"states\":[{{\"x\":{half}}}]}}");
         assert_eq!(
             read_traces(1, &[line.as_str()]),
@@ -7097,7 +7092,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "972ef62587fe97f3edbf85349a11d8c7f3ef763d8d20f3a0af7e83328dfd938a"
+            "629e3ef5eda88243bf5cfb327b040ee7dea37cc475eddf537fe7f1a97b127a39"
         );
     }
 
