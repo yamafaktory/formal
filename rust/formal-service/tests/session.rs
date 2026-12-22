@@ -2135,7 +2135,7 @@ mod searching {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
         let spec = lean_spec(&dir);
-        for (seconds, runs) in [(6, 2), (6, 0), (90, 2), (90, 0)] {
+        for (seconds, runs) in [(6, 4), (6, 0), (90, 4), (90, 0)] {
             let fake = ending(Some("timeout"), Duration::from_secs(seconds));
             let found = search(&fake, &cache, &spec);
             assert_eq!(found.unsearched.len(), spec.properties.len());
@@ -2201,7 +2201,7 @@ mod searching {
                 .filter(|code| code.contains("plausible (config"))
                 .count()
         };
-        assert_eq!(runs(), 2);
+        assert_eq!(runs(), 4);
         assert_eq!(runs(), 0);
     }
 
@@ -2263,6 +2263,34 @@ mod searching {
                 assert_eq!(fake.seen.lock().len(), runs);
             }
         }
+    }
+
+    #[test]
+    fn a_property_that_kills_lean_costs_no_other_its_answer() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let alone = spec.search(&["Demo.double_mono"]);
+        let found = json!({
+            "severity": "error",
+            "data": FOUND,
+            "pos": { "line": alone.lines[0].1, "column": 0 },
+        });
+        let fake = Fake {
+            answers: vec![(
+                alone.lean_code,
+                LeanResult {
+                    output: found.to_string(),
+                    ..LeanResult::default()
+                },
+            )],
+            ..ending(Some(UNAUDITED), Duration::from_secs(60))
+        };
+        let answers = search(&fake, &cache, &spec);
+        let refuted: Vec<&str> = answers.refuted.iter().map(|one| one.id.as_str()).collect();
+        assert_eq!(refuted, ["Demo.double_mono"]);
+        assert_eq!(answers.unsearched.len(), spec.properties.len() - 1);
+        assert_eq!(fake.seen.lock().len(), 4);
     }
 
     #[test]

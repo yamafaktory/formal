@@ -514,20 +514,21 @@ each search file, whose two imports a warm Lean holds.
   condition that recurses gets none.
 
 It declares `<Type>.samples` as a generator right after the type's own, so that a type that holds
-the sampled one draws them too. One slow property costs all of them their answer, because they share
-a Lean run. So when a search runs out of time or its Lean dies, `searched` keeps the answers Lean
-printed and runs the rest again on `LeanSpec::bare`, without this command. `#formal_direct` skips the
-weak search of a property that also reaches the function through another definition, because the
-mutant replaces it only in the property itself. `lean_text::screened` refuses each `#formal_`
-command in a proof or a spec: one of them could keep Lean from reading the command after it.
-`warm_command` asks `runs_code` alone, because the files formal writes hold these commands.
-`SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …` and
-`∀ t, b ≠ a :: t`, with proofs.
-`formal-lean/tests/spec.rs` requires a search of each property in `spec/`. `read_search` counts only
-Plausible's own wording as "nothing found". Any other text on the line is `Answer::Untested`. That,
-a run at its time limit and a Lean that died reach `Session::unsearched` with a `NoAnswer`. Such a
-run is not tried again for an hour under the same `LEAN_TIMEOUT`. That holds for the
-goals a failed proof leaves too, but nothing says that their search was lost.
+the sampled one draws them too. All searches share one Lean run, and Lean prints nothing when it
+dies or when its time ends. So `searched` then runs each search in a file of its own on the lanes.
+Those runs share the time of one check, and a property alone in its file gets none. Beside them it
+runs the whole file on `LeanSpec::bare`, without this command, because the command itself can take
+the time. `#formal_direct` skips the weak search of a property that also reaches the function
+through another definition, because the mutant replaces it only in the property itself.
+`lean_text::screened` refuses each `#formal_` command in a proof or a spec: one of them could keep
+Lean from reading the command after it. `warm_command` asks `runs_code` alone, because the files
+formal writes hold these commands. `SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++
+a ++ z ∧ …` and `∀ t, b ≠ a :: t`, with proofs. `formal-lean/tests/spec.rs` requires a search of
+each property in `spec/`. `read_search` counts only Plausible's own wording as "nothing found". Any
+other text on the line is `Answer::Untested`. That, a run at its time limit and a Lean that died
+reach `Session::unsearched` with a `NoAnswer`. Such a run is not tried again for an hour under the
+same `LEAN_TIMEOUT`. That holds for the goals a failed proof leaves too, but nothing says that
+their search was lost.
 
 `formal check` also searches the goals a failed proof leaves. Lean's text of a goal drops the types
 of its coercions and numerals, so `LeanSpec::typed_goals` runs the proof again with both printed.

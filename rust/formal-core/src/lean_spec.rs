@@ -985,8 +985,12 @@ scoped instance (priority := low) {α β : Type} [Keys α] [DecidableEq α] [Arb
 
 scoped instance (priority := low) {α β : Type} [Keys α] [Repr α] [Repr β] : Repr (α → β) where
   reprPrec f _ :=
-    let rows := (Keys.keys (α := α)).map fun a => f!\"| {repr a} => {repr (f a)} \"
-    let rest := ((Keys.other (α := α)).map fun a => f!\"| {repr a} => {repr (f a)} | …\").getD \"\"
+    let other := (Keys.other (α := α)).map fun a => (repr a, repr (f a))
+    let shared := other.map (toString ·.2)
+    let rows := (Keys.keys (α := α)).filterMap fun a =>
+      let said := repr (f a)
+      if shared == some (toString said) then none else some f!\"| {repr a} => {said} \"
+    let rest := (other.map fun (a, said) => f!\"| {a} => {said} | …\").getD .nil
     f!\"(fun {Std.Format.join rows}{rest})\"
 
 def withSamples {α : Type} [Arbitrary α] (samples : List α) : Gen α :=
@@ -5436,6 +5440,19 @@ pub fn read_search(search: &Search, said: &[(u32, String)]) -> Vec<Answer> {
         .collect()
 }
 
+const LONGEST_VALUE: usize = 10_000;
+
+fn shortened(value: &str) -> String {
+    match value.char_indices().nth(LONGEST_VALUE) {
+        Some((end, _)) => format!(
+            "{} … ({} more characters)",
+            &value[..end],
+            value[end..].chars().count()
+        ),
+        None => value.to_string(),
+    }
+}
+
 fn refutation(id: &str, data: &str) -> Option<Refutation> {
     let (_, found) = data.split_once(COUNTEREXAMPLE_MARK)?;
     let mut entries: Vec<String> = Vec::new();
@@ -5459,7 +5476,7 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
         counterexample: entries
             .iter()
             .filter(|entry| !entry.starts_with("issue: ") && !entry.starts_with("guard:"))
-            .cloned()
+            .map(|entry| shortened(entry))
             .collect(),
         issue: issue.to_string(),
     })

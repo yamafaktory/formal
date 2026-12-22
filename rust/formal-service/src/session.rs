@@ -1893,23 +1893,26 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     answer
 }
 
-/// Whether `result` ended before Lean read the whole file, so that a search without an answer gets
-/// a run on the bare spec.
-fn cut_short(result: &LeanResult, answers: &[Answer]) -> bool {
+/// Whether Lean ran out of time or died before the end of the file.
+fn unfinished(result: &LeanResult) -> bool {
     NoAnswer::of(result) == NoAnswer::Time
         || result.errors.iter().any(|error| error.data == UNAUDITED)
-        || answers.iter().all(|answer| *answer == Answer::Silent)
+}
+
+fn cut_short(result: &LeanResult, answers: &[Answer]) -> bool {
+    unfinished(result) || answers.iter().all(|answer| *answer == Answer::Silent)
 }
 
 /// The answer of each search under `keys`, from the cache or from one Lean run of the file
 /// `search` builds for those the cache misses, and why that run left some without an answer.
-/// Only an answer Lean gave is cached.
+/// When Lean does not reach the end of that file, each search runs again in a file of its own.
+/// Those runs share the time of one check. Only an answer Lean gave is cached.
 fn searched<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
     spec: &LeanSpec,
     keys: &[String],
-    search: impl Fn(&LeanSpec, &[usize]) -> Search,
+    search: impl Fn(&LeanSpec, &[usize]) -> Search + Sync,
 ) -> (Vec<Option<Answer>>, NoAnswer) {
     let late = sha256_hex(&format!(
         "lean-spec-search-late:{}:{}",
@@ -1917,47 +1920,69 @@ fn searched<V: Verifier>(
         keys.join(",")
     ));
     let mut found: Vec<Option<Answer>> = keys.iter().map(|key| cache.load(key)).collect();
-    if let Some(lost) = fresh::<bool>(cache, &late) {
-        return (
-            found,
-            if lost {
-                NoAnswer::Time
-            } else {
-                NoAnswer::Silent
-            },
-        );
-    }
-    let run = |spec: &LeanSpec, found: &mut Vec<Option<Answer>>| {
-        let missing: Vec<usize> = (0..keys.len()).filter(|&at| found[at].is_none()).collect();
-        if missing.is_empty() {
-            return (LeanResult::default(), Vec::new());
-        }
-        let search = search(spec, &missing);
-        let result = verifier.verify(&search.lean_code, None);
-        let answers = read_search(&search, &result.said());
-        for (at, answer) in missing.into_iter().zip(&answers) {
-            let untested = matches!(answer, Answer::Untested { .. });
-            if *answer != Answer::Silent && !(spec.is_bare() && untested) {
-                cache.save(&keys[at], answer);
-                found[at] = Some(answer.clone());
-            }
-        }
-        (result, answers)
+    let open = |found: &[Option<Answer>]| -> Vec<usize> {
+        (0..keys.len()).filter(|&at| found[at].is_none()).collect()
     };
-    if found.iter().all(Option::is_some) {
+    let missing = open(&found);
+    if missing.is_empty() {
         return (found, NoAnswer::Silent);
     }
-    let (result, answers) = run(spec, &mut found);
+    if let Some(timed_out) = fresh::<bool>(cache, &late) {
+        let lost = if timed_out {
+            NoAnswer::Time
+        } else {
+            NoAnswer::Silent
+        };
+        return (found, lost);
+    }
+    let run = |spec: &LeanSpec, asked: &[usize], limit: Option<Duration>| {
+        let search = search(spec, asked);
+        let result = verifier.verify(&search.lean_code, limit);
+        let answers = read_search(&search, &result.said());
+        (result, answers)
+    };
+    let keep =
+        |found: &mut Vec<Option<Answer>>, bare: bool, asked: &[usize], answers: &[Answer]| {
+            for (&at, answer) in asked.iter().zip(answers) {
+                let untested = matches!(answer, Answer::Untested { .. });
+                if found[at].is_none() && *answer != Answer::Silent && !(bare && untested) {
+                    cache.save(&keys[at], answer);
+                    found[at] = Some(answer.clone());
+                }
+            }
+        };
+    let (result, answers) = run(spec, &missing, None);
+    keep(&mut found, false, &missing, &answers);
     let lost = NoAnswer::of(&result);
-    if cut_short(&result, &answers) {
-        if !result.errors.is_empty() {
-            let entry = Settled {
-                found: lost == NoAnswer::Time,
-                by_lean: false,
-            };
-            kept(cache, &late, entry);
+    if !cut_short(&result, &answers) {
+        return (found, lost);
+    }
+    let left = open(&found);
+    let bare = spec.bare();
+    let mut again: Vec<(bool, Vec<usize>)> = vec![(true, left.clone())];
+    if unfinished(&result) && left.len() > 1 {
+        again.extend(left.iter().map(|&at| (false, vec![at])));
+    }
+    let started = Instant::now();
+    let read = in_parallel(&again, verifier.lanes(), |(plain, asked)| {
+        if *plain {
+            return run(&bare, asked, None).1;
         }
-        run(&spec.bare(), &mut found);
+        let time = verifier.limit().saturating_sub(started.elapsed());
+        if time.is_zero() {
+            return Vec::new();
+        }
+        run(spec, asked, Some(time)).1
+    });
+    for ((plain, asked), answers) in again.iter().zip(&read).rev() {
+        keep(&mut found, *plain, asked, answers);
+    }
+    if unfinished(&result) && !open(&found).is_empty() {
+        let entry = Settled {
+            found: lost == NoAnswer::Time,
+            by_lean: false,
+        };
+        kept(cache, &late, entry);
     }
     (found, lost)
 }

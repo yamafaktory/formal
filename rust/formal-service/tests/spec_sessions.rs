@@ -204,6 +204,26 @@ fn every_proof_answers_a_property_of_its_spec() {
     );
 }
 
+const DIES: &str = "namespace Mid\n\ndef deep : Nat → Nat\n  | 0 => 0\n  | n + 1 => deep n + 1\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n\ndef Tree.size : Tree → Nat\n  | .leaf => 0\n  | .node l _ r => l.size + 1 + r.size\n\ndef before : Prop := ∀ n : Nat, n < 4\n\ndef crash : Prop := ∀ n : Nat, deep (3000000 + n) = 3000000 + n\n\ndef small : Prop := ∀ n : Nat, n < 5\n\ndef tree : Prop := ∀ t : Tree, t.size < 2\n\nend Mid\n";
+
+#[test]
+fn a_property_that_kills_lean_costs_no_other_property_its_counterexample() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("Mid.lean");
+    fs::write(&path, DIES).expect("written");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let found = formal_service::session::search(&runner, &cache, &load(&path));
+    let refuted: Vec<&str> = found.refuted.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(refuted, ["Mid.before", "Mid.small", "Mid.tree"]);
+    let lost: Vec<&str> = found.unsearched.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(lost, ["Mid.crash"]);
+}
+
 #[test]
 fn a_false_property_is_never_verified() {
     let Some(runner) = runner() else {

@@ -271,6 +271,7 @@ elab "#formal_searchable" : command =>
     if nests.toList == before then break
   for _ in types do
     let mut found := false
+    for info in types do sample info.name
     for info in types do
       if ← draw info ((nests.find? info.name).getD 0) (keys.length + 1) then found := true
       sample info.name
