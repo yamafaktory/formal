@@ -377,8 +377,8 @@ log so far, and merges two states only when `DecidableEq` says that they are equ
 `some none` print the same JSON. It tries `LeanSpec::known_actions`, and stops after
 `TRACE_BUDGET` steps. Lean compares there with `fits`, and Rust compares the chosen path again with
 `cover`, so a green line never rests on `fits` alone. `lean_and_rust_agree_on_what_fits` holds the
-two together. Each such trace gets a Lean run of its own, so that one that is not settled costs
-the others nothing.
+two together. Eight such traces share a Lean run (`SEARCHED_TOGETHER`), apart from the traces that name
+every action, because each can take the whole budget.
 When nothing fits, the states end at that step.
 
 `LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and

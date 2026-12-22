@@ -2414,6 +2414,10 @@ fn unprinted<E>(
     }
 }
 
+/// How many traces with a step that names no action share a Lean run. Each can take the whole
+/// budget, and one run ends after 2 minutes.
+const SEARCHED_TOGETHER: usize = 8;
+
 /// Check each trace against the spec: run `step` from `init` along its actions, and compare
 /// each recorded value with the one the spec reaches. The states of each trace are cached, and
 /// the traces the cache misses run in one Lean file.
@@ -2454,7 +2458,7 @@ pub fn check_traces<V: Verifier>(
         .filter(|&i| answers[i].is_none())
         .partition(|&i| recorded[i].hides);
     let runs: Vec<Vec<usize>> = std::iter::once(named)
-        .chain(searched.into_iter().map(|i| vec![i]))
+        .chain(searched.chunks(SEARCHED_TOGETHER).map(<[usize]>::to_vec))
         .filter(|run| !run.is_empty())
         .collect();
     let read = in_parallel(&runs, verifier.lanes(), |run| {
