@@ -227,7 +227,8 @@ def tried (command : Syntax) : CommandElabM Bool := do
   let before ← get
   let failed ← try
     modify ({ · with messages := {} })
-    withScope (fun s => { s with opts := maxRecDepth.set s.opts 20000 }) (elabCommand command)
+    let opts := Elab.async.set (maxRecDepth.set (← getOptions) 20000) false
+    withScope (fun s => { s with opts }) (elabCommand command)
     pure (← get).messages.hasErrors
   catch _ => pure true
   if failed then set before else modify ({ · with messages := before.messages })
@@ -266,7 +267,7 @@ def called (made : ConstructorVal) : CommandElabM Term := do
   let given := holes ++ names.map fun name => (name : Term)
   `(fun $names* => @$(mkCIdent made.name) $given*)
 open Lean Meta Elab Command in
-def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → CommandElabM Term)) :
+def fieldwise (info : InductiveVal) (named source : Term) (others : Array (Nat → CommandElabM Term)) :
     CommandElabM (Array Term × Array Term) := do
   let mut whole : Array Term := #[]
   let mut parts : Array Term := #[]
@@ -281,9 +282,12 @@ def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → Com
     let fields ← (Array.range made.numFields).mapM fun at_ => do
       let arguments := (names.map fun name => (name : Term)).set! at_ (← `(x))
       `(($source).map fun x => $make $arguments*)
-    for other in others do
+    let rows ← others.mapM fun other => do
       let given ← (Array.range made.numFields).mapM other
-      parts := parts.push (← `((fun $names* => [$fields,*]) $given*))
+      `(row $given*)
+    parts := parts.push (← `(
+      let row := fun $names* => ([$fields,*] : List (List $named))
+      List.flatten [$rows,*]))
   return (whole, parts)
 def mentions (names : List Lean.Name) (made : Lean.ConstructorVal) : Bool :=
   (fieldTypes made).any fun field => field.getUsedConstants.any names.contains
@@ -371,7 +375,7 @@ open Lean Meta Elab Command in
 def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   if (← getEnv).contains (info.name ++ .mkSimple s!\"formalEdges{round}\") then return true
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
-  let (whole, parts) ← fieldwise info (← `(Edges.edges)) #[fun _ => `(default)]
+  let (whole, parts) ← fieldwise info named (← `(Edges.edges)) #[fun _ => `(default)]
   let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
   let (plain, nested) ← besideOf info
   tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
@@ -381,7 +385,7 @@ open Lean Meta Elab Command in
 def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   if (← getEnv).contains (info.name ++ .mkSimple s!\"formalSeeded{round}\") then return true
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
-  let (_, parts) ← fieldwise info (← `(Seeded.alone seeds)) #[fun k => `(neighbour seeds $(quote k))]
+  let (_, parts) ← fieldwise info named (← `(Seeded.alone seeds)) #[fun k => `(neighbour seeds $(quote k))]
   let alone ← if round == 0 || !info.isRec then `((List.flatten [$parts,*]).flatten) else do
     let types := (← constructors info).flatMap fun made => (fieldTypes made).map unwrapped
     let groups : Array Term := (types.map fun type => quote (types.idxOf type)).toArray
@@ -390,7 +394,7 @@ def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
       if seeds.beside < 2 then nested
       else if seeds.beside > Edges.passes (α := $named) then []
       else sampled seeds.beside (seeds.beside * nested.length / (2 * most) + 1) nested)
-  let (whole, parts) ← fieldwise info (← `(Seeded.seeded seeds))
+  let (whole, parts) ← fieldwise info named (← `(Seeded.seeded seeds))
     #[fun _ => `(default), fun _ => `(pick 1 0), fun _ => `(pick 2 0)]
   let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
   tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
@@ -6336,7 +6340,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "0674d47c7fda78c752804d64db81745cfbb50df6751c87b2473913cbfb5a4dac"
+            "051c21d4f1589ac96a1cb2d22b4bc110846e2bf1e161a4acb989932214361773"
         );
     }
 

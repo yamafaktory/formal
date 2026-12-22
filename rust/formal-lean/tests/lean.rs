@@ -1568,10 +1568,9 @@ fn a_constant_meets_a_numeric_parameter_each_recursive_constructor_and_unequal_o
         .map(i64::to_string)
         .collect::<Vec<_>>()
         .join(" + ");
-    let code: String = ["vec", "q", "r", "e"]
-        .iter()
+    let code = ["vec", "q", "r", "e"]
         .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
-        .collect();
+        .concat();
     let evaluated = evaluated_of(
         &runner,
         "namespace G\n\nstructure Vec (n : Nat) where\n  x : Int\n  y : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec 2) : Int := 0\n\ndef vec.inputs : List (Vec 2) := []\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure Q where\n  e : E\n  x : Int\n\n/-- code: m.rs q -/\ndef q (_ : Q) : Int := 0\n\ndef q.inputs : List Q := []\n\nstructure R where\n  lo : Option Int\n  hi : Option Int\n  x : Int\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\n/-- code: m.rs e -/\ndef e (_ : E) : Int := 0\n\ndef e.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend G\n",
@@ -1664,6 +1663,29 @@ fn a_constant_in_a_heavy_tree_meets_a_negative_number_near_it() {
         .collect();
     assert!(missing.is_empty(), "{missing:?}");
     assert!(inputs[0].len() < 12_000, "{}", inputs[0].len());
+}
+
+#[test]
+fn a_long_chain_of_types_gets_the_constants_or_says_which_type_does_not() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let chain: String = (1..10)
+        .map(|k| {
+            let held = k - 1;
+            format!("inductive C{k} where\n  | t (k : Int)\n  | o (a : Option C{held}) (b : C{held})\n\n")
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let evaluated = evaluated_of(
+        &runner,
+        &format!(
+            "namespace H\n\nstructure C0 where\n  k : Int\n\n{chain}/-- code: m.rs f -/\ndef f (_ : C9) : Int := 0\n\ndef f.inputs : List C9 := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend H\n"
+        ),
+        "fn f(n: i64) -> i64 { n + 700 }\n",
+    );
+    let met = evaluated[0].inputs.iter().any(|c| c["t"]["k"] == 700);
+    assert!(met || !evaluated[0].unseeded.is_empty(), "silent");
 }
 
 #[test]
