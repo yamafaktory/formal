@@ -69,6 +69,8 @@ struct Proof {
 
 const INLINE_INPUTS: usize = 200;
 
+const INLINE_EXAMPLE: usize = 80;
+
 const LONGEST_TRACE: usize = 200;
 
 pub(crate) struct Paths<'a> {
@@ -599,6 +601,18 @@ fn compared(
                 SEEDS + function.left_out as usize
             ));
         }
+        if let Some(refused) = &function.refused {
+            let example = refused.example.to_string();
+            let example = if example.len() <= INLINE_EXAMPLE {
+                format!(", such as {example}")
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "  {name}.valid leaves out {} of {} inputs{example}: does the code refuse them?",
+                refused.count, refused.drawn
+            ));
+        }
         if !function.unseeded.is_empty() {
             lines.push(format!(
                 "  formal draws few values of {}: list in {name}.inputs the values that matter",
@@ -703,6 +717,7 @@ mod tests {
             Difference,
             Evaluated,
             Pair,
+            Refused,
             Refutation,
         },
         property::PropertySpec,
@@ -798,6 +813,7 @@ mod tests {
             same: None,
             left_out: 0,
             unseeded: Vec::new(),
+            refused: None,
         }
     }
 
@@ -1240,6 +1256,31 @@ mod tests {
             ),
             "{report}"
         );
+    }
+
+    #[test]
+    fn inputs_that_valid_refuses_are_counted_under_the_function() {
+        for (example, said) in [
+            (json!([500, 1]), ", such as [500,1]"),
+            (json!("a".repeat(100)), ""),
+        ] {
+            let mut session = session(&[]);
+            session.evaluated.push(Evaluated {
+                refused: Some(Refused {
+                    count: 38,
+                    drawn: 48,
+                    example,
+                }),
+                ..wrap()
+            });
+            let report = render(&session, &[], &Comparison::default(), None, &[], None);
+            assert!(
+                report.contains(&format!(
+                    "\n  R.wrap.valid leaves out 38 of 48 inputs{said}: does the code refuse them?\n"
+                )),
+                "{report}"
+            );
+        }
     }
 
     #[test]

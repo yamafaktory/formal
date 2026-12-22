@@ -46,7 +46,7 @@ Unicode space as text, so dropping one would keep a key that must move.
 
 ## The files that judge changes
 
-Five things decide whether a change is allowed to land. All are data, and none of
+Six things decide whether a change is allowed to land. All are data, and none of
 them mention an implementation.
 
 - `tests/conformance/golden/responses.json` — the HTTP surface. 42 steps, status
@@ -67,6 +67,14 @@ them mention an implementation.
 
 - `tests/fixtures/hint_corpus.toml` — every hint pinned to its text, and every
   rule in the table reached by a sample.
+
+- `tests/fixtures/drawn/` — the inputs formal draws for one type of each kind. A test fails when
+  formal no longer draws one of them, and a new one passes. Record them again only on purpose, and
+  read which ones go:
+
+  ```sh
+  FORMAL_RECORD_DRAWN=1 cargo test -p formal-lean --test lean each_recorded_input
+  ```
 
 - `tests/fixtures/check/` — what `formal check` prints. Each case is a spec with a
   wrong proof, a wrong model, a false property or a missing proof, and its output is
@@ -273,6 +281,9 @@ method, it captures `@method` and `@member` too. It captures each fixed-width in
 `@int.i<bits>` or `@int.u<bits>`, and each float type as `@float.f32` or `@float.f64`. Only the
 suffixes of a number are read in Rust, by language (`literal` and `is_single`). A type inside
 another captured type is dropped, such as the `int` of `unsigned int`.
+`FormalDraw.refused` counts the inputs that `<name>.valid` refuses (`Evaluated::refused`). Its example
+holds the largest constant of the code that it can. A machine's `run` gets no such count, because
+its inputs are traces.
 `LeanSpec::code_advice` asks for `<name>.valid` when the code names one and the spec has none, and
 says so when no evaluated input reaches a bound of one. A
 new language needs its grammar crate, a query and a sample in

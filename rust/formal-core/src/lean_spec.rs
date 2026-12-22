@@ -541,6 +541,21 @@ elab \"formal_numerals% \" id:ident : term => do
 def near (numbers : List Int) (wide : Bool) : List Int :=
   let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
   if wide then all else all.filter fun n => -(2 ^ 63) ≤ n && n < 2 ^ 64
+partial def place (wanted : List Lean.Json) (json : Lean.Json) : Nat :=
+  let inside := match json with
+    | .arr values => values.toList
+    | .obj fields => fields.foldl (fun all _ value => value :: all) []
+    | _ => []
+  (inside.map (place wanted)).foldl min (wanted.findIdx (· == json))
+def refused {α : Type} [Lean.ToJson α] (valid : α → Bool) (wanted : List Lean.Json) (drawn : List α) :
+    Lean.Json :=
+  let out := drawn.filterMap fun x => if valid x then none else some (Lean.toJson x)
+  let first := out.foldl (init := none) fun first x =>
+    let at_ := place wanted x
+    match first with
+    | some (best, _) => if at_ < best then some (at_, x) else first
+    | none => some (at_, x)
+  Lean.toJson (out.length, drawn.length, (first.map (·.2)).getD .null)
 end FormalDraw";
 
 const OWN_TYPES: &[&str] = &["inductive", "structure"];
@@ -556,6 +571,8 @@ const LINT_MARK: &str = "formal-lint ";
 const LEFT_OUT_MARK: &str = "formal-left-out";
 
 const UNSEEDED_MARK: &str = "formal-unseeded";
+
+const REFUSED_MARK: &str = "formal-refused";
 
 const APART_MARK: &str = "formal-apart";
 
@@ -1417,6 +1434,20 @@ pub struct Evaluated {
     /// rejected what formal derives for them.
     #[serde(default)]
     pub unseeded: Vec<String>,
+    /// The inputs formal drew that `<name>.valid` refused, when it refused some.
+    #[serde(default)]
+    pub refused: Option<Refused>,
+}
+
+/// The drawn inputs that `<name>.valid` keeps from the comparison.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Refused {
+    /// How many `<name>.valid` refused.
+    pub count: usize,
+    /// How many formal drew.
+    pub drawn: usize,
+    /// One of the refused inputs, with a constant of the code when one holds it.
+    pub example: serde_json::Value,
 }
 
 /// A spec of both models, with one property for each function of the first that a function of the
@@ -2903,6 +2934,7 @@ impl LeanSpec {
             .chain(replay)
             .chain(std::iter::once(self.drawn_line(function)))
             .chain(std::iter::once(self.separate_line(function)))
+            .chain(self.refused_line(function))
             .collect::<Vec<_>>()
             .join("\n");
         let mut helpers = format!("{}\n{MUTATE_SOURCE}", COMPARE_HELPERS.join("\n"));
@@ -2949,13 +2981,39 @@ impl LeanSpec {
         )
     }
 
-    fn seeds(&self, function: &str) -> String {
-        let code = self
-            .compared
+    fn refused_line(&self, function: &str) -> Option<String> {
+        if !self.has_valid(function) || !self.replay_lines(function).is_empty() {
+            return None;
+        }
+        let mut numbers: Vec<i128> = self
+            .code_of(function)
+            .map(|code| code.numbers.iter().take(SEEDS).copied().collect())
+            .unwrap_or_default();
+        numbers.retain(|number| number.unsigned_abs() > 2);
+        numbers.sort_by_key(|number| std::cmp::Reverse(number.unsigned_abs()));
+        let wanted: Vec<String> = numbers
+            .iter()
+            .map(|number| format!("Lean.toJson ({number} : Int)"))
+            .collect();
+        Some(format!(
+            "open FormalCompare in\n#eval IO.println (\"{REFUSED_MARK} {function} \" ++ \
+             (FormalDraw.refused (fun input => decide (_root_.{function}.valid input)) [{}] \
+             (FormalDraw.inputs _root_.{function}.inputs {DRAWS}{})).compress)",
+            wanted.join(", "),
+            self.seeds(function)
+        ))
+    }
+
+    fn code_of(&self, function: &str) -> Option<&formal_code::Function> {
+        self.compared
             .iter()
             .find(|compared| compared.function == function)
             .and_then(|compared| compared.read.as_ref().ok())
-            .map(|code| &code.function);
+            .map(|code| &code.function)
+    }
+
+    fn seeds(&self, function: &str) -> String {
+        let code = self.code_of(function);
         let on_floats = names(&self.key_source(), &["Float"]);
         let mut ints: Vec<i128> = Vec::new();
         let mut strings: Vec<String> = Vec::new();
@@ -3194,6 +3252,11 @@ impl LeanSpec {
         lines.extend(replay);
         lines.extend(functions.iter().map(|function| self.drawn_line(function)));
         lines.extend(functions.iter().map(|function| evaluation_of(function)));
+        lines.extend(
+            functions
+                .iter()
+                .filter_map(|function| self.refused_line(function)),
+        );
         format!("{}\n", lines.join("\n"))
     }
 
@@ -5192,6 +5255,17 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
                 .iter()
                 .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())
                 .unwrap_or_default();
+            let mark = format!("{REFUSED_MARK} {function} ");
+            let refused = printed
+                .iter()
+                .find_map(|line| from_lean(line.strip_prefix(&mark)?).ok())
+                .and_then(|(count, (drawn, example))| {
+                    (count > 0).then_some(Refused {
+                        count,
+                        drawn,
+                        example,
+                    })
+                });
             Ok(Evaluated {
                 function: function.clone(),
                 code: code.clone(),
@@ -5200,6 +5274,7 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
                 same: None,
                 left_out,
                 unseeded,
+                refused,
             })
         })
         .collect()
@@ -6077,6 +6152,7 @@ mod tests {
                 same: None,
                 left_out: 0,
                 unseeded: Vec::new(),
+                refused: None,
             };
             bounded_spec.code_advice(&[evaluated]).len()
         };
@@ -6434,6 +6510,7 @@ mod tests {
                 same: None,
                 left_out: 0,
                 unseeded: Vec::new(),
+                refused: None,
             }]
         );
     }
@@ -6448,6 +6525,7 @@ mod tests {
             same: None,
             left_out: 0,
             unseeded: Vec::new(),
+            refused: None,
         };
         assert_eq!(
             evaluated.first_difference(&[0.into(), 2.into(), 4.into()]),

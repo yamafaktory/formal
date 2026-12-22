@@ -56,6 +56,7 @@ Each line of the answer is one thing to do:
 - `too weak` names a change to the model that the property still accepts. The inputs tell that change apart, so the comparison with the code already rejects it on those inputs. Strengthen the property only when it must rule the change out on every input. Otherwise leave it.
 - `code uses <name>` names a function of the same file that the compared function uses, and that no spec function is compared with. Model and compare it too, or make sure the inputs reach it.
 - `code names <type>, and no input reaches a bound of it` means that `valid` or the model's own type stops short of the range of the code. Widen `valid` when the code accepts more, so that an overflow shows.
+- `<name>.valid leaves out` counts the inputs that `valid` refuses and gives one of them. formal does not compare the code there. Widen `valid` when the code accepts that input.
 - `code not read:` says why formal could not read the function, such as a file it did not find. The comparison still works.
 - `` `%` with no guard ``, `` `/` with no guard `` and `Nat subtraction stops at 0` mark operations that Lean totalizes. Check what the code does there, and guard the operation or add an input that reaches it.
 - `dead end` under a failed proof names a goal it leaves and values that make the goal false. No tactic proves a false goal. Go back to the step that made it, such as the wrong side of an `∨`, a wrong witness or a lemma that does not fit.

@@ -8,6 +8,7 @@
 //! cannot run Lean has no verdict to give.
 
 use std::{
+    collections::HashSet,
     fs,
     path::Path,
     time::Duration,
@@ -883,6 +884,10 @@ fn evaluated_of(runner: &Runner, spec: &str, code: &str) -> Vec<Evaluated> {
     let path = dir.path().join("Drawn.lean");
     fs::write(&path, spec).expect("the spec is written");
     fs::write(dir.path().join("m.rs"), code).expect("the code is written");
+    evaluated_at(runner, &path)
+}
+
+fn evaluated_at(runner: &Runner, path: &Path) -> Vec<Evaluated> {
     let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
     let functions: Vec<&str> = spec
         .compared
@@ -895,6 +900,38 @@ fn evaluated_of(runner: &Runner, spec: &str, code: &str) -> Vec<Evaluated> {
     let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
     let compared: Vec<_> = spec.compared.iter().collect();
     read_evaluation(&compared, &printed).expect("Lean printed the answers")
+}
+
+#[test]
+fn each_recorded_input_is_still_drawn() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/drawn");
+    let mut drawn = Vec::new();
+    for evaluated in evaluated_at(&runner, &fixture.join("Drawn.lean")) {
+        assert_eq!(evaluated.unseeded, Vec::<String>::new());
+        for input in &evaluated.inputs {
+            drawn.push(format!("{} {input}", evaluated.function));
+        }
+    }
+    let recorded = fixture.join("inputs.txt");
+    if std::env::var_os("FORMAL_RECORD_DRAWN").is_some() {
+        fs::write(&recorded, drawn.join("\n") + "\n").expect("the inputs are recorded");
+    }
+    let recorded = fs::read_to_string(recorded).expect("the recorded inputs are readable");
+    let drawn: HashSet<&str> = drawn.iter().map(String::as_str).collect();
+    let lost: Vec<&str> = recorded
+        .lines()
+        .filter(|line| !drawn.contains(line))
+        .collect();
+    assert_ne!(recorded, "");
+    assert!(
+        lost.is_empty(),
+        "formal no longer draws {} recorded inputs, such as {:#?}",
+        lost.len(),
+        &lost[..lost.len().min(10)]
+    );
 }
 
 #[test]
@@ -1905,6 +1942,29 @@ fn the_later_passes_reach_recursive_fields_parameters_and_a_long_list_of_inputs(
         "{} missing, {missing:#?}",
         missing.len()
     );
+}
+
+#[test]
+fn the_inputs_that_valid_refuses_are_counted_with_a_constant_of_the_code() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let evaluated = evaluated_of(
+        &runner,
+        "namespace V\n\n/-- code: m.rs double -/\ndef double (n : Int) : Int := 2 * n\n\ndef double.valid (n : Int) : Prop := 0 ≤ n ∧ n ≤ 10\n\ninstance (n : Int) : Decidable (double.valid n) := by unfold double.valid; infer_instance\n\ndef double.inputs : List Int := [1]\n\nstructure P where\n  name : String\n  size : Nat\n\n/-- code: m.rs held -/\ndef held (p : P) : Nat := p.size\n\ndef held.valid (p : P) : Bool := p.size < 3\n\ndef held.inputs : List P := []\n\n/-- code: m.rs every -/\ndef every (n : Int) : Int := n\n\ndef every.valid (n : Int) : Bool := n = n\n\ndef every.inputs : List Int := []\n\n/-- code: m.rs free -/\ndef free (n : Int) : Int := n\n\ndef free.inputs : List Int := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend V\n",
+        "fn double(n: i64) -> i64 { if n == 500 { 0 } else { 2 * n } }\nfn held(p: P) -> u64 { if p.size == 90 { 70 } else { p.size } }\nfn every(n: i64) -> i64 { n }\nfn free(n: i64) -> i64 { n }\n",
+    );
+    let [double, held, every, free] = &evaluated[..] else {
+        panic!("four functions are evaluated");
+    };
+    let refused = double.refused.as_ref().expect("double refuses some");
+    assert_eq!(refused.example, 500);
+    assert!(refused.count > 0 && refused.count < refused.drawn);
+    assert_eq!(refused.drawn - refused.count, double.inputs.len());
+    let refused = held.refused.as_ref().expect("held refuses some");
+    assert_eq!(refused.example["size"], 90);
+    assert_eq!(every.refused, None);
+    assert_eq!(free.refused, None);
 }
 
 #[test]
