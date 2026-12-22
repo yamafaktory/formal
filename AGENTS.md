@@ -503,7 +503,7 @@ proof and never into the spec.
 `FormalGround.majorities_meet`
 states that two majorities of the nodes below `n` meet, and `majorities_meet_in` states it for the
 nodes of any list. The closing chain hands both to `grind`. `tests/fixtures/etcd_raft/` needs the
-second one, and `spec_sessions.rs` holds it to the traces of a real system.
+second one, and `spec_sessions.rs` holds its model to the traces of a real system.
 `FormalLearn` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
@@ -540,7 +540,7 @@ each search file, whose two imports a warm Lean holds.
   arguments and ends in `…`, because a generator of the spec may draw another kind of function.
 - It decides each condition the specs define by its body, and keeps an instance the spec writes. A
   condition may take a predicate, when Lean can decide that one (`withHeld`), and may compare values
-  of a type parameter (`withEqual`). `decideByCalls`
+  of a type parameter (`withEach`). `decideByCalls`
   decides a condition that calls itself: `<name>.formal_calls` unfolds one call at a
   time, so it ends where the definition ends. It is `unsafe`, because Lean does not see that it ends.
   It serves the search alone, where nothing it says becomes a proof.
