@@ -904,7 +904,7 @@ fn a_type_that_gets_no_seeds_is_named_and_default_arguments_lose_none() {
     };
     let evaluated = evaluated_of(
         &runner,
-        "namespace N\n\nstructure Vec (n : Nat) where\n  x : Int\n\ninductive P where\n  | mk (x : Int := 3) (y : Int := 4)\n  | hidden {x : Int} (y : Int)\n  | z\n\nstructure Box (α : Type) where\n  v : α\n  n : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec 2) : Int := 0\n\ndef vec.inputs : List (Vec 2) := [⟨1⟩]\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\n/-- code: m.rs q -/\ndef q (_ : P × Box Int) : Vec 2 := ⟨0⟩\n\ndef q.inputs : List (P × Box Int) := []\n\ninductive I (α : Type) where\n  | mk {x : α} (y : Int := 2)\n\n/-- code: m.rs i -/\ndef i (_ : I Int) : Int := 0\n\ndef i.inputs : List (I Int) := []\n\nprivate structure «odd v» (n : Nat) where\n  x : Int\n\nabbrev Fun := «odd v» 2 → Int\n\n/-- code: m.rs al -/\ndef al : Fun := fun _ => 0\n\ndef al.inputs : List («odd v» 2) := [⟨1⟩]\n\n/-- code: m.rs hid -/\nprivate def hid (_ : Vec 2) : Int := 0\n\nprivate def hid.inputs : List (Vec 2) := [⟨1⟩]\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        "namespace N\n\nstructure Vec (α : Type) (a : α) where\n  x : Int\n\ninductive P where\n  | mk (x : Int := 3) (y : Int := 4)\n  | hidden {x : Int} (y : Int)\n  | z\n\nstructure Box (α : Type) where\n  v : α\n  n : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec Nat 2) : Int := 0\n\ndef vec.inputs : List (Vec Nat 2) := [⟨1⟩]\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\n/-- code: m.rs q -/\ndef q (_ : P × Box Int) : Vec Nat 2 := ⟨0⟩\n\ndef q.inputs : List (P × Box Int) := []\n\ninductive I (α : Type) where\n  | mk {x : α} (y : Int := 2)\n\n/-- code: m.rs i -/\ndef i (_ : I Int) : Int := 0\n\ndef i.inputs : List (I Int) := []\n\nprivate structure «odd v» (α : Type) (a : α) where\n  x : Int\n\nabbrev Fun := «odd v» Nat 2 → Int\n\n/-- code: m.rs al -/\ndef al : Fun := fun _ => 0\n\ndef al.inputs : List («odd v» Nat 2) := [⟨1⟩]\n\n/-- code: m.rs hid -/\nprivate def hid (_ : Vec Nat 2) : Int := 0\n\nprivate def hid.inputs : List (Vec Nat 2) := [⟨1⟩]\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
         "fn vec(n: i64) -> i64 { n + 700 }\nfn p(n: i64) -> i64 { n + 700 }\nfn q(n: i64) -> i64 { n + 700 }\nfn i(n: i64) -> i64 { n + 700 }\nfn al(n: i64) -> i64 { n + 700 }\nfn hid(n: i64) -> i64 { n + 700 }\n",
     );
     assert_eq!(evaluated[0].unseeded, ["N.Vec"]);
@@ -1530,12 +1530,7 @@ fn a_constant_in_a_large_tree_meets_the_default_of_each_leaf() {
     let Some(runner) = runner() else {
         return;
     };
-    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
-    let sum = constants
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(" + ");
+    let (constants, sum) = sixteen_constants();
     let inputs = inputs_of(
         &runner,
         "namespace L\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | add (l r : E)\n  | sub (l r : E)\n  | mul (l r : E)\n  | div (l r : E)\n  | lt (l r : E)\n  | letE (s : String) (v b : E)\n  | ite (c t e : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n",
@@ -1554,6 +1549,403 @@ fn a_constant_in_a_large_tree_meets_the_default_of_each_leaf() {
             };
             assert!(inputs[0].iter().any(beside), "{constant} next to {sibling}");
         }
+    }
+}
+
+fn sixteen_constants() -> (Vec<i64>, String) {
+    let constants: Vec<i64> = (1..=16).map(|k| 100 * k).collect();
+    let shown: Vec<String> = constants.iter().map(i64::to_string).collect();
+    (constants, shown.join(" + "))
+}
+
+#[test]
+fn a_constant_meets_each_relation_of_the_two_fields_beside_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let names = ["s", "q5", "q6", "q7", "ps", "r", "far"];
+    let code = names
+        .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
+        .concat();
+    let enums: String = (5..=7)
+        .map(|k| {
+            let made: Vec<String> = (0..k).map(|c| format!("  | c{c}\n")).collect();
+            format!(
+                "inductive Op{k} where\n{}\nstructure Q{k} where\n  x : Int\n  y : Int\n  z : Int\n  op : Op{k}\n\n",
+                made.concat()
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let types = ["S", "Q5", "Q6", "Q7", "List P", "R", "Far"];
+    let functions: String = names
+        .iter()
+        .zip(types)
+        .map(|(name, of)| {
+            format!(
+                "/-- code: m.rs {name} -/\ndef {name} (_ : {of}) : Int := 0\n\ndef {name}.inputs : List ({of}) := []\n\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace W\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure S where\n  x : Int\n  a : E\n  b : E\n  c : E\n\n{enums}structure P where\n  x : Int\n  y : Int\n  z : Int\n\nstructure R where\n  x : Int\n  lo : Option P\n  hi : Option P\n\nstructure Far where\n  lo : Option Bool\n  x : Int\n  k : Bool\n  j : Bool\n  hi : Option Bool\n\n{functions}def one : Prop := (0 : Nat) = 0\n\nend W\n"
+        ),
+        &code,
+    );
+    let mut missing = Vec::new();
+    let zero = |v: &serde_json::Value| {
+        v.is_null() || *v == 0 || *v == serde_json::json!({ "num": { "n": 0 } })
+    };
+    for constant in &constants {
+        for (name, drawn, fields) in [
+            ("s", &inputs[0], vec!["a", "b", "c"]),
+            ("q5", &inputs[1], vec!["y", "z"]),
+            ("q6", &inputs[2], vec!["y", "z"]),
+            ("q7", &inputs[3], vec!["y", "z"]),
+            ("ps", &inputs[4], vec!["y", "z"]),
+            ("r", &inputs[5], vec!["lo", "hi"]),
+            ("far", &inputs[6], vec!["lo", "hi"]),
+        ] {
+            let found: Vec<&serde_json::Value> = drawn
+                .iter()
+                .map(|v| if name == "ps" { &v[0] } else { v })
+                .filter(|v| v["x"] == *constant)
+                .collect();
+            for one in &fields {
+                for other in fields.iter().filter(|other| *other != one) {
+                    if !found.iter().any(|v| v[one] != v[other]) {
+                        missing.push(format!("{name} {constant}: {one} != {other}"));
+                    }
+                    if matches!(name, "r" | "far")
+                        && !found.iter().any(|v| !zero(&v[one]) && zero(&v[other]))
+                    {
+                        missing.push(format!("{name} {constant}: {one} alone"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {:#?}",
+        missing.len(),
+        &missing[..missing.len().min(12)]
+    );
+}
+
+#[test]
+fn a_constant_in_a_recursive_type_meets_each_shape_beside_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let code = ["a", "t", "o", "l", "r", "p"]
+        .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
+        .concat();
+    let inputs = inputs_of(
+        &runner,
+        "namespace M\n\nmutual\ninductive A where\n  | stop\n  | mk (x : Int) (b : B)\ninductive B where\n  | b1\n  | b2\n  | b3\n  | b4\n  | b5\n  | b6\n  | more (a : A)\nend\n\ninductive T where\n  | t1\n  | t2\n  | t3\n  | t4\n  | t5\n  | t6\n  | node (x : Int) (cs : List T)\n\ninductive O where\n  | k1\n  | k2\n  | k3\n  | k4\n  | k5\n  | opt (o : Option O) (x : Int)\n\ninductive L where\n  | num (n : Int)\n  | lim (x : Int) (lo hi : L)\n\ninductive P where\n  | p1\n  | p2\n  | both (x : Int) (lo hi : List P)\n\nabbrev OI := Option Int\n\nstructure R where\n  x : Int\n  lo : OI\n  hi : OI\n\n/-- code: m.rs a -/\ndef a (_ : A) : Int := 0\n\ndef a.inputs : List A := []\n\n/-- code: m.rs t -/\ndef t (_ : T) : Int := 0\n\ndef t.inputs : List T := []\n\n/-- code: m.rs o -/\ndef o (_ : O) : Int := 0\n\ndef o.inputs : List O := []\n\n/-- code: m.rs l -/\ndef l (_ : L) : Int := 0\n\ndef l.inputs : List L := []\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend M\n",
+        &code,
+    );
+    let [mutual, listed, optional, twice, pairs, lists] = &inputs[..] else {
+        panic!("six functions are evaluated");
+    };
+    let mut missing = Vec::new();
+    for constant in constants {
+        let mut expect = |inputs: &[serde_json::Value], shape: serde_json::Value| {
+            if !inputs.contains(&shape) {
+                missing.push(shape.to_string());
+            }
+        };
+        for k in 1..=6 {
+            expect(
+                mutual,
+                serde_json::json!({"mk": {"x": constant, "b": format!("b{k}")}}),
+            );
+            expect(
+                listed,
+                serde_json::json!({"node": {"x": constant, "cs": [format!("t{k}")]}}),
+            );
+        }
+        for k in 1..=5 {
+            expect(
+                optional,
+                serde_json::json!({"opt": {"o": format!("k{k}"), "x": constant}}),
+            );
+        }
+        let mut differs = |met: bool, what: &str| {
+            if !met {
+                missing.push(format!("{constant} {what}"));
+            }
+        };
+        let lims = || twice.iter().map(|l| &l["lim"]).filter(|l| l.is_object());
+        differs(
+            lims().any(|l| l["x"] == constant && l["lo"] != l["hi"]),
+            "in x next to unequal subtrees",
+        );
+        differs(
+            lists
+                .iter()
+                .map(|p| &p["both"])
+                .any(|p| p["x"] == constant && p["lo"] != p["hi"]),
+            "in x next to unequal lists",
+        );
+        for (one, other) in [("lo", "hi"), ("hi", "lo")] {
+            differs(
+                lims().any(|l| l[one]["num"]["n"] == constant && l[other]["num"]["n"] == -1),
+                &format!("in {one} next to -1"),
+            );
+            differs(
+                pairs
+                    .iter()
+                    .any(|r| r["x"] == constant && r[one].is_null() && !r[other].is_null()),
+                &format!("next to only {other}"),
+            );
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {:#?}",
+        missing.len(),
+        &missing[..missing.len().min(12)]
+    );
+}
+
+#[test]
+fn a_constant_meets_a_numeric_parameter_each_recursive_constructor_and_unequal_options() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let code = ["vec", "q", "r"]
+        .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
+        .concat();
+    let evaluated = evaluated_of(
+        &runner,
+        "namespace G\n\nstructure Vec (n : Nat) where\n  x : Int\n  y : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec 2) : Int := 0\n\ndef vec.inputs : List (Vec 2) := []\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure Q where\n  e : E\n  x : Int\n\n/-- code: m.rs q -/\ndef q (_ : Q) : Int := 0\n\ndef q.inputs : List Q := []\n\nstructure R where\n  lo : Option Int\n  hi : Option Int\n  x : Int\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend G\n",
+        &code,
+    );
+    let [vec, q, r] = &evaluated[..] else {
+        panic!("three functions are evaluated");
+    };
+    assert_eq!(vec.unseeded, Vec::<String>::new());
+    let mut missing = Vec::new();
+    for constant in constants.iter().flat_map(|c| [*c, c - 1, c + 1, -c]) {
+        let mut expect = |met: bool, what: &str| {
+            if !met {
+                missing.push(format!("{constant} {what}"));
+            }
+        };
+        for sign in [-1, 0, 1] {
+            let signed = |v: &serde_json::Value| v.as_i64().map(i64::signum) == Some(sign);
+            expect(
+                vec.inputs
+                    .iter()
+                    .any(|v| v["x"] == constant && signed(&v["y"])),
+                &format!("in x of Vec next to {sign}"),
+            );
+        }
+        for made in ["num", "neg", "add"] {
+            expect(
+                q.inputs
+                    .iter()
+                    .any(|q| q["x"] == constant && q["e"][made].is_object()),
+                &format!("next to {made}"),
+            );
+        }
+        let mut options = |lo: bool, hi: bool| {
+            expect(
+                r.inputs.iter().any(|r| {
+                    r["x"] == constant && r["lo"].is_null() == lo && r["hi"].is_null() == hi
+                }),
+                &format!("next to lo none {lo}, hi none {hi}"),
+            );
+        };
+        options(true, true);
+        options(true, false);
+        options(false, true);
+        options(false, false);
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {:#?}",
+        missing.len(),
+        &missing[..missing.len().min(8)]
+    );
+}
+
+#[test]
+fn a_constant_in_a_heavy_tree_meets_a_negative_number_near_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let inputs = inputs_of(
+        &runner,
+        "namespace L\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | bool (b : Bool)\n  | add (l r : E)\n  | sub (l r : E)\n  | mul (l r : E)\n  | div (l r : E)\n  | lt (l r : E)\n  | letE (s : String) (v b : E)\n  | ite (c t e : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend L\n",
+        &format!("fn eval(n: i64) -> i64 {{ n + {sum} }}\n"),
+    );
+    let near = |value: &serde_json::Value, constant: i64| {
+        value
+            .as_i64()
+            .is_some_and(|n| (n.abs() - constant).abs() <= 1)
+    };
+    let missing: Vec<i64> = constants
+        .into_iter()
+        .filter(|constant| {
+            !inputs[0].iter().any(|e| {
+                e.as_object().is_some_and(|e| {
+                    e.values().any(|made| {
+                        let (l, r) = (&made["l"]["num"]["n"], &made["r"]["num"]["n"]);
+                        near(l, *constant) && r.as_i64().is_some_and(|r| (-2..0).contains(&r))
+                    })
+                })
+            })
+        })
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    assert!(inputs[0].len() < 12_000, "{}", inputs[0].len());
+}
+
+#[test]
+fn a_type_that_holds_large_types_keeps_each_pair_and_its_random_draws() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let colors: Vec<String> = (0..24).map(|k| format!("  | c{k}\n")).collect();
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace K\n\ninductive E where\n  | var (s : String)\n  | num (n : Int)\n  | add (l r : E)\n  | mul (l r : E)\n  | neg (e : E)\n\ninductive S where\n  | e (e : E)\n  | seq (a b : S)\n\ninductive Q where\n  | s (s : S)\n  | par (a b : Q)\n  | n (k : Int)\n\n/-- code: m.rs q -/\ndef q (_ : Q) : Int := 0\n\ndef q.inputs : List Q := []\n\ninductive Color where\n{}\nstructure I where\n  c : Color\n  w : Int\n  x : Int\n  y : Int\n  z : Int\n\ninductive P where\n  | done\n  | step (i : I) (rest : P)\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\ninductive T where\n  | l (n : Int)\n  | n (a b : T)\n\ninductive R where\n  | t (ts : List T)\n  | r (a b : R)\n\nstructure G where\n  rs : List R\n  m : Int\n\n/-- code: m.rs g -/\ndef g (_ : G) : Int := 0\n\ndef g.inputs : List G := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
+            colors.concat()
+        ),
+        &format!(
+            "fn q(n: i64) -> i64 {{ n + {sum} }}\nfn p(n: i64) -> i64 {{ n + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 100 }}\nfn g(n: i64) -> i64 {{ n + {sum} }}\n"
+        ),
+    );
+    let mut missing = Vec::new();
+    for constant in constants.iter().flat_map(|c| [c - 1, *c, c + 1]) {
+        for (a, b) in [(constant, -1), (-1, constant)] {
+            let pair = serde_json::json!({"par": {"a": {"n": {"k": a}}, "b": {"n": {"k": b}}}});
+            if !inputs[0].contains(&pair) {
+                missing.push(pair.to_string());
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {missing:#?}",
+        missing.len()
+    );
+    for near in [1, 3, 4, -99, -101] {
+        let held = |w: i64| serde_json::json!({"c": "c20", "w": w, "x": -1, "y": -1, "z": -1});
+        let step = serde_json::json!({
+            "step": {"i": held(-1), "rest": {"step": {"i": held(near), "rest": "done"}}}
+        });
+        assert!(inputs[1].contains(&step), "{step}");
+    }
+    assert!(inputs[2].contains(&serde_json::json!({"m": -6, "rs": []})));
+}
+
+#[test]
+fn the_later_passes_reach_recursive_fields_parameters_and_a_long_list_of_inputs() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let names = ["s", "o", "v", "b"];
+    let code = names
+        .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
+        .concat();
+    let inputs = inputs_of(
+        &runner,
+        "namespace N\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure S where\n  a : E\n  b : E\n\nstructure O where\n  e : E\n  lo : Option Int\n  hi : Option Int\n\ninductive Env (α : Type) where\n  | nil\n  | bind (k : Int) (v : α) (rest : Env α)\n\n/-- code: m.rs s -/\ndef s (_ : S) : Int := 0\n\ndef s.inputs : List S := []\n\n/-- code: m.rs o -/\ndef o (_ : O) : Int := 0\n\ndef o.inputs : List O := []\n\n/-- code: m.rs v -/\ndef v (_ : Env E) : Int := 0\n\ndef v.inputs : List (Env E) := []\n\n/-- code: m.rs b -/\ndef b (_ : Int × Int × Int) : Int := 0\n\ndef b.inputs : List (Int × Int × Int) := (List.range 61000).map fun k => (Int.ofNat k, 5, 5)\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        &code,
+    );
+    let [s, o, v, b] = &inputs[..] else {
+        panic!("four functions are evaluated");
+    };
+    let mut missing = Vec::new();
+    for constant in constants {
+        for made in ["neg", "add"] {
+            for (one, other) in [("a", "b"), ("b", "a")] {
+                if !s
+                    .iter()
+                    .any(|s| s[one]["num"]["n"] == constant && s[other][made].is_object())
+                {
+                    missing.push(format!("{constant} in {one} next to {made}"));
+                }
+            }
+            if !v
+                .iter()
+                .any(|v| v["bind"]["k"] == constant && v["bind"]["v"][made].is_object())
+            {
+                missing.push(format!("{constant} in a list of {made}"));
+            }
+        }
+        for (one, other) in [("lo", "hi"), ("hi", "lo")] {
+            if !o
+                .iter()
+                .any(|o| o["e"]["num"]["n"] == constant && o[one].is_null() && !o[other].is_null())
+            {
+                missing.push(format!("{constant} in e next to only {other}"));
+            }
+        }
+        if !b.contains(&serde_json::json!([constant, [1, 1]])) {
+            missing.push(format!("{constant} after a long list"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {missing:#?}",
+        missing.len()
+    );
+}
+
+#[test]
+fn a_long_chain_of_types_gets_the_constants_and_stays_small() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let chain = |name: &str, held: &str, length: usize| -> String {
+        (1..length)
+            .map(|k| {
+                format!(
+                    "inductive {name}{k} where\n  | t (k : Int)\n  | o (a : Option {name}{0}) (b : {1})\n\n",
+                    k - 1,
+                    held.replace('_', &format!("{name}{}", k - 1))
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat()
+    };
+    let evaluated = evaluated_of(
+        &runner,
+        &format!(
+            "namespace H\n\nstructure C0 where\n  k : Int\n\nstructure D0 where\n  k : Int\n\n{}{}/-- code: m.rs f -/\ndef f (_ : C9) : Int := 0\n\ndef f.inputs : List C9 := []\n\n/-- code: m.rs g -/\ndef g (_ : D5) : Int := 0\n\ndef g.inputs : List D5 := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend H\n",
+            chain("C", "_", 10),
+            chain("D", "List _", 6)
+        ),
+        "fn f(n: i64) -> i64 { n + 700 }\nfn g(n: i64) -> i64 { n + 700 }\n",
+    );
+    for function in &evaluated {
+        assert_eq!(function.unseeded, Vec::<String>::new());
+        assert!(function.inputs.iter().any(|c| c["t"]["k"] == 700));
+        assert!(
+            function
+                .inputs
+                .iter()
+                .any(|c| c["o"]["a"]["o"]["a"]["t"]["k"] == 700)
+        );
+        let size = serde_json::Value::from(function.inputs.clone())
+            .to_string()
+            .len();
+        assert!(size < 60_000_000, "{size}");
     }
 }
 

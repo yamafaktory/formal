@@ -210,15 +210,31 @@ formal could not read, may not hold such an input. A spec that names `Float` get
 defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what the comparison needs
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
 fields, and draws a recursive type to a depth of 4: `formalArbitrary` bounds the generator of the
-type before a type that holds it derives its own. It draws no number
-past 16 there, because a power or a list of lists multiplies the sizes. A type that recurses through a list or through
-a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
+type before a type that holds it derives its own. It draws no number past 16 there, because a power
+or a list of lists multiplies the sizes. A type that recurses through a list or through a mutual
+type gets edges and seeds but no drawn value, because Plausible's generator does not stop
 there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
 function on a type that gets no JSON, and names the type. When Lean rejects the edges or the seeds
 of a type of the inputs, it names that type too (`Evaluated::unseeded`), and `formal check` prints
-it. So never drop the answer of `tried` there.
+it. So never drop the answer of `tried` there. `tried` turns
+`Elab.async` off, because Lean otherwise reports a compile error after `tried` answers.
 `Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 32 times,
-as many as the part of the type that needs the most (`Edges.passes`).
+as many as the part of the type that needs the most (`Edges.passes`). Then it makes up to 32 later
+passes (`Edges.later`, `FormalDraw.split`). They put each recursive constructor
+(`Edges.recursive`) next to a constant in another type that holds the recursive one. Inside the recursive type itself
+they put only the first one there, because all of them took one type of
+the tests to 54,929 inputs, past its limit of 20,000. They also fill one of
+two equal option or list fields and leave the other empty, in both directions. A new kind of
+neighbour belongs in a later pass, because a change to the first passes loses inputs.
+No new pass starts once the passes added more than 30 times `FormalDraw.most` different inputs. Each type keeps its
+values in plain definitions (`formalValues0`), and its instance only names them. Lean inlines an
+instance into each type that uses it, so a long chain of types otherwise reaches the recursion limit.
+`FormalDraw.varied` builds one field at a time, so that the file grows with the number of fields and
+not with its square. For the same reason `FormalDraw.drawnBy` derives the generator of a structure.
+It draws the values that the generator of Plausible draws. `FormalDraw.nestings` counts the lists
+that sit in each other. From three on, each level draws from a smaller size, because the lengths
+multiply. It does not see a list behind an abbreviation, and it does not add the lists
+inside a type with a parameter to those of its argument.
 Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
 caps those lists. So any rule on what a constant must meet belongs in `Edges.beside`:
 - a scalar lists its default, a positive value and a negative one
@@ -232,7 +248,10 @@ next edge.
 When a type is recursive, `FormalDraw.edgeType` and `FormalDraw.seedType` run twice, so that a
 constant also reaches a value inside another one. The second round keeps the list of the first and
 adds to it in as many passes as the type itself needs, or in two when more passes would add more
-than twice `FormalDraw.most` values. `FormalDraw.share` splits the values of a type over the fields that hold
+than twice `FormalDraw.most` values. A last group of passes (`Seeds.sampled`) runs
+the first group again from its third pass, when the type has later passes. It takes a sample of each
+large list (`FormalDraw.sampled`).
+`FormalDraw.share` splits the values of a type over the fields that hold
 that type, also in a list or an option. So each value sits in one of them, and the list does not grow
 with the number of fields. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a

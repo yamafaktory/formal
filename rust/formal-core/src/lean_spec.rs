@@ -68,11 +68,15 @@ class Edges (α : Type) where
   edges : List α
   beside : List α := edges.take 3
   passes : Nat := beside.length
+  recursive : List α := []
+  later : Nat := recursive.length
 instance (priority := low) {α : Type} : Edges α := { edges := [] }
 def pick {α : Type} [Edges α] [Inhabited α] (k shift : Nat) : α :=
   let all := (Edges.beside (α := α)).toArray
   all[(k + shift * (k / all.size)) % all.size]?.getD default
 def passesOf {α : Type} [Edges α] (_ : α) : Nat := Edges.passes (α := α)
+def laterOf {α : Type} [Edges α] (_ : α) : Nat :=
+  max (Edges.later (α := α)) (Edges.recursive (α := α)).length
 def edged (α : Type) [Edges α] [Inhabited α] : List α :=
   if (Edges.edges (α := α)).isEmpty then [default] else Edges.edges
 def joined {α β : Type} [Edges α] [Inhabited α] (shift : Nat) (fs : List (α → β)) : List β :=
@@ -91,17 +95,22 @@ def wrapped {α β : Type} [Edges α] (f : α → β) : List β :=
   let all := (Edges.beside (α := α)).map f
   all.drop 1 ++ all.take 1
 instance {α : Type} [Edges α] : Edges (List α) :=
-  ⟨[] :: (Edges.edges (α := α)).map ([·]), [] :: wrapped (α := α) ([·]),
-    max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)⟩
+  { edges := [] :: (Edges.edges (α := α)).map ([·]), beside := [] :: wrapped (α := α) ([·])
+    passes := max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)
+    later := Edges.later (α := α) }
 instance {α : Type} [Edges α] : Edges (Array α) :=
-  ⟨(Edges.edges (α := List α)).map List.toArray, (Edges.beside (α := List α)).map List.toArray,
-    Edges.passes (α := List α)⟩
+  { edges := (Edges.edges (α := List α)).map List.toArray
+    beside := (Edges.beside (α := List α)).map List.toArray, passes := Edges.passes (α := List α)
+    later := Edges.later (α := List α) }
 instance {α : Type} [Edges α] : Edges (Option α) :=
-  ⟨none :: (Edges.edges (α := α)).map some, none :: wrapped (α := α) some,
-    max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)⟩
+  { edges := none :: (Edges.edges (α := α)).map some, beside := none :: wrapped (α := α) some
+    passes := max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)
+    later := Edges.later (α := α) }
 instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Edges (α × β) :=
-  ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·)),
-    joined 1 (joined (α := α) 0 [Prod.mk]), max (Edges.passes (α := α)) (Edges.passes (α := β))⟩
+  { edges := (Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·))
+    beside := joined 1 (joined (α := α) 0 [Prod.mk])
+    passes := max (Edges.passes (α := α)) (Edges.passes (α := β))
+    later := max (laterOf (default : α)) (laterOf (default : β)) }
 structure Seeds where
   ints : List Int := []
   strings : List String := []
@@ -109,8 +118,14 @@ structure Seeds where
   single : Bool := false
   beside : Nat := 0
   shift : Nat := 0
+  later : Bool := false
+  sampled : Bool := false
+def split {α : Type} [Edges α] [Inhabited α] (pass field : Nat) : α :=
+  match Edges.recursive (α := α) with
+  | [] => pick ((field / 2 ^ (pass / 2) + pass) % 2) 0
+  | all => all[pass % all.length]?.getD default
 def neighbour {α : Type} [Edges α] [Inhabited α] (s : Seeds) (field : Nat := 0) : α :=
-  pick s.beside (s.shift + field)
+  if s.later then split s.beside (s.shift + field) else pick s.beside (s.shift + field)
 class Seeded (α : Type) where
   alone : Seeds → List α
   seeded : Seeds → List α := alone
@@ -155,12 +170,20 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   | Except.error _ => none⟩
 @[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let alone := (List.range (max 4 (min 32 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
-  let all := listed ++ Edges.edges ++ alone ++ Seeded.seeded seeds ++ Draw.draw n size
-  let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
+  let passes := max 4 (min 32 (Edges.passes (α := α)))
+  let later := min 32 (Edges.later (α := α))
+  let runs := (List.range passes).map (fun beside => { seeds with beside }) ++
+    (List.range later).map (fun beside => { seeds with beside, later := true }) ++
+    if later == 0 then [] else
+      ((List.range passes).drop 2).map fun beside => { seeds with beside, sampled := true }
+  let add := fun (seen, kept) (a : α) =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
-  kept.2.reverse
+  let start := (listed ++ Edges.edges).foldl (init := ((∅ : Std.HashSet String), ([] : List α))) add
+  let passed := runs.foldl (init := start) fun made run =>
+    if made.1.size - start.1.size > 30 * most then made
+    else (Seeded.alone run : List α).foldl add made
+  ((Seeded.seeded seeds ++ Draw.draw n size).foldl add passed).2.reverse
 def answer (json : Lean.Json) : String :=
   json.compress.replace \"\\\"formal-float:9223372036854775808\\\"\" \"\\\"formal-float:0\\\"\"
 def separated {α β : Type} [Lean.ToJson α] [Lean.ToJson β] (f : α → β)
@@ -224,7 +247,8 @@ def tried (command : Syntax) : CommandElabM Bool := do
   let before ← get
   let failed ← try
     modify ({ · with messages := {} })
-    withScope (fun s => { s with opts := maxRecDepth.set s.opts 20000 }) (elabCommand command)
+    let opts := Elab.async.set (maxRecDepth.set (← getOptions) 20000) false
+    withScope (fun s => { s with opts }) (elabCommand command)
     pure (← get).messages.hasErrors
   catch _ => pure true
   if failed then set before else modify ({ · with messages := before.messages })
@@ -235,6 +259,8 @@ def share {α : Type} (groups : List Nat) (lists : List (List α)) : List α :=
     let fields := groups.count group
     let part := (list.length + fields - 1) / fields
     (list.rotateLeft ((groups.take i).count group * part)).take (max part least)
+def sampled {α : Type} (start step : Nat) (list : List α) : List α :=
+  list.zipIdx.filterMap fun (x, i) => if (i + start) % step == 0 then some x else none
 partial def domains : Lean.Expr → Nat → List Lean.Expr
   | .forallE _ field rest _, k => field :: domains (rest.instantiate1 (.const (.num .anonymous k) [])) (k + 1)
   | _, _ => []
@@ -260,6 +286,9 @@ def called (made : ConstructorVal) : CommandElabM Term := do
   let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"f{k}\")
   let given := holes ++ names.map fun name => (name : Term)
   `(fun $names* => @$(mkCIdent made.name) $given*)
+def varied {α β : Type} (value : α) (source : List α) (row : (α → β) × List (List (α → β))) :
+    β × List (List β) :=
+  (row.1 value, row.2.map (·.map (· value)) ++ [source.map row.1])
 open Lean Meta Elab Command in
 def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → CommandElabM Term)) :
     CommandElabM (Array Term × Array Term) := do
@@ -272,35 +301,44 @@ def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → Com
     whole := whole.push together
     if made.numFields == 1 then parts := parts.push (← `([($source).map $make]))
     if made.numFields < 2 then continue
-    let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
-    let fields ← (Array.range made.numFields).mapM fun at_ => do
-      let arguments := (names.map fun name => (name : Term)).set! at_ (← `(x))
-      `(($source).map fun x => $make $arguments*)
     for other in others do
-      let given ← (Array.range made.numFields).mapM other
-      parts := parts.push (← `((fun $names* => [$fields,*]) $given*))
+      let mut row ← `(($make, []))
+      for k in List.range made.numFields do row ← `(varied $(← other k) $source $row)
+      parts := parts.push (← `(($row).2))
   return (whole, parts)
 def mentions (names : List Lean.Name) (made : Lean.ConstructorVal) : Bool :=
   (fieldTypes made).any fun field => field.getUsedConstants.any names.contains
 open Lean Meta Elab Command in
-def besideOf (info : InductiveVal) : CommandElabM Term := do
+def besideOf (info : InductiveVal) : CommandElabM (Term × Term) := do
   let all ← constructors info
   let plain := all.filter (!mentions info.all ·)
+  let nested ← (if plain.isEmpty then [] else all.filter (mentions info.all ·)).toArray.mapM fun made => do
+    let given ← (Array.range made.numFields).mapM fun _ => `(default)
+    `($(← called made) $given*)
   let lists ← (if plain.isEmpty then all else plain).toArray.mapM fun made => do
     let mut together ← `([$(← called made)])
     for k in List.range made.numFields do together ← `(joined $(quote k) $together)
     pure together
-  `(spread [$lists,*])
+  return (← `(spread [$lists,*]), ← `([$nested,*]))
 open Lean Meta Elab Command in
-def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM Term := do
-  let counts ← (← constructors info).toArray.filterMapM fun made => do
-    if made.numFields == 0 then return none
+def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM (Term × Term) := do
+  let mut passes : Array Term := #[]
+  let mut later : Array Term := #[]
+  for made in ← constructors info do
+    if made.numFields == 0 then continue
     let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
     let given ← names.mapM fun _ => `(default)
-    let fields ← names.mapM fun name => `(passesOf $name)
+    let types ← liftTermElabM ((fieldTypes made).toArray.mapM (whnfR ·))
+    let twice := types.any fun type => types.count type > 1 && unwrapped type != type
+    let turns := if twice then 2 * (Nat.log2 (made.numFields - 1) + 1) else 0
+    let others := (names.zip types).filterMap fun (name, type) =>
+      if type.getUsedConstants.any info.all.contains then none else some name
     let make ← called made
-    some <$> `((fun $names* => let _ : $named := $make $names*; [$fields,*]) $given*)
-  `((List.flatten [$counts,*]).foldl max)
+    let each (counts : Array Term) : CommandElabM Term :=
+      `((fun $names* => let _ : $named := $make $names*; [$counts,*]) $given*)
+    passes := passes.push (← each (← names.mapM fun name => `(passesOf $name)))
+    later := later.push (← each (#[quote turns] ++ (← others.mapM fun name => `(laterOf $name))))
+  return (← `((List.flatten [$passes,*]).foldl max), ← `((List.flatten [$later,*]).foldl max 0))
 open Lean Meta Elab Command in
 def header (info : InductiveVal) (classes : List Name) :
     CommandElabM ((Name → Ident) × Term × Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) := do
@@ -308,11 +346,36 @@ def header (info : InductiveVal) (classes : List Name) :
   let named ← if parameters.isEmpty then `($(mkCIdent info.name))
     else `($(mkCIdent info.name) $parameters*)
   let mut binders := #[]
+  let mut rest := info.type
   for p in parameters do
+    let type := rest.bindingDomain!
+    rest := rest.bindingBody!
+    unless type.isSort || type.hasLooseBVars do
+      let value ← liftTermElabM (PrettyPrinter.delab type)
+      binders := binders.push (← `(bracketedBinder| {$p : $value}))
+      continue
     binders := binders.push (← `(bracketedBinder| {$p : Type}))
     for wanted in classes do
       binders := binders.push (← `(bracketedBinder| [$(mkCIdent wanted) $p]))
   return (fun last => mkIdent (`_root_ ++ info.name ++ last), named, binders)
+def drawnBy {α β : Type} [Plausible.Arbitrary α] (make : Plausible.Gen (α → β)) : Plausible.Gen β := do
+  let f ← make
+  return f (← Plausible.Arbitrary.arbitrary)
+def once {α : Type} (drawn : Plausible.Gen α) : Plausible.Gen α :=
+  Plausible.Gen.frequency drawn [(1, drawn)]
+partial def nesting (known : Lean.NameMap Nat) : Lean.Expr → Nat
+  | .app (.const ``List _) held | .app (.const ``Array _) held => 1 + nesting known held
+  | .app f held => max (nesting known f) (nesting known held)
+  | .const name _ => (known.find? name).getD 0
+  | _ => 0
+def nestings (env : Lean.Environment) (types : Array Lean.Name) : Lean.NameMap Nat :=
+  types.foldl (init := {}) fun known name => match env.find? name with
+    | some (.inductInfo info) =>
+      let fields := info.ctors.flatMap fun made => match env.find? made with
+        | some (.ctorInfo made) => fieldTypes made
+        | _ => []
+      known.insert name ((fields.map (nesting known)).foldl max 0)
+    | _ => known
 open Lean Meta Elab Command in
 def derived (type wanted : Name) : CommandElabM Bool := do
   let some (.inductInfo info) := (← getEnv).find? type | return true
@@ -330,13 +393,31 @@ def derived (type wanted : Name) : CommandElabM Bool := do
       Plausible.Arbitrary $named := ⟨throw Plausible.Gen.genericFailure⟩))
   let before ← get
   let mut done ← has wanted
+  if done && !recursive then return true
+  let drawn ← match wanted == ``Plausible.Arbitrary && !recursive, ← constructors info with
+    | true, [made] =>
+      let mut drawn ← `(pure $(← called made))
+      for _ in List.range made.numFields do drawn ← `(drawnBy $drawn)
+      pure (if made.numFields == 0 then none else some drawn)
+    | _, _ => pure none
+  if let some drawn := drawn then
+    done ← tried (← `(instance $(own `formalDrawn):ident $binders* :
+      Plausible.Arbitrary $named := ⟨once $drawn⟩))
   unless done do
     let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
     done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
-  if done && recursive then
+  if !done || wanted != ``Plausible.Arbitrary then return done
+  let (_, within) ← liftTermElabM do ownTypes (mkConst type) {} #[]
+  let deep := ((nestings (← getEnv) within).find? type).getD 0 ≥ 3
+  let smaller ← `(fun size => min 16 (2 ^ ((Nat.log2 size + 1) / 2)))
+  if deep && !recursive then
+    return ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
+      Plausible.Arbitrary $named := ⟨Plausible.Gen.resize $smaller Plausible.Arbitrary.arbitrary⟩))
+  if recursive then
+    let size ← if deep then pure smaller else `(fun size => min 16 (size / 2 + 1))
     let bounded ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
       Plausible.Arbitrary $named := ⟨do
-        Plausible.Gen.resize (fun size => min 16 (size / 2 + 1)) do
+        Plausible.Gen.resize $size do
           Plausible.ArbitraryFueled.arbitraryFueled (Nat.log2 (← Plausible.Gen.getSize))⟩))
     unless bounded do set before
   return done
@@ -346,9 +427,15 @@ def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
   let (whole, parts) ← fieldwise info (← `(Edges.edges)) #[fun _ => `(default)]
   let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
-  tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
-    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← besideOf info),
-      $(← fieldPasses info named) ($(← besideOf info) : List $named).length⟩))
+  let (plain, nested) ← besideOf info
+  let (passes, turns) ← fieldPasses info named
+  let later ← if info.isRec then `(max $turns 1) else pure turns
+  let values := own (.mkSimple s!\"formalValues{round}\")
+  tried (← `(
+    def $values:ident $binders* : Edges $named :=
+      { edges := (spread ([$whole,*] ++ List.flatten [$parts,*])).take most, beside := $plain
+        passes := $passes ($plain : List $named).length, recursive := $nested, later := $later }
+    instance $edgesOf:ident $binders* : Edges $named := $values))
 open Lean Meta Elab Command in
 def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   if (← getEnv).contains (info.name ++ .mkSimple s!\"formalSeeded{round}\") then return true
@@ -359,14 +446,22 @@ def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
     let groups : Array Term := (types.map fun type => quote (types.idxOf type)).toArray
     `(Seeded.alone (α := $named) seeds ++
       let nested := share [$groups,*] (List.flatten [$parts,*])
-      if seeds.beside > 1 && (seeds.beside > Edges.passes (α := $named) ||
-        seeds.beside * nested.length > 2 * most) then [] else nested)
+      let large := seeds.beside * nested.length > 2 * most
+      if seeds.later || (seeds.beside > 1 && seeds.beside > Edges.passes (α := $named)) then []
+      else if seeds.beside < 2 || !large then nested
+      else if seeds.sampled then
+        sampled seeds.beside (seeds.beside * nested.length / (2 * most) + 1) nested
+      else [])
   let (whole, parts) ← fieldwise info (← `(Seeded.seeded seeds))
     #[fun _ => `(default), fun _ => `(pick 1 0), fun _ => `(pick 2 0)]
   let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
-  tried (← `(instance $seededOf:ident $binders* : Seeded $named :=
-    ⟨fun seeds => $alone,
-      fun seeds => (spread ([$whole,*] ++ List.flatten [$parts,*])).take most⟩))
+  let aloneOf := own (.mkSimple s!\"formalAlone{round}\")
+  let togetherOf := own (.mkSimple s!\"formalTogether{round}\")
+  tried (← `(
+    def $aloneOf:ident $binders* (seeds : Seeds) : List $named := $alone
+    def $togetherOf:ident $binders* (seeds : Seeds) : List $named :=
+      (spread ([$whole,*] ++ List.flatten [$parts,*])).take most
+    instance $seededOf:ident $binders* : Seeded $named := ⟨$aloneOf, $togetherOf⟩))
 open Lean Meta Elab Command in
 elab \"#formal_derive \" id:ident : command => do
   let function ← liftTermElabM do getConstInfo (← realizeGlobalConstNoOverloadWithInfo id)
@@ -6307,7 +6402,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "0674d47c7fda78c752804d64db81745cfbb50df6751c87b2473913cbfb5a4dac"
+            "972ef62587fe97f3edbf85349a11d8c7f3ef763d8d20f3a0af7e83328dfd938a"
         );
     }
 

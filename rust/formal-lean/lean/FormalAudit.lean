@@ -89,20 +89,27 @@ def finding (env : Environment) (localNames : NameSet) (name : Name) (info : Con
     ("axioms", .arr (foreign.map fun ax => .str ax.toString)),
     ("kernel", match rejected with | some why => .str why | none => .null)]
 
+partial def environments (found : Array Environment) : InfoTree → Array Environment
+  | .context (.commandCtx outer) tree => environments (found.push outer.env) tree
+  | .context _ tree => environments found tree
+  | .node _ children => children.foldl environments found
+  | .hole _ => found
+
 def auditDiscarded : Linter where
   run := fun _ => do
     let kept ← getEnv
     let mut seen : NameSet := {}
     let mut found : Array Json := #[]
-    for tree in (← getInfoTrees) do
-      for env in tree.foldInfo (init := #[]) fun ctx _ envs => envs.push ctx.env do
-        let locals := env.constants.map₂
-        let localNames := locals.foldl (fun names name _ => names.insert name) ({} : NameSet)
-        for (name, info) in locals.toList do
-          unless kept.contains name || seen.contains name do
-            seen := seen.insert name
-            if let some report ← finding env localNames name info .null then
-              found := found.push report
+    for env in (← getInfoTrees).foldl environments #[] do
+      let locals := env.constants.map₂
+      let fresh := locals.foldl (init := #[]) fun fresh name info =>
+        if kept.contains name || seen.contains name then fresh else fresh.push (name, info)
+      if fresh.isEmpty then continue
+      let localNames := locals.foldl (fun names name _ => names.insert name) ({} : NameSet)
+      for (name, info) in fresh do
+        seen := seen.insert name
+        if let some report ← finding env localNames name info .null then
+          found := found.push report
     unless found.isEmpty do
       logInfo m!"formal-audit-discarded {(Json.arr found).compress}"
 
