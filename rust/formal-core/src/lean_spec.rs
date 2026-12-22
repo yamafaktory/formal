@@ -541,6 +541,9 @@ elab \"formal_numerals% \" id:ident : term => do
 def near (numbers : List Int) (wide : Bool) : List Int :=
   let all := numbers.flatMap fun n => [n - 1, n, n + 1, -n - 1, -n, -n + 1]
   if wide then all else all.filter fun n => -(2 ^ 63) ≤ n && n < 2 ^ 64
+def sample {α : Type} [Lean.ToJson α] (most : Nat) (all : List α) : List Lean.Json :=
+  let step := all.length / most + 1
+  all.zipIdx.filterMap fun (x, i) => if i % step == 0 then some (Lean.toJson x) else none
 end FormalDraw";
 
 const OWN_TYPES: &[&str] = &["inductive", "structure"];
@@ -556,6 +559,10 @@ const LINT_MARK: &str = "formal-lint ";
 const LEFT_OUT_MARK: &str = "formal-left-out";
 
 const UNSEEDED_MARK: &str = "formal-unseeded";
+
+const REFUSED_MARK: &str = "formal-refused";
+
+const REFUSED: usize = 1000;
 
 const APART_MARK: &str = "formal-apart";
 
@@ -1417,6 +1424,20 @@ pub struct Evaluated {
     /// rejected what formal derives for them.
     #[serde(default)]
     pub unseeded: Vec<String>,
+    /// The inputs formal drew that `<name>.valid` refused, when it refused some.
+    #[serde(default)]
+    pub refused: Option<Refused>,
+}
+
+/// The drawn inputs that `<name>.valid` keeps from the comparison.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Refused {
+    /// How many `<name>.valid` refused.
+    pub count: usize,
+    /// How many formal drew.
+    pub drawn: usize,
+    /// One of the refused inputs, with a constant of the code when one holds it.
+    pub example: serde_json::Value,
 }
 
 /// A spec of both models, with one property for each function of the first that a function of the
@@ -2898,7 +2919,7 @@ impl LeanSpec {
     pub fn answers_key(&self, function: &str) -> String {
         let replay = self.replay_lines(function);
         let walk = (!replay.is_empty()).then_some(WALK_SOURCE.to_string());
-        let command = std::iter::once(evaluation_of(function))
+        let command = std::iter::once(self.evaluation_line(function))
             .chain(walk)
             .chain(replay)
             .chain(std::iter::once(self.drawn_line(function)))
@@ -2949,13 +2970,32 @@ impl LeanSpec {
         )
     }
 
-    fn seeds(&self, function: &str) -> String {
-        let code = self
-            .compared
+    fn evaluation_line(&self, function: &str) -> String {
+        if !self.has_valid(function) || !self.replay_lines(function).is_empty() {
+            return evaluation_of(function);
+        }
+        format!(
+            "open FormalCompare in\n#eval do\n  \
+             let drawn := FormalDraw.inputs _root_.{function}.inputs {DRAWS}{}\n  \
+             let (kept, refused) := drawn.partition fun input => decide (_root_.{function}.valid input)\n  \
+             IO.println (\"{REFUSED_MARK} {function} \" ++ \
+             (Lean.toJson (refused.length, drawn.length, FormalDraw.sample {REFUSED} refused)).compress)\n  \
+             IO.println (\"{COMPARE_MARK} {function} \" ++ \
+             (Lean.toJson (kept.map fun input => (input, _root_.{function} input))).compress)",
+            self.seeds(function)
+        )
+    }
+
+    fn code_of(&self, function: &str) -> Option<&formal_code::Function> {
+        self.compared
             .iter()
             .find(|compared| compared.function == function)
             .and_then(|compared| compared.read.as_ref().ok())
-            .map(|code| &code.function);
+            .map(|code| &code.function)
+    }
+
+    fn seeds(&self, function: &str) -> String {
+        let code = self.code_of(function);
         let on_floats = names(&self.key_source(), &["Float"]);
         let mut ints: Vec<i128> = Vec::new();
         let mut strings: Vec<String> = Vec::new();
@@ -3193,7 +3233,11 @@ impl LeanSpec {
         let mut lines = self.compare_prelude(extra);
         lines.extend(replay);
         lines.extend(functions.iter().map(|function| self.drawn_line(function)));
-        lines.extend(functions.iter().map(|function| evaluation_of(function)));
+        lines.extend(
+            functions
+                .iter()
+                .map(|function| self.evaluation_line(function)),
+        );
         format!("{}\n", lines.join("\n"))
     }
 
@@ -5163,46 +5207,147 @@ pub fn read_traces(count: usize, printed: &[&str]) -> Result<Vec<Traced>, String
 /// What is wrong, when a function printed no line, more than one, or a line
 /// that is not a JSON list of `[input, answer]` pairs.
 pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<Evaluated>, String> {
+    let printed: Vec<&str> = printed.iter().flat_map(|said| said.split('\n')).collect();
     compared
         .iter()
-        .map(|Compared { function, code, .. }| {
-            let mark = format!("{COMPARE_MARK} {function} ");
-            let lines: Vec<&str> = printed
-                .iter()
-                .filter_map(|line| line.strip_prefix(&mark))
-                .collect();
-            let [line] = lines.as_slice() else {
-                return Err(format!(
-                    "the evaluation printed {} answers for {function}, not one",
-                    lines.len()
-                ));
-            };
-            let pairs: Vec<(serde_json::Value, serde_json::Value)> =
-                from_lean(line).map_err(|e| {
-                    format!("the evaluation of {function} printed something else than pairs: {e}")
-                })?;
-            let (inputs, answers) = pairs.into_iter().unzip();
-            let mark = format!("{LEFT_OUT_MARK} _root_.{function}.valid ");
-            let left_out = printed
-                .iter()
-                .find_map(|line| line.strip_prefix(&mark)?.trim_end().parse().ok())
-                .unwrap_or(0);
-            let mark = format!("{UNSEEDED_MARK} {function} ");
-            let unseeded = printed
-                .iter()
-                .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())
-                .unwrap_or_default();
-            Ok(Evaluated {
-                function: function.clone(),
-                code: code.clone(),
-                inputs,
-                answers,
-                same: None,
-                left_out,
-                unseeded,
-            })
-        })
+        .map(
+            |Compared {
+                 function,
+                 code,
+                 read,
+                 ..
+             }| {
+                let mark = format!("{COMPARE_MARK} {function} ");
+                let lines: Vec<&str> = printed
+                    .iter()
+                    .filter_map(|line| line.strip_prefix(&mark))
+                    .collect();
+                let [line] = lines.as_slice() else {
+                    return Err(format!(
+                        "the evaluation printed {} answers for {function}, not one",
+                        lines.len()
+                    ));
+                };
+                let pairs: Vec<(serde_json::Value, serde_json::Value)> =
+                    from_lean(line).map_err(|e| {
+                        format!(
+                            "the evaluation of {function} printed something else than pairs: {e}"
+                        )
+                    })?;
+                let (inputs, answers) = pairs.into_iter().unzip();
+                let mark = format!("{LEFT_OUT_MARK} _root_.{function}.valid ");
+                let left_out = printed
+                    .iter()
+                    .find_map(|line| line.strip_prefix(&mark)?.trim_end().parse().ok())
+                    .unwrap_or(0);
+                let mark = format!("{UNSEEDED_MARK} {function} ");
+                let unseeded = printed
+                    .iter()
+                    .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())
+                    .unwrap_or_default();
+                let mark = format!("{REFUSED_MARK} {function} ");
+                let refused = printed
+                    .iter()
+                    .find_map(|line| from_lean(line.strip_prefix(&mark)?).ok())
+                    .and_then(|(count, (drawn, inputs))| {
+                        let code = read.as_ref().ok().map(|code| &code.function);
+                        Some(Refused {
+                            count,
+                            drawn,
+                            example: telling(inputs, code)?,
+                        })
+                    });
+                Ok(Evaluated {
+                    function: function.clone(),
+                    code: code.clone(),
+                    inputs,
+                    answers,
+                    same: None,
+                    left_out,
+                    unseeded,
+                    refused,
+                })
+            },
+        )
         .collect()
+}
+
+fn telling(
+    inputs: Vec<serde_json::Value>,
+    code: Option<&formal_code::Function>,
+) -> Option<serde_json::Value> {
+    inputs.into_iter().min_by_key(|input| {
+        let mut parts = Vec::new();
+        parts_of(input, &mut parts);
+        let constant = parts
+            .iter()
+            .filter_map(|part| constant_rank(part, code?))
+            .min()
+            .unwrap_or((u8::MAX, 0));
+        (constant, parts.iter().filter(|part| is_empty(part)).count())
+    })
+}
+
+fn parts_of<'a>(value: &'a serde_json::Value, parts: &mut Vec<&'a serde_json::Value>) {
+    match value {
+        serde_json::Value::Array(values) if !values.is_empty() => {
+            for value in values {
+                parts_of(value, parts);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for value in fields.values() {
+                parts_of(value, parts);
+            }
+        }
+        part => parts.push(part),
+    }
+}
+
+fn is_empty(part: &serde_json::Value) -> bool {
+    match part {
+        serde_json::Value::Number(number) => number.as_f64() == Some(0.0),
+        serde_json::Value::String(text) => text.is_empty() || text == "0",
+        serde_json::Value::Bool(value) => !value,
+        serde_json::Value::Array(_) | serde_json::Value::Null => true,
+        serde_json::Value::Object(_) => false,
+    }
+}
+
+fn constant_rank(part: &serde_json::Value, code: &formal_code::Function) -> Option<(u8, u128)> {
+    let (text, float) = match part {
+        serde_json::Value::Number(number) => (
+            number.to_string(),
+            number.as_f64().filter(|_| number.is_f64()).map(f64::abs),
+        ),
+        serde_json::Value::String(text) => (text.clone(), None),
+        _ => return None,
+    };
+    let magnitude = text.trim_start_matches('-');
+    let integer = code
+        .numbers
+        .iter()
+        .map(|number| number.unsigned_abs())
+        .filter(|number| *number != 0)
+        .filter(|number| {
+            magnitude == number.to_string()
+                || float.is_some_and(|float| number.to_string().parse() == Ok(float))
+        })
+        .max();
+    match integer {
+        Some(number) if number > 2 => return Some((0, u128::MAX - number)),
+        Some(number) => return Some((3, u128::MAX - number)),
+        None => {}
+    }
+    let is_float = |text: &String| {
+        float.is_some_and(|float| {
+            text.parse() == Ok(float) || text.parse::<f32>().map(f64::from) == Ok(float)
+        })
+    };
+    if code.floats.iter().any(is_float) {
+        return Some((1, 0));
+    }
+    (part.is_string() && !text.is_empty() && code.strings.contains(&text)).then_some((2, 0))
 }
 
 /// The mutants and the lints that the mutation file printed.
@@ -6077,6 +6222,7 @@ mod tests {
                 same: None,
                 left_out: 0,
                 unseeded: Vec::new(),
+                refused: None,
             };
             bounded_spec.code_advice(&[evaluated]).len()
         };
@@ -6237,6 +6383,10 @@ mod tests {
         assert!(evaluation.contains(
             "FormalDraw.inputs _root_.Demo.twice.inputs 100 (seeds := { ints := [] ++ FormalDraw.near (formal_numerals% _root_.Demo.twice.valid) false, strings := [] }) |>.filter fun input => decide (_root_.Demo.twice.valid input)\n"
         ));
+        assert!(evaluation.contains(
+            "let (kept, refused) := drawn.partition fun input => decide (_root_.Demo.twice.valid input)\n"
+        ));
+        assert!(evaluation.contains("(kept.map fun input => (input, _root_.Demo.twice input))"));
         assert_ne!(
             spec.answers_key("Demo.twice"),
             with(COMPARED).expect("it parses").answers_key("Demo.twice")
@@ -6434,6 +6584,7 @@ mod tests {
                 same: None,
                 left_out: 0,
                 unseeded: Vec::new(),
+                refused: None,
             }]
         );
     }
@@ -6448,6 +6599,7 @@ mod tests {
             same: None,
             left_out: 0,
             unseeded: Vec::new(),
+            refused: None,
         };
         assert_eq!(
             evaluated.first_difference(&[0.into(), 2.into(), 4.into()]),

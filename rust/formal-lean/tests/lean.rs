@@ -8,6 +8,7 @@
 //! cannot run Lean has no verdict to give.
 
 use std::{
+    collections::HashSet,
     fs,
     path::Path,
     time::Duration,
@@ -883,6 +884,10 @@ fn evaluated_of(runner: &Runner, spec: &str, code: &str) -> Vec<Evaluated> {
     let path = dir.path().join("Drawn.lean");
     fs::write(&path, spec).expect("the spec is written");
     fs::write(dir.path().join("m.rs"), code).expect("the code is written");
+    evaluated_at(runner, &path)
+}
+
+fn evaluated_at(runner: &Runner, path: &Path) -> Vec<Evaluated> {
     let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
     let functions: Vec<&str> = spec
         .compared
@@ -895,6 +900,38 @@ fn evaluated_of(runner: &Runner, spec: &str, code: &str) -> Vec<Evaluated> {
     let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
     let compared: Vec<_> = spec.compared.iter().collect();
     read_evaluation(&compared, &printed).expect("Lean printed the answers")
+}
+
+#[test]
+fn each_recorded_input_is_still_drawn() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/drawn");
+    let mut drawn = Vec::new();
+    for evaluated in evaluated_at(&runner, &fixture.join("Drawn.lean")) {
+        assert_eq!(evaluated.unseeded, Vec::<String>::new());
+        for input in &evaluated.inputs {
+            drawn.push(format!("{} {input}", evaluated.function));
+        }
+    }
+    let recorded = fixture.join("inputs.txt");
+    if std::env::var_os("FORMAL_RECORD_DRAWN").is_some() {
+        fs::write(&recorded, drawn.join("\n") + "\n").expect("the inputs are recorded");
+    }
+    let recorded = fs::read_to_string(recorded).expect("the recorded inputs are readable");
+    let drawn: HashSet<&str> = drawn.iter().map(String::as_str).collect();
+    let lost: Vec<&str> = recorded
+        .lines()
+        .filter(|line| !drawn.contains(line))
+        .collect();
+    assert_ne!(recorded, "");
+    assert!(
+        lost.is_empty(),
+        "formal no longer draws {} recorded inputs, such as {:#?}",
+        lost.len(),
+        &lost[..lost.len().min(10)]
+    );
 }
 
 #[test]
@@ -1905,6 +1942,72 @@ fn the_later_passes_reach_recursive_fields_parameters_and_a_long_list_of_inputs(
         "{} missing, {missing:#?}",
         missing.len()
     );
+}
+
+#[test]
+fn the_inputs_that_valid_refuses_are_counted_with_a_constant_of_the_code() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let evaluated = evaluated_of(
+        &runner,
+        "namespace V\n\n/-- code: m.rs double -/\ndef double (n : Int) : Int := 2 * n\n\ndef double.valid (n : Int) : Prop := 0 ≤ n ∧ n ≤ 10\n\ninstance (n : Int) : Decidable (double.valid n) := by unfold double.valid; infer_instance\n\ndef double.inputs : List Int := [1]\n\nstructure P where\n  name : String\n  size : Nat\n\n/-- code: m.rs held -/\ndef held (p : P) : Nat := p.size\n\ndef held.valid (p : P) : Bool := p.size < 3\n\ndef held.inputs : List P := []\n\n/-- code: m.rs every -/\ndef every (n : Int) : Int := n\n\ndef every.valid (n : Int) : Bool := n = n\n\ndef every.inputs : List Int := []\n\n/-- code: m.rs free -/\ndef free (n : Int) : Int := n\n\ndef free.inputs : List Int := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend V\n",
+        "fn double(n: i64) -> i64 { if n == 500 { 0 } else { 2 * n } }\nfn held(p: P) -> u64 { if p.size == 90 { 70 } else { p.size } }\nfn every(n: i64) -> i64 { n }\nfn free(n: i64) -> i64 { n }\n",
+    );
+    let [double, held, every, free] = &evaluated[..] else {
+        panic!("four functions are evaluated");
+    };
+    let refused = double.refused.as_ref().expect("double refuses some");
+    assert_eq!(refused.example, 500);
+    assert!(refused.count > 0 && refused.count < refused.drawn);
+    assert_eq!(refused.drawn - refused.count, double.inputs.len());
+    let refused = held.refused.as_ref().expect("held refuses some");
+    assert_eq!(refused.example["size"], 90);
+    assert_eq!(every.refused, None);
+    assert_eq!(free.refused, None);
+}
+
+#[test]
+fn a_refused_example_holds_each_kind_of_constant_and_few_empty_parts() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let evaluated = evaluated_of(
+        &runner,
+        "namespace V\n\n/-- code: m.rs neg -/\ndef neg (_ : Int) : Int := 0\n\ndef neg.valid (n : Int) : Bool := 0 ≤ n\n\ndef neg.inputs : List (Int) := []\n\n/-- code: m.rs word -/\ndef word (_ : String) : Int := 0\n\ndef word.valid (n : String) : Bool := n.length < 3 && n != \"\"\n\ndef word.inputs : List (String) := []\n\n/-- code: m.rs part -/\ndef part (_ : Float) : Int := 0\n\ndef part.valid (n : Float) : Bool := n < 3.0\n\ndef part.inputs : List (Float) := []\n\n/-- code: m.rs wide -/\ndef wide (_ : UInt64) : Int := 0\n\ndef wide.valid (n : UInt64) : Bool := n < 10\n\ndef wide.inputs : List (UInt64) := []\n\n/-- code: m.rs pair -/\ndef pair (_ : Int × Int) : Int := 0\n\ndef pair.valid (n : Int × Int) : Bool := n.1 < 10 && n.2 != 0\n\ndef pair.inputs : List (Int × Int) := []\n\n/-- code: m.rs bare -/\ndef bare (_ : Int × Int) : Int := 0\n\ndef bare.valid (n : Int × Int) : Bool := n.2 != 0 && n.1 < 1\n\ndef bare.inputs : List (Int × Int) := []\n\n/-- code: m.rs scale -/\ndef scale (_ : Float) : Int := 0\n\ndef scale.valid (n : Float) : Bool := n < 50.0\n\ndef scale.inputs : List Float := []\n\n/-- code: m.rs both -/\ndef both (_ : Float × Float) : Int := 0\n\ndef both.valid (n : Float × Float) : Bool := n.2 != 0 && n.1 < 1\n\ndef both.inputs : List (Float × Float) := []\n\n/-- code: m.rs unit -/\ndef unit (_ : Int) : Int := 0\n\ndef unit.valid (n : Int) : Bool := n ≤ 0\n\ndef unit.inputs : List Int := [7]\n\n/-- code: m.rs digit -/\ndef digit (_ : Char) : Int := 0\n\ndef digit.valid (c : Char) : Bool := '0' ≤ c && c ≤ '9'\n\ndef digit.inputs : List Char := ['0', 'x']\n\nstructure Fee where\n  f0 : Int\n  f1 : Int\n  f2 : Int\n  f3 : Int\n  f4 : Int\n  f5 : Int\n  f6 : Int\n  f7 : Int\n  f8 : Int\n  f9 : Int\n  f10 : Int\n  f11 : Int\n  f12 : Int\n  f13 : Int\n  status : String\n\n/-- code: m.rs fee -/\ndef fee (_ : Fee) : Int := 0\n\ndef fee.valid (x : Fee) : Bool := 0 < x.f0 && x.f0 < 50 && x.f1 < 81 && x.f2 < 112 && x.f3 < 143 && x.f4 < 174 && x.f5 < 205 && x.f6 < 236 && x.f7 < 267 && x.f8 < 298 && x.f9 < 329 && x.f10 < 360 && x.f11 < 391 && x.f12 < 422 && x.f13 < 453 && x.status.length ≤ 2\n\ndef fee.inputs : List Fee := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend V\n",
+        "fn neg(n: i64) -> i64 { if n == -500 { 1 } else { 0 } }\nfn word(n: &str) -> i64 { if n == \"admin\" { 1 } else { 0 } }\nfn part(n: f64) -> i64 { if n == 7.25 { 1.0 } else { 0.0 } }\nfn wide(n: u64) -> i64 { if n == 500 { 1 } else { 0 } }\nfn pair(n: (i64, i64)) -> i64 { if n.0 == 500 { 1 } else { 0 } }\nfn bare(n: (i64, i64)) -> i64 { n.0 }\nfn scale(n: f64) -> i64 { if n > 100 { 1 } else { 0 } }\nfn both(n: (f64, f64)) -> i64 { n.0 }\nfn digit(n: char) -> i64 { 0 }\nfn fee(n: Fee) -> i64 { if n.status == \"express\" { 1 } else { 0 } }\nfn unit(n: i64) -> i64 { if n == 1 { 1 } else { 0 } }\n",
+    );
+    let examples: Vec<&serde_json::Value> = evaluated
+        .iter()
+        .map(|evaluated| {
+            &evaluated
+                .refused
+                .as_ref()
+                .expect("some are refused")
+                .example
+        })
+        .collect();
+    let wanted = [
+        serde_json::json!(-500),
+        serde_json::json!("admin"),
+        serde_json::json!(7.25),
+        serde_json::json!("500"),
+        serde_json::json!([500, 1]),
+    ];
+    for (example, wanted) in examples.iter().zip(&wanted) {
+        assert_eq!(*example, wanted, "{examples:?}");
+    }
+    for pair in [5, 7] {
+        let parts = examples[pair].as_array().expect("a pair");
+        assert!(
+            parts.iter().all(|part| part.as_f64() != Some(0.0)),
+            "{examples:?}"
+        );
+    }
+    assert_eq!(examples[6].as_f64(), Some(100.0), "{examples:?}");
+    assert_eq!(*examples[8], 1, "{examples:?}");
+    assert_eq!(*examples[9], "x", "{examples:?}");
+    assert_eq!(examples[10]["status"], "express", "{examples:?}");
 }
 
 #[test]

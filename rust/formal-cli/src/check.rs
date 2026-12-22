@@ -599,6 +599,17 @@ fn compared(
                 SEEDS + function.left_out as usize
             ));
         }
+        if let Some(refused) = &function.refused {
+            let mut example: String = refused.example.to_string();
+            if let Some((end, _)) = example.char_indices().nth(INLINE_INPUTS) {
+                example.truncate(end);
+                example.push('…');
+            }
+            lines.push(format!(
+                "  {name}.valid leaves out {} of {} inputs, such as {example}: does the code refuse them?",
+                refused.count, refused.drawn
+            ));
+        }
         if !function.unseeded.is_empty() {
             lines.push(format!(
                 "  formal draws few values of {}: list in {name}.inputs the values that matter",
@@ -703,6 +714,7 @@ mod tests {
             Difference,
             Evaluated,
             Pair,
+            Refused,
             Refutation,
         },
         property::PropertySpec,
@@ -798,6 +810,7 @@ mod tests {
             same: None,
             left_out: 0,
             unseeded: Vec::new(),
+            refused: None,
         }
     }
 
@@ -1240,6 +1253,31 @@ mod tests {
             ),
             "{report}"
         );
+    }
+
+    #[test]
+    fn inputs_that_valid_refuses_are_counted_under_the_function() {
+        for (example, said) in [
+            (json!([500, 1]), "[500,1]".to_string()),
+            (json!("é".repeat(300)), format!("\"{}…", "é".repeat(199))),
+        ] {
+            let mut session = session(&[]);
+            session.evaluated.push(Evaluated {
+                refused: Some(Refused {
+                    count: 38,
+                    drawn: 48,
+                    example,
+                }),
+                ..wrap()
+            });
+            let report = render(&session, &[], &Comparison::default(), None, &[], None);
+            assert!(
+                report.contains(&format!(
+                    "\n  R.wrap.valid leaves out 38 of 48 inputs, such as {said}: does the code refuse them?\n"
+                )),
+                "{report}"
+            );
+        }
     }
 
     #[test]

@@ -2953,6 +2953,7 @@ mod tests {
             same,
             left_out: 0,
             unseeded: Vec::new(),
+            refused: None,
         };
         let said = |evaluated: &[Evaluated]| {
             let (too_few, differing) = sort_mutants(&mutation, evaluated);

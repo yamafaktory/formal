@@ -352,6 +352,7 @@ Once the proof and the answers are in place:
 $ formal check Ring.lean --answers answers.json
 ✓ Ring.in_range  verified
 ✓ Ring.wrap  matches ring.py wrap
+  Ring.wrap.valid leaves out 7 of 110 inputs, such as [1,0]: does the code refuse them?
 1 of 1 properties hold, 1 of 1 functions match the code
 ```
 
@@ -571,7 +572,10 @@ A pair takes the edge values of each side with the default value of the other si
 that appears twice is compared once. `def <name>.valid : <Input> → Bool` keeps only the
 inputs it holds for. Define it when the code accepts fewer inputs than the model: `%` in
 Python raises on a divisor of 0. When `valid` accepts no input, the function does not match and
-`formal check` fails. Each integer numeral of `valid`, and of the spec's functions it
+`formal check` fails. When `valid` refuses some of the inputs, `formal check` prints how many, with one
+of them. **formal** looks at up to 1,000 of them for one that holds a constant of the code. It
+compares nothing there, so a `valid` that is too narrow can hide a wrong model.
+Each integer numeral of `valid`, and of the spec's functions it
 calls, joins the inputs with its two neighbours and their negatives, and `valid` keeps those it
 accepts. So `n < 9223372036854775808` gives the inputs 2^63 − 1 and −2^63, where a 64 bit
 integer wraps. `2 ^ 63` and `Int64.maxValue.toInt` count as numerals too, because Lean computes
