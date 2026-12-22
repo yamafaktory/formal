@@ -897,7 +897,7 @@ const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
 const CHEAP: &str = "assumption | (grind; done) | (omega; done)";
 
-const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (intros; grind [FormalGround.majorities_meet]; done)";
+const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (intros; grind [FormalGround.majorities_meet, FormalGround.majorities_meet_in]; done)";
 
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
