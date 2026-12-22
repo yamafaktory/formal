@@ -882,12 +882,62 @@ fn a_recursive_type_costs_no_other_property_its_counterexample() {
 }
 
 #[test]
+fn a_property_that_reaches_the_function_through_a_condition_is_not_called_weak() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Weak.lean");
+    fs::write(&path, "namespace Weak\n\n/-- code: x.py f -/\ndef f (n : Nat) : Nat := n + 1\n\ndef f.inputs : List Nat := [0, 1, 2, 7]\n\ndef exact (n : Nat) : Prop := f n = n + 1\n\ndef direct : Prop := ∀ n : Nat, 0 ≤ f n\n\ndef pinned : Prop := ∀ n : Nat, 0 ≤ f n ∧ exact n\n\nend Weak\n").expect("the spec is written");
+    fs::write(dir.path().join("x.py"), "def f(n):\n    return n + 1\n")
+        .expect("the code is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let search = spec.weak_search(&[("Weak.f", 0)], &["Weak.direct", "Weak.pinned"]);
+    let result = runner.verify(&search.lean_code, None);
+    let found = read_search(&search, &result.said());
+    assert_eq!(found[0], Answer::Unrefuted, "{}", result.output);
+    assert!(
+        matches!(&found[1], Answer::Untested { said } if said.contains("also reaches Weak.f")),
+        "{}",
+        result.output
+    );
+}
+
+#[test]
+fn a_search_draws_each_kind_of_type_a_spec_can_define() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let text = "namespace Kinds\n\ninductive Tree where\n  | leaf (n : Nat)\n  | node (l r : Tree)\n\ndef Tree.size : Tree → Nat\n  | .leaf _ => 1\n  | .node l r => l.size + r.size\n\ninductive Value where\n  | num (n : Nat)\n  | arr (l : List Value)\n\ndef Value.width : Value → Nat\n  | .num _ => 0\n  | .arr l => l.length\n\nmutual\ninductive Even where\n  | zero\n  | succ (o : Odd)\ninductive Odd where\n  | succ (e : Even)\nend\n\nmutual\ndef Even.count : Even → Nat\n  | .zero => 0\n  | .succ o => o.count + 1\ndef Odd.count : Odd → Nat\n  | .succ e => e.count + 1\nend\n\ninductive Fn where\n  | stop\n  | go (f : Nat → Fn)\n\ndef Fn.depth : Nat → Fn → Nat\n  | 0, _ => 0\n  | _, .stop => 0\n  | n + 1, .go f => (f n).depth n + 1\n\ninductive Color where\n  | red\n  | green\n\n@[ext] structure Store where\n  held : Nat → Bool\n  paint : Color → Nat\n\nprivate structure Cell where\n  runs : List (List Char)\n\nstructure Row where\n  cells : List Cell\n\nstructure Table where\n  rows : List Row\n\ndef near (a : Nat) := a < 3\n\ndef tree : Prop := ∀ t : Tree, 0 < t.size\ndef tree_wrong : Prop := ∀ t : Tree, t.size < 3\ndef value : Prop := ∀ v : Value, 0 ≤ v.width\ndef value_wrong : Prop := ∀ v : Value, v.width < 2\ndef mutual_ : Prop := ∀ o : Odd, o.count % 2 = 1\ndef mutual_wrong : Prop := ∀ e : Even, e.count = 0\ndef function : Prop := ∀ f : Fn, f.depth 3 ≤ 3\ndef function_wrong : Prop := ∀ f : Fn, f.depth 3 < 2\ndef store : Prop := ∀ s : Store, s.held 2 = s.held 2 ∧ s.paint .red = s.paint .red\ndef store_wrong : Prop := ∀ s : Store, s.paint .red = s.paint .green\ndef numeral_wrong : Prop := ∀ s : Store, s.held 77 = s.held 78\ndef table : Prop := ∀ t : Table, t.rows.length = t.rows.length\ndef inferred_wrong : Prop := ∀ a : Nat, near a\n\nend Kinds\n";
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Kinds.lean");
+    fs::write(&path, text).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+    let search = spec.search(&ids);
+    let result = runner.verify(&search.lean_code, None);
+    let wrong: Vec<String> = ids
+        .iter()
+        .zip(read_search(&search, &result.said()))
+        .filter(|(id, answer)| match answer {
+            Answer::Refuted(_) => !id.ends_with("_wrong"),
+            Answer::Unrefuted => id.ends_with("_wrong"),
+            _ => true,
+        })
+        .map(|(id, answer)| format!("{id}: {answer:?}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}\n{}", wrong.join("\n"), result.output);
+}
+
+#[test]
 fn a_condition_keeps_the_instance_its_spec_writes_and_gets_one_otherwise() {
     let Some(runner) = runner() else {
         return;
     };
     let own = "namespace Own\n\ndef covers (a b : Nat) : Prop := ∃ k, b = a + k\n\ninstance (a b : Nat) : Decidable (covers a b) :=\n  decidable_of_iff (a ≤ b) ⟨fun h => ⟨b - a, by omega⟩, fun ⟨_, h⟩ => by omega⟩\n\ndef total : Prop := ∀ a b : Nat, covers a b\n\ndef self : Prop := ∀ a : Nat, covers a a\n\nend Own\n";
     assert_eq!(refuted_by_the_search(&runner, own), ["Own.total"]);
+    let live = "import Formal.Temporal\n\nnamespace Live\n\nstructure State where\n  n : Nat\n\ninductive Action where\n  | tick\n  | reset\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .tick => ⟨min 3 (s.n + 1)⟩\n  | .reset => ⟨0⟩\n\ndef fills : Prop := Temporal.reachable init step (fun s => s.n = 3)\n\ndef kept : Prop := ∀ s : State, (step s .tick).n = s.n + 1\n\nend Live\n";
+    assert_eq!(refuted_by_the_search(&runner, live), ["Live.kept"]);
     let shapes = "namespace Shapes\n\nstructure Pair where\n  a : Nat\n  b : Nat\n\ndef Pair.ok (p : Pair) : Prop := p.a ≤ p.b\n\ndef near (a : Nat) (gap : Nat := 3) : Prop := a < gap\n\nprivate def hidden (a : Nat) : Prop := a < 4\n\ndef multi\n    (a : Nat)\n    (b : Nat) :\n    Prop :=\n  a < b\n\ndef byMatch : List Nat → Prop\n  | [] => True\n  | x :: xs => x < 5 ∧ byMatch xs\n\ndef arrow : Nat → Prop := fun n => n < 9\n\ndef dotted : Prop := ∀ p : Pair, p.ok\n\ndef defaulted : Prop := ∀ a : Nat, near a\n\ndef privately : Prop := ∀ a : Nat, hidden a\n\ndef lines : Prop := ∀ a b : Nat, multi a b\n\ndef recursion : Prop := ∀ l : List Nat, byMatch l\n\ndef arrowed : Prop := ∀ a : Nat, arrow a\n\nend Shapes\n";
     assert_eq!(
         refuted_by_the_search(&runner, shapes),

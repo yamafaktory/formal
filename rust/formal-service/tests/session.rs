@@ -2135,7 +2135,7 @@ mod searching {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
         let spec = lean_spec(&dir);
-        for (seconds, runs) in [(6, 1), (6, 0), (90, 1), (90, 0)] {
+        for (seconds, runs) in [(6, 2), (6, 0), (90, 2), (90, 0)] {
             let fake = ending(Some("timeout"), Duration::from_secs(seconds));
             let found = search(&fake, &cache, &spec);
             assert_eq!(found.unsearched.len(), spec.properties.len());
@@ -2147,6 +2147,43 @@ mod searching {
             );
             assert_eq!(fake.seen.lock().len(), runs, "{seconds}");
         }
+    }
+
+    #[test]
+    fn a_search_that_runs_out_of_time_keeps_what_the_bare_one_finds() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir);
+        let bare = answering(
+            &spec.bare(),
+            &[
+                ("Demo.double_odd", FOUND),
+                (
+                    "Demo.double_mono",
+                    "Failed to create an instance.\nWhat to do:",
+                ),
+            ],
+        );
+        let late = Fake {
+            answers: vec![(
+                spec.search(&["Demo.double_odd", "Demo.double_mono"])
+                    .lean_code,
+                ending(Some("timeout"), Duration::ZERO)
+                    .result
+                    .expect("the run ends"),
+            )],
+            ..bare
+        };
+        let found = search(&late, &cache, &spec);
+        assert_eq!(found.refuted.len(), 1);
+        assert_eq!(found.refuted[0].id, "Demo.double_odd");
+        assert_eq!(
+            found.unsearched,
+            [Unsearched {
+                id: "Demo.double_mono".to_string(),
+                why: NoAnswer::Time,
+            }]
+        );
     }
 
     #[test]

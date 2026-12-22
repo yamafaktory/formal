@@ -55,6 +55,7 @@ pub const COMPARE_MARK: &str = "formal-compare";
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
 const TRACE_IMPORT: &str = "FormalTrace";
+const AID_IMPORT: &str = "FormalSearch";
 const SEARCHABLE: &str = "open scoped FormalRefute in #formal_searchable";
 
 const DRAW_IMPORT: &str = "Plausible";
@@ -681,6 +682,10 @@ pub const TRACE_MARK: &str = "formal-trace";
 /// and each function at the recorded arguments.
 pub const TRACE_SOURCE: &str = include_str!("../lean/FormalTrace.lean");
 
+/// The module that lets a search test what a spec defines: random values of its types, and a
+/// decision for each of its conditions.
+pub const AID_SOURCE: &str = include_str!("../lean/FormalSearch.lean");
+
 const SEARCH_IMPORT: &str = "Plausible";
 
 const ALWAYS: &str = "always";
@@ -959,6 +964,31 @@ theorem start_iff {α : Type u} {b : List α} {a : α} : (∀ t, b ≠ a :: t) �
 scoped instance (priority := high) {α : Type u} [DecidableEq α] {b : List α} {a : α} :
     Decidable (∀ t, b ≠ a :: t) := decidable_of_iff _ start_iff.symm
 
+class Keys (α : Type) where
+  keys : List α
+  other : Option α
+
+scoped instance : Keys Nat := ⟨List.range 4, some 4⟩
+scoped instance : Keys Bool := ⟨[false, true], none⟩
+scoped instance {n : Nat} : Keys (Fin n) := ⟨(List.finRange n).take 4, (List.finRange n)[4]?⟩
+
+scoped instance : Keys Int := ⟨[-1, 0, 1, 2], some 3⟩
+
+scoped instance : Keys String := ⟨[\"\", \"a\", \"b\"], some \"c\"⟩
+
+scoped instance (priority := low) {α β : Type} [Keys α] [DecidableEq α] [Arbitrary β] :
+    Arbitrary (α → β) where
+  arbitrary := do
+    let rest ← (Arbitrary.arbitrary : Gen β)
+    let rows ← (Keys.keys (α := α)).mapM fun key => return (key, ← (Arbitrary.arbitrary : Gen β))
+    return fun a => ((rows.find? (·.1 = a)).map (·.2)).getD rest
+
+scoped instance (priority := low) {α β : Type} [Keys α] [Repr α] [Repr β] : Repr (α → β) where
+  reprPrec f _ :=
+    let rows := (Keys.keys (α := α)).map fun a => f!\"| {repr a} => {repr (f a)} \"
+    let rest := ((Keys.other (α := α)).map fun a => f!\"| _ => {repr (f a)}\").getD \"\"
+    f!\"(fun {Std.Format.join rows}{rest})\"
+
 def withSamples {α : Type} [Arbitrary α] (samples : List α) : Gen α :=
   Gen.frequency Arbitrary.arbitrary
     [(1, Arbitrary.arbitrary), (1, Gen.oneOfWithDefault Arbitrary.arbitrary (samples.map pure))]
@@ -1000,7 +1030,7 @@ pub struct LeanSpec {
     tail: String,
     ranges: BTreeMap<Vec<String>, Vec<Cut>>,
     unbounded: BTreeSet<String>,
-    searchable: bool,
+    bare: bool,
 }
 
 /// A declaration the key of another property can leave out: where it starts and ends in the
@@ -1992,28 +2022,6 @@ fn deriving(
         .collect()
 }
 
-/// Whether the specs hold a condition or a type that the search needs an instance for, beyond the
-/// properties, the invariants and the types that the machine already brings.
-fn searchable(parts: &[(PathBuf, String)], machine: Option<&Machine>) -> bool {
-    static PROPOSITION: OnceLock<Regex> = OnceLock::new();
-    static STATED: OnceLock<Regex> = OnceLock::new();
-    let proposition = pattern(&PROPOSITION, || r"\bProp\b".to_string());
-    let stated = pattern(&STATED, || {
-        format!(r"{COMMAND_START}{DEFINITION}{IDENTIFIER}\s*:\s*Prop\s*:=")
-    });
-    let (mut conditions, mut types) = (0, 0);
-    for (_, text) in parts
-        .iter()
-        .filter(|(path, _)| !path.starts_with(LIBRARY_PATH))
-    {
-        let code = without_strings(text);
-        conditions += proposition.find_iter(&code).count() - stated.find_iter(&code).count();
-        types += declared_type_pattern().find_iter(&code).count();
-    }
-    conditions > machine.map_or(0, |machine| machine.invariants.len())
-        || types > machine.map_or(0, |machine| machine.types.len())
-}
-
 fn in_block(blocks: &[(String, usize, usize)], at: usize) -> bool {
     blocks
         .iter()
@@ -2897,7 +2905,6 @@ impl LeanSpec {
             .cloned()
             .chain(std::iter::once((path.to_path_buf(), blank.clone())))
             .collect();
-        let searchable = searchable(&parts, machine.as_ref());
         let tail = running
             .map(|machine| format!("\n{}\n", machine.definitions(&namespace)))
             .unwrap_or_default();
@@ -2940,7 +2947,7 @@ impl LeanSpec {
             tail,
             ranges: BTreeMap::new(),
             unbounded: BTreeSet::new(),
-            searchable,
+            bare: false,
         })
     }
 
@@ -3564,7 +3571,7 @@ impl LeanSpec {
                 tail: String::new(),
                 ranges: BTreeMap::new(),
                 unbounded: BTreeSet::new(),
-                searchable: self.searchable || other.searchable,
+                bare: false,
             },
             pairs,
         })
@@ -3676,7 +3683,8 @@ impl LeanSpec {
             ));
             for id in &ids {
                 let weak = Self::weak_id(id, position);
-                lines.push(search_of(&weak, &format!("_root_.{weak}")));
+                let line = search_of(&weak, &format!("_root_.{weak}"));
+                lines.push(format!("#formal_direct {function} {id} {line}"));
                 searched.push((weak, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
             }
         }
@@ -3766,10 +3774,7 @@ impl LeanSpec {
     fn line_key(&self, line: &str) -> String {
         let helpers = std::iter::once(SEARCH_HELPERS.to_string())
             .chain(self.derived())
-            .chain(
-                self.searchable
-                    .then(|| format!("{TRACE_SOURCE}\n{SEARCHABLE}")),
-            )
+            .chain([AID_SOURCE.to_string(), SEARCHABLE.to_string()])
             .chain(self.folded().map(|fold| format!("{TRACE_SOURCE}\n{fold}")))
             .collect::<Vec<_>>()
             .join("\n");
@@ -4328,10 +4333,8 @@ impl LeanSpec {
     fn plausible_prelude(&self, extra: &[&str]) -> Vec<String> {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
-        let instances = self.searchable.then_some(TRACE_IMPORT);
         let mut lines = import_lines(
             std::iter::once(SEARCH_IMPORT)
-                .chain(instances.filter(|import| !extra.contains(import)))
                 .chain(extra.iter().copied())
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
@@ -4339,7 +4342,6 @@ impl LeanSpec {
         lines.extend(SEARCH_HELPERS.split('\n').map(str::to_string));
         let namespace = &self.namespace;
         lines.extend(self.derived());
-        lines.extend(self.searchable.then(|| SEARCHABLE.to_string()));
         lines.extend(self.sampled.iter().map(|sampled| {
             format!(
                 "open {namespace} in instance (priority := high) : Plausible.Arbitrary {sampled} := \
@@ -4349,17 +4351,35 @@ impl LeanSpec {
         lines
     }
 
+    /// The same spec, whose search gets no generator and no decision beyond those of a machine.
+    /// A search that runs out of time runs again on it, so that a slow one costs no other its answer.
+    #[must_use]
+    pub fn bare(&self) -> Self {
+        Self {
+            bare: true,
+            ..self.clone()
+        }
+    }
+
     fn search_prelude(&self, extra: &[&str]) -> Vec<String> {
-        let Some(folded) = self.folded() else {
-            return self.plausible_prelude(extra);
-        };
-        let mut lines = self.plausible_prelude(&[&[TRACE_IMPORT], extra].concat());
-        lines.extend(self.deriving(
-            self.machine.as_ref(),
-            &["DecidableEq", "Hashable"],
-            "#formal_try ",
-        ));
-        lines.push(folded);
+        let folded = self.folded();
+        let tables = folded.as_ref().map(|_| TRACE_IMPORT);
+        let imports: Vec<&str> = std::iter::once(AID_IMPORT)
+            .chain(tables)
+            .chain(extra.iter().copied())
+            .collect();
+        let mut lines = self.plausible_prelude(&imports);
+        if !self.bare {
+            lines.push(SEARCHABLE.to_string());
+        }
+        if let Some(folded) = folded {
+            lines.extend(self.deriving(
+                self.machine.as_ref(),
+                &["DecidableEq", "Hashable"],
+                "#formal_try ",
+            ));
+            lines.push(folded);
+        }
         lines
     }
 
@@ -8968,22 +8988,12 @@ mod tests {
     }
 
     #[test]
-    fn a_search_asks_lean_for_instances_only_when_the_spec_brings_a_type_or_a_condition() {
-        let asks = |body: &str| {
-            parse(&format!(
-                "namespace Demo\n\n{body}def p : Prop := ∀ n : Nat, n = n\n\nend Demo\n"
-            ))
-            .expect("it parses")
-            .search(&["Demo.p"])
-            .lean_code
-            .contains("#formal_searchable")
-        };
-        assert!(!asks(""));
-        assert!(!asks("def twice (n : Nat) : Nat := n + n\n\n"));
-        assert!(asks("structure Pair where\n  a : Nat\n\n"));
-        assert!(asks(
-            "def Nat.near (a : Nat) (gap : Nat := 3) : Prop := a < gap\n\n"
-        ));
-        assert!(asks("def near : Nat → Prop := fun n => n < 9\n\n"));
+    fn a_bare_search_leaves_out_only_what_formal_adds_to_it() {
+        let spec = parse("namespace Demo\n\ndef p : Prop := ∀ n : Nat, n = n\n\nend Demo\n")
+            .expect("it parses");
+        let aided = spec.search(&["Demo.p"]).lean_code;
+        let bare = spec.bare().search(&["Demo.p"]).lean_code;
+        assert_eq!(aided.replace(&format!("{SEARCHABLE}\n"), ""), bare);
+        assert_ne!(aided, bare);
     }
 }

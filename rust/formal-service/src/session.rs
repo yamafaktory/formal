@@ -34,6 +34,7 @@ use formal_core::{
     goals::unsolved,
     hints::Table,
     lean_spec::{
+        AID_SOURCE,
         Advice,
         Answer,
         Apart,
@@ -1862,7 +1863,7 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     let (found, lost) = if fresh::<Vec<String>>(cache, &late).is_some() {
         (known(cache, &keys), NoAnswer::Time)
     } else {
-        let answered = searched(verifier, cache, &keys, |missing| {
+        let answered = searched(verifier, cache, spec, &keys, |spec, missing| {
             let ids: Vec<&str> = missing
                 .iter()
                 .map(|&at| spec.properties[at].as_str())
@@ -1901,32 +1902,51 @@ fn known(cache: &ProofCache, keys: &[String]) -> Vec<Option<Answer>> {
     keys.iter().map(|key| cache.load(key)).collect()
 }
 
+/// What Lean says to the file `search` builds, and why the first run left some searches without an
+/// answer. A run that ends at the time limit answers none, so the bare spec then gets a run.
+fn run_search<V: Verifier>(
+    verifier: &V,
+    spec: &LeanSpec,
+    search: impl Fn(&LeanSpec) -> Search,
+) -> (Search, LeanResult, NoAnswer) {
+    let aided = search(spec);
+    let result = verifier.verify(&aided.lean_code, None);
+    let lost = NoAnswer::of(&result);
+    if lost != NoAnswer::Time {
+        return (aided, result, lost);
+    }
+    let bare = search(&spec.bare());
+    let result = verifier.verify(&bare.lean_code, None);
+    (bare, result, lost)
+}
+
 /// The answer of each search under `keys`, from the cache or from one Lean run of the file
 /// `search` builds for those the cache misses, and why that run left some without an answer.
 /// Only an answer Lean gave is cached.
 fn searched<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
+    spec: &LeanSpec,
     keys: &[String],
-    search: impl FnOnce(&[usize]) -> Search,
+    search: impl Fn(&LeanSpec, &[usize]) -> Search,
 ) -> (Vec<Option<Answer>>, NoAnswer) {
     let mut found = known(cache, keys);
     let missing: Vec<usize> = (0..keys.len()).filter(|&at| found[at].is_none()).collect();
     if missing.is_empty() {
         return (found, NoAnswer::Silent);
     }
-    let search = search(&missing);
-    let result = verifier.verify(&search.lean_code, None);
+    let (search, result, lost) = run_search(verifier, spec, |spec| search(spec, &missing));
+    let bare = lost == NoAnswer::Time;
     for (at, answer) in missing
         .into_iter()
         .zip(read_search(&search, &result.said()))
     {
-        if answer != Answer::Silent {
+        if answer != Answer::Silent && !(bare && matches!(answer, Answer::Untested { .. })) {
             cache.save(&keys[at], &answer);
             found[at] = Some(answer);
         }
     }
-    (found, NoAnswer::of(&result))
+    (found, lost)
 }
 
 /// A goal a failed proof leaves, with values that make it false.
@@ -1987,7 +2007,7 @@ pub fn dead_ends<V: Verifier>(
         .iter()
         .map(|(_, _, proposition)| spec.goal_key(proposition))
         .collect();
-    let (found, _) = searched(verifier, cache, &keys, |missing| {
+    let (found, _) = searched(verifier, cache, spec, &keys, |spec, missing| {
         let propositions: Vec<&str> = missing.iter().map(|&at| goals[at].2.as_str()).collect();
         spec.goal_search(&propositions)
     });
@@ -2105,10 +2125,11 @@ fn weak<V: Verifier>(
         .iter()
         .map(|mutant| (mutant.function.as_str(), mutant.index))
         .collect();
-    let search = spec.weak_search(&pairs, standing);
-    let key = versioned(spec, "weak", &search.lean_code);
+    let aided = spec.weak_search(&pairs, standing).lean_code;
+    let key = versioned(spec, "weak", &format!("{AID_SOURCE}\n{aided}"));
     let passed: Vec<String> = remembered(cache, &key, || {
-        let result = verifier.verify(&search.lean_code, None);
+        let (search, result, _) =
+            run_search(verifier, spec, |spec| spec.weak_search(&pairs, standing));
         let read = read_search(&search, &result.said());
         let by_lean = answered(&result) || read.iter().any(|answer| *answer != Answer::Silent);
         let erred: Vec<u32> = result
