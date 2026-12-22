@@ -1346,6 +1346,80 @@ fn a_recursive_type_with_many_constructors_is_drawn_and_stays_small() {
 }
 
 #[test]
+fn chained_recursive_types_are_drawn_in_time_and_stay_small() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<String> = (1..=16).map(|k| (k * 100).to_string()).collect();
+    let inputs = inputs_of(
+        &runner,
+        "namespace C\n\nmutual\ninductive M0 where\n  | lit (k : Int) (j : Int)\n  | back (z : M2) (k : Int)\ninductive M1 where\n  | lit (k : Int) (j : Int)\n  | c0 (a : M0) (l : List M0) (o : Option M0)\n  | back (z : M2) (k : Int)\ninductive M2 where\n  | lit (k : Int) (j : Int)\n  | c0 (a : M0) (l : List M0) (o : Option M0)\n  | c1 (a : M1) (l : List M1) (o : Option M1)\nend\n\ninductive H0 where\n  | lit (k : Int)\n  | add (l r : H0)\n\ninductive H1 where\n  | w (l : List H0) (a : H0) (o : Option H0)\n  | seq (x y : H1)\n\ninductive H2 where\n  | w (l : List H1) (a : H1) (o : Option H1)\n  | seq (x y : H2)\n\n/-- code: m.rs f -/\ndef f (_ : M2) : Int := 0\n\ndef f.inputs : List M2 := []\n\n/-- code: m.rs g -/\ndef g (_ : H2) : Int := 0\n\ndef g.inputs : List H2 := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend C\n",
+        &format!(
+            "fn f(a: i64) -> i64 {{ a + {0} }}\nfn g(a: i64) -> i64 {{ a + {0} }}\n",
+            constants.join(" + ")
+        ),
+    );
+    for drawn in &inputs {
+        assert!(drawn.len() < 60_000, "{}", drawn.len());
+    }
+    assert!(inputs[0].iter().any(|m| m["c1"]["a"]["lit"]["k"] == 1600));
+    assert!(
+        inputs[1]
+            .iter()
+            .any(|h| h["w"]["a"]["w"]["a"]["lit"]["k"] == 1600)
+    );
+}
+
+#[test]
+fn a_constant_meets_each_constructor_and_bounds_in_order() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let constants: Vec<i64> = (1..=16).map(|k| k * 100).collect();
+    let sum: Vec<String> = constants.iter().map(ToString::to_string).collect();
+    let sum = sum.join(" + ");
+    let inputs = inputs_of(
+        &runner,
+        "namespace K\n\ninductive Kind where\n  | a\n  | b\n  | c\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag (n : Int)\n\nstructure Q where\n  kind : Kind\n  shape : Shape\n  x : Int\n  r : Option Int\n\nstructure Req where\n  r : Int × Int\n  x : Int\n\nstructure Flat where\n  a : Int\n  b : Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : Q) : Int := 0\n\ndef f.inputs : List Q := []\n\n/-- code: m.rs g -/\ndef g (_ : Req) : Int := 0\n\ndef g.inputs : List Req := []\n\n/-- code: m.rs h -/\ndef h (_ : Flat) : Int := 0\n\ndef h.inputs : List Flat := []\n\n/-- code: m.rs k -/\ndef k (_ : Int × Int × Int) : Int := 0\n\ndef k.inputs : List (Int × Int × Int) := []\n\ninductive Tree where\n  | tip\n  | node (l r : Tree) (k j : Int)\n\n/-- code: m.rs t -/\ndef t (_ : Tree) : Int := 0\n\ndef t.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
+        &format!(
+            "fn f(a: i64) -> i64 {{ a + {sum} }}\nfn g(a: i64) -> i64 {{ a + {sum} }}\nfn h(a: i64) -> i64 {{ a + {sum} }}\nfn k(a: i64) -> i64 {{ a + {sum} }}\nfn t(a: i64) -> i64 {{ a + {sum} }}\n"
+        ),
+    );
+    for constant in constants {
+        let holds = |test: &dyn Fn(&serde_json::Value) -> bool| {
+            inputs[0].iter().any(|q| q["x"] == constant && test(q))
+        };
+        for kind in ["a", "b", "c"] {
+            assert!(holds(&|q| q["kind"] == kind), "{constant} {kind}");
+        }
+        for shape in ["box", "tag"] {
+            assert!(
+                holds(&|q| q["shape"][shape].is_object()),
+                "{constant} {shape}"
+            );
+        }
+        assert!(holds(&|q| q["shape"] == "dot"), "{constant} dot");
+        assert!(holds(&|q| q["r"] == 0), "{constant} some 0");
+        for sign in [-1, 0, 1] {
+            let beside = |t: &serde_json::Value| {
+                t["node"]["k"] == constant && t["node"]["j"].as_i64().map(i64::signum) == Some(sign)
+            };
+            assert!(
+                inputs[4].iter().any(beside),
+                "{constant} in a tree next to {sign}"
+            );
+        }
+        for drawn in &inputs[1..4] {
+            let ordered = drawn
+                .iter()
+                .map(leaves)
+                .any(|q| q[2] == constant && q[0] < q[1]);
+            assert!(ordered, "{constant}");
+        }
+    }
+}
+
+#[test]
 fn a_type_lean_derives_no_json_for_is_refused_by_name() {
     let Some(runner) = runner() else {
         return;
