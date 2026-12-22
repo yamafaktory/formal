@@ -3561,7 +3561,7 @@ impl LeanSpec {
             .copied()
             .filter(|id| self.invariant_of(id).is_none())
             .collect();
-        let mut lines = self.plausible_prelude(Some(MUTATION_IMPORT));
+        let mut lines = self.search_prelude(&[MUTATION_IMPORT]);
         let mut searched = Vec::new();
         for (position, (function, index)) in mutants.iter().enumerate() {
             lines.push(format!(
@@ -3592,7 +3592,7 @@ impl LeanSpec {
     fn trace_lines(&self) -> Vec<String> {
         self.deriving(
             self.machine.as_ref(),
-            &["Lean.ToJson", "Lean.FromJson", "DecidableEq"],
+            &["Lean.ToJson", "Lean.FromJson", "DecidableEq", "Hashable"],
             "open FormalCompare FormalTrace in\n#formal_try ",
         )
     }
@@ -3607,7 +3607,7 @@ impl LeanSpec {
     fn trace_of(&self, trace: &Recorded) -> String {
         let namespace = &self.namespace;
         format!(
-            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) (formal_equal% {namespace}.init) {} {TRACE_BUDGET} {namespace}.init {namespace}.step {} {}",
+            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) (formal_keep% {namespace}.init) (formal_equal% {namespace}.init) {} {TRACE_BUDGET} {namespace}.init {namespace}.step {} {}",
             self.action().unwrap_or_default(),
             self.known_actions().filter(|_| trace.hides).unwrap_or("[]"),
             serde_json::Value::String(trace.actions.clone()),
@@ -3660,6 +3660,7 @@ impl LeanSpec {
     fn line_key(&self, line: &str) -> String {
         let helpers = std::iter::once(SEARCH_HELPERS.to_string())
             .chain(self.derived())
+            .chain(self.folded().map(|fold| format!("{TRACE_SOURCE}\n{fold}")))
             .collect::<Vec<_>>()
             .join("\n");
         lean_spec_search_key(&self.key_source(), &helpers, line)
@@ -4225,12 +4226,12 @@ impl LeanSpec {
         })
     }
 
-    fn plausible_prelude(&self, extra: Option<&str>) -> Vec<String> {
+    fn plausible_prelude(&self, extra: &[&str]) -> Vec<String> {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
             std::iter::once(SEARCH_IMPORT)
-                .chain(extra)
+                .chain(extra.iter().copied())
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
@@ -4244,6 +4245,32 @@ impl LeanSpec {
             )
         }));
         lines
+    }
+
+    fn search_prelude(&self, extra: &[&str]) -> Vec<String> {
+        let Some(folded) = self.folded() else {
+            return self.plausible_prelude(extra);
+        };
+        let mut lines = self.plausible_prelude(&[&[TRACE_IMPORT], extra].concat());
+        lines.extend(self.deriving(
+            self.machine.as_ref(),
+            &["DecidableEq", "Hashable"],
+            "#formal_try ",
+        ));
+        lines.push(folded);
+        lines
+    }
+
+    fn folded(&self) -> Option<String> {
+        let namespace = &self.namespace;
+        self.machine
+            .as_ref()
+            .filter(|machine| machine.runs() && machine.computable && names_a_function_type(&self.source))
+            .map(|_| {
+                format!(
+                    "#formal_fold _root_.{namespace}.run _root_.{namespace}.init _root_.{namespace}.step"
+                )
+            })
     }
 
     fn induction_of(&self, actions: &Actions, invariants: &[&str], key: &str) -> String {
@@ -4283,7 +4310,7 @@ impl LeanSpec {
     /// whether all of them are kept together.
     #[must_use]
     pub fn induction(&self, ids: &[&str]) -> Induction {
-        let mut lines = self.plausible_prelude(Some(EXPLORATION_IMPORT));
+        let mut lines = self.plausible_prelude(&[EXPLORATION_IMPORT]);
         lines.push(INDUCTION_HELPERS.to_string());
         let mut groups = Vec::new();
         if let Some((_, actions)) = self.explored() {
@@ -4338,7 +4365,7 @@ impl LeanSpec {
     }
 
     fn searching(&self, commands: impl Iterator<Item = (String, String)>) -> Search {
-        let mut lines = self.plausible_prelude(None);
+        let mut lines = self.search_prelude(&[]);
         let mut searched = Vec::new();
         for (id, line) in commands {
             lines.push(line);
@@ -5145,6 +5172,28 @@ pub fn remembering(lean_code: &str, memory: &str) -> String {
         &format!("\nset_option formal.memory \"{memory}\"\n"),
         1,
     )
+}
+
+/// Whether a type that the spec defines may hold a function. It reads the text alone, so it takes
+/// each definition that may be a type, and Lean then looks at the type itself.
+fn names_a_function_type(source: &str) -> bool {
+    static TYPE: OnceLock<Regex> = OnceLock::new();
+    static NEXT: OnceLock<Regex> = OnceLock::new();
+    static FUNCTION: OnceLock<Regex> = OnceLock::new();
+    let code = without_strings(&without_comments(source));
+    let starts = pattern(&TYPE, || {
+        r"\b(?:structure|inductive|class|abbrev)\s|\bdef\s+[^\s({\[:]+\s*(?:[({\[][^)}\]]*[)}\]]\s*)*(?::\s*Type\b[^:=]*)?:=".to_string()
+    });
+    let next = pattern(&NEXT, || {
+        r"(?m)^\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial)\s+)*(?:def|theorem|instance|structure|inductive|class|abbrev|namespace|end|open|section|variable)\b".to_string()
+    });
+    let function = pattern(&FUNCTION, || {
+        format!(r"→|->|∀|(?m)(?:^|\bwhere\b|::)[ \t]*{IDENTIFIER}[ \t]*[({{\[]")
+    });
+    starts.find_iter(&code).any(|start| {
+        let rest = &code[start.end()..];
+        function.is_match(next.find(rest).map_or(rest, |end| &rest[..end.start()]))
+    })
 }
 
 fn softened(source: &str) -> String {
@@ -8739,5 +8788,60 @@ mod tests {
             listed("  | inc\n  | last\n  deriving Repr"),
             Some(vec!["inc".to_string(), "last".to_string()])
         );
+    }
+
+    #[test]
+    fn only_a_machine_whose_types_may_hold_a_function_gets_the_tables() {
+        let folds = |text: &str| {
+            let search = parse(text)
+                .expect("it parses")
+                .search(&["Counter.count_below_three.always"]);
+            let imported = search.lean_code.contains("import FormalTrace");
+            assert_eq!(imported, search.lean_code.contains("#formal_fold"));
+            imported
+        };
+        let with = |declared: &str| COUNTER.replace("def init", &format!("{declared}\n\ndef init"));
+        assert!(!folds(COUNTER));
+        assert!(!folds(&with(
+            "def holds : Prop := ∀ n : Nat, n = 0 → n < 1"
+        )));
+        assert!(!folds(&with(
+            "def next (n : Nat) : Nat → Nat := fun m => m + n"
+        )));
+        assert!(!folds(&with(
+            "inductive Move where\n  | put (n : Nat)\n  | drop"
+        )));
+        for held in [
+            "structure Table where\n  at_ : Nat → Nat",
+            "structure Table where\n  at_ : Nat -> Nat",
+            "abbrev Table := Nat → Nat",
+            "def Table := Nat → Nat",
+            "def Table : Type := Nat → Nat",
+            "def Table (α : Type) := Nat → α",
+            "def Table (α : Type) : Type := Nat → α",
+            "structure Table where\n  at_ (n : Nat) : Nat",
+            "structure Table where at_ (n : Nat) : Nat",
+            "structure Table where\n  at_ : ∀ _ : Nat, Nat",
+        ] {
+            assert!(folds(&with(held)), "{held}");
+        }
+    }
+
+    #[test]
+    fn a_trace_and_a_search_hash_the_types_of_the_spec() {
+        let spec = parse(&COUNTER.replace(
+            "def init",
+            "structure Table where\n  at_ : Nat → Nat\n\ndef init",
+        ))
+        .expect("it parses");
+        for file in [
+            spec.trace_check(&[]),
+            spec.search(&["Counter.count_below_three.always"]).lean_code,
+        ] {
+            assert!(
+                file.contains("deriving instance Hashable for Counter.Table"),
+                "{file}"
+            );
+        }
     }
 }
