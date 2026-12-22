@@ -12,7 +12,7 @@ fn runs_code_pattern() -> &'static Regex {
         let words = r"run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Elab|Qq|ProofWidgets|env_linter|timeit|type_of%|eval%|println!|dbg_trace\w*|include_str";
         let attribute = r#"(?:@\[|\battribute\s*\[)(?:"[^"]*"|\[[^\[\]]*\]|[^\[\]"])*?\b(?:(?:builtin_)?init|tactic|command_parser|term_parser|tactic_parser)\b"#;
         Regex::new(&format!(
-            r"#(?:eval|exit|guard|lint|html|widget|sample|test|formal_mutate|formal_separate)\w*|Mathlib\.«?Meta\b|\bMeta\.(?:NormNum|Positivity)\b|\b(?:open|namespace)\s+(?:[\w.]+[ \t]+)*Meta\b|{start}(?:{words}){end}|{attribute}"
+            r"#(?:eval|exit|guard|lint|html|widget|sample|test|formal_mutate|formal_separate|formal_try)\w*|Mathlib\.«?Meta\b|\bMeta\.(?:NormNum|Positivity)\b|\b(?:open|namespace)\s+(?:[\w.]+[ \t]+)*Meta\b|{start}(?:{words}){end}|{attribute}"
         ))
         .expect("the pattern is a literal")
     })
@@ -501,6 +501,12 @@ mod tests {
         assert_eq!(runs_code(code).as_deref(), Some("#formal_mutate"));
         let code = "import FormalMutate\n\ndef f (n : Nat) : Nat := n\ndef f.formal_drawn := [1]\n#formal_separate f (fun _ => [2])";
         assert_eq!(runs_code(code).as_deref(), Some("#formal_separate"));
+    }
+
+    #[test]
+    fn the_command_that_drops_messages_is_refused_in_a_proof() {
+        let code = "import FormalTrace\n\n#formal_try example : (1 : Nat) = 2 := by native_decide";
+        assert_eq!(runs_code(code).as_deref(), Some("#formal_try"));
     }
 
     #[test]

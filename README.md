@@ -764,7 +764,7 @@ A real log seldom records everything, so a trace may leave out what the system d
 
 - A state may leave out the fields of a structure. A field that the spec does not have is a
   departure. Lean's JSON leaves out an optional field named `leader?` when it is `none`, so
-  leaving out `leader` records `none`.
+  leaving out `leader` records `none`. A structure inside a list or an option is compared whole.
 - A step may leave out its `state`. **formal** still runs its action, and compares at the next
   recorded state. The wrong step can then come before the one that **formal** names.
 - A field that holds a function is a list of `[argument, value]` pairs. A function of two

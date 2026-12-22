@@ -1646,7 +1646,6 @@ fn cover_at(
             return;
         };
         coverage.same &= recorded.keys().all(|name| fields.contains_key(name));
-        coverage.compared += usize::from(fields.is_empty());
         for (name, value) in fields {
             let path = if path.is_empty() {
                 name.clone()
@@ -1656,12 +1655,14 @@ fn cover_at(
             if let Some(recorded) = recorded.get(name) {
                 cover_at(value, recorded, &path, coverage);
             } else if optional.contains(&name.as_str()) {
-                coverage.compared += 1;
                 coverage.same &= value.is_null();
             } else {
                 coverage.left_out.insert(path);
             }
         }
+        let complete =
+            |name: &String| recorded.contains_key(name) || optional.contains(&name.as_str());
+        coverage.compared += usize::from(fields.keys().all(complete));
     } else if let (Some([first, second]), Some([one, two])) = (as_pair(spec), as_pair(recorded)) {
         cover_at(first, one, path, coverage);
         cover_at(second, two, path, coverage);
@@ -3585,15 +3586,15 @@ impl LeanSpec {
     fn trace_lines(&self) -> Vec<String> {
         self.deriving(
             self.machine.as_ref(),
-            &["Lean.ToJson", "Lean.FromJson"],
-            "open FormalCompare in\n#formal_try ",
+            &["Lean.ToJson", "Lean.FromJson", "DecidableEq"],
+            "open FormalCompare FormalTrace in\n#formal_try ",
         )
     }
 
     fn trace_of(&self, trace: &Recorded) -> String {
         let namespace = &self.namespace;
         format!(
-            "open FormalCompare in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) {namespace}.init {namespace}.step {} {}",
+            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) {namespace}.init {namespace}.step {} {}",
             self.action().unwrap_or_default(),
             serde_json::Value::String(trace.actions.clone()),
             serde_json::Value::String(trace.states.clone())

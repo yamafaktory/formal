@@ -777,6 +777,44 @@ fn a_function_is_read_at_exactly_the_recorded_argument() {
 
 const CLOCKS: &str = "namespace Clocks\n\nstructure State where\n  clock : Nat → Nat\n\ninductive Action where\n  | send (a b : Nat)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send a b => { s with clock := fun m => if m = b then max (s.clock a) (s.clock b) + 1 else s.clock m }\n\ndef fine (s : State) : Prop := s.clock 0 = s.clock 0\n\nend Clocks\n";
 
+const UNCLOSED: &str = "namespace Unclosed\n\nstructure Name where\n  «my-c» : Char\n  seat : Fin 3\n\nstructure State where\n  last : Name × Nat\n  log : Nat → List Char\n\ninductive Action where\n  | put (c : Char) (s : List Char)\n\ndef init : State := ⟨(⟨'z', 0⟩, 0), fun _ => []⟩\n\ndef step (s : State) : Action → State\n  | .put c t => ⟨(⟨c, 2⟩, 1), fun n => if n = 0 then t else s.log n⟩\n\ndef fine (s : State) : Prop := s.last.2 < 100\n";
+
+#[test]
+fn a_spec_with_an_unclosed_namespace_reads_characters_and_escaped_names() {
+    let Some(read) = traced(
+        "Unclosed",
+        UNCLOSED,
+        &[(
+            r#"[{"put":{"c":"a","s":"hi"}}]"#,
+            r#"[[{"last":[{"my-c":"a"},1],"log":[[0,"hi"]]}]]"#,
+        )],
+    ) else {
+        return;
+    };
+    let state = last_state(&read[0]);
+    assert_eq!(
+        holds_to(state, r#"{"last":[{"my-c":"a"},1],"log":[[0,"hi"]]}"#),
+        (true, "last.seat".to_string())
+    );
+    assert!(!holds_to(state, r#"{"last":[{"my-c":"b"},1]}"#).0);
+}
+
+const MATRIX: &str = "namespace Matrix\n\ninductive Node where\n  | a\n  | b\n  deriving BEq\n\nstructure State where\n  seen : Nat → Nat → Nat\n  clock : Node → Nat\n\ninductive Action where\n  | go\n\ndef init : State := ⟨fun _ _ => 0, fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .go => ⟨fun i j => max (s.seen i j) (s.seen j i) + 1, fun n => max (s.clock n) (s.clock .a) + 1⟩\n\ndef fine (s : State) : Prop := s.seen 0 0 = s.seen 0 0\n\nend Matrix\n";
+
+#[test]
+fn a_long_trace_of_a_function_of_two_arguments_or_without_decidable_equality_ends() {
+    let steps = 200;
+    let actions = serde_json::json!(vec!["go"; steps]).to_string();
+    let mut states = vec![serde_json::json!([]); steps];
+    let last = serde_json::json!({ "seen": [[1, [[2, steps]]]], "clock": [["b", steps]] });
+    states[steps - 1] = serde_json::json!([last]);
+    let states = serde_json::Value::from(states).to_string();
+    let Some(read) = traced("Matrix", MATRIX, &[(&actions, &states)]) else {
+        return;
+    };
+    assert_eq!(unmarked(last_state(&read[0])), last);
+}
+
 #[test]
 fn a_long_trace_of_a_function_that_reads_itself_twice_ends() {
     let steps = 2_000;

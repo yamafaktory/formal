@@ -3260,6 +3260,19 @@ mod tracing {
     }
 
     #[test]
+    fn an_empty_state_records_something_only_when_it_is_complete() {
+        let trace = json!([{ "action": "inc", "state": {} }]);
+        let check = |fields: &str| {
+            let printed = format!(
+                r#"{{"states":[{{"formal-structure":{{{fields}}},"optional":["leader"]}}]}}"#
+            );
+            checked(&printed, &trace).expect("Lean read the trace")
+        };
+        assert_eq!(check(r#""leader":null"#).allowed, [0]);
+        assert_eq!(check(r#""leader":null,"count":0"#).unrecorded, [0]);
+    }
+
+    #[test]
     fn a_state_of_null_is_compared() {
         let trace = json!([{ "action": "inc", "state": null }]);
         let check = |state: &str| {
