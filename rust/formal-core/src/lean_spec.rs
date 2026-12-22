@@ -119,6 +119,7 @@ structure Seeds where
   beside : Nat := 0
   shift : Nat := 0
   later : Bool := false
+  sampled : Bool := false
 def split {α : Type} [Edges α] [Inhabited α] (pass field : Nat) : α :=
   match Edges.recursive (α := α) with
   | [] => pick ((field / 2 ^ (pass / 2) + pass) % 2) 0
@@ -169,15 +170,19 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   | Except.error _ => none⟩
 @[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let first := (List.range (max 4 (min 32 (Edges.passes (α := α))))).map ((·, false))
-  let last := (List.range (min 32 (Edges.later (α := α)))).map ((·, true))
+  let passes := max 4 (min 32 (Edges.passes (α := α)))
+  let later := min 32 (Edges.later (α := α))
+  let runs := (List.range passes).map (fun beside => { seeds with beside }) ++
+    (List.range later).map (fun beside => { seeds with beside, later := true }) ++
+    if later == 0 then [] else
+      ((List.range passes).drop 2).map fun beside => { seeds with beside, sampled := true }
   let add := fun (seen, kept) (a : α) =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
   let start := (listed ++ Edges.edges).foldl (init := ((∅ : Std.HashSet String), ([] : List α))) add
-  let passed := (first ++ last).foldl (init := start) fun made (beside, later) =>
-    if made.1.size > 30 * most then made
-    else (Seeded.alone { seeds with beside, later } : List α).foldl add made
+  let passed := runs.foldl (init := start) fun made run =>
+    if made.1.size - start.1.size > 30 * most then made
+    else (Seeded.alone run : List α).foldl add made
   ((Seeded.seeded seeds ++ Draw.draw n size).foldl add passed).2.reverse
 def answer (json : Lean.Json) : String :=
   json.compress.replace \"\\\"formal-float:9223372036854775808\\\"\" \"\\\"formal-float:0\\\"\"
@@ -424,38 +429,29 @@ def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
   let (plain, nested) ← besideOf info
   let (passes, turns) ← fieldPasses info named
-  let passes ← `($passes ($plain : List $named).length)
-  let later ← if info.isRec then `(max $turns ($passes - 2)) else pure turns
+  let later ← if info.isRec then `(max $turns 1) else pure turns
   let values := own (.mkSimple s!\"formalValues{round}\")
   tried (← `(
     def $values:ident $binders* : Edges $named :=
       { edges := (spread ([$whole,*] ++ List.flatten [$parts,*])).take most, beside := $plain
-        passes := $passes, recursive := $nested, later := $later }
+        passes := $passes ($plain : List $named).length, recursive := $nested, later := $later }
     instance $edgesOf:ident $binders* : Edges $named := $values))
 open Lean Meta Elab Command in
 def seedType (info : InductiveVal) (round : Nat) : CommandElabM Bool := do
   if (← getEnv).contains (info.name ++ .mkSimple s!\"formalSeeded{round}\") then return true
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
   let (_, parts) ← fieldwise info (← `(Seeded.alone seeds)) #[fun k => `(neighbour seeds $(quote k))]
-  let env ← getEnv
-  let held := (← constructors info).any fun made =>
-    let types := fieldTypes made
-    types.any fun type => (types.count type > 1 && unwrapped type != type) ||
-      type.getUsedConstants.any fun name =>
-        !info.all.contains name && !name.isNum && (env.getModuleIdxFor? name).isNone
-  let alone ← if round == 0 && info.isRec && !held then
-      `(if seeds.later then [] else (List.flatten [$parts,*]).flatten)
-    else if round == 0 || !info.isRec then `((List.flatten [$parts,*]).flatten) else do
+  let alone ← if round == 0 || !info.isRec then `((List.flatten [$parts,*]).flatten) else do
     let types := (← constructors info).flatMap fun made => (fieldTypes made).map unwrapped
     let groups : Array Term := (types.map fun type => quote (types.idxOf type)).toArray
     `(Seeded.alone (α := $named) seeds ++
-      let again := seeds.later
-      let seeds := if again then { seeds with later := false, beside := seeds.beside + 2 } else seeds
       let nested := share [$groups,*] (List.flatten [$parts,*])
-      let large := seeds.beside > 1 && seeds.beside * nested.length > 2 * most
-      if again != large || (seeds.beside > 1 && seeds.beside > Edges.passes (α := $named)) then []
-      else if again then sampled seeds.beside (seeds.beside * nested.length / (2 * most) + 1) nested
-      else nested)
+      let large := seeds.beside * nested.length > 2 * most
+      if seeds.later || (seeds.beside > 1 && seeds.beside > Edges.passes (α := $named)) then []
+      else if seeds.beside < 2 || !large then nested
+      else if seeds.sampled then
+        sampled seeds.beside (seeds.beside * nested.length / (2 * most) + 1) nested
+      else [])
   let (whole, parts) ← fieldwise info (← `(Seeded.seeded seeds))
     #[fun _ => `(default), fun _ => `(pick 1 0), fun _ => `(pick 2 0)]
   let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
@@ -6406,7 +6402,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "62bc6da28ccb61f6f2a11b98993b6d47263b7176a0939d366666bfb910ab87cf"
+            "972ef62587fe97f3edbf85349a11d8c7f3ef763d8d20f3a0af7e83328dfd938a"
         );
     }
 

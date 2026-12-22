@@ -224,14 +224,14 @@ passes (`Edges.later`, `FormalDraw.split`). They put each recursive constructor
 (`Edges.recursive`) next to a constant in a type that holds the recursive one. They also fill one of
 two equal option or list fields and leave the other empty, in both directions. A new kind of
 neighbour belongs in a later pass, because a change to the first passes loses inputs.
-The passes stop once they made more than 30 times `FormalDraw.most` different inputs. Each type keeps its
+The passes stop once they added more than 30 times `FormalDraw.most` different inputs. Each type keeps its
 values in plain definitions (`formalValues0`), and its instance only names them. Lean inlines an
 instance into each type that uses it, so a long chain of types otherwise reaches the recursion limit.
 `FormalDraw.varied` builds one field at a time, so that the file grows with the number of fields and
 not with its square. For the same reason `FormalDraw.drawnBy` derives the generator of a structure.
 It draws the values that the generator of Plausible draws. `FormalDraw.nestings` counts the lists
 that sit in each other. From three on, each level draws from a smaller size, because the lengths
-multiply.
+multiply. It does not see a list behind an abbreviation or in the argument of a type.
 Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
 caps those lists. So any rule on what a constant must meet belongs in `Edges.beside`:
 - a scalar lists its default, a positive value and a negative one
@@ -245,8 +245,8 @@ next edge.
 When a type is recursive, `FormalDraw.edgeType` and `FormalDraw.seedType` run twice, so that a
 constant also reaches a value inside another one. The second round keeps the list of the first and
 adds to it in as many passes as the type itself needs, or in two when more passes would add more
-than twice `FormalDraw.most` values. Then the later passes add a sample of the others
-(`FormalDraw.sampled`).
+than twice `FormalDraw.most` values. A last group of passes (`Seeds.sampled`) runs
+the others again and takes a sample of each large list (`FormalDraw.sampled`).
 `FormalDraw.share` splits the values of a type over the fields that hold
 that type, also in a list or an option. So each value sits in one of them, and the list does not grow
 with the number of fields. `serde_json` keeps every digit

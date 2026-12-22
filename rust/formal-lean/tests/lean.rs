@@ -1849,7 +1849,66 @@ fn a_type_that_holds_large_types_keeps_each_pair_and_its_random_draws() {
         });
         assert!(inputs[1].contains(&step), "{step}");
     }
-    assert!(inputs[2].contains(&serde_json::json!({"m": -6, "rs": []})));
+    let drawn = |g: &serde_json::Value| {
+        g["rs"] == serde_json::json!([])
+            && g["m"].as_i64().is_some_and(|m| (3..60).contains(&m.abs()))
+    };
+    assert!(inputs[2].iter().any(drawn), "a random number and no list");
+}
+
+#[test]
+fn a_constant_in_a_recursive_field_meets_the_recursive_constructors_of_the_next() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (constants, sum) = sixteen_constants();
+    let names = ["s", "o", "v", "b"];
+    let code = names
+        .map(|name| format!("fn {name}(n: i64) -> i64 {{ n + {sum} }}\n"))
+        .concat();
+    let inputs = inputs_of(
+        &runner,
+        "namespace N\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure S where\n  a : E\n  b : E\n\nstructure O where\n  e : E\n  lo : Option Int\n  hi : Option Int\n\ninductive Env (α : Type) where\n  | nil\n  | bind (k : Int) (v : α) (rest : Env α)\n\n/-- code: m.rs s -/\ndef s (_ : S) : Int := 0\n\ndef s.inputs : List S := []\n\n/-- code: m.rs o -/\ndef o (_ : O) : Int := 0\n\ndef o.inputs : List O := []\n\n/-- code: m.rs v -/\ndef v (_ : Env E) : Int := 0\n\ndef v.inputs : List (Env E) := []\n\n/-- code: m.rs b -/\ndef b (_ : Int × Int) : Int := 0\n\ndef b.inputs : List (Int × Int) := (List.range 61000).map fun k => (Int.ofNat k, 5)\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        &code,
+    );
+    let [s, o, v, b] = &inputs[..] else {
+        panic!("four functions are evaluated");
+    };
+    let mut missing = Vec::new();
+    for constant in constants {
+        for made in ["neg", "add"] {
+            for (one, other) in [("a", "b"), ("b", "a")] {
+                if !s
+                    .iter()
+                    .any(|s| s[one]["num"]["n"] == constant && s[other][made].is_object())
+                {
+                    missing.push(format!("{constant} in {one} next to {made}"));
+                }
+            }
+            if !v
+                .iter()
+                .any(|v| v["bind"]["k"] == constant && v["bind"]["v"][made].is_object())
+            {
+                missing.push(format!("{constant} in a list of {made}"));
+            }
+        }
+        for (one, other) in [("lo", "hi"), ("hi", "lo")] {
+            if !o
+                .iter()
+                .any(|o| o["e"]["num"]["n"] == constant && o[one].is_null() && !o[other].is_null())
+            {
+                missing.push(format!("{constant} in e next to only {other}"));
+            }
+        }
+        if !b.contains(&serde_json::json!([constant, -1])) {
+            missing.push(format!("{constant} after a long list"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing, {missing:#?}",
+        missing.len()
+    );
 }
 
 #[test]
