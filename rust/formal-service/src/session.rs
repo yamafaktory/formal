@@ -92,6 +92,7 @@ use formal_lean::{
     verifier::{
         LeanError,
         LeanResult,
+        check_syntax,
     },
 };
 use thiserror::Error;
@@ -1024,7 +1025,7 @@ fn cached_proof(
     let verified = |key: &str| {
         cache
             .load_trusted::<PropertyResult>(key)
-            .filter(|cached| cached.verified)
+            .filter(|cached| cached.verified && check_syntax(&cached.lean_code).0)
     };
     let cached = verified(key)?;
     let Some(spec) = lean_spec else {

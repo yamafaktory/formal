@@ -5160,7 +5160,7 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
 }
 
 fn maybe(size: Option<u32>) -> &'static str {
-    if size.is_some() { "" } else { "formal_maybe " }
+    if size.is_some() { "" } else { "#formal_maybe " }
 }
 
 /// `lean_code` with `memory` as the branch `formal_first` tries first on each goal it saw

@@ -105,13 +105,15 @@ pub fn runs_code(lean_code: &str) -> Option<String> {
 
 fn own_command_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| {
-        Regex::new(r"#formal_\w*|\bformal_maybe\b").expect("the pattern is a literal")
-    })
+    PATTERN
+        .get_or_init(|| Regex::new(r"#formal_\w*|formal_maybe").expect("the pattern is a literal"))
 }
 
 /// What formal refuses in a proof or a spec: anything that [`runs_code`], and any command of
 /// formal's own, which could keep Lean from reporting the command after it.
+///
+/// `formal_maybe` is the name that `#formal_maybe` had before 3.8.2. A proof that an older formal
+/// kept in the cache can still hold it.
 #[must_use]
 pub fn screened(lean_code: &str) -> Option<String> {
     runs_code(lean_code).or_else(|| {
@@ -516,7 +518,7 @@ mod tests {
     #[test]
     fn each_command_of_formal_is_refused_in_a_proof() {
         for command in [
-            "formal_maybe example : (1 : Nat) = 2 := by decide",
+            "#formal_maybe example : (1 : Nat) = 2 := by decide",
             "#formal_history \"m\" S step A init",
             "#formal_holds \"P.a\"",
         ] {
@@ -529,6 +531,15 @@ mod tests {
             );
         }
         assert_eq!(screened("theorem t : p := by formal_ground"), None);
+    }
+
+    #[test]
+    fn a_command_of_formal_right_after_another_token_is_refused_in_a_proof() {
+        for before in ["3", "0b1", "s\u{1d9c}", "\u{2b0}", "x", ")"] {
+            let code =
+                format!("def x := {before}#formal_maybe example : (1 : Nat) = 2 := by decide");
+            assert_eq!(screened(&code).as_deref(), Some("#formal_maybe"), "{code}");
+        }
     }
 
     #[test]
