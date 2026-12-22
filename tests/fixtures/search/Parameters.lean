@@ -61,7 +61,8 @@ def expr_wrong : Prop := ∀ e : Expr Bool 2, e.size < 3
 def expr_right : Prop := ∀ e : Expr Bool 2, 0 < e.size
 def outer_wrong : Prop := ∀ o : Outer, o.box.val < 5
 def outer_tree_wrong : Prop := ∀ o : Outer, o.tree.depth < 1
-def res_wrong : Prop := ∀ r : Res String (List Nat), match r with | .ok l => l.length < 2 | .err _ => True
+def res_wrong : Prop :=
+  ∀ r : Res String (List Nat), match r with | .ok l => l.length < 2 | .err _ => True
 def sample_wrong : Prop := ∀ b : Box Nat, b.val ≠ 7000 + 123
 def nested_wrong : Prop := ∀ t : Tree (Box Bool), t.depth < 2
 def mutual_wrong : Prop := ∀ e : Ev Nat, e.empty = true

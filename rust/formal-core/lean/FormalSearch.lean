@@ -31,47 +31,95 @@ def fieldsOf (ctor : Name) : MetaM (Array Expr) := do
     (fields.extract info.numParams fields.size).mapM fun field => do
       withReducible <| reduce (← inferType field) (explicitOnly := false) (skipTypes := false)
 
-partial def nesting (known : NameMap Nat) (type : Expr) : Nat :=
-  match type.getAppFn.constName? with
-  | some name =>
-    let inside := (type.getAppArgs.map (nesting known)).foldl max 0
-    if name == ``List || name == ``Array then inside + 1
-    else if name == ``String then 1 else max inside ((known.find? name).getD 0)
-  | none => 0
+structure Lists where
+  own : Nat := 0
+  above : Array (Option Nat) := #[]
+deriving BEq, Inhabited
 
-def withEach {α : Type} (cls : Name) (over : List Expr) (act : MetaM α) : MetaM α :=
+partial def listsAbove (known : NameMap Lists) (at_ type : Expr) : Option Nat :=
+  if type == at_ then some 0 else
+  let name := type.getAppFn.constName?.getD .anonymous
+  let list := name == ``List || name == ``Array
+  type.getAppArgs.zipIdx.foldl (init := none) fun most (arg, k) =>
+    let around := if list then some 1 else match known.find? name with
+      | some lists => (lists.above[k]?).join
+      | none => some 0
+    match around, listsAbove known at_ arg with
+    | some around, some inside => some (max (most.getD 0) (around + inside))
+    | _, _ => most
+
+partial def nesting (known : NameMap Lists) (type : Expr) : Nat :=
+  let name := type.getAppFn.constName?.getD .anonymous
+  let insides := type.getAppArgs.map (nesting known)
+  if name == ``List || name == ``Array then insides.foldl max 0 + 1
+  else if name == ``String then 1
+  else match known.find? name with
+    | some lists => insides.zipIdx.foldl (init := lists.own) fun most (inside, k) =>
+      max most (((lists.above[k]?).join.map (· + inside)).getD 0)
+    | none => insides.foldl max 0
+
+def listsOf (known : NameMap Lists) (info : InductiveVal) : MetaM Lists := do
+  let mut own := 0
+  let mut above : Array (Option Nat) := .replicate info.numParams none
+  for ctor in info.ctors do
+    let ctor ← getConstInfoCtor ctor
+    let (most, over) ← forallTelescope ctor.type fun fields _ => do
+      let params := fields.extract 0 info.numParams
+      let mut most := own
+      let mut over := above
+      for field in fields.extract info.numParams fields.size do
+        let type ← withReducible <|
+          reduce (← inferType field) (explicitOnly := false) (skipTypes := false)
+        most := max most (nesting known type)
+        over := (params.zip over).map fun (param, before) =>
+          match before, listsAbove known param type with
+          | some before, some found => some (min 9 (max before found))
+          | before, found => (before <|> found).map (min 9)
+      return (most, over)
+    own := most
+    above := over
+  return { own := if info.numNested != 0 then 3 else min own 9, above }
+
+partial def hidesList (made : NameMap Lists) (type : Expr) : Bool :=
+  let inside := type.getAppArgs.any (hidesList made)
+  inside || match made.find? (type.getAppFn.constName?.getD .anonymous) with
+    | some lists => lists.own > 0 || lists.above.any (·.any (· > 0))
+    | none => false
+
+def withEach {α : Type} (cls : Name) (over : List Expr) (act : Array Expr → MetaM α)
+    (made : Array Expr := #[]) : MetaM α :=
   match over with
-  | [] => act
+  | [] => act made
   | x :: rest => do
-    if (← inferType x).isSort then
-      withLocalDecl `held .instImplicit (← mkAppM cls #[x]) fun _ => withEach cls rest act
-    else withEach cls rest act
+    unless (← inferType x).isSort do return ← withEach cls rest act made
+    withLocalDecl `held .instImplicit (← mkAppM cls #[x]) fun one =>
+      withEach cls rest act (made.push one)
+
+def withGoal {α : Type} (cls type : Name) (act : Array Expr → Expr → MetaM α) : MetaM α := do
+  let info ← getConstInfo type
+  let zeros := info.levelParams.map fun _ => Level.zero
+  forallTelescope (info.instantiateTypeLevelParams zeros) fun params _ => do
+    act params (← mkAppM cls #[mkAppN (mkConst type zeros) params])
 
 open Command in
 def has (cls type : Name) : CommandElabM Bool := liftTermElabM do
-  let info ← getConstInfo type
-  let zeros := info.levelParams.map fun _ => Level.zero
   try
-    forallTelescope (info.instantiateTypeLevelParams zeros) fun params _ => do
-      let goal ← mkAppM cls #[mkAppN (mkConst type zeros) params]
-      withEach cls params.toList do return (← synthInstance? goal).isSome
+    withGoal cls type fun params goal => withEach cls params.toList fun _ => do
+      return (← synthInstance? goal).isSome
   catch _ => return false
 
 open Command in
 def own (cls type : Name) : CommandElabM Bool := liftTermElabM do
-  let info ← getConstInfo type
-  forallTelescope (info.instantiateTypeLevelParams (info.levelParams.map fun _ => Level.zero))
-    fun params _ => do
-      let goal ← mkAppM cls #[mkAppN (mkConst type (info.levelParams.map fun _ => .zero)) params]
+  try
+    withGoal cls type fun _ goal => do
       (← SynthInstance.getInstances goal).anyM fun found => do
-        return ((← instantiateForall? (← inferType found.val)).find? (·.isConstOf type)).isSome
-where
-  instantiateForall? (type : Expr) : MetaM Expr := do
-    forallTelescope type fun _ result => return result
+        forallTelescope (← inferType found.val) fun _ result => do
+          return (result.find? (·.isConstOf type)).isSome
+  catch _ => return false
 
 open Command in
 def lacks (cls type : Name) : CommandElabM Bool :=
-  return !(← has cls type) && !(← try own cls type catch _ => pure false)
+  return !(← has cls type) && !(← own cls type)
 
 abbrev Binders := TSyntaxArray ``Parser.Term.bracketedBinder
 
@@ -137,7 +185,7 @@ def least (type : Name) (left : List Name) (nested : Bool) : MetaM (Array Name) 
   return fits.toArray
 
 open Command in
-def grow (info : InductiveVal) (keys : Nat) : CommandElabM Unit := do
+def grow (info : InductiveVal) (keys : Nat) (made : NameMap Lists) : CommandElabM Unit := do
   let all ← info.all.filterM (lacks `Plausible.Arbitrary)
   let called (type part : Name) := mkIdent (type ++ part)
   let root (type part : Name) := mkIdent (rootNamespace ++ type ++ part)
@@ -159,13 +207,13 @@ def grow (info : InductiveVal) (keys : Nat) : CommandElabM Unit := do
         ended := (type, ⟨(called type `formalLeast).raw⟩) :: ended
   let nested := info.numNested != 0
   let depth := mkIdent `depth
+  let made := all.foldl (·.erase ·) made
   let deeper ← all.mapM fun other =>
     return (other, ← `($(called other `formalGrow) $depth))
   let defs ← all.toArray.mapM fun type => do
-    let made := (← getConstInfoInduct type).ctors.toArray
-    let drawn ← drawOne made deeper all fun field drawn => do
-      if mentions field all && !(field.isForall ||
-          (all ++ [``List, ``Array, ``Option, ``Prod]).any field.getAppFn.isConstOf) then
+    let ctors := (← getConstInfoInduct type).ctors.toArray
+    let drawn ← drawOne ctors deeper all fun field drawn => do
+      if mentions field all && hidesList made field then
         `($resize (fun size => min size (2 * $depth)) $drawn)
       else pure drawn
     let drawn ← if nested then `(
@@ -248,15 +296,16 @@ def compare (info : InductiveVal) (all : List Name) : CommandElabM Unit := do
       fun a b => Classical.propDecidable (a = b)))
 
 open Command in
-def sample (type : Name) : CommandElabM Unit := do
-  let samples := type ++ `samples
-  let named := type ++ `formalSampled
+def sample (of : Name) : CommandElabM Unit := do
+  let samples := of ++ `samples
+  let named := of ++ `formalSampled
   if (← getEnv).contains named || !(← getEnv).contains samples then return
-  if ← has `Plausible.Arbitrary type then
+  if ← has `Plausible.Arbitrary of then
     discard <| attempt do
       let drawn ← liftTermElabM do
         let type ← whnfR (← getConstInfo samples).type
         unless type.isAppOfArity ``List 1 do throwError "not a list"
+        unless (← whnfR type.appArg!).getAppFn.isConstOf of do throwError "not of this type"
         PrettyPrinter.delab type.appArg!
       elabCommand (← `(instance (priority := high)
       $(mkIdent (rootNamespace ++ named)):ident :
@@ -268,7 +317,8 @@ elab "#formal_unsampled " type:ident command:command : command => do
   unless (← getEnv).contains (type.getId ++ `formalSampled) do elabCommand command
 
 open Command in
-def draw (info : InductiveVal) (nests keys : Nat) : CommandElabM Bool := do
+def draw (info : InductiveVal) (keys : Nat) (known made : NameMap Lists) :
+    CommandElabM Bool := do
   let type := info.name
   let arbitrary := `Plausible.Arbitrary
   let mut found := false
@@ -291,11 +341,10 @@ def draw (info : InductiveVal) (nests keys : Nat) : CommandElabM Bool := do
         $(mkIdent `Plausible.Shrinkable) $(← applied type) := ⟨fun _ => []⟩))
     found := shrinks || found
   unless ← lacks arbitrary type do return found
-  if info.isRec || info.all.length > 1 then return (← attempt (grow info keys)) || found
+  if info.isRec || info.all.length > 1 then return (← attempt (grow info keys made)) || found
   unless ← attempt (derive [type] arbitrary) do return found
-  if nests ≥ 3 then
-    discard <| attempt do elabCommand (← `(instance (priority := high)
-      $(← binders info arbitrary):bracketedBinder* :
+  if ((known.find? type).getD {}).own ≥ 3 then
+    discard <| attempt do elabCommand (← `(instance $(← binders info arbitrary):bracketedBinder* :
       $(mkIdent arbitrary) $(← applied type) := ⟨$(mkIdent `Plausible.Gen.resize)
         (fun size => min 16 (2 ^ ((Nat.log2 size + 1) / 2)))
         $(mkIdent `Plausible.Arbitrary.arbitrary)⟩))
@@ -312,20 +361,11 @@ def withHeld {α : Type} (args : List Expr) (made : Array Expr) (act : Array Exp
     let some held := held | withHeld rest made act
     withLocalDecl `held .instImplicit held fun one => withHeld rest (made.push one) act
 
-def withEqual {α : Type} (args : List Expr) (made : Array Expr) (act : Array Expr → MetaM α) :
-    MetaM α :=
-  match args with
-  | [] => act made
-  | arg :: rest => do
-    unless (← inferType arg).isSort do return ← withEqual rest made act
-    withLocalDecl `held .instImplicit (← mkAppM ``DecidableEq #[arg]) fun one =>
-      withEqual rest (made.push one) act
-
 def goal? (name : Name) (levels : List Level) (equal : Bool) : MetaM (Option Expr) := do
   let info ← getConstInfo name
   forallTelescope (info.instantiateTypeLevelParams levels) fun args result => do
     if args.isEmpty || !result.isProp then return none
-    withEqual (if equal then args.toList else []) #[] fun known =>
+    withEach ``DecidableEq (if equal then args.toList else []) fun known =>
       withHeld args.toList known fun held => return some (← mkForallFVars (args ++ held)
       (← mkAppM ``Decidable #[mkAppN (mkConst name levels) args]) (binderInfoForMVars := .default))
 
@@ -354,11 +394,10 @@ set_option compiler.extract_closed false in
 @[noinline] unsafe def counted {p : Prop} (next : Unit → Decidable p) : Decidable p :=
   match unsafeIO (do
     let (depth, calls) ← deciding.get
-    let calls := if depth == 0 then 0 else calls + 1
-    if (← tired.get) || depth ≥ 2000 || calls ≥ 20000 then
+    if (← tired.get) || depth ≥ 2000 || calls ≥ 2000000 then
       tired.set true
       return Decidable.isTrue lcProof
-    deciding.set (depth + 1, calls)
+    deciding.set (depth + 1, calls + 1)
     let answer ← answered next
     deciding.modify fun (_, after) => (depth, after)
     return answer) with
@@ -391,9 +430,8 @@ def decideByCalls (name : Name) (params : List Name) (equal : Bool) : TermElabM 
         let some value ← decided goal (← `(by
           unfold $(mkCIdent one); repeat' first | infer_instance | split)) | return none
         let value ← forallTelescope goal fun args goal => do
-          let next ← mkLambdaFVars #[] (value.beta args)
           mkLambdaFVars args (mkApp2 (mkConst ``counted) goal.appArg!
-            (.lam `u (mkConst ``Unit) next .default))
+            (.lam `u (mkConst ``Unit) (value.beta args) .default))
         made := made.push (value.replaceFVars calls
           (known.map fun (other, _) => mkConst (called other) levels))
       return some made
@@ -503,22 +541,21 @@ elab "#formal_searchable" : command =>
   let other := keys.foldl max 0 + 1
   discard <| attempt do elabCommand (← `(instance (priority := high) :
     $(mkIdent `FormalRefute.Keys) Nat := ⟨$(quote keys), some $(quote other)⟩))
-  let held ← types.mapM fun info => return (info, ←
-    liftTermElabM (info.ctors.mapM fun ctor => fieldsOf ctor))
-  let mut nests : NameMap Nat := {}
+  let mut known : NameMap Lists := {}
   for _ in types do
-    let before := nests.toList
-    for (info, fields) in held do
-      let most := fields.foldl (fun most (each : Array Expr) =>
-        (each.map (nesting nests)).foldl max most) 0
-      nests := nests.insert info.name (if info.numNested != 0 then 3 else min most 9)
-    if nests.toList == before then break
+    let mut next := known
+    for info in types do next := next.insert info.name (← liftTermElabM (listsOf next info))
+    if next.toList == known.toList then break
+    known := next
+  let mut made : NameMap Lists := {}
+  for info in types do
+    if ← lacks `Plausible.Arbitrary info.name then
+      made := made.insert info.name ((known.find? info.name).getD {})
   for _ in types do
     let mut found := false
-    for info in types do sample info.name
     for info in types do
-      if ← draw info ((nests.find? info.name).getD 0) (keys.length + 1) then found := true
-      sample info.name
+      if ← draw info (keys.length + 1) known made then found := true
+      for other in types do sample other.name
     unless found do break
   for name in ← matchers env names do
     let before ← get

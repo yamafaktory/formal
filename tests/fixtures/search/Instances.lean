@@ -48,6 +48,13 @@ def Json.width : Json → Nat
   | .arr l => l.length
   | .obj m => m.items.length
 
+structure Grid (α : Type) where
+  rows : List (List (List α))
+deriving Repr, DecidableEq
+
+instance : Plausible.Shrinkable (Grid Nat) := ⟨fun _ => []⟩
+instance : Plausible.Arbitrary (Grid Nat) := ⟨pure ⟨[[[4711]]]⟩⟩
+
 def member {α : Type} (a : α) : List α → Prop
   | [] => False
   | b :: rest => a = b ∨ member a rest
@@ -57,6 +64,7 @@ def size_right : Prop := ∀ t : Tree Nat, t.size = 12
 def config_wrong : Prop := ∀ c : Config, c.limit < 3
 def holder_wrong : Prop := ∀ h : Holder, h.config.limit < 3
 def outer_wrong : Prop := ∀ o : Outer, o.op.a + o.op.b ≠ 15000 + 579
+def grid_wrong : Prop := ∀ g : Grid Nat, g.rows.flatten.flatten.sum ≠ 4700 + 11
 def json_right : Prop := ∀ j : Json, j.width < 500
 def member_wrong : Prop := ∀ (a : Nat) (l : List Nat), member a l
 def member_right : Prop := ∀ (a : Nat) (l : List Nat), member a (a :: l)

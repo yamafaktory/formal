@@ -542,10 +542,14 @@ each search file, whose two imports a warm Lean holds.
   decides a condition that calls itself: `<name>.formal_calls` unfolds one call at a
   time, so it ends where the definition ends. It is `unsafe`, because Lean does not see that it ends.
   It serves the search alone, where nothing it says becomes a proof.
-  `counted` stops a decision after 20,000 calls or at a depth of 2,000. Then `#formal_counted`, on the
+  `counted` stops a search after 2,000,000 calls or at a depth of 2,000. The calls add up over all
+  the decisions of one search, because a condition can loop over another one. Then `#formal_counted`, on the
   line above each search, drops what that search printed and says why.
 - An instance that the spec writes wins, also when it needs a class that formal does not assume
   (`lacks`).
+- `nesting` counts the lists that sit in each other, also behind the parameters of a type
+  (`Lists.above`). A recursive type draws a field from a smaller size only when a generator formal
+  made hides a list there (`hidesList`), because the numbers in that field shrink with it.
 - `decideMatch` decides a `match` that a property or a condition holds. `compare` gives `DecidableEq`
   to a type that holds a list of itself, which Lean does not derive.
 - `tests/fixtures/search/` holds a false property, named `_wrong`, and a true one for each kind.
