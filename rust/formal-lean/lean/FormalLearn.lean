@@ -340,29 +340,48 @@ class Shown (α : Type) where
 instance (priority := low) {α : Type} : Shown α := ⟨fun _ => "?"⟩
 instance {α : Type} [Repr α] : Shown α := ⟨fun a => (repr a).pretty 1000000000⟩
 
+class Beyond (α : Type) where
+  key : Option α
+
+instance (priority := low) {α : Type} : Beyond α := ⟨none⟩
+instance : Beyond Nat := ⟨some 1000003⟩
+instance : Beyond Int := ⟨some 1000003⟩
+
+abbrev Row := List String × String
+
 class Cells (α : Type) where
-  cells : α → List (List String × String)
+  cells : α → List Row
 
 instance (priority := low) {α : Type} [Repr α] : Cells α :=
   ⟨fun a => [([], (repr a).pretty 1000000000)]⟩
-instance {α β : Type} [Samples α] [Repr α] [Cells β] : Cells (α → β) :=
-  ⟨fun f => Samples.all.flatMap fun a =>
-    (Cells.cells (f a)).map fun (keys, value) => (reprStr a :: keys, value)⟩
 
-def usual (values : List String) : String :=
-  (values.eraseDups.foldl (fun (best : String × Nat) value =>
+def usual (values : List (List Row)) : List Row :=
+  (values.eraseDups.foldl (fun (best : List Row × Nat) value =>
     let n := values.count value
-    if n > best.2 then (value, n) else best) ("_", 0)).1
+    if n > best.2 then (value, n) else best) ([], 0)).1
+
+instance {α β : Type} [Samples α] [Repr α] [Beyond α] [Cells β] : Cells (α → β) :=
+  ⟨fun f =>
+    let known : List (String × List Row) := Samples.all.map fun a => (reprStr a, Cells.cells (f a))
+    let rest := match Beyond.key (α := α) with
+      | some a => Cells.cells (f a)
+      | none => usual (known.map (·.2))
+    let all : List (String × List Row) := known ++ [("_", rest)]
+    all.flatMap fun (key, rows) =>
+      rows.map fun (keys, value) => (key :: keys, value)⟩
+
+def needed (rows : List Row) : List Row :=
+  rows.foldr (fun row kept =>
+    let covers := fun (other : Row) => (other.1.zip row.1).all fun (a, b) => a == "_" || a == b
+    if (kept.find? covers).any (·.2 == row.2) then kept else row :: kept) []
 
 instance (priority := low) {α β : Type} [Cells (α → β)] : Repr (α → β) where
-  reprPrec f _ :=
-    let cells := Cells.cells f
-    let most := usual (cells.map (·.2))
-    let rows := (cells.filter (·.2 != most)).map fun (keys, value) =>
-      s!"| {", ".intercalate keys} => {value} "
-    let rest := ", ".intercalate (((cells.head?.map (·.1)).getD ["_"]).map fun _ => "_")
-    if rows.isEmpty then s!"fun {rest.replace "," ""} => {most}"
-    else s!"fun {String.join rows}| {rest} => {most}"
+  reprPrec f prec :=
+    let text := match needed (Cells.cells f) with
+      | [(keys, value)] => s!"fun {" ".intercalate keys} => {value}"
+      | rows => "fun " ++ " ".intercalate (rows.map fun (keys, value) =>
+          s!"| {", ".intercalate keys} => {value}")
+    Repr.addAppParen text prec
 
 def simplest {σ α : Type} [Shown σ] (found : List (σ × α × σ)) : Option (σ × α × σ) :=
   (found.foldl (fun (best : Option (Nat × σ × α × σ)) one =>
@@ -372,20 +391,19 @@ def simplest {σ α : Type} [Shown σ] (found : List (σ × α × σ)) : Option 
     | none => some (n, one)) none).map (·.2)
 
 def breaking {σ α : Type} [Draw σ] [Shown σ] (reached : Array σ) (near most : Nat)
-    (step : σ → α → σ) (actions : List α) (invariants : List (String × (σ → Bool))) :
-    List (String × σ × α × σ) :=
-  invariants.filterMap fun (name, holds) => Id.run do
-    for changes in [1, 2] do
-      let mut found := []
-      for i in [0:near] do
-        if found.length ≥ most then break
-        let some base := reached[i / 8 % reached.size]? | break
-        let s := (List.range changes).foldl (fun s k => Draw.vary (mixed (2 * i + k)) s) base
-        unless invariants.all (·.2 s) do continue
-        if let some a := actions.find? fun a => !holds (step s a) then
-          found := (s, a, step s a) :: found
-      if let some (s, a, t) := simplest found then return some (name, s, a, t)
-    return none
+    (step : σ → α → σ) (actions : List α) (invariants : List (String × (σ → Bool)))
+    (holds : σ → Bool) : Option (σ × α × σ) := Id.run do
+  for changes in [1, 2] do
+    let mut found := []
+    for i in [0:near] do
+      if found.length ≥ most then break
+      let some base := reached[i / 8 % reached.size]? | break
+      let s := (List.range changes).foldl (fun s k => Draw.vary (mixed (2 * i + k)) s) base
+      unless invariants.all (·.2 s) do continue
+      if let some a := actions.find? fun a => !holds (step s a) then
+        found := (s, a, step s a) :: found
+    if let some step := simplest found then return some step
+  return none
 
 def pack {σ : Type} (states : Array σ) (f : σ → Bool) : Nat := Id.run do
   let mut out := 0
@@ -678,8 +696,9 @@ structure Limits where
 
 def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
     (limits : Limits) (init : σ) (step : σ → α → σ) (actions : List α)
-    (invariants : List (String × (σ → Bool)))
+    (judged : List (String × (σ → Option (List String))))
     (lang : Lang σ) (wide : Bool) (stage clauses : String) : IO Unit := do
+  let invariants := judged.map fun (name, judge) => (name, fun s => (judge s).isNone)
   let target := fun s => invariants.all (·.2 s)
   let cs := readClauses clauses
   if stage == "candidates" then
@@ -703,10 +722,17 @@ def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Sh
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
   else if stage == "breaking" then
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
-    let found ← IO.lazyPure fun _ => breaking reached limits.near 100 step actions invariants
-    for (name, s, a, t) in found do
-      let parts := [name, Shown.text s, Shown.text a, Shown.text t]
-      IO.println s!"{limits.mark} {"\x1f".intercalate parts}"
+    let print (parts : List String) := IO.println s!"{limits.mark} {"\x1f".intercalate parts}"
+    for (name, judge) in judged do
+      if let some (trace, at_) := walk init step actions judge 12 limits.near then
+        let trace := s!"[{", ".intercalate (trace.map Shown.text)}]"
+        print [name, " ".intercalate at_, trace]
+        continue
+      let found ← IO.lazyPure fun _ =>
+        breaking reached limits.near 100 step actions invariants fun s => (judge s).isNone
+      if let some (s, a, t) := found then
+        let at_ := " ".intercalate ((judge t).getD [])
+        print [name, at_, Shown.text s, Shown.text a, Shown.text t]
 
 elab "#formal_maybe " c:command : command => do
   let saved ← get

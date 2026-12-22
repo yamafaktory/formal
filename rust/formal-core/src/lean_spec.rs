@@ -4874,7 +4874,7 @@ impl LeanSpec {
             .iter()
             .map(|name| {
                 format!(
-                    "(\"{name}\", fun (s : {namespace}.{state}) => (FormalFinite.Witness.run ({namespace}.{name} s)).isNone)"
+                    "(\"{name}\", fun (s : {namespace}.{state}) => FormalFinite.Witness.run ({namespace}.{name} s))"
                 )
             })
             .collect();
@@ -5141,12 +5141,7 @@ impl LeanSpec {
     #[must_use]
     pub fn refuted_by(&self, name: &str, found: &Broken) -> String {
         let id = format!("{}.formal_refuted", self.always(name));
-        let every: Vec<String> = self
-            .definitions
-            .iter()
-            .map(|name| format!("_root_.{name}"))
-            .collect();
-        let every = every.join(", ");
+        let every = self.every();
         let mut lines = self.after_spec(&[GROUND]);
         lines.push(format!(
             "def _root_.{id} : Prop := ¬ _root_.{}\n\
@@ -5160,6 +5155,69 @@ impl LeanSpec {
             found.witness
         ));
         format!("{}\n", lines.join("\n"))
+    }
+
+    /// The file that states that one of `invariants` does not hold in `state`.
+    #[must_use]
+    pub fn ruled_out(&self, invariants: &[&str], state: &str) -> Option<String> {
+        if invariants.is_empty() || names_code(state) {
+            return None;
+        }
+        let namespace = &self.namespace;
+        let declared = self.state()?;
+        let every = self.every();
+        let held: Vec<String> = invariants
+            .iter()
+            .map(|name| {
+                format!("_root_.{namespace}.{name} ({state} : _root_.{namespace}.{declared})")
+            })
+            .collect();
+        let mut lines = self.after_spec(&[GROUND]);
+        lines.push(format!(
+            "open {namespace} in\nexample : ¬ ({}) := by\n  \
+             first | (simp [{every}]; done) | grind [{every}]",
+            held.join(" ∧ ")
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    fn every(&self) -> String {
+        let every: Vec<String> = self
+            .definitions
+            .iter()
+            .map(|name| format!("_root_.{name}"))
+            .collect();
+        every.join(", ")
+    }
+
+    /// The file that states that `step` leads from a state where all of `invariants` hold to one
+    /// where `name` does not.
+    #[must_use]
+    pub fn broken_by(&self, invariants: &[&str], name: &str, step: &BrokenStep) -> Option<String> {
+        let namespace = &self.namespace;
+        let state = format!("_root_.{namespace}.{}", self.state()?);
+        let every = self.every();
+        let held: Vec<String> = invariants
+            .iter()
+            .map(|name| format!("_root_.{namespace}.{name} ({} : {state})", step.state))
+            .collect();
+        let mut lines = self.after_spec(&[GROUND]);
+        lines.push(format!(
+            "open {namespace} in\n\
+             example : ({}) ∧ _root_.{namespace}.step ({} : {state}) ({}) = ({} : {state}) ∧ ¬ _root_.{namespace}.{name} ({} : {state}) := by\n  \
+             refine ⟨?_, ?_, ?_⟩\n  \
+             · first | (simp [{every}]; done) | grind [{every}] | (simp [{every}]; grind)\n  \
+             · first | rfl | (simp [{every}]; done) | (simp [{every}]; (repeat' apply And.intro) <;> (repeat' (funext _)) <;> (repeat' split) <;> first | rfl | (simp_all; done) | grind)\n  \
+             · intro h\n    simp only [_root_.{namespace}.{name}] at h\n    have h := h {}\n    \
+             first | (simp [{every}] at h; done) | grind [{every}]",
+            held.join(" ∧ "),
+            step.state,
+            step.action,
+            step.next,
+            step.next,
+            step.witness
+        ));
+        Some(format!("{}\n", lines.join("\n")))
     }
 
     /// The file that checks `proof` against each property in `ids`, as `compose` does for one.
@@ -5320,16 +5378,60 @@ pub fn read_learned(printed: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The steps that break an invariant, as the program of [`LeanSpec::program`] printed them: the
-/// invariant, the state, the action and the next state.
+/// How an invariant can break: on a run from `init`, or on one step from a state where all the
+/// invariants hold.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum Breaking {
+    /// A run breaks it.
+    Run(Broken),
+    /// One step breaks it.
+    Step(BrokenStep),
+}
+
+/// A step after which an invariant may not hold.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct BrokenStep {
+    /// The state before, as Lean prints it.
+    pub state: String,
+    /// The action.
+    pub action: String,
+    /// The state after.
+    pub next: String,
+    /// The values for which the invariant fails, separated by spaces.
+    pub witness: String,
+}
+
+/// What the program of [`LeanSpec::program`] printed for each invariant it could break.
 #[must_use]
-pub fn read_breaking(printed: &str) -> Vec<[String; 4]> {
+pub fn read_breaking(printed: &str) -> Vec<(String, Breaking)> {
     printed
         .lines()
-        .filter_map(|line| line.strip_prefix(LEARN_MARK))
+        .filter(|line| !names_code(line))
         .filter_map(|line| {
-            let mut parts = line.trim().split('\u{1f}').map(ToString::to_string);
-            Some([parts.next()?, parts.next()?, parts.next()?, parts.next()?])
+            let parts: Vec<&str> = line
+                .strip_prefix(LEARN_MARK)?
+                .trim()
+                .split('\u{1f}')
+                .collect();
+            match parts[..] {
+                [name, witness, trace] => Some((
+                    name.to_string(),
+                    Breaking::Run(Broken {
+                        trace: trace.to_string(),
+                        witness: witness.to_string(),
+                    }),
+                )),
+                [name, witness, state, action, next] => Some((
+                    name.to_string(),
+                    Breaking::Step(BrokenStep {
+                        state: state.to_string(),
+                        action: action.to_string(),
+                        next: next.to_string(),
+                        witness: witness.to_string(),
+                    }),
+                )),
+                _ => None,
+            }
         })
         .collect()
 }
@@ -8160,6 +8262,28 @@ mod tests {
         ];
         assert_eq!(read_learned(&printed), ["∀ v0 : Nat, s.a v0", "s.b"]);
         assert_eq!(read_learned(&["formal-learned \n"]), Vec::<String>::new());
+        let said = "formal-learned p\u{1f}(0)\u{1f}[A.go]\nformal-learned q\u{1f}\u{1f}{ n := 1 }\u{1f}A.go\u{1f}{ n := 2 }\nformal-learned r\u{1f}\u{1f}[by simp]\nformal-learned s\n";
+        assert_eq!(
+            read_breaking(said),
+            [
+                (
+                    "p".to_string(),
+                    Breaking::Run(Broken {
+                        trace: "[A.go]".to_string(),
+                        witness: "(0)".to_string(),
+                    })
+                ),
+                (
+                    "q".to_string(),
+                    Breaking::Step(BrokenStep {
+                        state: "{ n := 1 }".to_string(),
+                        action: "A.go".to_string(),
+                        next: "{ n := 2 }".to_string(),
+                        witness: String::new(),
+                    })
+                )
+            ]
+        );
     }
 
     #[test]
