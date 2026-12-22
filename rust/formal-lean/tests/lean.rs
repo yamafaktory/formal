@@ -1094,6 +1094,8 @@ fn a_mutual_type_and_one_with_its_own_generator_stay_finite() {
     assert!(ex.iter().any(|e| e["num"]["n"] == 701));
     assert!(tree.iter().any(|t| t["leaf"]["n"] == 701));
     assert!(tree.iter().any(|t| t["node"]["l"]["node"].is_object()));
+    let far = |n: i64| (17..=690).contains(&n);
+    assert!(tree.iter().flat_map(leaves).any(far));
 }
 
 #[test]
@@ -1255,6 +1257,8 @@ fn each_constant_meets_each_sign_at_each_other_position() {
         ("T", 3),
         ("S", 5),
         ("Outer", 3),
+        ("Box (Box Int) × Int", 4),
+        ("Two Int (Int × Int)", 4),
     ];
     let sum: Vec<String> = constants.iter().map(ToString::to_string).collect();
     let mut functions = Vec::new();
@@ -1269,7 +1273,7 @@ fn each_constant_meets_each_sign_at_each_other_position() {
     let inputs = inputs_of(
         &runner,
         &format!(
-            "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\nstructure P where\n  x : Int\n  y : Int\n\nstructure S where\n  p : P\n  q : Int × Int\n  c : Int\n\nstructure Outer where\n  t : P\n  k : Int\n\n{}\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+            "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\nstructure P where\n  x : Int\n  y : Int\n\nstructure S where\n  p : P\n  q : Int × Int\n  c : Int\n\nstructure Outer where\n  t : P\n  k : Int\n\nstructure Box (α : Type) where\n  v : α\n  n : Int\n\nstructure Two (α β : Type) where\n  a : α\n  b : β\n  n : Int\n\n{}\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
             functions.join("\n")
         ),
         &code.concat(),
@@ -1380,7 +1384,7 @@ fn a_constant_meets_each_constructor_and_bounds_in_order() {
     let sum = sum.join(" + ");
     let inputs = inputs_of(
         &runner,
-        "namespace K\n\ninductive Kind where\n  | a\n  | b\n  | c\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag (n : Int)\n\nstructure Q where\n  kind : Kind\n  shape : Shape\n  x : Int\n  r : Option Int\n\nstructure Req where\n  r : Int × Int\n  x : Int\n\nstructure Flat where\n  a : Int\n  b : Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : Q) : Int := 0\n\ndef f.inputs : List Q := []\n\n/-- code: m.rs g -/\ndef g (_ : Req) : Int := 0\n\ndef g.inputs : List Req := []\n\n/-- code: m.rs h -/\ndef h (_ : Flat) : Int := 0\n\ndef h.inputs : List Flat := []\n\n/-- code: m.rs k -/\ndef k (_ : Int × Int × Int) : Int := 0\n\ndef k.inputs : List (Int × Int × Int) := []\n\ninductive Tree where\n  | tip\n  | node (l r : Tree) (k j : Int)\n\n/-- code: m.rs t -/\ndef t (_ : Tree) : Int := 0\n\ndef t.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
+        "namespace K\n\ninductive Kind where\n  | a\n  | b\n  | c\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag (n : Int)\n\nstructure Q where\n  kind : Kind\n  shape : Shape\n  x : Int\n  r : Option Int\n\nstructure Req where\n  r : Int × Int\n  x : Int\n\nstructure Flat where\n  a : Int\n  b : Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : Q) : Int := 0\n\ndef f.inputs : List Q := []\n\n/-- code: m.rs g -/\ndef g (_ : Req) : Int := 0\n\ndef g.inputs : List Req := []\n\n/-- code: m.rs h -/\ndef h (_ : Flat) : Int := 0\n\ndef h.inputs : List Flat := []\n\n/-- code: m.rs k -/\ndef k (_ : Int × Int × Int) : Int := 0\n\ndef k.inputs : List (Int × Int × Int) := []\n\ninductive Op where\n  | add\n  | sub\n  | mul\n  | div\n  | mod\n\ninductive Tree where\n  | tip\n  | node (l r : Tree) (k j : Int) (op : Op)\n\n/-- code: m.rs t -/\ndef t (_ : Tree) : Int := 0\n\ndef t.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
         &format!(
             "fn f(a: i64) -> i64 {{ a + {sum} }}\nfn g(a: i64) -> i64 {{ a + {sum} }}\nfn h(a: i64) -> i64 {{ a + {sum} }}\nfn k(a: i64) -> i64 {{ a + {sum} }}\nfn t(a: i64) -> i64 {{ a + {sum} }}\n"
         ),
@@ -1407,6 +1411,14 @@ fn a_constant_meets_each_constructor_and_bounds_in_order() {
             assert!(
                 inputs[4].iter().any(beside),
                 "{constant} in a tree next to {sign}"
+            );
+        }
+        for op in ["add", "sub", "mul", "div", "mod"] {
+            let beside =
+                |t: &serde_json::Value| t["node"]["k"] == constant && t["node"]["op"] == op;
+            assert!(
+                inputs[4].iter().any(beside),
+                "{constant} in a tree next to {op}"
             );
         }
         for drawn in &inputs[1..4] {

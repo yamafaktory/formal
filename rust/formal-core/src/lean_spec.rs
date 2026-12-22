@@ -67,10 +67,12 @@ const DRAW_HELPERS: &str = "namespace FormalDraw
 class Edges (α : Type) where
   edges : List α
   beside : List α := edges.take 3
+  passes : Nat := beside.length
 instance (priority := low) {α : Type} : Edges α := { edges := [] }
 def pick {α : Type} [Edges α] [Inhabited α] (k shift : Nat) : α :=
   let all := (Edges.beside (α := α)).toArray
   all[(k + shift * (k / all.size)) % all.size]?.getD default
+def passesOf {α : Type} [Edges α] (_ : α) : Nat := Edges.passes (α := α)
 def edged (α : Type) [Edges α] [Inhabited α] : List α :=
   if (Edges.edges (α := α)).isEmpty then [default] else Edges.edges
 def joined {α β : Type} [Edges α] [Inhabited α] (shift : Nat) (fs : List (α → β)) : List β :=
@@ -89,14 +91,17 @@ def wrapped {α β : Type} [Edges α] (f : α → β) : List β :=
   let all := (Edges.beside (α := α)).map f
   all.drop 1 ++ all.take 1
 instance {α : Type} [Edges α] : Edges (List α) :=
-  ⟨[] :: (Edges.edges (α := α)).map ([·]), [] :: wrapped (α := α) ([·])⟩
+  ⟨[] :: (Edges.edges (α := α)).map ([·]), [] :: wrapped (α := α) ([·]),
+    max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)⟩
 instance {α : Type} [Edges α] : Edges (Array α) :=
-  ⟨(Edges.edges (α := List α)).map List.toArray, (Edges.beside (α := List α)).map List.toArray⟩
+  ⟨(Edges.edges (α := List α)).map List.toArray, (Edges.beside (α := List α)).map List.toArray,
+    Edges.passes (α := List α)⟩
 instance {α : Type} [Edges α] : Edges (Option α) :=
-  ⟨none :: (Edges.edges (α := α)).map some, none :: wrapped (α := α) some⟩
+  ⟨none :: (Edges.edges (α := α)).map some, none :: wrapped (α := α) some,
+    max (Edges.passes (α := α)) ((Edges.beside (α := α)).length + 1)⟩
 instance {α β : Type} [Edges α] [Edges β] [Inhabited α] [Inhabited β] : Edges (α × β) :=
   ⟨(Edges.edges (α := α)).map ((·, default)) ++ (Edges.edges (α := β)).map ((default, ·)),
-    joined 1 (joined (α := α) 0 [Prod.mk])⟩
+    joined 1 (joined (α := α) 0 [Prod.mk]), max (Edges.passes (α := α)) (Edges.passes (α := β))⟩
 structure Seeds where
   ints : List Int := []
   strings : List String := []
@@ -150,8 +155,7 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   | Except.error _ => none⟩
 @[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let passes := max 4 (min 6 (Edges.beside (α := α)).length)
-  let alone := (List.range passes).flatMap fun beside => Seeded.alone { seeds with beside }
+  let alone := (List.range (max 4 (min 6 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
   let all := listed ++ Edges.edges ++ alone ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
@@ -235,9 +239,8 @@ partial def domains : Lean.Expr → Nat → List Lean.Expr
   | .forallE _ field rest _, k => field :: domains (rest.instantiate1 (.const (.num .anonymous k) [])) (k + 1)
   | _, _ => []
 def unwrapped : Lean.Expr → Lean.Expr
-  | .app (.const name levels) inner =>
-    if [``List, ``Option, ``Array].contains name then unwrapped inner
-    else .app (.const name levels) inner
+  | .app (.const ``List _) inner | .app (.const ``Option _) inner | .app (.const ``Array _) inner =>
+    unwrapped inner
   | other => other
 def fieldTypes (made : Lean.ConstructorVal) : List Lean.Expr :=
   (domains made.type 0).drop made.numParams
@@ -283,6 +286,15 @@ def besideOf (info : InductiveVal) : CommandElabM Term := do
     pure together
   `(eachMade [$lists,*])
 open Lean Meta Elab Command in
+def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM Term := do
+  let counts ← (← constructors info).toArray.filterMapM fun made => do
+    if made.numFields == 0 then return none
+    let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"a{k}\")
+    let given ← names.mapM fun _ => `(default)
+    let fields ← names.mapM fun name => `(passesOf $name)
+    some <$> `((fun $names* => let _ : $named := $(mkCIdent made.name) $names*; [$fields,*]) $given*)
+  `((List.flatten [$counts,*]).foldl max)
+open Lean Meta Elab Command in
 def header (info : InductiveVal) (classes : List Name) :
     CommandElabM ((Name → Ident) × Term × Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) := do
   let parameters := (Array.range info.numParams).map fun k => mkIdent (.mkSimple s!\"p{k}\")
@@ -315,10 +327,18 @@ def derived (type wanted : Name) : CommandElabM Bool := do
     let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
     done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
   if done && recursive then
+    let env ← getEnv
+    let used := (← constructors info).flatMap fun made => (fieldTypes made).flatMap fun field =>
+      field.getUsedConstants.toList
+    let nests := used.any fun name =>
+      !info.all.contains name && (env.getModuleIdxFor? name).isNone && match env.find? name with
+        | some (.inductInfo inner) => inner.isRec
+        | _ => false
+    let smaller ← if nests then `(fun size => min 16 (size / 2 + 1)) else `(id)
     let bounded ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
       Plausible.Arbitrary $named := ⟨do
-        Plausible.Gen.resize (fun size => min 16 (size / 2 + 1)) do
-          Plausible.ArbitraryFueled.arbitraryFueled (Nat.log2 (← Plausible.Gen.getSize))⟩))
+        Plausible.Gen.resize $smaller do
+          Plausible.ArbitraryFueled.arbitraryFueled (min 4 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
     unless bounded do set before
   return done
 open Lean Meta Elab Command in
@@ -327,7 +347,8 @@ def edgeType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
   let (whole, parts) ← fieldwise info (← `(Edges.edges)) #[fun _ => `(default)]
   let edgesOf := own (.mkSimple s!\"formalEdges{round}\")
   discard <| tried (← `(instance $edgesOf:ident $binders* : Edges $named :=
-    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← besideOf info)⟩))
+    ⟨(spread ([$whole,*] ++ List.flatten [$parts,*])).take most, $(← besideOf info),
+      $(← fieldPasses info named) ($(← besideOf info) : List $named).length⟩))
 open Lean Meta Elab Command in
 def seedType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
   let (own, named, binders) ← header info [``Edges, ``Seeded, ``Inhabited]
@@ -6261,7 +6282,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "d2abfefcafd45934f6d0ff298e3eb272f1322898b91b3df4d8c0ee4347abfd2e"
+            "e86635775bdd530c0a48bd7c75de394811d68da8dc7bf26be1d45b53c1bdd643"
         );
     }
 
