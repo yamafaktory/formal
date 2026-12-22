@@ -997,15 +997,15 @@ lists its `alphabet` as `Char.samples`.
 
 A hypothesis of a property can also fail on each input the search draws. The session then
 names the property under `vacuous`, and `formal check` prints `maybe vacuous` under it.
+Hypotheses that contradict each other prove anything, so a part of a property behind them
+proves nothing. A rare input gives the same answer, and so does a case split joined with
+`∧`. So the line is advice and fails nothing.
 
 The search can also give no answer: Lean ran out of time, or cannot test the property. The session
 names the property under `unsearched`, with the reason. `formal check` prints
 `not searched for a counterexample` under a property whose search ran out of time. When Lean cannot
 test a property, it prints that line only if nothing else settled the property. formal runs a search
 that ran out of time again after an hour.
-Hypotheses that contradict each other prove anything, so a part of a property behind them
-proves nothing. A rare input gives the same answer, and so does a case split joined with
-`∧`. So the line is advice and fails nothing.
 
 ### How much the spec pins down
 
