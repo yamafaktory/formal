@@ -155,7 +155,7 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   | Except.error _ => none⟩
 @[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let alone := (List.range (max 4 (min 16 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
+  let alone := (List.range (max 4 (min 32 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
   let all := listed ++ Edges.edges ++ alone ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
@@ -272,6 +272,9 @@ def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → Com
   return (whole, parts)
 def mentions (names : List Lean.Name) (made : Lean.ConstructorVal) : Bool :=
   (fieldTypes made).any fun field => field.getUsedConstants.any names.contains
+def signsFirst {α : Type} : List (List α) → List α
+  | [] => []
+  | first :: rest => first.take 3 ++ spread (first.drop 3 :: rest)
 open Lean Meta Elab Command in
 def besideOf (info : InductiveVal) : CommandElabM Term := do
   let all ← constructors info
@@ -280,7 +283,7 @@ def besideOf (info : InductiveVal) : CommandElabM Term := do
     let mut together ← `([$(mkCIdent made.name)])
     for k in List.range made.numFields do together ← `(joined $(quote k) $together)
     pure together
-  `(spread [$lists,*])
+  `(signsFirst [$lists,*])
 open Lean Meta Elab Command in
 def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM Term := do
   let counts ← (← constructors info).toArray.filterMapM fun made => do
@@ -344,8 +347,10 @@ def seedType (info : InductiveVal) (round : Nat) : CommandElabM Unit := do
   let alone ← if round == 0 || !info.isRec then `((List.flatten [$parts,*]).flatten) else do
     let types := (← constructors info).flatMap fun made => (fieldTypes made).map unwrapped
     let groups : Array Term := (types.map fun type => quote (types.idxOf type)).toArray
-    `(Seeded.alone (α := $named) seeds ++ if seeds.beside > 1 then [] else
-      share [$groups,*] (List.flatten [$parts,*]))
+    `(Seeded.alone (α := $named) seeds ++
+      let nested := share [$groups,*] (List.flatten [$parts,*])
+      if seeds.beside > 1 && (seeds.beside > Edges.passes (α := $named) ||
+        seeds.beside * nested.length > 2 * most) then [] else nested)
   let (whole, parts) ← fieldwise info (← `(Seeded.seeded seeds))
     #[fun _ => `(default), fun _ => `(pick 1 0), fun _ => `(pick 2 0)]
   let seededOf := own (.mkSimple s!\"formalSeeded{round}\")
@@ -6270,7 +6275,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "e0ab5268094ed776f22d1ba29bf10c26fe7018447b3e5061af23b83c3b920f8d"
+            "0674d47c7fda78c752804d64db81745cfbb50df6751c87b2473913cbfb5a4dac"
         );
     }
 

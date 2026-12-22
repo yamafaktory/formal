@@ -1460,6 +1460,43 @@ fn an_evaluator_with_a_power_and_types_behind_a_structure_end_in_time() {
 }
 
 #[test]
+fn a_constant_in_a_tree_meets_each_sign_and_a_wide_sum_meets_each_operand() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace W\n\ninductive E where\n  | num (n : Int)\n  | var (s : String)\n  | bool (b : Bool)\n  | div (l r : E)\n\n/-- code: m.rs eval -/\ndef eval (_ : E) : Int := 0\n\ndef eval.inputs : List E := []\n\ninductive Reg where\n  | a\n  | b\n  | c\n  | d\n  | e\n\ninductive Instr where\n  | push (r : Reg)\n  | pop (r : Reg)\n  | mov (r s : Reg)\n  | inc (r : Reg) (n : Int)\n  | jmp (n : Int)\n\nstructure Q where\n  s : Instr\n  x : Int\n\n/-- code: m.rs run -/\ndef run (_ : Q) : Int := 0\n\ndef run.inputs : List Q := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend W\n",
+        "fn eval(n: i64) -> i64 { n + 100 + 300 + 5000 }\nfn run(n: i64) -> i64 { n + 100 + 300 + 5000 }\n",
+    );
+    for constant in [100, 300, 5000, -100, 5001] {
+        for sign in [-1, 0, 1] {
+            let apart = |e: &serde_json::Value| {
+                let (l, r) = (&e["div"]["l"]["num"]["n"], &e["div"]["r"]["num"]["n"]);
+                *l == constant && r != l && r.as_i64().map(i64::signum) == Some(sign)
+            };
+            assert!(inputs[0].iter().any(apart), "{constant} over {sign}");
+        }
+        for (made, field) in [
+            ("push", "r"),
+            ("pop", "r"),
+            ("mov", "r"),
+            ("mov", "s"),
+            ("inc", "r"),
+        ] {
+            for reg in ["a", "b", "c", "d", "e"] {
+                let beside =
+                    |q: &serde_json::Value| q["x"] == constant && q["s"][made][field] == reg;
+                assert!(
+                    inputs[1].iter().any(beside),
+                    "{constant} next to {made} {reg}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_type_lean_derives_no_json_for_is_refused_by_name() {
     let Some(runner) = runner() else {
         return;

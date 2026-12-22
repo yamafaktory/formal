@@ -211,21 +211,22 @@ past 16 there, because a power or a list of lists multiplies the sizes. A type t
 a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
 there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
 function on a type that gets no JSON, and names the type.
-`Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 16 times,
+`Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 32 times,
 as many as the part of the type that needs the most (`Edges.passes`).
 Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
 caps those lists. So any rule on what a constant must meet belongs in `Edges.beside`:
 - a scalar lists its default, a positive value and a negative one
 - a pair or a structure joins the lists of its parts, and one more value has unequal parts
 - an option or a list adds its empty value
-- a type with several constructors takes a value of each constructor in turn, without the recursive
-  ones when it has others
+- a type with several constructors lists the first three values of its first constructor, then a
+  value of each constructor in turn, without the recursive ones when it has others
 `Seeded.seeded` adds combinations, which `FormalDraw.spread` takes in turn from each position and
 `FormalDraw.most` caps. A combination of a pair takes every seed next to one edge before it takes the
 next edge.
 When a type is recursive, `FormalDraw.edgeType` and `FormalDraw.seedType` run twice, so that a
 constant also reaches a value inside another one. The second round keeps the list of the first and
-adds to it in two passes. `FormalDraw.share` splits the values of a type over the fields that hold
+adds to it in as many passes as the type itself needs, or in two when more passes would add more
+than twice `FormalDraw.most` values. `FormalDraw.share` splits the values of a type over the fields that hold
 that type, also in a list or an option. So each value sits in one of them, and the list does not grow
 with the number of fields. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a
