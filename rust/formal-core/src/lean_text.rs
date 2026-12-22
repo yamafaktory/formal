@@ -539,6 +539,8 @@ mod tests {
             let code =
                 format!("def x := {before}#formal_maybe example : (1 : Nat) = 2 := by decide");
             assert_eq!(screened(&code).as_deref(), Some("#formal_maybe"), "{code}");
+            let older = code.replace('#', "");
+            assert_eq!(screened(&older).as_deref(), Some("formal_maybe"), "{older}");
         }
     }
 
