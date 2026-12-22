@@ -69,7 +69,7 @@ Each line of the answer is one thing to do:
 - `not compared` under a trace names what the log left out, so the trace says nothing about it. Log those fields when the property depends on them.
 - `answers apart` comes from `--second` and names an input where the two models disagree. formal adds the input to the ones the code answers, and the code's answer says which model is wrong. Correct this spec when it is the wrong one.
 - `answers the same on every input: Lean proves it` means that the two models agree. They can still share a mistake, so the comparison with the code still counts.
-- `not inductive: from … leads to …` names a state that no run may reach and a step from it that breaks the invariant. It is no counterexample. Add an invariant that rules the state out, and check again.
+- `not inductive: from … leads to …` names a state where every invariant holds and a step from it that breaks this one. formal does not know whether a run reaches that state. If one does, the property is false. If none does, add an invariant that rules the state out, and check again.
 - `held in every state`, `held in all`, `not settled`, `not reached`, `never changes a state` and `inductive together` concern a state machine: `formal guide machines` explains them.
 
 The script for `ring.py`:

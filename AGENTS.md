@@ -405,14 +405,19 @@ checks did not refute, then all of them together. A broken step becomes a `not_i
 entry, and a conjunction that holds while one of its parts does not becomes
 `inductive_together`. Each answer Lean gave is cached.
 
-For an invariant that stays unproved without such a step, `Session::settle` asks
-`Checker::breaking`, beside the bound on the number of actions. The learner's program changes one
-or two values of the states a small instance reaches (`FormalLearn.breaking`), and prints the
-shortest state where every invariant holds and a step breaks one. When that program does not
-compile, because an action holds a list, `LeanSpec::listing_program` is the same with
-`FormalFinite.lists`. Keep that instance out of the other files: with it the learner and the bound
-ran for 25 more seconds on `Election` and found nothing more. `formal check` prints only the fields that the step
-changes (`changed` in `check.rs`).
+For each invariant that stays unproved, `Session::settle` asks `Checker::breaking`, beside the bound
+on the number of actions. The learner's program first walks the machine for a run that breaks the
+invariant. Then it changes one or two values of the states a small instance reaches
+(`FormalLearn.breaking`), and prints the shortest state where every invariant holds and a step
+breaks one. In that program `Nat` has 3 values, so its answer is a guess: `LeanSpec::refuted_by`
+and `LeanSpec::broken_by` state it over the real spec, and formal prints it only when Lean proves it.
+A function prints its value past those 3 as `_` (`Beyond`). When the program does not compile,
+because an action holds a list, `LeanSpec::listing_program` is the same with `FormalFinite.lists`,
+which draws short lists only. Keep that instance out of the other files: with it the learner and the
+bound ran for 25 more seconds on `Election` and found nothing more. A step drawn when the session
+opened goes away when Lean proves that another invariant excludes its state
+(`LeanSpec::ruled_out`). `formal check` prints only the fields that the step changes (`changed` in
+`check.rs`).
 
 `import Formal.Temporal` resolves to `rust/formal-core/lean/Temporal.lean`, which formal
 puts before the spec as it does a spec import. It is part of formal's trusted base: core

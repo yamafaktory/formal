@@ -28,7 +28,11 @@ def distinct {α : Type} : List α → List (List α)
   | [] => [[]]
   | a :: rest => (distinct rest).flatMap fun l => [l, a :: l]
 
-abbrev lists {α : Type} [Samples α] : Samples (List α) := ⟨distinct Samples.all⟩
+def short {α : Type} (values : List α) : List (List α) :=
+  if values.length ≤ 5 then distinct values
+  else [] :: values.map ([·]) ++ (values.take 12).flatMap fun a => (values.take 12).map ([a, ·])
+
+abbrev lists {α : Type} [Samples α] : Samples (List α) := ⟨short Samples.all⟩
 
 scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α → Prop}
     [DecidablePred p] :

@@ -925,8 +925,107 @@ fn an_unproved_invariant_comes_with_a_step_that_really_breaks_it() {
         two_lead(&from),
         two_lead(&reached)
     );
+    let fields = ["term", "role", "votedFor"].map(|field| {
+        format!(
+            "example : ∀ n ∈ List.range 8, ({reached}).{field} n = ({} : Election.State).{field} n := by decide\n",
+            step.next
+        )
+    });
+    let file = format!("{file}{}", fields.concat());
     let checked = runner.verify(&file, None);
     assert!(checked.success, "{file}\n{}", checked.output);
+}
+
+/// What comes back for the only open invariant of a machine.
+enum Broken {
+    Nothing,
+    Run,
+    Step(&'static str),
+}
+
+#[test]
+fn a_step_comes_back_only_when_it_breaks_the_invariant_of_the_real_machine() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let cases = [
+        (
+            "C.low",
+            Broken::Step("C.step from action 9 = false ∧ C.step from action 0 = true"),
+            "namespace C\ndef State := Nat → Bool\ninductive Action where\n  | set (i : Nat)\n  | copy (i j : Nat)\ndef init : State := fun _ => false\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .set i => if i = 7 then fun j => j == i || s j else s\n  | .copy i j => fun k => if k = j then s i else s k\ndef low (s : State) : Prop := s 0 = true → s 9 = true\nend C\n",
+        ),
+        (
+            "G.room",
+            Broken::Nothing,
+            "namespace G\nstructure State where\n  free : Nat → Bool\ninductive Action where\n  | use (i : Nat)\ndef init : State := { free := fun _ => true }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .use i => { s with free := fun j => j != i && s.free j }\ndef room (s : State) : Prop := ∃ n, ∀ m, n ≤ m → s.free m = true\nend G\n",
+        ),
+        (
+            "P.fine",
+            Broken::Step("(P.step from action).bad = true"),
+            "namespace P\nstructure State where\n  on : Nat → Bool\n  bad : Bool\ninductive Action where\n  | off (i : Nat)\n  | check\ndef init : State := { on := fun _ => true, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .off i => if i = 0 ∧ s.on 1 = true then { s with on := fun j => j != i && s.on j } else s\n  | .check => if s.on 0 || s.on 1 then s else { s with bad := true }\ndef early (s : State) : Prop := ∀ n, n = 0 → ∃ m, m = n ∧ s.on m = true\ndef fine (s : State) : Prop := s.bad = false\nend P\n",
+        ),
+        (
+            "R2.safe",
+            Broken::Run,
+            "namespace R2\nstructure State where\n  got : Nat → Bool\n  done : Bool\ninductive Action where\n  | get (l : List Nat)\n  | fin\ndef init : State := { got := fun _ => false, done := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .get l => if l.Nodup ∧ l.length = 2 ∧ l.all (· < 3) then { s with got := fun n => l.contains n || s.got n } else s\n  | .fin => if s.got 0 && s.got 1 && s.got 2 then { s with done := true } else s\ndef safe (s : State) : Prop := s.done = false\nend R2\n",
+        ),
+        (
+            "S.safe",
+            Broken::Step("(S.step from action).done = true"),
+            "namespace S\nstructure Msg where\n  src : Nat\n  dst : Nat\n  val : Nat\nderiving DecidableEq\nstructure State where\n  got : Nat → Bool\n  done : Bool\ninductive Action where\n  | deliver (ms : List Msg)\n  | fin\ndef init : State := { got := fun _ => false, done := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .deliver ms => { s with got := fun n => (n != 0 && ms.any (fun m => m.dst == n)) || s.got n }\n  | .fin => if s.got 0 then { s with done := true } else s\ndef safe (s : State) : Prop := s.done = false\nend S\n",
+        ),
+        (
+            "L.fine",
+            Broken::Step("¬ L.fine (L.step from action)"),
+            "namespace L\ninductive State where\n  | mk (f : Nat → Bool) (n : Nat)\ninductive Action where\n  | off (i : Nat)\n  | check\ndef init : State := .mk (fun _ => true) 0\ndef step (s : State) (a : Action) : State :=\n  match s, a with\n  | .mk f n, .off i => if i = 1 then .mk (fun j => j != i && f j) n else .mk f n\n  | .mk f n, .check => if f 0 then .mk f n else .mk f (n + 1)\ndef fine (s : State) : Prop := match s with | .mk _ n => n = 0\nend L\n",
+        ),
+        (
+            "V.three",
+            Broken::Nothing,
+            "namespace V\nstructure State where\n  x : Nat\n  y : Nat\nderiving DecidableEq\ninductive Action where\n  | go\ndef init : State := { x := 0, y := 0 }\ndef step (s : State) (_ : Action) : State := { x := s.x + 2 * s.y, y := s.y + 1 }\ndef three (s : State) : Prop := s.x ≠ 3\ndef helper (s : State) : Prop := s.x = 1 → s.y = 0\nend V\n",
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (name, expected, text) in &cases {
+            let runner = &runner;
+            scope.spawn(move || breaks_as_expected(runner, name, expected, text));
+        }
+    });
+}
+
+fn breaks_as_expected(runner: &Runner, name: &str, expected: &Broken, text: &str) {
+    let table = Table::shipped().expect("the shipped table is valid");
+    let dir = TempDir::new().expect("a temporary directory");
+    let namespace = name.split('.').next().expect("a namespace");
+    let path = dir.path().join(format!("{namespace}.lean"));
+    fs::write(&path, text).expect("writable");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let spec = load(&path);
+    let ids = spec.properties.clone();
+    let session = Sessions::default()
+        .open_spec(runner, &cache, spec)
+        .expect("the spec compares nothing");
+    let mut session = session.lock().expect("a fresh session");
+    let id = format!("{name}.always");
+    session.prove(&Checker::new(runner, table), &cache, &ids);
+    let step = session.not_inductive.iter().find(|step| step.id == id);
+    let refuted = session.refuted.iter().any(|refuted| refuted.id == id);
+    match expected {
+        Broken::Nothing => assert!(!refuted && step.is_none(), "{name}: {step:?}"),
+        Broken::Run => assert!(refuted, "{name}: {step:?}"),
+        Broken::Step(claim) => {
+            let step = step.unwrap_or_else(|| panic!("{name} comes without a step"));
+            let claim = claim
+                .replace("from", &format!("({})", step.state))
+                .replace("action", &format!("({})", step.action));
+            let file = format!("{text}\nexample : {claim} := by simp [L]\n")
+                .replace("[L]", &format!("[{namespace}.step, {name}]"));
+            let checked = runner.verify(&file, None);
+            assert!(!refuted && checked.success, "{file}\n{}", checked.output);
+        }
+    }
 }
 
 #[test]
