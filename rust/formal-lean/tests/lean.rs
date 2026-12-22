@@ -1094,8 +1094,6 @@ fn a_mutual_type_and_one_with_its_own_generator_stay_finite() {
     assert!(ex.iter().any(|e| e["num"]["n"] == 701));
     assert!(tree.iter().any(|t| t["leaf"]["n"] == 701));
     assert!(tree.iter().any(|t| t["node"]["l"]["node"].is_object()));
-    let far = |n: i64| (17..=690).contains(&n);
-    assert!(tree.iter().flat_map(leaves).any(far));
 }
 
 #[test]
@@ -1384,11 +1382,14 @@ fn a_constant_meets_each_constructor_and_bounds_in_order() {
     let sum = sum.join(" + ");
     let inputs = inputs_of(
         &runner,
-        "namespace K\n\ninductive Kind where\n  | a\n  | b\n  | c\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag (n : Int)\n\nstructure Q where\n  kind : Kind\n  shape : Shape\n  x : Int\n  r : Option Int\n\nstructure Req where\n  r : Int × Int\n  x : Int\n\nstructure Flat where\n  a : Int\n  b : Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : Q) : Int := 0\n\ndef f.inputs : List Q := []\n\n/-- code: m.rs g -/\ndef g (_ : Req) : Int := 0\n\ndef g.inputs : List Req := []\n\n/-- code: m.rs h -/\ndef h (_ : Flat) : Int := 0\n\ndef h.inputs : List Flat := []\n\n/-- code: m.rs k -/\ndef k (_ : Int × Int × Int) : Int := 0\n\ndef k.inputs : List (Int × Int × Int) := []\n\ninductive Op where\n  | add\n  | sub\n  | mul\n  | div\n  | mod\n\ninductive Tree where\n  | tip\n  | node (l r : Tree) (k j : Int) (op : Op)\n\n/-- code: m.rs t -/\ndef t (_ : Tree) : Int := 0\n\ndef t.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
+        "namespace K\n\ninductive Kind where\n  | a\n  | b\n  | c\n\ninductive Shape where\n  | dot\n  | box (w h : Int)\n  | tag (n : Int)\n\nstructure Q where\n  kind : Kind\n  shape : Shape\n  x : Int\n  r : Option Int\n\nstructure Req where\n  r : Int × Int\n  x : Int\n\nstructure Flat where\n  a : Int\n  b : Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : Q) : Int := 0\n\ndef f.inputs : List Q := []\n\n/-- code: m.rs g -/\ndef g (_ : Req) : Int := 0\n\ndef g.inputs : List Req := []\n\n/-- code: m.rs h -/\ndef h (_ : Flat) : Int := 0\n\ndef h.inputs : List Flat := []\n\n/-- code: m.rs k -/\ndef k (_ : Int × Int × Int) : Int := 0\n\ndef k.inputs : List (Int × Int × Int) := []\n\ninductive Op where\n  | add\n  | sub\n  | mul\n  | div\n  | mod\n\ninductive Figure where\n  | dot\n  | box (k : Op) (w : Int)\n  | tag (n : Int)\n\nstructure R where\n  s : Figure\n  o : Option Op\n  x : Int\n\n/-- code: m.rs r -/\ndef r (_ : R) : Int := 0\n\ndef r.inputs : List R := []\n\ninductive Tree where\n  | tip\n  | node (l r : Tree) (k j : Int) (op : Op)\n\n/-- code: m.rs t -/\ndef t (_ : Tree) : Int := 0\n\ndef t.inputs : List Tree := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend K\n",
         &format!(
-            "fn f(a: i64) -> i64 {{ a + {sum} }}\nfn g(a: i64) -> i64 {{ a + {sum} }}\nfn h(a: i64) -> i64 {{ a + {sum} }}\nfn k(a: i64) -> i64 {{ a + {sum} }}\nfn t(a: i64) -> i64 {{ a + {sum} }}\n"
+            "fn f(a: i64) -> i64 {{ a + {sum} }}\nfn g(a: i64) -> i64 {{ a + {sum} }}\nfn h(a: i64) -> i64 {{ a + {sum} }}\nfn k(a: i64) -> i64 {{ a + {sum} }}\nfn t(a: i64) -> i64 {{ a + {sum} }}\nfn r(a: i64) -> i64 {{ a + {sum} }}\n"
         ),
     );
+    let [_, _, _, _, holders, trees] = &inputs[..] else {
+        panic!("six functions are evaluated");
+    };
     for constant in constants {
         let holds = |test: &dyn Fn(&serde_json::Value) -> bool| {
             inputs[0].iter().any(|q| q["x"] == constant && test(q))
@@ -1409,7 +1410,7 @@ fn a_constant_meets_each_constructor_and_bounds_in_order() {
                 t["node"]["k"] == constant && t["node"]["j"].as_i64().map(i64::signum) == Some(sign)
             };
             assert!(
-                inputs[4].iter().any(beside),
+                trees.iter().any(beside),
                 "{constant} in a tree next to {sign}"
             );
         }
@@ -1417,8 +1418,20 @@ fn a_constant_meets_each_constructor_and_bounds_in_order() {
             let beside =
                 |t: &serde_json::Value| t["node"]["k"] == constant && t["node"]["op"] == op;
             assert!(
-                inputs[4].iter().any(beside),
+                trees.iter().any(beside),
                 "{constant} in a tree next to {op}"
+            );
+            let holds = |test: &dyn Fn(&serde_json::Value) -> bool| {
+                holders.iter().any(|r| r["x"] == constant && test(r))
+            };
+            assert!(
+                holds(&|r| r["s"]["box"]["k"] == op),
+                "{constant} next to a box of {op}"
+            );
+            assert!(holds(&|r| r["o"] == op), "{constant} next to some {op}");
+            assert!(
+                holds(&|r| r["s"]["tag"]["n"] == 0),
+                "{constant} next to tag 0"
             );
         }
         for drawn in &inputs[1..4] {
@@ -1429,6 +1442,21 @@ fn a_constant_meets_each_constructor_and_bounds_in_order() {
             assert!(ordered, "{constant}");
         }
     }
+}
+
+#[test]
+fn an_evaluator_with_a_power_and_types_behind_a_structure_end_in_time() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let inputs = inputs_of(
+        &runner,
+        "namespace V\n\ninductive E where\n  | num (n : Nat)\n  | add (a b : E)\n  | pow (b : E) (n : Nat)\n\n/-- code: m.rs eval -/\ndef eval : E → Nat\n  | .num n => n\n  | .add a b => eval a + eval b\n  | .pow b n => eval b ^ n % 1000003\n\ndef eval.inputs : List E := []\n\ninductive Ex where\n  | lit (k : Int)\n  | add (l r : Ex)\n\nstructure Args where\n  es : List Ex\n  k : Int\n\ninductive Stmt where\n  | call (a : Args)\n  | seq (x y : Stmt)\n\nstructure Body where\n  ss : List Stmt\n  k : Int\n\ninductive Module where\n  | fn (b : Body)\n  | both (x y : Module)\n\n/-- code: m.rs g -/\ndef g (_ : Module) : Int := 0\n\ndef g.inputs : List Module := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend V\n",
+        "fn eval(n: u64) -> u64 { n + 7 }\nfn g(n: i64) -> i64 { n + 700 }\n",
+    );
+    assert!(inputs[0].iter().any(|e| e["pow"]["n"] == 7));
+    let printed = serde_json::to_string(&inputs[1]).expect("it prints");
+    assert!(printed.len() < 10_000_000, "{}", printed.len());
 }
 
 #[test]

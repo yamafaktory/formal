@@ -206,12 +206,12 @@ formal could not read, may not hold such an input. A spec that names `Float` get
 defines a type gets `DERIVE_HELPERS`: `#formal_derive <function>` derives what the comparison needs
 for each type of the spec that the function's type reaches. It puts the edges and the seeds in the
 fields, and draws a recursive type to a depth of 4: `formalArbitrary` bounds the generator of the
-type before a type that holds it derives its own. A type that holds another recursive type
-also draws smaller values, because the lengths of its lists multiply. A type that recurses through a list or through
+type before a type that holds it derives its own. It draws no number
+past 16 there, because a power or a list of lists multiplies the sizes. A type that recurses through a list or through
 a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
 there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
 function on a type that gets no JSON, and names the type.
-`Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 6 times,
+`Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 16 times,
 as many as the part of the type that needs the most (`Edges.passes`).
 Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
 caps those lists. So any rule on what a constant must meet belongs in `Edges.beside`:

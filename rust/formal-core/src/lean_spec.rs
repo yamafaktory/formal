@@ -155,7 +155,7 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
   | Except.error _ => none⟩
 @[nospecialize] def inputs {α : Type} [Lean.ToJson α] [Edges α] [Seeded α] [Draw α] (listed : List α) (n : Nat)
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
-  let alone := (List.range (max 4 (min 6 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
+  let alone := (List.range (max 4 (min 16 (Edges.passes (α := α))))).flatMap fun beside => Seeded.alone { seeds with beside }
   let all := listed ++ Edges.edges ++ alone ++ Seeded.seeded seeds ++ Draw.draw n size
   let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
     let key := (Lean.toJson a).compress
@@ -272,10 +272,6 @@ def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → Com
   return (whole, parts)
 def mentions (names : List Lean.Name) (made : Lean.ConstructorVal) : Bool :=
   (fieldTypes made).any fun field => field.getUsedConstants.any names.contains
-def eachMade {α : Type} : List (List α) → List α
-  | [] => []
-  | first :: rest => first.take 1 ++
-    spread (first.drop 1 :: rest.map fun made => if made.length == 1 then made else made.drop 1)
 open Lean Meta Elab Command in
 def besideOf (info : InductiveVal) : CommandElabM Term := do
   let all ← constructors info
@@ -284,7 +280,7 @@ def besideOf (info : InductiveVal) : CommandElabM Term := do
     let mut together ← `([$(mkCIdent made.name)])
     for k in List.range made.numFields do together ← `(joined $(quote k) $together)
     pure together
-  `(eachMade [$lists,*])
+  `(spread [$lists,*])
 open Lean Meta Elab Command in
 def fieldPasses (info : InductiveVal) (named : Term) : CommandElabM Term := do
   let counts ← (← constructors info).toArray.filterMapM fun made => do
@@ -327,18 +323,10 @@ def derived (type wanted : Name) : CommandElabM Bool := do
     let handler ← `(Lean.Parser.Command.derivingClass| $(mkCIdent wanted):ident)
     done ← tried (← `(deriving instance $handler for $(mkCIdent type)))
   if done && recursive then
-    let env ← getEnv
-    let used := (← constructors info).flatMap fun made => (fieldTypes made).flatMap fun field =>
-      field.getUsedConstants.toList
-    let nests := used.any fun name =>
-      !info.all.contains name && (env.getModuleIdxFor? name).isNone && match env.find? name with
-        | some (.inductInfo inner) => inner.isRec
-        | _ => false
-    let smaller ← if nests then `(fun size => min 16 (size / 2 + 1)) else `(id)
     let bounded ← tried (← `(instance $(own `formalArbitrary):ident $binders* :
       Plausible.Arbitrary $named := ⟨do
-        Plausible.Gen.resize $smaller do
-          Plausible.ArbitraryFueled.arbitraryFueled (min 4 (Nat.log2 (← Plausible.Gen.getSize)))⟩))
+        Plausible.Gen.resize (fun size => min 16 (size / 2 + 1)) do
+          Plausible.ArbitraryFueled.arbitraryFueled (Nat.log2 (← Plausible.Gen.getSize))⟩))
     unless bounded do set before
   return done
 open Lean Meta Elab Command in
@@ -6282,7 +6270,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "e86635775bdd530c0a48bd7c75de394811d68da8dc7bf26be1d45b53c1bdd643"
+            "e0ab5268094ed776f22d1ba29bf10c26fe7018447b3e5061af23b83c3b920f8d"
         );
     }
 
