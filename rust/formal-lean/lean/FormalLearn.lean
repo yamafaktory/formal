@@ -317,6 +317,17 @@ elab "formal_draw " t:ident : term => do
       (fun i s => match s with | $(mkIdent ctor.name) $fields* => $varied))
     elabTerm body (some type)
 
+abbrev small {n : Nat} : Draw (Fin (n + 1)) := drawn 0 ((List.finRange (n + 1)).drop 1)
+
+abbrev keyed {α β : Type} [Samples α] [BEq α] [Draw β] : Draw (α → β) :=
+  let keys : List α := Samples.all
+  ⟨Draw.count β ^ keys.length, fun i a =>
+    let n := keys.idxOf a
+    if n < keys.length then Draw.nth (i / Draw.count β ^ n % Draw.count β) else Draw.nth 0,
+    fun i f a =>
+      let n := max keys.length 1
+      if keys.idxOf a == i % n then Draw.vary (i / n) (f a) else f a⟩
+
 def mixed (i : Nat) : Nat :=
   let word := fun (k : Nat) =>
     let a : UInt64 := UInt64.ofNat (4 * i + k) * 0x9E3779B97F4A7C15
@@ -328,6 +339,29 @@ def mixed (i : Nat) : Nat :=
 def draw (σ : Type) [Draw σ] (most : Nat) : Array σ :=
   let n := Draw.count σ
   (Array.range (min n most)).map fun i => Draw.nth (if n ≤ most then i else mixed i % n)
+
+def chosen (total most : Nat) : List Nat :=
+  if total ≤ most then List.range total
+  else List.range (most / 2) ++ (List.range (most - most / 2)).map fun i => mixed i % total
+
+elab "formal_some " t:ident : term => do
+  let n ← realizeGlobalConstNoOverload t
+  let .inductInfo info ← getConstInfo n | throwError "not an inductive type"
+  let mut out ← `([])
+  for c in info.ctors.reverse do
+    let types ← forallTelescope (← getConstInfoCtor c).type fun xs _ => xs.mapM fun x => inferType x
+    let xs := (Array.range types.size).map fun i => mkIdent (.mkSimple s!"x{i}")
+    let all := (Array.range types.size).map fun i => mkIdent (.mkSimple s!"all{i}")
+    let mut total ← `(1)
+    for a in all do total ← `($total * Array.size $a)
+    let mut body ← `(some ($(mkIdent c) $xs*))
+    for (x, a) in (xs.zip all).reverse do
+      body ← `((($a)[i % Array.size $a]?).bind fun $x => let i := i / Array.size $a; $body)
+    let mut made ← `((chosen $total 4000).filterMap fun i => $body)
+    for (a, type) in all.zip types do
+      made ← `(let $a := List.toArray (Samples.all (α := $(← exprToSyntax type))); $made)
+    out ← `($made ++ $out)
+  elabTerm out (some (← mkAppM ``List #[mkConst n]))
 
 def near {σ : Type} [Draw σ] (reached : Array σ) (most : Nat) : Array σ :=
   if reached.isEmpty then #[] else
@@ -723,11 +757,12 @@ def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Sh
   else if stage == "breaking" then
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
     let print (parts : List String) := IO.println s!"{limits.mark} {"\x1f".intercalate parts}"
+    let asked := clauses.splitOn "\n"
     for (name, judge) in judged do
+      unless asked.contains name do continue
       if let some (trace, at_) := walk init step actions judge 12 limits.near then
         let trace := s!"[{", ".intercalate (trace.map Shown.text)}]"
         print [name, " ".intercalate at_, trace]
-        continue
       let found ← IO.lazyPure fun _ =>
         breaking reached limits.near 100 step actions invariants fun s => (judge s).isNone
       if let some (s, a, t) := found then

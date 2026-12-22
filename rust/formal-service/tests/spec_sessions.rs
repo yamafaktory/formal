@@ -984,11 +984,52 @@ fn a_step_comes_back_only_when_it_breaks_the_invariant_of_the_real_machine() {
             Broken::Nothing,
             "namespace V\nstructure State where\n  x : Nat\n  y : Nat\nderiving DecidableEq\ninductive Action where\n  | go\ndef init : State := { x := 0, y := 0 }\ndef step (s : State) (_ : Action) : State := { x := s.x + 2 * s.y, y := s.y + 1 }\ndef three (s : State) : Prop := s.x ≠ 3\ndef helper (s : State) : Prop := s.x = 1 → s.y = 0\nend V\n",
         ),
+        (
+            "Fe.clean",
+            Broken::Step("(Fe.step from action).bad = true"),
+            "namespace Fe\nstructure State where\n  done : Bool\n  bad : Bool\n  x : Nat\n  y : Nat\nderiving DecidableEq, Repr\ninductive Action where\n  | fin (l : List Nat)\n  | go\n  | spoil\nderiving Repr\ndef Action.samples : List Action := [.fin [], .fin [1], .go, .spoil]\ndef init : State := { done := false, bad := false, x := 0, y := 0 }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .fin l => if l = [0, 1, 2] then { s with done := true } else s\n  | .go => { s with x := s.x + 2 * s.y, y := s.y + 1 }\n  | .spoil => if s.done && s.x = 3 then { s with bad := true } else s\ndef safe (s : State) : Prop := s.done = false\ndef clean (s : State) : Prop := s.bad = false\nend Fe\n",
+        ),
+        (
+            "Fg.clean",
+            Broken::Run,
+            "namespace Fg\nstructure State where\n  done : Bool\n  bad : Bool\nderiving DecidableEq, Repr\ninductive Action where\n  | fin (l : List Nat)\n  | spoil\nderiving Repr\ndef Action.samples : List Action := [.fin [], .fin [1], .spoil]\ndef init : State := { done := false, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .fin l => if l = [0, 1, 2] then { s with done := true } else s\n  | .spoil => if s.done then { s with bad := true } else s\ndef clean (s : State) : Prop := s.bad = false\nend Fg\n",
+        ),
+        (
+            "Art.free",
+            Broken::Step("(Art.step from action).bad = true"),
+            "namespace Art\nstructure State where\n  used : Nat → Bool\n  on : Bool\n  bad : Bool\ninductive Action where\n  | take (n : Nat)\n  | off (n : Nat)\n  | go\ndef init : State := { used := fun _ => false, on := true, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .take n => { s with used := fun m => m = n || s.used m }\n  | .off n => if n * n = 3 then { s with on := false } else s\n  | .go => if s.on then s else { s with bad := true }\ndef free (s : State) : Prop := ∃ n, s.used n = false ∧ s.bad = false\nend Art\n",
+        ),
+        (
+            "TInt.fine",
+            Broken::Step("(TInt.step from action).bad = true"),
+            "namespace TInt\nstructure State where\n  b : Int → Bool\n  x : Nat\n  y : Nat\n  bad : Bool\ninductive Action where\n  | off\n  | tick\n  | go\ndef init : State := { b := fun _ => true, x := 0, y := 0, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .off => if s.x = 3 then { s with b := fun e => e != 0 && s.b e } else s\n  | .tick => { s with x := s.x + 2 * s.y, y := s.y + 1 }\n  | .go => if s.b 0 then s else { s with bad := true }\ndef fine (s : State) : Prop := s.bad = false\nend TInt\n",
+        ),
+        (
+            "EnumK.fine",
+            Broken::Step("(EnumK.step from action).bad = true"),
+            "namespace EnumK\ninductive Color where\n  | red\n  | green\nderiving DecidableEq\nstructure State where\n  b : Color → Bool\n  bad : Bool\ninductive Action where\n  | off (c : Color)\n  | go\ndef init : State := { b := fun _ => true, bad := false }\ndef step (s : State) (x : Action) : State :=\n  match x with\n  | .off c => if c = .green ∧ s.b .red = true then { s with b := fun e => e != c && s.b e } else s\n  | .go => if s.b .red then s else { s with bad := true }\ndef early (s : State) : Prop := ∀ c, c = Color.red → ∃ d, d = c ∧ (s.b d = true ∨ s.b d = false)\ndef fine (s : State) : Prop := s.bad = false\nend EnumK\n",
+        ),
+        (
+            "FinS.fine",
+            Broken::Step("(FinS.step from action).bad = true"),
+            "namespace FinS\nstructure State where\n  g : Nat → Bool\n  p : Fin 3\n  x : Nat\n  y : Nat\n  bad : Bool\ninductive Action where\n  | tick\n  | off\n  | go\ndef init : State := { g := fun _ => true, p := 0, x := 0, y := 0, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .off => if s.x = 3 then { s with p := 1 } else s\n  | .tick => { s with x := s.x + 2 * s.y, y := s.y + 1 }\n  | .go => if s.p = 1 then { s with bad := true } else s\ndef fine (s : State) : Prop := s.bad = false\nend FinS\n",
+        ),
+        (
+            "Mem.safe",
+            Broken::Step("(Mem.step from action).done = true"),
+            "namespace Mem\nstructure Msg where\n  src : Nat\n  dst : Nat\n  val : Nat\nderiving DecidableEq\nstructure State where\n  got : Nat → Bool\n  done : Bool\ninductive Action where\n  | deliver (a b c d : List Msg)\n  | fin\ndef init : State := { got := fun _ => false, done := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .deliver a b c d => { s with got := fun n => (n != 0 && (a ++ b ++ c ++ d).any (fun m => m.dst == n)) || s.got n }\n  | .fin => if s.got 0 then { s with done := true } else s\ndef safe (s : State) : Prop := s.done = false\nend Mem\n",
+        ),
     ];
+    let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for (name, expected, text) in &cases {
-            let runner = &runner;
-            scope.spawn(move || breaks_as_expected(runner, name, expected, text));
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some((name, expected, text)) =
+                    cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    breaks_as_expected(&runner, name, expected, text);
+                }
+            });
         }
     });
 }
@@ -1012,9 +1053,12 @@ fn breaks_as_expected(runner: &Runner, name: &str, expected: &Broken, text: &str
     session.prove(&Checker::new(runner, table), &cache, &ids);
     let step = session.not_inductive.iter().find(|step| step.id == id);
     let refuted = session.refuted.iter().any(|refuted| refuted.id == id);
+    for refuted in &session.refuted {
+        assert!(!session.inductive_together.contains(&refuted.id), "{name}");
+    }
     match expected {
         Broken::Nothing => assert!(!refuted && step.is_none(), "{name}: {step:?}"),
-        Broken::Run => assert!(refuted, "{name}: {step:?}"),
+        Broken::Run => assert!(refuted && step.is_none(), "{name}: {step:?}"),
         Broken::Step(claim) => {
             let step = step.unwrap_or_else(|| panic!("{name} comes without a step"));
             let claim = claim

@@ -646,8 +646,13 @@ impl Session {
                 .into_iter()
                 .filter(|outcome| ids.contains(&outcome.id)),
         );
+        let broken = |id: &String| settled.refuted.iter().any(|refuted| refuted.id == *id);
+        if self.inductive_together.iter().any(broken) {
+            self.inductive_together.clear();
+        }
         self.not_inductive.retain(|old| {
             !settled.ruled_out.contains(&old.id)
+                && !broken(&old.id)
                 && settled.breaking.iter().all(|step| step.id != old.id)
         });
         self.not_inductive.extend(settled.breaking);
@@ -825,6 +830,10 @@ impl Session {
                 }),
             }
         }
+        let standing: Vec<&str> = standing
+            .into_iter()
+            .filter(|name| runs.iter().all(|(broken, _)| broken != name))
+            .collect();
         let ruled_out = self.ruled_out(checker, cache, spec, &standing, &waiting);
         let refuted: Vec<Refutation> = runs
             .into_iter()
