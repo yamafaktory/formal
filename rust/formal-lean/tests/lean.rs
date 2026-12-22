@@ -1849,15 +1849,11 @@ fn a_type_that_holds_large_types_keeps_each_pair_and_its_random_draws() {
         });
         assert!(inputs[1].contains(&step), "{step}");
     }
-    let drawn = |g: &serde_json::Value| {
-        g["rs"] == serde_json::json!([])
-            && g["m"].as_i64().is_some_and(|m| (3..60).contains(&m.abs()))
-    };
-    assert!(inputs[2].iter().any(drawn), "a random number and no list");
+    assert!(inputs[2].contains(&serde_json::json!({"m": -6, "rs": []})));
 }
 
 #[test]
-fn a_constant_in_a_recursive_field_meets_the_recursive_constructors_of_the_next() {
+fn the_later_passes_reach_recursive_fields_parameters_and_a_long_list_of_inputs() {
     let Some(runner) = runner() else {
         return;
     };
@@ -1868,7 +1864,7 @@ fn a_constant_in_a_recursive_field_meets_the_recursive_constructors_of_the_next(
         .concat();
     let inputs = inputs_of(
         &runner,
-        "namespace N\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure S where\n  a : E\n  b : E\n\nstructure O where\n  e : E\n  lo : Option Int\n  hi : Option Int\n\ninductive Env (α : Type) where\n  | nil\n  | bind (k : Int) (v : α) (rest : Env α)\n\n/-- code: m.rs s -/\ndef s (_ : S) : Int := 0\n\ndef s.inputs : List S := []\n\n/-- code: m.rs o -/\ndef o (_ : O) : Int := 0\n\ndef o.inputs : List O := []\n\n/-- code: m.rs v -/\ndef v (_ : Env E) : Int := 0\n\ndef v.inputs : List (Env E) := []\n\n/-- code: m.rs b -/\ndef b (_ : Int × Int) : Int := 0\n\ndef b.inputs : List (Int × Int) := (List.range 61000).map fun k => (Int.ofNat k, 5)\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        "namespace N\n\ninductive E where\n  | num (n : Int)\n  | neg (e : E)\n  | add (l r : E)\n\nstructure S where\n  a : E\n  b : E\n\nstructure O where\n  e : E\n  lo : Option Int\n  hi : Option Int\n\ninductive Env (α : Type) where\n  | nil\n  | bind (k : Int) (v : α) (rest : Env α)\n\n/-- code: m.rs s -/\ndef s (_ : S) : Int := 0\n\ndef s.inputs : List S := []\n\n/-- code: m.rs o -/\ndef o (_ : O) : Int := 0\n\ndef o.inputs : List O := []\n\n/-- code: m.rs v -/\ndef v (_ : Env E) : Int := 0\n\ndef v.inputs : List (Env E) := []\n\n/-- code: m.rs b -/\ndef b (_ : Int × Int × Int) : Int := 0\n\ndef b.inputs : List (Int × Int × Int) := (List.range 61000).map fun k => (Int.ofNat k, 5, 5)\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
         &code,
     );
     let [s, o, v, b] = &inputs[..] else {
@@ -1900,7 +1896,7 @@ fn a_constant_in_a_recursive_field_meets_the_recursive_constructors_of_the_next(
                 missing.push(format!("{constant} in e next to only {other}"));
             }
         }
-        if !b.contains(&serde_json::json!([constant, -1])) {
+        if !b.contains(&serde_json::json!([constant, [1, 1]])) {
             missing.push(format!("{constant} after a long list"));
         }
     }
