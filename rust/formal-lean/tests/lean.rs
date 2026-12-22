@@ -20,6 +20,7 @@ use formal_core::{
         Evaluated,
         Explored,
         LeanSpec,
+        Recorded,
         Traced,
         read_apart,
         read_evaluation,
@@ -600,6 +601,64 @@ fn a_random_run_goes_on_from_the_state_its_trace_reaches() {
 
 const COUNTER: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n  name : List Char\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n  | rename (s : List Char)\n\ndef init : State := ⟨0, []⟩\n\ndef step (s : State) : Action → State\n  | .inc => { s with count := s.count + 1 }\n  | .add n => { s with count := s.count + n }\n  | .rename t => { s with name := t }\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";
 
+fn recorded(actions: &str, states: &str) -> Recorded {
+    Recorded {
+        actions: actions.to_string(),
+        states: states.to_string(),
+    }
+}
+
+const NODES: &str = "namespace Nodes\n\nstructure Clock where\n  hand : Fin 3 → Nat\n  ticks : Nat\n\nstructure State where\n  term : Nat → Nat\n  voted : Nat → Nat → Bool\n  leader : Option Nat\n  clock : Clock\n\ninductive Action where\n  | bump (n : Nat)\n  | vote (n m : Nat)\n  | tick (i : Fin 3)\n\ndef init : State := ⟨fun _ => 0, fun _ _ => false, none, ⟨fun _ => 0, 0⟩⟩\n\ndef step (s : State) : Action → State\n  | .bump n => { s with term := fun m => if m = n then s.term m + 1 else s.term m, leader := some n }\n  | .vote n m => { s with voted := fun a b => (a == n && b == m) || s.voted a b }\n  | .tick i => { s with clock := ⟨fun j => if j = i then 1 else s.clock.hand j, s.clock.ticks + 1⟩ }\n\ndef fine (s : State) : Prop := s.clock.ticks < 100\n\nend Nodes\n";
+
+#[test]
+fn a_trace_of_a_state_with_functions_prints_them_at_the_recorded_arguments() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Nodes.lean");
+    fs::write(&path, NODES).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let file = spec.trace_check(&[
+        &recorded(
+            r#"[{"bump":{"n":2}},{"vote":{"n":1,"m":2}},{"tick":{"i":1}}]"#,
+            r#"[[{"term":[[2,1],[0,0]]}],[{"voted":[[1,[[2,true],[1,false]]]]}],[{"clock":{"hand":[[1,1]],"ticks":1}}]]"#,
+        ),
+        &recorded(
+            r#"[{"tick":{"i":1}}]"#,
+            r#"[[{"clock":{"hand":[[3,1]]}}]]"#,
+        ),
+        &recorded(r#"[{"bump":{"n":2}}]"#, r#"[[{"term":{"2":1}}]]"#),
+    ]);
+    let result = runner.verify(&file, Some(Duration::from_mins(2)));
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let read = read_traces(3, &printed).unwrap_or_else(|e| panic!("{e}: {}", result.output));
+    let unseen = || serde_json::json!({ "formal-function": [] });
+    let clock =
+        |hand: serde_json::Value, ticks: u32| serde_json::json!({ "hand": hand, "ticks": ticks });
+    assert_eq!(
+        read[0],
+        Traced::States(vec![
+            serde_json::json!({ "term": { "formal-function": [1, 0] }, "voted": unseen(), "leader": 2, "clock": clock(unseen(), 0) }),
+            serde_json::json!({ "term": unseen(), "voted": { "formal-function": [{ "formal-function": [true, false] }] }, "leader": 2, "clock": clock(unseen(), 0) }),
+            serde_json::json!({ "term": unseen(), "voted": unseen(), "leader": 2, "clock": clock(serde_json::json!({ "formal-function": [1] }), 1) }),
+        ]),
+        "{}",
+        result.output
+    );
+    assert_eq!(
+        read[1],
+        Traced::Misread("clock.hand: expected a number below 3, got 3".to_string())
+    );
+    assert_eq!(
+        read[2],
+        Traced::Misread(
+            "term: expected a list of [argument, value] pairs, got {\"2\":1}".to_string()
+        )
+    );
+}
+
 #[test]
 fn a_trace_runs_the_spec_along_its_actions() {
     let Some(runner) = runner() else {
@@ -610,8 +669,11 @@ fn a_trace_runs_the_spec_along_its_actions() {
     fs::write(&path, COUNTER).expect("the spec is written");
     let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
     let file = spec.trace_check(&[
-        r#"["inc",{"add":{"n":3}},{"rename":{"s":"a\"b"}}]"#,
-        r#"["jump"]"#,
+        &recorded(
+            r#"["inc",{"add":{"n":3}},{"rename":{"s":"a\"b"}}]"#,
+            "[[],[],[]]",
+        ),
+        &recorded(r#"["jump"]"#, "[[]]"),
     ]);
     let result = runner.verify(&file, Some(Duration::from_mins(2)));
     let printed = result.printed();
@@ -641,7 +703,7 @@ fn a_trace_of_an_action_type_the_spec_does_not_declare_runs() {
     let path = dir.path().join("Typed.lean");
     fs::write(&path, TYPED).expect("the spec is written");
     let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
-    let file = spec.trace_check(&[r#"["a","b"]"#]);
+    let file = spec.trace_check(&[&recorded(r#"["a","b"]"#, "[[],[]]")]);
     let result = runner.verify(&file, Some(Duration::from_mins(2)));
     let printed = result.printed();
     let printed: Vec<&str> = printed.iter().map(String::as_str).collect();

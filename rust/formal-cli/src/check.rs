@@ -36,6 +36,7 @@ use formal_service::{
         CompareError,
         Comparison,
         Origin,
+        Partial,
         SecondModel,
         Session,
         Sessions,
@@ -437,11 +438,49 @@ fn equal(state: &AppState, second: &Second) -> Result<Vec<String>, String> {
     Ok(joint.cached_ids().into_iter().map(String::from).collect())
 }
 
+fn left_out(partial: &Partial) -> String {
+    let states = partial.steps - partial.stateless;
+    let stateless = (partial.stateless > 0).then(|| {
+        format!(
+            "the state of {} of {} steps",
+            partial.stateless, partial.steps
+        )
+    });
+    let fields = partial
+        .left_out
+        .iter()
+        .map(|(field, count)| format!("{field} in {count} of {states} states"));
+    let functions = partial.functions.iter().map(|function| {
+        if function.is_empty() {
+            "the state at other arguments".to_string()
+        } else {
+            format!("{function} at other arguments")
+        }
+    });
+    stateless
+        .into_iter()
+        .chain(fields)
+        .chain(functions)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn traced_lines(check: &TraceCheck) -> Vec<String> {
     let mut lines: Vec<(usize, String)> = check
         .allowed
         .iter()
-        .map(|&trace| (trace, format!("✓ trace {trace}  allowed by the spec")))
+        .map(|&trace| {
+            let left_out = check
+                .partial
+                .iter()
+                .find(|partial| partial.trace == trace)
+                .map(|partial| format!("\n  not compared: {}", left_out(partial)))
+                .unwrap_or_default();
+            (
+                trace,
+                format!("✓ trace {trace}  allowed by the spec{left_out}"),
+            )
+        })
         .chain(check.departed.iter().map(|departure| {
             (
                 departure.trace,
@@ -1092,6 +1131,7 @@ mod tests {
         let session = session(&[]);
         let check = TraceCheck {
             allowed: vec![0, 2],
+            partial: Vec::new(),
             departed: vec![Departure {
                 trace: 1,
                 step: 3,

@@ -3036,10 +3036,18 @@ mod the_spec_alone {
 }
 
 mod tracing {
-    use std::fs;
+    use std::{
+        collections::{
+            BTreeMap,
+            BTreeSet,
+        },
+        fs,
+    };
 
     use formal_service::session::{
+        Partial,
         Step,
+        TraceCheck,
         TraceError,
         check_traces,
     };
@@ -3074,7 +3082,7 @@ mod tracing {
     fn step(action: serde_json::Value, count: u32) -> Step {
         Step {
             action,
-            state: json!({ "count": count }),
+            state: Some(json!({ "count": count })),
         }
     }
 
@@ -3093,7 +3101,7 @@ mod tracing {
         let recorded = |state: &str| {
             vec![vec![Step {
                 action: json!("inc"),
-                state: serde_json::from_str(state).expect("it is JSON"),
+                state: Some(serde_json::from_str(state).expect("it is JSON")),
             }]]
         };
         let check = |state: &str| {
@@ -3122,8 +3130,9 @@ mod tracing {
             let line = format!("formal-trace {{\"states\":[{{\"count\":{spec}}}]}}\n");
             let trace = vec![vec![Step {
                 action: json!("inc"),
-                state: serde_json::from_str(&format!("{{\"count\":{recorded}}}"))
-                    .expect("it is JSON"),
+                state: Some(
+                    serde_json::from_str(&format!("{{\"count\":{recorded}}}")).expect("it is JSON"),
+                ),
             }]];
             let check = check_traces(
                 &printing(&[line.as_str()]),
@@ -3161,13 +3170,105 @@ mod tracing {
         );
         let file = fake.seen.lock()[0].clone();
         assert!(
-            file.contains("deriving instance Lean.FromJson for Counter.Action"),
+            file.contains("#formal_try deriving instance Lean.FromJson for Counter.Action"),
             "{file}"
         );
         assert!(
             file.contains("[\\\"inc\\\",{\\\"add\\\":{\\\"n\\\":2}}]"),
             "{file}"
         );
+    }
+
+    fn checked(printed: &str, trace: &serde_json::Value) -> Result<TraceCheck, TraceError> {
+        let dir = TempDir::new().expect("a temporary directory");
+        let line = format!("formal-trace {printed}\n");
+        let trace = serde_json::from_value(trace.clone()).expect("it is a trace");
+        check_traces(
+            &printing(&[line.as_str()]),
+            &cache(&dir),
+            &lean_spec(&dir, SPEC),
+            &[trace],
+        )
+    }
+
+    const HIDDEN: &str = r#"{"states":[{"count":1,"hidden":7},{"count":2,"hidden":8}]}"#;
+
+    #[test]
+    fn a_trace_that_leaves_out_a_field_or_a_state_says_what_was_not_compared() {
+        let check = checked(
+            HIDDEN,
+            &json!([{ "action": "inc" }, { "action": "inc", "state": { "count": 2 } }]),
+        )
+        .expect("Lean read the trace");
+        assert_eq!(check.allowed, [0]);
+        assert_eq!(
+            check.partial,
+            [Partial {
+                trace: 0,
+                steps: 2,
+                stateless: 1,
+                left_out: BTreeMap::from([("hidden".to_string(), 1)]),
+                functions: BTreeSet::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_partial_trace_departs_on_a_wrong_value_and_on_an_unknown_field() {
+        for state in [json!({ "count": 3 }), json!({ "count": 2, "other": 1 })] {
+            let check = checked(
+                HIDDEN,
+                &json!([{ "action": "inc" }, { "action": "inc", "state": state }]),
+            )
+            .expect("Lean read the trace");
+            assert!(check.allowed.is_empty(), "{state}");
+            assert!(check.partial.is_empty(), "{state}");
+            assert_eq!(check.departed[0].step, 1, "{state}");
+        }
+    }
+
+    #[test]
+    fn a_trace_that_records_no_value_is_refused() {
+        for state in [
+            json!([{ "action": "inc" }, { "action": "inc" }]),
+            json!([{ "action": "inc", "state": {} }, { "action": "inc" }]),
+        ] {
+            let refused = checked(HIDDEN, &state);
+            assert!(
+                matches!(refused, Err(TraceError::Nothing(0))),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_state_of_null_is_compared() {
+        let trace = json!([{ "action": "inc", "state": null }]);
+        let check = |state: &str| {
+            checked(&format!("{{\"states\":[{state}]}}"), &trace).expect("Lean read the trace")
+        };
+        assert_eq!(check("null").allowed, [0]);
+        assert_eq!(check("3").departed.len(), 1);
+    }
+
+    #[test]
+    fn a_function_is_compared_at_the_recorded_arguments() {
+        let printed =
+            r#"{"states":[{"term":{"formal-function":[4,0]},"log":{"formal-function":[]}}]}"#;
+        let trace =
+            |last: u32| json!([{ "action": "inc", "state": { "term": [[0, 4], [2, last]] } }]);
+        let check = checked(printed, &trace(0)).expect("Lean read the trace");
+        assert_eq!(check.allowed, [0]);
+        assert_eq!(
+            check.partial[0].functions,
+            BTreeSet::from(["term".to_string()])
+        );
+        assert_eq!(
+            check.partial[0].left_out,
+            BTreeMap::from([("log".to_string(), 1)])
+        );
+        let check = checked(printed, &trace(5)).expect("Lean read the trace");
+        assert_eq!(check.departed[0].spec, json!({ "term": [[0, 4], [2, 0]] }));
     }
 
     #[test]

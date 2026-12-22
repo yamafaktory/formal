@@ -54,6 +54,8 @@ pub const COMPARE_MARK: &str = "formal-compare";
 
 const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
+const TRACE_IMPORT: &str = "Lean";
+
 const DRAW_IMPORT: &str = "Plausible";
 
 const DRAWS: u32 = 100;
@@ -678,15 +680,82 @@ scoped instance (priority := high) : Lean.FromJson Char := ⟨fun j => do
   | [c] => pure c
   | _ => throw s!\"expected one character, got {s}\"⟩
 scoped instance (priority := high) : Lean.FromJson (List Char) := ⟨fun j => (·.toList) <$> j.getStr?⟩
+scoped instance {n : Nat} : Lean.ToJson (Fin n) := ⟨fun i => Lean.toJson i.val⟩
+scoped instance {n : Nat} : Lean.FromJson (Fin n) := ⟨fun j => do
+  let i ← j.getNat?
+  if h : i < n then pure ⟨i, h⟩ else throw s!\"expected a number below {n}, got {i}\"⟩
 end FormalCompare
 namespace FormalTrace
+open Lean Meta Elab
+abbrev Show (α : Type) := α → Option Json → Except String Json
+def plain {α : Type} [ToJson α] : Show α := fun value _ => pure (toJson value)
+def pointwise {α β : Type} [FromJson α] (path : String) (value : Show β) : Show (α → β) := fun f recorded => do
+  let pairs ← match recorded with
+    | none => pure #[]
+    | some (.arr pairs) => pure pairs
+    | some other => throw s!\"{path}: expected a list of [argument, value] pairs, got {other.compress}\"
+  let values ← pairs.mapM fun
+    | .arr #[argument, result] => do
+      match fromJson? argument with
+      | .ok x => value (f x) (some result)
+      | .error e => throw s!\"{path}: {e}\"
+    | other => throw s!\"{path}: expected an [argument, value] pair, got {other.compress}\"
+  pure (Json.mkObj [(\"formal-function\", Json.arr values)])
+def fields {α : Type} (parts : List (String × Show α)) : Show α := fun value recorded => do
+  let shown ← parts.mapM fun (name, part) => do
+    pure (name, ← part value (recorded.bind fun j => (j.getObjVal? name).toOption))
+  pure (Json.mkObj shown)
+def along {α β : Type} (get : α → β) (part : Show β) : Show α := fun value => part (get value)
+partial def show? (type : Expr) (path : String) (within : List Name) : MetaM Expr := do
+  if let some json ← synthInstance? (← mkAppM ``ToJson #[type]) then
+    return ← mkAppOptM ``plain #[type, json]
+  let whole ← whnf type
+  if let .forallE _ argument result _ := whole then
+    unless result.hasLooseBVars do
+      let some read ← synthInstance? (← mkAppM ``FromJson #[argument])
+        | throwError \"formal cannot read an argument of {path}: Lean derives no JSON for {argument}\"
+      return ← mkAppOptM ``pointwise #[argument, result, read, toExpr path, ← show? result path within]
+  if let some name := whole.getAppFn.constName? then
+    if isStructure (← getEnv) name && !within.contains name then
+      let mut parts := #[]
+      for field in getStructureFieldsFlattened (← getEnv) name (includeSubobjectFields := false) do
+        let part? ← withLocalDeclD `value whole fun value => do
+          let projected ← mkProjection value field
+          if ← isProof projected then return none
+          let inner := if path.isEmpty then field.toString else s!\"{path}.{field}\"
+          let shown ← show? (← inferType projected) inner (name :: within)
+          let along ← mkAppM ``along #[← mkLambdaFVars #[value] projected, shown]
+          return some (← mkAppM ``Prod.mk #[toExpr field.toString, along])
+        parts := parts ++ part?.toArray
+      let entry ← mkAppM ``Prod #[mkConst ``String, ← mkAppM ``Show #[whole]]
+      return ← mkAppOptM ``fields #[whole, ← mkListLit entry parts.toList]
+  throwError \"formal cannot print {if path.isEmpty then \"the state\" else path}: Lean derives no JSON for {type}\"
+elab \"formal_show% \" state:term : term => do
+  let type ← inferType (← Term.elabTermAndSynthesize state none)
+  show? (← instantiateMVars type) \"\" []
+open Command in
+elab \"#formal_try \" command:command : command => do
+  let before ← get
+  let failed ← try
+    modify ({ · with messages := {} })
+    withScope (fun s => { s with opts := Elab.async.set s.opts false }) (elabCommand command)
+    pure (← get).messages.hasErrors
+  catch _ => pure true
+  if failed then set before else modify ({ · with messages := before.messages })
 def states {σ α : Type} (init : σ) (step : σ → α → σ) (actions : List α) : List σ :=
   (actions.scanl step init).tail
-def report {σ α : Type} [Lean.ToJson σ] [Lean.FromJson α] (init : σ) (step : σ → α → σ)
-    (text : String) : String :=
-  let answer := match Lean.Json.parse text >>= Lean.fromJson? (α := List α) with
-    | .ok actions => Lean.Json.mkObj [(\"states\", Lean.toJson (states init step actions))]
-    | .error e => Lean.Json.mkObj [(\"unread\", Lean.Json.str e)]
+def report {σ α : Type} [FromJson α] (print : Show σ) (init : σ) (step : σ → α → σ)
+    (actions recorded : String) : String :=
+  let answer := match Json.parse actions >>= fromJson? (α := List α) with
+    | .error e => Json.mkObj [(\"unread\", Json.str e)]
+    | .ok actions =>
+      let shown := do
+        let recorded ← Json.parse recorded >>= (·.getArr?)
+        ((states init step actions).zip recorded.toList).mapM fun (state, (step : Json)) =>
+          print state (step.getArr?.toOption.bind (·[0]?))
+      match shown with
+      | .ok states => Json.mkObj [(\"states\", toJson states)]
+      | .error e => Json.mkObj [(\"misread\", Json.str e)]
   s!\"formal-trace {answer.compress}\"
 end FormalTrace";
 
@@ -1591,6 +1660,111 @@ pub fn same_json(spec: &serde_json::Value, code: &serde_json::Value) -> bool {
                     .all(|(key, a)| code.get(key).is_some_and(|b| same_json(a, b)))
         }
         _ => spec == code,
+    }
+}
+
+const FUNCTION_MARK: &str = "formal-function";
+
+fn function_values(spec: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    let fields = spec.as_object().filter(|fields| fields.len() == 1)?;
+    fields.get(FUNCTION_MARK)?.as_array()
+}
+
+/// What a comparison of one recorded state with the spec's state covered.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Coverage {
+    /// Whether every recorded value is the spec's.
+    pub same: bool,
+    /// How many values were compared.
+    pub compared: usize,
+    /// The fields the recorded state leaves out.
+    pub left_out: BTreeSet<String>,
+    /// The functions, which are compared at the recorded arguments only.
+    pub functions: BTreeSet<String>,
+}
+
+/// Compare a recorded state with the state the spec reaches. The recorded one may leave out
+/// fields, and records a function as a list of `[argument, value]` pairs.
+#[must_use]
+pub fn cover(spec: &serde_json::Value, recorded: &serde_json::Value) -> Coverage {
+    let mut coverage = Coverage {
+        same: true,
+        ..Coverage::default()
+    };
+    cover_at(spec, recorded, "", &mut coverage);
+    coverage
+}
+
+fn cover_at(
+    spec: &serde_json::Value,
+    recorded: &serde_json::Value,
+    path: &str,
+    coverage: &mut Coverage,
+) {
+    use serde_json::Value;
+    if let Some(values) = function_values(spec) {
+        coverage.functions.insert(path.to_string());
+        for (value, pair) in values.iter().zip(recorded.as_array().into_iter().flatten()) {
+            cover_at(value, &pair[1], path, coverage);
+        }
+        return;
+    }
+    match (spec, recorded) {
+        (Value::Object(spec), Value::Object(recorded)) if !spec.is_empty() => {
+            coverage.same &= recorded.keys().all(|name| spec.contains_key(name));
+            for (name, value) in spec {
+                let path = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{path}.{name}")
+                };
+                match recorded.get(name) {
+                    Some(recorded) => cover_at(value, recorded, &path, coverage),
+                    None => {
+                        coverage.left_out.insert(path);
+                    }
+                }
+            }
+        }
+        (Value::Array(spec), Value::Array(recorded)) if !spec.is_empty() => {
+            coverage.same &= spec.len() == recorded.len();
+            for (value, recorded) in spec.iter().zip(recorded) {
+                cover_at(value, recorded, path, coverage);
+            }
+        }
+        _ => {
+            coverage.compared += 1;
+            coverage.same &= same_json(spec, recorded);
+        }
+    }
+}
+
+/// The spec's state as a trace records it: a function as the recorded arguments with the
+/// spec's values, and without the functions the trace leaves out.
+#[must_use]
+pub fn as_recorded(
+    spec: &serde_json::Value,
+    recorded: Option<&serde_json::Value>,
+) -> serde_json::Value {
+    use serde_json::Value;
+    if let Some(values) = function_values(spec) {
+        let pairs = recorded.and_then(Value::as_array).into_iter().flatten();
+        return values
+            .iter()
+            .zip(pairs)
+            .map(|(value, pair)| {
+                Value::Array(vec![pair[0].clone(), as_recorded(value, pair.get(1))])
+            })
+            .collect();
+    }
+    match spec {
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| (name, value, recorded.and_then(|state| state.get(name))))
+            .filter(|(_, value, recorded)| recorded.is_some() || function_values(value).is_none())
+            .map(|(name, value, recorded)| (name.clone(), as_recorded(value, recorded)))
+            .collect(),
+        _ => spec.clone(),
     }
 }
 
@@ -3483,44 +3657,45 @@ impl LeanSpec {
             .chain(self.deriving(
                 self.machine.as_ref(),
                 &["Lean.ToJson", "Lean.FromJson"],
-                "open FormalCompare in ",
+                "open FormalCompare in\n#formal_try ",
             ))
             .collect()
     }
 
-    fn trace_of(&self, actions: &str) -> String {
+    fn trace_of(&self, trace: &Recorded) -> String {
         let namespace = &self.namespace;
         format!(
-            "open FormalCompare in\n#eval IO.println (FormalTrace.report (α := {}) {namespace}.init {namespace}.step {})",
+            "open FormalCompare in\n#eval IO.println (FormalTrace.report (α := {}) (formal_show% {namespace}.init) {namespace}.init {namespace}.step {} {})",
             self.action().unwrap_or_default(),
-            serde_json::Value::String(actions.to_string())
+            serde_json::Value::String(trace.actions.clone()),
+            serde_json::Value::String(trace.states.clone())
         )
     }
 
-    /// The cache key of the states the spec reaches along `actions`, a JSON list of actions.
+    /// The cache key of the states the spec reaches along the actions of `trace`.
     #[must_use]
-    pub fn trace_key(&self, actions: &str) -> String {
+    pub fn trace_key(&self, trace: &Recorded) -> String {
         let helpers = std::iter::once(ENCODING.to_string())
             .chain(self.trace_lines())
             .collect::<Vec<_>>()
             .join("\n");
-        lean_spec_answers_key(&self.key_source(), &helpers, &self.trace_of(actions))
+        lean_spec_answers_key(&self.key_source(), &helpers, &self.trace_of(trace))
     }
 
     /// The file that runs `step` from `init` along the actions of each trace, and prints the
     /// states it reaches.
     #[must_use]
-    pub fn trace_check(&self, traces: &[&str]) -> String {
+    pub fn trace_check(&self, traces: &[&Recorded]) -> String {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
         let mut lines = import_lines(
-            std::iter::once(EVALUATION_IMPORT)
+            std::iter::once(TRACE_IMPORT)
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.push(blanked(spec, &spec_imports));
         lines.push(ENCODING.to_string());
         lines.extend(self.trace_lines());
-        lines.extend(traces.iter().map(|actions| self.trace_of(actions)));
+        lines.extend(traces.iter().map(|trace| self.trace_of(trace)));
         format!("{}\n", lines.join("\n"))
     }
 
@@ -5156,6 +5331,15 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
     })
 }
 
+/// A trace from the real system, as the trace check reads it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Recorded {
+    /// The actions, as a JSON list.
+    pub actions: String,
+    /// One JSON list per action, with the recorded state in it when there is one.
+    pub states: String,
+}
+
 /// What the trace check printed for one trace.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Traced {
@@ -5163,6 +5347,8 @@ pub enum Traced {
     States(Vec<serde_json::Value>),
     /// Why Lean could not read the actions.
     Unread(String),
+    /// Why Lean could not read what a state records of a function.
+    Misread(String),
 }
 
 /// What the trace check printed, one answer per trace.
@@ -5179,14 +5365,14 @@ pub fn read_traces(count: usize, printed: &[&str]) -> Result<Vec<Traced>, String
         .map(|line| {
             let answer: serde_json::Value = from_lean(line)
                 .map_err(|e| format!("the trace check printed something else than JSON: {e}"))?;
-            match (answer.get("states"), answer.get("unread")) {
-                (Some(serde_json::Value::Array(states)), None) => {
-                    Ok(Traced::States(states.clone()))
-                }
-                (None, Some(serde_json::Value::String(reason))) => {
-                    Ok(Traced::Unread(reason.clone()))
-                }
-                _ => Err(format!("the trace check printed {answer}")),
+            if let Some(serde_json::Value::Array(states)) = answer.get("states") {
+                Ok(Traced::States(states.clone()))
+            } else if let Some(serde_json::Value::String(reason)) = answer.get("unread") {
+                Ok(Traced::Unread(reason.clone()))
+            } else if let Some(serde_json::Value::String(reason)) = answer.get("misread") {
+                Ok(Traced::Misread(reason.clone()))
+            } else {
+                Err(format!("the trace check printed {answer}"))
             }
         })
         .collect::<Result<_, String>>()?;

@@ -4,6 +4,11 @@
 //! file pins every field name here, and a rename is a decision rather than a
 //! refactor.
 
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
+
 use formal_core::property::PropertySpec;
 use formal_service::{
     checker::Outcome,
@@ -12,6 +17,7 @@ use formal_service::{
         Session,
         Step,
         TraceCheck,
+        present,
     },
 };
 use indexmap::IndexMap;
@@ -264,8 +270,10 @@ impl From<Comparison> for CompareResponse {
 pub struct StepIn {
     /// The action, in the JSON formal prints for the spec's actions.
     pub action: serde_json::Value,
-    /// The state the system recorded after the action.
-    pub state: serde_json::Value,
+    /// What the system recorded of the state after the action. It may leave out fields, and a
+    /// step may leave out its state.
+    #[serde(default, deserialize_with = "present")]
+    pub state: Option<serde_json::Value>,
 }
 
 impl From<StepIn> for Step {
@@ -300,11 +308,29 @@ pub struct DepartureOut {
     pub recorded: serde_json::Value,
 }
 
+/// What formal could not compare on a trace the spec allows.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct PartialOut {
+    /// The trace, counted from 0.
+    pub trace: usize,
+    /// How many steps the trace has.
+    pub steps: usize,
+    /// How many of them record no state.
+    pub stateless: usize,
+    /// Each field a recorded state leaves out, with the number of states that do.
+    pub left_out: BTreeMap<String, usize>,
+    /// The functions, which are compared at the recorded arguments only.
+    pub functions: BTreeSet<String>,
+}
+
 /// What came of checking the traces against the spec.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct TraceResponse {
-    /// The traces whose every state is the one the spec reaches.
+    /// The traces whose every recorded value is the one the spec reaches.
     pub allowed: Vec<usize>,
+    /// What the allowed traces left out, for each one that left out something.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub partial: Vec<PartialOut>,
     /// The other traces, each with its first departure.
     pub departed: Vec<DepartureOut>,
 }
@@ -313,6 +339,17 @@ impl From<TraceCheck> for TraceResponse {
     fn from(check: TraceCheck) -> Self {
         Self {
             allowed: check.allowed,
+            partial: check
+                .partial
+                .into_iter()
+                .map(|partial| PartialOut {
+                    trace: partial.trace,
+                    steps: partial.steps,
+                    stateless: partial.stateless,
+                    left_out: partial.left_out,
+                    functions: partial.functions,
+                })
+                .collect(),
             departed: check
                 .departed
                 .into_iter()

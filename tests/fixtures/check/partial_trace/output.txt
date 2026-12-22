@@ -1,0 +1,6 @@
+✓ Lock.one.always  verified by formal's own tactics
+✓ Lock.none.always  verified by formal's own tactics
+✓ trace 0  allowed by the spec
+  not compared: the state of 1 of 2 steps, free in 1 of 1 states, holds at other arguments
+✗ trace 1  departs at step 1, {"take":{"n":2}}: spec {"free":false,"holds":[[2,false]]}, trace {"holds":[[2,true]]}
+2 of 2 properties hold, 1 of 2 traces allowed
