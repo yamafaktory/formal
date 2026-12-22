@@ -1242,24 +1242,66 @@ fn leaves(value: &serde_json::Value) -> Vec<i64> {
 }
 
 #[test]
-fn each_constant_meets_each_sign_in_a_tuple_and_in_a_structure() {
+fn each_constant_meets_each_sign_at_each_other_position() {
     let Some(runner) = runner() else {
         return;
     };
-    let constants: Vec<i64> = (1..=12).map(|k| k * 100).collect();
-    let code = |name: &str, few: usize| {
-        let sum: Vec<String> = constants[..few].iter().map(ToString::to_string).collect();
-        format!("fn {name}(a: i64) -> i64 {{ a + {} }}\n", sum.join(" + "))
+    let constants: Vec<i64> = (1..=16).map(|k| k * 100).collect();
+    let shapes = [
+        ("Int × Int × Int", 3),
+        ("Int × Int × Int × Int", 4),
+        ("Int × Int × Int × Int × Int", 5),
+        ("(Int × Int) × Int × Int", 4),
+        ("T", 3),
+        ("S", 5),
+        ("Outer", 3),
+    ];
+    let sum: Vec<String> = constants.iter().map(ToString::to_string).collect();
+    let mut functions = Vec::new();
+    let mut code = Vec::new();
+    for (k, (shape, _)) in shapes.iter().enumerate() {
+        functions.push(format!("/-- code: m.rs f{k} -/\ndef f{k} (_ : {shape}) : Int := 0\n\ndef f{k}.inputs : List ({shape}) := []\n"));
+        code.push(format!(
+            "fn f{k}(a: i64) -> i64 {{ a + {} }}\n",
+            sum.join(" + ")
+        ));
+    }
+    let inputs = inputs_of(
+        &runner,
+        &format!(
+            "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\nstructure P where\n  x : Int\n  y : Int\n\nstructure S where\n  p : P\n  q : Int × Int\n  c : Int\n\nstructure Outer where\n  t : P\n  k : Int\n\n{}\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+            functions.join("\n")
+        ),
+        &code.concat(),
+    );
+    for (drawn, (shape, width)) in inputs.iter().zip(shapes) {
+        let drawn: Vec<Vec<i64>> = drawn.iter().map(leaves).collect();
+        assert_eq!(drawn[0].len(), width, "{shape}");
+        assert_eq!(sign_missing(&drawn, &constants), None, "{shape}");
+    }
+}
+
+#[test]
+fn a_constant_meets_a_negative_value_inside_an_option_and_a_list() {
+    let Some(runner) = runner() else {
+        return;
     };
     let inputs = inputs_of(
         &runner,
-        "namespace N\n\nstructure T where\n  a : Int\n  b : Int\n  c : Int\n\n/-- code: m.rs f -/\ndef f (q : Int × Int × Int) : Int := q.1\n\ndef f.inputs : List (Int × Int × Int) := []\n\n/-- code: m.rs g -/\ndef g (t : T) : Int := t.a\n\ndef g.inputs : List T := []\n\n/-- code: m.rs h -/\ndef h (q : Int × Int × Int × Int × Int) : Int := q.1\n\ndef h.inputs : List (Int × Int × Int × Int × Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
-        &format!("{}{}{}", code("f", 12), code("g", 12), code("h", 3)),
+        "namespace O\n\nstructure R where\n  r : Option Int\n  l : List Int\n  x : Int\n\n/-- code: m.rs f -/\ndef f (_ : R) : Int := 0\n\ndef f.inputs : List R := []\n\n/-- code: m.rs g -/\ndef g (_ : (Int × Int) × Int) : Int := 0\n\ndef g.inputs : List ((Int × Int) × Int) := []\n\nstructure Inner where\n  a : Int\n  b : Int\n\nstructure Outer where\n  t : Inner\n  k : Int\n\n/-- code: m.rs h -/\ndef h (_ : Outer) : Int := 0\n\ndef h.inputs : List Outer := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend O\n",
+        "fn f(a: i64) -> i64 { a + 700 }\nfn g(a: i64) -> i64 { a + 700 }\nfn h(a: i64) -> i64 { a + 700 }\n",
     );
-    for (drawn, few) in inputs.iter().zip([12, 12, 3]) {
-        let drawn: Vec<Vec<i64>> = drawn.iter().map(leaves).collect();
-        assert_eq!(sign_missing(&drawn, &constants[..few]), None);
-    }
+    assert!(inputs[0].iter().any(|r| r["x"] == 700 && r["r"] == -1));
+    assert!(inputs[0].iter().any(|r| r["x"] == 700 && r["l"][0] == -1));
+    assert!(inputs[1].iter().any(|q| {
+        let q = leaves(q);
+        q[0] == 700 && q[1] == 0 && q[2] < 0
+    }));
+    assert!(
+        inputs[2].iter().any(|o| o["t"]["a"] == 700
+            && o["t"]["b"] == 0
+            && o["k"].as_i64().is_some_and(|k| k < 0))
+    );
 }
 
 #[test]
@@ -1286,6 +1328,15 @@ fn a_recursive_type_with_many_constructors_is_drawn_and_stays_small() {
     for k in 0..20 {
         let name = format!("b{k}");
         assert!(inputs[0].iter().any(|s| s[&name]["k"] == 1600), "{name}");
+        for seed in 1..=16 {
+            let nested = |s: &serde_json::Value| {
+                s.as_object().is_some_and(|made| {
+                    made.values()
+                        .any(|b| ["l", "r"].iter().any(|at| b[at][&name]["k"] == seed * 100))
+                })
+            };
+            assert!(inputs[0].iter().any(nested), "{name} holds {}", seed * 100);
+        }
     }
     assert!(
         inputs[1]

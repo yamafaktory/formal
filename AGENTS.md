@@ -208,16 +208,18 @@ for each type of the spec that the function's type reaches. It puts the edges an
 fields, and draws a recursive type to a depth of 5: `formalArbitrary` bounds the generator of the
 type before a type that holds it derives its own. A type that recurses through a list or through
 a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
-there. A generator that the spec writes itself for a mutual type stays. When a type is recursive,
-`FormalDraw.seedType` runs twice, so that a constant also reaches a value inside another one. The
-second round keeps the list of the first and adds at most `FormalDraw.most` values to it.
-It refuses a function on a type that gets no JSON, and names the type. `Seeded.alone` puts each seed
-in each position, next to defaults, then next to `Edges.other` values, then next to the third edge,
-which is −1 for an `Int` (`Seeds.beside`), and nothing caps those lists. `Edges.other` is a value of a type with no default
-part when the types of its fields have one, so that a `valid` that refuses the defaults keeps some of them. `Seeded.seeded` adds combinations,
-which `FormalDraw.spread` takes in turn from each position and `FormalDraw.most` caps, so no position
-loses its seeds to an earlier one. A combination of a pair takes every seed next to one edge
-before it takes the next edge, so the cap drops the last edges and never the last seeds. `serde_json` keeps every digit
+there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
+function on a type that gets no JSON, and names the type.
+`Seeded.alone` puts each seed in each position three times (`Seeds.beside`): next to defaults, next
+to `Edges.other` values and next to `Edges.third` values. The last two are 1 and −1 for an `Int`,
+and a pair, a list, an option or a structure builds them from its parts. Nothing caps those lists,
+so any rule on where a constant must go belongs there. `Seeded.seeded` adds combinations, which
+`FormalDraw.spread` takes in turn from each position and `FormalDraw.most` caps. A combination of a
+pair takes every seed next to one edge before it takes the next edge.
+When a type is recursive, `FormalDraw.edgeType` and `FormalDraw.seedType` run twice, so that a
+constant also reaches a value inside another one. The second round keeps the list of the first.
+Then `FormalDraw.share` splits the values of a type over the fields of that type, so that each value
+sits in one of them and the list does not grow with the number of fields. `serde_json` keeps every digit
 of a number (`arbitrary_precision`) and compares numbers as text, so an answer from the code and a
 state of a trace go through `same_json`, which compares floats by value. `ENCODING`
 prints a `Float` as its bits in a marked string, and `from_lean` reads it back as a number, because
