@@ -92,7 +92,8 @@ def member_wrong : Prop := ∀ (a : Nat) (l : List Nat), member a l → member a
 def member_right : Prop := ∀ (a : Nat) (l : List Nat), member a l ↔ a ∈ l
 def upto_wrong : Prop := ∀ (f : Nat → Nat) (n : Nat), upto f n
 def linked_wrong : Prop := ∀ l : List Nat, linked (fun a b => a ≤ b) l
-def linked_right : Prop := ∀ l : List Nat, linked (fun a b => a ≤ b) l → linked (fun a b => a ≤ b + 1) l
+def linked_right : Prop :=
+  ∀ l : List Nat, linked (fun a b => a ≤ b) l → linked (fun a b => a ≤ b + 1) l
 def big_wrong : Prop := ∀ n : Nat, big n
 
 end Recursive
