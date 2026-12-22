@@ -340,38 +340,52 @@ class Shown (α : Type) where
 instance (priority := low) {α : Type} : Shown α := ⟨fun _ => "?"⟩
 instance {α : Type} [Repr α] : Shown α := ⟨fun a => (repr a).pretty 1000000000⟩
 
-def usual {β : Type} (shown : List (String × β)) : Option (String × β) :=
-  (shown.foldl (fun (best : Option (String × β) × Nat) one =>
-    let n := shown.countP (·.1 == one.1)
-    if n > best.2 then (some one, n) else best) (none, 0)).1
+class Cells (α : Type) where
+  cells : α → List (List String × String)
 
-instance (priority := low) {α β : Type} [Samples α] [Repr α] [Repr β] : Repr (α → β) where
+instance (priority := low) {α : Type} [Repr α] : Cells α :=
+  ⟨fun a => [([], (repr a).pretty 1000000000)]⟩
+instance {α β : Type} [Samples α] [Repr α] [Cells β] : Cells (α → β) :=
+  ⟨fun f => Samples.all.flatMap fun a =>
+    (Cells.cells (f a)).map fun (keys, value) => (reprStr a :: keys, value)⟩
+
+def usual (values : List String) : String :=
+  (values.eraseDups.foldl (fun (best : String × Nat) value =>
+    let n := values.count value
+    if n > best.2 then (value, n) else best) ("_", 0)).1
+
+instance (priority := low) {α β : Type} [Cells (α → β)] : Repr (α → β) where
   reprPrec f _ :=
-    let cases := (Samples.all (α := α)).map fun a =>
-      ((repr (f a)).pretty 1000000000, reprStr a)
-    let most := ((usual cases).map (·.1)).getD "_"
-    let odd := cases.filterMap fun (value, a) =>
-      if value == most then none else some s!"| {a} => {value} "
-    if odd.isEmpty then s!"fun _ => {most}" else s!"fun {String.join odd}| _ => {most}"
+    let cells := Cells.cells f
+    let most := usual (cells.map (·.2))
+    let rows := (cells.filter (·.2 != most)).map fun (keys, value) =>
+      s!"| {", ".intercalate keys} => {value} "
+    let rest := ", ".intercalate (((cells.head?.map (·.1)).getD ["_"]).map fun _ => "_")
+    if rows.isEmpty then s!"fun {rest.replace "," ""} => {most}"
+    else s!"fun {String.join rows}| {rest} => {most}"
 
-def breaking {σ α : Type} [Draw σ] (reached : Array σ) (most : Nat) (step : σ → α → σ)
-    (actions : List α) (invariants : List (String × (σ → Bool))) :
-    List (String × σ × α × σ) := Id.run do
-  let mut left := invariants
-  let mut found := []
-  for changes in [1, 2] do
-    for i in [0:most] do
-      if left.isEmpty then return found
-      let some base := reached[i / 8 % reached.size]? | return found
-      let s := (List.range changes).foldl (fun s k => Draw.vary (mixed (2 * i + k)) s) base
-      unless invariants.all (·.2 s) do continue
-      for a in actions do
-        let t := step s a
-        for (name, holds) in left do
-          unless holds t do
-            found := found ++ [(name, s, a, t)]
-            left := left.filter (·.1 != name)
-  return found
+def simplest {σ α : Type} [Shown σ] (found : List (σ × α × σ)) : Option (σ × α × σ) :=
+  (found.foldl (fun (best : Option (Nat × σ × α × σ)) one =>
+    let n := (Shown.text one.1).length
+    match best with
+    | some (least, _) => if n < least then some (n, one) else best
+    | none => some (n, one)) none).map (·.2)
+
+def breaking {σ α : Type} [Draw σ] [Shown σ] (reached : Array σ) (near most : Nat)
+    (step : σ → α → σ) (actions : List α) (invariants : List (String × (σ → Bool))) :
+    List (String × σ × α × σ) :=
+  invariants.filterMap fun (name, holds) => Id.run do
+    for changes in [1, 2] do
+      let mut found := []
+      for i in [0:near] do
+        if found.length ≥ most then break
+        let some base := reached[i / 8 % reached.size]? | break
+        let s := (List.range changes).foldl (fun s k => Draw.vary (mixed (2 * i + k)) s) base
+        unless invariants.all (·.2 s) do continue
+        if let some a := actions.find? fun a => !holds (step s a) then
+          found := (s, a, step s a) :: found
+      if let some (s, a, t) := simplest found then return some (name, s, a, t)
+    return none
 
 def pack {σ : Type} (states : Array σ) (f : σ → Bool) : Nat := Id.run do
   let mut out := 0
@@ -689,7 +703,7 @@ def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Sh
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
   else if stage == "breaking" then
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
-    let found ← IO.lazyPure fun _ => breaking reached limits.near step actions invariants
+    let found ← IO.lazyPure fun _ => breaking reached limits.near 100 step actions invariants
     for (name, s, a, t) in found do
       let parts := [name, Shown.text s, Shown.text a, Shown.text t]
       IO.println s!"{limits.mark} {"\x1f".intercalate parts}"

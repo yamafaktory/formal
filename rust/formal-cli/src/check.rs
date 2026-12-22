@@ -319,6 +319,54 @@ fn passed(session: &Session, comparison: &Comparison) -> bool {
     session.complete() && compared
 }
 
+/// The fields of `next` that differ from those of `state`, when both print as a structure.
+fn changed(state: &str, next: &str) -> String {
+    let (Some(before), Some(after)) = (fields(state), fields(next)) else {
+        return next.to_string();
+    };
+    let differ: Vec<&str> = after
+        .iter()
+        .copied()
+        .filter(|field| !before.contains(field))
+        .collect();
+    if before.len() != after.len() || differ.is_empty() || differ.len() == after.len() {
+        return next.to_string();
+    }
+    format!("{{ {}, and the rest as before }}", differ.join(", "))
+}
+
+fn fields(shown: &str) -> Option<Vec<&str>> {
+    let inside = shown.strip_prefix("{ ")?.strip_suffix(" }")?;
+    let mut depth = 0i32;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut start = 0;
+    let mut found = Vec::new();
+    for (at, c) in inside.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 && starts_field(&inside[at + 1..]) => {
+                found.push(inside[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(inside[start..].trim());
+    Some(found)
+}
+
+fn starts_field(rest: &str) -> bool {
+    rest.trim_start()
+        .split_once(" := ")
+        .is_some_and(|(name, _)| !name.contains(char::is_whitespace))
+}
+
 /// The line that says why the search gave no answer on `id`. A reason other than the time matters
 /// only when nothing else looked at the property.
 fn unsearched(session: &Session, id: &str) -> Option<String> {
@@ -400,7 +448,9 @@ fn render(
         {
             lines.push(format!(
                 "  not inductive: from {}, {} leads to {}",
-                step.state, step.action, step.next
+                step.state,
+                step.action,
+                changed(&step.state, &step.next)
             ));
         }
     }
@@ -1055,6 +1105,19 @@ mod tests {
         assert!(shown(Stop::Unsettled));
         assert!(shown(Stop::Unwalked(Native::Uncompiled, NoAnswer::Silent)));
         assert!(!shown(Stop::States(3)));
+    }
+
+    #[test]
+    fn a_step_shows_only_the_fields_it_changes() {
+        let state = "{ term := fun _ => 1, seen := [1, 2], role := fun | 0, 1 => \"a, b := \" | _, _ => \"\" }";
+        let next = state.replace("[1, 2]", "[1, 2, 3]");
+        assert_eq!(
+            changed(state, &next),
+            "{ seen := [1, 2, 3], and the rest as before }"
+        );
+        assert_eq!(changed("{ n := 4 }", "{ n := 5 }"), "{ n := 5 }");
+        assert_eq!(changed("(1, 2)", "(1, 3)"), "(1, 3)");
+        assert_eq!(changed(state, state), state);
     }
 
     #[test]
