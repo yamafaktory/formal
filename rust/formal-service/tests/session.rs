@@ -3081,7 +3081,7 @@ mod tracing {
 
     fn step(action: serde_json::Value, count: u32) -> Step {
         Step {
-            action,
+            action: Some(action),
             state: Some(json!({ "count": count })),
         }
     }
@@ -3100,7 +3100,7 @@ mod tracing {
             printing(&["formal-trace {\"states\":[{\"count\":100000000000000000000001}]}\n"]);
         let recorded = |state: &str| {
             vec![vec![Step {
-                action: json!("inc"),
+                action: Some(json!("inc")),
                 state: Some(serde_json::from_str(state).expect("it is JSON")),
             }]]
         };
@@ -3129,7 +3129,7 @@ mod tracing {
             let dir = TempDir::new().expect("a temporary directory");
             let line = format!("formal-trace {{\"states\":[{{\"count\":{spec}}}]}}\n");
             let trace = vec![vec![Step {
-                action: json!("inc"),
+                action: Some(json!("inc")),
                 state: Some(
                     serde_json::from_str(&format!("{{\"count\":{recorded}}}")).expect("it is JSON"),
                 ),
@@ -3174,7 +3174,7 @@ mod tracing {
             "{file}"
         );
         assert!(
-            file.contains("[\\\"inc\\\",{\\\"add\\\":{\\\"n\\\":2}}]"),
+            file.contains("[[\\\"inc\\\"],[{\\\"add\\\":{\\\"n\\\":2}}]]"),
             "{file}"
         );
     }
@@ -3209,6 +3209,7 @@ mod tracing {
                 stateless: 1,
                 left_out: BTreeMap::from([("hidden".to_string(), 1)]),
                 functions: BTreeSet::new(),
+                chosen: BTreeMap::new(),
             }]
         );
     }
@@ -3270,6 +3271,97 @@ mod tracing {
         };
         assert_eq!(check(r#""leader":null"#).allowed, [0]);
         assert_eq!(check(r#""leader":null,"count":0"#).unrecorded, [0]);
+    }
+
+    const SAMPLED: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n\ndef Action.samples : List Action := [.inc, .add 2]\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .add n => ⟨s.count + n⟩\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";
+
+    fn searched(
+        text: &str,
+        printed: &str,
+        trace: &serde_json::Value,
+    ) -> Result<TraceCheck, TraceError> {
+        let dir = TempDir::new().expect("a temporary directory");
+        let line = format!("formal-trace {printed}\n");
+        check_traces(
+            &printing(&[line.as_str()]),
+            &cache(&dir),
+            &lean_spec(&dir, text),
+            &[serde_json::from_value(trace.clone()).expect("it is a trace")],
+        )
+    }
+
+    #[test]
+    fn a_step_without_an_action_shows_the_one_that_explains_it() {
+        let trace = json!([{}, { "action": "inc", "state": { "count": 3 } }]);
+        let printed = r#"{"states":[{"count":2},{"count":3}],"taken":[{"add":{"n":2}},"inc"]}"#;
+        let check = searched(SAMPLED, printed, &trace).expect("Lean read the trace");
+        assert_eq!(check.allowed, [0]);
+        assert_eq!(
+            check.partial[0].chosen,
+            BTreeMap::from([(0, json!({ "add": { "n": 2 } }))])
+        );
+    }
+
+    #[test]
+    fn a_trace_that_no_action_explains_departs_where_the_states_end() {
+        let trace = json!([{ "state": { "count": 1 } }, { "action": "inc" }]);
+        let check = searched(
+            SAMPLED,
+            r#"{"states":[{"count":1}],"taken":["inc"]}"#,
+            &trace,
+        )
+        .expect("Lean read the trace");
+        assert_eq!(check.allowed, [0_usize; 0]);
+        assert_eq!(
+            (check.departed[0].step, check.departed[0].searched),
+            (0, true)
+        );
+    }
+
+    #[test]
+    fn a_trace_with_too_many_explanations_is_not_allowed() {
+        let trace = json!([{}, { "action": "inc", "state": { "count": 3 } }]);
+        let check = searched(SAMPLED, r#"{"too_many":1}"#, &trace).expect("Lean read the trace");
+        assert_eq!(
+            (check.allowed.len(), check.unsettled.as_slice()),
+            (0, &[(0, 1)][..])
+        );
+    }
+
+    #[test]
+    fn a_step_without_an_action_that_holds_another_key_is_refused() {
+        for (step, reads) in [
+            (json!({ "Action": "inc", "state": { "count": 1 } }), false),
+            (json!({ "state": { "count": 1 } }), true),
+            (json!({ "action": "inc", "at": 1.5, "state": null }), true),
+        ] {
+            let read = serde_json::from_value::<Step>(step.clone());
+            assert_eq!(read.is_ok(), reads, "{step} {read:?}");
+        }
+    }
+
+    #[test]
+    fn a_trace_with_too_many_explanations_runs_lean_once() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let spec = lean_spec(&dir, SAMPLED);
+        let fake = printing(&["formal-trace {\"too_many\":1}\n"]);
+        let trace = vec![serde_json::from_value(json!([{}, {}])).expect("it is a trace")];
+        for _ in 0..2 {
+            let check = check_traces(&fake, &cache, &spec, &trace).expect("Lean read the trace");
+            assert_eq!(check.unsettled, [(0, 1)]);
+        }
+        assert_eq!(*fake.calls.lock(), 1);
+    }
+
+    #[test]
+    fn a_step_without_an_action_needs_a_list_of_actions() {
+        let trace = json!([{ "action": "inc" }, { "state": { "count": 3 } }]);
+        let refused = searched(SPEC, "{}", &trace);
+        assert!(
+            matches!(refused, Err(TraceError::NoCandidates { trace: 0, step: 1 })),
+            "{refused:?}"
+        );
     }
 
     #[test]

@@ -771,7 +771,13 @@ A real log seldom records everything, so a trace may leave out what the system d
   arguments nests them, as in `[[1, [[2, true]]]]`. **formal** compares it at those arguments,
   and each argument must be complete.
 
-Each step needs its action. Under a trace the spec allows, **formal** says what it did not
+- A step may leave out its `action` when the log does not say what happened. It stands for one
+  unknown action. A log that misses two actions in a row holds two such steps, as in `[{}, {}]`.
+  **formal** tries each constructor of the action type when none takes an argument, or
+  `<Action>.samples`. It prints one explanation, and others can fit too. When none of these
+  actions fits, the trace departs. After 100,000 steps of the spec it is not settled, and it fails.
+
+Under a trace the spec allows, **formal** says what it did not
 compare, and the HTTP answer lists it under `partial`. A trace that records no value fails,
 because nothing was compared, and the HTTP answer lists it under `unrecorded`:
 

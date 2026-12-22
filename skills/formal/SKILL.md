@@ -64,6 +64,7 @@ Each line of the answer is one thing to do:
 - `· … compare` gives the inputs. Pass `--inputs inputs.json` to write them to a file. Run the real code on each one, in order, with a script such as the one below. A tuple arrives as a list, and `List Char` as a string. Then pass `--answers answers.json`. formal keeps a match while the spec and the file of the code read the same. After a change to either, or to a file the code imports, run the code again.
 - `✗ … differs from` means that the model and the code disagree on that input. Correct the model, or report the bug in the code. Never change an answer or drop the input.
 - `✗ trace … departs at step` means that the real system took a step the model does not allow. Correct the model, or report the bug in the code. Never edit the recorded trace.
+- `one explanation` under a trace names the actions formal chose for steps that log none. Another choice can be the real one.
 - `not compared` under a trace names what the log left out, so the trace says nothing about it. Log those fields when the property depends on them.
 - `answers apart` comes from `--second` and names an input where the two models disagree. formal adds the input to the ones the code answers, and the code's answer says which model is wrong. Correct this spec when it is the wrong one.
 - `answers the same on every input: Lean proves it` means that the two models agree. They can still share a mistake, so the comparison with the code still counts.

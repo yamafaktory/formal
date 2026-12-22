@@ -372,6 +372,14 @@ its key digests them. After each step `View.keep` puts each function of the stat
 its values. Without it, a step that reads a function twice takes time exponential in the trace. A function
 gets no table when its argument type has no `DecidableEq` that Lean can derive, or when it sits in
 a structure with a proof about it.
+A step without an action stands for one unknown action. `explain` keeps every state that fits the
+log so far, and merges two states only when `DecidableEq` says that they are equal: `none` and
+`some none` print the same JSON. It tries `LeanSpec::known_actions`, and stops after
+`TRACE_BUDGET` steps. Lean compares there with `fits`, and Rust compares the chosen path again with
+`cover`, so a green line never rests on `fits` alone. `lean_and_rust_agree_on_what_fits` holds the
+two together. Eight such traces share a Lean run (`SEARCHED_TOGETHER`), apart from the traces that name
+every action, because each can take the whole budget.
+When nothing fits, the states end at that step.
 
 `LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and
 runs it, and the session runs the interpreter file only when there is no program or the program

@@ -186,6 +186,13 @@ elab "formal_view% " state:term : term => do
   let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
   return (← view type "" []).1
 
+elab "formal_equal% " state:term : term => do
+  let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
+  let equal ← mkAppM ``DecidableEq #[type]
+  match ← synthInstance? equal with
+  | some found => mkAppM ``some #[found]
+  | none => mkAppOptM ``none #[equal]
+
 open Command in
 elab "#formal_try " command:command : command => do
   let before ← get
@@ -196,28 +203,101 @@ elab "#formal_try " command:command : command => do
   catch _ => pure true
   if failed then set before else modify ({ · with messages := before.messages })
 
-def states {σ α : Type} (keep : σ → ST Unit σ) (init : σ) (step : σ → α → σ)
-    (actions : List α) : ST Unit (Array σ) := do
-  let mut state := init
-  let mut reached := #[]
-  for action in actions do
-    state ← keep (step state action)
-    reached := reached.push state
-  return reached
+partial def fits (spec recorded : Json) : Bool :=
+  let fields (j : Json) := (j.getObj?.toOption.map (·.toList)).getD []
+  if let .ok (.arr pairs) := spec.getObjVal? "formal-function" then
+    let given := recorded.getArr?.toOption.getD #[]
+    (pairs.zip given).all fun (pair, given) =>
+      fits ((pair.getArrVal? 1).toOption.getD .null) ((given.getArrVal? 1).toOption.getD .null)
+  else if let .ok whole := spec.getObjVal? "formal-structure" then
+    let optional := (spec.getObjValD "optional").getArr?.toOption.getD #[]
+    recorded.getObj?.toOption.isSome
+      && (fields recorded).all (fun (name, _) => (whole.getObjVal? name).toOption.isSome)
+      && (fields whole).all fun (name, value) =>
+        match (recorded.getObjVal? name).toOption with
+        | some given => fits value given
+        | none => value.isNull || !optional.contains (Json.str name)
+  else match spec, recorded with
+    | .arr values, .arr given =>
+      values.size == given.size && (values.zip given).all fun (value, given) => fits value given
+    | .obj _, .obj _ =>
+      (fields spec).length == (fields recorded).length && (fields spec).all fun (name, value) =>
+        ((recorded.getObjVal? name).toOption.map (fits value)).getD false
+    | .str text, .num given =>
+      match (text.dropPrefix? "formal-float:").bind (·.toNat?) with
+      | some bits => given.toFloat == Float.ofBits bits.toUInt64
+      | none => false
+    | _, _ => spec == recorded
 
-def report {σ α : Type} [FromJson α] (view : View σ) (init : σ) (step : σ → α → σ)
-    (actions recorded : String) : IO Unit := do
-  let answer ← match Json.parse actions >>= fromJson? (α := List α) with
-    | .error e => pure ("unread", Json.str e)
-    | .ok actions =>
-      let reached := run (states view.keep init step actions)
-      let shown := do
-        let recorded ← Json.parse recorded >>= (·.getArr?)
-        (reached.zip recorded).mapM fun (state, (step : Json)) =>
-          view.json state (step.getArr?.toOption.bind (·[0]?))
-      pure <| match shown with
-      | .ok states => ("states", Json.arr states)
-      | .error e => ("misread", Json.str e)
-  IO.println s!"formal-trace {(Json.mkObj [answer]).compress}"
+structure Logged (α : Type) where
+  action : Option α
+  state : Option Json
+
+inductive Explained (σ α : Type) where
+  | via (path : List (α × σ))
+  | tooMany (step : Nat)
+
+def explain {σ α : Type} (view : View σ) (equal : Option (DecidableEq σ)) (candidates : List α)
+    (budget : Nat) (init : σ) (step : σ → α → σ) (steps : List (Logged α)) :
+    ExceptT String (ST Unit) (Explained σ α) := do
+  let searching := steps.any (·.action.isNone)
+  let mut paths : Array (List (α × σ)) := #[[]]
+  let mut taken := 0
+  for (logged, place) in steps.zipIdx do
+    if logged.action.isNone && candidates.isEmpty then
+      throw s!"step {place} names no action, and the list of actions to try is empty"
+    let mut next := #[]
+    let mut seen : Std.HashMap String (List σ) := {}
+    let mut rejected := none
+    for path in paths do
+      let state := (path.head?.map (·.2)).getD init
+      for action in (logged.action.map ([·])).getD candidates do
+        let reached ← view.keep (step state action)
+        let path := (action, reached) :: path
+        if searching then
+          if logged.action.isNone || paths.size > 1 then
+            taken := taken + 1
+            if taken > budget then return .tooMany place
+          let shown ← view.json reached logged.state
+          if let some recorded := logged.state then
+            unless fits shown recorded do
+              rejected := rejected <|> some path
+              continue
+          if let some equal := equal then
+            let key := shown.compress
+            let alike := seen.getD key []
+            if alike.any fun other => (equal other reached).decide then continue
+            seen := seen.insert key (reached :: alike)
+        next := next.push path
+    if next.isEmpty then return .via (rejected.getD []).reverse
+    paths := next
+  return .via (paths[0]?.getD []).reverse
+
+def logged {α : Type} [FromJson α] (actions recorded : String) :
+    Except (String × String) (List (Logged α)) := do
+  let first (step : Json) := step.getArr?.toOption.bind (·[0]?)
+  let actions ← (Json.parse actions >>= (·.getArr?)).mapError (("unread", ·))
+  let recorded ← (Json.parse recorded >>= (·.getArr?)).mapError (("misread", ·))
+  (actions.zip recorded).toList.mapM fun (action, state) => do
+    let action ← ((first action).mapM fromJson?).mapError (("unread", ·))
+    return { action, state := first state }
+
+def report {σ α : Type} [FromJson α] [ToJson α] (view : View σ)
+    (equal : Option (DecidableEq σ)) (candidates : List α) (budget : Nat) (init : σ)
+    (step : σ → α → σ) (actions recorded : String) : IO Unit := do
+  let answer := do
+    let steps ← logged (α := α) actions recorded
+    let found ← (run (explain view equal candidates budget init step steps).run).mapError
+      (("misread", ·))
+    match found with
+    | .tooMany place => return [("too_many", toJson place)]
+    | .via path =>
+      let shown ← ((path.zip steps).mapM fun ((reached : α × σ), (logged : Logged α)) =>
+        view.json reached.2 logged.state).mapError (("misread", ·))
+      return [("states", toJson shown), ("taken", toJson (path.map (Prod.fst (α := α) (β := σ))))]
+  let answer := match answer with
+    | .ok answer => answer
+    | .error (kind, reason) => [(kind, Json.str reason)]
+  IO.println s!"formal-trace {(Json.mkObj answer).compress}"
 
 end FormalTrace

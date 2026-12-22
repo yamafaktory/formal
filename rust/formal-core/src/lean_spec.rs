@@ -670,6 +670,9 @@ fn read_floats(value: &mut serde_json::Value) {
     }
 }
 
+/// How many steps the trace check takes on one trace to explain the steps that name no action.
+pub const TRACE_BUDGET: u32 = 100_000;
+
 /// What starts each line the trace check prints, before the states of one trace.
 pub const TRACE_MARK: &str = "formal-trace";
 
@@ -2019,6 +2022,9 @@ fn constructors(code: &str, action: &str) -> Option<Vec<String>> {
         let line = line.trim();
         if line.is_empty() {
             continue;
+        }
+        if line.starts_with(['(', '{', '[', '⦃', ':']) {
+            return None;
         }
         if !line.starts_with('|') {
             break;
@@ -3591,11 +3597,19 @@ impl LeanSpec {
         )
     }
 
+    /// The actions formal tries for a step of a trace that names none, as a Lean list: every
+    /// constructor of the action type when none takes an argument, or the spec's samples.
+    #[must_use]
+    pub fn known_actions(&self) -> Option<&str> {
+        Some(self.machine.as_ref()?.actions.as_ref()?.list())
+    }
+
     fn trace_of(&self, trace: &Recorded) -> String {
         let namespace = &self.namespace;
         format!(
-            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) {namespace}.init {namespace}.step {} {}",
+            "open FormalCompare FormalTrace in\n#eval FormalTrace.report (α := {}) (formal_view% {namespace}.init) (formal_equal% {namespace}.init) {} {TRACE_BUDGET} {namespace}.init {namespace}.step {} {}",
             self.action().unwrap_or_default(),
+            self.known_actions().filter(|_| trace.hides).unwrap_or("[]"),
             serde_json::Value::String(trace.actions.clone()),
             serde_json::Value::String(trace.states.clone())
         )
@@ -5266,17 +5280,47 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
 /// A trace from the real system, as the trace check reads it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Recorded {
-    /// The actions, as a JSON list.
+    /// One JSON list per step, with the action in it when the step names one.
     pub actions: String,
-    /// One JSON list per action, with the recorded state in it when there is one.
+    /// One JSON list per step, with the recorded state in it when there is one.
     pub states: String,
+    /// Whether a step names no action.
+    pub hides: bool,
+}
+
+impl Recorded {
+    /// A trace of `steps`, each an action and a state that can be missing.
+    #[must_use]
+    pub fn new<'a>(
+        steps: impl Iterator<Item = (Option<&'a serde_json::Value>, Option<&'a serde_json::Value>)>,
+    ) -> Self {
+        let listed = |value: Option<&serde_json::Value>| -> serde_json::Value {
+            value.cloned().into_iter().collect()
+        };
+        let (actions, states): (Vec<_>, Vec<_>) = steps
+            .map(|(action, state)| (listed(action), listed(state)))
+            .unzip();
+        let hides = actions.contains(&serde_json::json!([]));
+        Self {
+            actions: serde_json::Value::Array(actions).to_string(),
+            states: serde_json::Value::Array(states).to_string(),
+            hides,
+        }
+    }
 }
 
 /// What the trace check printed for one trace.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Traced {
     /// The state after each action.
-    States(Vec<serde_json::Value>),
+    States {
+        /// The states. When no candidate explains a recorded state, they end there.
+        states: Vec<serde_json::Value>,
+        /// The actions, with the ones formal chose for the steps that name none.
+        taken: Vec<serde_json::Value>,
+    },
+    /// The step where formal stopped, because it tried too many actions.
+    TooMany(usize),
     /// Why Lean could not read the actions.
     Unread(String),
     /// Why Lean could not read what a state records of a function.
@@ -5298,7 +5342,16 @@ pub fn read_traces(count: usize, printed: &[&str]) -> Result<Vec<Traced>, String
             let answer: serde_json::Value = from_lean(line)
                 .map_err(|e| format!("the trace check printed something else than JSON: {e}"))?;
             if let Some(serde_json::Value::Array(states)) = answer.get("states") {
-                Ok(Traced::States(states.clone()))
+                Ok(Traced::States {
+                    states: states.clone(),
+                    taken: answer
+                        .get("taken")
+                        .and_then(serde_json::Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                })
+            } else if let Some(step) = answer.get("too_many").and_then(serde_json::Value::as_u64) {
+                Ok(Traced::TooMany(usize::try_from(step).unwrap_or(usize::MAX)))
             } else if let Some(serde_json::Value::String(reason)) = answer.get("unread") {
                 Ok(Traced::Unread(reason.clone()))
             } else if let Some(serde_json::Value::String(reason)) = answer.get("misread") {
@@ -6624,7 +6677,10 @@ mod tests {
         let line = format!("{TRACE_MARK} {{\"states\":[{{\"x\":{half}}}]}}");
         assert_eq!(
             read_traces(1, &[line.as_str()]),
-            Ok(vec![Traced::States(vec![serde_json::json!({ "x": 0.5 })])])
+            Ok(vec![Traced::States {
+                states: vec![serde_json::json!({ "x": 0.5 })],
+                taken: Vec::new(),
+            }])
         );
     }
 
@@ -8671,6 +8727,17 @@ mod tests {
             matches!(LeanSpec::load(&path), Err(SpecError::RunsCode { ref found, .. }) if found == "#eval"),
             "{:?}",
             LeanSpec::load(&path)
+        );
+    }
+
+    #[test]
+    fn a_constructor_that_goes_on_past_its_line_is_not_plain() {
+        let listed =
+            |cases: &str| constructors(&format!("inductive Action where\n{cases}\n"), "Action");
+        assert_eq!(listed("  | inc\n  | add\n      (n : Nat)\n  | last"), None);
+        assert_eq!(
+            listed("  | inc\n  | last\n  deriving Repr"),
+            Some(vec!["inc".to_string(), "last".to_string()])
         );
     }
 }
