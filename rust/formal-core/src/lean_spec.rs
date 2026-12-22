@@ -3660,6 +3660,7 @@ impl LeanSpec {
     fn line_key(&self, line: &str) -> String {
         let helpers = std::iter::once(SEARCH_HELPERS.to_string())
             .chain(self.derived())
+            .chain(self.folded().map(|fold| format!("{TRACE_SOURCE}\n{fold}")))
             .collect::<Vec<_>>()
             .join("\n");
         lean_spec_search_key(&self.key_source(), &helpers, line)
@@ -5173,23 +5174,25 @@ pub fn remembering(lean_code: &str, memory: &str) -> String {
     )
 }
 
-/// Whether a type that the spec defines may hold a function. A definition counts when it says that
-/// it is a type, or says nothing.
+/// Whether a type that the spec defines may hold a function. It reads the text alone, so it takes
+/// each definition that may be a type, and Lean then looks at the type itself.
 fn names_a_function_type(source: &str) -> bool {
     static TYPE: OnceLock<Regex> = OnceLock::new();
     static NEXT: OnceLock<Regex> = OnceLock::new();
+    static FUNCTION: OnceLock<Regex> = OnceLock::new();
     let code = without_strings(&without_comments(source));
     let starts = pattern(&TYPE, || {
-        r"\b(?:structure|inductive|class|abbrev)\s|\bdef\s+\S+\s*(?::\s*Type\b[^:=]*)?:="
-            .to_string()
+        r"\b(?:structure|inductive|class|abbrev)\s|\bdef\s+[^\s({\[:]+\s*(?:[({\[][^)}\]]*[)}\]]\s*)*(?::\s*Type\b[^:=]*)?:=".to_string()
     });
     let next = pattern(&NEXT, || {
         r"(?m)^\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial)\s+)*(?:def|theorem|instance|structure|inductive|class|abbrev|namespace|end|open|section|variable)\b".to_string()
     });
+    let function = pattern(&FUNCTION, || {
+        format!(r"→|->|∀|(?m)(?:^|\bwhere\b|::)[ \t]*{IDENTIFIER}[ \t]*[({{\[]")
+    });
     starts.find_iter(&code).any(|start| {
         let rest = &code[start.end()..];
-        let body = next.find(rest).map_or(rest, |end| &rest[..end.start()]);
-        body.contains('→') || body.contains("->")
+        function.is_match(next.find(rest).map_or(rest, |end| &rest[..end.start()]))
     })
 }
 
@@ -8805,12 +8808,20 @@ mod tests {
         assert!(!folds(&with(
             "def next (n : Nat) : Nat → Nat := fun m => m + n"
         )));
+        assert!(!folds(&with(
+            "inductive Move where\n  | put (n : Nat)\n  | drop"
+        )));
         for held in [
             "structure Table where\n  at_ : Nat → Nat",
             "structure Table where\n  at_ : Nat -> Nat",
             "abbrev Table := Nat → Nat",
             "def Table := Nat → Nat",
             "def Table : Type := Nat → Nat",
+            "def Table (α : Type) := Nat → α",
+            "def Table (α : Type) : Type := Nat → α",
+            "structure Table where\n  at_ (n : Nat) : Nat",
+            "structure Table where at_ (n : Nat) : Nat",
+            "structure Table where\n  at_ : ∀ _ : Nat, Nat",
         ] {
             assert!(folds(&with(held)), "{held}");
         }

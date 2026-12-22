@@ -52,6 +52,9 @@ def tabled {α β : Type} [DecidableEq α] (hash : α → UInt64) (keep : β →
 
 def untabled {α : Type} (value : α) : ST Unit α := pure value
 
+def keptList {α : Type} (keep : α → ST Unit α) (values : List α) : ST Unit (List α) :=
+  values.mapM keep
+
 def alike {α : Type} (_ : α) : UInt64 := 0
 
 def pointwise {α β : Type} [FromJson α] [ToJson α] (path : String) (value : Show β) :
@@ -182,9 +185,13 @@ partial def keeper? (type : Expr) (within : List Expr) : MetaM (Option Expr) := 
       | none => mkAppOptM ``alike #[argument]
     let keep := (← keeper? result within).getD (← mkAppOptM ``untabled #[result])
     return some (← mkAppOptM ``tabled #[argument, result, equal, hash, keep])
+  if whole.isAppOfArity ``List 1 then
+    let some keep ← keeper? whole.getAppArgs[0]! within | return none
+    return some (← mkAppM ``keptList #[keep])
   let some name := whole.getAppFn.constName? | return none
   let some (.inductInfo info) := (← getEnv).find? name | return none
-  let own := ((← getEnv).getModuleIdxFor? name).isNone || name == ``Prod
+  let own := ((← getEnv).getModuleIdxFor? name).isNone ||
+    [``Prod, ``Option, ``Sum, ``Except].contains name
   if !own || info.numIndices != 0 || within.contains whole then return none
   let mut held := []
   for ctor in info.ctors do
@@ -193,17 +200,14 @@ partial def keeper? (type : Expr) (within : List Expr) : MetaM (Option Expr) := 
     for (type, i) in types.toList.zipIdx do
       if type.hasFVar then continue
       if let some keep ← keeper? type (whole :: within) then held := held ++ [(ctor, i, keep)]
-  if held.isEmpty then return none
-  try return some (← rebuilt whole info held)
-  catch _ =>
-    let mut found := none
-    let mut kept := []
-    for one in held do
-      try
-        found := some (← rebuilt whole info (kept ++ [one]))
-        kept := kept ++ [one]
-      catch _ => pure ()
-    return found
+  let mut found := none
+  let mut kept := []
+  for one in held do
+    try
+      found := some (← rebuilt whole info (kept ++ [one]))
+      kept := kept ++ [one]
+    catch _ => pure ()
+  return found
 
 elab "formal_view% " state:term : term => do
   let type ← instantiateMVars (← inferType (← Term.elabTermAndSynthesize state none))
@@ -336,7 +340,9 @@ def report {σ α : Type} [FromJson α] [ToJson α] (view : Show σ)
   IO.println s!"formal-trace {(Json.mkObj answer).compress}"
 
 open Command in
-elab "#formal_fold " fold:ident init:ident step:ident : command => liftTermElabM do
+elab "#formal_fold " fold:ident init:ident step:ident : command =>
+    withScope (fun scope => { scope with opts := scope.opts.setBool `Elab.async false }) <|
+    liftTermElabM do
   let saved ← getEnv
   try
     let fold ← realizeGlobalConstNoOverload fold

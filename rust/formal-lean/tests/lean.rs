@@ -879,6 +879,37 @@ fn a_search_ends_on_a_state_that_holds_a_function_which_reads_itself_twice() {
                 .replace(init, ".off"),
         ),
         (
+            "an option",
+            TICKS
+                .replace(state, "structure State where\n  row : Option (Node → Nat)\n\ndef State.clock (s : State) : Node → Nat := match s.row with | some f => f | none => fun _ => 0\n")
+                .replace(init, "⟨some (fun _ => 0)⟩")
+                .replace("{ s with clock := fun m =>", "⟨some (fun m =>")
+                .replace(" }\n", ")⟩\n"),
+        ),
+        (
+            "a list",
+            TICKS
+                .replace(state, "structure State where\n  row : List (Node → Nat)\n\ndef State.clock (s : State) : Node → Nat := s.row.headD (fun _ => 0)\n")
+                .replace(init, "⟨[fun _ => 0]⟩")
+                .replace("{ s with clock := fun m =>", "⟨[fun m =>")
+                .replace(" }\n", "]⟩\n"),
+        ),
+        (
+            "a sum",
+            TICKS
+                .replace(state, "structure State where\n  row : Sum (Node → Nat) Nat\n\ndef State.clock (s : State) : Node → Nat := match s.row with | .inl f => f | .inr n => fun _ => n\n")
+                .replace(init, "⟨.inl (fun _ => 0)⟩")
+                .replace("{ s with clock := fun m =>", "⟨.inl (fun m =>")
+                .replace(" }\n", ")⟩\n"),
+        ),
+        (
+            "an equality that Lean cannot run",
+            TICKS
+                .replace("namespace Ticks", "open Classical\n\nnamespace Ticks")
+                .replace(state, "structure Id where\n  f : Nat → Nat\n\ninstance : BEq Id := ⟨fun x y => x.f 0 == y.f 0⟩\n\nstructure State where\n  held : Id → Nat\n\ndef State.clock (s : State) (n : Node) : Nat := s.held ⟨fun _ => match n with | .a => 0 | .b => 1⟩\n")
+                .replace("def step (s : State) : Action → State\n  | .send i j => { s with clock := fun m => if m == i then max (s.clock i) (s.clock j) + 1 else s.clock m }", "def step (s : State) : Action → State\n  | .send _ _ => ⟨fun m => if m == ⟨fun _ => 0⟩ then s.held m + 1 else s.held m⟩"),
+        ),
+        (
             "a spec that takes the name",
             TICKS.replace("def same", "def run.formal_kept (_ : List Action) : State := ⟨fun _ => 9⟩\n\ndef same"),
         ),

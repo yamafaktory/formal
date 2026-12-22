@@ -373,7 +373,8 @@ its values. Without it, a step that reads a function twice takes time exponentia
 gets no table when its argument type has no `DecidableEq` that Lean can derive, or when a proof in
 the state is about it. The table hashes its arguments, so a file that uses it derives `Hashable` for
 the types of the spec. `keeper?` builds each constructor again from its fields, and leaves out a
-field whose type needs another field.
+field whose type needs another field. It gives no table to a function inside a recursive type
+other than `List`, or inside a library type that it does not list.
 The search has the same problem, because it runs the machine on random lists of actions. So
 `#formal_fold` gives `run` a compiled version with those tables. Only the files that search have it
 (`LeanSpec::search_prelude`), so no proof sees it. They have it only when a type of the spec may
