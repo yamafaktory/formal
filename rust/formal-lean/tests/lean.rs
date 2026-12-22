@@ -904,8 +904,8 @@ fn a_type_that_gets_no_seeds_is_named_and_default_arguments_lose_none() {
     };
     let evaluated = evaluated_of(
         &runner,
-        "namespace N\n\nstructure Vec (n : Nat) where\n  x : Int\n\ninductive P where\n  | mk (x : Int := 3) (y : Int := 4)\n  | hidden {x : Int} (y : Int)\n  | z\n\nstructure Box (α : Type) where\n  v : α\n  n : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec 2) : Int := 0\n\ndef vec.inputs : List (Vec 2) := [⟨1⟩]\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\n/-- code: m.rs q -/\ndef q (_ : P × Box Int) : Vec 2 := ⟨0⟩\n\ndef q.inputs : List (P × Box Int) := []\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
-        "fn vec(n: i64) -> i64 { n + 700 }\nfn p(n: i64) -> i64 { n + 700 }\nfn q(n: i64) -> i64 { n + 700 }\n",
+        "namespace N\n\nstructure Vec (n : Nat) where\n  x : Int\n\ninductive P where\n  | mk (x : Int := 3) (y : Int := 4)\n  | hidden {x : Int} (y : Int)\n  | z\n\nstructure Box (α : Type) where\n  v : α\n  n : Int\n\n/-- code: m.rs vec -/\ndef vec (_ : Vec 2) : Int := 0\n\ndef vec.inputs : List (Vec 2) := [⟨1⟩]\n\n/-- code: m.rs p -/\ndef p (_ : P) : Int := 0\n\ndef p.inputs : List P := []\n\n/-- code: m.rs q -/\ndef q (_ : P × Box Int) : Vec 2 := ⟨0⟩\n\ndef q.inputs : List (P × Box Int) := []\n\ninductive I (α : Type) where\n  | mk {x : α} (y : Int := 2)\n\n/-- code: m.rs i -/\ndef i (_ : I Int) : Int := 0\n\ndef i.inputs : List (I Int) := []\n\nprivate structure «odd v» (n : Nat) where\n  x : Int\n\nabbrev Fun := «odd v» 2 → Int\n\n/-- code: m.rs al -/\ndef al : Fun := fun _ => 0\n\ndef al.inputs : List («odd v» 2) := [⟨1⟩]\n\n/-- code: m.rs hid -/\nprivate def hid (_ : Vec 2) : Int := 0\n\nprivate def hid.inputs : List (Vec 2) := [⟨1⟩]\n\ndef one : Prop := (0 : Nat) = 0\n\nend N\n",
+        "fn vec(n: i64) -> i64 { n + 700 }\nfn p(n: i64) -> i64 { n + 700 }\nfn q(n: i64) -> i64 { n + 700 }\nfn i(n: i64) -> i64 { n + 700 }\nfn al(n: i64) -> i64 { n + 700 }\nfn hid(n: i64) -> i64 { n + 700 }\n",
     );
     assert_eq!(evaluated[0].unseeded, ["N.Vec"]);
     assert_eq!(evaluated[1].unseeded, Vec::<String>::new());
@@ -915,6 +915,11 @@ fn a_type_that_gets_no_seeds_is_named_and_default_arguments_lose_none() {
     assert!(p.iter().any(|p| p["mk"]["y"] == 700), "{p:?}");
     assert!(p.iter().any(|p| p["hidden"]["y"] == 700), "{p:?}");
     assert!(p.iter().any(|p| p["hidden"]["x"] == 700), "{p:?}");
+    assert_eq!(evaluated[3].unseeded, Vec::<String>::new());
+    assert!(evaluated[3].inputs.iter().any(|i| i["mk"]["x"] == 700));
+    assert!(evaluated[3].inputs.iter().any(|i| i["mk"]["y"] == 700));
+    assert_eq!(evaluated[4].unseeded, ["N.«odd v»"]);
+    assert_eq!(evaluated[5].unseeded, ["N.Vec"]);
 }
 
 #[test]

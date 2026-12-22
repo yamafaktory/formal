@@ -252,8 +252,14 @@ def constructors (info : InductiveVal) : CommandElabM (List ConstructorVal) := d
     | _ => none
 open Lean Elab Command in
 def called (made : ConstructorVal) : CommandElabM Term := do
+  if made.numParams == 0 then return ← `(@$(mkCIdent made.name))
   let holes ← (Array.range made.numParams).mapM fun _ => `(_)
-  if holes.isEmpty then `(@$(mkCIdent made.name)) else `(@$(mkCIdent made.name) $holes*)
+  let fields := (List.range made.numParams).foldl (fun type _ => type.bindingBody!) made.type
+  if !fields.isForall || fields.bindingInfo!.isExplicit then
+    return ← `(@$(mkCIdent made.name) $holes*)
+  let names := (Array.range made.numFields).map fun k => mkIdent (.mkSimple s!\"f{k}\")
+  let given := holes ++ names.map fun name => (name : Term)
+  `(fun $names* => @$(mkCIdent made.name) $given*)
 open Lean Meta Elab Command in
 def fieldwise (info : InductiveVal) (source : Term) (others : Array (Nat → CommandElabM Term)) :
     CommandElabM (Array Term × Array Term) := do
@@ -371,7 +377,8 @@ elab \"#formal_derive \" id:ident : command => do
     missing ← missing.filterM fun (type, wanted) => return !(← derived type wanted)
   let without := missing.filterMap fun (type, wanted) =>
     if wanted == ``Lean.ToJson then some type.toString else none
-  if let .forallE _ input output _ := function.type then
+  let shape ← liftTermElabM (whnf function.type)
+  if let .forallE _ input output _ := shape then
     for side in [input, output] do
       if side.hasLooseBVars then continue
       if (← liftTermElabM do synthInstance? (← mkAppM ``Lean.ToJson #[side])).isNone then
@@ -390,11 +397,11 @@ elab \"#formal_derive \" id:ident : command => do
   for round in rounds do
     for info in infos do
       unless ← seedType info round do unseeded := unseeded.insert info.name
-  let .forallE _ input _ _ := function.type | return
+  let .forallE _ input _ _ := shape | return
   let (_, given) ← liftTermElabM do ownTypes input {} #[]
   let named := given.filter unseeded.contains
   unless named.isEmpty do
-    logInfo m!\"formal-unseeded {function.name} {\" \".intercalate (named.map toString).toList}\"
+    logInfo m!\"formal-unseeded {id.getId} {(Lean.toJson (named.map fun name => toString (privateToUserName name))).compress}\"
 end FormalDraw";
 
 const NUMERAL_HELPERS: &str = "namespace FormalDraw
@@ -1311,8 +1318,8 @@ pub struct Evaluated {
     /// How many numbers of `<name>.valid` seed no input, past the first [`SEEDS`].
     #[serde(default)]
     pub left_out: u32,
-    /// The types of the inputs that get no constant of the code, because Lean rejected what
-    /// formal derives for them.
+    /// The types of the inputs that get no edge value and no constant of the code, because Lean
+    /// rejected what formal derives for them.
     #[serde(default)]
     pub unseeded: Vec<String>,
 }
@@ -5088,8 +5095,7 @@ pub fn read_evaluation(compared: &[&Compared], printed: &[&str]) -> Result<Vec<E
             let mark = format!("{UNSEEDED_MARK} {function} ");
             let unseeded = printed
                 .iter()
-                .find_map(|line| line.strip_prefix(&mark))
-                .map(|types| types.split_whitespace().map(ToString::to_string).collect())
+                .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())
                 .unwrap_or_default();
             Ok(Evaluated {
                 function: function.clone(),

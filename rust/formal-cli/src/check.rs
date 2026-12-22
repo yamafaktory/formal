@@ -601,8 +601,7 @@ fn compared(
         }
         if !function.unseeded.is_empty() {
             lines.push(format!(
-                "  formal puts no constant of the code in {}: list in {name}.inputs the values \
-                 that matter",
+                "  formal draws few values of {}: list in {name}.inputs the values that matter",
                 function.unseeded.join(", ")
             ));
         }
@@ -1227,7 +1226,7 @@ mod tests {
     }
 
     #[test]
-    fn types_that_get_no_constant_are_named_under_the_function() {
+    fn types_with_few_drawn_values_are_named_under_the_function() {
         let mut session = session(&[]);
         session.evaluated.push(Evaluated {
             unseeded: vec!["R.Vec".to_string(), "R.Held".to_string()],
@@ -1236,8 +1235,8 @@ mod tests {
         let report = render(&session, &[], &Comparison::default(), None, &[], None);
         assert!(
             report.contains(
-                "\n  formal puts no constant of the code in R.Vec, R.Held: list in \
-                 R.wrap.inputs the values that matter\n"
+                "\n  formal draws few values of R.Vec, R.Held: list in R.wrap.inputs the \
+                 values that matter\n"
             ),
             "{report}"
         );
