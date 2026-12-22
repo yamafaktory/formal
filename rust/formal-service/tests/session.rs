@@ -26,6 +26,7 @@ use formal_core::{
     },
 };
 use formal_lean::{
+    audit::UNAUDITED,
     run::Captured,
     verifier::{
         BatchEntry,
@@ -1175,11 +1176,6 @@ mod comparing {
     }
 
     fn weighing(dir: &TempDir, weak: Option<(&str, &str)>) -> Session {
-        let cache = cache(dir);
-        let session = Sessions::default()
-            .open_spec(&evaluating(), &cache, lean_spec(dir))
-            .expect("Lean evaluates the spec");
-        let mut session = session.lock().expect("a fresh session").clone();
         let spec = lean_spec(dir);
         let mutation = spec.mutation(&spec.mutable());
         let printed = [
@@ -1217,10 +1213,12 @@ mod comparing {
                     },
                 ),
             ],
-            ..Fake::default()
+            ..evaluating()
         };
-        session.weigh(&fake, &cache);
-        session
+        let session = Sessions::default()
+            .open_weighed(&fake, &cache(dir), spec)
+            .expect("Lean evaluates the spec");
+        session.lock().expect("a fresh session").clone()
     }
 
     fn advice(subject: &str, said: &str) -> Advice {
@@ -1432,33 +1430,54 @@ mod comparing {
         assert!(remembered[0]["until"].is_u64(), "{remembered:?}");
     }
 
-    #[test]
-    fn a_timeout_at_the_bounds_is_kept_for_an_hour_only() {
-        let dir = TempDir::new().expect("a temporary directory");
-        let cache = cache(&dir);
-        let timeout = LeanResult {
+    fn failing(data: &str) -> LeanResult {
+        LeanResult {
             errors: vec![LeanError {
                 severity: "error".to_string(),
-                data: "timeout".to_string(),
+                data: data.to_string(),
                 ..LeanError::default()
             }],
             ..LeanResult::default()
-        };
-        let (spec, fake) = failing_at_the_bounds(&dir, &cache, &timeout);
-        Sessions::default()
-            .open_spec(&fake, &cache, spec)
-            .expect("Lean evaluates the spec without the bounds");
-        let remembered = remembered_without_bounds(&dir);
-        assert_eq!(remembered.len(), 1);
-        assert!(remembered[0]["until"].is_u64(), "{remembered:?}");
+        }
     }
 
-    fn seen_after(fake: &Fake, marks: &[&str]) -> usize {
-        fake.seen
-            .lock()
-            .iter()
-            .filter(|code| marks.iter().any(|mark| code.contains(mark)))
-            .count()
+    #[test]
+    fn a_lean_that_dies_at_the_bounds_is_remembered_for_an_hour_only() {
+        for data in ["timeout", UNAUDITED] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let (spec, fake) = failing_at_the_bounds(&dir, &cache, &failing(data));
+            Sessions::default()
+                .open_spec(&fake, &cache, spec)
+                .expect("Lean evaluates the spec without the bounds");
+            let remembered = remembered_without_bounds(&dir);
+            assert_eq!(remembered.len(), 1);
+            assert!(remembered[0]["until"].is_u64(), "{data}: {remembered:?}");
+        }
+    }
+
+    #[test]
+    fn answers_whose_separation_ran_out_of_time_are_kept_for_an_hour_only() {
+        for (separated, forever) in [
+            (failing("timeout"), false),
+            (failing(UNAUDITED), false),
+            (failing("unknown constant"), true),
+            (evaluating().result.expect("a result"), true),
+        ] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            let fake = Fake {
+                answers: vec![(spec.separation(&["Demo.double"]), separated)],
+                ..evaluating()
+            };
+            let key = spec.answers_key("Demo.double");
+            Sessions::default()
+                .open_spec(&fake, &cache, spec)
+                .expect("Lean evaluates the spec");
+            let entry: Value = cache.load(&key).expect("the answers are cached");
+            assert_eq!(entry["until"].is_null(), forever, "{entry}");
+        }
     }
 
     #[test]
@@ -1497,17 +1516,44 @@ mod comparing {
                 .open_weighed(&fake, &cache, spec)
                 .expect("Lean evaluates the spec without the bounds");
             assert_eq!(fake.entered.lock().iter().max(), Some(&lanes));
-            assert_eq!(seen_after(&fake, &["#formal_mutate "]), 1);
-            let mut names: Vec<_> = fs::read_dir(dir.path().join("cache"))
+            assert_eq!(mutations(&fake), 1);
+            let mut entries: Vec<_> = fs::read_dir(dir.path().join("cache"))
                 .expect("the cache is a directory")
-                .filter_map(|entry| Some(entry.ok()?.file_name()))
+                .filter_map(|entry| {
+                    let entry = entry.ok()?;
+                    Some((entry.file_name(), fs::read_to_string(entry.path()).ok()?))
+                })
                 .collect();
-            names.sort();
-            (names, *fake.calls.lock())
+            entries.sort();
+            (entries, *fake.calls.lock())
         };
         let alone = kept(1);
         assert_eq!(kept(2), alone);
         assert_eq!(kept(3), alone);
+    }
+
+    fn mutations(fake: &Fake) -> usize {
+        fake.seen
+            .lock()
+            .iter()
+            .filter(|code| code.contains("#formal_mutate "))
+            .count()
+    }
+
+    #[test]
+    fn only_a_weighed_session_asks_for_the_mutation() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let fake = evaluating();
+        let cache = cache(&dir);
+        let sessions = Sessions::default();
+        sessions
+            .open_spec(&fake, &cache, lean_spec(&dir))
+            .expect("Lean evaluates the spec");
+        assert_eq!(mutations(&fake), 0);
+        sessions
+            .open_weighed(&fake, &cache, lean_spec(&dir))
+            .expect("Lean evaluates the spec");
+        assert_eq!(mutations(&fake), 1);
     }
 
     #[test]

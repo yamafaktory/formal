@@ -179,7 +179,11 @@ pub fn accepted_key(source: &str) -> String {
 fn lean_answered(alone: &LeanResult) -> bool {
     alone
         .first_error()
-        .is_some_and(|error| error.data != "timeout" && error.data != UNAUDITED)
+        .is_some_and(|error| of_lean(&error.data))
+}
+
+fn of_lean(error: &str) -> bool {
+    error != "timeout" && error != UNAUDITED
 }
 
 /// Why `alone`, Lean's verdict on the spec `source` from the file `spec` that reads `text`,
@@ -463,20 +467,7 @@ impl Session {
     /// Advise on how much the spec pins its compared functions down: the inputs that cannot
     /// tell a changed function from the spec's, the properties that still pass the search with
     /// one, and the operations Lean defines where the code may not. The advice fails nothing.
-    pub fn weigh<V: Verifier>(&mut self, verifier: &V, cache: &ProofCache) {
-        let mutation = self
-            .lean_spec
-            .as_ref()
-            .and_then(|spec| mutate(verifier, cache, spec));
-        self.weigh_with(verifier, cache, mutation);
-    }
-
-    fn weigh_with<V: Verifier>(
-        &mut self,
-        verifier: &V,
-        cache: &ProofCache,
-        mutation: Option<Mutation>,
-    ) {
+    fn weigh<V: Verifier>(&mut self, verifier: &V, cache: &ProofCache, mutation: Option<Mutation>) {
         let (Some(spec), Some(mutation)) = (&self.lean_spec, mutation) else {
             return;
         };
@@ -2085,30 +2076,22 @@ fn weak<V: Verifier>(
         .collect()
 }
 
-/// The inputs of each function `spec` compares, and the spec's answer to each.
-///
-/// The cache answers for a spec text it has seen; Lean evaluates the rest, in
-/// one run. When Lean cannot evaluate a function at the bounds of its `<name>.valid`, `spec`
-/// stops drawing there, and the cache remembers that it did, for an hour when Lean ran out of time.
-///
-/// # Errors
-///
-/// [`CompareError::Evaluation`] when Lean did not print the answers, and
-/// [`CompareError::Unrun`] when formal could not run Lean.
-pub fn evaluate<V: Verifier>(
-    verifier: &V,
-    cache: &ProofCache,
-    spec: &mut LeanSpec,
-) -> Result<Vec<Evaluated>, CompareError> {
-    let answered = answer(verifier, cache, spec)?;
-    Ok(separate(verifier, cache, spec, &answered))
-}
-
 struct Fetched {
     evaluated: Evaluated,
     cached: bool,
 }
 
+/// The inputs of each function `spec` compares, and the spec's answer to each.
+///
+/// The cache answers for a spec text it has seen; Lean evaluates the rest, in
+/// one run. When Lean cannot evaluate a function at the bounds of its `<name>.valid`, `spec`
+/// stops drawing there, and the cache remembers that it did, for an hour when Lean ran out of time
+/// or died.
+///
+/// # Errors
+///
+/// [`CompareError::Evaluation`] when Lean did not print the answers, and
+/// [`CompareError::Unrun`] when formal could not run Lean.
 fn answer<V: Verifier>(
     verifier: &V,
     cache: &ProofCache,
@@ -2161,7 +2144,7 @@ fn answer<V: Verifier>(
 fn settles(error: &CompareError) -> bool {
     match error {
         CompareError::Unrun(_) => false,
-        CompareError::Evaluation(said) => said != "timeout",
+        CompareError::Evaluation(said) => of_lean(said),
         _ => true,
     }
 }
@@ -2199,12 +2182,12 @@ fn answers<V: Verifier>(
         .compared
         .iter()
         .map(|compared| {
-            cache
-                .load::<Evaluated>(&spec.answers_key(&compared.function))
-                .map(|evaluated| Evaluated {
+            fresh::<Evaluated>(cache, &spec.answers_key(&compared.function)).map(|evaluated| {
+                Evaluated {
                     code: compared.code.clone(),
                     ..evaluated
-                })
+                }
+            })
         })
         .collect();
     let missing: Vec<&Compared> = spec
@@ -2243,13 +2226,14 @@ fn separate<V: Verifier>(
         .map(|answered| answered.evaluated.function.as_str())
         .filter(|function| mutable.contains(function))
         .collect();
-    let said = if separable.is_empty() {
-        Vec::new()
-    } else {
-        verifier
-            .verify(&spec.separation(&separable), Some(SEPARATION_TIMEOUT))
-            .printed()
-    };
+    let separation = (!separable.is_empty())
+        .then(|| verifier.verify(&spec.separation(&separable), Some(SEPARATION_TIMEOUT)));
+    let by_lean = separation
+        .as_ref()
+        .is_none_or(|result| result.success || lean_answered(result));
+    let said = separation
+        .map(|result| result.printed())
+        .unwrap_or_default();
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
     answered
         .iter()
@@ -2265,8 +2249,15 @@ fn separate<V: Verifier>(
                 }
                 evaluated.same = Some(separated.same);
             }
-            cache.save(&spec.answers_key(&evaluated.function), &evaluated);
-            evaluated
+            let key = spec.answers_key(&evaluated.function);
+            kept(
+                cache,
+                &key,
+                Settled {
+                    found: evaluated,
+                    by_lean,
+                },
+            )
         })
         .collect()
 }
@@ -2504,7 +2495,7 @@ impl Sessions {
         self.open_lean(verifier, cache, spec, false)
     }
 
-    /// The same, with the advice [`Session::weigh`] gives.
+    /// The same, with advice on how much the spec pins its compared functions down.
     ///
     /// # Errors
     ///
@@ -2603,7 +2594,7 @@ impl Sessions {
             )),
         );
         if let Ok(mut session) = session.lock() {
-            session.weigh_with(verifier, cache, mutation);
+            session.weigh(verifier, cache, mutation);
         }
         Ok(session)
     }
