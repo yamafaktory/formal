@@ -26,6 +26,7 @@ def convert(path):
             to = int(message["to"])
             action = {"grant": {"v": node, "c": to, "t": message["term"]}}
             del record["vote"]
+            record["granted"] = [[node, [[to, [[message["term"], True]]]]]]
         elif e["name"] == "ReceiveRequestVoteResponse" and not message["reject"]:
             votes = received.setdefault((node, message["term"]), [])
             if int(message["from"]) not in votes:
@@ -61,10 +62,7 @@ for path in sys.argv[2:]:
     if steps is None:
         print("left out, the cluster changes:", name)
         continue
-    try:
-        traces.append(merged(steps))
-        names.append(name)
-    except ValueError as error:
-        print(name, error)
+    traces.append(merged(steps))
+    names.append(name)
 json.dump(traces, open(sys.argv[1], "w"))
 print(len(traces), "traces,", sum(map(len, traces)), "steps:", ", ".join(names))
