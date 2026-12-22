@@ -499,7 +499,9 @@ Otherwise the learner runs on a copy of the spec that defines the kept ones and 
 Each set of clauses it chooses is checked with them. Like the learned clauses, they go into the
 proof and never into the spec.
 `FormalGround.majorities_meet`
-states that two majorities of distinct nodes meet, and the closing chain hands it to `grind`.
+states that two majorities of the nodes below `n` meet, and `majorities_meet_in` states it for the
+nodes of any list. The closing chain hands both to `grind`. `tests/fixtures/etcd_raft/` needs the
+second one, and `spec_sessions.rs` holds it to the traces of a real system.
 `FormalLearn` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,

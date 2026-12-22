@@ -28,6 +28,8 @@ use formal_service::{
         CompareError,
         Origin,
         Sessions,
+        Step,
+        check_traces,
         dead_ends,
         rejection,
     },
@@ -888,6 +890,45 @@ fn a_replayed_machine_with_text_in_its_state_and_an_unrelated_type_still_opens()
 }
 
 const CYCLE: &str = "namespace Cycle\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨if s.count = 2 then 0 else s.count + 1⟩\n  | .reset => ⟨0⟩\n\ndef count_at_most_two : State → Prop := fun s => s.count ≤ 2\n\ndef count_is_not_five : State → Prop := fun s => s.count ≠ 5\n\nend Cycle\n";
+
+#[test]
+fn the_election_of_etcd_is_proved_and_allows_the_recorded_traces_alone() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let dir = TempDir::new().expect("a temporary directory");
+    let fixture = repository().join("tests/fixtures/etcd_raft");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let spec = load(&fixture.join("EtcdElection.lean"));
+    let traces = |name: &str| -> Vec<Vec<Step>> {
+        let text = fs::read_to_string(fixture.join(name)).expect("readable");
+        serde_json::from_str(&text).expect("the traces parse")
+    };
+    let real = check_traces(&runner, &cache, &spec, &traces("traces.json")).expect("checked");
+    assert_eq!(real.allowed, (0..17).collect::<Vec<_>>(), "{real:?}");
+    assert_eq!(real.total(), 17);
+    let wrong = check_traces(&runner, &cache, &spec, &traces("wrong.json")).expect("checked");
+    assert_eq!(wrong.departed.len(), 5, "{wrong:?}");
+    assert_eq!(wrong.total(), 5);
+
+    let session = Sessions::default()
+        .open_spec(&runner, &cache, spec)
+        .expect("the spec compares nothing");
+    let mut session = session.lock().expect("a fresh session");
+    let ids: Vec<String> = ["voter", "unique", "backed", "one_leader"]
+        .map(|name| format!("EtcdElection.{name}.always"))
+        .to_vec();
+    session.prove(&Checker::new(&runner, table), &cache, &ids);
+    for id in &ids {
+        assert!(
+            session.verified.contains_key(id.as_str()),
+            "{id} is not proved"
+        );
+    }
+}
 
 #[test]
 fn an_unproved_invariant_comes_with_a_step_that_really_breaks_it() {

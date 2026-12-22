@@ -340,6 +340,10 @@ figcaption {
   font-size: 0.92rem;
 }
 
+.note.wide {
+  grid-column: 1 / -1;
+}
+
 .scroll {
   overflow-x: auto;
 }
