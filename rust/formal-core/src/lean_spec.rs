@@ -25,7 +25,7 @@ use crate::{
         imports,
         key_text,
         names_code,
-        runs_code,
+        screened,
         without_comments,
         without_strings,
     },
@@ -2749,7 +2749,7 @@ fn visit(
             import: import.module.clone(),
             path: imported.clone(),
         })?;
-        if let Some(found) = runs_code(&imported_text) {
+        if let Some(found) = screened(&imported_text) {
             return Err(SpecError::RunsCode {
                 path: imported,
                 found,
@@ -2855,7 +2855,7 @@ impl LeanSpec {
     }
 
     fn parse(path: &Path, text: &str) -> Result<Self, SpecError> {
-        if let Some(found) = runs_code(text) {
+        if let Some(found) = screened(text) {
             return Err(SpecError::RunsCode {
                 path: path.to_path_buf(),
                 found,
@@ -4344,8 +4344,13 @@ impl LeanSpec {
         lines.extend(aid.map(str::to_string));
         lines.extend(self.derived(scope));
         lines.extend(self.sampled.iter().map(|sampled| {
+            let unsampled = if scope.is_empty() {
+                String::new()
+            } else {
+                format!("#formal_unsampled {namespace}.{sampled} ")
+            };
             format!(
-                "open {namespace} in instance (priority := high) : Plausible.Arbitrary {sampled} := \
+                "{unsampled}open {namespace} in instance (priority := high) : Plausible.Arbitrary {sampled} := \
                  ⟨FormalRefute.withSamples {namespace}.{sampled}.samples⟩"
             )
         }));
@@ -4360,6 +4365,12 @@ impl LeanSpec {
             bare: true,
             ..self.clone()
         }
+    }
+
+    /// Whether this is what [`LeanSpec::bare`] gives.
+    #[must_use]
+    pub fn is_bare(&self) -> bool {
+        self.bare
     }
 
     fn search_prelude(&self, extra: &[&str]) -> Vec<String> {

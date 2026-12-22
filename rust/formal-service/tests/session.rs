@@ -2245,21 +2245,67 @@ mod searching {
     }
 
     #[test]
-    fn a_search_where_lean_died_is_said_and_run_again() {
+    fn a_search_where_lean_died_is_said_and_run_again_only_after_an_hour() {
+        for (said, again) in [(None, 2), (Some(UNAUDITED), 0)] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let spec = lean_spec(&dir);
+            for runs in [2, again] {
+                let fake = ending(said, Duration::ZERO);
+                let found = search(&fake, &cache, &spec);
+                assert_eq!(found.unsearched.len(), spec.properties.len());
+                assert!(
+                    found
+                        .unsearched
+                        .iter()
+                        .all(|lost| lost.why == NoAnswer::Silent)
+                );
+                assert_eq!(fake.seen.lock().len(), runs);
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_that_dies_partway_keeps_its_answers_and_asks_only_for_the_rest() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);
         let spec = lean_spec(&dir);
-        for said in [None, Some(UNAUDITED)] {
-            let fake = ending(said, Duration::ZERO);
-            let found = search(&fake, &cache, &spec);
-            assert!(
-                found
-                    .unsearched
-                    .iter()
-                    .all(|lost| lost.why == NoAnswer::Silent)
-            );
-            assert_eq!(fake.seen.lock().len(), 2);
-        }
+        let mut early = answering(&spec, &[("Demo.double_odd", FOUND)])
+            .result
+            .expect("the run ends");
+        early.errors = [FOUND, UNAUDITED]
+            .map(|data| LeanError {
+                severity: "error".to_string(),
+                data: data.to_string(),
+                ..LeanError::default()
+            })
+            .to_vec();
+        let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+        let rest = spec.bare().search(&["Demo.double_mono"]);
+        let found = json!({
+            "severity": "error",
+            "data": FOUND,
+            "pos": { "line": rest.lines[0].1, "column": 0 },
+        });
+        let fake = Fake {
+            answers: vec![
+                (spec.search(&ids).lean_code, early),
+                (
+                    rest.lean_code,
+                    LeanResult {
+                        output: found.to_string(),
+                        ..LeanResult::default()
+                    },
+                ),
+            ],
+            ..Fake::default()
+        };
+        let refuted: Vec<String> = search(&fake, &cache, &spec)
+            .refuted
+            .into_iter()
+            .map(|refuted| refuted.id)
+            .collect();
+        assert_eq!(refuted, ids);
     }
 
     #[test]

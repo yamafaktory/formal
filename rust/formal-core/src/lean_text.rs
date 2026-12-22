@@ -103,6 +103,22 @@ pub fn runs_code(lean_code: &str) -> Option<String> {
         .map(|found| found.as_str().to_string())
 }
 
+fn own_command_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"#\s*formal_\w*").expect("the pattern is a literal"))
+}
+
+/// What formal refuses in a proof or a spec: anything that [`runs_code`], and any command of
+/// formal's own, which could keep Lean from reading the command after it.
+#[must_use]
+pub fn screened(lean_code: &str) -> Option<String> {
+    runs_code(lean_code).or_else(|| {
+        own_command_pattern()
+            .find(&blank_comments(lean_code))
+            .map(|found| found.as_str().to_string())
+    })
+}
+
 pub(crate) fn names_code(text: &str) -> bool {
     runs_code_pattern().is_match(text)
 }
@@ -493,6 +509,25 @@ mod tests {
             .filter(|code| runs_code(code).is_none() && blank_comments(code).contains("#eval"))
             .collect();
         assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn each_command_of_formal_is_refused_in_a_proof() {
+        for command in [
+            "#formal_direct a b example : (1 : Nat) = 2 := by decide",
+            "#formal_unsampled a example : (1 : Nat) = 2 := by decide",
+            "#formal_missing deriving instance Repr for T",
+            "#formal_searchable",
+            "#formal_holds \"P.a\"",
+        ] {
+            let code = format!("import FormalSearch\n\n{command}\n\ntheorem ok : True := trivial");
+            let named = command.split(' ').next();
+            assert_eq!(screened(&code).as_deref(), named, "{code}");
+            assert_eq!(
+                screened(&format!("-- {command}\ntheorem ok : True := trivial")),
+                None
+            );
+        }
     }
 
     #[test]

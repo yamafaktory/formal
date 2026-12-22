@@ -915,6 +915,34 @@ fn a_search_keeps_the_generators_of_the_spec_and_ends_on_each_recursion() {
             "namespace OptTrue\n\nstructure Node where\n  val : Nat\n  next : Option Node\n\ndef Node.len : Node → Nat\n  | ⟨_, none⟩ => 1\n  | ⟨_, some n⟩ => n.len + 1\n\ndef positive : Prop := ∀ n : Node, 0 < n.len\ndef rare : Prop := ∀ n : Node, n.len = 3 → n.val < 9\n\nend OptTrue\n",
             "OptTrue.rare",
         ),
+        (
+            "namespace Eq2\n\nstructure Pair where\n  a : Nat\n  b : Nat\n\ndef Pair.swap (p : Pair) : Pair := ⟨p.b, p.a⟩\n\ndef swap_same : Prop := ∀ p : Pair, p.swap = p\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n\ndef Tree.mirror : Tree → Tree\n  | .leaf => .leaf\n  | .node l n r => .node r.mirror n l.mirror\n\ndef mirror_same : Prop := ∀ t : Tree, t.mirror = t\n\nend Eq2\n",
+            "Eq2.swap_same",
+        ),
+        (
+            "namespace Eq2\n\nstructure Pair where\n  a : Nat\n  b : Nat\n\ndef Pair.swap (p : Pair) : Pair := ⟨p.b, p.a⟩\n\ndef swap_same : Prop := ∀ p : Pair, p.swap = p\n\ninductive Tree where\n  | leaf\n  | node (l : Tree) (n : Nat) (r : Tree)\n\ndef Tree.mirror : Tree → Tree\n  | .leaf => .leaf\n  | .node l n r => .node r.mirror n l.mirror\n\ndef mirror_same : Prop := ∀ t : Tree, t.mirror = t\n\nend Eq2\n",
+            "Eq2.mirror_same",
+        ),
+        (
+            "namespace Enumb\n\ninductive Action where\n  | c0\n  | c1\n  | c2\n  | c3\n  | c4\n  | c5\n  | c6\n  | c7\n  | c8\n  | c9\n  | c10\n  | c11\n  | c12\n  | c13\n\nstructure Store where\n  held : Nat → Bool\n\ndef Store.owner (s : Store) : Bool := s.held 77\n\ndef Store.other (s : Store) : Bool := s.held 78\n\ndef wrong : Prop := ∀ s : Store, s.owner = s.other\n\nend Enumb\n",
+            "Enumb.wrong",
+        ),
+        (
+            "namespace Big4\n\ninductive Go where\n  | stop\n  | go (f g : Nat → Nat → Nat → Go)\n\ndef Go.stops : Go → Bool\n  | .stop => true\n  | .go .. => false\n\ndef near (n : Nat) : Bool := n ∈ [10, 20, 30, 40]\n\ndef wrong : Prop := ∀ g : Go, g.stops = true\n\nend Big4\n",
+            "Big4.wrong",
+        ),
+        (
+            "namespace Abbr\n\nabbrev Table (α : Type) := Nat → Nat → α\n\ninductive Go where\n  | stop\n  | go (f : Table Go)\n\ndef Go.stops : Go → Bool\n  | .stop => true\n  | .go .. => false\n\ndef wrong : Prop := ∀ g : Go, g.stops = true\n\ndef other : Prop := ∀ g : Go, g.stops = g.stops\n\ndef small : Prop := ∀ n : Nat, n < 5\n\nend Abbr\n",
+            "Abbr.wrong",
+        ),
+        (
+            "namespace Call\n\ndef a1 (n : Nat) : Prop := n < 5\ndef e (n : Nat) : Prop := a1 n\ndef d (n : Nat) : Prop := e n\ndef c (n : Nat) : Prop := d n\ndef b (n : Nat) : Prop := c n\ndef a (n : Nat) : Prop := b n\n\ndef wrong : Prop := ∀ n : Nat, a n\n\nend Call\n",
+            "Call.wrong",
+        ),
+        (
+            "namespace Samp\n\nstructure Req where\n  path : Nat\n  body : Nat\n\ndef Req.samples : List Req := [⟨7123, 9456⟩]\n\nstructure Box where\n  req : Req\n  tag : Nat\n\ndef direct : Prop := ∀ r : Req, r.path ≠ 7000 + 123\n\ndef boxed : Prop := ∀ b : Box, b.req.path ≠ 7000 + 123\n\nend Samp\n",
+            "Samp.boxed",
+        ),
     ] {
         let refuted = refuted_by_the_search(&runner, text);
         assert!(refuted.contains(&wrong.to_string()), "{wrong}: {refuted:?}");

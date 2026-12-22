@@ -73,7 +73,7 @@ use formal_core::{
     },
     lean_text::{
         key_text,
-        runs_code,
+        screened,
     },
     proof_cache::sha256_hex,
     property::{
@@ -1130,11 +1130,19 @@ pub enum NoAnswer {
 
 impl NoAnswer {
     fn of(result: &LeanResult) -> Self {
-        match result.first_error() {
-            Some(error) if error.data == "timeout" => Self::Time,
-            Some(error) if error.data != UNAUDITED => Self::Error(sentence(&error.data)),
-            _ => Self::Silent,
+        let named = |data: &str| result.errors.iter().any(|error| error.data == data);
+        if named("timeout") {
+            return Self::Time;
         }
+        if named(UNAUDITED) {
+            return Self::Silent;
+        }
+        result
+            .errors
+            .iter()
+            .map(|error| sentence(&error.data))
+            .find(|said| !said.is_empty())
+            .map_or(Self::Silent, Self::Error)
     }
 }
 
@@ -1885,42 +1893,12 @@ pub fn search<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) ->
     answer
 }
 
-struct Searched {
-    search: Search,
-    result: LeanResult,
-    lost: NoAnswer,
-    bare: bool,
-}
-
-/// What Lean says to the file `search` builds, and why the first run left some searches without an
-/// answer. A run that ends at the time limit or dies answers none, so the bare spec then gets one.
-fn run_search<V: Verifier>(
-    verifier: &V,
-    spec: &LeanSpec,
-    build: impl Fn(&LeanSpec) -> Search,
-) -> Searched {
-    let search = build(spec);
-    let result = verifier.verify(&search.lean_code, None);
-    let lost = NoAnswer::of(&result);
-    let died = lost == NoAnswer::Silent
-        && read_search(&search, &result.said())
-            .iter()
-            .all(|answer| *answer == Answer::Silent);
-    if lost != NoAnswer::Time && !died {
-        return Searched {
-            search,
-            result,
-            lost,
-            bare: false,
-        };
-    }
-    let search = build(&spec.bare());
-    Searched {
-        result: verifier.verify(&search.lean_code, None),
-        search,
-        lost,
-        bare: true,
-    }
+/// Whether `result` ended before Lean read the whole file, so that a search without an answer gets
+/// a run on the bare spec.
+fn cut_short(result: &LeanResult, answers: &[Answer]) -> bool {
+    NoAnswer::of(result) == NoAnswer::Time
+        || result.errors.iter().any(|error| error.data == UNAUDITED)
+        || answers.iter().all(|answer| *answer == Answer::Silent)
 }
 
 /// The answer of each search under `keys`, from the cache or from one Lean run of the file
@@ -1939,30 +1917,47 @@ fn searched<V: Verifier>(
         keys.join(",")
     ));
     let mut found: Vec<Option<Answer>> = keys.iter().map(|key| cache.load(key)).collect();
-    if fresh::<Vec<String>>(cache, &late).is_some() {
-        return (found, NoAnswer::Time);
+    if let Some(lost) = fresh::<bool>(cache, &late) {
+        return (
+            found,
+            if lost {
+                NoAnswer::Time
+            } else {
+                NoAnswer::Silent
+            },
+        );
     }
-    let missing: Vec<usize> = (0..keys.len()).filter(|&at| found[at].is_none()).collect();
-    if missing.is_empty() {
+    let run = |spec: &LeanSpec, found: &mut Vec<Option<Answer>>| {
+        let missing: Vec<usize> = (0..keys.len()).filter(|&at| found[at].is_none()).collect();
+        if missing.is_empty() {
+            return (LeanResult::default(), Vec::new());
+        }
+        let search = search(spec, &missing);
+        let result = verifier.verify(&search.lean_code, None);
+        let answers = read_search(&search, &result.said());
+        for (at, answer) in missing.into_iter().zip(&answers) {
+            let untested = matches!(answer, Answer::Untested { .. });
+            if *answer != Answer::Silent && !(spec.is_bare() && untested) {
+                cache.save(&keys[at], answer);
+                found[at] = Some(answer.clone());
+            }
+        }
+        (result, answers)
+    };
+    if found.iter().all(Option::is_some) {
         return (found, NoAnswer::Silent);
     }
-    let Searched {
-        search,
-        result,
-        lost,
-        bare,
-    } = run_search(verifier, spec, |spec| search(spec, &missing));
-    if lost == NoAnswer::Time {
-        unsettled(cache, &late);
-    }
-    for (at, answer) in missing
-        .into_iter()
-        .zip(read_search(&search, &result.said()))
-    {
-        if answer != Answer::Silent && !(bare && matches!(answer, Answer::Untested { .. })) {
-            cache.save(&keys[at], &answer);
-            found[at] = Some(answer);
+    let (result, answers) = run(spec, &mut found);
+    let lost = NoAnswer::of(&result);
+    if cut_short(&result, &answers) {
+        if !result.errors.is_empty() {
+            let entry = Settled {
+                found: lost == NoAnswer::Time,
+                by_lean: false,
+            };
+            kept(cache, &late, entry);
         }
+        run(&spec.bare(), &mut found);
     }
     (found, lost)
 }
@@ -2010,7 +2005,7 @@ pub fn dead_ends<V: Verifier>(
         let unsolved = unsolved(&error);
         let count = unsolved.len();
         for (at, goal) in unsolved.into_iter().enumerate() {
-            if runs_code(&goal.proposition).is_some() {
+            if screened(&goal.proposition).is_some() {
                 continue;
             }
             let name = match goal.case {
@@ -2146,13 +2141,15 @@ fn weak<V: Verifier>(
     let aided = spec.weak_search(&pairs, standing).lean_code;
     let key = versioned(spec, "weak", &format!("{AID_SOURCE}\n{aided}"));
     let passed: Vec<String> = remembered(cache, &key, || {
-        let Searched {
-            search,
-            result,
-            bare,
-            ..
-        } = run_search(verifier, spec, |spec| spec.weak_search(&pairs, standing));
-        let read = read_search(&search, &result.said());
+        let run = |spec: &LeanSpec| {
+            let search = spec.weak_search(&pairs, standing);
+            let result = verifier.verify(&search.lean_code, None);
+            let read = read_search(&search, &result.said());
+            (search, result, read)
+        };
+        let aided = run(spec);
+        let bare = cut_short(&aided.1, &aided.2);
+        let (search, result, read) = if bare { run(&spec.bare()) } else { aided };
         let by_lean =
             !bare && (answered(&result) || read.iter().any(|answer| *answer != Answer::Silent));
         let erred: Vec<u32> = result

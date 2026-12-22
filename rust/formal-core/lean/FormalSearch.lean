@@ -27,7 +27,8 @@ def mentions (type : Expr) (names : List Name) : Bool :=
 
 def fieldsOf (ctor : Name) : MetaM (Array Expr) := do
   forallTelescope (← getConstInfoCtor ctor).type fun fields _ =>
-    fields.mapM fun field => inferType field
+    fields.mapM fun field => do
+      withReducible <| reduce (← inferType field) (explicitOnly := false) (skipTypes := false)
 
 partial def nesting (known : NameMap Nat) (type : Expr) : Nat :=
   match type.getAppFn.constName? with
@@ -121,7 +122,8 @@ def grow (info : InductiveVal) (keys : Nat) : CommandElabM Unit := do
     let each ← made.mapM fun ctor => return (← fieldsOf ctor).map (spread keys all)
     return (each.map fun fields => fields.foldl (· + ·) 0).foldl max 1
   let width := widths.foldl max 1
-  let levels := quote ((List.range (if nested then 5 else 7)).filter (width ^ · ≤ 1000)).length.pred
+  let fits := (List.range (if nested then 5 else 7)).filter fun n => n < 2 || width ^ n ≤ 1000
+  let levels := quote fits.length.pred
   for type in all do
     elabCommand (← `(instance : $(mkIdent `Plausible.Arbitrary) $(mkCIdent type) :=
       ⟨$(mkIdent `Plausible.Gen.getSize) >>= fun size =>
@@ -148,6 +150,21 @@ def print (all : List Name) : CommandElabM Unit := do
     elabCommand (← `(instance : Repr $(mkCIdent type) := ⟨fun x _ => $(shown type) x⟩))
 
 open Command in
+def sample (type : Name) : CommandElabM Unit := do
+  let samples := type ++ `samples
+  let named := type ++ `formalSampled
+  if (← getEnv).contains named || !(← getEnv).contains samples then return
+  if ← has `Plausible.Arbitrary type then
+    discard <| attempt do elabCommand (← `(instance (priority := high)
+      $(mkIdent (rootNamespace ++ named)):ident :
+        $(mkIdent `Plausible.Arbitrary) $(mkCIdent type) :=
+      ⟨$(mkIdent `FormalRefute.withSamples) $(mkCIdent samples)⟩))
+
+open Command in
+elab "#formal_unsampled " type:ident command:command : command => do
+  unless (← getEnv).contains (type.getId ++ `formalSampled) do elabCommand command
+
+open Command in
 def draw (info : InductiveVal) (nests keys : Nat) : CommandElabM Bool := do
   let type := info.name
   let arbitrary := `Plausible.Arbitrary
@@ -158,8 +175,8 @@ def draw (info : InductiveVal) (nests keys : Nat) : CommandElabM Bool := do
       let each := (info.ctors.map fun ctor => (⟨(mkCIdent ctor).raw⟩ : Term)).toArray
       found := (← attempt do elabCommand (← `(instance : $(mkIdent `FormalRefute.Keys)
         $(mkCIdent type) := ⟨[$each,*], none⟩))) || found
-      unless ← has ``DecidableEq type do
-        discard <| attempt (derive [type] ``DecidableEq)
+  unless ← has ``DecidableEq type do
+    found := (← attempt (derive [type] ``DecidableEq)) || found
   unless ← has ``Repr type do
     let unprinted ← info.all.filterM fun other => return !(← has ``Repr other)
     found := (← attempt (derive unprinted ``Repr) <||> attempt (print unprinted)) || found
@@ -203,8 +220,15 @@ open Command in
 elab "#formal_missing " "deriving " "instance " cls:ident " for " type:ident : command => do
   unless ← has cls.getId type.getId do discard <| attempt (derive [type.getId] cls.getId)
 
-def written (name : Name) : Bool :=
-  !name.components.any fun part => part.toString.startsWith "instRepr"
+open Command in
+def written (types : Array InductiveVal) (name : Name) : CommandElabM Bool := do
+  let some at_ ← findDeclarationRanges? name | return false
+  if name.components.any fun part => part.toString.startsWith "instRepr" then return false
+  for info in types do
+    if let some whole ← findDeclarationRanges? info.name then
+      if !at_.range.pos.lt whole.range.pos && !whole.range.endPos.lt at_.range.endPos then
+        return false
+  return true
 
 partial def numerals (e : Expr) (found : Array Nat) : Array Nat :=
   match e with
@@ -220,31 +244,38 @@ elab "#formal_searchable" : command =>
     withScope (fun scope => { scope with opts := scope.opts.setBool `Elab.async false }) do
   let names ← ownNames
   let env ← getEnv
-  let named := (names.foldl (init := #[]) fun found name => match env.find? name with
-    | some (.defnInfo info) => if written name then numerals info.value found else found
-    | _ => found).extract 0 8
-  let keys := [0, 1, 2, 3] ++ named.toList
-  let other := keys.foldl max 0 + 1
-  discard <| attempt do elabCommand (← `(instance (priority := high) :
-    $(mkIdent `FormalRefute.Keys) Nat := ⟨$(quote keys), some $(quote other)⟩))
   let types := names.filterMap fun name => match env.find? name with
     | some (.inductInfo info) =>
       if info.numParams == 0 && info.numIndices == 0 && info.type.isSort && !info.type.isProp
       then some info else none
     | _ => none
+  let mut read : Array Nat := #[]
+  for name in names do
+    if let some (.defnInfo info) := env.find? name then
+      if ← written types name then
+        read := numerals info.value read
+  let named := read.extract 0 8
+  let keys := [0, 1, 2, 3] ++ named.toList
+  let other := keys.foldl max 0 + 1
+  discard <| attempt do elabCommand (← `(instance (priority := high) :
+    $(mkIdent `FormalRefute.Keys) Nat := ⟨$(quote keys), some $(quote other)⟩))
+  let held ← types.mapM fun info => return (info, ←
+    liftTermElabM (info.ctors.mapM fun ctor => fieldsOf ctor))
+  let mut nests : NameMap Nat := {}
+  for _ in types do
+    let before := nests.toList
+    for (info, fields) in held do
+      let most := fields.foldl (fun most (each : Array Expr) =>
+        (each.map (nesting nests)).foldl max most) 0
+      nests := nests.insert info.name (if info.numNested != 0 then 3 else min most 9)
+    if nests.toList == before then break
   for _ in types do
     let mut found := false
-    let mut nests : NameMap Nat := {}
-    for _ in [0:4] do
-      for info in types do
-        let fields ← liftTermElabM <| info.ctors.mapM fun ctor => fieldsOf ctor
-        let most := fields.foldl (fun most (each : Array Expr) =>
-          (each.map (nesting nests)).foldl max most) 0
-        nests := nests.insert info.name (if info.numNested != 0 then 3 else min most 9)
     for info in types do
       if ← draw info ((nests.find? info.name).getD 0) (keys.length + 1) then found := true
+      sample info.name
     unless found do break
-  for _ in [0:4] do
+  for _ in names do
     let mut found := false
     for name in names do
       let some (.defnInfo info) := env.find? name | continue
@@ -268,7 +299,7 @@ partial def reaches (env : Environment) (f : Name) (seen : NameSet) : List Name 
 open Command in
 elab "#formal_direct " f:ident p:ident command:command : command => do
   let env ← getEnv
-  let some value := (env.find? p.getId).bind (·.value?) | return
+  let some value := (env.find? p.getId).bind (·.value?) | throwError "unknown {p.getId}"
   let others := value.getUsedConstants.toList.filter (· != f.getId)
   if reaches env f.getId {} others then
     throwError "{p.getId} also reaches {f.getId} through another definition"
