@@ -19,7 +19,7 @@ abbrev Show (α : Type) := α → Option Json → Except String Json
 
 structure View (α : Type) where
   json : Show α
-  keep : α → BaseIO α
+  keep : α → ST Unit α
 
 structure Part (α : Type) where
   name : String
@@ -30,11 +30,15 @@ def plain {α : Type} [ToJson α] : View α where
   json value _ := pure (toJson value)
   keep := pure
 
-abbrev Table (α β : Type) := IO.Ref (Std.HashMap String (List (α × β)))
+abbrev Table (α β : Type) := ST.Ref Unit (Std.HashMap String (List (α × β)))
 
-unsafe def lookupUnsafe {α β : Type} [ToJson α] [DecidableEq α] (keep : β → BaseIO β)
+def run {α : Type} (action : ST Unit α) : α :=
+  match action (ST.Internal.Void.mk ()) with
+  | .mk value _ => value
+
+def recalled {α β : Type} [ToJson α] [DecidableEq α] (keep : β → ST Unit β)
     (table : Table α β) (f : α → β) (x : α) : β :=
-  unsafeBaseIO do
+  run do
     let key := (toJson x).compress
     let seen := (← table.get).getD key []
     if let some (_, y) := seen.find? (·.1 = x) then return y
@@ -42,20 +46,20 @@ unsafe def lookupUnsafe {α β : Type} [ToJson α] [DecidableEq α] (keep : β �
     table.modify fun kept => kept.insert key ((x, y) :: kept.getD key [])
     return y
 
-@[implemented_by lookupUnsafe]
-def lookup {α β : Type} [ToJson α] [DecidableEq α] (_keep : β → BaseIO β)
+@[implemented_by recalled]
+def lookup {α β : Type} [ToJson α] [DecidableEq α] (_keep : β → ST Unit β)
     (_table : Table α β) (f : α → β) (x : α) : β :=
   f x
 
 def tabled {α β : Type} [ToJson α] [DecidableEq α] (value : View β) (f : α → β) :
-    BaseIO (α → β) := do
-  let table ← IO.mkRef {}
+    ST Unit (α → β) := do
+  let table ← ST.mkRef {}
   return lookup value.keep table f
 
-def untabled {α : Type} (value : α) : BaseIO α := pure value
+def untabled {α : Type} (value : α) : ST Unit α := pure value
 
 def pointwise {α β : Type} [FromJson α] [ToJson α] (path : String)
-    (keep : (α → β) → BaseIO (α → β)) (value : View β) : View (α → β) where
+    (keep : (α → β) → ST Unit (α → β)) (value : View β) : View (α → β) where
   keep := keep
   json f recorded := do
     let path := if path.isEmpty then "the state" else path
@@ -84,7 +88,7 @@ def both {α β : Type} (first : View α) (second : View β) : View (α × β) w
 def along {α β : Type} (name : String) (optional : Bool) (get : α → β) (part : View β) : Part α :=
   ⟨name, optional, fun value => part.json (get value)⟩
 
-def structured {α : Type} (parts : List (Part α)) (keep : α → BaseIO α) : View α where
+def structured {α : Type} (parts : List (Part α)) (keep : α → ST Unit α) : View α where
   keep := keep
   json value recorded := do
     let shown ← parts.mapM fun part => do
@@ -157,7 +161,7 @@ partial def fieldwise (whole : Expr) (name : Name) (path : String)
 partial def keeping (whole : Expr) (held : Array (Name × Expr)) : TermElabM Expr := do
   let idle ← mkAppOptM ``untabled #[whole]
   if held.isEmpty then return idle
-  let expected ← mkArrow whole (← mkAppM ``BaseIO #[whole])
+  let expected ← mkArrow whole (← mkAppM ``ST #[mkConst ``Unit, whole])
   let fields := held.map fun (field, _) => mkIdent field
   let values ← held.mapM fun _ => return mkIdent (← mkFreshUserName `kept)
   let state := mkIdent (← mkFreshUserName `state)
@@ -192,8 +196,8 @@ elab "#formal_try " command:command : command => do
   catch _ => pure true
   if failed then set before else modify ({ · with messages := before.messages })
 
-def states {σ α : Type} (keep : σ → BaseIO σ) (init : σ) (step : σ → α → σ)
-    (actions : List α) : BaseIO (Array σ) := do
+def states {σ α : Type} (keep : σ → ST Unit σ) (init : σ) (step : σ → α → σ)
+    (actions : List α) : ST Unit (Array σ) := do
   let mut state := init
   let mut reached := #[]
   for action in actions do
@@ -206,7 +210,7 @@ def report {σ α : Type} [FromJson α] (view : View σ) (init : σ) (step : σ 
   let answer ← match Json.parse actions >>= fromJson? (α := List α) with
     | .error e => pure ("unread", Json.str e)
     | .ok actions =>
-      let reached ← states view.keep init step actions
+      let reached := run (states view.keep init step actions)
       let shown := do
         let recorded ← Json.parse recorded >>= (·.getArr?)
         (reached.zip recorded).mapM fun (state, (step : Json)) =>
