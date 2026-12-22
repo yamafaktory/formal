@@ -498,7 +498,11 @@ a reason.
 with Plausible, one property per line, and reads Lean's answer on that line. The file
 defines a `Testable` instance for `∀ x ∈ l`, and draws half of the values of each type
 the spec lists `<Type>.samples` for from that list. formal runs it when the session
-opens and caches each answer Lean gave. A refuted property stays work. `read_search` counts only
+opens and caches each answer Lean gave. A refuted property stays work. `searchable` adds what lets
+Lean test a property: a generator for each type the spec defines, and `[reducible]` on each
+condition it defines, so that Lean finds how to decide it. `SEARCH_HELPERS` decides
+`∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …` and `∀ t, b ≠ a :: t`, with proofs.
+`formal-lean/tests/spec.rs` requires a search of each property in `spec/`. `read_search` counts only
 Plausible's own wording as "nothing found". Any other text on the line is `Answer::Untested`. That,
 a run at its time limit and a Lean that died reach `Session::unsearched` with a `NoAnswer`. A run
 at its limit is not tried again for an hour under the same `LEAN_TIMEOUT`. The search of the goals

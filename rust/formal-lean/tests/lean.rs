@@ -833,6 +833,28 @@ fn a_step_without_an_action_gets_one_that_explains_the_log() {
     assert!(matches!(read[2], Traced::TooMany(_)), "{:?}", read[2]);
 }
 
+#[test]
+fn a_search_decides_a_split_of_a_list_and_a_list_that_does_not_start_with_a_value() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let text = "namespace Cut\n\ndef all (l : List Nat) : Prop := ∀ x ∈ l, x < 1000000\n\ndef suffix : Prop := ∀ s : List Nat, ∃ z, s = s.take 1 ++ z ∧ all z\n\ndef suffix_wrong : Prop := ∀ s : List Nat, ∃ z, s = s.take 1 ++ z ∧ z = []\n\ndef around : Prop := ∀ s : List Nat, ∃ x z, s = x ++ (s.drop 1).take 1 ++ z ∧ x.length ≤ 1 ∧ all z\n\ndef around_wrong : Prop := ∀ s : List Nat, ∃ x z, s = x ++ s.take 1 ++ z ∧ z = []\n\ndef start : Prop := ∀ b : List Nat, (∀ t, b ≠ 0 :: t) → b.head? ≠ some 0\n\ndef start_wrong : Prop := ∀ b : List Nat, (∀ t, b ≠ 0 :: t) → b = []\n\nend Cut\n";
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Cut.lean");
+    fs::write(&path, text).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let ids: Vec<&str> = spec.properties.iter().map(String::as_str).collect();
+    let search = spec.search(&ids);
+    let result = runner.verify(&search.lean_code, None);
+    for (id, answer) in ids.iter().zip(read_search(&search, &result.said())) {
+        let refuted = matches!(answer, Answer::Refuted(_));
+        assert!(
+            refuted == id.ends_with("_wrong") && (refuted || answer == Answer::Unrefuted),
+            "{id}: {answer:?}"
+        );
+    }
+}
+
 const TICKS: &str = "namespace Ticks\n\ninductive Node where\n  | a\n  | b\n  deriving DecidableEq\n\nstructure State where\n  clock : Node → Nat\n\ninductive Action where\n  | send (i j : Node)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send i j => { s with clock := fun m => if m == i then max (s.clock i) (s.clock j) + 1 else s.clock m }\n\ndef same (s : State) : Prop := s.clock .a = s.clock .a\n\ndef small (s : State) : Prop := s.clock .a < 3\n\nend Ticks\n";
 
 #[test]

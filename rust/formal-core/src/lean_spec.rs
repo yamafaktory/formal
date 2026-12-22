@@ -914,6 +914,50 @@ scoped instance (priority := high) {α : Type u} [Repr α] {l : List α} {β : �
     Testable (NamedBinder n (∀ x, NamedBinder n' (x ∈ l → β x))) where
   run cfg min := boundedRun n cfg min l
 
+theorem suffix_iff {α : Type u} {s a : List α} {p : List α → Prop} :
+    (∃ z, s = a ++ z ∧ p z) ↔ a ++ s.drop a.length = s ∧ p (s.drop a.length) := by
+  constructor
+  · rintro ⟨z, rfl, h⟩
+    simpa using h
+  · rintro ⟨h, hp⟩
+    exact ⟨_, h.symm, hp⟩
+
+scoped instance (priority := high) {α : Type u} [DecidableEq α] {s a : List α}
+    {p : List α → Prop} [DecidablePred p] : Decidable (∃ z, s = a ++ z ∧ p z) :=
+  decidable_of_iff _ suffix_iff.symm
+
+theorem around_iff {α : Type u} {s a : List α} {p : List α → List α → Prop} :
+    (∃ x z, s = x ++ a ++ z ∧ p x z) ↔
+      ∃ n ∈ List.range (s.length + 1), s.take n ++ a ++ s.drop (n + a.length) = s ∧
+        p (s.take n) (s.drop (n + a.length)) := by
+  constructor
+  · rintro ⟨x, z, rfl, h⟩
+    refine ⟨x.length, by simp; omega, ?_⟩
+    have cut : (x ++ a ++ z).drop (x.length + a.length) = z := by
+      rw [← List.length_append, List.drop_left]
+    rw [cut]
+    simpa [List.append_assoc] using h
+  · rintro ⟨n, _, h, hp⟩
+    exact ⟨_, _, h.symm, hp⟩
+
+scoped instance (priority := high) {α : Type u} [DecidableEq α] {s a : List α}
+    {p : List α → List α → Prop} [∀ x z, Decidable (p x z)] :
+    Decidable (∃ x z, s = x ++ a ++ z ∧ p x z) :=
+  decidable_of_iff _ around_iff.symm
+
+theorem start_iff {α : Type u} {b : List α} {a : α} : (∀ t, b ≠ a :: t) ↔ b.head? ≠ some a := by
+  cases b with
+  | nil => simp
+  | cons x xs =>
+    constructor
+    · intro h e
+      exact h xs (by simp_all)
+    · intro h t e
+      simp_all
+
+scoped instance (priority := high) {α : Type u} [DecidableEq α] {b : List α} {a : α} :
+    Decidable (∀ t, b ≠ a :: t) := decidable_of_iff _ start_iff.symm
+
 def withSamples {α : Type} [Arbitrary α] (samples : List α) : Gen α :=
   Gen.frequency Arbitrary.arbitrary
     [(1, Arbitrary.arbitrary), (1, Gen.oneOfWithDefault Arbitrary.arbitrary (samples.map pure))]
@@ -955,6 +999,7 @@ pub struct LeanSpec {
     tail: String,
     ranges: BTreeMap<Vec<String>, Vec<Cut>>,
     unbounded: BTreeSet<String>,
+    searchable: Vec<String>,
 }
 
 /// A declaration the key of another property can leave out: where it starts and ends in the
@@ -1920,6 +1965,73 @@ fn definitions<'a>(code: &'a str, blocks: &[(String, usize, usize)]) -> HashMap<
         .collect()
 }
 
+/// What the search adds after the spec: random values of the types it defines, and a definition of
+/// each condition that Lean may unfold to decide it.
+fn searchable(
+    code: &str,
+    blocks: &[(String, usize, usize)],
+    namespace: &str,
+    draws: bool,
+) -> Vec<String> {
+    static CONDITION: OnceLock<Regex> = OnceLock::new();
+    let types = if draws {
+        captured_in_block(declared_type_pattern(), code, blocks)
+    } else {
+        Vec::new()
+    };
+    let conditions = pattern(&CONDITION, || {
+        format!(
+            r"{COMMAND_START}{DEFINITION}({IDENTIFIER})\s*([({{\[:][^=|]*?)\bProp\s*(?::=|\n\s*\|)"
+        )
+    });
+    let mut lines = deriving(
+        &types,
+        &derived(code, &types, namespace),
+        &["Repr", "Plausible.Shrinkable", "Plausible.Arbitrary"],
+        "",
+        namespace,
+    );
+    lines.extend(
+        conditions
+            .captures_iter(code)
+            .filter(|found| {
+                found[2].trim() != ":"
+                    && in_block(blocks, found.get(1).map_or(0, |name| name.start()))
+            })
+            .map(|found| format!(
+                    "set_option allowUnsafeReducibility true in attribute [reducible] {namespace}.{}",
+                    &found[1]
+                )),
+    );
+    lines
+}
+
+fn deriving(
+    types: &[String],
+    derived: &[(String, String)],
+    classes: &[&str],
+    scope: &str,
+    namespace: &str,
+) -> Vec<String> {
+    let known = |declared: &str, class: &str| {
+        let name = class.rsplit('.').next().unwrap_or(class);
+        derived
+            .iter()
+            .any(|(by, derived)| by == declared && derived == name)
+    };
+    types
+        .iter()
+        .flat_map(|declared| {
+            classes
+                .iter()
+                .filter(|class| !known(declared, class))
+                .map(move |class| {
+                    format!("{scope}deriving instance {class} for {namespace}.{declared}")
+                })
+        })
+        .collect()
+}
+
 fn in_block(blocks: &[(String, usize, usize)], at: usize) -> bool {
     blocks
         .iter()
@@ -2795,6 +2907,12 @@ impl LeanSpec {
         if properties.is_empty() {
             return Err(SpecError::NoLeanProperties(path.to_path_buf()));
         }
+        let searchable = searchable(
+            &masked,
+            &blocks,
+            &namespace,
+            machine.is_none() || running.is_some(),
+        );
         let compared = compared_functions(path, text, &namespace, &defined, running)?;
         let sampled = sampled_types(&defined);
         let imported = imported_specs(path, &blank)?;
@@ -2845,6 +2963,7 @@ impl LeanSpec {
             tail,
             ranges: BTreeMap::new(),
             unbounded: BTreeSet::new(),
+            searchable,
         })
     }
 
@@ -3468,6 +3587,12 @@ impl LeanSpec {
                 tail: String::new(),
                 ranges: BTreeMap::new(),
                 unbounded: BTreeSet::new(),
+                searchable: self
+                    .searchable
+                    .iter()
+                    .chain(&other.searchable)
+                    .cloned()
+                    .collect(),
             },
             pairs,
         })
@@ -3707,34 +3832,18 @@ impl LeanSpec {
     }
 
     fn deriving(&self, machine: Option<&Machine>, classes: &[&str], scope: &str) -> Vec<String> {
-        let namespace = &self.namespace;
-        machine
-            .into_iter()
-            .flat_map(|machine| {
-                machine.types.iter().flat_map(move |declared| {
-                    classes
-                        .iter()
-                        .filter(move |class| {
-                            let name = class.rsplit('.').next().unwrap_or(class);
-                            !machine
-                                .derived
-                                .iter()
-                                .any(|(by, derived)| by == declared && derived == name)
-                        })
-                        .map(move |class| {
-                            format!("{scope}deriving instance {class} for {namespace}.{declared}")
-                        })
-                })
-            })
-            .collect()
+        machine.map_or_else(Vec::new, |machine| {
+            deriving(
+                &machine.types,
+                &machine.derived,
+                classes,
+                scope,
+                &self.namespace,
+            )
+        })
     }
-
     fn derived(&self) -> Vec<String> {
-        self.deriving(
-            self.machine.as_ref().filter(|machine| machine.runs()),
-            &["Repr", "Plausible.Shrinkable", "Plausible.Arbitrary"],
-            "",
-        )
+        self.searchable.clone()
     }
 
     fn exploration_of(
@@ -8872,5 +8981,28 @@ mod tests {
                 "{file}"
             );
         }
+    }
+
+    #[test]
+    fn a_search_draws_the_types_of_a_spec_and_opens_its_conditions() {
+        let text = "namespace Demo\n\nstructure Pair where\n  a : Nat\n  deriving Repr\n\ndef small (p : Pair) : Prop := p.a < 3\n\ndef near : Nat → Nat → Prop\n  | a, b => a = b\n\ndef twice (n : Nat) : Nat := n + n\n\ndef p : Prop := ∀ q : Pair, small q\n\nend Demo\n";
+        let file = parse(text)
+            .expect("it parses")
+            .search(&["Demo.p"])
+            .lean_code;
+        let added: Vec<&str> = file
+            .lines()
+            .filter(|line| line.contains("deriving instance") || line.contains("[reducible]"))
+            .collect();
+        let opened = "set_option allowUnsafeReducibility true in attribute [reducible] Demo.";
+        assert_eq!(
+            added,
+            [
+                "deriving instance Plausible.Shrinkable for Demo.Pair".to_string(),
+                "deriving instance Plausible.Arbitrary for Demo.Pair".to_string(),
+                format!("{opened}small"),
+                format!("{opened}near"),
+            ]
+        );
     }
 }

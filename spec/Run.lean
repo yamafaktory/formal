@@ -5,6 +5,10 @@ structure Message where
   data : List Char
 deriving DecidableEq
 
+def Message.samples : List Message :=
+  ["error", "warning", "information"].map fun severity =>
+    { severity := severity.toList, data := "declaration uses `sorry`".toList }
+
 def realErrors (messages : List Message) : List Message :=
   messages.filter fun message => message.severity == "error".toList
 
