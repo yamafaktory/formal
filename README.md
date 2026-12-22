@@ -1105,15 +1105,16 @@ To do the same for your own system:
 [Veil](https://github.com/verse-lab/veil) verifies protocols inside Lean, and
 [Quint](https://github.com/quint-co/quint) is a specification language with several checkers. This
 table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint
-0.35.0. We ran neither tool for it.
+0.35.0. We ran neither tool for it. A model check covers one size of the system, in all three tools.
 
 | | **formal** | Veil | Quint |
 |---|---|---|---|
-| A safety property for any number of nodes | proved by its own tactics, or by the agent's proof | proved through an SMT solver, or by a Lean proof | proved through Veil |
-| Liveness | checked on every reachable state. Small machines are proved without help, others by the agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
-| What a proof trusts | Lean's kernel, and a second kernel replays each proof | the solver, by default. An option replays its proof in Lean | the same as Veil |
-| Published results | the machines below, and the election of etcd | all 92 tasks its authors kept from TLAPS-Bench, with an agent, among them the safety of etcd's full Raft specification | four large models, checked in 29 to 81 s |
-| Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model. The documentation plans a page on recorded traces |
+| A safety property for any number of nodes | proved by its own tactics, or by a proof your agent writes | proved through an SMT solver, or by a Lean proof | proved through Veil, or by a Lean proof |
+| Supporting invariants | found by its own learner, or written by you | found by `#updr`, or written by you | found by Veil with `--synthesize-invariant`, or written by you |
+| Liveness | checked on every reachable state. Small machines are proved without help, others by your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
+| What a proof trusts | Lean's kernel. A second kernel also replays each proof that your agent sends | the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone | the solver for an inductive invariant. A proof file may rest on Lean's standard axioms alone, unless `--trust-smt` allows the solver. Quint's parser and its translation are trusted too |
+| Published results | the machines below, and the election of etcd | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of etcd's full Raft specification is one of the 92 | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
+| Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |
 
 Veil handles larger protocols than **formal** has shown so far. **formal** trusts no solver, and it
 holds a model to traces that a real system records.
