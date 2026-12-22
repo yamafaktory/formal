@@ -2141,10 +2141,16 @@ impl std::fmt::Display for DeadEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "dead end: {} fails for {} ({}). No tactic proves it, so go back to the step that made it.",
+            "dead end: {} fails for {}",
             self.goal,
-            self.refutation.counterexample.join(", "),
-            self.refutation.issue
+            self.refutation.counterexample.join(", ")
+        )?;
+        if !self.refutation.issue.is_empty() {
+            write!(f, " ({})", self.refutation.issue)?;
+        }
+        write!(
+            f,
+            ". No tactic proves it, so go back to the step that made it."
         )
     }
 }

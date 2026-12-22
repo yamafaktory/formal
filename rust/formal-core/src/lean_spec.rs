@@ -56,6 +56,8 @@ const EVALUATION_IMPORT: &str = "Lean.Data.Json";
 
 const TRACE_IMPORT: &str = "FormalTrace";
 const AID_IMPORT: &str = "FormalSearch";
+const COUNTED: &str = "#formal_counted";
+
 const SEARCHABLE: &str = "open scoped FormalRefute in #formal_searchable";
 
 const DRAW_IMPORT: &str = "Plausible";
@@ -3693,7 +3695,10 @@ impl LeanSpec {
             for id in &ids {
                 let weak = Self::weak_id(id, position);
                 let line = search_of(&weak, &format!("_root_.{weak}"));
-                lines.push(format!("#formal_direct {function} {id} {line}"));
+                lines.extend([
+                    COUNTED.to_string(),
+                    format!("#formal_direct {function} {id} {line}"),
+                ]);
                 searched.push((weak, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
             }
         }
@@ -4512,7 +4517,7 @@ impl LeanSpec {
         let mut lines = self.search_prelude(&[]);
         let mut searched = Vec::new();
         for (id, line) in commands {
-            lines.push(line);
+            lines.extend([COUNTED.to_string(), line]);
             searched.push((id, u32::try_from(lines.len()).unwrap_or(u32::MAX)));
         }
         Search {
@@ -5596,6 +5601,9 @@ pub fn read_search(search: &Search, said: &[(u32, String)]) -> Vec<Answer> {
 
 const LONGEST_VALUE: usize = 10_000;
 
+/// What Plausible says when it has no text for the statement that fails.
+const UNPRINTED: [&str; 2] = ["⋯ does not hold", "¬⋯ does not hold"];
+
 fn shortened(value: &str) -> String {
     match value.char_indices().nth(LONGEST_VALUE) {
         Some((end, _)) => format!(
@@ -5632,7 +5640,11 @@ fn refutation(id: &str, data: &str) -> Option<Refutation> {
             .filter(|entry| !entry.starts_with("issue: ") && !entry.starts_with("guard:"))
             .map(|entry| shortened(entry))
             .collect(),
-        issue: shortened(issue),
+        issue: if UNPRINTED.contains(&issue) {
+            String::new()
+        } else {
+            shortened(issue)
+        },
     })
 }
 
@@ -7215,6 +7227,9 @@ mod tests {
         let found = refutation("P.a", &said).expect("a counterexample");
         assert!(found.counterexample[0].ends_with("é … (12 more characters)"));
         assert!(found.issue.ends_with("é … (21 more characters)"));
+        let unprinted = said.replace(&format!("issue: {long} does"), "issue: ⋯ does");
+        let found = refutation("P.a", &unprinted).expect("a counterexample");
+        assert_eq!(found.issue, "");
     }
 
     #[test]
