@@ -1069,6 +1069,37 @@ in Lean benchmarks:
   Benchmarking: Dataset Defects and Evaluation Failures in Lean Theorem Proving." ICML 2026.
   https://arxiv.org/abs/2606.29493
 
+### A model held to a real system
+
+[etcd-io/raft](https://github.com/etcd-io/raft) is a Raft library in Go. `tests/fixtures/etcd_raft/`
+holds a model of its leader election and 17 traces recorded from the scenarios that the library
+tests itself with. **formal** proves that the model never has two leaders in one term, for a cluster
+of any size, and the model allows each trace:
+
+```
+$ formal check EtcdElection.lean --trace traces.json
+✓ EtcdElection.one_leader.always  verified by formal's own tactics
+  maybe vacuous: on each input the search drew, a hypothesis failed
+…
+4 of 4 properties hold, 17 of 17 traces allowed
+```
+
+The property is not vacuous: the random search drew no state with a leader, but each trace reaches
+one. The proof covers the model, and the traces cover those 17 runs. Neither proves the Go code.
+The model leaves out log replication and the pre vote, and the 11 scenarios that change the cluster
+are not checked.
+
+To do the same for your own system:
+
+1. Record each event of the system with the state after it. One added test file does it for etcd.
+2. Turn each event into an action of the model, as `convert.py` does in 70 lines of Python.
+3. Run `formal check <spec> --trace <file>`. For a trace that departs, **formal**
+   names the first step where the states differ.
+4. Plant a mistake in a trace and check that **formal** rejects it. Six such traces are in
+   `wrong.json`.
+
+[The README of the example](tests/fixtures/etcd_raft/README.md) gives the commands and the papers.
+
 ### Protocols from other tools
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come

@@ -148,19 +148,22 @@ macro "formal_negate" : tactic => do
      intro $goal:ident
      (try simp only [not_or, not_exists] at $goal:ident)))
 
-theorem majorities_meet {n : Nat} {a b : List Nat} (da : a.Nodup) (db : b.Nodup)
-    (ha : ∀ x ∈ a, x < n) (hb : ∀ x ∈ b, x < n) (la : 2 * a.length > n)
-    (lb : 2 * b.length > n) : ∃ x, x ∈ a ∧ x ∈ b := by
+theorem majorities_meet_in {m a b : List Nat} (da : a.Nodup) (db : b.Nodup)
+    (ha : ∀ x ∈ a, x ∈ m) (hb : ∀ x ∈ b, x ∈ m) (la : 2 * a.length > m.length)
+    (lb : 2 * b.length > m.length) : ∃ x, x ∈ a ∧ x ∈ b := by
   apply Classical.byContradiction
   intro apart
   have d : (a ++ b).Nodup :=
     List.nodup_append.mpr ⟨da, db, fun x xa y yb e => apart ⟨x, xa, e ▸ yb⟩⟩
-  have := d.length_le_of_subset (l₂ := List.range n) fun x hx => by
-    rcases List.mem_append.mp hx with h | h
-    · exact List.mem_range.mpr (ha x h)
-    · exact List.mem_range.mpr (hb x h)
-  simp only [List.length_append, List.length_range] at this
+  have := d.length_le_of_subset fun x hx => (List.mem_append.mp hx).elim (ha x) (hb x)
+  simp only [List.length_append] at this
   omega
+
+theorem majorities_meet {n : Nat} {a b : List Nat} (da : a.Nodup) (db : b.Nodup)
+    (ha : ∀ x ∈ a, x < n) (hb : ∀ x ∈ b, x < n) (la : 2 * a.length > n)
+    (lb : 2 * b.length > n) : ∃ x, x ∈ a ∧ x ∈ b :=
+  majorities_meet_in (m := List.range n) da db (fun x h => List.mem_range.mpr (ha x h))
+    (fun x h => List.mem_range.mpr (hb x h)) (by simpa using la) (by simpa using lb)
 
 syntax (name := formalFirst) "formal_first " "[" sepBy1(tacticSeq, " | ") "]" : tactic
 

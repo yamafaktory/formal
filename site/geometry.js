@@ -302,6 +302,42 @@ function lasso(group) {
   };
 }
 
+function helicoid(group) {
+  const pen = new Pen();
+  const turns = 1.5;
+  const at = (s, w, r = 0.62) => {
+    const a = (s - 0.5) * turns * TAU;
+    return V(w * r * Math.cos(a), (s - 0.5) * 1.9, w * r * Math.sin(a));
+  };
+  for (let k = 0; k <= 44; k++) pen.line(at(k / 44, -1), at(k / 44, 1), false, 8);
+  for (let k = -3; k <= 3; k++) pen.path(Array.from({ length: 161 }, (_, i) => at(i / 160, k / 4)), false);
+  pen.path(Array.from({ length: 241 }, (_, i) => at(i / 240, 1)), true);
+  const steps = 12;
+  const run = trail(group);
+  const rungs = Array.from({ length: steps + 1 }, () => trail(group, OLIVE, 0.75));
+  const model = dot(0.04);
+  const system = dot(0.04);
+  group.add(model, system);
+  return {
+    pen,
+    opacity: 0.28,
+    tick(t) {
+      const s = ease(Math.min((t % 14) / 11, 1));
+      model.position.copy(at(s, 1));
+      system.position.copy(at(s, -1));
+      run(Array.from({ length: 240 }, (_, i) => at((s * i) / 239, -1)));
+      rungs.forEach((draw, k) => {
+        const seen = Math.min(k / steps, s);
+        const reach = ease(Math.min(Math.max((s - k / steps) * 14, 0), 1));
+        draw([at(seen, -1), at(seen, 2 * reach - 1)]);
+      });
+      group.rotation.x = 0.35 + Math.sin(t * 0.14) * 0.15;
+      group.rotation.y = t * 0.12;
+      group.rotation.z = 0.35;
+    },
+  };
+}
+
 function sierpinski(group) {
   const pen = new Pen();
   const corners = [V(1, 1, 1), V(1, -1, -1), V(-1, 1, -1), V(-1, -1, 1)].map((c) => c.normalize());
@@ -518,7 +554,7 @@ function villarceau(group) {
   };
 }
 
-const ARTS = { knot, loxodrome, hilbert, klein, star, coral, lasso, sierpinski, mobius, hopf, villarceau };
+const ARTS = { knot, loxodrome, hilbert, klein, star, coral, lasso, helicoid, sierpinski, mobius, hopf, villarceau };
 
 let renderer;
 try {
