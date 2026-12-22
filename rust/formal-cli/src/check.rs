@@ -14,6 +14,7 @@ use formal_core::{
         Pair,
         SEEDS,
         Second,
+        TRACE_BUDGET,
     },
     lean_text::{
         blank_comments,
@@ -71,6 +72,8 @@ struct Proof {
 const INLINE_INPUTS: usize = 200;
 
 const LONGEST_TRACE: usize = 200;
+
+const CHOSEN_SHOWN: usize = 5;
 
 pub(crate) struct Paths<'a> {
     pub(crate) spec: &'a Path,
@@ -242,7 +245,7 @@ fn check(
             paths.inputs,
         ),
         passed(&session, &comparison)
-            && traced.is_none_or(|check| check.departed.is_empty() && check.unrecorded.is_empty()),
+            && traced.is_none_or(|check| check.allowed.len() == check.total()),
     ))
 }
 
@@ -439,6 +442,19 @@ fn equal(state: &AppState, second: &Second) -> Result<Vec<String>, String> {
     Ok(joint.cached_ids().into_iter().map(String::from).collect())
 }
 
+fn chosen(partial: &Partial) -> String {
+    let shown = partial
+        .chosen
+        .iter()
+        .take(CHOSEN_SHOWN)
+        .map(|(step, action)| format!("step {step} {action}"));
+    let more = partial.chosen.len().saturating_sub(CHOSEN_SHOWN);
+    shown
+        .chain((more > 0).then(|| format!("and {more} more")))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn named(field: &str) -> &str {
     if field.is_empty() { "the state" } else { field }
 }
@@ -476,7 +492,16 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
                 .partial
                 .iter()
                 .find(|partial| partial.trace == trace)
-                .map(|partial| format!("\n  not compared: {}", left_out(partial)))
+                .map(|partial| {
+                    [
+                        ("not compared", left_out(partial)),
+                        ("one explanation", chosen(partial)),
+                    ]
+                    .into_iter()
+                    .filter(|(_, said)| !said.is_empty())
+                    .map(|(kind, said)| format!("\n  {kind}: {said}"))
+                    .collect::<String>()
+                })
                 .unwrap_or_default();
             (
                 trace,
@@ -487,9 +512,14 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
             (
                 departure.trace,
                 format!(
-                    "✗ trace {}  departs at step {}, {}: spec {}, trace {}",
+                    "✗ trace {}  departs at step {}, {}{}: spec {}, trace {}",
                     departure.trace,
                     departure.step,
+                    if departure.searched {
+                        "and no action to try explains it. One attempt is "
+                    } else {
+                        ""
+                    },
                     departure.action,
                     departure.spec,
                     departure.recorded
@@ -501,6 +531,15 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
         (
             trace,
             format!("✗ trace {trace}  records no value of any state, so nothing was compared"),
+        )
+    }));
+    lines.extend(check.unsettled.iter().map(|&(trace, step)| {
+        (
+            trace,
+            format!(
+                "✗ trace {trace}  not settled: formal tried {TRACE_BUDGET} actions by step {step}. \
+                 Record more of the state, or more actions"
+            ),
         )
     }));
     lines.sort_by_key(|(trace, _)| *trace);
@@ -741,7 +780,7 @@ fn summary(session: &Session, comparison: &Comparison, traced: Option<&TraceChec
     }
     if let Some(check) = traced {
         let allowed = check.allowed.len();
-        let total = allowed + check.departed.len() + check.unrecorded.len();
+        let total = check.total();
         parts.push(format!("{allowed} of {total} traces allowed"));
     }
     parts.join(", ")
@@ -1141,10 +1180,12 @@ mod tests {
             allowed: vec![0, 2],
             partial: Vec::new(),
             unrecorded: Vec::new(),
+            unsettled: Vec::new(),
             departed: vec![Departure {
                 trace: 1,
                 step: 3,
                 action: json!("inc"),
+                searched: false,
                 spec: json!({ "count": 4 }),
                 recorded: json!({ "count": 5 }),
             }],

@@ -604,11 +604,20 @@ fn a_random_run_goes_on_from_the_state_its_trace_reaches() {
 const COUNTER: &str = "namespace Counter\n\nstructure State where\n  count : Nat\n  name : List Char\n\ninductive Action where\n  | inc\n  | add (n : Nat)\n  | rename (s : List Char)\n\ndef init : State := ⟨0, []⟩\n\ndef step (s : State) : Action → State\n  | .inc => { s with count := s.count + 1 }\n  | .add n => { s with count := s.count + n }\n  | .rename t => { s with name := t }\n\ndef small (s : State) : Prop := s.count < 100\n\nend Counter\n";
 
 fn recorded(actions: &str, states: &str) -> Recorded {
-    Recorded {
-        actions: actions.to_string(),
-        states: states.to_string(),
-    }
+    let parse = |text: &str| -> Vec<serde_json::Value> {
+        serde_json::from_str(text).expect("the trace is JSON")
+    };
+    let actions = parse(actions);
+    let states = parse(states);
+    Recorded::new(
+        actions
+            .iter()
+            .map(|action| Some(action).filter(|action| **action != HIDDEN))
+            .zip(states.iter().map(|state| state.get(0))),
+    )
 }
+
+const HIDDEN: &str = "?";
 
 const NODES: &str = "namespace Nodes\n\nstructure Clock where\n  hand : Fin 3 → Nat\n  ticks : Nat\n\nstructure State where\n  term : Nat → Nat\n  voted : Nat → Nat → Bool\n  leader : Option Nat\n  clock : Clock\n\ninductive Action where\n  | bump (n : Nat)\n  | vote (n m : Nat)\n  | tick (i : Fin 3)\n\ndef init : State := ⟨fun _ => 0, fun _ _ => false, none, ⟨fun _ => 0, 0⟩⟩\n\ndef step (s : State) : Action → State\n  | .bump n => { s with term := fun m => if m = n then s.term m + 1 else s.term m, leader := some n }\n  | .vote n m => { s with voted := fun a b => (a == n && b == m) || s.voted a b }\n  | .tick i => { s with clock := ⟨fun j => if j = i then 1 else s.clock.hand j, s.clock.ticks + 1⟩ }\n\ndef fine (s : State) : Prop := s.clock.ticks < 100\n\nend Nodes\n";
 
@@ -630,14 +639,14 @@ fn traced(name: &str, text: &str, traces: &[(&str, &str)]) -> Option<Vec<Traced>
 }
 
 fn last_state(traced: &Traced) -> &serde_json::Value {
-    let Traced::States(states) = traced else {
+    let Traced::States { states, .. } = traced else {
         panic!("states, got {traced:?}");
     };
     states.last().expect("a state")
 }
 
 fn states_of(traced: &Traced) -> Vec<serde_json::Value> {
-    let Traced::States(states) = traced else {
+    let Traced::States { states, .. } = traced else {
         panic!("states, got {traced:?}");
     };
     states.iter().map(unmarked).collect()
@@ -773,6 +782,53 @@ fn a_function_is_read_at_exactly_the_recorded_argument() {
             "{misread:?}"
         );
     }
+}
+
+const DOORS: &str = "namespace Doors\n\nstructure State where\n  count : Nat\n  heat : Float\n  open_ : Nat → Bool\n\ninductive Action where\n  | add (n : Nat)\n  | toggle (n : Nat)\n\ndef Action.samples : List Action := [.add 1, .add 5, .toggle 0, .toggle 1]\n\ndef init : State := ⟨0, 0.1, fun _ => false⟩\n\ndef step (s : State) : Action → State\n  | .add n => { s with count := s.count + n, heat := s.heat + 0.1 }\n  | .toggle n => { s with open_ := fun m => if m = n then !s.open_ m else s.open_ m }\n\ndef fine (s : State) : Prop := s.count < 1000\n\nend Doors\n";
+
+#[test]
+fn a_step_without_an_action_gets_one_that_explains_the_log() {
+    let hidden = vec![HIDDEN; 30];
+    let blind = vec![serde_json::json!([]); 30];
+    let (hidden, blind) = (
+        serde_json::json!(hidden).to_string(),
+        serde_json::json!(blind).to_string(),
+    );
+    let Some(read) = traced(
+        "Doors",
+        DOORS,
+        &[
+            (
+                r#"["?","?"]"#,
+                r#"[[],[{"count":5,"heat":0.2,"open_":[[1,true]]}]]"#,
+            ),
+            (r#"["?",{"add":{"n":1}},"?"]"#, r#"[[],[{"count":3}],[]]"#),
+            (&hidden, &blind),
+        ],
+    ) else {
+        return;
+    };
+    let Traced::States { states, taken } = &read[0] else {
+        panic!("states, got {:?}", read[0]);
+    };
+    assert_eq!(states.len(), 2);
+    assert!(
+        taken.contains(&serde_json::json!({ "add": { "n": 5 } })),
+        "{taken:?}"
+    );
+    assert!(
+        taken.contains(&serde_json::json!({ "toggle": { "n": 1 } })),
+        "{taken:?}"
+    );
+    let Traced::States { states, .. } = &read[1] else {
+        panic!("states, got {:?}", read[1]);
+    };
+    assert_eq!(
+        states.len(),
+        2,
+        "the states end where no action explains the log"
+    );
+    assert!(matches!(read[2], Traced::TooMany(_)), "{:?}", read[2]);
 }
 
 const CLOCKS: &str = "namespace Clocks\n\nstructure State where\n  clock : Nat → Nat\n\ninductive Action where\n  | send (a b : Nat)\n\ndef init : State := ⟨fun _ => 0⟩\n\ndef step (s : State) : Action → State\n  | .send a b => { s with clock := fun m => if m = b then max (s.clock a) (s.clock b) + 1 else s.clock m }\n\ndef fine (s : State) : Prop := s.clock 0 = s.clock 0\n\nend Clocks\n";

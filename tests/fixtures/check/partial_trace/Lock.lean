@@ -8,6 +8,8 @@ inductive Action where
   | take (n : Nat)
   | drop (n : Nat)
 
+def Action.samples : List Action := [.take 1, .take 2, .drop 1, .drop 2]
+
 def init : State := { holds := fun _ => false, free := true }
 
 def step (s : State) : Action → State

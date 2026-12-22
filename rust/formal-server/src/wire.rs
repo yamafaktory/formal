@@ -268,8 +268,10 @@ impl From<Comparison> for CompareResponse {
 /// One step of a trace recorded from the real system.
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct StepIn {
-    /// The action, in the JSON formal prints for the spec's actions.
-    pub action: serde_json::Value,
+    /// The action, in the JSON formal prints for the spec's actions. A step may leave out its
+    /// action when the log does not say which one the system took.
+    #[serde(default, deserialize_with = "present")]
+    pub action: Option<serde_json::Value>,
     /// What the system recorded of the state after the action. It may leave out fields, and a
     /// step may leave out its state.
     #[serde(default, deserialize_with = "present")]
@@ -300,8 +302,11 @@ pub struct DepartureOut {
     pub trace: usize,
     /// The step, counted from 0.
     pub step: usize,
-    /// The action of that step.
+    /// The action of that step. When `searched`, one of those formal tried.
     pub action: serde_json::Value,
+    /// Whether formal chose the action of this step or of one before it, and no choice fits.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub searched: bool,
     /// The state the spec reaches.
     pub spec: serde_json::Value,
     /// The state the trace records.
@@ -321,6 +326,9 @@ pub struct PartialOut {
     pub left_out: BTreeMap<String, usize>,
     /// The functions, which are compared at the recorded arguments only.
     pub functions: BTreeSet<String>,
+    /// An action that explains each step that names none. Others can explain it too.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub chosen: BTreeMap<usize, serde_json::Value>,
 }
 
 /// What came of checking the traces against the spec.
@@ -336,6 +344,10 @@ pub struct TraceResponse {
     /// The traces that record no value of any state, so that formal compared nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unrecorded: Vec<usize>,
+    /// The traces with too many ways to explain the steps that name no action, each with the
+    /// step where formal stopped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unsettled: Vec<(usize, usize)>,
 }
 
 impl From<TraceCheck> for TraceResponse {
@@ -343,6 +355,7 @@ impl From<TraceCheck> for TraceResponse {
         Self {
             allowed: check.allowed,
             unrecorded: check.unrecorded,
+            unsettled: check.unsettled,
             partial: check
                 .partial
                 .into_iter()
@@ -352,6 +365,7 @@ impl From<TraceCheck> for TraceResponse {
                     stateless: partial.stateless,
                     left_out: partial.left_out,
                     functions: partial.functions,
+                    chosen: partial.chosen,
                 })
                 .collect(),
             departed: check
@@ -361,6 +375,7 @@ impl From<TraceCheck> for TraceResponse {
                     trace: departure.trace,
                     step: departure.step,
                     action: departure.action,
+                    searched: departure.searched,
                     spec: departure.spec,
                     recorded: departure.recorded,
                 })

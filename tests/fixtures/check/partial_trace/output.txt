@@ -1,6 +1,12 @@
 ✓ Lock.one.always  verified by formal's own tactics
+  not walked: the native program did not build, and the interpreter stopped on an error: failed to synthesize instance of type class Repr (Nat → Bool)
 ✓ Lock.none.always  verified by formal's own tactics
+  not walked: the native program did not build, and the interpreter stopped on an error: failed to synthesize instance of type class Repr (Nat → Bool)
 ✓ trace 0  allowed by the spec
   not compared: the state of 1 of 2 steps, free in 1 of 1 states, holds at unrecorded arguments
 ✗ trace 1  departs at step 1, {"take":{"n":2}}: spec {"free":false,"holds":[[2,false]]}, trace {"holds":[[2,true]]}
-2 of 2 properties hold, 1 of 2 traces allowed
+✓ trace 2  allowed by the spec
+  not compared: the state of 3 of 4 steps, holds at unrecorded arguments
+  one explanation: step 1 {"drop":{"n":1}}, step 2 {"take":{"n":2}}
+✗ trace 3  departs at step 1, and no action to try explains it. One attempt is {"take":{"n":1}}: spec {"free":false,"holds":[[2,false]]}, trace {"holds":[[2,true]]}
+2 of 2 properties hold, 2 of 4 traces allowed
