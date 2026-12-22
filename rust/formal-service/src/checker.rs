@@ -931,7 +931,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         open: &[&str],
         until: Instant,
     ) -> Settled<Vec<(String, Breaking)>> {
-        let input = format!("breaking {LEARN_SIZE}\n");
+        let input = format!("breaking {LEARN_SIZE}\n{}\n", open.join("\n"));
         let late = || Instant::now() > until;
         let run = |program: Option<String>| {
             (!late()).then_some(())?;
@@ -939,22 +939,32 @@ impl<'a, V: Verifier> Checker<'a, V> {
                 .compute(&program?, &input, LEARN_TIMEOUT, &late)
         };
         let ran = run(spec.program(invariants, Clauses::Plain))
-            .or_else(|| run(spec.listing_program(invariants)));
-        let mut by_lean = ran.as_ref().is_some_and(|ran| ran.code == Some(0));
-        let mut found = ran.map_or_else(Vec::new, |ran| read_breaking(&ran.stdout));
-        found.retain(|(name, breaking)| {
-            let proof = match breaking {
-                _ if !open.contains(&name.as_str()) => None,
-                Breaking::Run(broken) => Some(spec.refuted_by(name, broken)),
-                Breaking::Step(step) => spec.broken_by(invariants, name, step),
+            .or_else(|| run(spec.wider_program(invariants)));
+        let mut by_lean = ran
+            .as_ref()
+            .map_or_else(|| !late(), |ran| ran.code == Some(0));
+        let mut found: Vec<(String, Breaking)> = Vec::new();
+        for (name, breaking) in ran.map_or_else(Vec::new, |ran| read_breaking(&ran.stdout)) {
+            if found.iter().any(|(known, _)| *known == name) {
+                continue;
+            }
+            let proof = match &breaking {
+                Breaking::Run(broken) => Some(spec.refuted_by(&name, broken)),
+                Breaking::Step(step) => spec.broken_by(invariants, &name, step),
             };
             let Some(proof) = proof else {
-                return false;
+                continue;
             };
+            if late() {
+                by_lean = false;
+                break;
+            }
             let proved = self.verifier.verify(&proof, Some(FINITE_TIMEOUT));
             by_lean &= proved.success || answered(&proved);
-            proved.success
-        });
+            if proved.success {
+                found.push((name, breaking));
+            }
+        }
         Settled { found, by_lean }
     }
 

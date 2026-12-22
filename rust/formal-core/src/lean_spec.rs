@@ -807,6 +807,11 @@ const FINITE_MODULE: &str = "FormalFinite";
 
 const LEARN_MODULE: &str = "FormalLearn";
 
+const OPEN_FINITE: &str = "open scoped FormalFinite";
+
+const WIDER: &str =
+    "attribute [local instance] FormalFinite.lists FormalLearn.small FormalLearn.keyed";
+
 const RUNTIME_SIZE: &str = "initialize FormalFinite.input : String ← do
   match ← IO.getEnv \"FORMAL_INPUT\" with
   | some path => IO.FS.readFile path
@@ -4773,9 +4778,8 @@ impl LeanSpec {
         lines.push("axiom FormalFinite.assumed {p : Prop} : p".to_string());
         lines.push("instance : FormalFinite.Assume := ⟨FormalFinite.assumed⟩".to_string());
         lines.push("set_option synthInstance.maxSize 2000".to_string());
-        lines.push("open scoped FormalFinite".to_string());
+        lines.push(OPEN_FINITE.to_string());
         lines.push(blanked(&softened, &soft_imports));
-        lines.extend(self.deriving(Some(machine), &["Repr"], maybe(size)));
         let state = self.state();
         lines.extend(
             machine
@@ -4791,6 +4795,7 @@ impl LeanSpec {
                     format!("instance : FormalFinite.Samples {namespace}.{declared} := ⟨{samples}⟩")
                 }),
         );
+        lines.extend(self.deriving(Some(machine), &["Repr"], maybe(size)));
         lines.extend(self.deriving(Some(machine), &["BEq", "Hashable"], ""));
         Some((lines, action))
     }
@@ -4822,12 +4827,22 @@ impl LeanSpec {
         invariants: &[&str],
         size: Option<u32>,
         clauses: Clauses,
+        wider: bool,
         body: &str,
     ) -> Option<String> {
         let maybe = maybe(size);
         let namespace = &self.namespace;
         let state = self.state()?;
         let (mut lines, action) = self.instance(size, LEARN_MODULE)?;
+        if wider {
+            let at = lines.iter().position(|line| line == OPEN_FINITE)?;
+            lines.insert(at + 1, WIDER.to_string());
+        }
+        let sampler = if wider {
+            "formal_some"
+        } else {
+            "formal_samples"
+        };
         let types = &self.machine.as_ref()?.types;
         lines.extend(
             types
@@ -4849,7 +4864,7 @@ impl LeanSpec {
             "open {namespace} FormalLearn in\n\
              def FormalLearn.lang : FormalLearn.Lang {namespace}.{state} := formal_lang {namespace}.{state} {LEARN_VARS} {} from {}\n\
              open {namespace} in\n\
-             def FormalLearn.actions := (formal_samples {action})\n\
+             def FormalLearn.actions := ({sampler} {action})\n\
              {body}",
             u32::from(clauses == Clauses::Existential),
             sources.join(" ")
@@ -4860,6 +4875,18 @@ impl LeanSpec {
     /// The program that learns clauses for `invariants`, which takes its stage as an argument.
     #[must_use]
     pub fn program(&self, invariants: &[&str], kind: Clauses) -> Option<String> {
+        self.native(invariants, kind, false)
+    }
+
+    /// The program of [`LeanSpec::program`] for a machine whose actions hold a list, or whose state
+    /// holds a function of another type than `Nat`. It draws short lists, and takes a sample of
+    /// the actions when there are many.
+    #[must_use]
+    pub fn wider_program(&self, invariants: &[&str]) -> Option<String> {
+        self.native(invariants, Clauses::Plain, true)
+    }
+
+    fn native(&self, invariants: &[&str], kind: Clauses, wider: bool) -> Option<String> {
         if self.source.contains("export") {
             return None;
         }
@@ -4882,20 +4909,7 @@ impl LeanSpec {
              (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
             held.join(", ")
         );
-        self.learner(invariants, None, kind, &body)
-    }
-
-    /// The program of [`LeanSpec::program`] for a machine whose actions hold a list. It draws each
-    /// list of distinct values.
-    #[must_use]
-    pub fn listing_program(&self, invariants: &[&str]) -> Option<String> {
-        let open = "open scoped FormalFinite\n";
-        let program = self.program(invariants, Clauses::Plain)?;
-        Some(program.replacen(
-            open,
-            &format!("{open}attribute [local instance] FormalFinite.lists\n"),
-            1,
-        ))
+        self.learner(invariants, None, kind, wider, &body)
     }
 
     /// The file that learns the clauses true in every state an instance of the machine reaches.
@@ -4913,6 +4927,7 @@ impl LeanSpec {
             invariants,
             Some(size),
             kind,
+            false,
             &format!(
                 "#eval do\n  \
                  let lang := FormalLearn.lang\n  \
@@ -4937,6 +4952,7 @@ impl LeanSpec {
             invariants,
             Some(size),
             kind,
+            false,
             &format!(
                 "#eval do\n  \
                  let cs : List (List (Nat × Bool)) := {clauses}\n  \
@@ -4968,6 +4984,7 @@ impl LeanSpec {
             invariants,
             Some(size),
             kind,
+            false,
             &format!(
                 "#eval do\n  \
                  let cs : Array (List (Nat × Bool)) := ({clauses} : List (List (Nat × Bool))).toArray\n  \
@@ -4988,6 +5005,7 @@ impl LeanSpec {
             &[name],
             Some(size),
             Clauses::Plain,
+            false,
             &format!(
                 "#eval do\n  \
                  let levels := FormalLearn.levels {namespace}.init {namespace}.step FormalLearn.actions {LAYERS} {LEVEL_STATES}\n  \
@@ -5008,6 +5026,7 @@ impl LeanSpec {
             &[name],
             Some(size),
             Clauses::Plain,
+            false,
             &format!(
                 "#eval do\n  \
                  let cs : List (List (List (Nat × Bool))) := {clauses}\n  \
@@ -5159,21 +5178,26 @@ impl LeanSpec {
             return None;
         }
         let namespace = &self.namespace;
-        let declared = self.state()?;
         let every = self.every();
+        let held = self.held(invariants, state)?;
+        let mut lines = self.after_spec(&[GROUND]);
+        lines.push(format!(
+            "open {namespace} in\nexample : ¬ ({held}) := by\n  \
+             first | (simp [{every}]; done) | grind [{every}]"
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    fn held(&self, invariants: &[&str], state: &str) -> Option<String> {
+        let namespace = &self.namespace;
+        let declared = self.state()?;
         let held: Vec<String> = invariants
             .iter()
             .map(|name| {
                 format!("_root_.{namespace}.{name} ({state} : _root_.{namespace}.{declared})")
             })
             .collect();
-        let mut lines = self.after_spec(&[GROUND]);
-        lines.push(format!(
-            "open {namespace} in\nexample : ¬ ({}) := by\n  \
-             first | (simp [{every}]; done) | grind [{every}]",
-            held.join(" ∧ ")
-        ));
-        Some(format!("{}\n", lines.join("\n")))
+        Some(held.join(" ∧ "))
     }
 
     fn every(&self) -> String {
@@ -5192,10 +5216,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         let state = format!("_root_.{namespace}.{}", self.state()?);
         let every = self.every();
-        let held: Vec<String> = invariants
-            .iter()
-            .map(|name| format!("_root_.{namespace}.{name} ({} : {state})", step.state))
-            .collect();
+        let held = self.held(invariants, &step.state)?;
         let mut lines = self.after_spec(&[GROUND]);
         lines.push(format!(
             "open {namespace} in\n\
@@ -5205,7 +5226,7 @@ impl LeanSpec {
              · first | rfl | (simp [{every}]; done) | (simp [{every}]; (repeat' apply And.intro) <;> (repeat' (funext _)) <;> (repeat' split) <;> first | rfl | (simp_all; done) | grind)\n  \
              · intro h\n    simp only [_root_.{namespace}.{name}] at h\n    have h := h {}\n    \
              first | (simp [{every}] at h; done) | grind [{every}]",
-            held.join(" ∧ "),
+            held,
             step.state,
             step.action,
             step.next,
@@ -8208,6 +8229,54 @@ mod tests {
         assert!(program(&spec).is_some_and(|text| text.contains("def main : IO Unit")));
         let exporting = parse(&COUNTER.replace("def step", "@[export lean_nat_add] def step"));
         assert_eq!(program(&exporting.expect("it parses")), None);
+    }
+
+    #[test]
+    fn a_wider_program_adds_its_instances_and_samples_the_actions() {
+        let spec = parse(COUNTER).expect("it parses");
+        let plain = spec
+            .program(&["count_below_three"], Clauses::Plain)
+            .expect("a machine");
+        assert!(!plain.contains(WIDER) && plain.contains("(formal_samples Counter.Action)"));
+        let wider = spec
+            .wider_program(&["count_below_three"])
+            .expect("a machine");
+        assert_eq!(
+            wider
+                .replace(&format!("{WIDER}\n"), "")
+                .replace("formal_some", "formal_samples"),
+            plain
+        );
+    }
+
+    #[test]
+    fn a_broken_step_is_stated_over_the_spec_itself() {
+        let spec = parse(COUNTER).expect("it parses");
+        let step = BrokenStep {
+            state: "{ count := 2 }".to_string(),
+            action: "Counter.Action.inc".to_string(),
+            next: "{ count := 3 }".to_string(),
+            witness: String::new(),
+        };
+        let invariant = "_root_.Counter.count_below_three";
+        let proof = spec
+            .broken_by(&["count_below_three"], "count_below_three", &step)
+            .expect("a machine");
+        assert!(!proof.contains("FormalFinite"), "{proof}");
+        assert!(
+            proof.contains(&format!("example : ({invariant} ({{ count := 2 }} : _root_.Counter.State)) ∧ _root_.Counter.step ({{ count := 2 }} : _root_.Counter.State) (Counter.Action.inc) = ({{ count := 3 }} : _root_.Counter.State) ∧ ¬ {invariant} ({{ count := 3 }} : _root_.Counter.State) := by")),
+            "{proof}"
+        );
+        let excluded = spec
+            .ruled_out(&["count_below_three"], "{ count := 4 }")
+            .expect("a machine");
+        assert!(
+            excluded.contains(&format!(
+                "example : ¬ ({invariant} ({{ count := 4 }} : _root_.Counter.State)) := by"
+            )),
+            "{excluded}"
+        );
+        assert_eq!(spec.ruled_out(&[], "{ count := 4 }"), None);
     }
 
     #[test]

@@ -412,8 +412,10 @@ invariant. Then it changes one or two values of the states a small instance reac
 breaks one. In that program `Nat` has 3 values, so its answer is a guess: `LeanSpec::refuted_by`
 and `LeanSpec::broken_by` state it over the real spec, and formal prints it only when Lean proves it.
 A function prints its value past those 3 as `_` (`Beyond`). When the program does not compile,
-because an action holds a list, `LeanSpec::listing_program` is the same with `FormalFinite.lists`,
-which draws short lists only. Keep that instance out of the other files: with it the learner and the
+because an action holds a list or a state holds a function of another type than `Nat`,
+`LeanSpec::wider_program` adds the instances for them (`WIDER`). It draws short lists, and
+`formal_some` takes a sample of 4,000 actions of each constructor, because the product of four lists
+took 20 GB. Keep those instances out of the other files: with them the learner and the
 bound ran for 25 more seconds on `Election` and found nothing more. A step drawn when the session
 opened goes away when Lean proves that another invariant excludes its state
 (`LeanSpec::ruled_out`). `formal check` prints only the fields that the step changes (`changed` in
