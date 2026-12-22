@@ -171,13 +171,14 @@ instance {α : Type} [Plausible.Arbitrary α] : Draw α := ⟨fun n size => (Lis
     (size : Nat := 50) (seeds : Seeds := {}) : List α :=
   let first := (List.range (max 4 (min 32 (Edges.passes (α := α))))).map ((·, false))
   let last := (List.range (min 32 (Edges.later (α := α)))).map ((·, true))
-  let alone := (first ++ last).foldl (init := (#[] : Array α)) fun made (beside, later) =>
-    if made.size > 40 * most then made else made ++ (Seeded.alone { seeds with beside, later } : List α)
-  let all := listed ++ Edges.edges ++ alone.toList ++ Seeded.seeded seeds ++ Draw.draw n size
-  let kept := all.foldl (init := ((∅ : Std.HashSet String), ([] : List α))) fun (seen, kept) a =>
+  let add := fun (seen, kept) (a : α) =>
     let key := (Lean.toJson a).compress
     if seen.contains key then (seen, kept) else (seen.insert key, a :: kept)
-  kept.2.reverse
+  let start := (listed ++ Edges.edges).foldl (init := ((∅ : Std.HashSet String), ([] : List α))) add
+  let passed := (first ++ last).foldl (init := start) fun made (beside, later) =>
+    if made.1.size > 30 * most then made
+    else (Seeded.alone { seeds with beside, later } : List α).foldl add made
+  ((Seeded.seeded seeds ++ Draw.draw n size).foldl add passed).2.reverse
 def answer (json : Lean.Json) : String :=
   json.compress.replace \"\\\"formal-float:9223372036854775808\\\"\" \"\\\"formal-float:0\\\"\"
 def separated {α β : Type} [Lean.ToJson α] [Lean.ToJson β] (f : α → β)
@@ -6405,7 +6406,7 @@ mod tests {
         );
         assert_eq!(
             plain.answers_key("Demo.twice"),
-            "381950c1566681ebee34ec619a3bbfb300a48cb5628b40dad5e96969ccfb8195"
+            "62bc6da28ccb61f6f2a11b98993b6d47263b7176a0939d366666bfb910ab87cf"
         );
     }
 
