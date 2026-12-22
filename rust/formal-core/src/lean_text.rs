@@ -114,9 +114,22 @@ fn wanted_pattern() -> &'static Regex {
 /// such as `proof_wanted` from Batteries. Lean reports no error for it.
 #[must_use]
 pub fn states_only(lean_code: &str) -> Option<String> {
+    let code = blank_comments(lean_code);
     wanted_pattern()
-        .find(&blank_comments(lean_code))
+        .find_iter(&code)
+        .find(|found| !inside_a_name(&code, found.start(), found.end()))
         .map(|found| found.as_str().to_string())
+}
+
+/// Whether the text from `start` to `end` is a part of a longer name. A number ends where a letter
+/// that it cannot hold starts, so text right after one is not.
+fn inside_a_name(code: &str, start: usize, end: usize) -> bool {
+    let goes_on = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '\'';
+    let before = &code[..start];
+    let before = before.strip_suffix('.').unwrap_or(before);
+    let part = &before[before.trim_end_matches(goes_on).len()..];
+    part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || code[end..].starts_with(goes_on)
 }
 
 fn own_command_pattern() -> &'static Regex {
@@ -545,7 +558,22 @@ mod tests {
             }
             assert_eq!(states_only(&format!("-- {command}\n")), None);
         }
-        assert_eq!(states_only("theorem is_wanted : True := trivial"), None);
+        for code in [
+            "theorem is_wanted : True := trivial",
+            "have : r.instance_wanted = false := h",
+            "theorem my_proof_wanted_lemma : True := trivial",
+            "theorem proof_wanted' : True := trivial",
+        ] {
+            assert_eq!(states_only(code), None, "{code}");
+        }
+        for before in ["a.1", "a.1.", "0x1f", "\u{2b0}", "'a'", "x y\u{b2}", ")"] {
+            let code = format!("def x := {before}proof_wanted bad : (1 : Nat) = 2");
+            assert_eq!(
+                states_only(&code).as_deref(),
+                Some("proof_wanted"),
+                "{code}"
+            );
+        }
     }
 
     #[test]
