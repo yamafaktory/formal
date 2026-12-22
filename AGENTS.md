@@ -222,7 +222,8 @@ it. So never drop the answer of `tried` there. `tried` turns
 as many as the part of the type that needs the most (`Edges.passes`). Then it makes up to 32 later
 passes (`Edges.later`, `FormalDraw.split`). They put each recursive constructor
 (`Edges.recursive`) next to a constant in another type that holds the recursive one. Inside the recursive type itself
-they put only the first one there, because all of them make ten times the inputs. They also fill one of
+they put only the first one there, because all of them took one type of
+the tests to 54,929 inputs, past its limit of 20,000. They also fill one of
 two equal option or list fields and leave the other empty, in both directions. A new kind of
 neighbour belongs in a later pass, because a change to the first passes loses inputs.
 No new pass starts once the passes added more than 30 times `FormalDraw.most` different inputs. Each type keeps its
