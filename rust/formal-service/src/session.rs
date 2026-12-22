@@ -2952,6 +2952,7 @@ mod tests {
             answers: answers.iter().map(|answer| (*answer).into()).collect(),
             same,
             left_out: 0,
+            unseeded: Vec::new(),
         };
         let said = |evaluated: &[Evaluated]| {
             let (too_few, differing) = sort_mutants(&mutation, evaluated);

@@ -214,7 +214,9 @@ type before a type that holds it derives its own. It draws no number
 past 16 there, because a power or a list of lists multiplies the sizes. A type that recurses through a list or through
 a mutual type gets edges and seeds but no drawn value, because Plausible's generator does not stop
 there. A generator that the spec writes itself for a mutual type stays. `#formal_derive` refuses a
-function on a type that gets no JSON, and names the type.
+function on a type that gets no JSON, and names the type. When Lean rejects the edges or the seeds
+of a type of the inputs, it names that type too (`Evaluated::unseeded`), and `formal check` prints
+it. So never drop the answer of `tried` there.
 `Seeded.alone` puts each seed in each position, and `FormalDraw.inputs` asks for it 4 to 32 times,
 as many as the part of the type that needs the most (`Edges.passes`).
 Each pass (`Seeds.beside`) puts the next value of `Edges.beside` in each other position, and nothing
