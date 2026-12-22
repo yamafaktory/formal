@@ -538,7 +538,7 @@ each search file, whose two imports a warm Lean holds.
   arguments and ends in `…`, because a generator of the spec may draw another kind of function.
 - It decides each condition the specs define by its body, and keeps an instance the spec writes. A
   condition may take a predicate, when Lean can decide that one (`withHeld`), and may compare values
-  of a type parameter (`withEqual`). `decideByCalls`
+  of a type parameter (`withEach`). `decideByCalls`
   decides a condition that calls itself: `<name>.formal_calls` unfolds one call at a
   time, so it ends where the definition ends. It is `unsafe`, because Lean does not see that it ends.
   It serves the search alone, where nothing it says becomes a proof.
