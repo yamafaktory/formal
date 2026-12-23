@@ -30,9 +30,10 @@ NAMES = (
     "TwoPhaseRefines",
     "Ewd840Refines",
     "GermanRefines",
+    "EtcdRaftFull",
 )
 MODEL = "claude-opus-5-6"
-AGENT_LIMIT = 40 * 60
+AGENT_MINUTES = 40
 
 PROMPT = """\
 `{name}.lean` in this directory is a Lean model of a protocol, with the properties it must satisfy.
@@ -59,8 +60,8 @@ def checked(folder: Path, name: str) -> tuple[list[str], list[str], float]:
     return proved, left, seconds
 
 
-def write(record: dict) -> None:
-    record["setup"] = asdict(bench.setup_of(MODEL if record["arm"] == "agent" else "none", None))
+def write(record: dict, model: str = "none", effort: str | None = None) -> None:
+    record["setup"] = asdict(bench.setup_of(model, effort))
     RESULTS.mkdir(parents=True, exist_ok=True)
     with bench.RUNNING_LOCK, (RESULTS / "records.jsonl").open("a") as records:
         records.write(json.dumps(record) + "\n")
@@ -78,18 +79,19 @@ def without_agent(name: str, arm: str) -> list[str]:
     return left
 
 
-def with_agent(name: str) -> list[str]:
-    with tempfile.TemporaryDirectory(prefix="formal-protocols-") as scratch:
+def with_agent(name: str, arguments: argparse.Namespace) -> list[str]:
+    arguments.work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="formal-protocols-", dir=arguments.work) as scratch:
         run = Path(scratch)
         bench.start(run)
         work = run / "agent" / "work"
         shutil.copy2(MODELS / f"{name}.lean", work)
-        prompt = PROMPT.format(name=name, minutes=AGENT_LIMIT // 60)
+        prompt = PROMPT.format(name=name, minutes=arguments.minutes)
         argv = bench.agent_sandbox(run, "formal") + [
             bench.CLAUDE, "-p", prompt, "--safe-mode", "--no-session-persistence",
-            "--output-format", "stream-json", "--verbose", "--model", MODEL,
+            "--output-format", "stream-json", "--verbose", "--model", arguments.model,
             "--tools", bench.TOOLS, "--dangerously-skip-permissions",
-        ]
+        ] + (["--effort", arguments.effort] if arguments.effort else [])
         outcome, errors = bench.agent(argv, work)
         kept = RESULTS / "runs" / name
         shutil.rmtree(kept, ignore_errors=True)
@@ -105,7 +107,7 @@ def with_agent(name: str) -> list[str]:
         "spec": name, "arm": "agent", "proved": proved, "open": left, "seconds": round(seconds, 1),
         "agent_seconds": round(outcome.seconds), "timed_out": outcome.timed_out,
         **{key: spent[key] for key in ("cost", "turns", "output_tokens", "models", "error")},
-    })
+    }, arguments.model, arguments.effort)
     return left
 
 
@@ -114,11 +116,15 @@ def main() -> None:
     parser.add_argument("arm", choices=("alone", "agent", "kept"))
     parser.add_argument("--only", nargs="+", choices=NAMES, default=NAMES)
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
+    parser.add_argument("--minutes", type=int, default=AGENT_MINUTES)
+    parser.add_argument("--work", type=Path, default=Path(tempfile.gettempdir()))
     arguments = parser.parse_args()
-    bench.TIME_LIMIT = AGENT_LIMIT
+    bench.TIME_LIMIT = arguments.minutes * 60
     with ThreadPoolExecutor(arguments.jobs) as pool:
         runs = [
-            pool.submit(with_agent, name) if arguments.arm == "agent" else pool.submit(without_agent, name, arguments.arm)
+            pool.submit(with_agent, name, arguments) if arguments.arm == "agent" else pool.submit(without_agent, name, arguments.arm)
             for name in arguments.only
         ]
         left = [name for run in runs for name in run.result()]
