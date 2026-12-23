@@ -30,6 +30,50 @@ class Instance:
     starts_apart: bool = False
     levels: int | None = None
     freeze: str = "def freeze (s : State) : State := s"
+    model: str | None = None
+
+
+def hash_table(size: int, fps: list[int], limit: int) -> Instance:
+    return Instance(
+        "OpenAddressing", "OpenAddressing",
+        f"CONSTANT K = {size}\nCONSTANT fps = {{{','.join(map(str, fps))}}}\nCONSTANT empty = Empty\nCONSTANT Writer = {{1,2}}\n"
+        f"CONSTANT Reader = {{}}\nCONSTANT L = {limit}",
+        ("CompleteAsSafety", "Consistent", "Contains", "Duplicates", "Sorted"),
+        f"s.started, {list(range(1, size + 1))}.map s.table, s.external, s.newexternal, s.evict, s.waitCnt, {fps}.map s.history, "
+        "[0, 1].map (fun p => ((s.pc p).toNat, (s.stack p).map (fun f => (f.ei, f.ej, f.lo)), s.ei p, s.ej p, "
+        "s.lo p, s.fp p, s.index p, s.result p, s.expected p))",
+        starts_apart=True,
+        freeze=f"""def Action.samples : List Action :=
+  .start ⟨{size}, {fps}, {min(fps)}, {max(fps)}, 2, 0, {limit}⟩ :: [0, 1].flatMap fun p =>
+    [.finish p, .put p, .waitEv p, .endWEv p, .chkSnc p, .cntns p, .onSnc p, .insrt p, .isMth p, .cas p,
+      .tryEv p, .waitIns p, .endEv p, .strIns p, .nestedIns p, .set p, .flush p, .rtrn p] ++
+    {fps}.map (.pick p)
+def freeze (s : State) : State :=
+  let table' := ((List.range {size + 1}).map fun i => s.table (Int.ofNat i)).toArray
+  let history' := ((List.range {max(fps) + 1}).map fun f => s.history (Int.ofNat f)).toArray
+  let pc' := ([0, 1].map s.pc).toArray
+  let stack' := ([0, 1].map s.stack).toArray
+  let ei' := ([0, 1].map s.ei).toArray
+  let ej' := ([0, 1].map s.ej).toArray
+  let lo' := ([0, 1].map s.lo).toArray
+  let fp' := ([0, 1].map s.fp).toArray
+  let index' := ([0, 1].map s.index).toArray
+  let result' := ([0, 1].map s.result).toArray
+  let expected' := ([0, 1].map s.expected).toArray
+  {{ s with
+    table := fun i => table'[i.toNat]?.getD none
+    history := fun f => history'[f.toNat]?.getD false
+    pc := fun p => pc'[p]?.getD .done
+    stack := fun p => stack'[p]?.getD []
+    ei := fun p => ei'[p]?.getD 0
+    ej := fun p => ej'[p]?.getD 0
+    lo := fun p => lo'[p]?.getD none
+    fp := fun p => fp'[p]?.getD 0
+    index := fun p => index'[p]?.getD 0
+    result := fun p => result'[p]?.getD false
+    expected := fun p => expected'[p]?.getD none }}""",
+        model="OpenAddressing",
+    )
 
 
 INSTANCES = {
@@ -164,6 +208,9 @@ def freeze (s : State) : State :=
     pentry := fun i => pentry'[i.val]?.getD 0
     todo := fun i => todo'[i.val]?.getD [] }}""",
     ),
+    "OpenAddressing": hash_table(2, [1, 2, 3], 1),
+    "OpenAddressingWrapped": hash_table(4, [1, 2, 3, 5], 2),
+    "OpenAddressingApart": hash_table(4, [1, 2, 3], 2),
 }
 
 
@@ -213,8 +260,9 @@ def numbered(source: str) -> str:
 
 def lean_levels(name: str, lean: Path, scratch: Path) -> list[int]:
     instance = INSTANCES[name]
-    small = BENCH / "protocols" / f"{name}Small.lean"
-    path = small if small.exists() else BENCH / "protocols" / f"{name}.lean"
+    model = instance.model or name
+    small = BENCH / "protocols" / f"{model}Small.lean"
+    path = small if small.exists() else BENCH / "protocols" / f"{model}.lean"
     source = path.read_text()
     if "import Formal.Temporal\n" in source:
         source = TEMPORAL.read_text() + source.replace("import Formal.Temporal\n", "")
