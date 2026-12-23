@@ -18,9 +18,9 @@ what **formal** proves about each one, alone and with an agent.
 | GermanData | cache coherence | 1 of 5 | 200 s | 5 of 5 | 337 s | $0.38 |
 | Bosco | Byzantine consensus in one step | 0 of 3 | 77 s | 3 of 3 | 158 s | $0.29 |
 | Sailfish | Byzantine consensus on a graph of blocks | 0 of 3 | 89 s | 3 of 3 | 297 s | $0.90 |
-| TwoPhaseRefines | two-phase commit refines transaction commit | 1 of 1 | 21 s | not needed | |  |
-| Ewd840Refines | the ring refines termination detection | 0 of 1 | 24 s | 1 of 1 | 196 s | $0.37 |
-| GermanRefines | the cache with data refines the one without | 0 of 1 | 103 s | 1 of 1 | 442 s | $0.21 |
+| TwoPhaseRefines | two-phase commit refines transaction commit | 1 of 1 | 27 s | not needed | |  |
+| Ewd840Refines | the ring refines termination detection | 0 of 1 | 31 s | 1 of 1 | 196 s | $0.37 |
+| GermanRefines | the cache with data refines the one without | 0 of 1 | 123 s | 1 of 1 | 442 s | $0.21 |
 | **All** | | **8 of 24** | | **24 of 24** | 33 min 10 s | $3.07 |
 
 - **Alone** is one `formal check` with an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.

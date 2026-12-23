@@ -261,6 +261,8 @@ pub struct Together<'a> {
     pub ids: Vec<String>,
     /// The proof.
     pub proof: InductiveProof,
+    /// How long Lean may take, when that is less than the invariants get.
+    pub limit: Option<Duration>,
 }
 
 impl Together<'_> {
@@ -276,6 +278,7 @@ pub fn inductive_together<'a>(spec: &'a LeanSpec, invariants: &[&str]) -> Togeth
         spec,
         ids: invariants.iter().map(|name| spec.always(name)).collect(),
         proof: spec.inductive_proof(invariants, invariants.len()),
+        limit: None,
     }
 }
 
@@ -305,6 +308,7 @@ pub fn learned_together<'a>(
                 .collect(),
             results: proof.results.saturating_add(shift),
         },
+        limit: None,
     })
 }
 
@@ -1271,8 +1275,11 @@ impl<'a, V: Verifier> Checker<'a, V> {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&composed.lean_code);
         let result = refused(proof).or(kept).unwrap_or_else(|| {
-            self.closing(&composed.lean_code, Some(induction_timeout(from)))
-                .map_lines(|line| composed.proof_line(line))
+            self.closing(
+                &composed.lean_code,
+                Some(together.limit.unwrap_or_else(|| induction_timeout(from))),
+            )
+            .map_lines(|line| composed.proof_line(line))
         });
         (composed.lean_code, result)
     }
