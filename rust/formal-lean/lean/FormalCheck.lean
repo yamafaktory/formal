@@ -172,6 +172,8 @@ def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment
             ("uses", Json.arr (uses.map (Json.str ∘ user)))]
     return shown
 
+def certificates : List Name := [``Nat.pow, ``Nat.div]
+
 def recursorsOf (env : Environment) (roots : List Name) : NameMap NameSet := Id.run do
   let mut seen : NameSet := {}
   let mut found : NameMap NameSet := {}
@@ -233,7 +235,8 @@ syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* :
     let shown ← match replayed with
       | some (checked, vouched) =>
         if found.isEmpty then
-          logInfo m!"formal-replay {nonce} {scope}\n{← fullExport checked vouched}"
+          let written ← fullExport checked (certificates ++ vouched)
+          logInfo m!"formal-replay {nonce} {scope}\n{written}"
         proved fresh checked vouched
       | none => pure #[]
     verdicts := verdicts.push
