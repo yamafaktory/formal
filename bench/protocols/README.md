@@ -1,10 +1,11 @@
-# Ten specifications of TLAPS-Bench
+# Specifications of TLAPS-Bench
 
 [TLAPS-Bench](https://github.com/specular-org/TLAPS-Bench) collects TLA+ specifications of protocols
-and systems, with the theorems they must satisfy. This folder holds Lean models of ten of them, and
-what **formal** proves about each one, alone and with an agent.
+and systems, with the theorems they must satisfy. This folder holds Lean models of ten smaller ones and
+of [etcd's full Raft](#the-full-raft-of-etcd), and what **formal** proves about each one, alone and with
+an agent.
 
-## Results
+## Results of the ten
 
 | Specification | What it is | Alone | Time | With an agent | Agent time | Cost |
 |---|---|---|---|---|---|---|
@@ -37,7 +38,7 @@ what **formal** proves about each one, alone and with an agent.
 ## What the results do not say
 
 - These are ten of the smaller specifications, with at most about 210 lines of model each. The
-  benchmark also holds much larger ones, such as Raft. InVeil reports all 92 tasks of the benchmark that hold, so
+  benchmark also holds much larger ones. A section below covers one of them, etcd's Raft. InVeil reports all 92 tasks of the benchmark that hold, so
   this table does not compare the two tools.
 - Claude wrote the Lean models from the TLA+ text, and Claude also ran as the agent. The comparison with
   TLC below is what holds the models to the originals, and it covers small instances only.
@@ -123,10 +124,33 @@ used commit `0f56adfcfd21fa314432ddb4246bceb46e6ff935` and TLC 1.8.0.
 
 ## The full Raft of etcd
 
-`EtcdRaftFull.lean` is the first large specification. It is not one of the ten.
-[Issue 225](https://github.com/yamafaktory/formal/issues/225) tracks the work and its results. `kept` leaves it
-out until it has proofs. The model states the eight safety properties. It leaves out the ninth
-theorem, `CommitLiveness`.
+`EtcdRaftFull.lean` is the first large specification. It is not one of the ten. The model states the
+eight safety properties. It leaves out the ninth theorem, `CommitLiveness`. Alone, **formal** proves none
+of the eight. An agent with **formal** proved all of them, in each of two runs:
+
+| | Agent time | Cost | Main model |
+|---|---|---|---|
+| **formal** 3.17.0, second run | 27 min | $5.44 | Claude Opus 5.6, maximum effort, no helper agents |
+| **formal** 3.16.0, first run | 41 min | $7.43 | Claude Opus 5.6, maximum effort, no helper agents |
+| InVeil, from its paper | 2 h 10 min | $21.48 | Claude Opus 5.5, maximum effort, with helper agents |
+| TLAPS harness, from the same paper | 11 h 10 min | $110.55 | Claude Opus 5.5, maximum effort |
+
+The proofs hold for any number of servers. `proofs/EtcdRaftFull/invariant.lean` is the proof of the
+second run, as the agent wrote it. **formal** checks it from an empty cache in 25 s.
+
+These numbers do not rank the tools:
+- Our model is newer than the paper's, so part of the gap can come from the model.
+- The machines differ: a laptop here, a server with 128 GiB of memory in the paper.
+- We ran the agent twice. The second run had `formal check --draft` and one sentence less in its prompt.
+  Two runs do not show how much of the gain comes from that.
+- The Lean model existed before the runs. As we read the paper, its Veil models did too.
+- The proofs are about the model, not about etcd's code.
+- **formal** gives no random runs on this model, so the agent wrote its own simulator in both runs.
+- The agent's commands used no network but **formal**'s own local server, in the first run. The model may know proofs of Raft.
+
+The paper is by Yueyang Feng et al., "Efficient Multi-modal Verification of Distributed Protocols",
+https://arxiv.org/abs/2612.22330. [Issue 225](https://github.com/yamafaktory/formal/issues/225) holds the
+report of each run.
 
 These parts differ from the TLA+ text, and none changes what the protocol can do:
 - The servers are all numbers, and an action `start` sets the size of the cluster once.

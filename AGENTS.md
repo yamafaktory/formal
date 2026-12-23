@@ -695,8 +695,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   `bench/translate.py` plants in them. `uv run bench/translate.py check` must pass after any
   change there.
 - `bench/protocols/` holds the Lean models of ten specifications of TLAPS-Bench, and the proofs that
-  agents wrote for them. `EtcdRaftFull.lean` there is a larger one, which `kept` leaves out until it has proofs, and
-  `bench/protocols_raft_tlc.py` compares it with TLC. `uv run bench/protocols.py kept` must prove all 24 properties after any
+  agents wrote for them. `EtcdRaftFull.lean` there is a larger one, which only `kept` includes without `--only`, and
+  `bench/protocols_raft_tlc.py` compares it with TLC. `uv run bench/protocols.py kept` must prove all 32 properties after any
   change there.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
