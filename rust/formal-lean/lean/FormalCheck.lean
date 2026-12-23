@@ -172,7 +172,11 @@ def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment
             ("uses", Json.arr (uses.map (Json.str ∘ user)))]
     return shown
 
-def recursorsOf (env : Environment) (roots : List Name) : NameMap NameSet := Id.run do
+def certified : List Name := [``Nat.land, ``Nat.lor, ``Nat.xor, ``Nat.shiftLeft]
+
+def certificates : List Name := [``Nat.pow, ``Nat.div, ``Nat.mod]
+
+def reached (env : Environment) (roots : List Name) : NameSet × NameMap NameSet := Id.run do
   let mut seen : NameSet := {}
   let mut found : NameMap NameSet := {}
   let mut todo := roots ++ exportedAlways
@@ -200,19 +204,23 @@ def recursorsOf (env : Environment) (roots : List Name) : NameMap NameSet := Id.
       | .recInfo v =>
         todo := v.rules.foldl (fun acc r => r.rhs.getUsedConstants.toList ++ acc) v.all ++ todo
       | _ => pure ()
-  return found
+  return (seen, found)
 
 def fullExport (checked : Kernel.Environment) (roots : List Name) : IO String := do
   let env := Environment.ofKernelEnv checked
   let buffer ← IO.mkRef {}
   let dump : LeanExport.M Unit := do
-    modify fun st => { st with recursorMap := recursorsOf env roots }
+    modify fun st => { st with recursorMap := (reached env roots).2 }
     LeanExport.dumpMetadata
     for name in roots do
       modify fun st => { st with noMDataExprs := {} }
       LeanExport.dumpConstant name
   IO.withStdout (IO.FS.Stream.ofBuffer buffer) (LeanExport.M.run env dump)
   return String.fromUTF8! (← buffer.get).data
+
+def withCertificates (checked : Kernel.Environment) (roots : List Name) : List Name :=
+  let used := (reached (Environment.ofKernelEnv checked) roots).1
+  if certified.any used.contains then certificates ++ roots else roots
 
 syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* : command
 
@@ -233,7 +241,8 @@ syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* :
     let shown ← match replayed with
       | some (checked, vouched) =>
         if found.isEmpty then
-          logInfo m!"formal-replay {nonce} {scope}\n{← fullExport checked vouched}"
+          let written ← fullExport checked (withCertificates checked vouched)
+          logInfo m!"formal-replay {nonce} {scope}\n{written}"
         proved fresh checked vouched
       | none => pure #[]
     verdicts := verdicts.push

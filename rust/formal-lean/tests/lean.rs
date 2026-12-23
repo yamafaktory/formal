@@ -190,6 +190,38 @@ fn con_ron_accepts_a_true_export_and_refuses_a_changed_one() {
 }
 
 #[test]
+fn con_ron_replays_a_proof_about_each_built_in_operation_on_nat() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for operation in [
+        "add",
+        "sub",
+        "mul",
+        "pow",
+        "gcd",
+        "div",
+        "mod",
+        "beq",
+        "ble",
+        "land",
+        "lor",
+        "xor",
+        "shiftLeft",
+        "shiftRight",
+        "log2",
+    ] {
+        let passed = runner.check(
+            &format!("theorem t : Nat.{operation} = Nat.{operation} := rfl\n"),
+            None,
+        );
+        assert!(passed.success, "{operation}: {passed:?}");
+        let rechecked = runner.recheck(passed, None, None);
+        assert!(rechecked.success, "{operation}: {:?}", rechecked.errors);
+    }
+}
+
+#[test]
 fn the_lean_version_is_the_one_the_project_pins() {
     let Some(runner) = runner() else {
         return;
