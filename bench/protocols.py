@@ -3,6 +3,7 @@
 # ///
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -31,12 +32,12 @@ NAMES = (
     "TwoPhaseRefines",
     "Ewd840Refines",
     "GermanRefines",
-    "EtcdRaftFull",
 )
+LARGE = ("EtcdRaftFull",)
 MODEL = "claude-opus-5-6"
 AGENT_MINUTES = 40
 PAUSE = 15 * 60
-MOST_FAILURES = 40
+MOST_PAUSES = 40
 MOST_PARTS = 30
 
 PROMPT = """\
@@ -83,6 +84,24 @@ def without_agent(name: str, arm: str) -> list[str]:
     return left
 
 
+def keep(run: Path, name: str, parts: list[tuple[bench.Outcome, str]]) -> Path:
+    kept = RESULTS / "runs" / name
+    shutil.rmtree(kept, ignore_errors=True)
+    kept.mkdir(parents=True)
+    shutil.copy2(MODELS / f"{name}.lean", kept)
+    proofs = run / "agent" / "work" / "proofs"
+    if proofs.is_dir():
+        shutil.copytree(proofs, kept / "proofs")
+    (kept / "claude.jsonl").write_text("".join(outcome.output for outcome, _ in parts))
+    (kept / "claude.stderr").write_text("".join(errors for _, errors in parts))
+    return kept
+
+
+def out_of_usage(output: str) -> bool:
+    said = [str(event.get("result")) for event in bench.events(output) if event.get("type") == "result"]
+    return any(re.search(r"\blimit\b|overloaded", text, re.IGNORECASE) for text in said)
+
+
 def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -> list[tuple[bench.Outcome, str]]:
     work = run / "agent" / "work"
     session = str(uuid.uuid4())
@@ -91,31 +110,34 @@ def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -
         "--tools", bench.TOOLS, "--dangerously-skip-permissions",
         *(["--effort", arguments.effort] if arguments.effort else []),
     ]
-    opening = ["-p", prompt, "--session-id", session]
+    say = prompt
     parts = []
-    failures = 0
+    pauses = 0
     left = arguments.minutes * 60.0
     while left > 0:
-        argv = [*bench.agent_sandbox(run, "formal"), bench.CLAUDE, *opening, *options]
+        started = any((run / "agent" / "home" / ".claude").rglob(f"{session}.jsonl"))
+        argv = [
+            *bench.agent_sandbox(run, "formal"), bench.CLAUDE, "-p", say if started else prompt,
+            "--resume" if started else "--session-id", session, *options,
+        ]
         outcome, errors = bench.agent(argv, work, left)
         parts.append((outcome, errors))
+        kept = keep(run, name, parts)
         left -= outcome.seconds
         if outcome.timed_out:
             break
         if outcome.returncode != 0 or bench.usage(outcome.output)["error"]:
-            failures += 1
-            if failures > MOST_FAILURES:
+            pauses += 1
+            if pauses > MOST_PAUSES or not out_of_usage(outcome.output):
                 break
-            print(f"{name}: the agent stopped with an error, so it goes on in {PAUSE // 60} minutes", flush=True)
+            print(f"{name}: no usage is left, so the agent goes on in {PAUSE // 60} minutes", flush=True)
             time.sleep(PAUSE)
-            again = "Go on."
+            say = "Go on."
         else:
-            failures = 0
-            _, still_open, _ = checked(work, name)
-            if not still_open or len(parts) > MOST_PARTS:
+            _, still_open, _ = checked(kept, name)
+            if not still_open or len(parts) - pauses >= MOST_PARTS:
                 break
-            again = f"These properties are still open: {', '.join(still_open)}. You have {left // 60:.0f} minutes left. Go on."
-        opening = ["-p", again, "--resume", session]
+            say = f"These properties are still open: {', '.join(still_open)}. You have {left // 60:.0f} minutes left. Go on."
     return parts
 
 
@@ -128,15 +150,7 @@ def with_agent(name: str, arguments: argparse.Namespace) -> list[str]:
         shutil.copy2(MODELS / f"{name}.lean", work)
         prompt = PROMPT.format(name=name, minutes=arguments.minutes)
         parts = attended(name, prompt, run, arguments)
-        kept = RESULTS / "runs" / name
-        shutil.rmtree(kept, ignore_errors=True)
-        kept.mkdir(parents=True)
-        shutil.copy2(MODELS / f"{name}.lean", kept)
-        if (work / "proofs").is_dir():
-            shutil.copytree(work / "proofs", kept / "proofs")
-        (kept / "claude.jsonl").write_text("".join(outcome.output for outcome, _ in parts))
-        (kept / "claude.stderr").write_text("".join(errors for _, errors in parts))
-    proved, left, seconds = checked(kept, name)
+    proved, left, seconds = checked(RESULTS / "runs" / name, name)
     spent = [bench.usage(outcome.output) for outcome, _ in parts]
     costs = [part["cost"] for part in spent]
     write({
@@ -155,19 +169,26 @@ def with_agent(name: str, arguments: argparse.Namespace) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("arm", choices=("alone", "agent", "kept"))
-    parser.add_argument("--only", nargs="+", choices=NAMES, default=NAMES)
+    parser.add_argument("--only", nargs="+", choices=NAMES + LARGE, default=NAMES)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
     parser.add_argument("--minutes", type=int, default=AGENT_MINUTES)
     parser.add_argument("--work", type=Path, default=Path(tempfile.gettempdir()))
     arguments = parser.parse_args()
-    with ThreadPoolExecutor(arguments.jobs) as pool:
+    pool = ThreadPoolExecutor(arguments.jobs)
+    try:
         runs = [
             pool.submit(with_agent, name, arguments) if arguments.arm == "agent" else pool.submit(without_agent, name, arguments.arm)
             for name in arguments.only
         ]
         left = [name for run in runs for name in run.result()]
+    except KeyboardInterrupt:
+        pool.shutdown(wait=False, cancel_futures=True)
+        bench.stop_all()
+        print("interrupted: the runs in progress are stopped and not recorded", flush=True)
+        os._exit(1)
+    pool.shutdown()
     if arguments.arm == "kept" and left:
         sys.exit(f"no proof holds for {', '.join(left)}")
 

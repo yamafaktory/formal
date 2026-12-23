@@ -150,9 +150,10 @@ requires its type to be the property. Like `#formal_audit`, it is defined in the
 chain and the cache all see the proof alone. Each proof text of a spec costs its own
 Lean run: one file cannot hold the spec once per proof, so different proofs are never batched. Submissions
 with the same text share one run (`by_proof`), which ends with a `#formal_holds` for each, and the second
-Lean confirms each. An error on a line of the proof is then the error of each property. Any other error sends
-each property through a run of its own. `formal check` gives a property without a file the first file in
-`proofs/<Namespace>/` that declares its theorem (`proof_files`).
+Lean confirms each. An error on a line of the proof is then the error of each property. An error that names the
+theorem of one property on no line of the proof sends each through a run of its own (`names_one`). `formal check` gives a property without a file the first file in
+`proofs/<Namespace>/` that declares its theorem (`proof_files`). It tries the next such file when that
+proof fails, and then its own tactics (`submit`).
 `Checker::check_all_against` runs their first checks in parallel instead, on `Runner::lanes`
 threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Then a proof that
 failed goes through the recovery chain alone, in the order asked, so its tactics never share the
@@ -681,11 +682,12 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   `bench/translate.py` plants in them. `uv run bench/translate.py check` must pass after any
   change there.
 - `bench/protocols/` holds the Lean models of ten specifications of TLAPS-Bench, and the proofs that
-  agents wrote for them. `uv run bench/protocols.py kept` must prove all 24 properties after any
+  agents wrote for them. `EtcdRaftFull.lean` there is a larger one, which `kept` leaves out until it has proofs, and
+  `bench/protocols_raft_tlc.py` compares it with TLC. `uv run bench/protocols.py kept` must prove all 24 properties after any
   change there.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
-- `uv run --with pytest pytest bench/test_bench.py bench/test_translate.py` tests the scripts.
+- `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py` tests the scripts.
 
 ## Releases
 

@@ -121,6 +121,35 @@ them yet. `agent` starts Claude Code with your login and costs money or usage. I
 [the other benchmark](../README.md) describes. The count needs Java and a clone of TLAPS-Bench. We
 used commit `0f56adfcfd21fa314432ddb4246bceb46e6ff935` and TLC 1.8.0.
 
+## The full Raft of etcd
+
+`EtcdRaftFull.lean` is the first large specification. It is not one of the ten, and it has no result
+yet. [Issue 225](https://github.com/yamafaktory/formal/issues/225) tracks the work. `kept` leaves it
+out until it has proofs. The model states the eight safety properties. It leaves out the ninth
+theorem, `CommitLiveness`.
+
+These parts differ from the TLA+ text, and none changes what the protocol can do:
+- The servers are all numbers, and an action `start` sets the size of the cluster once.
+- The configuration, the learners and the type of an entry are left out, because no step changes them.
+- The numeric length of the durable log is left out, because it is always the length of the saved log.
+- An append request whose entries are already there takes one branch. In TLA+ a second one changes nothing.
+
+`protocols_raft_tlc.py` compares the model with TLC. Both follow one run of 58 steps, with two
+elections, a log conflict, a commit, a snapshot and restarts. After each step, both take every
+possible next step, and the script compares how many states they reach. It needs
+`CommunityModules-deps.jar` too. At depth 3, both reach 264,846 states.
+
+```sh
+uv run bench/protocols_raft_tlc.py <TLAPS-Bench> <tla2tools.jar> <CommunityModules-deps.jar> --lean <lean of the toolchain>
+uv run bench/protocols.py agent --only EtcdRaftFull --minutes 720 --model claude-opus-5-5 --effort max --work <a folder on disk>
+```
+
+The count compares numbers of states and not the states. It uses a cluster of three, and it does not
+check the properties. We compared those with the original by reading.
+
+An agent that runs out of usage waits and goes on in the same session, and the wait is not counted.
+An agent that stops with a property still open is told so, and goes on until its time ends.
+
 ## How the ten were chosen
 
 We chose them before the first run, by three rules: an MIT licence, a state machine, and at most
@@ -129,12 +158,19 @@ hard. Each one stays in the table whatever **formal** answers.
 
 ## Sources
 
-The models follow these files of TLAPS-Bench, all under the MIT licence. `LICENSE` holds its text.
+The models of the ten specifications follow these files of TLAPS-Bench, all under the MIT licence.
+`LICENSE` holds its text.
 
 - `two_thread_mutex.tla`, after an example of Anvil, Copyright 2022 VMware, Inc.
 - The other nine come from the [TLA+ Examples](https://github.com/tlaplus/Examples), Copyright (c)
   2016 The TLA+ project and other contributors. Igor Konnov, Thanh Hai Tran and Josef Widder wrote
   `bosco.tla`. Giuliano Losa wrote `Sailfish.tla`.
+
+`EtcdRaftFull.lean` follows a larger one, `etcd_raft.tla`. We rewrote it in Lean and changed what
+the section on the model lists. The original is Copyright 2024 The etcd Authors, under the Apache
+License 2.0, in `LICENSE-Apache-2.0`. It builds on a specification of Raft that is Copyright 2014
+Diego Ongaro, 2015 Brandon Amos and Huanchen Zhang, 2016 Daniel Ricketts, 2021 George Pîrlea and
+Darius Foo, under the Creative Commons Attribution 4.0 licence, in `LICENSE-CC-BY-4.0`.
 
 Papers:
 

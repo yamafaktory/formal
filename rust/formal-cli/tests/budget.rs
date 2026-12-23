@@ -555,3 +555,36 @@ fn every_case_has_a_recorded_output() {
         assert!(case.join("output.txt").is_file(), "{}", case.display());
     }
 }
+
+#[test]
+fn a_property_tries_each_file_that_declares_its_theorem_and_then_the_tactics() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let proofs = dir.path().join("proofs/S");
+    fs::create_dir_all(&proofs).expect("writable");
+    let write = |name: &str, text: &str| fs::write(proofs.join(name), text).expect("writable");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef hard : Prop := ∀ f : Nat → Nat, (∀ n, f (n + 1) = f n) → ∀ n, f n = f 0\n\
+         def easy : Prop := (1 : Nat) + 1 = 2\nend S\n",
+    )
+    .expect("writable");
+    write(
+        "a.lean",
+        "theorem S.hard.holds : S.hard := by\n  intro f h n\n  exact h n\n\
+         theorem S.easy.holds : S.easy := by\n  exact absurd\n",
+    );
+    write(
+        "b.lean",
+        "theorem S.hard.holds : S.hard := by\n  intro f h n\n  induction n with\n  | zero => rfl\n  \
+         | succ n ih => rw [h, ih]\n",
+    );
+    let output = unconfined(dir.path());
+    assert!(output.contains("✓ S.hard  verified\n"), "{output}");
+    assert!(
+        output.contains("✓ S.easy  verified by formal's own tactics"),
+        "{output}"
+    );
+}

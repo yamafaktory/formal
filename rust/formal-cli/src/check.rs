@@ -35,10 +35,12 @@ use formal_lean::{
 };
 use formal_server::AppState;
 use formal_service::{
+    cache::ProofCache,
     checker::{
         Checker,
         Outcome,
         Status,
+        Verifier,
         same_failure,
     },
     session::{
@@ -77,6 +79,7 @@ struct Proof {
     id: String,
     path: PathBuf,
     found: bool,
+    shared: Vec<PathBuf>,
 }
 
 const INLINE_INPUTS: usize = 200;
@@ -207,20 +210,9 @@ fn check(
         })
         .transpose()?;
 
-    let files = proof_files(&session, &layout);
-    let submitted: Vec<(String, String)> = files
-        .iter()
-        .filter(|proof| proof.found)
-        .map(|proof| {
-            fs::read_to_string(&proof.path)
-                .map(|lean| (proof.id.clone(), lean))
-                .map_err(|e| format!("{}: {e}", proof.path.display()))
-        })
-        .collect::<Result<_, _>>()?;
+    let mut files = proof_files(&session, &layout);
     let checker = Checker::new(&state.runner, state.table);
-    let mut outcomes = session
-        .check(&checker, &state.cache, &submitted)
-        .map_err(|e| e.to_string())?;
+    let mut outcomes = submit(&mut session, &checker, &state.cache, &mut files)?;
     session.dead_ends = session
         .lean_spec
         .as_ref()
@@ -228,7 +220,7 @@ fn check(
         .unwrap_or_default();
     let missing: Vec<String> = files
         .iter()
-        .filter(|proof| !proof.found)
+        .filter(|proof| !proof.found || !proof.shared.is_empty())
         .map(|proof| proof.id.clone())
         .collect();
     outcomes.extend(session.prove(&checker, &state.cache, &missing));
@@ -413,6 +405,7 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
             id: id.clone(),
             found: path.is_file(),
             path: path.clone(),
+            shared: Vec::new(),
         })
         .collect();
     if proofs.iter().all(|proof| proof.found) {
@@ -421,12 +414,58 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
     let beside = proofs_beside(layout);
     for proof in proofs.iter_mut().filter(|proof| !proof.found) {
         let theorem = format!("{}.holds", proof.id);
-        if let Some((path, _)) = beside.iter().find(|(_, names)| names.contains(&theorem)) {
+        proof.shared = beside
+            .iter()
+            .filter(|(_, names)| names.contains(&theorem))
+            .map(|(path, _)| path.clone())
+            .collect();
+        proof.found = !proof.shared.is_empty();
+        if let Some(path) = proof.shared.first() {
             proof.path.clone_from(path);
-            proof.found = true;
         }
     }
     proofs
+}
+
+/// Check each proof that `files` found. A property that takes the file of another one tries the
+/// next file that declares its theorem, until one holds.
+fn submit<V: Verifier>(
+    session: &mut Session,
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    files: &mut [Proof],
+) -> Result<Vec<Outcome>, String> {
+    let mut outcomes: Vec<Outcome> = Vec::new();
+    let mut round: Vec<&mut Proof> = files.iter_mut().filter(|proof| proof.found).collect();
+    let mut turn = 0;
+    while !round.is_empty() {
+        let submitted: Vec<(String, String)> = round
+            .iter()
+            .map(|proof| {
+                fs::read_to_string(&proof.path)
+                    .map(|lean| (proof.id.clone(), lean))
+                    .map_err(|e| format!("{}: {e}", proof.path.display()))
+            })
+            .collect::<Result<_, _>>()?;
+        outcomes.retain(|outcome| submitted.iter().all(|(id, _)| *id != outcome.id));
+        outcomes.extend(
+            session
+                .check(checker, cache, &submitted)
+                .map_err(|e| e.to_string())?,
+        );
+        turn += 1;
+        round.retain_mut(|proof| {
+            let next = proof
+                .shared
+                .get(turn)
+                .filter(|_| !session.verified.contains_key(&proof.id));
+            next.is_some_and(|next| {
+                proof.path.clone_from(next);
+                true
+            })
+        });
+    }
+    Ok(outcomes)
 }
 
 /// Each Lean file in the directories of `layout`, by name, with the theorems it declares.
@@ -1101,6 +1140,7 @@ mod tests {
         Proof {
             id: id.to_string(),
             path: PathBuf::from(format!("proofs/R/{}.lean", id.trim_start_matches("R."))),
+            shared: Vec::new(),
             found,
         }
     }
@@ -1614,6 +1654,7 @@ mod tests {
             id: id.to_string(),
             path: PathBuf::from("proofs/R/both.lean"),
             found: true,
+            shared: Vec::new(),
         };
         let mut failed =
             ["R.p", "R.q"].map(|id| Outcome::rejected(id, "", "type mismatch", "swap"));

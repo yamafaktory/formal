@@ -680,15 +680,15 @@ fn by_proof(submissions: &[Submission]) -> Vec<Vec<&Submission>> {
     groups
 }
 
-/// Whether `result` says the same of each property its proof is for: it passed, or it failed
-/// before Lean asked for one of them by name.
-fn answers_for_each(result: &LeanResult) -> bool {
-    result.success
-        || result.errors.is_empty()
-        || result
-            .errors
-            .iter()
-            .any(|error| error.position().0.is_some())
+/// Whether the first error of `result` names the theorem of one property in `group`, on no line of
+/// the proof. It then says nothing about the others.
+fn names_one(result: &LeanResult, group: &[&Submission]) -> bool {
+    !answered(result)
+        && result.first_error().is_some_and(|error| {
+            group
+                .iter()
+                .any(|submission| error.data.contains(&format!("{}.holds", submission.id)))
+        })
 }
 
 enum First {
@@ -822,32 +822,25 @@ impl<'a, V: Verifier> Checker<'a, V> {
         first: First,
         timeout: Option<Duration>,
     ) -> Vec<Outcome> {
-        let alone = |submission: &Submission, first: Option<First>| {
-            let composing = composing(self.verifier, spec, &[submission]);
-            let checker = Checker::new(&composing, self.table);
-            let first = first.unwrap_or_else(|| checker.first(submission, timeout));
-            checker.settle(submission, first, timeout)
-        };
-        match (group, first) {
-            ([submission], first) => vec![alone(submission, Some(first))],
-            (_, First::Refused(refused)) => group
-                .iter()
-                .map(|submission| Outcome {
-                    id: submission.id.clone(),
-                    ..refused.clone()
-                })
-                .collect(),
-            (_, First::Ran { result, .. }) if answers_for_each(&result) => group
-                .iter()
-                .map(|submission| {
-                    self.to_outcome(&submission.id, &submission.lean_code, &result, false)
-                })
-                .collect(),
-            _ => group
-                .iter()
-                .map(|submission| alone(submission, None))
-                .collect(),
+        if let First::Ran { result, .. } = &first
+            && group.len() > 1
+            && names_one(result, group)
+        {
+            return in_parallel(group, self.verifier.lanes(), |submission| {
+                let composing = composing(self.verifier, spec, &[submission]);
+                let checker = Checker::new(&composing, self.table);
+                checker.settle(submission, checker.first(submission, timeout), timeout)
+            });
         }
+        let composing = composing(self.verifier, spec, group);
+        let outcome = Checker::new(&composing, self.table).settle(group[0], first, timeout);
+        group
+            .iter()
+            .map(|submission| Outcome {
+                id: submission.id.clone(),
+                ..outcome.clone()
+            })
+            .collect()
     }
 
     /// The proof formal's own tactics write for a property of `spec` that has no proof.

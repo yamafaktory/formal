@@ -135,7 +135,7 @@ def follow (s : State) (i : Server) (t : Nat) : State :=
   { s with
     term := set s.term i t
     role := set s.role i .follower
-    vote := if s.term i = t then s.vote else set s.vote i none }
+    vote := set s.vote i none }
 
 def noConflict (log : List Entry) (prev : Nat) (entries : List Entry) : Bool :=
   decide (prev ≤ log.length) && (List.range entries.length).all fun k =>
