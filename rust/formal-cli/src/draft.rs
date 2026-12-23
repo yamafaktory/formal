@@ -78,7 +78,7 @@ fn drafted(env: &Env, spec: &Path, file: &Path) -> Result<Result<(String, bool),
     };
     Ok(Ok((
         render(&found, spec, file) + &unconfined,
-        found.broken.is_empty() && found.open.is_empty(),
+        found.broken.is_empty() && found.open.is_empty() && !found.cut,
     )))
 }
 
@@ -128,7 +128,13 @@ fn render(found: &Draft, spec: &Path, file: &Path) -> String {
             open.line
         )
     }));
-    if found.broken.is_empty() && found.open.is_empty() {
+    if found.cut {
+        lines.push(
+            "Lean did not read the file to its end, so nothing above has a name. Close each \
+             comment, string and block first."
+                .to_string(),
+        );
+    } else if found.broken.is_empty() && found.open.is_empty() {
         lines.push(format!(
             "Lean accepts the draft. Only `formal check {}` verifies a property.",
             spec.display()
@@ -188,6 +194,7 @@ mod tests {
                 line: 12,
                 axiom: false,
             }],
+            cut: false,
         };
         assert_eq!(
             shown(&found),
@@ -203,6 +210,7 @@ mod tests {
                 .map(|line| broken("S.a", line, &format!("e{line}")))
                 .collect(),
             open: Vec::new(),
+            cut: false,
         };
         let shown = shown(&found);
         assert!(

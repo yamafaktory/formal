@@ -724,7 +724,7 @@ fn a_draft_names_each_declaration_lean_rejects_and_verifies_nothing() {
         dir.path(),
         "/-- Lemmas -/\nnamespace A\ntheorem one : 1 = 2 := by\n  rfl\n\
          theorem two (n : Nat) : n = n := by\n  sorry\ntheorem three : 3 = 3 := two 3\n\
-         theorem four : 4 = 4 := nope\nset_option warn.sorry false in\ntheorem five : 5 = 5 := sorry\n\
+         theorem four : 4 = 4 := nope\n\ntheorem five : 5 = 5 := sorry\n\
          axiom six : 6 = 6\nend A\ntheorem S.p.holds : S.p := by\n  have := A.one\n  rfl\n",
         &[],
     );
@@ -832,13 +832,24 @@ fn a_draft_finds_the_holes_that_lean_hides_in_a_helper_or_a_where_block() {
                      \x20 | a+1, b =>\n    have := two a (b+1)\n    omega\ntermination_by a\n\
                      decreasing_by all_goals sorry\n";
     let dir = draft_spec(DRAFT_SPEC);
-    for text in [
-        recursive.to_string(),
-        format!("set_option warn.sorry false\n{recursive}"),
+    let (said, code) = draft(dir.path(), recursive, &[]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("· two  a.lean:"), "{said}");
+
+    let mutual = "mutual\ntheorem a : ∀ n : Nat, n = n\n  | 0 => rfl\n  | n + 1 => by have := b n; rfl\n\
+                  termination_by n => n\ndecreasing_by all_goals sorry\ntheorem b : ∀ n : Nat, n = n\n  \
+                  | 0 => rfl\n  | n + 1 => by have := a n; rfl\ntermination_by n => n\n\
+                  decreasing_by all_goals sorry\nend\n";
+    let (said, code) = draft(dir.path(), mutual, &[]);
+    assert_eq!(code, Some(1), "{said}");
+
+    for silent in [
+        "set_option warn.sorry false\nexample : False := sorry\n",
+        "set_option «warn».sorry false in\nexample : False := sorry\n",
     ] {
-        let (said, code) = draft(dir.path(), &text, &[]);
-        assert_eq!(code, Some(1), "{said}");
-        assert!(said.contains("· two  a.lean:"), "{said}");
+        let (said, code) = draft(dir.path(), silent, &[]);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(said.contains("cannot turn off `warn.sorry`"), "{said}");
     }
 
     let (said, _) = draft(
@@ -870,6 +881,25 @@ fn a_draft_that_ends_in_the_middle_of_a_proof_keeps_its_names() {
         assert!(said.contains("✗ a  a.lean:1:"), "{said}");
         assert!(!said.contains("formal_"), "{said}");
     }
+}
+
+#[test]
+fn a_draft_with_an_open_comment_says_that_lean_did_not_read_it_all() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = draft_spec(DRAFT_SPEC);
+    let (said, code) = draft(
+        dir.path(),
+        "theorem a : 1 = 2 := rfl\ntheorem b : 1 = 1 := by\n  /- unfinished\n",
+        &[],
+    );
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("Lean did not read the file to its end"),
+        "{said}"
+    );
+    assert!(!said.contains("0 declarations"), "{said}");
 }
 
 #[test]

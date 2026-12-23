@@ -52,6 +52,9 @@ pub struct Draft {
     pub broken: Vec<Broken>,
     /// What the file takes for granted, in the order of the file.
     pub open: Vec<Open>,
+    /// Whether Lean stopped before the end of the file, at an unclosed comment for example. Then
+    /// nothing has a name.
+    pub cut: bool,
 }
 
 /// Why there is nothing to say about the file.
@@ -80,7 +83,13 @@ pub fn draft<V: Verifier>(
     if !ok {
         return Err(Undrafted::Unanswered(refused));
     }
-    let composed = spec.draft(&blank_comments(proof));
+    let blank = blank_comments(proof);
+    if silences_sorry(&blank) {
+        return Err(Undrafted::Unanswered(
+            "a draft says what is still open, so it cannot turn off `warn.sorry`".to_string(),
+        ));
+    }
+    let composed = spec.draft(&blank);
     let result = verifier.draft(&composed.lean_code);
     let silent = result.errors.is_empty() && !result.success;
     if silent || result.errors.iter().any(|error| error.data == TIMED_OUT) {
@@ -102,7 +111,10 @@ pub fn draft<V: Verifier>(
     }
     let declared = composed.declared(&result.printed().join("\n"));
     let result = result.map_lines(|line| composed.proof_line(line));
-    Ok(read(&declared, &result.errors, table))
+    Ok(Draft {
+        cut: declared.is_none(),
+        ..read(&declared.unwrap_or_default(), &result.errors, table)
+    })
 }
 
 fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
@@ -133,9 +145,7 @@ fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
         .collect();
     let mut open: Vec<Open> = declared
         .iter()
-        .filter(|found| {
-            found.axiom || found.sorry || holes.iter().any(|(_, owner)| *owner == Some(*found))
-        })
+        .filter(|found| found.axiom || holes.iter().any(|(_, owner)| *owner == Some(*found)))
         .filter(|found| {
             broken
                 .iter()
@@ -158,7 +168,15 @@ fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
             }),
     );
     open.sort_by_key(|open| open.line);
-    Draft { broken, open }
+    Draft {
+        broken,
+        open,
+        cut: false,
+    }
+}
+
+fn silences_sorry(blank: &str) -> bool {
+    blank.replace(['«', '»'], "").contains("warn.sorry")
 }
 
 fn uses_sorry(error: &LeanError) -> bool {
@@ -169,12 +187,11 @@ fn uses_sorry(error: &LeanError) -> bool {
 mod tests {
     use super::*;
 
-    fn declared(name: &str, first: u32, last: u32, sorry: bool) -> Declared {
+    fn declared(name: &str, first: u32, last: u32) -> Declared {
         Declared {
             name: name.to_string(),
             first,
             last,
-            sorry,
             axiom: false,
         }
     }
@@ -193,11 +210,11 @@ mod tests {
         let table = Table::shipped().expect("the table ships");
         let found = read(
             &[
-                declared("a", 1, 4, true),
-                declared("b", 6, 9, false),
-                declared("d", 30, 39, false),
-                declared("d.inner", 33, 34, false),
-                declared("c", 20, 21, false),
+                declared("a", 1, 4),
+                declared("b", 6, 9),
+                declared("d", 30, 39),
+                declared("d.inner", 33, 34),
+                declared("c", 20, 21),
             ],
             &[
                 error(3, "mismatch"),

@@ -1884,9 +1884,6 @@ pub struct Declared {
     pub first: u32,
     /// The line where it ends.
     pub last: u32,
-    /// Whether it uses `sorry`, itself or through a helper that Lean made for it. A declaration
-    /// that Lean rejects does too.
-    pub sorry: bool,
     /// Whether it is an axiom.
     pub axiom: bool,
 }
@@ -1899,8 +1896,10 @@ impl Composed {
 
     /// What the proof declares, from what [`LeanSpec::draft`] printed, in the order of the file.
     /// Lean counts the lines from the end, because a run can put an import before the file.
+    /// Nothing when Lean did not read the file to its end.
     #[must_use]
-    pub fn declared(&self, printed: &str) -> Vec<Declared> {
+    pub fn declared(&self, printed: &str) -> Option<Vec<Declared>> {
+        printed.lines().find(|line| *line == DECLARED_MARK)?;
         let lines = u32::try_from(self.lean_code.split('\n').count()).unwrap_or(u32::MAX);
         let line = |from_end: u32| self.proof_line(lines.checked_sub(from_end)?);
         let mut declared: Vec<Declared> = printed
@@ -1916,7 +1915,7 @@ impl Composed {
             })
             .collect();
         declared.sort_by_key(|found| (found.first, Reverse(found.last)));
-        declared
+        Some(declared)
     }
 
     /// The line of the spec's source that a line of the composed file came from.
