@@ -232,6 +232,11 @@ is Python, whose integers have no bound, so the table counts it for the code. `s
 rounds a sum below 10^-12 to 0. Only the search for an input where the two models answer apart
 draws three numbers that small at once.
 
+## Protocols of TLAPS-Bench
+
+`protocols.py` measures what formal proves about ten TLA+ specifications, alone and with an agent.
+[`protocols/README.md`](protocols/README.md) holds the results and the commands.
+
 ## The script's own tests
 
 ```sh

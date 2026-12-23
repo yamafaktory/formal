@@ -1,0 +1,124 @@
+# Ten specifications of TLAPS-Bench
+
+[TLAPS-Bench](https://github.com/specular-org/TLAPS-Bench) collects TLA+ specifications of protocols
+and systems, with the theorems they must satisfy. This folder holds Lean models of ten of them, and
+what **formal** proves about each one, alone and with an agent.
+
+## Results
+
+| Specification | What it is | Alone | Time | With an agent | Agent time | Cost |
+|---|---|---|---|---|---|---|
+| TwoThreadMutex | liveness of a lock | 1 of 1 | 7 s | not needed | |  |
+| ReadersWriters | readers and writers | 2 of 2 | 3 s | not needed | |  |
+| SimpleAllocator | resource allocator | 1 of 1 | 2 s | not needed | |  |
+| Ewd840 | termination detection on a ring | 0 of 1 | 30 s | 1 of 1 | 86 s | $0.17 |
+| CigaretteSmokers | cigarette smokers | 1 of 2 | 14 s | 2 of 2 | 64 s | $0.13 |
+| LamportMutex | Lamport's distributed lock | 0 of 2 | 243 s | 2 of 2 | 410 s | $0.62 |
+| TwoPhase | two-phase commit | 1 of 1 | 19 s | not needed | |  |
+| GermanData | cache coherence | 1 of 5 | 200 s | 5 of 5 | 337 s | $0.38 |
+| Bosco | Byzantine consensus in one step | 0 of 3 | 77 s | 3 of 3 | 158 s | $0.29 |
+| Sailfish | Byzantine consensus on a graph of blocks | 0 of 3 | 89 s | 3 of 3 | 297 s | $0.90 |
+| **All** | | **7 of 21** | | **21 of 21** | 22 min 32 s | $2.49 |
+
+- **Alone** is one `formal check` with an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.
+  Two checks ran at the same time.
+- **With an agent** is one run of Claude Code with `claude-opus-5-6`, for each specification that
+  **formal** left open. The agent got the model and **formal**, and had 40 minutes. It never got the TLA+
+  files or the proofs that exist for some of them.
+- The cost is what Claude Code reports. The runs used a subscription.
+- `proofs/` holds the agents' proofs. Lean checks them without any agent:
+  `uv run bench/protocols.py kept`.
+- The proofs hold for any number of nodes. `CigaretteSmokers` takes any number of ingredients, and
+  `TwoThreadMutex` has two threads, as in the original.
+
+## What the results do not say
+
+- These are ten of the smaller specifications, with at most about 140 lines of model each. The
+  benchmark also holds much larger ones, such as Raft. InVeil reports all 92 tasks of the benchmark that hold, so
+  this table does not compare the two tools.
+- Claude wrote the Lean models from the TLA+ text, and Claude also ran as the agent. The comparison with
+  TLC below is what holds the models to the originals, and it covers small instances only.
+- Each agent ran once. Another run can take longer or fail.
+- The agent kept its network access, because Claude Code needs it. None of its commands used the
+  network. The protocols are well known, so the model may know proofs of them.
+- **formal** changed during the trial. Before version 3.13.0 it left `TwoThreadMutex` open, because the
+  property needs four fair actions. That gap led to a change that proves it.
+- The type invariants of the originals are not in the table. Lean's types state most of what they say.
+- `EWD840`, `GermanData` and `TwoPhase` also ask for a refinement, and `EWD840` for a liveness
+  property. The refinements have no form in **formal** yet
+  ([#218](https://github.com/yamafaktory/formal/issues/218)). The liveness property is not in the model.
+- `Lemma3_0` and `Lemma3_1` of Bosco say the same thing, so the model states them once.
+
+## Why formal alone left 14 properties open
+
+For each one, the agent proved a stronger invariant that the property does not state.
+
+- In `LamportMutex`, `Bosco` and `Sailfish` the invariant talks about the order of messages, about the
+  size of a set of nodes, or about paths in a graph. The clauses of the learner cannot say that.
+- In `GermanData` the agent's invariant has 15 parts.
+- In `Ewd840` and `CigaretteSmokers` one more fact is enough, and the agent needed less than 90 seconds.
+
+So a stronger learner helps the last group. The others need richer clauses, or an agent.
+
+## The same states as TLC
+
+TLC counts the states that it reaches at each depth. `protocols_tlc.py` counts them for the Lean
+model on the same small instance, and compares the two lists. They agree on all ten specifications:
+
+| Specification | Instance | States |
+|---|---|---|
+| TwoThreadMutex | 2 threads | 8 |
+| ReadersWriters | 3 actors | 21,527 |
+| SimpleAllocator | 3 clients, 2 resources | 400 |
+| Ewd840 | 3 nodes | 302 |
+| CigaretteSmokers | 3 ingredients | 6 |
+| LamportMutex | 3 processes, the first 12 levels | 5,516 |
+| TwoPhase | 3 resource managers | 288 |
+| GermanData | 2 nodes, 2 values | 3,390 |
+| Bosco | 4 processes, 1 faulty, the first 3 levels | 2,984 |
+| Sailfish | 4 nodes, 3 rounds, 1 Byzantine node | 6,994 |
+
+A `Small` file holds the model with finite types, for this count alone. Its `step` has the text of
+the general model, with one exception. The small `Sailfish` leaves out the check of the assumptions
+on quorums, because its instance satisfies them. Lean accepts a proof of that.
+
+Equal counts do not prove that two machines are equal. They catch a guard that is wrong, a missing
+action and a wrong update, as long as the small instance reaches it.
+
+## Running it
+
+```sh
+uv run bench/protocols.py alone
+uv run bench/protocols.py kept
+uv run bench/protocols.py agent --only Bosco
+uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the toolchain>
+```
+
+`agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
+[the other benchmark](../README.md) describes. The count needs Java and a clone of TLAPS-Bench. We
+used commit `0f56adfcfd21fa314432ddb4246bceb46e6ff935` and TLC 1.8.0.
+
+## How the ten were chosen
+
+We chose them before the first run, by three rules: an MIT licence, a state machine, and at most
+about 140 lines of model. The list mixes kinds of protocol, and we expected Bosco and Sailfish to be
+hard. Each one stays in the table whatever **formal** answers.
+
+## Sources
+
+The models follow these files of TLAPS-Bench, all under the MIT licence. `LICENSE` holds its text.
+
+- `two_thread_mutex.tla`, after an example of Anvil, Copyright 2022 VMware, Inc.
+- The other nine come from the [TLA+ Examples](https://github.com/tlaplus/Examples), Copyright (c)
+  2016 The TLA+ project and other contributors. Igor Konnov, Thanh Hai Tran and Josef Widder wrote
+  `bosco.tla`. Giuliano Losa wrote `Sailfish.tla`.
+
+Papers:
+
+- Qian Cheng et al., "TLAPS-Bench: Formally Proving Correctness of Real-World System Specifications
+  with TLA+ Proof System", https://arxiv.org/abs/2611.02849.
+- Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
+  Arquint and Ilya Sergey, "Efficient Multi-modal Verification of Distributed Protocols",
+  https://arxiv.org/abs/2612.22330.
+- Yee Jiun Song and Robbert van Renesse, "Bosco: One-Step Byzantine Asynchronous Consensus", DISC
+  2008. We know of no arXiv version.
