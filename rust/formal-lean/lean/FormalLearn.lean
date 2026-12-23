@@ -362,7 +362,7 @@ def tables (α β : Type) [Samples α] [BEq α] [Samples β] : List (α → β) 
       | some k => row.getD k first
       | none => first
 
-instance (priority := low) {α β : Type} [Samples α] [BEq α] [Samples β] : Samples (α → β) :=
+abbrev functions {α β : Type} [Samples α] [BEq α] [Samples β] : Samples (α → β) :=
   ⟨tables α β⟩
 
 def draw (σ : Type) [Draw σ] (most : Nat) : Array σ :=

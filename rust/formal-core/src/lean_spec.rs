@@ -859,6 +859,8 @@ const OPEN_FINITE: &str = "open scoped FormalFinite";
 const WIDER: &str =
     "attribute [local instance] FormalFinite.lists FormalLearn.small FormalLearn.keyed";
 
+const FUNCTIONS: &str = "attribute [local instance] FormalLearn.functions";
+
 const RUNTIME_SIZE: &str = "initialize FormalFinite.input : String ← do
   match ← IO.getEnv \"FORMAL_INPUT\" with
   | some path => IO.FS.readFile path
@@ -5145,18 +5147,25 @@ impl LeanSpec {
         let namespace = &self.namespace;
         let state = self.state()?;
         let (mut lines, action) = self.instance(size, LEARN_MODULE)?;
+        let functions = self.acts_on_functions();
+        let mut listed = Vec::new();
         if wider {
-            let at = lines.iter().position(|line| line == OPEN_FINITE)?;
-            lines.insert(at + 1, WIDER.to_string());
-            let every = format!("⟨formal_samples {action}⟩");
-            for line in &mut lines {
-                *line = line.replace(&every, &format!("⟨formal_some {action}⟩"));
-            }
+            listed.push(WIDER);
         }
-        let sampler = if wider || self.acts_on_functions() {
-            "formal_some"
-        } else {
+        if functions {
+            listed.push(FUNCTIONS);
+        }
+        let sampler = if listed.is_empty() {
             "formal_samples"
+        } else {
+            let at = lines.iter().position(|line| line == OPEN_FINITE)?;
+            for line in &mut lines[at..] {
+                *line = line.replace("⟨formal_samples ", "⟨formal_some ");
+            }
+            for line in listed {
+                lines.insert(at + 1, line.to_string());
+            }
+            "formal_some"
         };
         let types = &self.machine.as_ref()?.types;
         lines.extend(
@@ -8681,12 +8690,18 @@ mod tests {
 
     #[test]
     fn the_learner_samples_the_actions_when_one_holds_a_function() {
-        let sampled = |source: &str| {
+        let program = |source: &str| {
             parse(source)
                 .expect("it parses")
                 .program(&["count_below_three"], Clauses::Plain)
                 .expect("a program")
-                .contains("(formal_some Counter.Action)")
+        };
+        let sampled = |source: &str| {
+            let program = program(source);
+            let sampled = program.contains("(formal_some Counter.Action)");
+            assert_eq!(program.contains(FUNCTIONS), sampled);
+            assert!(!sampled || !program.contains("⟨formal_samples "));
+            sampled
         };
         assert!(!sampled(COUNTER));
         assert!(!sampled(&COUNTER.replace(
