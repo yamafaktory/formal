@@ -456,8 +456,12 @@ enumeration of an imported spec does not. Other specs get no such text, so their
 keys stay.
 
 A liveness property is a `def <name> : Prop` written as `Temporal.leadsTo init step A p q`
-or `Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, several of them
-joined with `∧`, or `fun _ => True`. `LeanSpec::exploration` checks each one on the graph
+or `Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, `Temporal.weak init step group`,
+`Temporal.strong init step group`, several of them joined with `∧`, or `fun _ => True`. With a weak or
+strong condition the walk uses `FormalLasso.searchFair`. It gives no answer unless Lean proves the list of
+actions complete, because a missing action can make a group look unable to act. For the same reason it
+drops a state that the walk left before its last action. `tests/fixtures/fairness/loops.lean` holds its
+`fairLoop` to brute force. Such a property gets no ranked proof. `LeanSpec::exploration` checks each one on the graph
 of the same walk: a reachable loop that takes every fair action and never reaches `q`
 becomes a refutation, with the actions to the loop and then the loop. A property that held
 becomes a bound only when the walk reached every state. On a walk cut at its depth, or with

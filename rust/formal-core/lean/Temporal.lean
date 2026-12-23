@@ -462,4 +462,254 @@ theorem stable_of_measure {σ α : Type} {initial : σ → Prop} {step : σ → 
   | zero => exact hp
   | succ k ih => exact closed _ _ (holds _) (ih (by omega))
 
+def taken {σ α : Type} (step : σ → α → σ) (group : α → Prop) (s t : σ) : Prop :=
+  t ≠ s ∧ ∃ a, group a ∧ step s a = t
+
+def enabled {σ α : Type} (step : σ → α → σ) (group : α → Prop) (s : σ) : Prop :=
+  ∃ a, group a ∧ step s a ≠ s
+
+def weak {σ α : Type} (init : σ) (step : σ → α → σ) (group : α → Prop) (run : Nat → α) : Prop :=
+  ∀ n, (∀ m, n ≤ m → enabled step group (states init step run m)) →
+    ∃ m, n ≤ m ∧ taken step group (states init step run m) (states init step run (m + 1))
+
+def strong {σ α : Type} (init : σ) (step : σ → α → σ) (group : α → Prop) (run : Nat → α) : Prop :=
+  (∀ n, ∃ m, n ≤ m ∧ enabled step group (states init step run m)) →
+    ∀ n, ∃ m, n ≤ m ∧ taken step group (states init step run m) (states init step run (m + 1))
+
+theorem weak_of_strong {σ α : Type} {init : σ} {step : σ → α → σ} {group : α → Prop}
+    {run : Nat → α} (h : strong init step group run) : weak init step group run := by
+  intro n on
+  exact h (fun k => ⟨max n k, Nat.le_max_right n k, on _ (Nat.le_max_left n k)⟩) n
+
+def total (f : Nat → Nat) : Nat → Nat
+  | 0 => f 0
+  | n + 1 => total f n + f (n + 1)
+
+theorem total_le {f g : Nat → Nat} (h : ∀ j, f j ≤ g j) (n : Nat) : total f n ≤ total g n := by
+  induction n with
+  | zero => exact h 0
+  | succ n ih => exact Nat.add_le_add ih (h _)
+
+theorem total_lt {f g : Nat → Nat} (h : ∀ j, f j ≤ g j) {i : Nat} (lt : f i < g i) :
+    ∀ {n : Nat}, i ≤ n → total f n < total g n := by
+  intro n
+  induction n with
+  | zero => intro hi; obtain rfl := Nat.le_zero.mp hi; exact lt
+  | succ n ih =>
+    intro hi
+    rcases Nat.lt_or_ge n i with far | near
+    · obtain rfl : i = n + 1 := by omega
+      exact Nat.add_lt_add_of_le_of_lt (total_le h n) lt
+    · exact Nat.add_lt_add_of_lt_of_le (ih near) (h _)
+
+theorem least {p : Nat → Prop} (f : Nat → Nat) (some : ∃ i, p i) :
+    ∃ i, p i ∧ ∀ j, p j → f i ≤ f j := by
+  obtain ⟨i, hi⟩ := some
+  generalize hk : f i = k
+  induction k using Nat.strongRecOn generalizing i with
+  | ind k ih =>
+    by_cases h : ∃ j, p j ∧ f j < k
+    · obtain ⟨j, hj, lt⟩ := h
+      exact ih _ lt j hj rfl
+    · exact ⟨i, hi, fun j hj => by
+        rw [hk]; exact Nat.le_of_not_lt fun lt => h ⟨j, hj, lt⟩⟩
+
+theorem strong_possible {σ α : Type} [Nonempty α] (init : σ) (step : σ → α → σ)
+    (groups : Nat → α → Prop) : ∃ run, ∀ i, strong init step (groups i) run := by
+  classical
+  have choice : ∀ c : σ × (Nat → Nat), ∃ a : α, ∃ i : Nat,
+      (∃ j, enabled step (groups j) c.1) →
+        groups i a ∧ step c.1 a ≠ c.1 ∧
+          ∀ j, enabled step (groups j) c.1 → i + c.2 i ≤ j + c.2 j := by
+    intro c
+    by_cases h : ∃ j, enabled step (groups j) c.1
+    · obtain ⟨i, ⟨a, ha, moves⟩, low⟩ := least (fun j => j + c.2 j) h
+      exact ⟨a, i, fun _ => ⟨ha, moves, low⟩⟩
+    · exact ⟨Classical.choice inferInstance, 0, fun on => absurd on h⟩
+  let act c := Classical.choose (choice c)
+  let who c := Classical.choose (Classical.choose_spec (choice c))
+  have good : ∀ c : σ × (Nat → Nat), (∃ j, enabled step (groups j) c.1) →
+      groups (who c) (act c) ∧ step c.1 (act c) ≠ c.1 ∧
+        ∀ j, enabled step (groups j) c.1 → who c + c.2 (who c) ≤ j + c.2 j :=
+    fun c => Classical.choose_spec (Classical.choose_spec (choice c))
+  let next : σ × (Nat → Nat) → σ × (Nat → Nat) := fun c =>
+    (step c.1 (act c),
+      fun j => if (∃ j, enabled step (groups j) c.1) ∧ j = who c then c.2 j + 1 else c.2 j)
+  let walk : Nat → σ × (Nat → Nat) := fun n => Nat.rec (init, fun _ => 0) (fun _ c => next c) n
+  have walked : ∀ n, states init step (fun n => act (walk n)) n = (walk n).1 := by
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih => simp only [states, ih]; rfl
+  refine ⟨fun n => act (walk n), fun i often n => Classical.byContradiction fun never => ?_⟩
+  simp only [walked] at often never
+  have idle : ∀ m, n ≤ m → (∃ j, enabled step (groups j) (walk m).1) → who (walk m) ≠ i := by
+    intro m hm on same
+    obtain ⟨member, moves, _⟩ := good _ on
+    exact never ⟨m, hm, moves, act (walk m), same ▸ member, rfl⟩
+  have grows : ∀ m j, (walk m).2 j ≤ (walk (m + 1)).2 j := by
+    intro m j
+    show (walk m).2 j ≤ if _ then (walk m).2 j + 1 else (walk m).2 j
+    split
+    · exact Nat.le_succ _
+    · exact Nat.le_refl _
+  have fixed : ∀ k, (walk (n + k)).2 i = (walk n).2 i := by
+    intro k
+    induction k with
+    | zero => rfl
+    | succ k ih =>
+      show (if _ then _ else _) = _
+      rw [ite_eq_right fun h => idle (n + k) (Nat.le_add_right n k) h.1 h.2.symm]
+      exact ih
+  let bound := i + (walk n).2 i
+  let room : Nat → Nat → Nat := fun m j => bound + 1 - (j + (walk m).2 j)
+  have shrinks : ∀ m j, room (m + 1) j ≤ room m j := by
+    intro m j
+    have := grows m j
+    show bound + 1 - _ ≤ bound + 1 - _
+    omega
+  have spent : ∀ left m, n ≤ m → total (room m) bound = left → False := by
+    intro left
+    induction left using Nat.strongRecOn with
+    | ind left ih =>
+      intro m hm hl
+      obtain ⟨m', later, on⟩ := often m
+      have falls : ∀ k, total (room (m + k)) bound ≤ total (room m) bound := by
+        intro k
+        induction k with
+        | zero => exact Nat.le_refl _
+        | succ k ih => exact Nat.le_trans (total_le (shrinks (m + k)) bound) ih
+      have fallen : total (room m') bound ≤ left := by
+        have := falls (m' - m)
+        rwa [Nat.add_sub_cancel' later, hl] at this
+      have low := (good (walk m') ⟨i, on⟩).2.2 i on
+      have same : (walk m').2 i = (walk n).2 i := by
+        have := fixed (m' - n)
+        rwa [Nat.add_sub_cancel' (Nat.le_trans hm later)] at this
+      rw [same] at low
+      have rises : (walk (m' + 1)).2 (who (walk m')) = (walk m').2 (who (walk m')) + 1 :=
+        ite_eq_left ⟨⟨i, on⟩, rfl⟩
+      have less : room (m' + 1) (who (walk m')) < room m' (who (walk m')) := by
+        show bound + 1 - _ < bound + 1 - _
+        have : who (walk m') + (walk m').2 (who (walk m')) ≤ bound := low
+        omega
+      have drop := total_lt (shrinks m') less (n := bound)
+        (Nat.le_trans (Nat.le_add_right _ _) low)
+      exact ih _ (Nat.lt_of_lt_of_le drop fallen) (m' + 1) (by omega) rfl
+  exact spent _ n (Nat.le_refl n) rfl
+
+theorem not_less_self {β : Type} {less : β → β → Prop} (founded : WellFounded less) (k : β) :
+    ¬ less k k := by
+  induction k using founded.induction with
+  | _ k ih => exact fun lower => ih k lower lower
+
+theorem leadsTo_of_drops {σ α β : Type} {init : σ} {step : σ → α → σ}
+    {assumed : (Nat → α) → Prop} {p q : σ → Prop} {less : β → β → Prop}
+    (founded : WellFounded less) (μ : σ → β) (possible : ∃ run, assumed run)
+    (drops : ∀ run, assumed run → ∀ n, p (states init step run n) →
+      ∃ m, n ≤ m ∧ (q (states init step run m) ∨
+        p (states init step run m) ∧
+          less (μ (states init step run m)) (μ (states init step run n)))) :
+    leadsTo init step assumed p q := by
+  refine ⟨possible, fun run holds n hp => ?_⟩
+  generalize hk : μ (states init step run n) = k
+  induction k using founded.induction generalizing n with
+  | _ k ih =>
+    obtain ⟨m, hm, hq | ⟨hp', lower⟩⟩ := drops run holds n hp
+    · exact ⟨m, hm, hq⟩
+    · obtain ⟨m', hm', hq⟩ := ih _ (hk ▸ lower) m hp' rfl
+      exact ⟨m', Nat.le_trans hm hm', hq⟩
+
+theorem drops_or_stays {σ α β ι : Type} {init : σ} {step : σ → α → σ} {p q inv : σ → Prop}
+    {less : β → β → Prop} (invariant : always init step inv) (μ : σ → β) (helper : σ → ι)
+    (kept : ∀ s a, inv s → p s → ¬ q s → q (step s a) ∨ p (step s a) ∧
+      (less (μ (step s a)) (μ s) ∨ μ (step s a) = μ s ∧ helper (step s a) = helper s))
+    (run : Nat → α) (n : Nat) (hp : p (states init step run n)) :
+    (∃ m, n ≤ m ∧ (q (states init step run m) ∨ p (states init step run m) ∧
+      less (μ (states init step run m)) (μ (states init step run n)))) ∨
+    ∀ m, n ≤ m → p (states init step run m) ∧ ¬ q (states init step run m) ∧
+      μ (states init step run m) = μ (states init step run n) ∧
+      helper (states init step run m) = helper (states init step run n) := by
+  classical
+  by_cases h : ∃ m, n ≤ m ∧ (q (states init step run m) ∨ p (states init step run m) ∧
+      less (μ (states init step run m)) (μ (states init step run n)))
+  · exact .inl h
+  · refine .inr fun m hm => ?_
+    have no : ∀ m, n ≤ m → ¬ q (states init step run m) := fun m hm hq => h ⟨m, hm, .inl hq⟩
+    induction m with
+    | zero => obtain rfl := Nat.le_zero.mp hm; exact ⟨hp, no _ hm, rfl, rfl⟩
+    | succ m ih =>
+      rcases Nat.lt_or_ge m n with before | after
+      · obtain rfl : n = m + 1 := by omega
+        exact ⟨hp, no _ hm, rfl, rfl⟩
+      · obtain ⟨hp', hq', same, sameHelper⟩ := ih after
+        rcases kept _ (run m) (invariant _ (reachable_states run m)) hp' hq' with
+          hq | ⟨hp'', lower | ⟨eq, eqHelper⟩⟩
+        · exact absurd hq (no _ hm)
+        · exact absurd ⟨m + 1, hm, .inr ⟨hp'', same ▸ lower⟩⟩ h
+        · exact ⟨hp'', no _ hm, eq.trans same, eqHelper.trans sameHelper⟩
+
+theorem drops_when_taken {σ α β ι : Type} {init : σ} {step : σ → α → σ} {p q inv : σ → Prop}
+    {less : β → β → Prop} {groups : ι → α → Prop} (invariant : always init step inv) (μ : σ → β)
+    (helper : σ → ι)
+    (helps : ∀ s a, inv s → p s → ¬ q s → groups (helper s) a → step s a ≠ s →
+      q (step s a) ∨ p (step s a) ∧ less (μ (step s a)) (μ s))
+    {run : Nat → α} {n : Nat}
+    (stays : ∀ m, n ≤ m → p (states init step run m) ∧ ¬ q (states init step run m) ∧
+      μ (states init step run m) = μ (states init step run n) ∧
+      helper (states init step run m) = helper (states init step run n))
+    (moved : ∃ m, n ≤ m ∧ taken step (groups (helper (states init step run n)))
+      (states init step run m) (states init step run (m + 1))) :
+    ∃ m, n ≤ m ∧ (q (states init step run m) ∨ p (states init step run m) ∧
+      less (μ (states init step run m)) (μ (states init step run n))) := by
+  obtain ⟨m, hm, moves, a, member, same⟩ := moved
+  obtain ⟨hp, hq, level, sameHelper⟩ := stays m hm
+  have := helps _ a (invariant _ (reachable_states run m)) hp hq (sameHelper ▸ member)
+    (same ▸ moves)
+  rw [same, level] at this
+  exact ⟨m + 1, Nat.le_succ_of_le hm, this⟩
+
+theorem leadsTo_of_weak {σ α β ι : Type} {init : σ} {step : σ → α → σ} {p q inv : σ → Prop}
+    {assumed : (Nat → α) → Prop} {less : β → β → Prop} (founded : WellFounded less)
+    (groups : ι → α → Prop) (fairness : ∀ run, assumed run → ∀ i, weak init step (groups i) run)
+    (possible : ∃ run, assumed run) (invariant : always init step inv) (μ : σ → β)
+    (helper : σ → ι)
+    (kept : ∀ s a, inv s → p s → ¬ q s → q (step s a) ∨ p (step s a) ∧
+      (less (μ (step s a)) (μ s) ∨ μ (step s a) = μ s ∧ helper (step s a) = helper s))
+    (ready : ∀ s, inv s → p s → ¬ q s → enabled step (groups (helper s)) s)
+    (helps : ∀ s a, inv s → p s → ¬ q s → groups (helper s) a → step s a ≠ s →
+      q (step s a) ∨ p (step s a) ∧ less (μ (step s a)) (μ s)) :
+    leadsTo init step assumed p q := by
+  refine leadsTo_of_drops founded μ possible fun run holds n hp => ?_
+  rcases drops_or_stays invariant μ helper kept run n hp with done | stays
+  · exact done
+  · refine drops_when_taken invariant μ helper helps stays (fairness run holds _ n fun m hm => ?_)
+    obtain ⟨hp', hq', _, same⟩ := stays m hm
+    exact same ▸ ready _ (invariant _ (reachable_states run m)) hp' hq'
+
+theorem leadsTo_of_strong {σ α β ι : Type} {init : σ} {step : σ → α → σ} {p q inv : σ → Prop}
+    {assumed : (Nat → α) → Prop} {less : β → β → Prop} (founded : WellFounded less)
+    (groups : ι → α → Prop)
+    (fairness : ∀ run, assumed run → ∀ i, strong init step (groups i) run)
+    (possible : ∃ run, assumed run) (invariant : always init step inv) (μ : σ → β)
+    (helper : σ → ι)
+    (kept : ∀ s a, inv s → p s → ¬ q s → q (step s a) ∨ p (step s a) ∧
+      (less (μ (step s a)) (μ s) ∨ μ (step s a) = μ s ∧ helper (step s a) = helper s))
+    (opens : ∀ i k, leadsTo init step assumed (fun s => p s ∧ helper s = i ∧ μ s = k)
+      (fun s => q s ∨ less (μ s) k ∨ enabled step (groups i) s))
+    (helps : ∀ s a, inv s → p s → ¬ q s → groups (helper s) a → step s a ≠ s →
+      q (step s a) ∨ p (step s a) ∧ less (μ (step s a)) (μ s)) :
+    leadsTo init step assumed p q := by
+  refine leadsTo_of_drops founded μ possible fun run holds n hp => ?_
+  rcases drops_or_stays invariant μ helper kept run n hp with done | stays
+  · exact done
+  · refine drops_when_taken invariant μ helper helps stays (fairness run holds _ (fun k => ?_) n)
+    have after := Nat.le_max_left n k
+    obtain ⟨hp', _, level, same⟩ := stays _ after
+    obtain ⟨m, hm, hq | lower | on⟩ := (opens _ _).2 run holds (max n k) ⟨hp', same, level⟩
+    · exact absurd hq (stays m (Nat.le_trans after hm)).2.1
+    · rw [(stays m (Nat.le_trans after hm)).2.2.1] at lower
+      exact absurd lower (not_less_self founded _)
+    · exact ⟨m, Nat.le_trans (Nat.le_max_right n k) hm, on⟩
+
 end Temporal

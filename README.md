@@ -863,8 +863,11 @@ operators over a machine's `init` and `step`:
   state where `p` holds.
 - `Temporal.leadsTo init step assumed p q`: in every run that satisfies `assumed`, each
   state where `p` holds is followed by a state where `q` holds, or is one.
-- `Temporal.fair a`: the run takes the action `a` infinitely often. This is weak
-  fairness, since every action can be taken in every state.
+- `Temporal.fair a`: the run takes the action `a` infinitely often, whatever the state.
+- `Temporal.weak init step group`: when some action of `group` can change the state from some point
+  on, the run takes such a step. `group` is a predicate on actions. This is `WF` of TLA+.
+- `Temporal.strong init step group`: when some action of `group` can change the state again and
+  again, the run takes such a step again and again. This is `SF` of TLA+.
 
 Fairness holds only where a property states it:
 
@@ -885,6 +888,10 @@ repeats a list of actions, and `Temporal.fair_cycle` proves each listed action f
   Temporal.fair_cycle Action.drain [Action.wait] Action.wait (by simp)⟩
 ```
 
+For weak and strong fairness, `Temporal.strong_possible` gives a run that is strongly fair to each group
+of a list, also an infinite one. `Temporal.weak_of_strong` makes it weakly fair too. The library has no
+such rule for a mix of these with `Temporal.fair`.
+
 The library proves its own rules:
 
 - `Temporal.always_of_inductive` proves `always` from an inductive invariant.
@@ -895,6 +902,10 @@ The library proves its own rules:
   none.
 - `Temporal.leadsTo_of_fair_step` is that rule without a measure: the fair action reaches
   `q` at once.
+- `Temporal.leadsTo_of_weak` and `Temporal.leadsTo_of_strong` prove `leadsTo` from groups of actions. Each
+  waiting state names a group that helps, and a step of that group lowers the measure or reaches `q`.
+  The measure can have any well founded order. The weak rule asks that the group can act in each
+  waiting state. The strong rule asks only that this comes again.
 - `Temporal.leadsTo_of_ranks` is the rule of `leadsTo_of_measure` over a table of states.
   Each entry holds a state, its rank and the entry each action leads to. `Temporal.Table`
   holds the entries as a balanced tree, so the kernel reaches each entry in a few steps.
@@ -1020,9 +1031,11 @@ import, and leaves out a `Formal.` or `Spec.` import that a proof repeats.
 
 When the session opens, **formal** also searches for a run that breaks each liveness property. It
 checks a property written as `Temporal.leadsTo init step A p q` or
-`Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, several of them joined
-with `∧`, or `fun _ => True`. On the states the bounded walk reaches, a violation is a loop
-that takes every fair action and never reaches `q`. It comes back under `refuted`:
+`Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, `Temporal.weak init step group` or
+`Temporal.strong init step group`, several of them joined with `∧`, or `fun _ => True`. On the states
+the bounded walk reaches, a violation is a loop that meets these conditions and never reaches `q`. With
+weak or strong fairness, the property gets no answer unless Lean proves that the list of actions is
+complete. It comes back under `refuted`:
 
 ```json
 {"id": "Live.a_reset_empties_the_count_without_fairness", "counterexample": ["actions := [Live.Action.inc, Live.Action.inc]", "then forever := [Live.Action.inc]"], "issue": "on this fair run, what the property promises never comes"}

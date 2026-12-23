@@ -233,6 +233,89 @@ def search {σ α : Type} [BEq σ] [Hashable σ] [BEq α] (init : σ) (step : σ
   return (some ((back (g.parent.map some) s).2 ++ toLoop, loop ++ (back near x).2), g.complete,
     g.layers, n)
 
+inductive Fairness (α : Type) where
+  | again (group : α → Bool)
+  | weak (group : α → Bool)
+  | strong (group : α → Bool)
+
+def Fairness.group {α : Type} : Fairness α → α → Bool
+  | .again g | .weak g | .strong g => g
+
+def Fairness.takes {α : Type} (need : Fairness α) (v w : Nat) (a : α) : Bool :=
+  need.group a && match need with
+    | .again _ => true
+    | _ => w != v
+
+def fairLoop {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fairness α))
+    (allowed : Array Bool) (roots : Array Nat) : Option (List α × Nat) := Id.run do
+  let n := edges.size
+  let moves := fun (need : Fairness α) (v : Nat) =>
+    (edges[v]!).filter fun (b, w) => need.takes v w b
+  let mut allowed := allowed
+  let mut roots := roots
+  while !roots.isEmpty do
+    let mut left : Array Nat := #[]
+    let comp := components edges allowed roots
+    let mut parts : Array (Array Nat) := Array.replicate n #[]
+    for v in [0:n] do
+      if comp[v]! < n then parts := parts.modify comp[v]! (·.push v)
+    for part in parts do
+      let some x := part[0]? | continue
+      let inside := fun w => comp[w]! == comp[x]!
+      if !part.any (edges[·]!.any (inside ·.2)) then continue
+      let unmet := needs.filter fun need => !part.any fun v => (moves need v).any (inside ·.2)
+      let closed := unmet.any fun
+        | .again _ => true
+        | .weak g => part.all fun v => !(moves (.weak g) v).isEmpty
+        | .strong _ => false
+      if closed then continue
+      let opened := part.filter fun v => unmet.any fun
+        | .strong g => !(moves (.strong g) v).isEmpty
+        | _ => false
+      if !opened.isEmpty then
+        left := left ++ part.filter (!opened.contains ·)
+        continue
+      let within := comp.map (· == comp[x]!)
+      let mut cur := x
+      let mut loop : List α := []
+      for need in needs do
+        let (near, around) := reach edges within [cur]
+        let hop := around.findSome? fun u =>
+          ((moves need u).find? (inside ·.2)).map (u, ·)
+        if let some (u, (a, w)) := hop then
+          loop := loop ++ (back near u).2 ++ [a]
+          cur := w
+        else if let some u := around.find? fun u => (moves need u).isEmpty then
+          loop := loop ++ (back near u).2
+          cur := u
+      if loop.isEmpty then
+        if let some (a, w) := edges[cur]!.find? (inside ·.2) then
+          loop := [a]
+          cur := w
+      let (near, _) := reach edges within [cur]
+      return some (loop ++ (back near x).2, x)
+    allowed := left.foldl (fun (a : Array Bool) v => a.set! v true) (Array.replicate n false)
+    roots := left
+  return none
+
+def searchFair {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
+    (actions : List α) (every : Bool) (needs : List (Fairness α)) (start : Option (σ → Bool))
+    (goal : σ → Bool) (depth budget : Nat) :
+    Option (List α × List α) × Bool × Nat × Nat := Id.run do
+  if !every then return (none, false, 0, 0)
+  let g := build [init] step actions depth budget
+  let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
+  let g := { g with edges := g.edges.map whole }
+  let n := g.states.size
+  let good := g.states.map (! goal ·)
+  let sources := match start with
+    | none => [0]
+    | some p => (List.range n).filter fun i => g.states[i]?.any p && good[i]!
+  let (seen, order) := reach g.edges good sources
+  let some (loop, x) := fairLoop g.edges needs good order | return (none, g.complete, g.layers, n)
+  let (s, toLoop) := back seen x
+  return (some ((back (g.parent.map some) s).2 ++ toLoop, loop), g.complete, g.layers, n)
+
 def answer {β : Type} (mark id : String) (found : β → String) :
     Option β × Bool × Nat × Nat → String
   | (some b, _, _, _) => s!"{mark} {id} {found b}"
