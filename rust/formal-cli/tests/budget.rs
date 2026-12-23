@@ -901,7 +901,7 @@ fn a_draft_that_ends_in_the_middle_of_a_proof_keeps_its_names() {
 }
 
 #[test]
-fn a_draft_with_an_open_comment_says_that_lean_did_not_read_it_all() {
+fn a_draft_that_lean_did_not_read_to_its_end_says_so() {
     if !lean_is_set_up() {
         return;
     }
@@ -925,6 +925,17 @@ fn a_draft_with_an_open_comment_says_that_lean_did_not_read_it_all() {
     );
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("an import that fails"), "{said}");
+}
+
+#[test]
+fn a_draft_that_ends_in_an_unfinished_command_says_so_without_a_name_of_leans_own() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = draft_spec(DRAFT_SPEC);
+    let (said, code) = draft(dir.path(), "theorem S.p.holds : S.p := rfl\n@[simp]\n", &[]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(!said.contains("_@"), "{said}");
 
     let (said, code) = draft(
         dir.path(),

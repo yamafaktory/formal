@@ -11,9 +11,11 @@ elab "#formal_declared " mark:str : command => do
   let lines := ((← getFileMap).source.splitOn "\n").length
   let place (at' : Position) := (lines - at'.line, at'.column)
   for (name, info) in env.constants.map₂.toList do
+    let shown := privateToUserName name
+    if shown.isInternal then continue
     if let some ranges := declRangeExt.find? env name then
       let json := Json.mkObj [
-        ("name", toJson (privateToUserName name).toString),
+        ("name", toJson shown.toString),
         ("first", toJson (place ranges.range.pos)),
         ("last", toJson (place ranges.range.endPos)),
         ("axiom", toJson (info matches .axiomInfo _))]

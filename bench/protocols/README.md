@@ -138,13 +138,15 @@ of the eight. An agent with **formal** proved all of them, in each of two runs:
 | TLAPS harness, from the same paper | 11 h 10 min | $110.55 | Claude Opus 5.5, maximum effort |
 
 The proofs hold for any number of servers. `proofs/EtcdRaftFull/invariant.lean` is the proof of the
-second run, as the agent wrote it. **formal** checks it from an empty cache in 13 s.
+second run, as the agent wrote it. **formal** checks it from an empty cache in 13 to 25 s, which depends
+on what else the laptop does.
 
 These numbers do not rank the tools:
 - Our language model is newer than the paper's, so part of the gap can come from it.
 - The machines differ: a laptop here, a server with 128 GiB of memory in the paper.
-- We ran the agent twice. The second run had `formal check --draft`, and a prompt and a guide that no
-  longer ask for one file for each property. Two runs do not show how much of the gain comes from that.
+- We ran the agent twice. The second run had `formal check --draft`, a prompt that no longer asks for one
+  file for each property, and a guide that warns against such copies. Two runs do not show how much of
+  the gain comes from that.
 - The Lean model existed before the runs. As we read the paper, its Veil models did too.
 - The proofs are about the model, not about etcd's code.
 - **formal** gives no random runs on this model, so the agent wrote its own simulator in both runs.
