@@ -116,6 +116,7 @@ use crate::{
         Outcome,
         Settled,
         Submission,
+        Together,
         Verifier,
         answered,
         can_cache,
@@ -125,6 +126,8 @@ use crate::{
 };
 
 const LEARNING_BUDGET: Duration = Duration::from_mins(1);
+
+const CONDITION_LIMIT: Duration = Duration::from_secs(8);
 
 const BREAKING_BUDGET: Duration = Duration::from_secs(30);
 
@@ -627,16 +630,35 @@ impl Session {
             .iter()
             .any(|name| ids.contains(&spec.always(name)))
         {
-            let mut inductive =
-                by_induction(checker, cache, &spec.with_conditions(&[]), &candidates);
-            let holds = |found: &[Outcome], name: &str| {
-                let id = spec.always(name);
-                found.iter().any(|outcome| outcome.id == id)
+            let induction = |conditions: &[&str], limit| {
+                by_induction(
+                    checker,
+                    cache,
+                    &spec.with_conditions(conditions),
+                    &candidates,
+                    limit,
+                )
             };
-            left.retain(|name| !holds(&inductive, name));
-            if left.iter().any(|name| candidates.contains(name)) {
-                let following =
-                    by_induction(checker, cache, &spec.with_conditions(&left), &candidates);
+            let asked = left.iter().any(|name| candidates.contains(name));
+            let (mut inductive, following) = thread::scope(|scope| {
+                let following = asked.then(|| scope.spawn(|| induction(&left, None)));
+                let inductive = induction(&[], asked.then_some(CONDITION_LIMIT));
+                let following = following.map(|run| run.join().unwrap_or_default());
+                (inductive, following)
+            });
+            let all = left.len();
+            left.retain(|name| {
+                let id = spec.always(name);
+                inductive.iter().all(|outcome| outcome.id != id)
+            });
+            if let Some(following) = following
+                && left.iter().any(|name| candidates.contains(name))
+            {
+                let following = if left.len() == all {
+                    following
+                } else {
+                    induction(&left, None)
+                };
                 inductive.retain(|outcome| following.iter().all(|other| other.id != outcome.id));
                 inductive.extend(following);
             }
@@ -1987,19 +2009,22 @@ fn by_induction<V: Verifier>(
     cache: &ProofCache,
     spec: &LeanSpec,
     candidates: &[&str],
+    limit: Option<Duration>,
 ) -> Vec<Outcome> {
+    let together = |names: &[&str]| Together {
+        limit,
+        ..inductive_together(spec, names)
+    };
     let key = versioned(spec, "inductive set", &spec.steps(candidates).lean_code);
     let kept = remembered(cache, &key, || {
-        checker.kept(spec, candidates, &|left| {
-            Some(inductive_together(spec, left))
-        })
+        checker.kept(spec, candidates, &|left| Some(together(left)))
     });
     if kept.is_empty() {
         return Vec::new();
     }
     let names: Vec<&str> = kept.iter().map(String::as_str).collect();
     checker
-        .prove_together(&inductive_together(spec, &names))
+        .prove_together(&together(&names))
         .into_iter()
         .filter(Outcome::verified)
         .collect()
