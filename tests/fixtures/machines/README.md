@@ -91,6 +91,11 @@ Papers:
   "Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language
   Models", https://arxiv.org/abs/2605.24619. It reports results for Endive, IC3PO, SWISS, DistAI
   and its own tool on the Endive protocols.
+- Edsger W. Dijkstra, W. H. J. Feijen and A. J. M. van Gasteren, "Derivation of a termination
+  detection algorithm for distributed computations", Information Processing Letters 16(5), 1983,
+  https://doi.org/10.1016/0020-0190(83)90092-3. We know of no arXiv version.
+- Aman Goel and Karem A. Sakallah, "Towards an Automatic Proof of Lamport's Paxos",
+  https://arxiv.org/abs/2108.08796. It learns invariants over ordered values.
 - DistAI: Jianan Yao, Runzhou Tao, Ronghui Gu, Jason Nieh, Suman Jana and Gabriel Ryan,
   "DistAI: Data-Driven Automated Invariant Learning for Distributed Protocols", OSDI 2021,
   https://www.usenix.org/conference/osdi21/presentation/yao. formal's learner takes its

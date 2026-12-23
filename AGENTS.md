@@ -532,7 +532,9 @@ helpers it calls. A clause ranges over distinct values of a sort, or over ordere
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
 and `LeanSpec::candidates`, `surviving` and `choosing` build the three files that learn clauses,
 check them on a larger instance and pick those that block bad steps. `Clauses::Existential` adds
-facts such as `∃ w, s.no w = true`, and runs only after the plain clauses fail for every group. `Checker::learned` keeps the
+facts such as `∃ w, s.no w = true`, `∃ w, w ≤ s.tpos ∧ s.black w = true` and `v0 < s.n`, and runs
+only after the plain clauses fail for every group. An action can hold a function: `tables` lists the
+functions of a type, at most 256 of them, and `formal_some` then takes a sample of the actions. `Checker::learned` keeps the
 ones Lean proves together with the invariant, and `LeanSpec::with_learned` puts them in the proof
 and never in the spec. The learner
 runs as a native program when it can: `LeanSpec::program` is compiled once with Lean's `leanc`, and
