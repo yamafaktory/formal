@@ -783,7 +783,7 @@ instance {κ β : Type} [Listed κ] [Hashable β] : Hashable (κ → β) :=
 
 instance {κ β : Type} [Listed κ] [Repr κ] [Repr β] : Repr (κ → β) :=
   ⟨fun f _ => "(fun " ++ " ".intercalate
-    (Listed.values.map fun k => s!"| {reprStr k} => {reprStr (f k)}") ++ ")"⟩
+    (Listed.values.map fun k => s!"| {reprStr k} => {(repr (f k)).pretty 1000000000}") ++ ")"⟩
 
 instance {κ : Type} [Listed κ] : FormalAll.All κ :=
   ⟨(Listed.values : List κ).length, fun _ => Listed.values⟩
@@ -1114,6 +1114,9 @@ pub struct Machine {
     pub conditions: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
     pub types: Vec<String>,
+    /// Each `structure` of `types` whose header holds no parameter and no type, so that its name
+    /// alone is a type with fields.
+    pub structures: Vec<String>,
     /// Each class the spec derives for one of `types`, as the type and the class's last name.
     pub derived: Vec<(String, String)>,
     /// The actions the bounded check tries at each step. Nothing when there is neither
@@ -1140,8 +1143,9 @@ pub struct Machine {
     pub computable: bool,
     /// The type of the actions, when the spec names it.
     pub action: Option<String>,
-    /// Each type of `types` whose constructors take no argument and that the spec uses as the
-    /// argument of a function or quantifies over, with the list of its values.
+    /// Each enumeration the walks need, with the list of its values: a type of `types` whose
+    /// constructors take no argument, when the spec takes a function of it, quantifies over it or
+    /// states a stable property, and `Bool` when the spec takes a function of it.
     pub listed: Vec<(String, String)>,
 }
 
@@ -2105,6 +2109,13 @@ fn declared_type_pattern() -> &'static Regex {
     })
 }
 
+fn plain_structure_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(r"(?m)^[ \t]*structure\s+({IDENTIFIER})\s[^(\[{{⦃:]*?\bwhere\b")
+    })
+}
+
 fn derived(code: &str, types: &[String], namespace: &str) -> Vec<(String, String)> {
     static NEXT: OnceLock<Regex> = OnceLock::new();
     static CLAUSE: OnceLock<Regex> = OnceLock::new();
@@ -2186,7 +2197,7 @@ fn captured_in_block(
 
 fn constructors(code: &str, action: &str) -> Option<Vec<String>> {
     let header = Regex::new(&format!(
-        r"(?m)^[ \t]*inductive\s+{}(?:\s+where)?[ \t]*(.*)$",
+        r"(?m)^[ \t]*inductive\s+{}(?:\s*:\s*Type)?(?:\s+where)?[ \t]*(.*)$",
         regex::escape(action)
     ))
     .expect("the pattern is built from literals");
@@ -2305,26 +2316,40 @@ fn plain_values(masked: &str, declared: &str, namespace: &str) -> Option<String>
     Some(format!("[{}]", names.join(", ")))
 }
 
-fn listed(
-    masked: &str,
-    types: &[String],
-    action: Option<&str>,
-    namespace: &str,
-) -> Vec<(String, String)> {
+fn takes_a_function(masked: &str, declared: &str, namespace: &str) -> bool {
+    let name = format!(
+        r"(?:{}\.)?{}",
+        regex::escape(namespace),
+        regex::escape(declared)
+    );
+    Regex::new(&format!(
+        r"(?:^|[^\w.]){name}\s*(?:→|->)|[∀∃][^,∀∃]*:\s*{name}\s*[,)]"
+    ))
+    .expect("the pattern is built from literals")
+    .is_match(masked)
+}
+
+fn listed(masked: &str, types: &[String], every: bool, namespace: &str) -> Vec<(String, String)> {
+    static STEP: OnceLock<Regex> = OnceLock::new();
+    static BOOL: OnceLock<Regex> = OnceLock::new();
+    let step = pattern(&STEP, || {
+        format!(r"{COMMAND_START}{DEFINITION}step\b[^|=]*")
+    });
+    let bool = pattern(&BOOL, || r"(?:^|[^\w.])Bool\s*(?:→|->)".to_string());
+    let read = step.replace_all(masked, "");
+    let flags = bool
+        .is_match(&read)
+        .then(|| ("Bool".to_string(), "[false, true]".to_string()));
     types
         .iter()
-        .filter(|declared| Some(declared.as_str()) != action)
-        .filter(|declared| {
-            let name = regex::escape(declared);
-            Regex::new(&format!(
-                r"(?:^|[^\w.])(?:{}\.)?{name}\s*(?:→|->)|[∀∃][^,∀∃]*:\s*(?:{}\.)?{name}\s*[,)]",
-                regex::escape(namespace),
-                regex::escape(namespace)
+        .filter(|declared| every || takes_a_function(&read, declared, namespace))
+        .filter_map(|declared| {
+            Some((
+                format!("{namespace}.{declared}"),
+                plain_values(masked, declared, namespace)?,
             ))
-            .expect("the pattern is built from literals")
-            .is_match(masked)
         })
-        .filter_map(|declared| Some((declared.clone(), plain_values(masked, declared, namespace)?)))
+        .chain(flags)
         .collect()
 }
 
@@ -2392,9 +2417,10 @@ fn machine(
     Some(Machine {
         conditions: conditions(masked, &invariants),
         invariants,
-        listed: listed(masked, &types, action.as_deref(), namespace),
+        listed: listed(masked, &types, !stable.is_empty(), namespace),
         derived: derived(masked, &types, namespace),
         types,
+        structures: captured_in_block(plain_structure_pattern(), masked, blocks),
         actions,
         depth,
         states: NATIVE_BUDGET,
@@ -3943,7 +3969,7 @@ impl LeanSpec {
         let mut lines = vec![DECIDED_ROWS.to_string()];
         lines.extend(self.listed_values());
         lines.extend(self.deriving(Some(machine), &["DecidableEq"], ""));
-        lines.extend(machine.types.iter().map(|declared| {
+        lines.extend(machine.structures.iter().map(|declared| {
             let path = format!("{}.{declared}", self.namespace);
             format!(
                 "instance : DecidableEq {path} := by\n  \
@@ -4198,8 +4224,7 @@ impl LeanSpec {
         let instances: Vec<String> = listed
             .map(|(declared, values)| {
                 format!(
-                    "instance : FormalListed.Listed {}.{declared} := ⟨{values}, by intro k; cases k <;> simp⟩",
-                    self.namespace
+                    "instance : FormalListed.Listed {declared} := ⟨{values}, by intro k; cases k <;> first | decide | simp⟩"
                 )
             })
             .collect();
@@ -7636,13 +7661,46 @@ mod tests {
     const COUNTER: &str = "namespace Counter\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .reset => ⟨0⟩\n\ndef count_below_three : State → Prop := fun s => s.count < 3\n\ndef init_is_zero : Prop := init.count = 0\n\nend Counter\n";
 
     #[test]
+    fn a_condition_on_the_next_step_follows_from_the_other_invariants() {
+        let source = COUNTER.replace(
+            "def init_is_zero",
+            "def small_step (s : State) : Prop :=\n  ∀ a, (step s a).count ≤ s.count + 1\n\n\
+             def about_steps (s : State) : Prop := s.steps = 0\n\ndef init_is_zero",
+        );
+        let spec = parse(&source).expect("it parses");
+        assert_eq!(
+            spec.machine.as_ref().expect("a machine").conditions,
+            ["small_step"]
+        );
+        let names = ["small_step", "count_below_three"];
+        let steps = spec.steps(&names).lean_code;
+        assert!(
+            steps.contains("theorem _root_.Counter.small_step.formal_follows (s : _) (h : _root_.Counter.count_below_three s) (next : ∀ a, _root_.Counter.count_below_three (_root_.Counter.step s a))"),
+            "{steps}"
+        );
+        assert!(
+            steps.contains("theorem _root_.Counter.count_below_three.formal_step (s : _) (a : _) (h : _root_.Counter.count_below_three s)"),
+            "{steps}"
+        );
+        let proof = spec.inductive_proof(&names, 2).lean_code;
+        assert!(
+            proof.contains("exact _root_.Counter.small_step.formal_follows _ h (fun a => (_root_.Counter.count_below_three.formal_step _ a h))"),
+            "{proof}"
+        );
+        let alone = spec.steps(&["small_step"]).lean_code;
+        assert!(alone.contains("(h : True) (next : ∀ a, True)"), "{alone}");
+    }
+
+    #[test]
     fn an_init_and_a_step_make_a_machine_and_each_invariant_a_property() {
         let spec = parse(COUNTER).expect("it parses");
         assert_eq!(
             spec.machine,
             Some(Machine {
                 invariants: vec!["count_below_three".to_string()],
+                conditions: Vec::new(),
                 types: vec!["Action".to_string(), "State".to_string()],
+                structures: vec!["State".to_string()],
                 derived: Vec::new(),
                 actions: Some(Actions::Constructors(
                     "[Counter.Action.inc, Counter.Action.reset]".to_string()
@@ -8250,6 +8308,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_structure_without_a_parameter_or_a_type_compares_through_its_fields() {
+        let found = |code: &str| -> Vec<String> {
+            plain_structure_pattern()
+                .captures_iter(code)
+                .map(|found| found[1].to_string())
+                .collect()
+        };
+        assert_eq!(
+            found(
+                "structure Base where\n  a : Nat\nstructure State extends Base where\n  b : Nat\n\
+                 structure Pair (α : Type) where\n  c : α\nstructure Box {α : Type} where\n  d : Nat\n\
+                 structure Good (s : State) : Prop where\n  e : s.a = 0\ninductive Kind where\n  | one\n"
+            ),
+            ["Base", "State"]
+        );
+    }
+
+    #[test]
     fn a_ranking_counts_each_state_once_for_each_action() {
         let ranking = Ranking {
             entries: vec![
@@ -8283,14 +8359,18 @@ mod tests {
                 .listed
         };
         let node = vec![(
-            "Node".to_string(),
+            "Named.Node".to_string(),
             "[Named.Node.left, Named.Node.right]".to_string(),
         )];
+        let action = vec![("Named.Action".to_string(), "[Named.Action.go]".to_string())];
+        let flags = vec![("Bool".to_string(), "[false, true]".to_string())];
         assert_eq!(listed("Node → Bool", "True"), node);
         assert_eq!(listed("Nat → Named.Node → Bool", "True"), node);
         assert_eq!(listed("Bool", "∀ a b : Node, a = b"), node);
         assert_eq!(listed("Node", "True"), []);
         assert_eq!(listed("Box → Bool", "True"), []);
+        assert_eq!(listed("Action → Bool", "True"), action);
+        assert_eq!(listed("Bool → Nat", "True"), flags);
         assert_eq!(listed("Bool", "True"), []);
     }
 
