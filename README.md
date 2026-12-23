@@ -345,7 +345,7 @@ formal check Ring.lean --draft proofs/Ring/in_range.lean
 ```
 
 A draft takes one Lean run. It names each declaration that Lean rejects, and each one that still
-uses `sorry`. It verifies nothing: only `formal check` without `--draft` does. After an edit to a proof
+uses `sorry`. Lean reports a `mutual` block at its first theorem. A draft verifies nothing: only `formal check` without `--draft` does. After an edit to a proof
 file, `formal check` checks the file again, even when the cache keeps an older proof of the property.
 
 On the spec of the [worked example](#a-worked-example), before any proof or answer:

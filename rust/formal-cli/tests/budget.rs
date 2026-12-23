@@ -849,7 +849,24 @@ fn a_draft_finds_the_holes_that_lean_hides_in_a_helper_or_a_where_block() {
     ] {
         let (said, code) = draft(dir.path(), silent, &[]);
         assert_eq!(code, Some(2), "{said}");
-        assert!(said.contains("cannot turn off `warn.sorry`"), "{said}");
+        assert!(said.contains("the option `warn.sorry`"), "{said}");
+    }
+
+    let quiet = "set_option warn.sorry false\n";
+    for (spec, imported) in [
+        (format!("{quiet}{DRAFT_SPEC}"), String::new()),
+        (format!("{DRAFT_SPEC}{quiet}"), String::new()),
+        (format!("import Spec.T\n{DRAFT_SPEC}"), quiet.to_string()),
+    ] {
+        let dir = draft_spec(&spec);
+        fs::write(
+            dir.path().join("T.lean"),
+            format!("{imported}namespace T\ndef n : Nat := 1\ndef q : Prop := n = 1\nend T\n"),
+        )
+        .expect("writable");
+        let (said, code) = draft(dir.path(), "theorem x : False := sorry\n", &[]);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(said.contains("the option `warn.sorry`"), "{said}");
     }
 
     let (said, _) = draft(

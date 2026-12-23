@@ -159,7 +159,7 @@ through a run of its own (`needs_each_alone`). `formal check` gives a property w
 prints what Lean rejects in each declaration. `#formal_declared`, in
 `formal-lean/lean/FormalDraft.lean`, says where each declaration starts and ends
 (`Composed::declared`), so an error outside one gets no name. Lean warns about each `sorry`, so a draft
-refuses a file that turns `warn.sorry` off. It runs Lean cold (`Runner::draft`),
+refuses to run when the file or its spec names `warn.sorry`. It runs Lean cold (`Runner::draft`),
 because Lean then checks the theorems of the file in parallel, and it skips the audit and the second
 check. So it never says that a property holds. A draft gets the same screen and the same blanked
 comments as any proof. `formal check` takes a cached proof only when it knows the proof files of the

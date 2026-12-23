@@ -84,9 +84,11 @@ pub fn draft<V: Verifier>(
         return Err(Undrafted::Unanswered(refused));
     }
     let blank = blank_comments(proof);
-    if silences_sorry(&blank) {
+    if names_warn_sorry(&blank) || names_warn_sorry(&blank_comments(&spec.source)) {
         return Err(Undrafted::Unanswered(
-            "a draft says what is still open, so it cannot turn off `warn.sorry`".to_string(),
+            "a draft and its spec cannot name the option `warn.sorry`, because Lean's warning says \
+             what is still open"
+                .to_string(),
         ));
     }
     let composed = spec.draft(&blank);
@@ -111,13 +113,12 @@ pub fn draft<V: Verifier>(
     }
     let declared = composed.declared(&result.printed().join("\n"));
     let result = result.map_lines(|line| composed.proof_line(line));
-    Ok(Draft {
-        cut: declared.is_none(),
-        ..read(&declared.unwrap_or_default(), &result.errors, table)
-    })
+    Ok(read(declared.as_deref(), &result.errors, table))
 }
 
-fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
+fn read(declared: Option<&[Declared]>, errors: &[LeanError], table: &Table) -> Draft {
+    let cut = declared.is_none();
+    let declared = declared.unwrap_or_default();
     let owner = |line: Option<u32>| {
         declared
             .iter()
@@ -168,14 +169,10 @@ fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
             }),
     );
     open.sort_by_key(|open| open.line);
-    Draft {
-        broken,
-        open,
-        cut: false,
-    }
+    Draft { broken, open, cut }
 }
 
-fn silences_sorry(blank: &str) -> bool {
+fn names_warn_sorry(blank: &str) -> bool {
     blank.replace(['«', '»'], "").contains("warn.sorry")
 }
 
@@ -209,13 +206,13 @@ mod tests {
     fn an_error_belongs_to_the_declaration_whose_lines_hold_it() {
         let table = Table::shipped().expect("the table ships");
         let found = read(
-            &[
+            Some(&[
                 declared("a", 1, 4),
                 declared("b", 6, 9),
                 declared("d", 30, 39),
                 declared("d.inner", 33, 34),
                 declared("c", 20, 21),
-            ],
+            ]),
             &[
                 error(3, "mismatch"),
                 error(12, "outside"),
