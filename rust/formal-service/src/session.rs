@@ -713,7 +713,7 @@ impl Session {
             );
         for (attempt, timeout) in attempts {
             let key = spec.attempt_key(id, &attempt);
-            if fresh::<Vec<String>>(cache, &key).is_some() {
+            if fresh::<()>(cache, &key).is_some() {
                 continue;
             }
             let outcome = checker.prove_against(spec, id, &attempt, timeout);
@@ -722,8 +722,7 @@ impl Session {
             }
             let by_lean = outcome.line.is_some();
             if by_lean || outcome.error == TIMED_OUT {
-                let found = Vec::<String>::new();
-                kept(cache, &key, Settled { found, by_lean });
+                kept(cache, &key, Settled { found: (), by_lean });
             }
         }
         None
