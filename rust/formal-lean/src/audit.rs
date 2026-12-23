@@ -191,9 +191,15 @@ impl Audit {
     /// its own, then `lean_code` and the call.
     #[must_use]
     pub fn cold_file(&self, lean_code: &str) -> String {
+        Self::imported_before(&self.called_after(lean_code.trim_start_matches('\u{feff}')))
+    }
+
+    /// `lean_code` after a first line that imports the audit, so that it can call formal's commands.
+    #[must_use]
+    pub fn imported_before(lean_code: &str) -> String {
         format!(
             "import {CHECK_MODULE}\n{}",
-            self.called_after(lean_code.trim_start_matches('\u{feff}'))
+            lean_code.trim_start_matches('\u{feff}')
         )
     }
 

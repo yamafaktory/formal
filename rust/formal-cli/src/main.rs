@@ -32,6 +32,7 @@ use formal_server::AppState;
 
 mod approve;
 mod check;
+mod draft;
 mod setup;
 mod status;
 
@@ -108,6 +109,13 @@ enum Action {
         /// A second model of the same code, written without this spec, in a namespace of its own.
         #[arg(long)]
         second: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "PROOF",
+            conflicts_with_all = ["answers", "run", "inputs", "trace", "second", "proofs"],
+            help = "Only say what Lean rejects in this unfinished proof file, theorem by theorem"
+        )]
+        draft: Option<PathBuf>,
     },
 
     #[command(about = "Print how to use formal, for an agent to read")]
@@ -258,6 +266,12 @@ fn main() -> ExitCode {
         Action::Approve { spec } => approve::run(&spec),
         Action::Check {
             spec,
+            draft: Some(file),
+            ..
+        } => draft::run(&env, &spec, &file),
+        Action::Check {
+            spec,
+            draft: None,
             proofs,
             answers,
             run,

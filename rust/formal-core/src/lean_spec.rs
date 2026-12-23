@@ -2791,6 +2791,19 @@ pub fn declared_theorems(lean_code: &str) -> Vec<String> {
     qualified(&blank_comments(lean_code), theorem_pattern())
 }
 
+/// Each named declaration in `lean_code`, under the name Lean gives it, with the line it starts on.
+#[must_use]
+pub fn declaration_lines(lean_code: &str) -> Vec<(String, u32)> {
+    let blank = blank_comments(lean_code);
+    qualified_at(&blank, named_declaration_pattern())
+        .into_iter()
+        .map(|(name, at)| {
+            let line = 1 + blank[..at].matches('\n').count();
+            (name, u32::try_from(line).unwrap_or(u32::MAX))
+        })
+        .collect()
+}
+
 fn qualified(blank: &str, declaration: &Regex) -> Vec<String> {
     qualified_at(blank, declaration)
         .into_iter()
@@ -3147,6 +3160,12 @@ impl LeanSpec {
     #[must_use]
     pub fn attempt_key(&self, id: &str, attempt: &str) -> String {
         lean_spec_attempt_key(&self.key_source_of(id, attempt), id, &key_text(attempt))
+    }
+
+    /// The key under which the cache keeps that the proof file `text` gave a proof of `id`.
+    #[must_use]
+    pub fn file_key(&self, id: &str, text: &str) -> String {
+        self.whole_key("proof-file", &format!("{id}\n{text}"))
     }
 
     /// What the key of `id` digests when `proof` proves it: [`LeanSpec::key_source`] without
@@ -4710,6 +4729,29 @@ impl LeanSpec {
     /// to state the spec's own property.
     #[must_use]
     pub fn compose(&self, id: &str, proof: &str) -> Composed {
+        let mut composed = self.with_proof(Some(format!("#check _root_.{id}")), proof);
+        composed
+            .lean_code
+            .extend([HOLDS_COMMAND, " \"", id, "\"\n"]);
+        composed
+    }
+
+    /// The file that checks an unfinished `proof`: the theorems it has, and the property of each
+    /// one that is named after a property.
+    #[must_use]
+    pub fn draft(&self, proof: &str) -> Composed {
+        let theorems = declared_theorems(proof);
+        let mut composed = self.with_proof(None, proof);
+        composed.lean_code.extend(
+            self.properties
+                .iter()
+                .filter(|id| theorems.contains(&format!("{id}.holds")))
+                .map(|id| format!("{HOLDS_COMMAND} \"{id}\"\n")),
+        );
+        composed
+    }
+
+    fn with_proof(&self, last: Option<String>, proof: &str) -> Composed {
         let spec = self.source.trim_start_matches('\u{feff}');
         let proof = proof.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
@@ -4724,11 +4766,10 @@ impl LeanSpec {
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
         lines.extend(self.closing.iter().cloned());
-        lines.push(format!("#check _root_.{id}"));
+        lines.extend(last);
         let offset = u32::try_from(lines.len()).unwrap_or(u32::MAX);
         let body = blanked(proof, &proof_imports);
         lines.extend(body.split('\n').map(str::to_string));
-        lines.push(format!("{HOLDS_COMMAND} \"{id}\""));
         Composed {
             lean_code: format!("{}\n", lines.join("\n")),
             offset,

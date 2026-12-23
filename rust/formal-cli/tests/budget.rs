@@ -597,3 +597,128 @@ fn a_property_tries_each_file_that_declares_its_theorem_and_then_the_tactics() {
         "{output}"
     );
 }
+
+#[test]
+fn a_proof_file_that_changed_since_its_proof_was_kept_is_checked_again() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let proofs = dir.path().join("proofs/S");
+    fs::create_dir_all(&proofs).expect("writable");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef hard : Prop := ∀ f : Nat → Nat, (∀ n, f (n + 1) = f n) → ∀ n, f n = f 0\n\
+         def easy : Prop := (1 : Nat) + 1 = 2\nend S\n",
+    )
+    .expect("writable");
+    let file = proofs.join("both.lean");
+    let good = "theorem S.hard.holds : S.hard := by\n  intro f h n\n  induction n with\n  \
+                | zero => rfl\n  | succ n ih => rw [h, ih]\n";
+    fs::write(&file, good).expect("writable");
+    let first = unconfined(dir.path());
+    assert!(first.contains("✓ S.hard  verified\n"), "{first}");
+
+    fs::write(&file, format!("-- the same proof\n{good}")).expect("writable");
+    let same = unconfined(dir.path());
+    assert!(same.contains("✓ S.hard  cached\n"), "{same}");
+
+    fs::write(&file, good.replace("rw [h, ih]", "rw [ih]")).expect("writable");
+    for _ in 0..2 {
+        let broken = unconfined(dir.path());
+        assert!(
+            broken.contains("✗ S.hard  proofs/S/both.lean:5:"),
+            "{broken}"
+        );
+        assert!(broken.contains("✓ S.easy  cached\n"), "{broken}");
+    }
+
+    fs::write(&file, good).expect("writable");
+    let back = unconfined(dir.path());
+    assert!(back.contains("✓ S.hard  cached\n"), "{back}");
+}
+
+#[test]
+fn a_proof_file_that_the_tactics_completed_is_not_checked_again() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let proofs = dir.path().join("proofs/S");
+    fs::create_dir_all(&proofs).expect("writable");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef easy : Prop := ∀ a b : Nat, a + b = b + a\n\
+         def other : Prop := (1 : Nat) + 1 = 2\nend S\n",
+    )
+    .expect("writable");
+    fs::write(
+        proofs.join("easy.lean"),
+        "theorem S.easy.holds : S.easy := by\n  rfl\n",
+    )
+    .expect("writable");
+    let first = unconfined(dir.path());
+    assert!(
+        first.contains("✓ S.easy  verified by formal's own tactics"),
+        "{first}"
+    );
+    let again = unconfined(dir.path());
+    assert!(again.contains("✓ S.easy  cached\n"), "{again}");
+}
+
+#[test]
+fn a_draft_names_each_theorem_lean_rejects_and_verifies_nothing() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        dir.path().join("S.lean"),
+        "namespace S\ndef p : Prop := (1 : Nat) + 1 = 2\nend S\n",
+    )
+    .expect("writable");
+    let draft = |text: &str| {
+        fs::write(dir.path().join("a.lean"), text).expect("writable");
+        let output = Command::new(env!("CARGO_BIN_EXE_formal"))
+            .current_dir(dir.path())
+            .args(["check", "S.lean", "--draft", "a.lean"])
+            .env("PROOF_CACHE_DIR", dir.path().join("cache"))
+            .output()
+            .expect("formal runs");
+        (
+            String::from_utf8(output.stdout).expect("text")
+                + &String::from_utf8_lossy(&output.stderr),
+            output.status.code(),
+        )
+    };
+    let (said, code) = draft(
+        "namespace A\ntheorem one : 1 = 2 := by\n  rfl\ntheorem two (n : Nat) : n = n := by\n  \
+         sorry\ntheorem three : 3 = 3 := two 3\ntheorem four : 4 = 4 := nope\nend A\n\
+         theorem S.p.holds : S.p := by\n  have := A.one\n  rfl\n",
+    );
+    assert_eq!(code, Some(1), "{said}");
+    for line in [
+        "✗ A.one  a.lean:3:",
+        "✗ A.four  a.lean:7:",
+        "· A.two  a.lean:4 uses sorry\n",
+        "2 of 5 theorems to fix, 1 open",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
+    assert!(!said.contains("A.three") && !said.contains('✓'), "{said}");
+
+    let (said, code) = draft("theorem S.p.holds : 1 = 1 := rfl\n");
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("does not state `S.p`"), "{said}");
+
+    let (said, code) = draft("theorem S.p.holds : S.p := rfl\n");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("Only `formal check S.lean` verifies"),
+        "{said}"
+    );
+
+    let (said, code) = draft("theorem a : 1 = 1 := rfl\n#eval 1\n");
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("`#eval`"), "{said}");
+}

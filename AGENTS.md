@@ -155,6 +155,12 @@ second check, and an error on no line of the proof that names the theorem of one
 through a run of its own (`needs_each_alone`). `formal check` gives a property without a file a file in
 `proofs/<Namespace>/` that declares its theorem, first the one that declares the most open theorems
 (`proof_files`). It tries the next such file when that proof fails, and then its own tactics (`submit`).
+`formal check --draft <file>` gives an unfinished proof file one Lean run (`formal_service::draft`) and
+prints what Lean rejects in each theorem. It runs Lean cold (`Runner::draft`), because Lean then checks
+the theorems of the file in parallel, and it skips the audit and the second check. So it never says that
+a property holds. `formal check` takes a cached proof only when a proof file of the property is still
+the one it came from, or when the property has no file (`reopen_changed`). `Session::keep_file`
+remembers a file that formal's own tactics completed.
 `Checker::check_all_against` runs their first checks in parallel instead, on `Runner::lanes`
 threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Then a proof that
 failed goes through the recovery chain alone, in the order asked, so its tactics never share the

@@ -425,6 +425,11 @@ pub trait Verifier: Sync {
         self.verify(lean_code, timeout)
     }
 
+    /// Ask Lean about an unfinished file. What it accepts is not verified.
+    fn draft(&self, lean_code: &str) -> LeanResult {
+        self.verify(lean_code, None)
+    }
+
     /// Check several in one invocation, or report that it could not be attributed.
     fn verify_batch(
         &self,
@@ -503,6 +508,10 @@ impl Verifier for formal_lean::run::Runner {
 
     fn check(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
         Self::check(self, lean_code, timeout)
+    }
+
+    fn draft(&self, lean_code: &str) -> LeanResult {
+        Self::draft(self, lean_code)
     }
 
     fn verify_batch(

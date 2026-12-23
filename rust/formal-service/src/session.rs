@@ -531,6 +531,39 @@ impl Session {
         }
     }
 
+    /// Whether the proof file `text` is the one that the accepted proof of `id` came from.
+    #[must_use]
+    pub fn came_from(&self, cache: &ProofCache, id: &str, text: &str) -> bool {
+        self.verified
+            .get(id)
+            .is_some_and(|proof| key_text(proof) == key_text(text))
+            || self.lean_spec.as_ref().is_some_and(|spec| {
+                cache
+                    .load::<serde_json::Value>(&spec.file_key(id, text))
+                    .is_some()
+            })
+    }
+
+    /// Remember that the proof file `text` led to the accepted proof of `id`, which formal's own
+    /// tactics completed.
+    pub fn keep_file(&self, cache: &ProofCache, id: &str, text: &str) {
+        if self.verified.contains_key(id)
+            && !self.came_from(cache, id, text)
+            && let Some(spec) = &self.lean_spec
+        {
+            cache.save(
+                &spec.file_key(id, text),
+                &serde_json::json!({ "accepted": true }),
+            );
+        }
+    }
+
+    /// Put `id` back to work, although the cache keeps a proof of it.
+    pub fn reopen(&mut self, id: &str) {
+        self.verified.remove(id);
+        self.hits.remove(id);
+    }
+
     /// The properties nothing more needs to be done about.
     #[must_use]
     pub fn cached_ids(&self) -> Vec<&str> {

@@ -211,6 +211,7 @@ fn check(
         })
         .transpose()?;
 
+    let changed = reopen_changed(&mut session, &state.cache, &layout);
     let mut files = proof_files(&session, &layout);
     let checker = Checker::new(&state.runner, state.table);
     let mut outcomes = submit(&mut session, &checker, &state.cache, &mut files)?;
@@ -221,7 +222,7 @@ fn check(
         .unwrap_or_default();
     let missing: Vec<String> = files
         .iter()
-        .filter(|proof| !proof.own)
+        .filter(|proof| !proof.own && !changed.contains(&proof.id))
         .filter(|proof| !session.verified.contains_key(&proof.id))
         .map(|proof| proof.id.clone())
         .collect();
@@ -397,25 +398,58 @@ fn write_inputs(session: &Session, file: &Path) -> Result<(), String> {
     fs::write(file, inputs_of(session)).map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// Put back to work each property that has a proof file, when none of its files is the one that the
+/// cached proof came from.
+fn reopen_changed(
+    session: &mut Session,
+    cache: &ProofCache,
+    layout: &[(String, PathBuf)],
+) -> Vec<String> {
+    let beside = proofs_beside(layout);
+    let changed: Vec<String> = layout
+        .iter()
+        .filter(|(id, _)| session.verified.contains_key(id))
+        .filter(|(id, path)| {
+            let texts: Vec<String> = files_of(id, path, &beside)
+                .iter()
+                .filter_map(|file| fs::read_to_string(file).ok())
+                .collect();
+            !texts.is_empty() && !texts.iter().any(|text| session.came_from(cache, id, text))
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &changed {
+        session.reopen(id);
+    }
+    changed
+}
+
+/// The file of `id`, or without one each file of `beside` that declares its theorem.
+fn files_of(id: &str, path: &Path, beside: &[(PathBuf, Vec<String>)]) -> Vec<PathBuf> {
+    if path.is_file() {
+        return vec![path.to_path_buf()];
+    }
+    let theorem = format!("{id}.holds");
+    beside
+        .iter()
+        .filter(|(_, names)| names.contains(&theorem))
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
 fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
     let work = session.work_ids();
     let mut proofs: Vec<Proof> = layout
         .iter()
         .filter(|(id, _)| work.contains(&id.as_str()))
         .filter(|(id, _)| session.refuted.iter().all(|refuted| refuted.id != *id))
-        .map(|(id, path)| {
-            let own = path.is_file();
-            Proof {
-                id: id.clone(),
-                path: path.clone(),
-                own,
-                files: own.then(|| path.clone()).into_iter().collect(),
-            }
+        .map(|(id, path)| Proof {
+            id: id.clone(),
+            path: path.clone(),
+            own: path.is_file(),
+            files: Vec::new(),
         })
         .collect();
-    if proofs.iter().all(|proof| proof.own) {
-        return proofs;
-    }
     let mut beside = proofs_beside(layout);
     let theorems: Vec<String> = proofs
         .iter()
@@ -424,13 +458,8 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
     beside.sort_by_key(|(_, names)| {
         Reverse(names.iter().filter(|name| theorems.contains(name)).count())
     });
-    for proof in proofs.iter_mut().filter(|proof| !proof.own) {
-        let theorem = format!("{}.holds", proof.id);
-        proof.files = beside
-            .iter()
-            .filter(|(_, names)| names.contains(&theorem))
-            .map(|(path, _)| path.clone())
-            .collect();
+    for proof in &mut proofs {
+        proof.files = files_of(&proof.id, &proof.path, &beside);
         if let Some(path) = proof.files.first() {
             proof.path.clone_from(path);
         }
@@ -467,6 +496,9 @@ fn submit<V: Verifier>(
                 .check(checker, cache, &submitted)
                 .map_err(|e| e.to_string())?,
         );
+        for (id, text) in &submitted {
+            session.keep_file(cache, id, text);
+        }
         turn += 1;
         round.retain_mut(|proof| {
             let next = proof
