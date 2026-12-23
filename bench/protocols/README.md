@@ -141,7 +141,7 @@ possible next step, and the script compares how many states they reach. It needs
 
 ```sh
 uv run bench/protocols_raft_tlc.py <TLAPS-Bench> <tla2tools.jar> <CommunityModules-deps.jar> --lean <lean of the toolchain>
-uv run bench/protocols.py agent --only EtcdRaftFull --minutes 720 --model claude-opus-5-5 --effort max --work <a folder on disk>
+uv run bench/protocols.py agent --only EtcdRaftFull --minutes 720 --model claude-opus-5-6 --effort max --work <a folder on disk>
 ```
 
 The count compares numbers of states and not the states. It uses a cluster of three, and it does not
