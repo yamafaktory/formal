@@ -202,6 +202,12 @@ refuted = []
 open = []
 survives = []
 
+[FairNames]
+proved = ["arrives"]
+refuted = []
+open = []
+survives = []
+
 [FairRows]
 proved = ["lit"]
 refuted = []

@@ -885,8 +885,8 @@ The library proves its own rules:
   Each entry holds a state, its rank and the entry each action leads to. `Temporal.Table`
   holds the entries as a balanced tree, so the kernel reaches each entry in a few steps.
 - `Temporal.leadsTo_of_checked` takes a table that the function `Temporal.checked` accepts. Each
-  entry also names its helpful action, so the rule covers several fair actions. The kernel reads
-  each entry once. `Temporal.row` writes a function on `Fin n` as the list of its values.
+  entry also names its helpful action, so the rule covers several fair actions. The kernel goes
+  over the table once. `Temporal.row` writes a function on `Fin n` as the list of its values.
 - `Temporal.leadsTo_of_everywhere` gives `leadsTo p q` from `leadsTo (fun _ => True) q`.
 - `Temporal.leadsTo_trans` chains two `leadsTo`. `Temporal.leadsTo_or` joins two that
   reach the same `q`, and `Temporal.leadsTo_of_imp` gives `leadsTo p q` when `p` implies `q`.
@@ -993,7 +993,8 @@ action that helps there. No action raises the rank before `q` holds. The helpful
 or reaches `q`, and an action that keeps the rank keeps the helpful action too. The ranks come
 from the graph of the walk. States that reach each other without `q` share a rank, and some fair
 action never stays among them, since otherwise a fair run could avoid `q` for good. So such ranks
-exist for each property that held, with any number of fair actions. **formal** writes the proof
+exist for each property that held, with any number of fair actions. A state that holds a
+subtype, or a function on a type other than `Fin n`, gets no such proof yet. **formal** writes the proof
 with `Temporal.leadsTo_of_checked`. Lean's kernel runs one function over the table of states by
 `decide +kernel`, and that rule proves the function correct. On a grid of 9,800 states, a run with
 an empty cache takes 64 s on an Intel i9-13900H laptop.

@@ -205,16 +205,18 @@ theorem Table.every_find {β : Type} {f : β → Bool} {t : Table β} (h : t.eve
       · exact hr h.2.2 he
       · exact hl h.2.1 he
 
-def row {n : Nat} {β : Type} (values : List β) (size : values.length = n) (i : Fin n) : β :=
+protected def row {n : Nat} {β : Type} (values : List β) (size : values.length = n)
+    (i : Fin n) : β :=
   values.get (i.cast size.symm)
 
-def decideRows {n : Nat} {β : Type} [DecidableEq β] : DecidableEq (Fin n → β) := fun f g =>
+protected def decideRows {n : Nat} {β : Type} [DecidableEq β] :
+    DecidableEq (Fin n → β) := fun f g =>
   decidable_of_iff (∀ i, f i = g i) ⟨funext, fun h _ => h ▸ rfl⟩
 
-abbrev Ranked (σ : Type) := σ × Nat × Nat × List Nat
+protected abbrev Ranked (σ : Type) := σ × Nat × Nat × List Nat
 
-def follows {σ α : Type} [DecidableEq σ] [DecidableEq α] (t : Table (Ranked σ))
-    (step : σ → α → σ) (q : σ → Bool) (fairs : List α) (e : Ranked σ) (waits : Bool) :
+protected def follows {σ α : Type} [DecidableEq σ] [DecidableEq α] (t : Table (Temporal.Ranked σ))
+    (step : σ → α → σ) (q : σ → Bool) (fairs : List α) (e : Temporal.Ranked σ) (waits : Bool) :
     List α → List Nat → Bool
   | [], _ => true
   | _ :: _, [] => false
@@ -226,27 +228,31 @@ def follows {σ α : Type} [DecidableEq σ] [DecidableEq α] (t : Table (Ranked 
       (bif waits then q e'.1 || (Nat.blt 0 e'.2.1 && (Nat.blt e'.2.1 e.2.1 ||
         (Nat.beq e'.2.1 e.2.1 && (Nat.beq e'.2.2.1 e.2.2.1 &&
           (Nat.blt e.2.2.1 fairs.length && !decide (fairs[e.2.2.1]? = some b)))))) else true) &&
-      follows t step q fairs e waits bs js
+      Temporal.follows t step q fairs e waits bs js
 
-def checked {σ α : Type} [DecidableEq σ] [DecidableEq α] (init : σ) (step : σ → α → σ)
-    (p q : σ → Bool) (fairs actions : List α) (t : Table (Ranked σ)) : Bool :=
+protected def checked {σ α : Type} [DecidableEq σ] [DecidableEq α] (init : σ) (step : σ → α → σ)
+    (p q : σ → Prop) [DecidablePred p] [DecidablePred q] (fairs actions : List α)
+    (t : Table (Temporal.Ranked σ)) : Bool :=
   (match t.find 0 with
     | none => false
     | some e => decide (e.1 = init)) &&
   t.every fun e =>
-    (Nat.blt 0 e.2.1 || !p e.1 || q e.1) &&
-      follows t step q fairs e (Nat.blt 0 e.2.1 && !q e.1) actions e.2.2.2
+    (Nat.blt 0 e.2.1 || !decide (p e.1) || decide (q e.1)) &&
+      Temporal.follows t step (fun s => decide (q s)) fairs e
+        (Nat.blt 0 e.2.1 && !decide (q e.1)) actions e.2.2.2
 
-theorem follows_spec {σ α : Type} [DecidableEq σ] [DecidableEq α] {t : Table (Ranked σ)}
-    {step : σ → α → σ} {q : σ → Bool} {fairs : List α} {e : Ranked σ} {waits : Bool} :
-    ∀ {bs : List α} {js : List Nat}, follows t step q fairs e waits bs js = true → ∀ b ∈ bs,
+protected theorem follows_spec {σ α : Type} [DecidableEq σ] [DecidableEq α]
+    {t : Table (Temporal.Ranked σ)}
+    {step : σ → α → σ} {q : σ → Bool} {fairs : List α} {e : Temporal.Ranked σ} {waits : Bool} :
+    ∀ {bs : List α} {js : List Nat}, Temporal.follows t step q fairs e waits bs js = true →
+    ∀ b ∈ bs,
       ∃ j e', t.find j = some e' ∧ step e.1 b = e'.1 ∧
         (waits = true → q e'.1 = true ∨ (0 < e'.2.1 ∧ (e'.2.1 < e.2.1 ∨ (e'.2.1 = e.2.1 ∧
           e'.2.2.1 = e.2.2.1 ∧ e.2.2.1 < fairs.length ∧ fairs[e.2.2.1]? ≠ some b))))
   | [], _, _, b, hb => by simp at hb
-  | _ :: _, [], h, _, _ => by simp [follows] at h
+  | _ :: _, [], h, _, _ => by simp [Temporal.follows] at h
   | c :: cs, j :: js, h, b, hb => by
-    simp only [follows] at h
+    simp only [Temporal.follows] at h
     cases hj : t.find j with
     | none => simp [hj] at h
     | some e' =>
@@ -257,17 +263,16 @@ theorem follows_spec {σ α : Type} [DecidableEq σ] [DecidableEq α] {t : Table
         have hk := h.1.2
         simpa only [hw, Bool.cond_true, Bool.or_eq_true, Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq,
           Bool.not_eq_true', decide_eq_false_iff_not] using hk
-      · exact follows_spec h.2 b hb
+      · exact Temporal.follows_spec h.2 b hb
 
 theorem leadsTo_of_checked {σ α : Type} [DecidableEq σ] [DecidableEq α] {init : σ}
     {step : σ → α → σ} {p q : σ → Prop} [DecidablePred p] [DecidablePred q]
     {assumed : (Nat → α) → Prop} (fairs : List α)
     (fairness : ∀ run, assumed run → ∀ a ∈ fairs, fair a run) (possible : ∃ run, assumed run)
-    (actions : List α) (complete : ∀ b, b ∈ actions) (t : Table (Ranked σ))
-    (h : checked init step (fun s => decide (p s)) (fun s => decide (q s)) fairs actions t =
-      true) :
+    (actions : List α) (complete : ∀ b, b ∈ actions) (t : Table (Temporal.Ranked σ))
+    (h : Temporal.checked init step p q fairs actions t = true) :
     leadsTo init step assumed p q := by
-  simp only [checked, Bool.and_eq_true] at h
+  simp only [Temporal.checked, Bool.and_eq_true] at h
   have entry : ∀ {i e}, t.find i = some e → ∀ b, ∃ j e', t.find j = some e' ∧
       step e.1 b = e'.1 ∧ (0 < e.2.1 → ¬ q e.1 → q e'.1 ∨ (0 < e'.2.1 ∧ (e'.2.1 < e.2.1 ∨
         (e'.2.1 = e.2.1 ∧ e'.2.2.1 = e.2.2.1 ∧ e.2.2.1 < fairs.length ∧
@@ -275,7 +280,7 @@ theorem leadsTo_of_checked {σ α : Type} [DecidableEq σ] [DecidableEq α] {ini
     intro i e he b
     have here := Table.every_find h.2 he
     simp only [Bool.and_eq_true] at here
-    obtain ⟨j, e', hj, hs, hk⟩ := follows_spec here.2 b (complete b)
+    obtain ⟨j, e', hj, hs, hk⟩ := Temporal.follows_spec here.2 b (complete b)
     exact ⟨j, e', hj, hs, fun hr hq => by simpa using hk (by simp [hr, hq])⟩
   have reach : ∀ run n, ∃ i e, t.find i = some e ∧ states init step run n = e.1 := by
     intro run n

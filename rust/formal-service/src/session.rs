@@ -132,10 +132,13 @@ const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
 const SEPARATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the check of a ranked proof may take for each state it covers.
-const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(30);
+const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(20);
 
 /// How long the check of a ranked proof may take for each state and action it covers.
-const RANKED_CHECK_PER_PAIR: Duration = Duration::from_millis(10);
+const RANKED_CHECK_PER_PAIR: Duration = Duration::from_millis(1);
+
+/// The longest check of a ranked proof.
+const RANKED_CHECK_LIMIT: Duration = Duration::from_mins(5);
 
 /// How long an idle session survives, and the least it can be set to.
 const DEFAULT_TTL: Duration = Duration::from_hours(1);
@@ -693,7 +696,7 @@ impl Session {
                 let timeout = RANKED_CHECK_PER_STATE
                     .saturating_mul(states)
                     .saturating_add(RANKED_CHECK_PER_PAIR.saturating_mul(ranking.pairs()))
-                    .max(AUTO_TACTIC_TIMEOUT);
+                    .clamp(AUTO_TACTIC_TIMEOUT, RANKED_CHECK_LIMIT);
                 Some((spec.ranked_proof(id, &ranking)?, timeout))
             });
         let attempts = witness

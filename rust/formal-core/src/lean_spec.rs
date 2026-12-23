@@ -3918,7 +3918,7 @@ impl LeanSpec {
 
     fn decided(&self, predicate: &Predicate) -> (Option<String>, String) {
         match predicate {
-            Predicate::Term(term) => (None, format!("(fun s => decide ({term} s))")),
+            Predicate::Term(term) => (None, format!("(fun formal_s => decide ({term} formal_s))")),
             Predicate::Named(name) => {
                 let (instance, decided) = self.decision(name);
                 (Some(instance), decided)
@@ -4068,9 +4068,11 @@ impl LeanSpec {
             "namespace {namespace}\n\
              theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
              set_option maxRecDepth 100000 in\n\
+             set_option maxHeartbeats 0 in\n\
              noncomputable def {name}.formal_table : Temporal.Table (Temporal.Ranked ({state})) :=\n  {}\n\
-             theorem {name}.formal_checked : Temporal.checked init step (fun s => decide ({start} s))\n    \
-             (fun s => decide ({goal} s)) [{fair}] {list} {name}.formal_table = true := by\n  \
+             set_option maxHeartbeats 0 in\n\
+             theorem {name}.formal_checked : Temporal.checked init step {start}\n    \
+             {goal} [{fair}] {list} {name}.formal_table = true := by\n  \
              decide +kernel\n\
              theorem _root_.{id}.holds : _root_.{id} := by\n  \
              unfold _root_.{id}\n  \
@@ -7366,7 +7368,7 @@ mod tests {
         let line = spec.exploration(&["Flip.settles"]).lean_code;
         assert!(
             line.contains(
-                "(FormalLasso.stable (FormalAll.starts State (fun s => decide ((fun _ => True) s)) 100000) Flip.step (FormalBounded.complete Flip.Action.samples (by intro a; cases a <;> simp [Flip.Action.samples] <;> first | decide +revert | (rename_i x; cases x <;> simp))) (fun s => decide (Flip.done s)) 10 100000)"
+                "(FormalLasso.stable (FormalAll.starts State (fun formal_s => decide ((fun _ => True) formal_s)) 100000) Flip.step (FormalBounded.complete Flip.Action.samples (by intro a; cases a <;> simp [Flip.Action.samples] <;> first | decide +revert | (rename_i x; cases x <;> simp))) (fun s => decide (Flip.done s)) 10 100000)"
             ),
             "{line}"
         );
@@ -8158,10 +8160,10 @@ mod tests {
         let exploration = spec.exploration(&ids);
         assert_eq!(exploration.ids, ids);
         assert!(exploration.lean_code.contains(
-            "instance : DecidablePred Live.positive := fun s => by unfold Live.positive; first | (split <;> infer_instance) | infer_instance\nnamespace Live\n#eval IO.println (FormalLasso.report \"formal-bounded\" \"Live.a_fair_reset_empties_it\" (FormalLasso.search Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) [Action.reset] (some (fun s => decide (Live.positive s))) (fun s => decide ((fun s => s.count = 0) s)) 10 100000))\nend Live"
+            "instance : DecidablePred Live.positive := fun s => by unfold Live.positive; first | (split <;> infer_instance) | infer_instance\nnamespace Live\n#eval IO.println (FormalLasso.report \"formal-bounded\" \"Live.a_fair_reset_empties_it\" (FormalLasso.search Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) [Action.reset] (some (fun s => decide (Live.positive s))) (fun formal_s => decide ((fun s => s.count = 0) formal_s)) 10 100000))\nend Live"
         ), "{}", exploration.lean_code);
         assert!(exploration.lean_code.contains(
-            "[Action.inc, Action.reset] none (fun s => decide ((fun s => s.count = 2) s))"
+            "[Action.inc, Action.reset] none (fun formal_s => decide ((fun s => s.count = 2) formal_s))"
         ));
         assert_ne!(
             spec.exploration_key(ids[0], false),
@@ -8767,7 +8769,7 @@ mod tests {
         let exploration = spec.exploration(&ids);
         assert_eq!(exploration.ids, ids);
         assert!(exploration.lean_code.contains(
-            "(FormalReach.search (rfl : _root_.Live.two = Temporal.reachable _root_.Live.init _root_.Live.step (fun s => s.count = 2)) Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) true (fun s => decide ((fun s => s.count = 2) s)) 10 100000))"
+            "(FormalReach.search (rfl : _root_.Live.two = Temporal.reachable _root_.Live.init _root_.Live.step (fun s => s.count = 2)) Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) true (fun formal_s => decide ((fun s => s.count = 2) formal_s)) 10 100000))"
         ), "{}", exploration.lean_code);
         let keys: Vec<String> = ids
             .iter()
