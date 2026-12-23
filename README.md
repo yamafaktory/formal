@@ -1208,10 +1208,12 @@ holds a model to traces that a real system records.
 theorems they must satisfy. We chose ten of the smaller ones before any run, and wrote Lean models of
 them. Each model reaches as many states as TLC finds at each depth of the same small instance.
 
-- **formal** alone proves 8 of the 24 properties. One of them says that two-phase commit refines
-  transaction commit.
-- An agent that uses **formal** proved the other 16, in one run for each model. The eight runs took 64
-  to 442 s each, and $3.07 together.
+- **formal** alone proves 11 of the 24 properties. One of them says that two-phase commit refines
+  transaction commit. Another is termination detection on a ring, for which **formal** finds
+  Dijkstra's invariant.
+- An agent that uses **formal** proved the other 13, in one run for each model. The five runs took 158
+  to 442 s each, and $2.41 together.
+- We changed the learner after we saw what it missed on these models.
 - The ten include Lamport's distributed lock, a cache coherence protocol and two Byzantine consensus
   protocols. The proofs hold for any number of nodes.
 
