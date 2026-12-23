@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::BTreeSet,
     fs,
     path::{
@@ -221,6 +222,7 @@ fn check(
     let missing: Vec<String> = files
         .iter()
         .filter(|proof| !proof.found || !proof.shared.is_empty())
+        .filter(|proof| !session.verified.contains_key(&proof.id))
         .map(|proof| proof.id.clone())
         .collect();
     outcomes.extend(session.prove(&checker, &state.cache, &missing));
@@ -411,7 +413,14 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
     if proofs.iter().all(|proof| proof.found) {
         return proofs;
     }
-    let beside = proofs_beside(layout);
+    let mut beside = proofs_beside(layout);
+    let theorems: Vec<String> = proofs
+        .iter()
+        .map(|proof| format!("{}.holds", proof.id))
+        .collect();
+    beside.sort_by_key(|(_, names)| {
+        Reverse(names.iter().filter(|name| theorems.contains(name)).count())
+    });
     for proof in proofs.iter_mut().filter(|proof| !proof.found) {
         let theorem = format!("{}.holds", proof.id);
         proof.shared = beside
@@ -572,10 +581,19 @@ fn render(
     inputs: Option<&Path>,
 ) -> String {
     let mut lines = Vec::new();
+    let mut printed: Vec<(&Path, &Outcome)> = Vec::new();
     let mut hints: Vec<&str> = Vec::new();
     for spec in &session.specs {
         let id = spec.id.as_str();
-        property(session, outcomes, files, id, &mut hints, &mut lines);
+        property(
+            session,
+            outcomes,
+            files,
+            id,
+            &mut printed,
+            &mut hints,
+            &mut lines,
+        );
         if session.vacuous.iter().any(|vacuous| vacuous == id) {
             lines.push(
                 "  maybe vacuous: on each input the search drew, a hypothesis failed".to_string(),
@@ -809,8 +827,9 @@ fn shown(trace: &str) -> String {
 fn property<'a>(
     session: &Session,
     outcomes: &'a [Outcome],
-    files: &[Proof],
+    files: &'a [Proof],
     id: &str,
+    printed: &mut Vec<(&'a Path, &'a Outcome)>,
     hints: &mut Vec<&'a str>,
     lines: &mut Vec<String>,
 ) {
@@ -850,19 +869,14 @@ fn property<'a>(
         (Some(line), Some(col)) => format!("{}:{line}:{col}", file.path.display()),
         _ => file.path.display().to_string(),
     };
-    let as_above = outcomes
+    let as_above = printed
         .iter()
-        .take_while(|outcome| outcome.id != id)
-        .filter(|outcome| same_failure(outcome, failed))
-        .any(|outcome| {
-            files
-                .iter()
-                .any(|earlier| earlier.id == outcome.id && earlier.path == file.path)
-        });
+        .any(|(path, earlier)| *path == file.path && same_failure(earlier, failed));
     if as_above {
         lines.push(format!("✗ {id}  {place}, as above"));
         return;
     }
+    printed.push((&file.path, failed));
     lines.push(format!("✗ {id}  {place}"));
     lines.extend(failed.error.lines().map(|line| format!("    {line}")));
     let before = lines.len();
@@ -1673,6 +1687,37 @@ mod tests {
             ),
             "✗ R.p  proofs/R/both.lean:4:2\n    type mismatch\n  hint: swap\n\
              ✗ R.q  proofs/R/both.lean:4:2, as above\n0 of 2 properties hold"
+        );
+    }
+
+    #[test]
+    fn a_shared_error_is_shown_in_full_at_the_first_property_that_prints_it() {
+        let mut session = session(&["R.o", "R.p", "R.q"]);
+        session.verified.insert("R.o".to_string(), String::new());
+        let shared = |id: &str| Proof {
+            id: id.to_string(),
+            path: PathBuf::from("proofs/R/both.lean"),
+            found: true,
+            shared: Vec::new(),
+        };
+        let mut failed =
+            ["R.o", "R.q", "R.p"].map(|id| Outcome::rejected(id, "", "type mismatch", ""));
+        for outcome in &mut failed {
+            (outcome.line, outcome.col) = (Some(4), Some(2));
+        }
+        let report = render(
+            &session,
+            &failed,
+            &Comparison::default(),
+            None,
+            &[shared("R.o"), shared("R.p"), shared("R.q")],
+            None,
+        );
+        assert!(
+            report.contains(
+                "✗ R.p  proofs/R/both.lean:4:2\n    type mismatch\n✗ R.q  proofs/R/both.lean:4:2, as above"
+            ),
+            "{report}"
         );
     }
 

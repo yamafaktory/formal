@@ -3,11 +3,11 @@
 # ///
 import argparse
 import json
-import os
 import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -39,6 +39,8 @@ AGENT_MINUTES = 40
 PAUSE = 15 * 60
 MOST_PAUSES = 40
 MOST_PARTS = 30
+WAITED_OUT = r"hit your .*limit|usage limit|rate.?limit|overloaded|API Error: 5\d\d|connection error"
+STOPPED = threading.Event()
 
 PROMPT = """\
 `{name}.lean` in this directory is a Lean model of a protocol, with the properties it must satisfy.
@@ -85,7 +87,8 @@ def without_agent(name: str, arm: str) -> list[str]:
 
 
 def keep(run: Path, name: str, parts: list[tuple[bench.Outcome, str]]) -> Path:
-    kept = RESULTS / "runs" / name
+    last = RESULTS / "runs" / name
+    kept = last.with_name(f"{name}.new")
     shutil.rmtree(kept, ignore_errors=True)
     kept.mkdir(parents=True)
     shutil.copy2(MODELS / f"{name}.lean", kept)
@@ -94,12 +97,13 @@ def keep(run: Path, name: str, parts: list[tuple[bench.Outcome, str]]) -> Path:
         shutil.copytree(proofs, kept / "proofs")
     (kept / "claude.jsonl").write_text("".join(outcome.output for outcome, _ in parts))
     (kept / "claude.stderr").write_text("".join(errors for _, errors in parts))
-    return kept
+    shutil.rmtree(last, ignore_errors=True)
+    return kept.rename(last)
 
 
-def out_of_usage(output: str) -> bool:
+def can_wait_out(output: str) -> bool:
     said = [str(event.get("result")) for event in bench.events(output) if event.get("type") == "result"]
-    return any(re.search(r"\blimit\b|overloaded", text, re.IGNORECASE) for text in said)
+    return any(re.search(WAITED_OUT, text, re.IGNORECASE) for text in said)
 
 
 def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -> list[tuple[bench.Outcome, str]]:
@@ -113,6 +117,7 @@ def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -
     say = prompt
     parts = []
     pauses = 0
+    finished = 0
     left = arguments.minutes * 60.0
     while left > 0:
         started = any((run / "agent" / "home" / ".claude").rglob(f"{session}.jsonl"))
@@ -123,19 +128,24 @@ def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -
         outcome, errors = bench.agent(argv, work, left)
         parts.append((outcome, errors))
         kept = keep(run, name, parts)
+        if STOPPED.is_set():
+            raise InterruptedError(name)
         left -= outcome.seconds
         if outcome.timed_out:
             break
         if outcome.returncode != 0 or bench.usage(outcome.output)["error"]:
             pauses += 1
-            if pauses > MOST_PAUSES or not out_of_usage(outcome.output):
+            if pauses > MOST_PAUSES or not can_wait_out(outcome.output):
                 break
-            print(f"{name}: no usage is left, so the agent goes on in {PAUSE // 60} minutes", flush=True)
-            time.sleep(PAUSE)
+            print(f"{name}: the service refuses the agent, which goes on in {PAUSE // 60} minutes", flush=True)
+            if STOPPED.wait(PAUSE):
+                raise InterruptedError(name)
             say = "Go on."
         else:
+            pauses = 0
+            finished += 1
             _, still_open, _ = checked(kept, name)
-            if not still_open or len(parts) - pauses >= MOST_PARTS:
+            if not still_open or finished >= MOST_PARTS:
                 break
             say = f"These properties are still open: {', '.join(still_open)}. You have {left // 60:.0f} minutes left. Go on."
     return parts
@@ -184,10 +194,10 @@ def main() -> None:
         ]
         left = [name for run in runs for name in run.result()]
     except KeyboardInterrupt:
-        pool.shutdown(wait=False, cancel_futures=True)
+        STOPPED.set()
         bench.stop_all()
-        print("interrupted: the runs in progress are stopped and not recorded", flush=True)
-        os._exit(1)
+        pool.shutdown(cancel_futures=True)
+        sys.exit("interrupted: the runs in progress are stopped and not recorded")
     pool.shutdown()
     if arguments.arm == "kept" and left:
         sys.exit(f"no proof holds for {', '.join(left)}")

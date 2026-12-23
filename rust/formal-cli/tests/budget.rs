@@ -583,6 +583,15 @@ fn a_property_tries_each_file_that_declares_its_theorem_and_then_the_tactics() {
     );
     let output = unconfined(dir.path());
     assert!(output.contains("✓ S.hard  verified\n"), "{output}");
+    fs::remove_file(proofs.join("a.lean")).expect("writable");
+    fs::remove_dir_all(dir.path().join("cache")).expect("writable");
+    let both = fs::read_to_string(proofs.join("b.lean")).expect("readable");
+    write(
+        "b.lean",
+        &format!("{both}\ntheorem S.easy.holds : S.easy := rfl\n"),
+    );
+    let again = unconfined(dir.path());
+    assert!(again.contains("✓ S.easy  verified\n"), "{again}");
     assert!(
         output.contains("✓ S.easy  verified by formal's own tactics"),
         "{output}"

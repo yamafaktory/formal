@@ -21,7 +21,10 @@ use formal_core::{
     },
 };
 use formal_lean::{
-    run::Captured,
+    run::{
+        Captured,
+        RECHECK_FAILED,
+    },
     verifier::{
         BatchEntry,
         LeanError,
@@ -1504,6 +1507,15 @@ mod one_proof_of_several_properties {
             assert!(!outcome.verified());
             assert_eq!(outcome.error, "Lean took more than 120s");
         }
+    }
+
+    #[test]
+    fn a_failure_of_the_second_check_is_settled_for_each_of_them_alone() {
+        let late = format!("{RECHECK_FAILED}con-ron took more than 120s");
+        let fake = Fake::answering(fail(&late, 9999, 0, ""));
+        let [p, _, q] = shared();
+        checked(&fake, &[p, q]);
+        assert_eq!(fake.verify_calls(), 3);
     }
 
     #[test]

@@ -144,7 +144,8 @@ const TOO_OLD: &str = "\nThe second check needs the exporter that recent Lean re
                        project from an older formal keeps its Lean: move the project away and run \
                        `formal setup`.";
 
-const RECHECK_FAILED: &str = "formal checked this proof again, in a Lean that ran none of its code, \
+/// How each error of the second check starts.
+pub const RECHECK_FAILED: &str = "formal checked this proof again, in a Lean that ran none of its code, \
                               and that check failed: ";
 
 const UNEXPORTED: &str = "the check reported no declarations to check again";

@@ -150,8 +150,9 @@ requires its type to be the property. Like `#formal_audit`, it is defined in the
 chain and the cache all see the proof alone. Each proof text of a spec costs its own
 Lean run: one file cannot hold the spec once per proof, so different proofs are never batched. Submissions
 with the same text share one run (`by_proof`), which ends with a `#formal_holds` for each, and the second
-Lean confirms each. An error on a line of the proof is then the error of each property. An error that names the
-theorem of one property on no line of the proof sends each through a run of its own (`names_one`). `formal check` gives a property without a file the first file in
+Lean confirms each. An error on a line of the proof is then the error of each property. A failure of the
+second check, and an error on no line of the proof that names the theorem of one property, send each
+through a run of its own (`needs_each_alone`). `formal check` gives a property without a file the first file in
 `proofs/<Namespace>/` that declares its theorem (`proof_files`). It tries the next such file when that
 proof fails, and then its own tactics (`submit`).
 `Checker::check_all_against` runs their first checks in parallel instead, on `Runner::lanes`

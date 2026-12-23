@@ -55,7 +55,10 @@ use formal_lean::{
         Tag,
         log,
     },
-    run::Captured,
+    run::{
+        Captured,
+        RECHECK_FAILED,
+    },
     verifier::{
         BatchEntry,
         LeanError,
@@ -680,14 +683,15 @@ fn by_proof(submissions: &[Submission]) -> Vec<Vec<&Submission>> {
     groups
 }
 
-/// Whether the first error of `result` names the theorem of one property in `group`, on no line of
-/// the proof. It then says nothing about the others.
-fn names_one(result: &LeanResult, group: &[&Submission]) -> bool {
+/// Whether each property in `group` needs a run of its own. The first error is then on no line of
+/// the proof, and it comes from the second check or names the theorem of one property.
+fn needs_each_alone(result: &LeanResult, group: &[&Submission]) -> bool {
     !answered(result)
         && result.first_error().is_some_and(|error| {
-            group
-                .iter()
-                .any(|submission| error.data.contains(&format!("{}.holds", submission.id)))
+            error.data.starts_with(RECHECK_FAILED)
+                || group
+                    .iter()
+                    .any(|submission| error.data.contains(&format!("{}.holds", submission.id)))
         })
 }
 
@@ -824,13 +828,19 @@ impl<'a, V: Verifier> Checker<'a, V> {
     ) -> Vec<Outcome> {
         if let First::Ran { result, .. } = &first
             && group.len() > 1
-            && names_one(result, group)
+            && needs_each_alone(result, group)
         {
-            return in_parallel(group, self.verifier.lanes(), |submission| {
+            let firsts = in_parallel(group, self.verifier.lanes(), |submission| {
                 let composing = composing(self.verifier, spec, &[submission]);
-                let checker = Checker::new(&composing, self.table);
-                checker.settle(submission, checker.first(submission, timeout), timeout)
+                Checker::new(&composing, self.table).first(submission, timeout)
             });
+            return group
+                .iter()
+                .zip(firsts)
+                .flat_map(|(submission, first)| {
+                    self.settle_group(spec, &[*submission], first, timeout)
+                })
+                .collect();
         }
         let composing = composing(self.verifier, spec, group);
         let outcome = Checker::new(&composing, self.table).settle(group[0], first, timeout);

@@ -16,7 +16,7 @@ def attend(monkeypatch, tmp_path):
     monkeypatch.setattr(protocols, "RESULTS", tmp_path / "results")
     monkeypatch.setattr(bench, "agent_sandbox", lambda run, arm: [])
     slept = []
-    monkeypatch.setattr(protocols.time, "sleep", slept.append)
+    monkeypatch.setattr(protocols, "STOPPED", argparse.Namespace(is_set=lambda: False, wait=slept.append))
 
     def run(answers, still_open):
         asked = []
@@ -59,3 +59,28 @@ def test_any_other_error_ends_the_run(attend):
 def test_a_run_ends_at_its_time(attend):
     _, parts, _ = attend([ended("", seconds=600.0, timed_out=True)], [])
     assert parts == 1
+
+
+def test_only_pauses_in_a_row_count_towards_the_most(attend, monkeypatch):
+    monkeypatch.setattr(protocols, "MOST_PAUSES", 1)
+    limit = ended("You've hit your 5-hour limit", error=True)
+    _, parts, slept = attend([limit, ended("done"), limit, ended("done")], [["M.p"], []])
+    assert parts == 4 and len(slept) == 2
+
+
+@pytest.mark.parametrize(
+    ("said", "waits"),
+    [
+        ("You've hit your 5-hour limit · resets 9:30am", True),
+        ("API Error: 529 overloaded_error", True),
+        ("input length and max_tokens exceed context limit", False),
+    ],
+)
+def test_the_run_waits_only_for_what_passes(said, waits):
+    assert protocols.can_wait_out(ended(said, error=True)[0].output) is waits
+
+
+def test_a_stop_during_a_pause_starts_no_agent(attend, monkeypatch):
+    monkeypatch.setattr(protocols.STOPPED, "wait", lambda seconds: True)
+    with pytest.raises(InterruptedError):
+        attend([ended("You've hit your 5-hour limit", error=True)], [])
