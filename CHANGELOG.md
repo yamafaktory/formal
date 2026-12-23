@@ -1,0 +1,37 @@
+# Changelog
+
+What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
+
+## 3.19.0
+
+### Added
+
+- `formal check` proves liveness under `Temporal.weak` and `Temporal.strong` without an agent, on a machine with at most 10,000 states. A property can mix them with `Temporal.fair`. Lean gets at most 5 minutes to check such a proof, so a machine with many states and many actions can stay open.
+- Each release has a section in this file, and its release page shows the same text.
+
+### Changed
+
+- A liveness proof on a large machine can take longer. A grid of 9,800 states takes about 80 s, and took 61 s.
+
+### Fixed
+
+- `formal check` proves `Temporal.eventually` when a run only passes through the goal and leaves it again. Before, it said that the property held on each state and left the proof open.
+- A spec can import both `Mathlib` and `Formal.Temporal`. Before, **formal** rejected it with `No goals to be solved`.
+
+### Removed
+
+- `Formal.Temporal` no longer holds `leadsTo_of_checked`, `checked`, `Table` and `row`. **formal** wrote them into its own proofs. If a proof of yours uses them, delete the proof first, because `formal check` may now prove the property alone. Otherwise use `leadsTo_of_ranks`, `leadsTo_of_weak` or `leadsTo_of_strong`.
+
+## 3.18.1
+
+### Fixed
+
+- **formal** no longer rejects a correct proof that reaches `Nat.land`, `Nat.lor`, `Nat.xor` or `Nat.shiftLeft`. The message was `unsupported Nat.div/mod environment`. A proof can reach these without naming them, for example when a step tests `n ∈ list`.
+
+## 3.18.0
+
+### Added
+
+- `Temporal.weak` and `Temporal.strong` state the weak and strong fairness of TLA+, for a group of actions.
+- `formal check` searches for a loop that breaks a liveness property under these conditions.
+- `Temporal.leadsTo_of_weak` and `Temporal.leadsTo_of_strong` prove `leadsTo` from them.

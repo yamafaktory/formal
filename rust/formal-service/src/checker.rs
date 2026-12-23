@@ -873,8 +873,8 @@ impl<'a, V: Verifier> Checker<'a, V> {
     }
 
     /// The ranks the walk finds for the liveness property `id`, when its machine has at most
-    /// [`formal_core::lean_spec::RANKED_STATES`] states and each loop that avoids the goal misses a
-    /// fair action.
+    /// [`formal_core::lean_spec::RANKED_STATES`] states and no loop that avoids the goal meets each
+    /// fairness condition of the property.
     #[must_use]
     pub fn ranking(&self, file: &str, id: &str) -> Settled<Option<Ranking>> {
         let result = self.verifier.verify(file, Some(RANKING_TIMEOUT));

@@ -138,17 +138,6 @@ theorem leadsTo_of_measure {σ α : Type} {init : σ} {step : σ → α → σ} 
   obtain ⟨j, _, hd⟩ := drop (μ (states init step run n) + 1)
   omega
 
-inductive Table (β : Type) where
-  | leaf
-  | node (left : Table β) (entry : β) (right : Table β)
-
-def Table.get {β : Type} (default : β) : Table β → Nat → β
-  | .leaf, _ => default
-  | .node left entry right, i =>
-    if i = 0 then entry
-    else if i % 2 = 1 then left.get default (i / 2)
-    else right.get default (i / 2 - 1)
-
 theorem leadsTo_of_ranks {σ α : Type} {init : σ} {step : σ → α → σ} {p q : σ → Prop}
     {assumed : (Nat → α) → Prop} (a : α) (fairness : ∀ run, assumed run → fair a run)
     (possible : ∃ run, assumed run) (n : Nat) (r : Nat → σ) (next : Nat → α → Nat)
@@ -178,173 +167,6 @@ theorem leadsTo_of_ranks {σ α : Type} {init : σ} {step : σ → α → σ} {p
   rw [(indexed run k).2] at hp
   obtain ⟨m, hm, hq⟩ := lifted.2 run hr k hp
   exact ⟨m, hm, by rw [(indexed run m).2]; exact hq⟩
-
-def Table.find {β : Type} : Table β → Nat → Option β
-  | .leaf, _ => none
-  | .node left entry right, i =>
-    match i with
-    | 0 => some entry
-    | i + 1 => bif Nat.beq (i % 2) 0 then left.find (i / 2) else right.find (i / 2)
-
-def Table.every {β : Type} (f : β → Bool) : Table β → Bool
-  | .leaf => true
-  | .node left entry right => f entry && (left.every f && right.every f)
-
-theorem Table.every_find {β : Type} {f : β → Bool} {t : Table β} (h : t.every f = true) :
-    ∀ {i e}, t.find i = some e → f e = true := by
-  induction t with
-  | leaf => intro i e he; simp [Table.find] at he
-  | node left entry right hl hr =>
-    simp only [Table.every, Bool.and_eq_true] at h
-    intro i e he
-    cases i with
-    | zero => simp only [Table.find, Option.some.injEq] at he; exact he ▸ h.1
-    | succ i =>
-      simp only [Table.find] at he
-      cases hb : Nat.beq (i % 2) 0 <;> simp only [hb, cond] at he
-      · exact hr h.2.2 he
-      · exact hl h.2.1 he
-
-protected def row {n : Nat} {β : Type} (values : List β) (size : values.length = n)
-    (i : Fin n) : β :=
-  values.get (i.cast size.symm)
-
-protected def decideRows {n : Nat} {β : Type} [DecidableEq β] :
-    DecidableEq (Fin n → β) := fun f g =>
-  decidable_of_iff (∀ i, f i = g i) ⟨funext, fun h _ => h ▸ rfl⟩
-
-protected abbrev Ranked (σ : Type) := σ × Nat × Nat × List Nat
-
-protected def follows {σ α : Type} [DecidableEq σ] [DecidableEq α] (t : Table (Temporal.Ranked σ))
-    (step : σ → α → σ) (q : σ → Bool) (fairs : List α) (e : Temporal.Ranked σ) (waits : Bool) :
-    List α → List Nat → Bool
-  | [], _ => true
-  | _ :: _, [] => false
-  | b :: bs, j :: js =>
-    match t.find j with
-    | none => false
-    | some e' =>
-      decide (step e.1 b = e'.1) &&
-      (bif waits then q e'.1 || (Nat.blt 0 e'.2.1 && (Nat.blt e'.2.1 e.2.1 ||
-        (Nat.beq e'.2.1 e.2.1 && (Nat.beq e'.2.2.1 e.2.2.1 &&
-          (Nat.blt e.2.2.1 fairs.length && !decide (fairs[e.2.2.1]? = some b)))))) else true) &&
-      Temporal.follows t step q fairs e waits bs js
-
-protected def checked {σ α : Type} [DecidableEq σ] [DecidableEq α] (init : σ) (step : σ → α → σ)
-    (p q : σ → Prop) [DecidablePred p] [DecidablePred q] (fairs actions : List α)
-    (t : Table (Temporal.Ranked σ)) : Bool :=
-  (match t.find 0 with
-    | none => false
-    | some e => decide (e.1 = init)) &&
-  t.every fun e =>
-    (Nat.blt 0 e.2.1 || !decide (p e.1) || decide (q e.1)) &&
-      Temporal.follows t step (fun s => decide (q s)) fairs e
-        (Nat.blt 0 e.2.1 && !decide (q e.1)) actions e.2.2.2
-
-protected theorem follows_spec {σ α : Type} [DecidableEq σ] [DecidableEq α]
-    {t : Table (Temporal.Ranked σ)}
-    {step : σ → α → σ} {q : σ → Bool} {fairs : List α} {e : Temporal.Ranked σ} {waits : Bool} :
-    ∀ {bs : List α} {js : List Nat}, Temporal.follows t step q fairs e waits bs js = true →
-    ∀ b ∈ bs,
-      ∃ j e', t.find j = some e' ∧ step e.1 b = e'.1 ∧
-        (waits = true → q e'.1 = true ∨ (0 < e'.2.1 ∧ (e'.2.1 < e.2.1 ∨ (e'.2.1 = e.2.1 ∧
-          e'.2.2.1 = e.2.2.1 ∧ e.2.2.1 < fairs.length ∧ fairs[e.2.2.1]? ≠ some b))))
-  | [], _, _, b, hb => by simp at hb
-  | _ :: _, [], h, _, _ => by simp [Temporal.follows] at h
-  | c :: cs, j :: js, h, b, hb => by
-    simp only [Temporal.follows] at h
-    cases hj : t.find j with
-    | none => simp [hj] at h
-    | some e' =>
-      simp only [hj, Bool.and_eq_true, decide_eq_true_eq] at h
-      rcases List.mem_cons.mp hb with same | hb
-      · subst same
-        refine ⟨j, e', hj, h.1.1, fun hw => ?_⟩
-        have hk := h.1.2
-        simpa only [hw, Bool.cond_true, Bool.or_eq_true, Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq,
-          Bool.not_eq_true', decide_eq_false_iff_not] using hk
-      · exact Temporal.follows_spec h.2 b hb
-
-theorem leadsTo_of_checked {σ α : Type} [DecidableEq σ] [DecidableEq α] {init : σ}
-    {step : σ → α → σ} {p q : σ → Prop} [DecidablePred p] [DecidablePred q]
-    {assumed : (Nat → α) → Prop} (fairs : List α)
-    (fairness : ∀ run, assumed run → ∀ a ∈ fairs, fair a run) (possible : ∃ run, assumed run)
-    (actions : List α) (complete : ∀ b, b ∈ actions) (t : Table (Temporal.Ranked σ))
-    (h : Temporal.checked init step p q fairs actions t = true) :
-    leadsTo init step assumed p q := by
-  simp only [Temporal.checked, Bool.and_eq_true] at h
-  have entry : ∀ {i e}, t.find i = some e → ∀ b, ∃ j e', t.find j = some e' ∧
-      step e.1 b = e'.1 ∧ (0 < e.2.1 → ¬ q e.1 → q e'.1 ∨ (0 < e'.2.1 ∧ (e'.2.1 < e.2.1 ∨
-        (e'.2.1 = e.2.1 ∧ e'.2.2.1 = e.2.2.1 ∧ e.2.2.1 < fairs.length ∧
-          fairs[e.2.2.1]? ≠ some b)))) := by
-    intro i e he b
-    have here := Table.every_find h.2 he
-    simp only [Bool.and_eq_true] at here
-    obtain ⟨j, e', hj, hs, hk⟩ := Temporal.follows_spec here.2 b (complete b)
-    exact ⟨j, e', hj, hs, fun hr hq => by simpa using hk (by simp [hr, hq])⟩
-  have reach : ∀ run n, ∃ i e, t.find i = some e ∧ states init step run n = e.1 := by
-    intro run n
-    induction n with
-    | zero =>
-      cases h0 : t.find 0 with
-      | none => simp [h0] at h
-      | some e => simp [h0] at h; exact ⟨0, e, h0, h.1.symm⟩
-    | succ n ih =>
-      obtain ⟨i, e, he, hs⟩ := ih
-      obtain ⟨j, e', hj, hn, _⟩ := entry he (run n)
-      exact ⟨j, e', hj, by show step (states init step run n) (run n) = _; rw [hs, hn]⟩
-  refine ⟨possible, fun run hr n hp => ?_⟩
-  have descend : ∀ k n i e, t.find i = some e → states init step run n = e.1 → e.2.1 = k →
-      0 < k → ∃ m, n ≤ m ∧ q (states init step run m) := by
-    intro k
-    induction k using Nat.strongRecOn with
-    | ind k ihk =>
-      intro n i e he hs hrank hpos
-      have move : ∀ l, n ≤ l → ∀ i' e', t.find i' = some e' → states init step run l = e'.1 →
-          e'.2.1 = k → (∃ m, n ≤ m ∧ q (states init step run m)) ∨
-            (e'.2.2.1 < fairs.length ∧ fairs[e'.2.2.1]? ≠ some (run l) ∧
-              ∃ j e'', t.find j = some e'' ∧ states init step run (l + 1) = e''.1 ∧
-                e''.2.1 = k ∧ e''.2.2.1 = e'.2.2.1) := by
-        intro l hl i' e' he' hs' hrank'
-        by_cases hq : q e'.1
-        · exact Or.inl ⟨l, hl, hs' ▸ hq⟩
-        · obtain ⟨j, e'', hj, hn, hk⟩ := entry he' (run l)
-          have hs'' : states init step run (l + 1) = e''.1 := by
-            show step (states init step run l) (run l) = _
-            rw [hs', hn]
-          rcases hk (hrank' ▸ hpos) hq with hq'' | ⟨hpos'', hlt | ⟨hsame, hhelp, hin, hnot⟩⟩
-          · exact Or.inl ⟨l + 1, Nat.le_succ_of_le hl, hs'' ▸ hq''⟩
-          · obtain ⟨m, hm, hqm⟩ := ihk e''.2.1 (hrank' ▸ hlt) (l + 1) j e'' hj hs'' rfl hpos''
-            exact Or.inl ⟨m, Nat.le_trans (Nat.le_succ_of_le hl) hm, hqm⟩
-          · exact Or.inr ⟨hin, hnot, j, e'', hj, hs'', hsame.trans hrank', hhelp⟩
-      rcases move n (Nat.le_refl n) i e he hs hrank with done | ⟨hin, _⟩
-      · exact done
-      · obtain ⟨m, hm, hma⟩ := fairness run hr _ (List.getElem_mem hin) n
-        have walk : ∀ d, (∃ l, n ≤ l ∧ q (states init step run l)) ∨ ∃ i' e',
-            t.find i' = some e' ∧ states init step run (n + d) = e'.1 ∧ e'.2.1 = k ∧
-              e'.2.2.1 = e.2.2.1 := by
-          intro d
-          induction d with
-          | zero => exact Or.inr ⟨i, e, he, hs, hrank, rfl⟩
-          | succ d ih =>
-            rcases ih with done | ⟨i', e', he', hs', hrank', hhelp'⟩
-            · exact Or.inl done
-            · rcases move (n + d) (Nat.le_add_right _ _) i' e' he' hs' hrank' with
-                done | ⟨_, _, j, e'', hj, hs'', hrank'', hhelp''⟩
-              · exact Or.inl done
-              · exact Or.inr ⟨j, e'', hj, hs'', hrank'', hhelp''.trans hhelp'⟩
-        rcases walk (m - n) with done | ⟨i', e', he', hs', hrank', hhelp'⟩
-        · exact done
-        · rw [Nat.add_sub_cancel' hm] at hs'
-          rcases move m hm i' e' he' hs' hrank' with done | ⟨_, hnot, _⟩
-          · exact done
-          · exact absurd (by rw [hhelp', hma, List.getElem?_eq_getElem hin]) hnot
-  obtain ⟨i, e, he, hs⟩ := reach run n
-  by_cases hq : q e.1
-  · exact ⟨n, Nat.le_refl n, hs ▸ hq⟩
-  · have here := Table.every_find h.2 he
-    simp only [Bool.and_eq_true] at here
-    exact descend e.2.1 n i e he hs rfl (by simpa [show p e.1 from hs ▸ hp, hq] using here.1)
 
 theorem leadsTo_of_everywhere {σ α : Type} {init : σ} {step : σ → α → σ}
     {assumed : (Nat → α) → Prop} {p q : σ → Prop}
@@ -433,7 +255,7 @@ theorem stable_of_measure {σ α : Type} {initial : σ → Prop} {step : σ → 
     have down : ∀ n, μ (states start step run (n + 1)) ≤ μ (states start step run n) := by
       intro n
       by_cases moved : states start step run (n + 1) = states start step run n
-      · rw [moved]; exact Nat.le_refl _
+      · exact Nat.le_of_eq (congrArg μ moved)
       · exact Nat.le_of_lt (drops _ _ (holds n) (fails n) moved)
     have below : ∀ n k, μ (states start step run (n + k)) ≤ μ (states start step run n) := by
       intro n k
@@ -514,27 +336,31 @@ theorem least {p : Nat → Prop} (f : Nat → Nat) (some : ∃ i, p i) :
     · exact ⟨i, hi, fun j hj => by
         rw [hk]; exact Nat.le_of_not_lt fun lt => h ⟨j, hj, lt⟩⟩
 
-theorem strong_possible {σ α : Type} [Nonempty α] (init : σ) (step : σ → α → σ)
-    (groups : Nat → α → Prop) : ∃ run, ∀ i, strong init step (groups i) run := by
+theorem served_possible {σ α : Type} [Nonempty α] (init : σ) (step : σ → α → σ)
+    (wants : Nat → σ → Prop) (serves : Nat → σ → α → Prop)
+    (able : ∀ i s, wants i s → ∃ a, serves i s a) :
+    ∃ run, ∀ i, (∀ n, ∃ m, n ≤ m ∧ wants i (states init step run m)) →
+      ∀ n, ∃ m, n ≤ m ∧ serves i (states init step run m) (run m) := by
   classical
   have choice : ∀ c : σ × (Nat → Nat), ∃ a : α, ∃ i : Nat,
-      (∃ j, enabled step (groups j) c.1) →
-        groups i a ∧ step c.1 a ≠ c.1 ∧
-          ∀ j, enabled step (groups j) c.1 → i + c.2 i ≤ j + c.2 j := by
+      (∃ j, wants j c.1) →
+        serves i c.1 a ∧
+          ∀ j, wants j c.1 → i + c.2 i ≤ j + c.2 j := by
     intro c
-    by_cases h : ∃ j, enabled step (groups j) c.1
-    · obtain ⟨i, ⟨a, ha, moves⟩, low⟩ := least (fun j => j + c.2 j) h
-      exact ⟨a, i, fun _ => ⟨ha, moves, low⟩⟩
+    by_cases h : ∃ j, wants j c.1
+    · obtain ⟨i, hi, low⟩ := least (fun j => j + c.2 j) h
+      obtain ⟨a, ha⟩ := able i c.1 hi
+      exact ⟨a, i, fun _ => ⟨ha, low⟩⟩
     · exact ⟨Classical.choice inferInstance, 0, fun on => absurd on h⟩
   let act c := Classical.choose (choice c)
   let who c := Classical.choose (Classical.choose_spec (choice c))
-  have good : ∀ c : σ × (Nat → Nat), (∃ j, enabled step (groups j) c.1) →
-      groups (who c) (act c) ∧ step c.1 (act c) ≠ c.1 ∧
-        ∀ j, enabled step (groups j) c.1 → who c + c.2 (who c) ≤ j + c.2 j :=
+  have good : ∀ c : σ × (Nat → Nat), (∃ j, wants j c.1) →
+      serves (who c) c.1 (act c) ∧
+        ∀ j, wants j c.1 → who c + c.2 (who c) ≤ j + c.2 j :=
     fun c => Classical.choose_spec (Classical.choose_spec (choice c))
   let next : σ × (Nat → Nat) → σ × (Nat → Nat) := fun c =>
     (step c.1 (act c),
-      fun j => if (∃ j, enabled step (groups j) c.1) ∧ j = who c then c.2 j + 1 else c.2 j)
+      fun j => if (∃ j, wants j c.1) ∧ j = who c then c.2 j + 1 else c.2 j)
   let walk : Nat → σ × (Nat → Nat) := fun n => Nat.rec (init, fun _ => 0) (fun _ c => next c) n
   have walked : ∀ n, states init step (fun n => act (walk n)) n = (walk n).1 := by
     intro n
@@ -543,10 +369,10 @@ theorem strong_possible {σ α : Type} [Nonempty α] (init : σ) (step : σ → 
     | succ n ih => simp only [states, ih]; rfl
   refine ⟨fun n => act (walk n), fun i often n => Classical.byContradiction fun never => ?_⟩
   simp only [walked] at often never
-  have idle : ∀ m, n ≤ m → (∃ j, enabled step (groups j) (walk m).1) → who (walk m) ≠ i := by
+  have idle : ∀ m, n ≤ m → (∃ j, wants j (walk m).1) → who (walk m) ≠ i := by
     intro m hm on same
-    obtain ⟨member, moves, _⟩ := good _ on
-    exact never ⟨m, hm, moves, act (walk m), same ▸ member, rfl⟩
+    obtain ⟨served, _⟩ := good _ on
+    exact never ⟨m, hm, same ▸ served⟩
   have grows : ∀ m j, (walk m).2 j ≤ (walk (m + 1)).2 j := by
     intro m j
     show (walk m).2 j ≤ if _ then (walk m).2 j + 1 else (walk m).2 j
@@ -582,7 +408,7 @@ theorem strong_possible {σ α : Type} [Nonempty α] (init : σ) (step : σ → 
       have fallen : total (room m') bound ≤ left := by
         have := falls (m' - m)
         rwa [Nat.add_sub_cancel' later, hl] at this
-      have low := (good (walk m') ⟨i, on⟩).2.2 i on
+      have low := (good (walk m') ⟨i, on⟩).2 i on
       have same : (walk m').2 i = (walk n).2 i := by
         have := fixed (m' - n)
         rwa [Nat.add_sub_cancel' (Nat.le_trans hm later)] at this
@@ -597,6 +423,14 @@ theorem strong_possible {σ α : Type} [Nonempty α] (init : σ) (step : σ → 
         (Nat.le_trans (Nat.le_add_right _ _) low)
       exact ih _ (Nat.lt_of_lt_of_le drop fallen) (m' + 1) (by omega) rfl
   exact spent _ n (Nat.le_refl n) rfl
+
+theorem strong_possible {σ α : Type} [Nonempty α] (init : σ) (step : σ → α → σ)
+    (groups : Nat → α → Prop) : ∃ run, ∀ i, strong init step (groups i) run := by
+  obtain ⟨run, served⟩ := served_possible init step (fun i => enabled step (groups i))
+    (fun i s a => groups i a ∧ step s a ≠ s) (fun _ _ on => on)
+  refine ⟨run, fun i often n => ?_⟩
+  obtain ⟨m, hm, member, moves⟩ := served i often n
+  exact ⟨m, hm, moves, run m, member, rfl⟩
 
 theorem not_less_self {β : Type} {less : β → β → Prop} (founded : WellFounded less) (k : β) :
     ¬ less k k := by

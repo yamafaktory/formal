@@ -67,6 +67,7 @@ start site && printf '<p>new</p>\n' >site/index.html && expect false
 start new-site-file && printf 'x\n' >site/extra.css && expect false
 start deleted-site-file && rm site/index.html && expect false
 start version-bump && bump && expect false
+start changelog && printf 'x\n' >CHANGELOG.md && expect false
 start version-bump-and-site && bump && printf '<p>new</p>\n' >site/index.html && expect false
 start code && printf 'fn main() { }\n' >rust/src/main.rs && expect true
 start code-and-version-bump && bump && printf 'fn main() { }\n' >rust/src/main.rs && expect true

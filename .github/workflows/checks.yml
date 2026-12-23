@@ -75,10 +75,13 @@ jobs:
           shellcheck install.sh scripts/release.sh scripts/check-specs.sh scripts/check-specs.test.sh
           scripts/check-lean-format.sh scripts/check-lean-format.test.sh
           scripts/touches-core.sh scripts/touches-core.test.sh scripts/install.test.sh
+          scripts/changelog.sh scripts/changelog.test.sh
       - run: scripts/check-specs.test.sh
       - run: scripts/check-lean-format.test.sh
       - run: scripts/touches-core.test.sh
       - run: scripts/install.test.sh
+      - run: scripts/changelog.test.sh
+      - run: scripts/changelog.sh "$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)"
       - run: python3 tests/fixtures/etcd_raft/test_convert.py
 
   action:

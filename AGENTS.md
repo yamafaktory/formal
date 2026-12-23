@@ -463,7 +463,7 @@ or `Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, `Tempora
 strong condition the walk uses `FormalLasso.searchFair`. It gives no answer unless Lean proves the list of
 actions complete, because a missing action can make a group look unable to act. For the same reason it
 drops a state that the walk left before its last action. `tests/fixtures/fairness/loops.lean` holds its
-`fairLoop` to brute force. Such a property gets no ranked proof. `LeanSpec::exploration` checks each one on the graph
+`fairLoop` to brute force. `LeanSpec::exploration` checks each one on the graph
 of the same walk: a reachable loop that takes every fair action and never reaches `q`
 becomes a refutation, with the actions to the loop and then the loop. A property that held
 becomes a bound only when the walk reached every state. On a walk cut at its depth, or with
@@ -471,11 +471,23 @@ a fair action the actions leave out, it gets no answer, and `Session::stopped` s
 Any other shape is left to its proof.
 
 When such a walk reached at most `RANKED_STATES` states, `formal check` tries a proof first.
-`LeanSpec::ranking` builds one file that walks the machine again. It ranks each state that waits
-for `q`, and names the fair action that helps there. States that reach each other without `q` share
-both. `LeanSpec::ranked_proof` writes the reached states, their ranks and their helpful actions as a
+`LeanSpec::ranking` builds one file that walks the machine again. `FormalRank.ranks` ranks each state
+that waits for `q`, and names the condition of `A` that helps there (`Need`). States that reach each
+other without `q` share both. Under a strong condition, a state where its group cannot act gets more ranks inside
+that one. A state where the group can act has none, and `Temporal.descends` accepts a step into it. An empty inner
+rank is sound only there, because the check then requires that the group can act.
+The table stores the index of each successor, and `Temporal.checked` goes over the actions of a state once.
+Keep it so, because the time limit of the proof counts each pair of a state and an action once. Under a weak
+or strong condition, `Temporal.apart` compares the successors through the actions of its group with all the
+successors of the state. Never compare each pair of successors: a machine with 231 actions then
+runs out of time. `FormalRank.ranks` calls itself once for each strong condition at most, with
+the states of all the groups together.
+`tests/fixtures/fairness/ranks.lean` checks on random graphs that there is a fair loop or a table the checker accepts.
+`LeanSpec::ranked_proof` writes the reached states and their ranks as a
 `Temporal.Table`, and proves the property with `Temporal.leadsTo_of_checked` and `decide +kernel`,
-which runs `Temporal.checked` once over the table. Each entry of the table starts a line, because
+which runs `Temporal.checked` once over the table. `Ranked.lean` holds these. It goes only into the
+ranked proof, because Lean elaborates `Temporal.lean` again in each file of such a spec. So keep a long proof out of
+`Temporal.lean` when only a generated file needs it. Each entry of the table starts a line, because
 Lean's parser counts the columns of a line again for each record in it. A function on `Fin n` in a
 state is written with `Temporal.row`. `LeanSpec::kernel_equality` compares a structure through its
 fields, because the kernel gets stuck in the equality Lean derives when a field is a function.
@@ -665,7 +677,7 @@ suites, `spec_sessions`, `budget` with `run_code`, and the GitHub Action. Each j
 or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
 requires, passes only when all four passed.
 
-A pull request that changes only `site/` and the version line skips the `lean-suite`, `lean`,
+A pull request that changes only `site/`, `CHANGELOG.md` and the version line skips the `lean-suite`, `lean`,
 `setup` and `action` jobs, and the `test-macos` and `setup-macos` jobs of `macos.yml`.
 `scripts/touches-core.sh` decides, and `scripts/touches-core.test.sh` tests it in the
 `installer` job. A push to `main`, a release and a failed script run every job.
@@ -718,6 +730,13 @@ so `Cargo.lock`) as one of its own commits, following semver:
   variable is removed or changes meaning.
 - minor — something new: a route, a command, a flag, a variable, a hint rule.
 - patch — everything else: fixes, docs, CI, refactors.
+
+Each release has a section `## <version>` in `CHANGELOG.md`. It says in plain words what changes for a user,
+under Added, Changed, Fixed or Removed. Name each removal and what to use instead. Keep each entry on one
+line, because the release page shows each line break. A change that a
+user cannot notice gets one line. `scripts/changelog.sh <version>` prints the section. The `installer` job runs it
+for the version in `rust/Cargo.toml`, so a pull request without a section fails. The release page shows the
+same text above the list of pull requests.
 
 Two pull requests open at once both bump from the same base; whichever merges
 second rebases and bumps again. Once a pull request merges, run
