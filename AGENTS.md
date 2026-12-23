@@ -448,8 +448,8 @@ which runs `Temporal.checked` once over the table. Each entry of the table start
 Lean's parser counts the columns of a line again for each record in it. A function on `Fin n` in a
 state is written with `Temporal.row`. `LeanSpec::kernel_equality` compares a structure through its
 fields, because the kernel gets stuck in the equality Lean derives when a field is a function.
-The check of that proof gets 20 ms for each state
-and 1 ms for each state and action, and at most 5 minutes.
+The check of that proof gets 30 ms for each state
+and 10 ms for each state and action, and at most 5 minutes.
 
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on

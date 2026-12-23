@@ -26,4 +26,9 @@ def lit : Prop :=
       Temporal.fair (Action.light 2) run)
     (fun s => s.on 0 0 = false) (fun s => ∀ j, s.on 1 j = true)
 
+def dim : Prop :=
+  Temporal.eventually init step
+    (fun run => Temporal.fair (Action.light 0) run ∧ Temporal.fair (Action.light 1) run)
+    (fun s => ∀ j, s.on 1 j = true)
+
 end FairRows

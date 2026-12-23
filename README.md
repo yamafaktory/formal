@@ -993,8 +993,9 @@ action that helps there. No action raises the rank before `q` holds. The helpful
 or reaches `q`, and an action that keeps the rank keeps the helpful action too. The ranks come
 from the graph of the walk. States that reach each other without `q` share a rank, and some fair
 action never stays among them, since otherwise a fair run could avoid `q` for good. So such ranks
-exist for each property that held, with any number of fair actions. A state that holds a
-subtype, or a function on a type other than `Fin n`, gets no such proof yet. **formal** writes the proof
+exist for each property that held, with any number of fair actions. A state gets no
+such proof yet when it holds a subtype, a function on a type other than `Fin n`, or an inductive
+type with a function in one of its constructors. **formal** writes the proof
 with `Temporal.leadsTo_of_checked`. Lean's kernel runs one function over the table of states by
 `decide +kernel`, and that rule proves the function correct. On a grid of 9,800 states, a run with
 an empty cache takes 64 s on an Intel i9-13900H laptop.

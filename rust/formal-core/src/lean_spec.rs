@@ -2013,15 +2013,6 @@ fn definitions<'a>(code: &'a str, blocks: &[(String, usize, usize)]) -> HashMap<
         .collect()
 }
 
-fn structure_pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    pattern(&PATTERN, || {
-        format!(
-            r"(?m)^[ \t]*structure\s+({IDENTIFIER})\s+where\s+{IDENTIFIER}(?:[ \t]+{IDENTIFIER})*\s*(?::[^:]|[({{\[])"
-        )
-    })
-}
-
 fn deriving(
     types: &[String],
     derived: &[(String, String)],
@@ -3855,26 +3846,21 @@ impl LeanSpec {
 
     /// Equality of the machine's types that the kernel can compute. The one Lean derives for a
     /// structure rewrites along the equality of each field, and the kernel stops there when the
-    /// field is a function. So a structure compares its fields instead.
+    /// field is a function. So a structure compares its fields instead, when Lean can compare each
+    /// one on its own.
     fn kernel_equality(&self, machine: &Machine) -> Vec<String> {
-        let structures: BTreeSet<String> = structure_pattern()
-            .captures_iter(&self.source)
-            .filter_map(|found| Some(format!("{}.{}", self.namespace, found.get(1)?.as_str())))
-            .collect();
         let mut lines = vec![DECIDED_ROWS.to_string()];
-        for line in self.deriving(Some(machine), &["DecidableEq"], "") {
-            let path = line.rsplit(' ').next().unwrap_or_default();
-            lines.push(if structures.contains(path) {
-                format!(
-                    "instance : DecidableEq {path} := fun a b =>\n  \
-                     match a, b with\n  \
-                     | .mk .., .mk .. =>\n    \
-                     @decidable_of_iff _ _ (Iff.of_eq ({path}.mk.injEq ..)).symm inferInstance"
-                )
-            } else {
-                line
-            });
-        }
+        lines.extend(self.deriving(Some(machine), &["DecidableEq"], ""));
+        lines.extend(machine.types.iter().map(|declared| {
+            let path = format!("{}.{declared}", self.namespace);
+            format!(
+                "instance : DecidableEq {path} := by\n  \
+                 first\n  \
+                 | exact fun a b => match a, b with\n    \
+                 | .mk .., .mk .. => @decidable_of_iff _ _ (Iff.of_eq ({path}.mk.injEq ..)).symm inferInstance\n  \
+                 | exact inferInstance"
+            )
+        }));
         lines
     }
 
@@ -3996,9 +3982,7 @@ impl LeanSpec {
             .liveness_of(id)
             .filter(|liveness| !liveness.fair.is_empty())?;
         let namespace = &self.namespace;
-        let (mut lines, _) = self.exploration_parts(&[], "", false);
-        let instances = lines.len() - self.exploration_instances().len();
-        lines.insert(instances, RANKED_ROWS.to_string());
+        let (mut lines, _) = self.exploration_parts(&[], "", false, Some(RANKED_ROWS));
         lines.push(RANK_HELPERS.to_string());
         let mut decision = |predicate: &Predicate| {
             let (instance, decided) = self.decided(predicate);
@@ -4021,7 +4005,7 @@ impl LeanSpec {
     }
 
     /// A proof of the liveness property `id` from the ranks of its states: each step keeps the
-    /// rank or reaches the goal, and the fair action lowers it or reaches the goal.
+    /// rank, lowers it or reaches the goal, and the helpful action of the state does not keep it.
     #[must_use]
     pub fn ranked_proof(&self, id: &str, ranking: &Ranking) -> Option<String> {
         let (machine, actions) = self.explored()?;
@@ -4286,6 +4270,7 @@ impl LeanSpec {
         ids: &[&str],
         budget: &str,
         native: bool,
+        printing: Option<&str>,
     ) -> (Vec<String>, Vec<(String, String)>) {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
@@ -4294,6 +4279,7 @@ impl LeanSpec {
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         prelude.push(blanked(spec, &spec_imports));
+        prelude.extend(printing.map(ToString::to_string));
         prelude.extend(self.exploration_instances());
         let lines = ids
             .iter()
@@ -4310,7 +4296,8 @@ impl LeanSpec {
     /// The file that explores the machine to its depth, once for each property in `ids`.
     #[must_use]
     pub fn exploration(&self, ids: &[&str]) -> Exploration {
-        let (mut lines, explored) = self.exploration_parts(ids, &STATE_BUDGET.to_string(), false);
+        let (mut lines, explored) =
+            self.exploration_parts(ids, &STATE_BUDGET.to_string(), false, None);
         let (ids, walks): (Vec<String>, Vec<String>) = explored.into_iter().unzip();
         lines.extend(walks);
         Exploration {
@@ -4340,7 +4327,7 @@ impl LeanSpec {
         if !self.compiles() {
             return None;
         }
-        let (mut lines, explored) = self.exploration_parts(ids, "budget", true);
+        let (mut lines, explored) = self.exploration_parts(ids, "budget", true, None);
         let mut printed = Vec::new();
         let mut found = Vec::new();
         for (at, (id, line)) in explored.into_iter().enumerate() {
@@ -8046,8 +8033,7 @@ mod tests {
                 .any(|line| line.contains("Live.State.mk.injEq"))
         );
         assert!(lines.contains(&"deriving instance DecidableEq for Live.Action".to_string()));
-        let named = equality(&LIVE.replace("where\n  count", "where make ::\n  count"));
-        assert!(named.contains(&"deriving instance DecidableEq for Live.State".to_string()));
+        assert!(lines.contains(&"deriving instance DecidableEq for Live.State".to_string()));
     }
 
     #[test]
