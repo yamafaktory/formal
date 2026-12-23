@@ -45,7 +45,7 @@ end Ring
 - Use `List Char` for text. `%` and `/` on `Int` in Lean differ from most languages on negative numbers. Use `Int.fmod` and `Int.fdiv` for Python, which rounds down. Use `Int.tmod` and `Int.tdiv` for C, Java, JavaScript and Rust, which truncate.
 - For a state machine, read `formal guide machines` first.
 
-A spec can be true and still miss what the user asked for. formal never reads the request, so it cannot see that. When you can start a fresh agent run, give it the request in the user's words and the spec, without your own reasoning. Ask it whether the properties state the whole request: each input it covers, and each thing it says about the result. Correct what it names before you write a proof. One run that sees both is enough.
+A spec can be true and still miss what the user asked for. formal never reads the request, so it cannot see that. When you can start a fresh agent run, give it the request in the user's words and the spec, without your own reasoning. Ask it whether the properties state the whole request: each input it covers, and each thing it says about the result. Correct what it names before you write a proof. One run that sees both found each gap in small specs.
 
 ## 2. Run `formal check` before you write any proof
 
