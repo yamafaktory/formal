@@ -155,20 +155,53 @@ def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order 
     unless foreign.isEmpty do found := found.push s!"`{name}` rests on {foreign.toList}"
   return (found, some (checked, vouched))
 
+def withDeclared (env : Environment) (fresh : Std.HashMap Name ConstantInfo) :
+    Except Kernel.Exception Environment :=
+  fresh.toList.foldlM (init := env) fun env (name, info) => do
+    if env.contains name || info.isUnsafe || info.isPartial then return env
+    env.addDeclCore 0 0 (doCheck := false) (cancelTk? := none) <| match info with
+      | .defnInfo v => .defnDecl v
+      | _ => .axiomDecl { info.toConstantVal with isUnsafe := false }
+
+def readsBack (levels : List Name) (type : Expr) (text : String) : MetaM Bool := do
+  let .ok term := Parser.runParserCategory (← getEnv) `term text | return false
+  let before ← Core.getAndEmptyMessageLog
+  let same ← tryCatchRuntimeEx
+    (Term.TermElabM.run' <| Term.withLevelNames levels <| Term.withoutErrToSorry do
+      let read ← Term.elabType term
+      Term.synthesizeSyntheticMVarsNoPostponing
+      Meta.isDefEq (← instantiateMVars read) type)
+    fun _ => return false
+  let failed := (← Core.getAndEmptyMessageLog).hasErrors
+  Core.setMessageLog before
+  return same && !failed
+
+def statement (levels : List Name) (type : Expr) : MetaM String := do
+  let plain := (← getOptions).set `pp.maxSteps (100000 : Nat)
+  let typed := plain.setBool `pp.numericTypes true
+  let shown (options : Options) : MetaM String := do
+    return toString (← withOptions (fun _ => options) (Meta.ppExpr type))
+  for options in [plain, typed] do
+    let text ← shown options
+    if ← readsBack levels type text then return text
+  shown <| typed.setBool `pp.explicit true |>.setBool `pp.deepTerms true
+    |>.setBool `pp.proofs true
+
 def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment)
     (vouched : List Name) : CommandElabM (Array Json) := do
   let plain (name : Name) := (privateToUserName? name).getD name
   let user (name : Name) := (plain name).toString
-  liftCoreM <| withEnv (Environment.ofKernelEnv checked) do
+  let env ← liftCoreM <| ofExceptKernelException (withDeclared (← getEnv) fresh)
+  liftCoreM <| withEnv env do
     let mut shown := #[]
     for name in vouched do
       if let some (.thmInfo v) := checked.find? name then
         unless (plain name).isInternalDetail do
-          let statement ← Meta.MetaM.run' (Meta.ppExpr v.type)
+          let statement ← Meta.MetaM.run' (statement v.levelParams v.type)
           let uses := v.type.getUsedConstants.filter fresh.contains
           shown := shown.push <| Json.mkObj [
             ("name", user name),
-            ("statement", s!"{statement}"),
+            ("statement", statement),
             ("uses", Json.arr (uses.map (Json.str ∘ user)))]
     return shown
 

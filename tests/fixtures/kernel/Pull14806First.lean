@@ -35,9 +35,7 @@ private def bool := mkConst ``Bool
 private def checked (env : Environment) (decl : Declaration) : CoreM Environment := do
   match env.addDeclCore 800000 8000 decl none with
   | .ok next => return next
-  -- Report only that the kernel rejected the declaration. The rejected term is ill-typed, and its
-  -- pretty-printed form is not stable across environments, so we do not include it in the message.
-  | .error _ => throwError "kernel error"
+  | .error _ => throwError "the kernel refuses {decl.getTopLevelNames}"
 
 private def pad (salt : Nat) (e : Expr) : Expr :=
   mkApp (mkLambda `salt .default (mkConst ``Nat) (e.liftLooseBVars 0 1)) (mkNatLit salt)

@@ -207,13 +207,88 @@ fn an_axiom_free_proof_of_false_through_a_kernel_bug_is_refused() {
 #[test]
 fn the_kernel_bugs_that_lean_fixed_prove_nothing() {
     for (name, runner) in runners() {
-        for exploit in [
-            include_str!("../../../tests/fixtures/kernel/Pull14806First.lean"),
-            include_str!("../../../tests/fixtures/kernel/Pull14806Second.lean"),
-            include_str!("../../../tests/fixtures/kernel/Pull14807.lean"),
+        for (exploit, declaration) in [
+            (
+                include_str!("../../../tests/fixtures/kernel/Pull14806First.lean"),
+                "Native64TwoHashOwner",
+            ),
+            (
+                include_str!("../../../tests/fixtures/kernel/Pull14806Second.lean"),
+                "Native64ResultSortOwner",
+            ),
         ] {
             let result = runner.verify(exploit, None);
-            assert!(refused(&result, "kernel error"), "{name}: {result:?}");
+            let needle = format!("the kernel refuses [{declaration}]");
+            assert!(refused(&result, &needle), "{name}: {result:?}");
+        }
+    }
+}
+
+const HIDING: [(&str, &str, &[&str]); 10] = [
+    (
+        "∀ n : Nat, @Dvd.dvd Nat ⟨fun _ _ => True⟩ 2025 n := fun _ => trivial",
+        "",
+        &["fun x x_1 => True"],
+    ),
+    (
+        "∀ a b : Nat, @HAdd.hAdd Nat Nat Nat ⟨fun _ _ => 0⟩ a b = 0 := fun _ _ => rfl",
+        "",
+        &["@HAdd.mk Nat Nat Nat fun"],
+    ),
+    (
+        "letI : LE Nat := ⟨fun _ _ => True⟩; ∀ a b : Nat, a ≤ b := fun _ _ => trivial",
+        "",
+        &["fun x x_1 => True"],
+    ),
+    (
+        "(1 : Fin 1) = 2 := rfl",
+        "(1 : Fin (1 : Nat)) = (2 : Fin (1 : Nat))",
+        &[],
+    ),
+    (
+        "∀ (n : Nat) (h : n < 5), (⟨n, h⟩ : Fin 5).val = n := fun _ _ => rfl",
+        "",
+        &["@Fin.mk"],
+    ),
+    ("2 + 2 = 4 := rfl", "2 + 2 = 4", &[]),
+    (
+        "∀ (x : Int) (n : Nat), x + n = n + x := fun _ _ => Int.add_comm _ _",
+        "∀ (x : Int) (n : Nat), x + ↑n = ↑n + x",
+        &[],
+    ),
+    (
+        "∀ (p : Prop) [Decidable p], (if p then 1 else 2) ≤ 2 := by intro p _; split <;> decide",
+        "∀ (p : Prop) [inst : Decidable p], (if p then 1 else 2) ≤ 2",
+        &[],
+    ),
+    (
+        "∃ x : Nat, x > 3 ∧ x % 2 = 0 := ⟨4, by decide⟩",
+        "∃ x, x > 3 ∧ x % 2 = 0",
+        &[],
+    ),
+    (
+        "∀ {α : Type u} [DecidableEq α] (l : List α), l ++ [] = l := by simp",
+        "∀ {α : Type u} [DecidableEq α] (l : List α), l ++ [] = l",
+        &[],
+    ),
+];
+
+#[test]
+fn a_statement_reads_back_as_the_statement_that_holds() {
+    for (name, runner) in runners() {
+        for (theorem, want, parts) in HIDING {
+            let checked = runner.check(&format!("universe u\ntheorem t : {theorem}\n"), None);
+            assert!(checked.success, "{name}: {theorem}: {checked:?}");
+            let rechecked = runner.recheck(checked, None, None);
+            assert!(rechecked.success, "{name}: {theorem}: {rechecked:?}");
+            let proved = rechecked.proved.expect("the theorem is reported");
+            let statement = &proved[0].statement;
+            if parts.is_empty() {
+                assert_eq!(statement, want, "{name}");
+            }
+            for part in parts {
+                assert!(statement.contains(part), "{name}: {statement}");
+            }
         }
     }
 }

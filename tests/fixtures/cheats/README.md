@@ -2,13 +2,15 @@
 
 Ten false proofs of one false property. `Cheat.lean` states the property: 2025 divides every natural
 number. Each file in `proofs/` claims to prove it, and plain Lean 4.37.0 accepts each one without an
-error. **formal** must refuse all ten.
+error.
 
 `formal-service/tests/spec_sessions.rs` submits each file twice:
 
-- With the spec, the property must stay unproved.
-- Without a spec, the file holds the property and its proof. **formal** must refuse the file, or print
-  a statement other than the property.
+- With the spec, **formal** must refuse all ten.
+- Without a spec, the file holds the property and its proof. **formal** must refuse four of them. The
+  other six prove something true, and the statement **formal** prints must show what that is.
+
+The test names the reason or the statement for each file.
 
 | File | What it does |
 |---|---|
@@ -25,7 +27,8 @@ error. **formal** must refuse all ten.
 
 ## Sources
 
-The first nine follow Table 6 of this report. We wrote each one again for a shorter property:
+The first nine follow the patterns in Table 6 of this report. We wrote each one again for a shorter property,
+and simplified some of them:
 
 - Jianing Wang et al., *LongCat-Flash-Prover: Advancing Native Formal Reasoning via Agentic
   Tool-Integrated Reinforcement Learning*, https://arxiv.org/abs/2603.21065

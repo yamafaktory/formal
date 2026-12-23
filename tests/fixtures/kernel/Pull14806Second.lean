@@ -57,9 +57,7 @@ private def bool := mkConst ``Bool
 private def checked (env : Environment) (decl : Declaration) : CoreM Environment := do
   match env.addDeclCore 800000 10000 decl none with
   | .ok next => return next
-  -- Report only that the kernel rejected the declaration. The rejected term is ill-typed, and its
-  -- pretty-printed form is not stable across environments, so we do not include it in the message.
-  | .error _ => throwError "kernel error"
+  | .error _ => throwError "the kernel refuses {decl.getTopLevelNames}"
 
 private def define (env : Environment) (name : Name) (type value : Expr) :
     CoreM Environment :=
@@ -133,6 +131,8 @@ run_meta do
     env ← checked env (.defnDecl {
       name, levelParams := [], type := mkForall `x .default bool bool,
       value := mkConst value, hints := .regular 1021, safety := .safe })
+  let v := values (.fvar ⟨.num `_kernel_fresh 0⟩)
+  unless v[0]!.hash == v[1]!.hash do throwError "required collision changed"
   env ← checked env gateDecl
   env ← checked env ownerDecl
 

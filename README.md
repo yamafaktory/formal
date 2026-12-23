@@ -1531,11 +1531,14 @@ checked. **formal** closes both gaps:
   holds it. The check answer lists them under `proved`. Each theorem that the submitted text
   declares must be among them, or the check fails.
 
-  A printed statement pins what it says only when it names nothing the proof defines: `2 + 2`
-  prints the same whether `+` is Lean's or an instance the proof declares. So each entry lists
-  under `uses` the proof's own constants that its statement names. An empty `uses` means the
-  statement rests on Lean and the imported libraries alone. Otherwise read those definitions
-  too, because a statement means what they say.
+  The short text of a statement can hide its meaning: `2 + 2` prints the same whether `+` is Lean's
+  or one that the proof makes up. So the second Lean reads each printed statement back. When it
+  does not get the same statement, it prints the types of the numerals, or the statement in full
+  with every hidden argument.
+
+  A statement can also name what the proof defines. So each entry lists those constants of the
+  proof under `uses`. An empty `uses` means that the statement rests on Lean and the imported
+  libraries alone. Otherwise read those definitions too, because a statement means what they say.
 
   A warm Lean, apart from the one that checks proofs, does the second check of a Mathlib proof
   in about 0.15 s. Cold, it takes about as long as the first check.

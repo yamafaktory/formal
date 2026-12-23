@@ -199,7 +199,9 @@ standard axioms. It never runs proof code, so its warm pool is apart from the on
 proofs. `formal check` starts it for the header `""` with the warm Leans of a spec in core Lean.
 Without a spec it replays, reads axioms and prints each confirmed theorem's statement with the
 proof's own constants it names (`uses`), which `Outcome::proved` and the `proved` field
-of the check answer carry. A printed statement pins nothing when `uses` is not empty. `check_batch` fails a
+of the check answer carry. A printed statement pins nothing when `uses` is not empty. `statement` reads
+the short text back in Lean and prints a longer one when the text means something else, because the
+short one hides an instance or a type that the proof chose. `check_batch` fails a
 proof that declares a theorem the second Lean did not confirm. In a batch it answers once for each
 `Batch<n>`, with a replay of its own. When the second Lean confirms a scope, it prints the full
 export of what it confirmed, down to the prelude (`fullExport`). `Runner::independent` replays
