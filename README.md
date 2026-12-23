@@ -889,8 +889,8 @@ repeats a list of actions, and `Temporal.fair_cycle` proves each listed action f
 ```
 
 For weak and strong fairness, `Temporal.strong_possible` gives a run that is strongly fair to each group
-of a list, also an infinite one. `Temporal.weak_of_strong` makes it weakly fair too. The library has no
-such rule for a mix of these with `Temporal.fair`.
+of a list, also an infinite one. `Temporal.weak_of_strong` makes it weakly fair too.
+`Temporal.served_possible` is the general rule. It also covers a mix of these with `Temporal.fair`.
 
 The library proves its own rules:
 
@@ -907,13 +907,7 @@ The library proves its own rules:
   The measure can have any well founded order. The weak rule asks that the group can act in each
   waiting state. The strong rule asks only that this comes again.
 - `Temporal.leadsTo_of_ranks` is the rule of `leadsTo_of_measure` over a table of states.
-  Each entry holds a state, its rank and the entry each action leads to. `Temporal.Table`
-  holds the entries as a balanced tree, so the kernel reaches each entry in a few steps.
-- `Temporal.leadsTo_of_checked` takes a table that the function `Temporal.checked` accepts. Each
-  entry also names its helpful action, so the rule covers several fair actions. The kernel goes
-  over the table once. `Temporal.row` writes a function on `Fin n` as the list of its values.
-  A function on an enumeration is written as a `fun` with one case for each constructor. The walk
-  does not know an enumeration that comes from an imported spec.
+  Each entry holds a state, its rank and the entry each action leads to.
 - `Temporal.leadsTo_of_everywhere` gives `leadsTo p q` from `leadsTo (fun _ => True) q`.
 - `Temporal.leadsTo_trans` chains two `leadsTo`. `Temporal.leadsTo_or` joins two that
   reach the same `q`, and `Temporal.leadsTo_of_imp` gives `leadsTo p q` when `p` implies `q`.
@@ -1049,18 +1043,30 @@ cases `formal check` prints `not settled` under the property. Any other shape is
 proof.
 
 `formal check` then tries to prove a property that held, when the walk reached at most
-10,000 states. It gives a rank to each state that still waits for `q`, and names one fair
-action that helps there. No action raises the rank before `q` holds. The helpful action lowers it
-or reaches `q`, and an action that keeps the rank keeps the helpful action too. The ranks come
-from the graph of the walk. States that reach each other without `q` share a rank, and some fair
-action never stays among them, since otherwise a fair run could avoid `q` for good. So such ranks
-exist for each property that held, with any number of fair actions. A state gets no
+10,000 states. It gives a rank to each state that still waits for `q`, and names one fairness
+condition that helps there. No action raises the rank before `q` holds. An action that keeps the rank
+keeps the condition too.
+
+- **`Temporal.fair a`** helps when `a` lowers the rank or reaches `q`.
+- **`Temporal.weak`** helps when its group can act in each state of the rank. A step of the group lowers
+  the rank or reaches `q`.
+- **`Temporal.strong`** helps in the same way, but its group may be unable to act in some of the states. These
+  states get a second rank and a second condition, which lead to a state where the group can act. A second
+  strong condition can need a third rank, and so on.
+
+The ranks come from the graph of the walk. States that reach each other without `q` share a rank. Some
+condition fails on each loop among them, since otherwise a fair run could avoid `q` for good. So such ranks
+exist for each property that held, with any number of conditions. A state gets no
 such proof yet when it holds a subtype, a function on a type other than
 `Fin n`, `Bool` or an enumeration of the spec, or an inductive
-type with a function in one of its constructors. **formal** writes the proof
-with `Temporal.leadsTo_of_checked`. Lean's kernel runs one function over the table of states by
-`decide +kernel`, and that rule proves the function correct. On a grid of 9,800 states, a run with
-an empty cache takes 64 s on an Intel i9-13900H laptop.
+type with a function in one of its constructors.
+
+**formal** writes the table of states and ranks into the proof, with `Temporal.leadsTo_of_checked`. That rule proves
+`Temporal.checked` correct, and Lean's kernel runs this function over the table by `decide +kernel`.
+Both are in `rust/formal-core/lean/Ranked.lean`. Only these proofs contain that file, so it slows down no other check.
+On a grid of 9,800 states, a run with an empty cache takes 78 s on an Intel i9-13900H laptop.
+Before 3.19.0, `Formal.Temporal` held `leadsTo_of_checked`, `checked`, `Table` and `row`. The
+[changelog](CHANGELOG.md) says what to use instead.
 
 The ranks follow these papers:
 
@@ -1073,6 +1079,10 @@ The ranks follow these papers:
 - Raz Lotan, Neta Elad, Oded Padon and Sharon Shoham, "Verifying First-Order Temporal
   Properties of Infinite-State Systems via Timers and Rankings",
   https://arxiv.org/abs/2601.13325.
+- E. Allen Emerson and Chin-Laung Lei, "Modalities for Model Checking: Branching Time Logic
+  Strikes Back", Science of Computer Programming 8(3), 1987,
+  https://doi.org/10.1016/0167-6423(87)90036-0. We know of no arXiv version. The inner ranks
+  follow its search, which removes the states where a strong condition can act.
 - A. Baanen, A. Bentkamp, J. Blanchette, X. Généreux, J. Hölzl and J. Limperg, "The
   Hitchhiker's Guide to Logical Verification", 2025 Desktop Edition, §10.8,
   https://lean-forward.github.io/hitchhikers-guide/2025. It has no arXiv version.
