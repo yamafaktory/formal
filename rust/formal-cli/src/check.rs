@@ -83,6 +83,13 @@ struct Proof {
     files: Vec<PathBuf>,
 }
 
+/// A file next to the proofs of a spec, with the theorems it declares.
+struct Beside {
+    path: PathBuf,
+    text: String,
+    theorems: Vec<String>,
+}
+
 const INLINE_INPUTS: usize = 200;
 
 const LONGEST_TRACE: usize = 200;
@@ -111,13 +118,7 @@ fn writes_core_files(source: &str) -> bool {
 
 pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
     logger::silence();
-    let gated = approve::load(paths.spec).and_then(|spec| {
-        Ok(match approve::drift(paths.spec, &spec)? {
-            Some(report) => Err(report),
-            None => Ok(spec),
-        })
-    });
-    let spec = match gated {
+    let spec = match approve::load_approved(paths.spec) {
         Ok(Ok(spec)) => spec,
         Ok(Err(report)) => {
             println!("{report}");
@@ -211,8 +212,9 @@ fn check(
         })
         .transpose()?;
 
-    let changed = reopen_changed(&mut session, &state.cache, &layout);
-    let mut files = proof_files(&session, &layout);
+    let mut beside = proofs_beside(&layout);
+    reopen_changed(&mut session, &state.cache, &layout, &beside);
+    let mut files = proof_files(&session, &layout, &mut beside);
     let checker = Checker::new(&state.runner, state.table);
     let mut outcomes = submit(&mut session, &checker, &state.cache, &mut files)?;
     session.dead_ends = session
@@ -222,11 +224,16 @@ fn check(
         .unwrap_or_default();
     let missing: Vec<String> = files
         .iter()
-        .filter(|proof| !proof.own && !changed.contains(&proof.id))
+        .filter(|proof| !proof.own)
         .filter(|proof| !session.verified.contains_key(&proof.id))
         .map(|proof| proof.id.clone())
         .collect();
     outcomes.extend(session.prove(&checker, &state.cache, &missing));
+    for proof in &files {
+        for text in texts_of(&proof.files, &beside) {
+            session.keep_file(&state.cache, &proof.id, text);
+        }
+    }
     if !session.work_ids().is_empty() && !outcomes.iter().any(reached_the_proof) {
         let known = outcomes.is_empty()
             && Toolchain::resolve(env).which("lake").is_some()
@@ -398,46 +405,47 @@ fn write_inputs(session: &Session, file: &Path) -> Result<(), String> {
     fs::write(file, inputs_of(session)).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// Put back to work each property that has a proof file, when none of its files is the one that the
-/// cached proof came from.
+/// Put back to work each property with a proof file that the cache does not know.
 fn reopen_changed(
     session: &mut Session,
     cache: &ProofCache,
     layout: &[(String, PathBuf)],
-) -> Vec<String> {
-    let beside = proofs_beside(layout);
-    let changed: Vec<String> = layout
-        .iter()
-        .filter(|(id, _)| session.verified.contains_key(id))
-        .filter(|(id, path)| {
-            let texts: Vec<String> = files_of(id, path, &beside)
-                .iter()
-                .filter_map(|file| fs::read_to_string(file).ok())
-                .collect();
-            !texts.is_empty() && !texts.iter().any(|text| session.came_from(cache, id, text))
-        })
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in &changed {
-        session.reopen(id);
+    beside: &[Beside],
+) {
+    for (id, path) in layout {
+        let files = files_of(id, path, beside);
+        let known = texts_of(&files, beside).all(|text| session.came_from(cache, id, text));
+        if !known {
+            session.reopen(id);
+        }
     }
-    changed
 }
 
 /// The file of `id`, or without one each file of `beside` that declares its theorem.
-fn files_of(id: &str, path: &Path, beside: &[(PathBuf, Vec<String>)]) -> Vec<PathBuf> {
+fn files_of(id: &str, path: &Path, beside: &[Beside]) -> Vec<PathBuf> {
     if path.is_file() {
         return vec![path.to_path_buf()];
     }
     let theorem = format!("{id}.holds");
     beside
         .iter()
-        .filter(|(_, names)| names.contains(&theorem))
-        .map(|(path, _)| path.clone())
+        .filter(|file| file.theorems.contains(&theorem))
+        .map(|file| file.path.clone())
         .collect()
 }
 
-fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
+fn texts_of<'a>(files: &'a [PathBuf], beside: &'a [Beside]) -> impl Iterator<Item = &'a str> {
+    beside
+        .iter()
+        .filter(|file| files.contains(&file.path))
+        .map(|file| file.text.as_str())
+}
+
+fn proof_files(
+    session: &Session,
+    layout: &[(String, PathBuf)],
+    beside: &mut [Beside],
+) -> Vec<Proof> {
     let work = session.work_ids();
     let mut proofs: Vec<Proof> = layout
         .iter()
@@ -450,16 +458,20 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
             files: Vec::new(),
         })
         .collect();
-    let mut beside = proofs_beside(layout);
     let theorems: Vec<String> = proofs
         .iter()
         .map(|proof| format!("{}.holds", proof.id))
         .collect();
-    beside.sort_by_key(|(_, names)| {
-        Reverse(names.iter().filter(|name| theorems.contains(name)).count())
+    beside.sort_by_key(|file| {
+        Reverse(
+            file.theorems
+                .iter()
+                .filter(|name| theorems.contains(name))
+                .count(),
+        )
     });
     for proof in &mut proofs {
-        proof.files = files_of(&proof.id, &proof.path, &beside);
+        proof.files = files_of(&proof.id, &proof.path, beside);
         if let Some(path) = proof.files.first() {
             proof.path.clone_from(path);
         }
@@ -496,9 +508,6 @@ fn submit<V: Verifier>(
                 .check(checker, cache, &submitted)
                 .map_err(|e| e.to_string())?,
         );
-        for (id, text) in &submitted {
-            session.keep_file(cache, id, text);
-        }
         turn += 1;
         round.retain_mut(|proof| {
             let next = proof
@@ -514,8 +523,8 @@ fn submit<V: Verifier>(
     Ok(outcomes)
 }
 
-/// Each Lean file in the directories of `layout`, by name, with the theorems it declares.
-fn proofs_beside(layout: &[(String, PathBuf)]) -> Vec<(PathBuf, Vec<String>)> {
+/// Each Lean file in the directories of `layout`, by name.
+fn proofs_beside(layout: &[(String, PathBuf)]) -> Vec<Beside> {
     let directories: BTreeSet<&Path> = layout
         .iter()
         .filter_map(|(_, path)| path.parent())
@@ -533,8 +542,12 @@ fn proofs_beside(layout: &[(String, PathBuf)]) -> Vec<(PathBuf, Vec<String>)> {
     files
         .into_iter()
         .filter_map(|path| {
-            let declared = declared_theorems(&fs::read_to_string(&path).ok()?);
-            Some((path, declared))
+            let text = fs::read_to_string(&path).ok()?;
+            Some(Beside {
+                theorems: declared_theorems(&text),
+                path,
+                text,
+            })
         })
         .collect()
 }
@@ -1773,7 +1786,11 @@ mod tests {
         fs::write(&own, "theorem R.q.holds : R.q := trivial\n").expect("written");
         let layout = ["p", "q", "r"]
             .map(|name| (format!("R.{name}"), dir.path().join(format!("{name}.lean"))));
-        let files = proof_files(&session(&["R.p", "R.q", "R.r"]), &layout);
+        let files = proof_files(
+            &session(&["R.p", "R.q", "R.r"]),
+            &layout,
+            &mut proofs_beside(&layout),
+        );
         let found: Vec<(&Path, bool)> = files
             .iter()
             .map(|file| (file.path.as_path(), !file.files.is_empty()))
@@ -1805,7 +1822,7 @@ mod tests {
             ("R.q".to_string(), dir.path().join("q.lean")),
             ("R.r".to_string(), dir.path().join("r.lean")),
         ];
-        let files = proof_files(&session, &layout);
+        let files = proof_files(&session, &layout, &mut proofs_beside(&layout));
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].id, "R.p");
         assert!(files[0].own);

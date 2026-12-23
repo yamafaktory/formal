@@ -54,8 +54,17 @@ pub(crate) fn run(spec: &Path) -> ExitCode {
     }
 }
 
+/// The spec, or what `formal check` prints instead of checking one that differs from its lock.
+pub(crate) fn load_approved(spec: &Path) -> Result<Result<LeanSpec, String>, String> {
+    let loaded = load(spec)?;
+    Ok(match drift(spec, &loaded)? {
+        Some(report) => Err(report),
+        None => Ok(loaded),
+    })
+}
+
 /// What `formal check` prints instead of checking, when the spec differs from its lock.
-pub(crate) fn drift(spec: &Path, loaded: &LeanSpec) -> Result<Option<String>, String> {
+fn drift(spec: &Path, loaded: &LeanSpec) -> Result<Option<String>, String> {
     let lock = lock_path(spec);
     let text = match fs::read_to_string(&lock) {
         Ok(text) => text,
