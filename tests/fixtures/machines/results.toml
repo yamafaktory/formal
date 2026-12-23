@@ -276,6 +276,10 @@ survives = []
 
 [DijkstraRing]
 proved = ["detection"]
+refuted = []
+open = []
+survives = []
+
 [StepHelps]
 proved = ["check_stays", "never_bad"]
 refuted = []
