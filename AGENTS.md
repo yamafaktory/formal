@@ -477,8 +477,11 @@ other without `q` share both. Under a strong condition, a state where its group 
 that one. A state where the group can act has none, and `Temporal.descends` accepts a step into it. An empty inner
 rank is sound only there, because the check then requires that the group can act.
 The table stores the index of each successor, and `Temporal.checked` goes over the actions of a state once.
-Keep it so, because the time limit of the proof counts each pair of a state and an action once. Only weak and
-strong conditions compare the successors of a state with each other (`Temporal.apart`).
+Keep it so, because the time limit of the proof counts each pair of a state and an action once. Under a weak
+or strong condition, `Temporal.apart` compares the successors through the actions of its group with all the
+successors of the state. Never compare each pair of successors: a machine with 231 actions then
+runs out of time. `FormalRank.ranks` calls itself once for each strong condition at most, with
+the states of all the groups together.
 `tests/fixtures/fairness/ranks.lean` checks on random graphs that there is a fair loop or a table the checker accepts.
 `LeanSpec::ranked_proof` writes the reached states and their ranks as a
 `Temporal.Table`, and proves the property with `Temporal.leadsTo_of_checked` and `decide +kernel`,

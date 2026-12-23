@@ -309,6 +309,13 @@ def fairLoop {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fair
     roots := left
   return none
 
+def waiting {σ α : Type} (g : Graph σ α) (start : Option (σ → Bool)) (goal : σ → Bool) :
+    Array (Option (Option (Nat × α))) × Array Nat :=
+  let sources := match start with
+    | none => [0]
+    | some p => (List.range g.states.size).filter fun i => g.states[i]?.any p
+  reach g.edges (g.states.map (! goal ·)) sources
+
 def searchFair {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
     (actions : List α) (every : Bool) (needs : List (Fairness α)) (start : Option (σ → Bool))
     (goal : σ → Bool) (depth budget : Nat) :
@@ -318,12 +325,9 @@ def searchFair {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → 
   let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
   let g := { g with edges := g.edges.map whole }
   let n := g.states.size
-  let good := g.states.map (! goal ·)
-  let sources := match start with
-    | none => [0]
-    | some p => (List.range n).filter fun i => g.states[i]?.any p && good[i]!
-  let (seen, order) := reach g.edges good sources
-  let some (loop, x) := fairLoop g.edges needs good order | return (none, g.complete, g.layers, n)
+  let (seen, order) := waiting g start goal
+  let some (loop, x) := fairLoop g.edges needs (seen.map (·.isSome)) order
+    | return (none, g.complete, g.layers, n)
   let (s, toLoop) := back seen x
   return (some ((back (g.parent.map some) s).2 ++ toLoop, loop), g.complete, g.layers, n)
 
@@ -373,6 +377,9 @@ def ranks {α : Type} (edges : Array (Array (α × Nat))) (needs : List (FormalL
     let n := edges.size
     let (comp, parts) := FormalLasso.parts edges allowed roots
     let mut found : Array (List (Nat × Nat)) := Array.replicate n []
+    let mut nested : Array (Array Nat × Nat × Nat) := #[]
+    let mut within : Array Bool := Array.replicate n false
+    let mut closed : Array Nat := #[]
     for rank in [0:n] do
       let part := parts[rank]!
       let inside := fun w => comp[w]! == rank
@@ -391,22 +398,24 @@ def ranks {α : Type} (edges : Array (Array (α × Nat))) (needs : List (FormalL
         | (.strong g, _) => part.any (ready (.strong g))
         | _ => false
       let some (need, k) := opens | return none
-      let closed := part.filter (!ready need ·)
-      let within := closed.foldl (fun (a : Array Bool) v => a.set! v true) (Array.replicate n false)
-      let some inner := ranks edges needs fuel within closed | return none
+      nested := nested.push (part, rank, k)
+      for v in part do
+        if !ready need v then
+          within := within.set! v true
+          closed := closed.push v
+    if nested.isEmpty then return some found
+    let some inner := ranks edges needs fuel within closed | return none
+    for (part, rank, k) in nested do
       for v in part do found := found.set! v ((rank, k) :: inner[v]!)
     return some found
 
-def waiting {σ α : Type} (g : FormalLasso.Graph σ α) (p q : σ → Bool) : Array Bool × Array Nat :=
-  let good := g.states.map (!q ·)
-  let sources := (List.range g.states.size).filter fun i => g.states[i]?.any p
-  let (seen, order) := FormalLasso.reach g.edges good sources
-  (seen.map (·.isSome), order)
-
 def report {σ α : Type} [Repr σ] (mark id : String) (g : FormalLasso.Graph σ α)
-    (needs : List (FormalLasso.Fairness α)) (p q : σ → Bool) : String :=
-  let (allowed, roots) := waiting g p q
-  match if g.complete then ranks g.edges needs (needs.length + 1) allowed roots else none with
+    (needs : List (FormalLasso.Fairness α)) (start : Option (σ → Bool)) (goal : σ → Bool) :
+    String :=
+  let (seen, roots) := FormalLasso.waiting g start goal
+  let found := if g.complete then
+    ranks g.edges needs (needs.length + 1) (seen.map (·.isSome)) roots else none
+  match found with
   | none => s!"{mark} {id} unranked"
   | some found =>
     let entries := g.states.toList.zipIdx.map fun (s, i) =>

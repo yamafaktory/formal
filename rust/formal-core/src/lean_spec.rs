@@ -4222,8 +4222,8 @@ impl LeanSpec {
             decided
         };
         let start = liveness.start.as_ref().map_or_else(
-            || format!("(fun s => decide (s = {namespace}.init))"),
-            &mut decision,
+            || "none".to_string(),
+            |start| format!("(some {})", decision(start)),
         );
         let goal = decision(&liveness.goal);
         let needs: Vec<String> = liveness
@@ -8590,8 +8590,8 @@ mod tests {
     fn a_ranking_counts_each_state_once_for_each_action() {
         let ranking = Ranking {
             entries: vec![
-                "({ xs := [1, 2] }, [(1, 0)], [1], [0, 1, 1])".to_string(),
-                "({ xs := [] }, [], [], [0, 0, 0])".to_string(),
+                "({ xs := [1, 2] }, [(1, 0)], 0, [0, 1, 1])".to_string(),
+                "({ xs := [] }, [], 1, [0, 0, 0])".to_string(),
             ],
         };
         assert_eq!(ranking.pairs(), 6);
@@ -8685,7 +8685,7 @@ mod tests {
         assert!(
             file.contains(
                 "[.weak (fun formal_s => decide ((· = .turn) formal_s)), \
-                 .strong (fun s => decide (Door.entering s))] (fun s => decide (s = Door.init))"
+                 .strong (fun s => decide (Door.entering s))] none"
             ),
             "{file}"
         );

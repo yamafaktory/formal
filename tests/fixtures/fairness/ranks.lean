@@ -51,7 +51,8 @@ def proving : Fairness Nat → Temporal.Need Nat
     let p := fun s => starts / 2 ^ s % 2 == 1
     let q := fun s => s == goal
     let graph := build [0] step actions n 100
-    let (allowed, roots) := FormalRank.waiting graph p q
+    let (seen, roots) := waiting graph (some p) q
+    let allowed := seen.map (·.isSome)
     let loop := (fairLoop graph.edges needs allowed roots).isSome
     match FormalRank.ranks graph.edges needs (needs.length + 1) allowed roots with
     | none =>

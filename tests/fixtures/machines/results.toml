@@ -239,7 +239,7 @@ open = []
 survives = []
 
 [FairWide]
-proved = ["resets"]
+proved = ["resets", "resets_when_it_can"]
 refuted = []
 open = []
 survives = []

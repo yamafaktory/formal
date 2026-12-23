@@ -60,9 +60,9 @@ def Need.ready {α : Type} (own : Nat) (moves : List (α × Nat)) : Need α → 
   | .again _ => true
   | .weak group | .strong group => moves.any fun m => group m.1 && !Nat.beq m.2 own
 
-def Need.watches {α : Type} : Need α → Bool
+def Need.watches {α : Type} (a : α) : Need α → Bool
   | .again _ => false
-  | _ => true
+  | .weak group | .strong group => group a
 
 def Need.lasts {α : Type} : Need α → Bool
   | .strong _ => true
@@ -94,9 +94,9 @@ theorem descends_ends {σ α : Type} {init : σ} {step : σ → α → σ} {run 
     {needs : List (Need α)} (holds : ∀ need ∈ needs, need.holds init step run)
     {moves : Nat → List (α × Nat)} {own place : Nat → Nat}
     (mine : ∀ m, (run m, place m) ∈ moves m)
-    (stays : needs.any Need.watches = true → ∀ m a k, (a, k) ∈ moves m →
+    (stays : ∀ m a k, needs.any (·.watches a) = true → (a, k) ∈ moves m →
       (k = own m ↔ step (states init step run m) a = states init step run m))
-    (same : needs.any Need.watches = true → ∀ m a k, (a, k) ∈ moves m →
+    (same : ∀ m a k, needs.any (·.watches a) = true → (a, k) ∈ moves m →
       step (states init step run m) a = states init step run (m + 1) → k = place m)
     (every : ∀ m a, ∃ k, (a, k) ∈ moves m) :
     ∀ (depth : Nat) (ranks : Nat → Temporal.Ranks) (n : Nat),
@@ -104,26 +104,28 @@ theorem descends_ends {σ α : Type} {init : σ} {step : σ → α → σ} {run 
       (∀ m, n ≤ m → ∀ a, (a, place m) ∈ moves m →
         Temporal.descends needs (own m) (moves m) a (place m) (ranks m) (ranks (m + 1)) = true) →
       False := by
-  have moved : needs.any Need.watches = true → ∀ {group : α → Bool} {n : Nat},
+  have moved : ∀ {group : α → Bool},
+      (∀ a, group a = true → needs.any (·.watches a) = true) → ∀ {n : Nat},
       (∃ m, n ≤ m ∧ taken step (fun a => group a = true) (states init step run m)
         (states init step run (m + 1))) →
       ∃ m, n ≤ m ∧ ∃ a, (a, place m) ∈ moves m ∧
         (!Nat.beq (place m) (own m) && group a) = true := by
-    intro watched group n ⟨m, hm, moves', a, member, hits⟩
+    intro group watched n ⟨m, hm, moves', a, member, hits⟩
     obtain ⟨k, hk⟩ := every m a
-    have at' := same watched m a k hk hits
+    have at' := same m a k (watched a member) hk hits
     refine ⟨m, hm, a, at' ▸ hk, ?_⟩
     have away : place m ≠ own m := fun zero =>
-      moves' (hits ▸ (stays watched m a k hk).mp (at'.trans zero))
+      moves' (hits ▸ (stays m a k (watched a member) hk).mp (at'.trans zero))
     simp only [Bool.and_eq_true, Bool.not_eq_true']
     exact ⟨Bool.eq_false_iff.mpr fun h => away (Nat.eq_of_beq_eq_true h), member⟩
-  have can : needs.any Need.watches = true → ∀ {group : α → Bool} {m : Nat},
+  have can : ∀ {group : α → Bool},
+      (∀ a, group a = true → needs.any (·.watches a) = true) → ∀ {m : Nat},
       ((moves m).any fun x => group x.1 && !Nat.beq x.2 (own m)) = true →
       enabled step (fun a => group a = true) (states init step run m) := by
-    intro watched group m on
+    intro group watched m on
     simp only [List.any_eq_true, Bool.and_eq_true] at on
     obtain ⟨⟨a, k⟩, hk, member, away⟩ := on
-    exact ⟨a, member, fun stay => by simp [(stays watched m a k hk).mpr stay] at away⟩
+    exact ⟨a, member, fun stay => by simp [(stays m a k (watched a member) hk).mpr stay] at away⟩
   intro depth
   induction depth with
   | zero =>
@@ -206,14 +208,14 @@ theorem descends_ends {σ α : Type} {init : σ} {step : σ → α → σ} {run 
       obtain ⟨m, hm, member⟩ := held s
       exact never m hm _ (mine m) member
     | weak group =>
-      have watched : needs.any Need.watches = true :=
-        List.any_eq_true.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
+      have watched : ∀ a, group a = true → needs.any (·.watches a) = true := fun a ha =>
+        List.any_eq_true.mpr ⟨_, List.mem_of_getElem? found, ha⟩
       obtain ⟨m, hm, a, ha, took⟩ := moved watched (held s fun m hm => can watched (by
         simpa [Need.lasts, Need.ready] using (stuck m hm _ (mine m)).2))
       exact never m hm a ha took
     | strong group =>
-      have watched : needs.any Need.watches = true :=
-        List.any_eq_true.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
+      have watched : ∀ a, group a = true → needs.any (·.watches a) = true := fun a ha =>
+        List.any_eq_true.mpr ⟨_, List.mem_of_getElem? found, ha⟩
       by_cases often : ∀ k, ∃ m, k ≤ m ∧ Need.ready (own m) (moves m) (.strong group) = true
       · obtain ⟨m, hm, a, ha, took⟩ := moved watched (held (fun k => by
           obtain ⟨m, hm, on⟩ := often k; exact ⟨m, hm, can watched on⟩) s)
@@ -233,10 +235,14 @@ protected def differ {σ β : Type} [DecidableEq σ] : Option (σ × β) → Opt
   | some e, some e' => !decide (e.1 = e'.1)
   | _, _ => false
 
-protected def apart {σ β : Type} [DecidableEq σ] (t : Table (σ × β)) : List Nat → Bool
-  | [] => true
-  | j :: js => (js.all fun i => Nat.beq i j || Temporal.differ (t.find i) (t.find j)) &&
-    Temporal.apart t js
+protected def apart {σ β : Type} [DecidableEq σ] (t : Table (σ × β)) (is js : List Nat) : Bool :=
+  is.all fun i => js.all fun j => Nat.beq i j || Temporal.differ (t.find i) (t.find j)
+
+protected def watched {α : Type} (needs : List (Need α)) (moves : List (α × Nat)) : List Nat :=
+  (moves.filter fun m => needs.any (·.watches m.1)).map (·.2)
+
+protected def away (own : Nat) (ks : List Nat) : List Nat :=
+  own :: ks.filter (!Nat.beq · own)
 
 protected def checked {σ α : Type} [DecidableEq σ] (init : σ) (step : σ → α → σ)
     (p q : σ → Prop) [DecidablePred p] [DecidablePred q] (needs : List (Need α)) (actions : List α)
@@ -246,9 +252,11 @@ protected def checked {σ α : Type} [DecidableEq σ] (init : σ) (step : σ →
     | some e => decide (e.1 = init)) &&
   t.every fun e =>
     (Nat.ble e.2.1.length (needs.length + 1) && Nat.beq actions.length e.2.2.2.length) &&
-    ((!needs.any Need.watches ||
+    (((Temporal.watched needs (actions.zip e.2.2.2)).isEmpty ||
       ((t.find e.2.2.1).any (fun e' => decide (e'.1 = e.1)) &&
-        Temporal.apart t (e.2.2.1 :: e.2.2.2.filter (!Nat.beq · e.2.2.1)))) &&
+        Temporal.apart t
+          (Temporal.away e.2.2.1 (Temporal.watched needs (actions.zip e.2.2.2)))
+          (Temporal.away e.2.2.1 e.2.2.2))) &&
     ((decide (q e.1) || (!e.2.1.isEmpty || !decide (p e.1))) &&
     (actions.zip e.2.2.2).all fun m =>
       match t.find m.2 with
@@ -257,18 +265,17 @@ protected def checked {σ α : Type} [DecidableEq σ] (init : σ) (step : σ →
         (decide (q e.1) || (e.2.1.isEmpty || (decide (q e'.1) ||
           Temporal.descends needs e.2.2.1 (actions.zip e.2.2.2) m.1 m.2 e.2.1 e'.2.1)))))
 
-theorem apart_spec {σ β : Type} [DecidableEq σ] {t : Table (σ × β)} : ∀ {js : List Nat},
-    Temporal.apart t js = true → ∀ {i j : Nat} {a b : σ × β}, i ∈ js → j ∈ js →
-      t.find i = some a → t.find j = some b → a.1 = b.1 → i = j
-  | [], _, _, _, _, _, hi, _, _, _, _ => by simp at hi
-  | k :: js, h, i, j, a, b, hi, hj, ha, hb, same => by
-    simp only [Temporal.apart, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
-      Nat.beq_eq] at h
-    rcases List.mem_cons.mp hi with rfl | hi' <;> rcases List.mem_cons.mp hj with rfl | hj'
-    · rfl
-    · exact ((h.1 j hj').resolve_right (by simp [ha, hb, Temporal.differ, same])).symm
-    · exact (h.1 i hi').resolve_right (by simp [ha, hb, Temporal.differ, same])
-    · exact apart_spec h.2 hi' hj' ha hb same
+theorem apart_spec {σ β : Type} [DecidableEq σ] {t : Table (σ × β)} {is js : List Nat}
+    (h : Temporal.apart t is js = true) {i j : Nat} {a b : σ × β} (hi : i ∈ is) (hj : j ∈ js)
+    (ha : t.find i = some a) (hb : t.find j = some b) (same : a.1 = b.1) : i = j := by
+  have := List.all_eq_true.mp (List.all_eq_true.mp h i hi) j hj
+  simpa [ha, hb, Temporal.differ, same] using this
+
+theorem mem_away {own k : Nat} {ks : List Nat} (h : k ∈ ks) : k ∈ Temporal.away own ks := by
+  by_cases here : k = own
+  · exact here ▸ .head _
+  · exact .tail _ (List.mem_filter.mpr ⟨h, (Bool.not_eq_true' _).mpr
+      (Bool.eq_false_iff.mpr fun h => here (Nat.eq_of_beq_eq_true h))⟩)
 
 theorem zip_covers {α : Type} : ∀ {as : List α} {ks : List Nat}, as.length = ks.length →
     ∀ a ∈ as, ∃ k, (a, k) ∈ as.zip ks
@@ -358,39 +365,39 @@ theorem leadsTo_of_checked {σ α : Type} [DecidableEq σ] {init : σ}
       have := down (n + d) (Nat.le_add_right n d) ih _ (went _ _).1
       rw [show n + d + 1 = n + (d + 1) from rfl, empty] at this
       cases h : (entry (n + d)).1.2.1 <;> simp [h, Temporal.descends] at this
-  have only : needs.any Need.watches = true → ∀ m,
+  have only : ∀ m a k, needs.any (·.watches a) = true →
+      (a, k) ∈ actions.zip (entry m).1.2.2.2 →
       (∃ e, t.find (entry m).1.2.2.1 = some e ∧ e.1 = (entry m).1.1) ∧
-        Temporal.apart t ((entry m).1.2.2.1 ::
-          (entry m).1.2.2.2.filter (!Nat.beq · (entry m).1.2.2.1)) = true := by
-    intro watched m
-    simpa [watched, Option.any_eq_true] using (row (entry m)).2.1
-  have near : ∀ m {a k}, (a, k) ∈ actions.zip (entry m).1.2.2.2 →
-      k ∈ (entry m).1.2.2.1 :: (entry m).1.2.2.2.filter (!Nat.beq · (entry m).1.2.2.1) := by
-    intro m a k hk
-    by_cases own : k = (entry m).1.2.2.1
-    · exact own ▸ .head _
-    · exact .tail _ (List.mem_filter.mpr ⟨(List.of_mem_zip hk).2, (Bool.not_eq_true' _).mpr
-        (Bool.eq_false_iff.mpr fun h => own (Nat.eq_of_beq_eq_true h))⟩)
+        ∀ j ∈ Temporal.away (entry m).1.2.2.1 (entry m).1.2.2.2, ∀ e e',
+          t.find k = some e → t.find j = some e' → e.1 = e'.1 → k = j := by
+    intro m a k watched hk
+    have member : k ∈ Temporal.watched needs (actions.zip (entry m).1.2.2.2) :=
+      List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨hk, watched⟩, rfl⟩
+    have here := (row (entry m)).2.1
+    rw [List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem member), Bool.false_or,
+      Bool.and_eq_true] at here
+    exact ⟨by simpa [Option.any_eq_true] using here.1, fun j hj e e' he he' same =>
+      apart_spec here.2 (mem_away member) hj he he' same⟩
   refine descends_ends (fairness run hr) (moves := fun m => actions.zip (entry m).1.2.2.2)
     (own := fun m => (entry m).1.2.2.1) (place := fun m => place (entry m) (run m))
     (fun m => (went (entry m) (run m)).1)
-    (fun watched m a k hk => ?_) (fun watched m a k hk hits => ?_)
+    (fun m a k watched hk => ?_) (fun m a k watched hk hits => ?_)
     (fun m a => covered (entry m) a) (needs.length + 1)
     (fun m => (entry m).1.2.1) n (fun m _ => Nat.le_of_ble_eq_true (row (entry m)).1.1)
     (fun m hm => down m hm (by have := waits (m - n); rwa [Nat.add_sub_cancel' hm] at this))
   · obtain ⟨e, he, hits, _⟩ := leads _ _ _ hk
-    obtain ⟨⟨home, hh, same⟩, far⟩ := only watched m
+    obtain ⟨⟨home, hh, same⟩, far⟩ := only m a k watched hk
     rw [at' m, hits]
     constructor
     · intro own
       rw [own, hh] at he
       rw [← Option.some.inj he, same]
     · intro stay
-      exact apart_spec far (near m hk) (.head _) he hh (stay.trans same.symm)
+      exact far _ (.head _) _ _ he hh (stay.trans same.symm)
   · obtain ⟨e, he, hits', _⟩ := leads _ _ _ hk
     rw [at' m, hits', at' (m + 1)] at hits
-    exact apart_spec (only watched m).2 (near m hk) (near m (went (entry m) (run m)).1) he
-      (went (entry m) (run m)).2.1 hits
+    exact (only m a k watched hk).2 _ (mem_away (List.of_mem_zip (went (entry m) (run m)).1).2) _ _
+      he (went (entry m) (run m)).2.1 hits
 
 def Need.possible {α : Type} (actions : List α) : Need α → Bool
   | .again group => actions.any group

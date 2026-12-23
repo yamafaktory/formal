@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- `formal check` proves liveness under `Temporal.weak` and `Temporal.strong` without an agent, on a machine with at most 10,000 states. A property can mix them with `Temporal.fair`.
+- `formal check` proves liveness under `Temporal.weak` and `Temporal.strong` without an agent, on a machine with at most 10,000 states. A property can mix them with `Temporal.fair`. Lean gets at most 5 minutes to check such a proof, so a machine with many states and many actions can stay open.
 - Each release has a section in this file, and its release page shows the same text.
 
 ### Changed

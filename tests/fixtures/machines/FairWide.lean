@@ -22,4 +22,8 @@ def step (_ : State) : Action → State
 def resets : Prop :=
   Temporal.leadsTo init step (Temporal.fair .reset) (fun s => s.value = 1) (fun s => s.value = 0)
 
+def resets_when_it_can : Prop :=
+  Temporal.leadsTo init step (Temporal.weak init step (· = .reset)) (fun s => s.value = 1)
+    (fun s => s.value = 0)
+
 end FairWide
