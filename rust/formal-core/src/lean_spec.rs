@@ -801,7 +801,7 @@ end FormalRank"#;
 const RANK_MARK: &str = "formal-ranked";
 
 /// The most states a ranked proof covers. The kernel checks each state against each action.
-pub const RANKED_STATES: u32 = 2_000;
+pub const RANKED_STATES: u32 = 20_000;
 
 const IDLE: &str = "step";
 
@@ -1179,7 +1179,7 @@ fn braun(entries: &[String], at: &[usize]) -> String {
     let odd: Vec<usize> = rest.iter().step_by(2).copied().collect();
     let even: Vec<usize> = rest.iter().skip(1).step_by(2).copied().collect();
     format!(
-        "(.node {} {} {})",
+        "\n(.node {} {} {})",
         braun(entries, &odd),
         entries[*first],
         braun(entries, &even)
@@ -3985,7 +3985,6 @@ impl LeanSpec {
         let (machine, actions) = self.explored()?;
         let liveness = self.liveness_of(id)?;
         let fair = liveness.fair.get(ranking.fair)?;
-        let action = machine.action.as_ref()?;
         if ranking.entries.iter().any(|entry| names_code(entry)) {
             return None;
         }
@@ -4011,39 +4010,22 @@ impl LeanSpec {
                     Predicate::Term(_) => None,
                 }),
         );
-        let count = ranking.entries.len();
-        let order: Vec<usize> = (0..count).collect();
+        let order: Vec<usize> = (0..ranking.entries.len()).collect();
         let state = &machine.state;
-        let entry = format!("({name}.formal_table.get ({namespace}.init, 0, []) i)");
         let (projection, possible) = fair_terms(&liveness.fair, ranking.fair)?;
         lines.push(format!(
             "namespace {namespace}\n\
              theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
              set_option maxRecDepth 100000 in\n\
-             def {name}.formal_table : Temporal.Table ({state} × Nat × List Nat) :=\n  {}\n\
-             def {name}.formal_r (i : Nat) : {state} := {entry}.1\n\
-             def {name}.formal_rank (i : Nat) : Nat := {entry}.2.1\n\
-             def {name}.formal_next (i : Nat) (b : {action}) : Nat := {entry}.2.2.getD ({list}.idxOf b) 0\n\
-             theorem {name}.formal_closed : ∀ i, i < {count} → ∀ b ∈ {list},\n    \
-             {name}.formal_next i b < {count} ∧ step ({name}.formal_r i) b = {name}.formal_r ({name}.formal_next i b) := by\n  \
-             decide +kernel\n\
-             theorem {name}.formal_kept : ∀ i, i < {count} → ∀ b ∈ {list},\n    \
-             {start} ({name}.formal_r i) → ¬ {goal} ({name}.formal_r i) →\n    \
-             {goal} ({name}.formal_r ({name}.formal_next i b)) ∨\n    \
-             ({start} ({name}.formal_r ({name}.formal_next i b)) ∧ {name}.formal_rank ({name}.formal_next i b) ≤ {name}.formal_rank i) := by\n  \
-             decide +kernel\n\
-             theorem {name}.formal_helps : ∀ i, i < {count} →\n    \
-             {start} ({name}.formal_r i) → ¬ {goal} ({name}.formal_r i) →\n    \
-             {goal} ({name}.formal_r ({name}.formal_next i {fair})) ∨\n    \
-             ({start} ({name}.formal_r ({name}.formal_next i {fair})) ∧ {name}.formal_rank ({name}.formal_next i {fair}) < {name}.formal_rank i) := by\n  \
+             noncomputable def {name}.formal_table : Temporal.Table ({state} × Nat × List Nat) :=\n  {}\n\
+             theorem {name}.formal_checked : Temporal.checked init step (fun s => decide ({start} s))\n    \
+             (fun s => decide ({goal} s)) (fun b => decide (b = {fair})) {list} {name}.formal_table = true := by\n  \
              decide +kernel\n\
              theorem _root_.{id}.holds : _root_.{id} := by\n  \
              unfold _root_.{id}\n  \
-             exact {}(Temporal.leadsTo_of_ranks {fair} (fun _ h => {}) {possible} {count}\n    \
-             {id}.formal_r {id}.formal_next {id}.formal_rank ⟨by decide, rfl⟩\n    \
-             (fun i h b => {id}.formal_closed i h b ({id}.formal_complete b))\n    \
-             (fun i h b hp hq => {id}.formal_kept i h b ({id}.formal_complete b) hp hq)\n    \
-             (fun i h hp hq => {id}.formal_helps i h hp hq))\n\
+             exact {}(Temporal.leadsTo_of_checked {fair} (fun _ h => {}) {possible}\n    \
+             (fun b => decide (b = {fair})) (by simp) {list} {id}.formal_complete\n    \
+             {id}.formal_table {id}.formal_checked)\n\
              end {namespace}",
             braun(&ranking.entries, &order),
             match (&liveness.start, ranking.weakened) {
@@ -8039,7 +8021,7 @@ mod tests {
             .ranked_proof("Live.a_fair_reset_empties_it", &ranking)
             .expect("a proof");
         assert!(
-            proof.contains("Temporal.leadsTo_of_ranks Action.reset"),
+            proof.contains("Temporal.leadsTo_of_checked Action.reset"),
             "{proof}"
         );
         assert!(!proof.contains("leadsTo_of_everywhere"), "{proof}");
