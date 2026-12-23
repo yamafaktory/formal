@@ -79,8 +79,8 @@ use crate::{
 struct Proof {
     id: String,
     path: PathBuf,
-    found: bool,
-    shared: Vec<PathBuf>,
+    own: bool,
+    files: Vec<PathBuf>,
 }
 
 const INLINE_INPUTS: usize = 200;
@@ -221,7 +221,7 @@ fn check(
         .unwrap_or_default();
     let missing: Vec<String> = files
         .iter()
-        .filter(|proof| !proof.found || !proof.shared.is_empty())
+        .filter(|proof| !proof.own)
         .filter(|proof| !session.verified.contains_key(&proof.id))
         .map(|proof| proof.id.clone())
         .collect();
@@ -403,14 +403,17 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
         .iter()
         .filter(|(id, _)| work.contains(&id.as_str()))
         .filter(|(id, _)| session.refuted.iter().all(|refuted| refuted.id != *id))
-        .map(|(id, path)| Proof {
-            id: id.clone(),
-            found: path.is_file(),
-            path: path.clone(),
-            shared: Vec::new(),
+        .map(|(id, path)| {
+            let own = path.is_file();
+            Proof {
+                id: id.clone(),
+                path: path.clone(),
+                own,
+                files: own.then(|| path.clone()).into_iter().collect(),
+            }
         })
         .collect();
-    if proofs.iter().all(|proof| proof.found) {
+    if proofs.iter().all(|proof| proof.own) {
         return proofs;
     }
     let mut beside = proofs_beside(layout);
@@ -421,22 +424,21 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
     beside.sort_by_key(|(_, names)| {
         Reverse(names.iter().filter(|name| theorems.contains(name)).count())
     });
-    for proof in proofs.iter_mut().filter(|proof| !proof.found) {
+    for proof in proofs.iter_mut().filter(|proof| !proof.own) {
         let theorem = format!("{}.holds", proof.id);
-        proof.shared = beside
+        proof.files = beside
             .iter()
             .filter(|(_, names)| names.contains(&theorem))
             .map(|(path, _)| path.clone())
             .collect();
-        proof.found = !proof.shared.is_empty();
-        if let Some(path) = proof.shared.first() {
+        if let Some(path) = proof.files.first() {
             proof.path.clone_from(path);
         }
     }
     proofs
 }
 
-/// Check each proof that `files` found. A property that takes the file of another one tries the
+/// Check each proof that has a file. A property that takes the file of another one tries the
 /// next file that declares its theorem, until one holds.
 fn submit<V: Verifier>(
     session: &mut Session,
@@ -445,7 +447,10 @@ fn submit<V: Verifier>(
     files: &mut [Proof],
 ) -> Result<Vec<Outcome>, String> {
     let mut outcomes: Vec<Outcome> = Vec::new();
-    let mut round: Vec<&mut Proof> = files.iter_mut().filter(|proof| proof.found).collect();
+    let mut round: Vec<&mut Proof> = files
+        .iter_mut()
+        .filter(|proof| !proof.files.is_empty())
+        .collect();
     let mut turn = 0;
     while !round.is_empty() {
         let submitted: Vec<(String, String)> = round
@@ -465,7 +470,7 @@ fn submit<V: Verifier>(
         turn += 1;
         round.retain_mut(|proof| {
             let next = proof
-                .shared
+                .files
                 .get(turn)
                 .filter(|_| !session.verified.contains_key(&proof.id));
             next.is_some_and(|next| {
@@ -1150,12 +1155,13 @@ mod tests {
         }
     }
 
-    fn file(id: &str, found: bool) -> Proof {
+    fn file(id: &str, own: bool) -> Proof {
+        let path = PathBuf::from(format!("proofs/R/{}.lean", id.trim_start_matches("R.")));
         Proof {
             id: id.to_string(),
-            path: PathBuf::from(format!("proofs/R/{}.lean", id.trim_start_matches("R."))),
-            shared: Vec::new(),
-            found,
+            path: path.clone(),
+            own,
+            files: own.then_some(path).into_iter().collect(),
         }
     }
 
@@ -1667,8 +1673,8 @@ mod tests {
         let shared = |id: &str| Proof {
             id: id.to_string(),
             path: PathBuf::from("proofs/R/both.lean"),
-            found: true,
-            shared: Vec::new(),
+            own: false,
+            files: vec![PathBuf::from("proofs/R/both.lean")],
         };
         let mut failed =
             ["R.p", "R.q"].map(|id| Outcome::rejected(id, "", "type mismatch", "swap"));
@@ -1697,8 +1703,8 @@ mod tests {
         let shared = |id: &str| Proof {
             id: id.to_string(),
             path: PathBuf::from("proofs/R/both.lean"),
-            found: true,
-            shared: Vec::new(),
+            own: false,
+            files: vec![PathBuf::from("proofs/R/both.lean")],
         };
         let mut failed =
             ["R.o", "R.q", "R.p"].map(|id| Outcome::rejected(id, "", "type mismatch", ""));
@@ -1738,7 +1744,7 @@ mod tests {
         let files = proof_files(&session(&["R.p", "R.q", "R.r"]), &layout);
         let found: Vec<(&Path, bool)> = files
             .iter()
-            .map(|file| (file.path.as_path(), file.found))
+            .map(|file| (file.path.as_path(), !file.files.is_empty()))
             .collect();
         assert_eq!(
             found,
@@ -1770,7 +1776,7 @@ mod tests {
         let files = proof_files(&session, &layout);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].id, "R.p");
-        assert!(files[0].found);
+        assert!(files[0].own);
     }
 
     #[test]

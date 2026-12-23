@@ -322,16 +322,20 @@ mod recovery {
     #[derive(Default)]
     struct Recovering {
         seen: Shared<Vec<String>>,
+        refuses_again: bool,
     }
 
     impl Verifier for Recovering {
         fn recheck(
             &self,
             result: LeanResult,
-            _lean_code: &str,
+            lean_code: &str,
             _spec: Option<(&str, &[&str])>,
             _timeout: Option<Duration>,
         ) -> LeanResult {
+            if self.refuses_again && lean_code.contains("first |") {
+                return fail(RECHECK_FAILED, 1, 0, "");
+            }
             result
         }
 
@@ -359,6 +363,21 @@ mod recovery {
         ) -> Option<Vec<(String, LeanResult)>> {
             None
         }
+    }
+
+    #[test]
+    fn a_recovery_the_second_check_refuses_leaves_the_error_of_the_proof() {
+        let verifier = Recovering {
+            refuses_again: true,
+            ..Recovering::default()
+        };
+        let proof = Submission::new("p1", "theorem p1 : True := by\n  omega\n");
+        let outcome = Checker::new(&verifier, table())
+            .check_batch(&[proof], None)
+            .remove(0);
+        assert!(!outcome.verified() && !outcome.recovered);
+        assert_eq!(outcome.error, "unknown identifier 'foo'");
+        assert_eq!(outcome.line, Some(3));
     }
 
     #[derive(Default)]

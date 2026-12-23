@@ -123,8 +123,8 @@ used commit `0f56adfcfd21fa314432ddb4246bceb46e6ff935` and TLC 1.8.0.
 
 ## The full Raft of etcd
 
-`EtcdRaftFull.lean` is the first large specification. It is not one of the ten, and it has no result
-yet. [Issue 225](https://github.com/yamafaktory/formal/issues/225) tracks the work. `kept` leaves it
+`EtcdRaftFull.lean` is the first large specification. It is not one of the ten.
+[Issue 225](https://github.com/yamafaktory/formal/issues/225) tracks the work and its results. `kept` leaves it
 out until it has proofs. The model states the eight safety properties. It leaves out the ninth
 theorem, `CommitLiveness`.
 

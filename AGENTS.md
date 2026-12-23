@@ -152,9 +152,9 @@ Lean run: one file cannot hold the spec once per proof, so different proofs are 
 with the same text share one run (`by_proof`), which ends with a `#formal_holds` for each, and the second
 Lean confirms each. An error on a line of the proof is then the error of each property. A failure of the
 second check, and an error on no line of the proof that names the theorem of one property, send each
-through a run of its own (`needs_each_alone`). `formal check` gives a property without a file the first file in
-`proofs/<Namespace>/` that declares its theorem (`proof_files`). It tries the next such file when that
-proof fails, and then its own tactics (`submit`).
+through a run of its own (`needs_each_alone`). `formal check` gives a property without a file a file in
+`proofs/<Namespace>/` that declares its theorem, first the one that declares the most open theorems
+(`proof_files`). It tries the next such file when that proof fails, and then its own tactics (`submit`).
 `Checker::check_all_against` runs their first checks in parallel instead, on `Runner::lanes`
 threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Then a proof that
 failed goes through the recovery chain alone, in the order asked, so its tactics never share the

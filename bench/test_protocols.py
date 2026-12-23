@@ -72,6 +72,9 @@ def test_only_pauses_in_a_row_count_towards_the_most(attend, monkeypatch):
     ("said", "waits"),
     [
         ("You've hit your 5-hour limit · resets 9:30am", True),
+        ("You've reached your Fable limit for this week", True),
+        ("You've hit your monthly spend limit", False),
+        ("Unable to connect to API (ECONNRESET)", True),
         ("API Error: 529 overloaded_error", True),
         ("input length and max_tokens exceed context limit", False),
     ],
@@ -84,3 +87,17 @@ def test_a_stop_during_a_pause_starts_no_agent(attend, monkeypatch):
     monkeypatch.setattr(protocols.STOPPED, "wait", lambda seconds: True)
     with pytest.raises(InterruptedError):
         attend([ended("You've hit your 5-hour limit", error=True)], [])
+
+
+def test_a_part_that_worked_before_its_limit_starts_the_count_again(attend, monkeypatch):
+    monkeypatch.setattr(protocols, "MOST_PAUSES", 1)
+    limit = ended("You've hit your 5-hour limit", error=True, seconds=120.0)
+    _, parts, slept = attend([limit, limit, ended("done")], [[]])
+    assert parts == 3 and len(slept) == 2
+
+
+def test_a_stop_between_two_parts_starts_no_agent(attend, monkeypatch):
+    stops = iter([False, False, True])
+    monkeypatch.setattr(protocols.STOPPED, "is_set", lambda: next(stops))
+    with pytest.raises(InterruptedError):
+        attend([ended("done")], [["M.p"]])

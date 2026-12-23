@@ -39,7 +39,11 @@ AGENT_MINUTES = 40
 PAUSE = 15 * 60
 MOST_PAUSES = 40
 MOST_PARTS = 30
-WAITED_OUT = r"hit your .*limit|usage limit|rate.?limit|overloaded|API Error: 5\d\d|connection error"
+WAITED_OUT = (
+    r"(hit|reached) your (?!.*spend).*limit|usage limit|rate.?limit|overloaded|API Error: 5\d\d|connection error"
+    r"|unable to connect"
+)
+REFUSED_WITHIN = 60
 STOPPED = threading.Event()
 
 PROMPT = """\
@@ -120,6 +124,8 @@ def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -
     finished = 0
     left = arguments.minutes * 60.0
     while left > 0:
+        if STOPPED.is_set():
+            raise InterruptedError(name)
         started = any((run / "agent" / "home" / ".claude").rglob(f"{session}.jsonl"))
         argv = [
             *bench.agent_sandbox(run, "formal"), bench.CLAUDE, "-p", say if started else prompt,
@@ -134,7 +140,7 @@ def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -
         if outcome.timed_out:
             break
         if outcome.returncode != 0 or bench.usage(outcome.output)["error"]:
-            pauses += 1
+            pauses = 1 if outcome.seconds > REFUSED_WITHIN else pauses + 1
             if pauses > MOST_PAUSES or not can_wait_out(outcome.output):
                 break
             print(f"{name}: the service refuses the agent, which goes on in {PAUSE // 60} minutes", flush=True)
@@ -195,8 +201,9 @@ def main() -> None:
         left = [name for run in runs for name in run.result()]
     except KeyboardInterrupt:
         STOPPED.set()
+        pool.shutdown(wait=False, cancel_futures=True)
         bench.stop_all()
-        pool.shutdown(cancel_futures=True)
+        pool.shutdown()
         sys.exit("interrupted: the runs in progress are stopped and not recorded")
     pool.shutdown()
     if arguments.arm == "kept" and left:

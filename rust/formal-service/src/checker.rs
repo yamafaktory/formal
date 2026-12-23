@@ -805,18 +805,26 @@ impl<'a, V: Verifier> Checker<'a, V> {
         submissions: &[Submission],
         timeout: Option<Duration>,
     ) -> Vec<Outcome> {
-        let groups = by_proof(submissions);
-        let firsts = in_parallel(&groups, self.verifier.lanes(), |group| {
+        let mut outcomes = self.settle_groups(spec, &by_proof(submissions), timeout);
+        in_order(&mut outcomes, submissions);
+        outcomes
+    }
+
+    fn settle_groups(
+        &self,
+        spec: &LeanSpec,
+        groups: &[Vec<&Submission>],
+        timeout: Option<Duration>,
+    ) -> Vec<Outcome> {
+        let firsts = in_parallel(groups, self.verifier.lanes(), |group| {
             let composing = composing(self.verifier, spec, group);
             Checker::new(&composing, self.table).first(group[0], timeout)
         });
-        let mut outcomes: Vec<Outcome> = groups
+        groups
             .iter()
             .zip(firsts)
             .flat_map(|(group, first)| self.settle_group(spec, group, first, timeout))
-            .collect();
-        in_order(&mut outcomes, submissions);
-        outcomes
+            .collect()
     }
 
     fn settle_group(
@@ -830,17 +838,8 @@ impl<'a, V: Verifier> Checker<'a, V> {
             && group.len() > 1
             && needs_each_alone(result, group)
         {
-            let firsts = in_parallel(group, self.verifier.lanes(), |submission| {
-                let composing = composing(self.verifier, spec, &[submission]);
-                Checker::new(&composing, self.table).first(submission, timeout)
-            });
-            return group
-                .iter()
-                .zip(firsts)
-                .flat_map(|(submission, first)| {
-                    self.settle_group(spec, &[*submission], first, timeout)
-                })
-                .collect();
+            let alone: Vec<Vec<&Submission>> = group.iter().map(|one| vec![*one]).collect();
+            return self.settle_groups(spec, &alone, timeout);
         }
         let composing = composing(self.verifier, spec, group);
         let outcome = Checker::new(&composing, self.table).settle(group[0], first, timeout);
@@ -1579,11 +1578,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
             && let Some((code, recovered_result)) =
                 self.recover(&submission.id, &lean_code, started_at)
         {
-            lean_code = code;
-            result = self
+            let again = self
                 .verifier
-                .recheck(recovered_result, &lean_code, None, timeout);
-            recovered = true;
+                .recheck(recovered_result, &code, None, timeout);
+            if again.success {
+                (lean_code, result, recovered) = (code, again, true);
+            }
         }
         let result = confirmed(result, &lean_code);
         self.to_outcome(&submission.id, &lean_code, &result, recovered)
