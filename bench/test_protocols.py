@@ -76,6 +76,7 @@ def test_only_pauses_in_a_row_count_towards_the_most(attend, monkeypatch):
         ("You've hit your monthly spend limit", False),
         ("Unable to connect to API (ECONNRESET)", True),
         ("API Error: 529 overloaded_error", True),
+        ("Failed to authenticate: OAuth session expired and could not be refreshed", True),
         ("input length and max_tokens exceed context limit", False),
     ],
 )

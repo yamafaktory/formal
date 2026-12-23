@@ -3013,6 +3013,22 @@ fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
 }
 
 #[test]
+fn the_learner_lists_the_shapes_of_a_wide_state() {
+    let Some(runner) = runner() else { return };
+    let listed = |kinds: &str| {
+        let code = format!(
+            "import FormalLearn\n#eval ({kinds}).map fun n =>\n  \
+             (FormalLearn.shapes (Array.replicate n 2) (Array.replicate n false) 5).size\n"
+        );
+        let result = runner.verify(&code, Some(Duration::from_secs(30)));
+        assert!(result.success, "{:?}", result.errors);
+        result.printed()
+    };
+    assert_eq!(listed("[4, 12]"), ["[66, 5096]"]);
+    assert_eq!(listed("[28, 60, 200]"), ["[4467, 1891, 201]"]);
+}
+
+#[test]
 fn a_run_ends_when_its_caller_no_longer_needs_the_answer() {
     let Some(runner) = runner() else {
         return;

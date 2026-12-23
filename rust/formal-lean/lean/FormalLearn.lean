@@ -121,11 +121,24 @@ def Shape.images (small big : Shape) : List (Array Nat) :=
       acc.flatMap fun t => (pick n k ordered).map fun u => t ++ u.map (start + ·)) [#[]]
   else []
 
-def shapes (most : Array Nat) (ordered : Array Bool) (total : Nat) : Array Shape :=
+def shapesUpTo (most : Array Nat) (ordered : Array Bool) (total : Nat) : Array Shape :=
   let all := most.foldl (fun acc k => acc.flatMap fun c =>
-    (List.range (k + 1)).map fun n => c.push n) [#[]]
-  let all := (all.map fun c => Shape.mk c ordered).filter fun h => h.vars ≤ total
+    let left := total - c.foldl (· + ·) 0
+    (List.range (min k left + 1)).map fun n => c.push n) [#[]]
+  let all := all.map fun c => Shape.mk c ordered
   ((List.range (total + 1)).flatMap fun n => all.filter fun h => h.vars == n).toArray
+
+def mostShapes : Nat := 5200
+
+/-- The shapes of at most `total` variables, or of fewer when these are too many. -/
+def shapes (most : Array Nat) (ordered : Array Bool) (total : Nat) : Array Shape := Id.run do
+  let mut found := shapesUpTo most ordered 0
+  for n in [1:total + 1] do
+    if found.size * most.size > 20 * mostShapes then break
+    let more := shapesUpTo most ordered n
+    if more.size > mostShapes then break
+    found := more
+  return found
 
 structure Lang (σ : Type) where
   shapes : Array Shape
