@@ -2,7 +2,8 @@
 
 [TLAPS-Bench](https://github.com/specular-org/TLAPS-Bench) collects TLA+ specifications of protocols
 and systems, with the theorems they must satisfy. This folder holds Lean models of ten smaller ones and
-of [etcd's full Raft](#the-full-raft-of-etcd), and what **formal** proves about each one, alone and with
+of three larger ones: [etcd's full Raft](#the-full-raft-of-etcd), [HashiCorp's](#hashicorps-raft) and
+[Ivy's TLB shootdown](#ivys-tlb-shootdown). It also holds what **formal** proves about each one, alone and with
 an agent.
 
 ## Results of the ten
@@ -38,7 +39,7 @@ an agent.
 ## What the results do not say
 
 - These are ten of the smaller specifications, with at most about 210 lines of model each. The
-  benchmark also holds much larger ones. A section below covers one of them, etcd's Raft. InVeil reports all 92 tasks of the benchmark that hold, so
+  benchmark also holds much larger ones. The sections below cover three of them. InVeil reports all 92 tasks of the benchmark that hold, so
   this table does not compare the two tools.
 - Claude wrote the Lean models from the TLA+ text, and Claude also ran as the agent. The comparison with
   TLC below is what holds the models to the originals, and it covers small instances only.
@@ -116,7 +117,7 @@ uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the 
 To check the assumptions of `Sailfish`, give Lean the model and then the proof:
 `cat bench/protocols/Sailfish.lean bench/protocols/SailfishQuorums.lean | lean --stdin`.
 
-Without `--only`, `kept` also covers `EtcdRaftFull` and `HashicorpRaft`, and `alone` and `agent` do not. `kept` fails when a
+Without `--only`, `kept` also covers `EtcdRaftFull`, `HashicorpRaft` and `IvyTlb`, and `alone` and `agent` do not. `kept` fails when a
 property has no proof left. Each record names the version of **formal**, the version
 of Claude Code and the commit. The records behind the table do not, because the script did not write
 them yet. `agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
@@ -225,6 +226,55 @@ We planted nine mistakes in the Lean model to test the script, and it found seve
 wrong index for the committed voters after a truncation, and a next index that can reach 0. This run never
 reaches a state where they matter, so we compared those lines by reading.
 
+## Ivy's TLB shootdown
+
+`IvyTlb.lean` is a protocol that keeps the address caches of processors in step. A processor that changes a
+page map tells each other processor that uses this map. It waits until none of them reads the map. The
+model has 28 actions and two properties:
+
+- `no_error`: no processor uses a stale cache entry, and no lock is taken or released out of turn.
+- `non_starvation`: each processor comes back to its main check, or to the end of its own refresh, again
+  and again. This needs weak fairness for each processor, and strong fairness for three actions that wait
+  for a lock.
+
+Alone, **formal** proves neither in 87 s, and refutes neither. An agent with **formal** proved both, in one
+run from scratch:
+
+| | Agent time | Cost | Main model |
+|---|---|---|---|
+| **formal** 3.18.0 | 26 min | $5.60 | Claude Opus 5.6, maximum effort, no helper agents |
+| InVeil, from its paper | 1 h 10 min | $19.52 | Claude Opus 5.5, maximum effort, with helper agents |
+| TLAPS harness, from the same paper | 3 h 52 min | $48.80 | Claude Opus 5.5, maximum effort |
+
+The proofs hold for any number of processors and page maps. `proofs/IvyTlb/properties.lean` is the proof as
+the agent wrote it. **formal** checks it from an empty cache in 52 s.
+
+The limits of the comparison for etcd hold here too: a newer language model, another machine, and a
+model that existed before the run. The sandbox does not block the network. We searched the agent's 65
+commands for network tools and for the TLA+ files, and found none.
+
+The run found a fault in **formal**. con-ron, the second kernel, declined a correct proof of `no_error`
+on its own. The agent worked around it with both theorems in one file, and the comment at the top of the
+proof says so. Version 3.18.1 fixes the fault, so the two theorems no longer need one file.
+
+These parts differ from the TLA+ text, and none changes what the protocol can do:
+
+- Processors, page maps and page entries are numbers. An action `start` chooses once which processors and
+  maps exist, and the values that `Init` leaves open.
+- `non_starvation` starts after `start`. It assumes what the TLA+ text assumes of the constants: at least one
+  processor and one map exist, and the first values are among them.
+- The set of processors that an initiator still has to visit is a list of the processors that booted.
+
+`protocols_tlc.py` compares `IvyTlbSmall.lean` with TLC, for two processors, two maps and two entries. The
+first maps, entries and processors are fixed there. Both reach 218,233 states on 110 levels, with the same
+number at each level. We planted twelve mistakes in the Lean model, and the comparison found eleven, on the
+first 60 levels. The twelfth lets the responder wait for its action lock. That lock is always free at this
+point, so the mistake changes no state.
+
+The comparison covers states, not fairness. TLC also checked `NonStarvation` on the TLA+ text. It holds for two
+processors, one map and two entries, and for two of each. With three processors, one map and one
+entry, TLC gave no answer within 25 minutes.
+
 ## How the ten were chosen
 
 We chose them before the first run, by three rules: an MIT licence, a state machine, and at most
@@ -252,6 +302,10 @@ section lists. TLAPS-Bench adapted that file from the
 [Specula case studies](https://github.com/specular-org/specula-case-studies/tree/8885d2c0687d1e197f261585919718a035ce4464/systems/hashicorp-raft).
 That repository states no licence, as of 23 December 2026. The case study follows a fork of
 [hashicorp/raft](https://github.com/hashicorp/raft), and no code of it is here.
+
+`IvyTlb.lean` follows `ivy_examples_tlb.tla` of TLAPS-Bench, which translates `tlb.ivy` of
+[Ivy](https://github.com/kenmcmil/ivy). We rewrote it in Lean and changed what its section lists. The
+original is Copyright (c) Microsoft Corporation, under the MIT licence, in `LICENSE`.
 
 Papers:
 

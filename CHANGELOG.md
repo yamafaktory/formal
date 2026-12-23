@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.19.1
+
+### Added
+
+- The benchmark holds the model and the proofs of Ivy's TLB shootdown, a protocol of TLAPS-Bench. **formal** itself does not change.
+
 ## 3.19.0
 
 ### Added
