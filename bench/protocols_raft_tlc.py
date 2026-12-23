@@ -78,6 +78,17 @@ T = [
     ("StepDownToFollower", 3),
     ("Timeout", 1),
     ("Restart", 2),
+    ("Timeout", 3),
+    ("RequestVote", 3, 3),
+    ("RequestVote", 3, 2),
+    ("Ready", 3),
+    r(RP, 3, 3, 3),
+    r(RQ, 3, 2, 3),
+    r(RQ, 3, 2, 3),
+    ("Ready", 2),
+    r(RP, 2, 3, 3),
+    ("BecomeLeader", 3),
+    ("AppendEntriesToSelf", 3),
 ]
 
 
@@ -121,13 +132,64 @@ def lean(a):
     )
 
 
+FIRST = r"""
+Sum(op(_), S) == MapThenSumSet(op, S)
+Who(x) == IF x = Nil THEN 0 ELSE x
+Bit(b) == IF b THEN 1 ELSE 0
+Role(x) == CASE x = Follower -> 0 [] x = Candidate -> 1 [] x = Leader -> 2
+"""
+LAST = r"""
+Post(m) == Body(m) + 19 * m.msource + 23 * m.mdest + 29 * m.mterm
+Mail(bag) == Sum(LAMBDA m : bag[m] * Post(m), DOMAIN bag)
+Events(E) == Sum(LAMBDA e : 31 * e.server + 37 * e.term + 41 * Entries(e.entries), E)
+Histories == 2 * Events(commitHistory) + 3 * Events(electionHistory)
+Servers == Sum(LAMBDA i : (2 * i + 1) * One(i), Server)
+"""
+SUMS = """
+def sum (l : List Nat) : Nat := l.foldl (· + ·) 0
+def bit (b : Bool) : Nat := if b then 1 else 0
+def who (x : Option Server) : Nat := match x with | some j => j + 1 | none => 0
+def roleD : Role → Nat | .follower => 0 | .candidate => 1 | .leader => 2
+"""
+
+
+def counted(module: str, digest: str, script: list, tla, depth: int) -> str:
+    cuts = (len(script) + 1) * 10
+    cases = " [] ".join(f"pc={k} -> {tla(a)}" for k, a in enumerate(script))
+    return f"""---- MODULE Count ----
+EXTENDS {module}, TLC, FiniteSetsExt
+{FIRST}{digest}
+VARIABLES pc, free
+ASSUME \\A i \\in 1000..6000 : TLCSet(i,0)
+CInit == Init /\\ pc=0 /\\ free=0
+Trace == pc<{len(script)} /\\ free=0 /\\ (CASE {cases}) /\\ protocolVars' # protocolVars /\\ RecordEvents /\\ pc'=pc+1 /\\ free'=0
+Free == free<{depth} /\\ Next /\\ protocolVars' # protocolVars /\\ free'=free+1 /\\ pc'=pc
+CNext == Trace \\/ Free
+Seen == LET k==1000+pc*10+free IN TLCSet(k,TLCGet(k)+1) /\\ TLCSet(k+2500,(TLCGet(k+2500)+Digest) % 1000003)
+Done == PrintT(<<"LEVELS",[i \\in 1..{2 * cuts} |-> TLCGet(IF i <= {cuts} THEN 999+i ELSE 3499+i-{cuts})]>>)
+====
+"""
+
+
+def levels(folder: Path, jars: list[Path], constants: str, cuts: int, depth: int) -> list[list[list[int]]]:
+    names = ["Follower", "Candidate", "Leader", "Nil", "ValueEntry", "ConfigEntry", RQ, RP, AQ, AP]
+    (folder / "Count.cfg").write_text(
+        constants
+        + "".join(f"CONSTANT {n}={n}\n" for n in names)
+        + "INIT CInit\nNEXT CNext\nINVARIANT Seen\nCHECK_DEADLOCK FALSE\nPOSTCONDITION Done\n"
+    )
+    c = [int(x) for x in printed(folder, jars)]
+    half = len(c) // 2
+    return [[[c[k * 10 + at], c[half + k * 10 + at]] for at in range(depth + 1)] for k in range(cuts)]
+
+
 def printed(folder: Path, jars: list[Path]) -> list[str]:
     command = ["java", "-Xmx12g", "-cp", ":".join(map(str, jars)), "tlc2.TLC", "-workers", "1"]
     command += ["-config", "Count.cfg", "Count.tla"]
     output = subprocess.run(command, cwd=folder, capture_output=True, text=True).stdout
     levels = re.search(r'"LEVELS",\s*<<(.*?)>>', output, re.S)
     if not levels or "Error:" in output:
-        sys.exit("TLC\n" + output[-3000:])
+        sys.exit("TLC\n" + output[output.find("Error:") :][:3000])
     return levels[1].split(",")
 
 
@@ -144,7 +206,7 @@ def walked(program: str, lean: Path, folder: Path) -> list[list]:
     return [json.loads(line) for line in ran.stdout.splitlines()]
 
 
-def compared(run_tlc, run_lean, script: list, size) -> None:
+def compared(run_tlc, run_lean, script: list) -> None:
     parser = argparse.ArgumentParser(description="Compare a Lean model of Raft with TLC.")
     parser.add_argument("tlaps_bench", type=Path, help="a clone of TLAPS-Bench")
     parser.add_argument("tla2tools", type=Path, help="tla2tools.jar")
@@ -165,34 +227,34 @@ def compared(run_tlc, run_lean, script: list, size) -> None:
         print(f"after step {at}: TLC {tlc[at]}, Lean {lean[at]}")
     if differ or len(tlc) != len(lean):
         sys.exit(1)
-    print(f"{sum(map(size, lean))} states after {len(lean)} cuts of the run, same as TLC")
+    print(f"{sum(count for walk in lean for count, _ in walk)} states after {len(lean)} cuts of the run, same as TLC")
 
 
-def run_tlc(bench: Path, jars: list[Path], L: int, W: Path) -> list[list[int]]:
+DIGEST = (
+    r"""
+Entries(e) == Sum(LAMBDA k : k * (7 * e[k].term + 3 + e[k].value.val), 1..Len(e))
+Sort(m) == CASE m.msubtype = "app" -> 0 [] m.msubtype = "heartbeat" -> 1 [] m.msubtype = "snapshot" -> 2
+Body(m) == CASE m.mtype = RequestVoteRequest -> 100 + 5 * m.mlastLogTerm + 7 * m.mlastLogIndex
+  [] m.mtype = RequestVoteResponse -> 200 + 5 * Bit(m.mvoteGranted)
+  [] m.mtype = AppendEntriesRequest -> 300 + 5 * Sort(m) + 7 * m.mprevLogIndex + 11 * m.mprevLogTerm
+       + 13 * Entries(m.mentries) + 17 * m.mcommitIndex
+  [] m.mtype = AppendEntriesResponse -> 400 + 5 * Sort(m) + 7 * Bit(m.msuccess) + 11 * m.mmatchIndex
+Pair(i, j) == matchIndex[i][j] + 3 * Bit(j \in votesResponded[i]) + 5 * Bit(j \in votesGranted[i])
+Saved(d) == d.currentTerm + 3 * Who(d.votedFor) + 5 * Entries(d.logEntries) + 7 * d.commitIndex
+One(i) == currentTerm[i] + 2 * Who(votedFor[i]) + 3 * Role(state[i]) + 5 * Entries(log[i])
+  + 7 * commitIndex[i] + 11 * Saved(durableState[i]) + 43 * Sum(LAMBDA j : (2 * j + 1) * Pair(i, j), Server)
+"""
+    + LAST
+    + "Digest == Mail(messages) + 5 * Mail(pendingMessages) + Histories + Servers"
+)
+
+
+def run_tlc(bench: Path, jars: list[Path], L: int, W: Path) -> list[list[list[int]]]:
     d = W / "tla"
     d.mkdir()
     shutil.copy(bench / "benchmark/proof-from-scratch-module/etcd_raft/etcd_raftModel.tla", d)
-    cases = " [] ".join(f"pc={k} -> {tla(a)}" for k, a in enumerate(T))
-    (d / "Count.tla").write_text(f"""---- MODULE Count ----
-EXTENDS etcd_raftModel
-VARIABLES pc, free
-ASSUME \\A i \\in 1000..2000 : TLCSet(i,0)
-CInit == Init /\\ pc=0 /\\ free=0
-Trace == pc<{len(T)} /\\ free=0 /\\ (CASE {cases}) /\\ protocolVars' # protocolVars /\\ RecordEvents /\\ pc'=pc+1 /\\ free'=0
-Free == free<{L} /\\ Next /\\ protocolVars' # protocolVars /\\ free'=free+1 /\\ pc'=pc
-CNext == Trace \\/ Free
-Seen == LET k==1000+pc*10+free IN TLCSet(k,TLCGet(k)+1)
-Done == PrintT(<<"LEVELS",[i \\in 1..{(len(T) + 1) * 10} |-> TLCGet(999+i)]>>)
-====
-""")
-    names = ["Follower", "Candidate", "Leader", "Nil", "ValueEntry", "ConfigEntry", RQ, RP, AQ, AP]
-    (d / "Count.cfg").write_text(
-        "CONSTANT Server={1,2,3}\nCONSTANT InitServer={1,2,3}\n"
-        + "".join(f"CONSTANT {n}={n}\n" for n in names)
-        + "INIT CInit\nNEXT CNext\nINVARIANT Seen\nCHECK_DEADLOCK FALSE\nPOSTCONDITION Done\n"
-    )
-    c = [int(x) for x in printed(d, jars)]
-    return [c[k * 10 : k * 10 + L + 1] for k in range(len(T) + 1)]
+    (d / "Count.tla").write_text(counted("etcd_raftModel", DIGEST, T, tla, L))
+    return levels(d, jars, "CONSTANT Server={1,2,3}\nCONSTANT InitServer={1,2,3}\n", len(T) + 1, L)
 
 
 def small():
@@ -243,7 +305,7 @@ def record (s t : State) : State :=
     return s[:a] + "end EtcdRaftFullSmall\n"
 
 
-def run_lean(LEAN: Path, L: int, W: Path) -> list[list[int]]:
+def run_lean(LEAN: Path, L: int, W: Path) -> list[list[list[int]]]:
     prog = (
         "import Std.Data.HashSet\n"
         + small()
@@ -274,6 +336,22 @@ def freeze (s : State) : State :=
     matched := fun i j => ma[3 * i + j]! }}
 def bag (b : Bag) : List String := (b.map fun m => (repr m).pretty 100000).mergeSort (· ≤ ·)
 def key (s : State) : String := (repr (bag s.messages, bag s.pending, three.map s.term, three.map s.role, three.map s.vote, three.map s.log, three.map s.commit, three.map (fun i => (three.map (s.responded i), three.map (s.granted i), three.map (s.matched i))), three.map s.durable, (s.committed.map fun e => (repr e).pretty 100000).mergeSort (· ≤ ·), (s.elected.map fun e => (repr e).pretty 100000).mergeSort (· ≤ ·))).pretty 100000
+{SUMS}
+def entriesD (l : List Entry) : Nat := sum ((List.range l.length).map fun k => match (l[k]? : Option Entry) with
+  | some e => (k + 1) * (7 * e.term + 3 + e.value) | none => 0)
+def sortD : Kind → Nat | .app => 0 | .heartbeat => 1 | .snapshot => 2
+def bodyD : Body → Nat
+  | .voteRequest t i => 100 + 5 * t + 7 * i
+  | .voteResponse g => 200 + 5 * bit g
+  | .appendRequest k p pt e c => 300 + 5 * sortD k + 7 * p + 11 * pt + 13 * entriesD e + 17 * c
+  | .appendResponse k ok i => 400 + 5 * sortD k + 7 * bit ok + 11 * i
+def mailD (b : Bag) : Nat := sum (b.map fun m => bodyD m.body + 19 * (m.source + 1) + 23 * (m.dest + 1) + 29 * m.term)
+def eventsD (l : List Event) : Nat := sum (l.map fun e => 31 * (e.server + 1) + 37 * e.term + 41 * entriesD e.entries)
+def digest (s : State) : Nat :=
+  mailD s.messages + 5 * mailD s.pending + 2 * eventsD s.committed + 3 * eventsD s.elected + sum (three.map fun i => (2 * i + 3) * (
+    s.term i + 2 * who (s.vote i) + 3 * roleD (s.role i) + 5 * entriesD (s.log i) + 7 * s.commit i +
+    11 * ((s.durable i).term + 3 * who (s.durable i).vote + 5 * entriesD (s.durable i).log + 7 * (s.durable i).commit) +
+    43 * sum (three.map fun j => (2 * j + 3) * (s.matched i j + 3 * bit (s.responded i j) + 5 * bit (s.granted i j)))))
 def kindOf : Body → Nat | .voteRequest .. => 0 | .voteResponse .. => 1 | .appendRequest .. => 2 | .appendResponse .. => 3
 def pick (s : State) (k a b t : Nat) : Option Action :=
   (s.messages.find? fun m => kindOf m.body = k ∧ m.source = a ∧ m.dest = b ∧ m.term = t).map .receive
@@ -283,9 +361,9 @@ def actions (s : State) : List Action :=
       (List.range ((s.log i).length + 2)).flatMap fun a => (List.range ((s.log i).length + 2)).map (.appendEntries i j a)) ++
   s.messages.eraseDups.flatMap fun m => [.receive m, .duplicate m, .drop m]
 def trace : List (State → Option Action) := [{", ".join(map(lean, T))}]
-def out (l : Nat) (s0 : State) : List Nat := Id.run do
+def out (l : Nat) (s0 : State) : List (List Nat) := Id.run do
   let mut front := #[s0]
-  let mut r := [1]
+  let mut r := [[1, digest s0 % 1000003]]
   for _ in [0:l] do
     let mut seen : Std.HashSet String := {{}}
     let mut next := #[]
@@ -298,7 +376,7 @@ def out (l : Nat) (s0 : State) : List Nat := Id.run do
           seen := seen.insert k
           next := next.push t
     front := next
-    r := r ++ [next.size]
+    r := r ++ [[next.size, next.foldl (fun n t => (n + digest t) % 1000003) 0]]
   return r
 end EtcdRaftFullSmall
 open EtcdRaftFullSmall in
@@ -321,4 +399,4 @@ def main : IO Unit := do
 
 
 if __name__ == "__main__":
-    compared(run_tlc, run_lean, T, sum)
+    compared(run_tlc, run_lean, T)

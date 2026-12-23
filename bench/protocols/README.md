@@ -164,21 +164,45 @@ These parts differ from the TLA+ text, and none changes what the protocol can do
 - The numeric length of the durable log is left out, because it is always the length of the saved log.
 - An append request whose entries are already there takes one branch. In TLA+ a second one changes nothing.
 
-`protocols_raft_tlc.py` compares the model with TLC. Both follow one run of 58 steps, with two
+`protocols_raft_tlc.py` compares the model with TLC. Both follow one run of 69 steps, with three
 elections, a log conflict, a commit, a snapshot and restarts. After each step, both take every
-possible next step, and the script compares how many states they reach. It needs
-`CommunityModules-deps.jar` too. At depth 3, both reach 264,846 states.
+possible next step. The script compares how many states they reach, and a sum over the contents of
+these states. It needs `CommunityModules-deps.jar` too. At depth 2, both reach 26,206 states.
 
 ```sh
 uv run bench/protocols_raft_tlc.py <TLAPS-Bench> <tla2tools.jar> <CommunityModules-deps.jar> --lean <lean of the toolchain>
 uv run bench/protocols.py agent --only EtcdRaftFull --minutes 720 --model claude-opus-5-6 --effort max --work <a folder on disk>
 ```
 
-The count compares numbers of states and not the states. It uses a cluster of three, and it does not
-check the properties. We compared those with the original by reading.
+Two different sets of states can still have the same number and the same sum, but this is unlikely. The
+script uses a cluster of three, and it does not check the properties. We compared those with the original
+by reading. We planted nine mistakes in the Lean model to test the script, and it found six. This run does
+not reach the states where the other three matter, so we compared those lines by reading too.
 
 An agent that runs out of usage waits and goes on in the same session, and the wait is not counted.
 An agent that stops with a property still open is told so, and goes on until its time ends.
+
+## HashiCorp's Raft
+
+`HashicorpRaft.lean` is the second large specification, with six safety properties. It adds what the
+model of etcd leaves out: a leader changes the set of voters, one server at a time. A server also saves
+a vote in two steps, a disk can stall, and a leader steps down when its lease ends.
+
+RESULT_PLACEHOLDER
+
+These parts differ from the TLA+ text, and none changes what the protocol can do:
+- The servers are all numbers, and an action `start` sets the size of the cluster once.
+- A client value is a number.
+- A set of voters is a list in order, so two equal sets are one value.
+- `DropStaleMessage` has no action of its own, because `lose` can remove any message.
+- The action `refuseVote` is the first branch of `HandleRequestVoteRequest`, where a follower may refuse.
+
+`protocols_hashicorp_tlc.py` compares the model with TLC, with the same arguments as the script above. Its
+run has 82 steps. It changes the voters five times, and a leader removes itself. At depth 2, both reach 14,823 states.
+
+We planted nine mistakes in the Lean model to test the script, and it found seven. The other two are a
+wrong index for the committed voters after a truncation, and a next index that can reach 0. This run never
+reaches a state where they matter, so we compared those lines by reading.
 
 ## How the ten were chosen
 
@@ -201,6 +225,9 @@ the section on the model lists. The original is Copyright 2024 The etcd Authors,
 License 2.0, in `LICENSE-Apache-2.0`. It builds on a specification of Raft that is Copyright 2014
 Diego Ongaro, 2015 Brandon Amos and Huanchen Zhang, 2016 Daniel Ricketts, 2021 George Pîrlea and
 Darius Foo, under the Creative Commons Attribution 4.0 licence, in `LICENSE-CC-BY-4.0`.
+
+`HashicorpRaft.lean` follows `HashicorpRaftRuntime.tla`. TLAPS-Bench adapted it from a model in the
+[Specula case studies](https://github.com/specula-org/specula-case-studies).
 
 Papers:
 

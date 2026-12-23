@@ -4,10 +4,9 @@
 import shutil
 from pathlib import Path
 
-from protocols_raft_tlc import compared, printed, walked
+from protocols_raft_tlc import AP, AQ, LAST, RP, RQ, SUMS, compared, counted, levels, walked
 
 MODEL = Path(__file__).resolve().parent / "protocols" / "HashicorpRaft.lean"
-RQ, RP, AQ, AP = "RequestVoteRequest", "RequestVoteResponse", "AppendEntriesRequest", "AppendEntriesResponse"
 
 
 def r(t, s, d, n, x=None):
@@ -129,52 +128,37 @@ def lean(a):
     return "fun _ => some (." + N[a[0]] + " " + " ".join(str(x - 1) for x in a[1:]) + ")"
 
 
+DIGEST = (
+    r"""
+Members(S) == Sum(LAMBDA x : 2^x, S)
+Entry(e) == 7 * e.term + (IF e.type = ConfigEntry THEN 11 * Members(e.config) ELSE 3)
+Entries(e) == Sum(LAMBDA k : k * Entry(e[k]), 1..Len(e))
+Heart(m) == Bit(m.msubtype = "heartbeat")
+Body(m) == CASE m.mtype = RequestVoteRequest -> 100 + 5 * m.mlastLogTerm + 7 * m.mlastLogIndex
+  [] m.mtype = RequestVoteResponse -> 200 + 5 * Bit(m.mvoteGranted)
+  [] m.mtype = AppendEntriesRequest -> 300 + 5 * Heart(m) + 7 * m.mprevLogIndex + 11 * m.mprevLogTerm
+       + 13 * Entries(m.mentries) + 17 * m.mcommitIndex
+  [] m.mtype = AppendEntriesResponse -> 400 + 5 * Heart(m) + 7 * Bit(m.msuccess) + 11 * m.mmatchIndex
+Pair(i, j) == nextIndex[i][j] + 3 * matchIndex[i][j] + 5 * Bit(j \in votesGranted[i])
+  + 7 * Bit(j \in leaseContact[i])
+Pending(b) == IF b = Nil THEN 0 ELSE b.candidate + 5 * b.term
+One(i) == currentTerm[i] + 2 * Who(votedFor[i]) + 3 * Role(state[i]) + 5 * Entries(log[i])
+  + 7 * commitIndex[i] + 11 * Bit(diskBlocked[i]) + 13 * Members(committedConfig[i])
+  + 17 * Members(latestConfig[i]) + 19 * committedConfigIndex[i] + 23 * latestConfigIndex[i]
+  + 29 * persistedTerm[i] + 31 * persistedVoteTerm[i] + 37 * Who(persistedVotedFor[i])
+  + 41 * Pending(pendingVote[i]) + 43 * Sum(LAMBDA j : (2 * j + 1) * Pair(i, j), Server)
+"""
+    + LAST
+    + "Digest == Mail(messages) + Histories + Servers"
+)
+
+
 def run_tlc(bench, jars, L, W):
     d = W / "tla"
     d.mkdir()
     shutil.copy(bench / "benchmark/proof-from-scratch-module/HashicorpRaft/HashicorpRaft/HashicorpRaftRuntime.tla", d)
-    cases = " [] ".join(f"pc={k} -> {tla(a)}" for k, a in enumerate(T))
-    (d / "Count.tla").write_text(f"""---- MODULE Count ----
-EXTENDS HashicorpRaftRuntime, TLC, FiniteSetsExt
-Sum(op(_), S) == MapThenSumSet(op, S)
-Who(x) == IF x = Nil THEN 0 ELSE x
-Bit(b) == IF b THEN 1 ELSE 0
-Members(S) == Sum(LAMBDA x : 2^x, S)
-Entries(e) == Sum(LAMBDA k : k * (7 * e[k].term + (IF e[k].type = ConfigEntry THEN 11 * Members(e[k].config) ELSE 3)), 1..Len(e))
-Role(x) == CASE x = Follower -> 0 [] x = Candidate -> 1 [] x = Leader -> 2
-Heart(m) == Bit(m.msubtype = "heartbeat")
-Body(m) == CASE m.mtype = RequestVoteRequest -> 100 + 5 * m.mlastLogTerm + 7 * m.mlastLogIndex
-  [] m.mtype = RequestVoteResponse -> 200 + 5 * Bit(m.mvoteGranted)
-  [] m.mtype = AppendEntriesRequest -> 300 + 5 * Heart(m) + 7 * m.mprevLogIndex + 11 * m.mprevLogTerm + 13 * Entries(m.mentries) + 17 * m.mcommitIndex
-  [] m.mtype = AppendEntriesResponse -> 400 + 5 * Heart(m) + 7 * Bit(m.msuccess) + 11 * m.mmatchIndex
-Mail == Sum(LAMBDA m : messages[m] * (Body(m) + 19 * m.msource + 23 * m.mdest + 29 * m.mterm), DOMAIN messages)
-Events(E) == Sum(LAMBDA e : 31 * e.server + 37 * e.term + 41 * Entries(e.entries), E)
-Pair(i, j) == nextIndex[i][j] + 3 * matchIndex[i][j] + 5 * Bit(j \\in votesGranted[i]) + 7 * Bit(j \\in leaseContact[i])
-One(i) == currentTerm[i] + 2 * Who(votedFor[i]) + 3 * Role(state[i]) + 5 * Entries(log[i]) + 7 * commitIndex[i]
-  + 11 * Bit(diskBlocked[i]) + 13 * Members(committedConfig[i]) + 17 * Members(latestConfig[i])
-  + 19 * committedConfigIndex[i] + 23 * latestConfigIndex[i] + 29 * persistedTerm[i] + 31 * persistedVoteTerm[i]
-  + 37 * Who(persistedVotedFor[i]) + 41 * (IF pendingVote[i] = Nil THEN 0 ELSE pendingVote[i].candidate + 5 * pendingVote[i].term)
-  + 43 * Sum(LAMBDA j : (2 * j + 1) * Pair(i, j), Server)
-Digest == Mail + 2 * Events(commitHistory) + 3 * Events(electionHistory) + Sum(LAMBDA i : (2 * i + 1) * One(i), Server)
-VARIABLES pc, free
-ASSUME \\A i \\in 1000..6000 : TLCSet(i,0)
-CInit == Init /\\ pc=0 /\\ free=0
-Trace == pc<{len(T)} /\\ free=0 /\\ (CASE {cases}) /\\ protocolVars' # protocolVars /\\ RecordEvents /\\ pc'=pc+1 /\\ free'=0
-Free == free<{L} /\\ Next /\\ protocolVars' # protocolVars /\\ free'=free+1 /\\ pc'=pc
-CNext == Trace \\/ Free
-Seen == LET k==1000+pc*10+free IN TLCSet(k,TLCGet(k)+1) /\\ TLCSet(k+2500,(TLCGet(k+2500)+Digest) % 1000003)
-Done == PrintT(<<"LEVELS",[i \\in 1..{(len(T) + 1) * 20} |-> TLCGet(IF i <= {(len(T) + 1) * 10} THEN 999+i ELSE 3499+i-{(len(T) + 1) * 10})]>>)
-====
-""")
-    names = ["Follower", "Candidate", "Leader", "Nil", "ValueEntry", "ConfigEntry", RQ, RP, AQ, AP]
-    (d / "Count.cfg").write_text(
-        "CONSTANT Server={1,2,3}\nCONSTANT Values={0}\n"
-        + "".join(f"CONSTANT {n}={n}\n" for n in names)
-        + "INIT CInit\nNEXT CNext\nINVARIANT Seen\nCHECK_DEADLOCK FALSE\nPOSTCONDITION Done\n"
-    )
-    c = [int(x) for x in printed(d, jars)]
-    half = len(c) // 2
-    return [[[c[k * 10 + at], c[half + k * 10 + at]] for at in range(L + 1)] for k in range(len(T) + 1)]
+    (d / "Count.tla").write_text(counted("HashicorpRaftRuntime", DIGEST, T, tla, L))
+    return levels(d, jars, "CONSTANT Server={1,2,3}\nCONSTANT Values={0}\n", len(T) + 1, L)
 
 
 def small():
@@ -265,10 +249,8 @@ instance : Inhabited Role := ⟨.follower⟩
 def freeze (s : State) : State :=
 {fz}
 def key (s : State) : String := {key}
-def sum (l : List Nat) : Nat := l.foldl (· + ·) 0
+{SUMS}
 def members (l : List Server) : Nat := sum (l.map fun j => 2 ^ (j + 1))
-def bit (b : Bool) : Nat := if b then 1 else 0
-def who (x : Option Server) : Nat := match x with | some j => j + 1 | none => 0
 def entriesD (l : List Entry) : Nat := sum ((List.range l.length).map fun k => match (l[k]? : Option Entry) with
   | some ⟨t, .config v⟩ => (k + 1) * (7 * t + 11 * members v)
   | some ⟨t, .value _⟩ => (k + 1) * (7 * t + 3)
@@ -280,7 +262,6 @@ def bodyD : Body → Nat
   | .appendRequest k p pt e c => 300 + 5 * heart k + 7 * p + 11 * pt + 13 * entriesD e + 17 * c
   | .appendResponse k ok i => 400 + 5 * heart k + 7 * bit ok + 11 * i
 def eventsD (l : List Event) : Nat := sum (l.map fun e => 31 * (e.server + 1) + 37 * e.term + 41 * entriesD e.entries)
-def roleD : Role → Nat | .follower => 0 | .candidate => 1 | .leader => 2
 def digest (s : State) : Nat :=
   sum (s.messages.map fun m => bodyD m.body + 19 * (m.source + 1) + 23 * (m.dest + 1) + 29 * m.term) +
   2 * eventsD s.committed + 3 * eventsD s.elected + sum (three.map fun i => (2 * i + 3) * (
@@ -342,4 +323,4 @@ def main : IO Unit := do
 
 
 if __name__ == "__main__":
-    compared(run_tlc, run_lean, T, lambda levels: sum(count for count, _ in levels))
+    compared(run_tlc, run_lean, T)
