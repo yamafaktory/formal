@@ -362,7 +362,7 @@ def tables (α β : Type) [Samples α] [BEq α] [Samples β] : List (α → β) 
       | some k => row.getD k first
       | none => first
 
-abbrev functions {α β : Type} [Samples α] [BEq α] [Samples β] : Samples (α → β) :=
+instance (priority := low) {α β : Type} [Samples α] [BEq α] [Samples β] : Samples (α → β) :=
   ⟨tables α β⟩
 
 def draw (σ : Type) [Draw σ] (most : Nat) : Array σ :=
@@ -391,6 +391,25 @@ elab "formal_some " t:ident : term => do
       made ← `(let $a := List.toArray (Samples.all (α := $(← exprToSyntax type))); $made)
     out ← `($made ++ $out)
   elabTerm out (some (← mkAppM ``List #[mkConst n]))
+
+partial def holdsFunction (type : Expr) (seen : List Name := []) : MetaM Bool := do
+  let type ← whnf type
+  if type.isForall then return !(← isProp type)
+  if ← type.getAppArgs.anyM fun arg => do
+    if (← inferType arg).isType then holdsFunction arg seen else return false then return true
+  let .const n us := type.getAppFn | return false
+  if seen.contains n then return false
+  let some (.inductInfo info) := (← getEnv).find? n | return false
+  info.ctors.anyM fun c => do
+    let made ← instantiateForall (← instantiateTypeLevelParams (← getConstInfo c).toConstantVal us)
+      (type.getAppArgs.extract 0 info.numParams)
+    forallTelescope made fun xs _ => xs.anyM fun x => do holdsFunction (← inferType x) (n :: seen)
+
+/-- Each value of a type, or a sample of them when the type holds a function. -/
+elab "formal_listed " t:ident : term => do
+  let n ← realizeGlobalConstNoOverload t
+  let body ← if ← holdsFunction (mkConst n) then `(formal_some $t) else `(formal_samples $t)
+  elabTerm body (some (← mkAppM ``List #[mkConst n]))
 
 def near {σ : Type} [Draw σ] (reached : Array σ) (most : Nat) : Array σ :=
   if reached.isEmpty then #[] else

@@ -969,7 +969,8 @@ An invariant that is not inductive needs supporting invariants. **formal** learn
 state a small instance reaches, and picks those that block the bad steps. When those do not
 suffice, it also learns clauses that say that some value satisfies a relation. That value can lie at
 or below a field. For termination detection on a ring, **formal** learns the invariant of Dijkstra,
-Feijen and van Gasteren this way: some node at or below the token is black. Lean then proves the
+Feijen and van Gasteren this way: each node above the token is passive, or some node at or below it
+is black, or the token itself is black. Lean then proves the
 clauses together with the invariant. A wrong guess therefore costs time, never a wrong `✓`. The
 learned invariants are part of the proof, and **formal** prints them on the run that learns them.
 A check starts no new learning after one minute. An unsettled search is tried again after an

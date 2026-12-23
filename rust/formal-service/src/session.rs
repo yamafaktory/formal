@@ -654,13 +654,12 @@ impl Session {
             if let Some(following) = following
                 && left.iter().any(|name| candidates.contains(name))
             {
-                let following = if left.len() == all {
-                    following
-                } else {
-                    induction(&left, None)
-                };
-                inductive.retain(|outcome| following.iter().all(|other| other.id != outcome.id));
-                inductive.extend(following);
+                let again = (left.len() < all).then(|| induction(&left, None));
+                for outcome in following.into_iter().chain(again.into_iter().flatten()) {
+                    if inductive.iter().all(|other| other.id != outcome.id) {
+                        inductive.push(outcome);
+                    }
+                }
             }
             proved.extend(
                 inductive
@@ -1762,6 +1761,7 @@ fn learning<'a, V: Verifier>(
         .collect();
     groups.dedup();
     let until = Instant::now() + budget;
+    let plain = spec.with_conditions(&[]);
     let mut proved: Vec<Outcome> = Vec::new();
     let mut learned = Vec::new();
     let mut skipped = Vec::new();
@@ -1769,9 +1769,15 @@ fn learning<'a, V: Verifier>(
         .into_iter()
         .flat_map(|kind| {
             let until = Instant::now() + budget;
-            groups.iter().map(move |group| (kind, group, until))
-        });
-    for (kind, group, until) in tries {
+            groups.iter().map(move |group| (spec, kind, group, until))
+        })
+        .chain(
+            groups
+                .iter()
+                .filter(|_| !spec.conditions().is_empty())
+                .map(|group| (&plain, Clauses::Plain, group, until)),
+        );
+    for (spec, kind, group, until) in tries {
         if checker.learning_stopped() {
             break;
         }
@@ -1872,7 +1878,7 @@ fn by_learning<V: Verifier>(
     until: Instant,
     skipped: &mut Vec<String>,
 ) -> (Vec<Outcome>, Vec<String>) {
-    let what = format!("learned {kind:?}");
+    let what = format!("learned {kind:?} / {}", spec.conditions().join(" "));
     let key = versioned(spec, &what, &invariants.join(" "));
     let learned = match fresh(cache, &key) {
         Some(found) => found,
