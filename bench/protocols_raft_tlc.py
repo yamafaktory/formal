@@ -121,6 +121,53 @@ def lean(a):
     )
 
 
+def printed(folder: Path, jars: list[Path]) -> list[str]:
+    command = ["java", "-Xmx12g", "-cp", ":".join(map(str, jars)), "tlc2.TLC", "-workers", "1"]
+    command += ["-config", "Count.cfg", "Count.tla"]
+    output = subprocess.run(command, cwd=folder, capture_output=True, text=True).stdout
+    levels = re.search(r'"LEVELS",\s*<<(.*?)>>', output, re.S)
+    if not levels or "Error:" in output:
+        sys.exit("TLC\n" + output[-3000:])
+    return levels[1].split(",")
+
+
+def walked(program: str, lean: Path, folder: Path) -> list[list]:
+    (folder / "Walk.lean").write_text(program)
+    for command in (
+        [lean, "-c", "Walk.c", "Walk.lean"],
+        [lean.parent / "leanc", "-O2", "-o", "walk", "Walk.c"],
+        ["./walk"],
+    ):
+        ran = subprocess.run(command, cwd=folder, capture_output=True, text=True)
+        if ran.returncode:
+            sys.exit("Lean\n" + (ran.stdout + ran.stderr)[-3000:])
+    return [json.loads(line) for line in ran.stdout.splitlines()]
+
+
+def compared(run_tlc, run_lean, script: list, size) -> None:
+    parser = argparse.ArgumentParser(description="Compare a Lean model of Raft with TLC.")
+    parser.add_argument("tlaps_bench", type=Path, help="a clone of TLAPS-Bench")
+    parser.add_argument("tla2tools", type=Path, help="tla2tools.jar")
+    parser.add_argument("community", type=Path, help="CommunityModules-deps.jar")
+    parser.add_argument("--lean", type=Path, required=True, help="the lean binary of the toolchain")
+    parser.add_argument("--depth", type=int, default=2, help="steps to explore after each scripted step")
+    arguments = parser.parse_args()
+    if not 1 <= arguments.depth <= 9:
+        parser.error("the depth is from 1 to 9")
+    jars = [arguments.tla2tools.resolve(), arguments.community.resolve()]
+    with tempfile.TemporaryDirectory(prefix="formal-raft-tlc-") as scratch, ThreadPoolExecutor(2) as pool:
+        folder = Path(scratch)
+        tlc = pool.submit(run_tlc, arguments.tlaps_bench.resolve(), jars, arguments.depth, folder)
+        lean = pool.submit(run_lean, arguments.lean.resolve(), arguments.depth, folder)
+        tlc, lean = tlc.result(), lean.result()
+    differ = [at for at in range(len(script) + 1) if tlc[at] != lean[at]]
+    for at in differ:
+        print(f"after step {at}: TLC {tlc[at]}, Lean {lean[at]}")
+    if differ or len(tlc) != len(lean):
+        sys.exit(1)
+    print(f"{sum(map(size, lean))} states after {len(lean)} cuts of the run, same as TLC")
+
+
 def run_tlc(bench: Path, jars: list[Path], L: int, W: Path) -> list[list[int]]:
     d = W / "tla"
     d.mkdir()
@@ -144,27 +191,7 @@ Done == PrintT(<<"LEVELS",[i \\in 1..{(len(T) + 1) * 10} |-> TLCGet(999+i)]>>)
         + "".join(f"CONSTANT {n}={n}\n" for n in names)
         + "INIT CInit\nNEXT CNext\nINVARIANT Seen\nCHECK_DEADLOCK FALSE\nPOSTCONDITION Done\n"
     )
-    o = subprocess.run(
-        [
-            "java",
-            "-Xmx12g",
-            "-cp",
-            ":".join(map(str, jars)),
-            "tlc2.TLC",
-            "-workers",
-            "1",
-            "-config",
-            "Count.cfg",
-            "Count.tla",
-        ],
-        cwd=d,
-        capture_output=True,
-        text=True,
-    ).stdout
-    m = re.search(r'"LEVELS",\s*<<(.*?)>>', o, re.S)
-    if not m or "Error:" in o:
-        sys.exit("TLC\n" + o[-3000:])
-    c = [int(x) for x in m[1].split(",")]
+    c = [int(x) for x in printed(d, jars)]
     return [c[k * 10 : k * 10 + L + 1] for k in range(len(T) + 1)]
 
 
@@ -290,37 +317,8 @@ def main : IO Unit := do
   for t in ts do IO.println (toString t.get)
 """
     )
-    (W / "Walk.lean").write_text(prog)
-    for c in ([LEAN, "-c", "Walk.c", "Walk.lean"], [LEAN.parent / "leanc", "-O2", "-o", "walk", "Walk.c"], ["./walk"]):
-        p = subprocess.run(c, cwd=W, capture_output=True, text=True)
-        if p.returncode:
-            sys.exit("Lean\n" + (p.stdout + p.stderr)[-3000:])
-    return [json.loads(x) for x in p.stdout.splitlines()]
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Compare the full model of etcd's Raft with TLC.")
-    parser.add_argument("tlaps_bench", type=Path, help="a clone of TLAPS-Bench")
-    parser.add_argument("tla2tools", type=Path, help="tla2tools.jar")
-    parser.add_argument("community", type=Path, help="CommunityModules-deps.jar")
-    parser.add_argument("--lean", type=Path, required=True, help="the lean binary of the toolchain")
-    parser.add_argument("--depth", type=int, default=2, help="steps to explore after each scripted step")
-    arguments = parser.parse_args()
-    if not 1 <= arguments.depth <= 9:
-        parser.error("the depth is from 1 to 9")
-    jars = [arguments.tla2tools.resolve(), arguments.community.resolve()]
-    with tempfile.TemporaryDirectory(prefix="formal-raft-tlc-") as scratch, ThreadPoolExecutor(2) as pool:
-        folder = Path(scratch)
-        tlc = pool.submit(run_tlc, arguments.tlaps_bench.resolve(), jars, arguments.depth, folder)
-        lean = pool.submit(run_lean, arguments.lean.resolve(), arguments.depth, folder)
-        tlc, lean = tlc.result(), lean.result()
-    differ = [at for at in range(len(T) + 1) if tlc[at] != lean[at]]
-    for at in differ:
-        print(f"after step {at}: TLC {tlc[at]}, Lean {lean[at]}")
-    if differ or len(tlc) != len(lean):
-        sys.exit(1)
-    print(f"{sum(map(sum, lean))} states after {len(lean)} cuts of the run, same as TLC")
+    return walked(prog, LEAN, W)
 
 
 if __name__ == "__main__":
-    main()
+    compared(run_tlc, run_lean, T, sum)
