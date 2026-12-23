@@ -247,7 +247,7 @@ impl Sandbox {
         };
         std::iter::once(self.home.clone())
             .chain(masked.iter().map(PathBuf::from))
-            .find(|hidden| hidden.starts_with(&dir))
+            .find(|hidden| resolved(hidden).starts_with(&dir))
     }
 
     fn confine<S: AsRef<std::ffi::OsStr>>(
