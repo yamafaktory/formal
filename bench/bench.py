@@ -368,11 +368,11 @@ def stop_all() -> None:
         stop(process)
 
 
-def agent(argv: list[str], work: Path) -> tuple[Outcome, str]:
+def agent(argv: list[str], work: Path, limit: float | None = None) -> tuple[Outcome, str]:
     process = spawn(argv, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     started = time.monotonic()
     try:
-        output, errors = process.communicate(timeout=TIME_LIMIT)
+        output, errors = process.communicate(timeout=TIME_LIMIT if limit is None else limit)
         timed_out = False
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)

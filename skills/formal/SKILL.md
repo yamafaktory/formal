@@ -107,6 +107,8 @@ theorem Ring.in_range.holds : Ring.in_range := by
   exact ⟨lo, hi⟩
 ```
 
+One file in `proofs/Ring/` can prove several properties: declare each `.holds` theorem in it.
+
 Run `formal check` again from the same directory, with `--answers`. A failed proof comes with its first error and a hint. Change only that proof. Core Lean has `omega`, `simp`, `decide` and `grind`. `norm_num`, `linarith`, `split_ifs`, `lt_trichotomy` and `not_lt` come from Mathlib. When `formal status` shows Mathlib as built, a proof may start with `import Mathlib`.
 
 formal runs Lean for you. Do not run `lean` or `lake` beside it.

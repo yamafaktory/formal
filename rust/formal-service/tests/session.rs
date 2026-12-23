@@ -162,7 +162,7 @@ impl Verifier for Fake {
         &self,
         result: LeanResult,
         _lean_code: &str,
-        _spec: Option<(&str, &str)>,
+        _spec: Option<(&str, &[&str])>,
         _timeout: Option<Duration>,
     ) -> LeanResult {
         result

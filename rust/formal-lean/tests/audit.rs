@@ -308,7 +308,7 @@ fn a_proof_that_forges_the_audit_fails_the_second_check() {
             forged.success,
             "{name}: the forgery no longer passes the first check, so this test shows nothing: {forged:?}"
         );
-        for spec in [Some((SPEC, "Demo.p")), None] {
+        for spec in [Some((SPEC, &["Demo.p"][..])), None] {
             let rechecked = runner.recheck(forged.clone(), spec, None);
             assert!(
                 refused(&rechecked, "the kernel refuses it"),
@@ -343,7 +343,7 @@ fn a_check_that_reports_another_spec_fails_the_second_check() {
             None,
         );
         assert!(other.success, "{name}: {other:?}");
-        let rechecked = runner.recheck(other, Some((SPEC, "Demo.p")), None);
+        let rechecked = runner.recheck(other, Some((SPEC, &["Demo.p"])), None);
         assert!(
             refused(&rechecked, "the kernel refuses it"),
             "{name}: {rechecked:?}"
@@ -359,7 +359,7 @@ fn a_true_proof_passes_the_second_check() {
             let proof = format!("{header}{spec}\ntheorem Demo.p.holds : Demo.p := fun _ => rfl\n");
             let passed = runner.check(&proof, None);
             assert!(passed.success, "{name}: {passed:?}");
-            for spec in [Some((spec, "Demo.p")), None] {
+            for spec in [Some((spec, &["Demo.p"][..])), None] {
                 let rechecked = runner.recheck(passed.clone(), spec, None);
                 assert!(
                     rechecked.success,
@@ -497,7 +497,7 @@ fn a_spec_with_private_declarations_passes_the_second_check() {
             None,
         );
         assert!(passed.success, "{name}: {passed:?}");
-        let rechecked = runner.recheck(passed, Some((spec, "Demo.p")), None);
+        let rechecked = runner.recheck(passed, Some((spec, &["Demo.p"])), None);
         assert!(rechecked.success, "{name}: {rechecked:?}");
     }
 }

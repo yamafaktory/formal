@@ -322,7 +322,8 @@ Three things keep the loop cheap:
 
 `formal check <spec>` runs the whole loop on a Lean spec in one process, with no server.
 It runs the counterexample search and checks each proof it finds at
-`proofs/<Namespace>/<name>.lean`. When you pass the code's answers, it compares them.
+`proofs/<Namespace>/<name>.lean`. One file in `proofs/<Namespace>/` can also prove several
+properties, and Lean then checks it once. When you pass the code's answers, it compares them.
 Then it exits. For a property with no proof file, it tries the tactic chain first. A property
 the chain proves prints `verified by formal's own tactics`, and the agent writes no proof
 for it. It prints one line per property and per compared function, and no log lines. The
