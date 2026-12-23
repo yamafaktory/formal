@@ -2,6 +2,16 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.19.3
+
+### Fixed
+
+- **formal** searches a property for a counterexample when it asks for an integer between two bounds, as in `∃ i : Int, 0 ≤ i ∧ i ≤ n ∧ …`. Before, it said that the property was not searched. A range of billions of integers can use up the time of the search.
+
+### Changed
+
+- `formal check` takes less time on a machine with several unproved invariants, when it may run three Leans or more at once. It then counts the actions that several invariants survive at the same time.
+
 ## 3.19.2
 
 ### Added

@@ -104,6 +104,7 @@ struct Fake {
     meet: Option<Arc<Barrier>>,
     running: Shared<usize>,
     entered: Shared<Vec<usize>>,
+    bounding: Shared<(usize, usize)>,
     lanes: usize,
     limit: Duration,
     takes_its_time: bool,
@@ -180,6 +181,15 @@ impl Verifier for Fake {
         self.wait();
         *self.calls.lock() += 1;
         self.seen.lock().push(lean_code.to_string());
+        if lean_code.contains(".formal_symbolic") {
+            {
+                let mut bounding = self.bounding.lock();
+                bounding.0 += 1;
+                bounding.1 = bounding.1.max(bounding.0);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            self.bounding.lock().0 -= 1;
+        }
         let answered = self.answers.iter().find(|(code, _)| code == lean_code);
         if self.takes_its_time && answered.is_none() {
             std::thread::sleep(timeout.unwrap_or(self.limit));
@@ -1012,6 +1022,26 @@ mod on_a_lean_spec {
             .into_iter()
             .map(|outcome| outcome.id)
             .collect()
+    }
+
+    #[test]
+    fn the_bounds_of_open_invariants_share_the_lanes_and_leave_one_free() {
+        let machine = "namespace M\n\nstructure State where\n  n : Nat\n\ninductive Action where\n  | up\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .up => ⟨s.n + 1⟩\n\ndef a (s : State) : Prop := s.n < 7\ndef b (s : State) : Prop := s.n < 8\ndef c (s : State) : Prop := s.n < 9\n\nend M\n";
+        for (lanes, together) in [(1, 1), (2, 1), (4, 3)] {
+            let dir = TempDir::new().expect("a temporary directory");
+            let cache = cache(&dir);
+            let session = Sessions::default()
+                .open_spec(&Fake::default(), &cache, lean_spec(&dir, machine))
+                .expect("Lean evaluates the spec");
+            let mut session = session.lock().expect("a fresh session");
+            let fake = Fake {
+                lanes,
+                ..Fake::rejecting()
+            };
+            let ids: Vec<String> = session.work_ids().iter().map(ToString::to_string).collect();
+            session.prove(&Checker::new(&fake, table()), &cache, &ids);
+            assert_eq!(*fake.bounding.lock(), (0, together), "{lanes} lanes");
+        }
     }
 
     #[test]

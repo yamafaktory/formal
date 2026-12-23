@@ -9,5 +9,6 @@ without refuting it. `formal-lean/tests/lean.rs` checks that.
 | `Recursive.lean` | to decide a condition that calls itself |
 | `Parameters.lean` | to draw a type at each of its parameters |
 | `Matches.lean` | to decide a `match`, and equality on a type that lists itself |
+| `Bounded.lean` | to try each integer between two bounds |
 | `Instances.lean` | to keep each instance the spec writes |
 | `Hidden.lean` | to end when a type hides lists behind a parameter, and to draw large numbers there |

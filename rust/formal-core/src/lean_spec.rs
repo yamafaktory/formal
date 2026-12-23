@@ -979,6 +979,45 @@ theorem start_iff {α : Type u} {b : List α} {a : α} : (∀ t, b ≠ a :: t) �
 scoped instance (priority := high) {α : Type u} [DecidableEq α] {b : List α} {a : α} :
     Decidable (∀ t, b ≠ a :: t) := decidable_of_iff _ start_iff.symm
 
+class Low (p : Int → Prop) (low : outParam Int) : Prop where
+  le : ∀ i, p i → low ≤ i
+
+class High (p : Int → Prop) (high : outParam Int) : Prop where
+  lt : ∀ i, p i → i < high
+
+scoped instance {a : Int} : Low (fun i => a ≤ i) a := ⟨fun _ h => h⟩
+scoped instance {a : Int} : Low (fun i => a < i) (a + 1) := ⟨fun _ h => h⟩
+scoped instance {a : Int} : Low (fun i => i ≥ a) a := ⟨fun _ h => h⟩
+scoped instance {a : Int} : Low (fun i => i > a) (a + 1) := ⟨fun _ h => h⟩
+
+scoped instance {b : Int} : High (fun i => i < b) b := ⟨fun _ h => h⟩
+scoped instance {b : Int} : High (fun i => i ≤ b) (b + 1) := ⟨fun _ h => Int.lt_add_one_of_le h⟩
+scoped instance {b : Int} : High (fun i => b > i) b := ⟨fun _ h => h⟩
+scoped instance {b : Int} : High (fun i => b ≥ i) (b + 1) := ⟨fun _ h => Int.lt_add_one_of_le h⟩
+
+scoped instance {p q : Int → Prop} {a : Int} [Low q a] : Low (fun i => p i ∧ q i) a :=
+  ⟨fun i h => Low.le i h.2⟩
+scoped instance {p q : Int → Prop} {a : Int} [Low p a] : Low (fun i => p i ∧ q i) a :=
+  ⟨fun i h => Low.le i h.1⟩
+scoped instance {p q : Int → Prop} {b : Int} [High q b] : High (fun i => p i ∧ q i) b :=
+  ⟨fun i h => High.lt i h.2⟩
+scoped instance {p q : Int → Prop} {b : Int} [High p b] : High (fun i => p i ∧ q i) b :=
+  ⟨fun i h => High.lt i h.1⟩
+
+theorem between_iff {p : Int → Prop} {a b : Int} [Low p a] [High p b] :
+    (∃ k, k < (b - a).toNat ∧ p (a + k)) ↔ ∃ i, p i := by
+  constructor
+  · rintro ⟨k, _, h⟩
+    exact ⟨_, h⟩
+  · rintro ⟨i, h⟩
+    have low := Low.le i h
+    have high := High.lt i h
+    refine ⟨(i - a).toNat, by omega, ?_⟩
+    rwa [Int.toNat_of_nonneg (by omega), show a + (i - a) = i by omega]
+
+scoped instance (priority := low) {p : Int → Prop} {a b : Int} [Low p a] [High p b]
+    [DecidablePred p] : Decidable (∃ i, p i) := decidable_of_iff _ between_iff
+
 class Keys (α : Type) where
   keys : List α
   other : Option α
