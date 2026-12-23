@@ -889,7 +889,8 @@ repeats a list of actions, and `Temporal.fair_cycle` proves each listed action f
 ```
 
 For weak and strong fairness, `Temporal.strong_possible` gives a run that is strongly fair to each group
-of a list, also an infinite one. `Temporal.weak_of_strong` makes it weakly fair too.
+of a list, also an infinite one. `Temporal.weak_of_strong` makes it weakly fair too. The library has no
+such rule for a mix of these with `Temporal.fair`.
 
 The library proves its own rules:
 
@@ -1033,7 +1034,8 @@ checks a property written as `Temporal.leadsTo init step A p q` or
 `Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, `Temporal.weak init step group` or
 `Temporal.strong init step group`, several of them joined with `∧`, or `fun _ => True`. On the states
 the bounded walk reaches, a violation is a loop that meets these conditions and never reaches `q`. With
-weak or strong fairness, Lean must prove that the list of actions is complete. It comes back under `refuted`:
+weak or strong fairness, the property gets no answer unless Lean proves that the list of actions is
+complete. It comes back under `refuted`:
 
 ```json
 {"id": "Live.a_reset_empties_the_count_without_fairness", "counterexample": ["actions := [Live.Action.inc, Live.Action.inc]", "then forever := [Live.Action.inc]"], "issue": "on this fair run, what the property promises never comes"}

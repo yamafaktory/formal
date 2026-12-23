@@ -1311,6 +1311,18 @@ impl Actions {
         format!("(FormalBounded.complete {} {})", self.list(), self.proof())
     }
 
+    /// Whether the list holds each action, as a term that Lean decides when it reads the file.
+    fn every(&self) -> String {
+        match self {
+            Self::Constructors(_) => " true".to_string(),
+            Self::Samples(samples) => format!(
+                " (by first | (refine (fun (_ : ∀ a, a ∈ {samples}) => true) ?_; intro a; \
+                 cases a <;> simp [{samples}] <;> first | decide +revert | \
+                 (rename_i x; cases x <;> simp); done) | exact false)"
+            ),
+        }
+    }
+
     fn list(&self) -> &str {
         match self {
             Self::Constructors(list) | Self::Samples(list) => list,
@@ -4380,8 +4392,8 @@ impl LeanSpec {
             |start| format!("(some {})", decision(start)),
         );
         let goal = decision(&liveness.goal);
-        let (search, actions, fair) = if liveness.groups.is_empty() {
-            ("search", actions.expression(), liveness.fair.join(", "))
+        let (search, every, fair) = if liveness.groups.is_empty() {
+            ("search", String::new(), liveness.fair.join(", "))
         } else {
             let again = liveness
                 .fair
@@ -4392,12 +4404,13 @@ impl LeanSpec {
                 format!(".{kind} {}", decision(&group.actions))
             });
             let needs: Vec<String> = again.chain(groups).collect();
-            ("searchFair", actions.complete(), needs.join(", "))
+            ("searchFair", actions.every(), needs.join(", "))
         };
         lines.push(format!(
             "namespace {namespace}\n#eval IO.println (FormalLasso.report \"{EXPLORATION_MARK}\" \"{namespace}.{}\" \
-             (FormalLasso.{search} {namespace}.init {namespace}.step {actions} [{fair}] {start} {goal} {} {budget}))\nend {namespace}",
+             (FormalLasso.{search} {namespace}.init {namespace}.step {}{every} [{fair}] {start} {goal} {} {budget}))\nend {namespace}",
             liveness.name,
+            actions.expression(),
             machine.depth
         ));
         lines.join("\n")
@@ -8605,6 +8618,64 @@ mod tests {
         assert_eq!(listed("Action → Bool", "True"), action);
         assert_eq!(listed("Bool → Nat", "True"), flags);
         assert_eq!(listed("Bool", "True"), []);
+    }
+
+    #[test]
+    fn a_property_names_weak_and_strong_groups_and_any_other_shape_is_left_to_its_proof() {
+        let read = |assumed: &str| fairness(assumed, "Door");
+        let group = |strong, actions: &str| Group {
+            strong,
+            actions: match actions.strip_prefix('=') {
+                Some(name) => Predicate::Named(name.to_string()),
+                None => Predicate::Term(actions.to_string()),
+            },
+        };
+        assert_eq!(
+            read("(Temporal.weak init step entering)"),
+            Some((vec![], vec![group(false, "=entering")]))
+        );
+        assert_eq!(
+            read(
+                "(fun run => Temporal.strong Door.init Door.step Door.entering run ∧ \
+                 Temporal.fair .turn run ∧ Temporal.weak init step (· = .turn) run)"
+            ),
+            Some((
+                vec![".turn".to_string()],
+                vec![group(true, "=entering"), group(false, "(· = .turn)")]
+            ))
+        );
+        for other in [
+            "assumed",
+            "(assumed)",
+            "(Temporal.weak start step entering)",
+            "(fun run => (Temporal.weak init step entering run))",
+            "(fun run => Temporal.weak init step entering run ∨ Temporal.fair .turn run)",
+            "(fun run => Temporal.weak init step entering other)",
+            "(fun (run : Nat → Action) => Temporal.weak init step entering run)",
+        ] {
+            assert_eq!(read(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_property_with_a_group_searches_for_a_fair_loop_and_gets_no_ranks() {
+        let spec =
+            parse(include_str!("../../../tests/fixtures/fairness/Door.lean")).expect("it parses");
+        let file = spec.exploration(&["Door.strong_is_enough"]).lean_code;
+        assert!(
+            file.contains(
+                "(FormalLasso.searchFair Door.init Door.step (FormalBounded.complete \
+                 [Door.Action.turn, Door.Action.enter] (by intro a; cases a <;> simp)) true \
+                 [.weak (fun formal_s => decide ((· = .turn) formal_s)), \
+                 .strong (fun s => decide (Door.entering s))] none"
+            ),
+            "{file}"
+        );
+        assert_eq!(spec.ranking("Door.strong_is_enough"), None);
+        let wide =
+            parse(include_str!("../../../tests/fixtures/fairness/Wide.lean")).expect("it parses");
+        let file = wide.exploration(&["Wide.climbs"]).lean_code;
+        assert!(file.contains("| exact false) [.weak "), "{file}");
     }
 
     #[test]

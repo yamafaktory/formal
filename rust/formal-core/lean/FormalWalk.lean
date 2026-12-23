@@ -251,10 +251,10 @@ def fairLoop {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fair
   let n := edges.size
   let moves := fun (need : Fairness α) (v : Nat) =>
     (edges[v]!).filter fun (b, w) => need.takes v w b
-  let mut tasks := [(allowed, roots)]
-  while !tasks.isEmpty do
-    let (allowed, roots) :: rest := tasks | break
-    tasks := rest
+  let mut allowed := allowed
+  let mut roots := roots
+  while !roots.isEmpty do
+    let mut left : Array Nat := #[]
     let comp := components edges allowed roots
     let mut parts : Array (Array Nat) := Array.replicate n #[]
     for v in [0:n] do
@@ -273,9 +273,7 @@ def fairLoop {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fair
         | .strong g => !(moves (.strong g) v).isEmpty
         | _ => false
       if !opened.isEmpty then
-        let left := part.filter (!opened.contains ·)
-        let kept := left.foldl (fun (a : Array Bool) v => a.set! v true) (Array.replicate n false)
-        tasks := (kept, left) :: tasks
+        left := left ++ part.filter (!opened.contains ·)
         continue
       let within := comp.map (· == comp[x]!)
       let mut cur := x
@@ -296,12 +294,18 @@ def fairLoop {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fair
           cur := w
       let (near, _) := reach edges within [cur]
       return some (loop ++ (back near x).2, x)
+    allowed := left.foldl (fun (a : Array Bool) v => a.set! v true) (Array.replicate n false)
+    roots := left
   return none
 
 def searchFair {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ)
-    (actions : List α) (needs : List (Fairness α)) (start : Option (σ → Bool)) (goal : σ → Bool)
-    (depth budget : Nat) : Option (List α × List α) × Bool × Nat × Nat := Id.run do
+    (actions : List α) (every : Bool) (needs : List (Fairness α)) (start : Option (σ → Bool))
+    (goal : σ → Bool) (depth budget : Nat) :
+    Option (List α × List α) × Bool × Nat × Nat := Id.run do
+  if !every then return (none, false, 0, 0)
   let g := build [init] step actions depth budget
+  let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
+  let g := { g with edges := g.edges.map whole }
   let n := g.states.size
   let good := g.states.map (! goal ·)
   let sources := match start with

@@ -1398,6 +1398,30 @@ fn a_false_liveness_property_comes_back_with_a_fair_run_that_never_reaches_its_g
 }
 
 #[test]
+fn a_walk_that_stops_inside_a_state_refutes_no_fair_property() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let cut = include_str!("../../../tests/fixtures/fairness/Cut.lean");
+    let (refuted, bounded) = liveness_answers(&runner, "Cut", cut);
+    assert_eq!((refuted, bounded), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn a_group_over_incomplete_samples_leaves_the_other_properties_their_native_walk() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let wide = include_str!("../../../tests/fixtures/fairness/Wide.lean");
+    let (refuted, bounded) = liveness_answers(&runner, "Wide", wide);
+    let steps = refuted
+        .iter()
+        .map(|(id, trace)| (id.as_str(), trace.join(" ").matches("Action.").count()));
+    assert_eq!(steps.collect::<Vec<_>>(), [("Wide.small.always", 500)]);
+    assert_eq!(bounded, Vec::<String>::new());
+}
+
+#[test]
 fn weak_fairness_leaves_a_door_that_strong_fairness_enters() {
     let Some(runner) = runner() else {
         return;
