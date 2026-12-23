@@ -1109,6 +1109,9 @@ pub struct Machine {
     pub invariants: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
     pub types: Vec<String>,
+    /// Each `structure` of `types` whose header holds no parameter and no type, so that its name
+    /// alone is a type with fields.
+    pub structures: Vec<String>,
     /// Each class the spec derives for one of `types`, as the type and the class's last name.
     pub derived: Vec<(String, String)>,
     /// The actions the bounded check tries at each step. Nothing when there is neither
@@ -2100,6 +2103,13 @@ fn declared_type_pattern() -> &'static Regex {
     })
 }
 
+fn plain_structure_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(r"(?m)^[ \t]*structure\s+({IDENTIFIER})\s[^(\[{{⦃:]*?\bwhere\b")
+    })
+}
+
 fn derived(code: &str, types: &[String], namespace: &str) -> Vec<(String, String)> {
     static NEXT: OnceLock<Regex> = OnceLock::new();
     static CLAUSE: OnceLock<Regex> = OnceLock::new();
@@ -2389,6 +2399,7 @@ fn machine(
         listed: listed(masked, &types, action.as_deref(), namespace),
         derived: derived(masked, &types, namespace),
         types,
+        structures: captured_in_block(plain_structure_pattern(), masked, blocks),
         actions,
         depth,
         states: NATIVE_BUDGET,
@@ -3919,7 +3930,7 @@ impl LeanSpec {
         let mut lines = vec![DECIDED_ROWS.to_string()];
         lines.extend(self.listed_values());
         lines.extend(self.deriving(Some(machine), &["DecidableEq"], ""));
-        lines.extend(machine.types.iter().map(|declared| {
+        lines.extend(machine.structures.iter().map(|declared| {
             let path = format!("{}.{declared}", self.namespace);
             format!(
                 "instance : DecidableEq {path} := by\n  \
@@ -7523,6 +7534,7 @@ mod tests {
             Some(Machine {
                 invariants: vec!["count_below_three".to_string()],
                 types: vec!["Action".to_string(), "State".to_string()],
+                structures: vec!["State".to_string()],
                 derived: Vec::new(),
                 actions: Some(Actions::Constructors(
                     "[Counter.Action.inc, Counter.Action.reset]".to_string()
@@ -8127,6 +8139,24 @@ mod tests {
         );
         assert!(lines.contains(&"deriving instance DecidableEq for Live.Action".to_string()));
         assert!(lines.contains(&"deriving instance DecidableEq for Live.State".to_string()));
+    }
+
+    #[test]
+    fn only_a_structure_without_a_parameter_or_a_type_compares_through_its_fields() {
+        let found = |code: &str| -> Vec<String> {
+            plain_structure_pattern()
+                .captures_iter(code)
+                .map(|found| found[1].to_string())
+                .collect()
+        };
+        assert_eq!(
+            found(
+                "structure Base where\n  a : Nat\nstructure State extends Base where\n  b : Nat\n\
+                 structure Pair (α : Type) where\n  c : α\nstructure Box {α : Type} where\n  d : Nat\n\
+                 structure Good (s : State) : Prop where\n  e : s.a = 0\ninductive Kind where\n  | one\n"
+            ),
+            ["Base", "State"]
+        );
     }
 
     #[test]

@@ -43,10 +43,16 @@ what **formal** proves about each one, alone and with an agent.
   network. The protocols are well known, so the model may know proofs of them.
 - **formal** changed during the trial. Before version 3.13.0 it left `TwoThreadMutex` open, because the
   property needs four fair actions. That gap led to a change that proves it.
-- The type invariants of the originals are not in the table. Lean's types state most of what they say.
+- Most type invariants of the originals are not in the table, because Lean's types state what they say.
+  Two rows hold a part of one: `dealer_offers` of `CigaretteSmokers`, which **formal** proves alone,
+  and `edges_descend` of `Sailfish`. Without these two, **formal** alone proves 6 of 19.
+- The two properties of `ReadersWriters` are the two parts of one theorem, `Safety`.
 - `EWD840`, `GermanData` and `TwoPhase` also ask for a refinement, and `EWD840` for a liveness
   property. The refinements have no form in **formal** yet
   ([#218](https://github.com/yamafaktory/formal/issues/218)). The liveness property is not in the model.
+- `SimpleAllocator` also has four theorems about liveness, on `ClientsWillReturn`, `ClientsWillObtain`
+  and `InfOftenSatisfied`. `ReadersWriters` defines a `Liveness` property without a theorem. Neither
+  model holds them.
 - `Lemma3_0` and `Lemma3_1` of Bosco say the same thing, so the model states them once.
 
 ## Why formal alone left 14 properties open
@@ -80,21 +86,30 @@ model on the same small instance, and compares the two lists. They agree on all 
 
 A `Small` file holds the model with finite types, for this count alone. Its `step` has the text of
 the general model, with one exception. The small `Sailfish` leaves out the check of the assumptions
-on quorums, because its instance satisfies them. Lean accepts a proof of that.
+on quorums, because its instance satisfies them. `SailfishQuorums.lean` holds a proof of that.
 
 Equal counts do not prove that two machines are equal. They catch a guard that is wrong, a missing
-action and a wrong update, as long as the small instance reaches it.
+action and a wrong update, as long as the small instance reaches it. The instance of `Sailfish` does
+not reach all of its code. With 3 rounds, no node follows an earlier leader when it orders the blocks,
+and `commits` holds there because no node gets far enough. We compared that part with the original by
+reading.
 
 ## Running it
 
 ```sh
+cargo build --release -p formal-cli --manifest-path rust/Cargo.toml
 uv run bench/protocols.py alone
 uv run bench/protocols.py kept
 uv run bench/protocols.py agent --only Bosco
 uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the toolchain>
 ```
 
-`agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
+To check the assumptions of `Sailfish`, give Lean the model and then the proof:
+`cat bench/protocols/Sailfish.lean bench/protocols/SailfishQuorums.lean | lean --stdin`.
+
+`kept` fails when a property has no proof left. Each record names the version of **formal**, the version
+of Claude Code and the commit. The records behind the table do not, because the script did not write
+them yet. `agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
 [the other benchmark](../README.md) describes. The count needs Java and a clone of TLAPS-Bench. We
 used commit `0f56adfcfd21fa314432ddb4246bceb46e6ff935` and TLC 1.8.0.
 
