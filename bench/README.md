@@ -269,11 +269,15 @@ third time on about half of them, because the account reached its usage limit.
 
 - One call that sees both found each gap, and it rejected no whole spec. So the skill asks for that.
 - The two calls cost about three times as much and found no gap that one call missed. The second model
-  has to guess what the description leaves out. It rejects a spec over the type of its numbers, or
-  because the description does not say that a list is sorted.
-- This differs from the paper, where the split helps on Lean. The gaps here are planted in small
-  specs with one property each, so they are easier than those in long specs. One call leaves no room
-  for a better score.
+  has to guess what the description leaves out. At least 6 of the 17 rejections say that `α : Type`
+  leaves out higher universes, and 5 are about the type of the numbers. At least two argue that the
+  spec is faithful and then answer no.
+- The paper reports a gain in macro recall for the split on Lean, from 79.7 to 87.9. Its abstract says that the gain
+  shrinks to within a point for the strongest judge, against one call with the same instructions. That
+  fits this result. The prompts here are not those of the paper, which also list the rewrites that
+  keep a meaning.
+- The gaps here are planted in small specs with one property each, so they are easier than those in
+  long specs. One call leaves no room for a better score.
 - Three of the 17 rejections concern `rs-sqrt`. Its requirement ends with "computed without
   overflow", and a strict reader can ask the spec to state that too.
 - The runs do not measure whether the agent that wrote a spec finds its own gaps.
