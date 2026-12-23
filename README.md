@@ -1153,7 +1153,7 @@ table says what their documentation and papers said on 22 December 2026, for Vei
 | Supporting invariants | found by its own learner, or written by you | found by `#updr`, or written by you | found by Veil with `--synthesize-invariant`, or written by you |
 | Liveness | checked on every reachable state. Small machines are proved without help, others by your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
 | What a proof trusts | Lean's kernel. A second kernel also replays each proof that your agent sends | the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone | the solver for an inductive invariant. A proof file may rest on Lean's standard axioms alone, unless `--trust-smt` allows the solver. Quint's parser and its translation are trusted too |
-| Published results | the machines below, and a model of etcd's Raft with log replication, for any number of nodes | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of etcd's full Raft specification is one of the 92 | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
+| Published results | the machines below, a model of etcd's Raft with log replication, and ten smaller specifications of TLAPS-Bench, for any number of nodes | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of etcd's full Raft specification is one of the 92 | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
 | Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |
 
 Veil handles larger protocols than **formal** has shown so far. **formal** trusts no solver, and it
@@ -1167,6 +1167,26 @@ holds a model to traces that a real system records.
   known.
 - Gabriela Moreira, "Specify with Quint, prove with Lean", https://quint.sh/posts/quint-and-lean.
 - Quint, "Model-based testing", https://quint.sh/docs/model-based-testing.
+
+### Ten specifications of TLAPS-Bench
+
+[TLAPS-Bench](https://github.com/specular-org/TLAPS-Bench) collects TLA+ specifications with the
+theorems they must satisfy. We chose ten of the smaller ones before any run, and wrote Lean models of
+them. Each model reaches as many states as TLC finds at each depth of the same small instance.
+
+- **formal** alone proves 7 of the 21 properties.
+- An agent that uses **formal** proved the other 14, in one run for each specification. The six runs
+  took 64 to 410 s each, and $2.49 together.
+- The ten include Lamport's distributed lock, a cache coherence protocol and two Byzantine consensus
+  protocols. The proofs hold for any number of nodes.
+
+This does not compare **formal** with InVeil, which reports results on the whole benchmark. The
+refinements that three of the ten ask for have no form in **formal** yet.
+[The report](bench/protocols/README.md) gives each result, what the results do not say, and the
+commands.
+
+- Qian Cheng et al., "TLAPS-Bench: Formally Proving Correctness of Real-World System Specifications
+  with TLA+ Proof System", https://arxiv.org/abs/2611.02849.
 
 ### Protocols from other tools
 

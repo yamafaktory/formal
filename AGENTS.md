@@ -657,6 +657,9 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
 - `bench/models/` holds Lean models of vendored functions and the translation bugs
   `bench/translate.py` plants in them. `uv run bench/translate.py check` must pass after any
   change there.
+- `bench/protocols/` holds the Lean models of ten specifications of TLAPS-Bench, and the proofs that
+  agents wrote for them. `uv run bench/protocols.py kept` must prove all 21 properties after any
+  change there.
 - `uv run --with pytest pytest bench/test_bench.py bench/test_translate.py` tests the scripts.
 
 ## Releases
