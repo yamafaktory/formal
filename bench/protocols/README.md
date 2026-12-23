@@ -307,8 +307,8 @@ commands for network tools and for the TLA+ files, and found none.
 **What the properties do not cover.** The agent found two limits of the TLA+ text, and we checked both:
 
 - The home slot of a fingerprint comes from an integer division. Either each fingerprint has its own
-  home, or all of them share one. So probe sequences that overlap in part never occur. We computed the
-  homes for 3,520 choices of the constants and found no other case.
+  home, or all of them share one. We computed the homes for 3,520 choices of the constants and found no
+  other case. With homes of their own and at least one probe, the fingerprints do not collide.
 - The text counts the readers, but their process is commented out. With a reader, an eviction waits for
   good, and the sort never runs.
 
@@ -319,12 +319,14 @@ These parts differ from the TLA+ text, and none changes what the protocol can do
   bound it.
 - `pick` is two actions, one for each branch. `finish` is the branch that ends the writer.
 - The empty slot is `none`. Fingerprints and positions are integers.
+- A frame of the stack leaves out the procedure and the return label, because `Evict` has one caller.
 - `sorted` compares each pair of a list. The TLA+ text compares neighbours, which says the same.
 
-`protocols_tlc.py` compares the model with TLC on two instances with two writers. `OpenAddressing` has
+`protocols_tlc.py` compares the model with TLC on three instances with two writers. `OpenAddressing` has
 two slots and evicts several times. `OpenAddressingWrapped` has four slots, and its fingerprints wrap past the
-end of the table. Both reach the same number of states as TLC at each level, 13,689 and 54,437 in all. We planted
-24 mistakes in the Lean model, and the two comparisons found 20. The other four change no state of these
+end of the table. In both, all fingerprints share one home. In `OpenAddressingApart`, each has its own. All
+three reach the same number of states as TLC at each level: 13,689, 54,437 and 2,323 in all. We planted
+24 mistakes in the Lean model, and the first two comparisons found 20. The other four change no state of these
 instances, so we compared those lines by reading.
 
 TLC also checked the five properties on the TLA+ text. They hold on five more instances, the largest
@@ -364,7 +366,8 @@ original is Copyright (c) Microsoft Corporation, under the MIT licence, in `LICE
 
 `OpenAddressing.lean` follows `OpenAddressing.tla` of TLAPS-Bench, which comes from the `mku-OA` branch of a
 [fork of the TLA+ Examples](https://github.com/lemmy/Examples). Markus A. Kuppe wrote it. We rewrote it in
-Lean and changed what its section lists. The original is under the MIT licence.
+Lean and changed what its section lists. The original is Copyright (c) 2016 The TLA+ project and other
+contributors, under the MIT licence, in `LICENSE`.
 
 Papers:
 

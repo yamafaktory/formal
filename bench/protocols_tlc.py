@@ -210,6 +210,7 @@ def freeze (s : State) : State :=
     ),
     "OpenAddressing": hash_table(2, [1, 2, 3], 1),
     "OpenAddressingWrapped": hash_table(4, [1, 2, 3, 5], 2),
+    "OpenAddressingApart": hash_table(4, [1, 2, 3], 2),
 }
 
 
