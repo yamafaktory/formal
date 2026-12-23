@@ -3654,7 +3654,7 @@ impl LeanSpec {
     }
 
     /// The file that changes one operation or numeral of each of `functions` at a time and
-    /// prints the answers of each change on the function's inputs, then the lints of each.
+    /// says whether each change keeps the function's answers on its inputs, then prints the lints of each.
     #[must_use]
     pub fn mutation(&self, functions: &[&str]) -> String {
         let mut lines = self.compare_prelude(Some(MUTATION_IMPORT));

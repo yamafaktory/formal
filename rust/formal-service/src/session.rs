@@ -1650,17 +1650,31 @@ fn search_beside_learning<'a, V: Verifier>(
     candidates: &[&'a str],
     open: &[&'a str],
 ) -> (Vec<(&'a str, Broken)>, Learning<'a>, Duration) {
-    let all_proved = AtomicBool::new(false);
+    beside(
+        |stop| refutations(checker, cache, spec, unexplored, stop),
+        || learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET),
+        |guessed| guessed.waiting.is_empty(),
+    )
+}
+
+/// The results of `search` and `learn`, which run at the same time, and how long the second waited
+/// for the first. `search` is told to stop once `settles` accepts what `learn` found.
+fn beside<S: Send, L>(
+    search: impl FnOnce(&dyn Fn() -> bool) -> S + Send,
+    learn: impl FnOnce() -> L,
+    settles: impl FnOnce(&L) -> bool,
+) -> (S, L, Duration) {
+    let settled = AtomicBool::new(false);
     thread::scope(|scope| {
-        let stop = || all_proved.load(Ordering::Relaxed);
-        let search = scope.spawn(move || refutations(checker, cache, spec, unexplored, &stop));
-        let guessed = learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET);
-        all_proved.store(guessed.waiting.is_empty(), Ordering::Relaxed);
+        let settled = &settled;
+        let search = scope.spawn(move || search(&|| settled.load(Ordering::Relaxed)));
+        let learned = learn();
+        settled.store(settles(&learned), Ordering::Relaxed);
         let learned_at = Instant::now();
-        let refuted = search
+        let found = search
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (refuted, guessed, learned_at.elapsed())
+        (found, learned, learned_at.elapsed())
     })
 }
 
@@ -3416,5 +3430,24 @@ mod tests {
                 vec![0]
             )
         );
+    }
+
+    #[test]
+    fn a_search_stops_once_what_was_learned_settles_it() {
+        let (stopped, learned, _) = beside(
+            |stop| {
+                let started = Instant::now();
+                while !stop() && started.elapsed() < Duration::from_mins(1) {
+                    thread::yield_now();
+                }
+                stop()
+            },
+            || 7,
+            |learned| *learned == 7,
+        );
+        assert!(stopped);
+        assert_eq!(learned, 7);
+        let (stopped, ..) = beside(|stop| stop(), || 7, |_| false);
+        assert!(!stopped);
     }
 }

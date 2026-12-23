@@ -178,16 +178,14 @@ def remembered (memory : String) (key : UInt64) : Option Nat :=
     | _ => none
 
 def race {α : Type} (jobs : List (TacticM α)) : TacticM α := do
-  let first : IO.Promise (Option Nat) ← IO.Promise.new
-  let left ← IO.mkRef jobs.length
+  let first : IO.Promise Nat ← IO.Promise.new
   let started ← jobs.zipIdx.mapM fun (job, i) => TacticM.asTask do
     let closed ← tryCatchRuntimeEx (some <$> job) fun _ => return none
-    if closed.isSome then first.resolve (some i)
-    if (← left.modifyGet fun n => (n - 1, n - 1)) == 0 then first.resolve none
+    if closed.isSome then first.resolve i
     return closed
   let winner ← IO.wait first.result?
   for (stop, _) in started do stop
-  if let some (_, task) := winner.join.bind (started[·]?) then
+  if let some (_, task) := winner.bind (started[·]?) then
     if let some closed ← (← IO.wait task) then return closed
   throwError "formal_first: no branch closed the goal"
 
