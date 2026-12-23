@@ -54,10 +54,14 @@ fn quoted<S: AsRef<str>>(names: &[S]) -> String {
 }
 
 fn as_if_unaudited(text: &str) -> String {
-    text.replace(
-        "unexpected token '#formal_audit'",
-        "unexpected end of input",
-    )
+    ["audit", "holds", "declared"]
+        .iter()
+        .fold(text.to_string(), |text, command| {
+            text.replace(
+                &format!("unexpected token '#formal_{command}'"),
+                "unexpected end of input",
+            )
+        })
 }
 
 fn unaudited_error() -> LeanError {
@@ -70,10 +74,11 @@ fn unaudited_error() -> LeanError {
 
 pub(crate) const COMPILED: [&str; 3] = ["FormalFinite", "FormalLearn", "FormalWalk"];
 
-pub(crate) const MODULES: [(&str, &str); 9] = [
+pub(crate) const MODULES: [(&str, &str); 10] = [
     (MODULE, MODULE_SOURCE),
     (CHECK_MODULE, CHECK_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),
+    ("FormalDraft", include_str!("../lean/FormalDraft.lean")),
     ("FormalMutate", formal_core::lean_spec::MUTATE_SOURCE),
     ("FormalFinite", include_str!("../lean/FormalFinite.lean")),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
@@ -206,7 +211,11 @@ impl Audit {
     /// A cold result with each line moved back by the import formal put first.
     #[must_use]
     pub fn from_cold_file(result: LeanResult) -> LeanResult {
-        result.map_lines(|line| line.checked_sub(1).filter(|&line| line > 0))
+        let mut result = result.map_lines(|line| line.checked_sub(1).filter(|&line| line > 0));
+        for error in &mut result.errors {
+            error.data = as_if_unaudited(&error.data);
+        }
+        result
     }
 
     /// The verdict once the audit has been read: a failure when it never

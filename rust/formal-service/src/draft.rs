@@ -89,7 +89,7 @@ pub fn draft<V: Verifier>(
     let in_spec = result.errors.iter().find_map(|error| {
         let (line, column) = error.position();
         let line = composed.spec_line(line?)?;
-        (!uses_sorry(error)).then(|| LeanError {
+        Some(LeanError {
             pos: Some(Pos {
                 line: Some(line),
                 column,
@@ -109,7 +109,7 @@ fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
     let owner = |line: Option<u32>| {
         declared
             .iter()
-            .find(|found| line.is_some_and(|line| (found.first..=found.last).contains(&line)))
+            .rfind(|found| line.is_some_and(|line| (found.first..=found.last).contains(&line)))
     };
     let (holes, rejected): (Vec<&LeanError>, Vec<&LeanError>) =
         errors.iter().partition(|error| uses_sorry(error));
@@ -126,9 +126,16 @@ fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
             }
         })
         .collect();
+    let holes: Vec<(u32, Option<&Declared>)> = holes
+        .into_iter()
+        .filter_map(|error| error.position().0)
+        .map(|line| (line, owner(Some(line))))
+        .collect();
     let mut open: Vec<Open> = declared
         .iter()
-        .filter(|found| found.axiom || found.sorry)
+        .filter(|found| {
+            found.axiom || found.sorry || holes.iter().any(|(_, owner)| *owner == Some(*found))
+        })
         .filter(|found| {
             broken
                 .iter()
@@ -143,9 +150,8 @@ fn read(declared: &[Declared], errors: &[LeanError], table: &Table) -> Draft {
     open.extend(
         holes
             .into_iter()
-            .filter_map(|error| error.position().0)
-            .filter(|line| owner(Some(*line)).is_none())
-            .map(|line| Open {
+            .filter(|(_, owner)| owner.is_none())
+            .map(|(line, _)| Open {
                 name: None,
                 line,
                 axiom: false,
@@ -188,12 +194,15 @@ mod tests {
         let found = read(
             &[
                 declared("a", 1, 4, true),
-                declared("b", 6, 9, true),
+                declared("b", 6, 9, false),
+                declared("d", 30, 39, false),
+                declared("d.inner", 33, 34, false),
                 declared("c", 20, 21, false),
             ],
             &[
                 error(3, "mismatch"),
                 error(12, "outside"),
+                error(33, "inside"),
                 error(6, "declaration uses `sorry`"),
                 error(15, "declaration uses `sorry`"),
             ],
@@ -204,7 +213,14 @@ mod tests {
             .iter()
             .map(|broken| (broken.name.as_deref(), broken.line))
             .collect();
-        assert_eq!(broken, [(Some("a"), Some(3)), (None, Some(12))]);
+        assert_eq!(
+            broken,
+            [
+                (Some("a"), Some(3)),
+                (None, Some(12)),
+                (Some("d.inner"), Some(33))
+            ]
+        );
         let open: Vec<(Option<&str>, u32)> = found
             .open
             .iter()

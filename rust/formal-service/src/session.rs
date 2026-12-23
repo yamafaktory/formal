@@ -531,28 +531,32 @@ impl Session {
         }
     }
 
-    /// Whether the proof file `text` is the one that the accepted proof of `id` came from.
+    /// Whether the accepted proof of `id` came from the proof files `texts`, all of them together.
     #[must_use]
-    pub fn came_from(&self, cache: &ProofCache, id: &str, text: &str) -> bool {
-        self.verified
-            .get(id)
-            .is_some_and(|proof| key_text(proof) == key_text(text))
+    pub fn came_from(&self, cache: &ProofCache, id: &str, texts: &[&str]) -> bool {
+        let alone = match texts {
+            [text] => self
+                .verified
+                .get(id)
+                .is_some_and(|proof| key_text(proof) == key_text(text)),
+            _ => false,
+        };
+        alone
             || self.lean_spec.as_ref().is_some_and(|spec| {
                 cache
-                    .load::<serde_json::Value>(&spec.file_key(id, text))
+                    .load::<serde_json::Value>(&spec.files_key(id, texts))
                     .is_some()
             })
     }
 
-    /// Remember that the proof file `text` led to the accepted proof of `id`, which formal's own
-    /// tactics completed.
-    pub fn keep_file(&self, cache: &ProofCache, id: &str, text: &str) {
+    /// Remember that the proof files `texts` led to the accepted proof of `id`.
+    pub fn keep_files(&self, cache: &ProofCache, id: &str, texts: &[&str]) {
         if self.verified.contains_key(id)
-            && !self.came_from(cache, id, text)
+            && !self.came_from(cache, id, texts)
             && let Some(spec) = &self.lean_spec
         {
             cache.save(
-                &spec.file_key(id, text),
+                &spec.files_key(id, texts),
                 &serde_json::json!({ "accepted": true }),
             );
         }

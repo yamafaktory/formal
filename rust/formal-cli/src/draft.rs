@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     fs,
     path::Path,
     process::ExitCode,
@@ -58,25 +58,24 @@ fn drafted(env: &Env, spec: &Path, file: &Path) -> Result<Result<(String, bool),
     };
     let proof = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let state = AppState::resolve(env).map_err(|e| e.to_string())?;
-    let found = match draft(&state.runner, state.table, &loaded, &proof) {
-        Ok(found) => found,
-        Err(Undrafted::Unanswered(why)) => return Err(format!("{}: {why}", file.display())),
-        Err(Undrafted::Spec(error)) => {
-            let text = fs::read_to_string(&loaded.files[0])
-                .map_err(|e| format!("{}: {e}", spec.display()))?;
-            return Err(rejection(
-                &error,
-                &loaded.source,
-                &blank_comments(&text),
-                spec,
-            ));
-        }
-    };
+    let found = draft(&state.runner, state.table, &loaded, &proof);
     let unconfined = state
         .runner
         .unconfined()
         .map(|reason| format!("\n! {reason}"))
         .unwrap_or_default();
+    let found = match found {
+        Ok(found) => found,
+        Err(Undrafted::Unanswered(why)) => {
+            return Err(format!("{}: {why}{unconfined}", file.display()));
+        }
+        Err(Undrafted::Spec(error)) => {
+            let text = fs::read_to_string(&loaded.files[0])
+                .map_err(|e| format!("{}: {e}", spec.display()))?;
+            let refused = rejection(&error, &loaded.source, &blank_comments(&text), spec);
+            return Err(refused + &unconfined);
+        }
+    };
     Ok(Ok((
         render(&found, spec, file) + &unconfined,
         found.broken.is_empty() && found.open.is_empty(),
@@ -86,13 +85,18 @@ fn drafted(env: &Env, spec: &Path, file: &Path) -> Result<Result<(String, bool),
 fn render(found: &Draft, spec: &Path, file: &Path) -> String {
     let mut lines = Vec::new();
     let mut hints: Vec<&str> = Vec::new();
-    let mut names: Vec<Option<&str>> = Vec::new();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut unnamed = 0;
     for broken in &found.broken {
         let name = broken.name.as_deref();
-        let earlier = names.iter().filter(|other| **other == name).count();
-        names.push(name);
-        if name.is_some() && earlier >= SHOWN_FOR_EACH {
-            continue;
+        if let Some(name) = name {
+            let count = counts.entry(name).or_default();
+            *count += 1;
+            if *count > SHOWN_FOR_EACH {
+                continue;
+            }
+        } else {
+            unnamed += 1;
         }
         let place = match (broken.line, broken.col) {
             (Some(line), Some(col)) => format!("{}:{line}:{col}", file.display()),
@@ -104,15 +108,13 @@ fn render(found: &Draft, spec: &Path, file: &Path) -> String {
             hints.push(&broken.hint);
             lines.push(format!("  hint: {}", broken.hint.replace('\n', "\n    ")));
         }
-        let all = found
-            .broken
-            .iter()
-            .filter(|other| other.name.as_deref() == name)
-            .count();
-        if name.is_some() && earlier + 1 == SHOWN_FOR_EACH && all > SHOWN_FOR_EACH {
-            lines.push(format!("  and {} more errors here", all - SHOWN_FOR_EACH));
-        }
     }
+    lines.extend(
+        counts
+            .iter()
+            .filter(|(_, count)| **count > SHOWN_FOR_EACH)
+            .map(|(name, count)| format!("✗ {name}  {} more errors", count - SHOWN_FOR_EACH)),
+    );
     lines.extend(found.open.iter().map(|open| {
         let why = if open.axiom {
             "is an axiom"
@@ -126,22 +128,27 @@ fn render(found: &Draft, spec: &Path, file: &Path) -> String {
             open.line
         )
     }));
-    let unnamed = names.iter().filter(|name| name.is_none()).count();
-    let distinct = names.iter().flatten().collect::<BTreeSet<_>>().len();
-    let rejected = distinct + unnamed;
-    lines.push(if rejected == 0 && found.open.is_empty() {
-        format!(
+    if found.broken.is_empty() && found.open.is_empty() {
+        lines.push(format!(
             "Lean accepts the draft. Only `formal check {}` verifies a property.",
             spec.display()
-        )
+        ));
     } else {
-        let noun = if rejected == 1 {
-            "declaration"
-        } else {
-            "declarations"
+        let plural = |count: usize, noun: &str| {
+            let end = if count == 1 { "" } else { "s" };
+            format!("{count} {noun}{end}")
         };
-        format!("{rejected} {noun} to fix, {} open", found.open.len())
-    });
+        let outside = if unnamed == 0 {
+            String::new()
+        } else {
+            format!(", {} outside a declaration", plural(unnamed, "error"))
+        };
+        lines.push(format!(
+            "{} to fix{outside}, {} open",
+            plural(counts.len(), "declaration"),
+            found.open.len()
+        ));
+    }
     lines.join("\n")
 }
 
@@ -199,7 +206,7 @@ mod tests {
         };
         let shown = shown(&found);
         assert!(
-            shown.contains("    e3\n  and 2 more errors here\n1 declaration to fix"),
+            shown.contains("    e3\n✗ S.a  2 more errors\n1 declaration to fix"),
             "{shown}"
         );
         assert!(!shown.contains("e4"), "{shown}");

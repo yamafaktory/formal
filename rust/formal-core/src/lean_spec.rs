@@ -891,20 +891,9 @@ const RANGES_COMMAND: &str = "open Lean Elab Command in
 
 const DECLARED_MARK: &str = "formal-declared";
 
-const DECLARED_COMMAND: &str = "open Lean Elab Command in
-#eval show CommandElabM Unit from do
-  let lines := ((← getFileMap).source.splitOn \"\\n\").length
-  for (name, info) in (← getEnv).constants.map₂.toList do
-    if let some ranges ← findDeclarationRanges? name then
-      let json := Json.mkObj [
-        (\"name\", toJson (privateToUserName name).toString),
-        (\"first\", toJson (lines - ranges.range.pos.line)),
-        (\"last\", toJson (lines - ranges.range.endPos.line)),
-        (\"sorry\", toJson (((info.value? (allowOpaque := true)).map
-          (·.getUsedConstants.contains ``sorryAx)).getD false)),
-        (\"axiom\", toJson (match info with | .axiomInfo _ => true | _ => false))]
-      IO.println s!\"formal-declared {json.compress}\"
-";
+const DECLARED_COMMAND: &str = "#formal_declared \"formal-declared\"\n";
+
+const DRAFT_MODULE: &str = "FormalDraft";
 
 #[derive(serde::Deserialize)]
 struct Range {
@@ -1895,7 +1884,8 @@ pub struct Declared {
     pub first: u32,
     /// The line where it ends.
     pub last: u32,
-    /// Whether it uses `sorry` itself. A declaration that Lean rejects does too.
+    /// Whether it uses `sorry`, itself or through a helper that Lean made for it. A declaration
+    /// that Lean rejects does too.
     pub sorry: bool,
     /// Whether it is an axiom.
     pub axiom: bool,
@@ -3217,10 +3207,14 @@ impl LeanSpec {
         lean_spec_attempt_key(&self.key_source_of(id, attempt), id, &key_text(attempt))
     }
 
-    /// The key under which the cache keeps that the proof file `text` gave a proof of `id`.
+    /// The key under which the cache keeps that the proof files `texts` gave a proof of `id`.
     #[must_use]
-    pub fn file_key(&self, id: &str, text: &str) -> String {
-        sha256_hex(&format!("proof-file\n{}", self.attempt_key(id, text)))
+    pub fn files_key(&self, id: &str, texts: &[&str]) -> String {
+        let keys: Vec<String> = texts
+            .iter()
+            .map(|text| self.attempt_key(id, text))
+            .collect();
+        sha256_hex(&format!("proof-files\n{}", keys.join("\n")))
     }
 
     /// What the key of `id` digests when `proof` proves it: [`LeanSpec::key_source`] without
@@ -4791,7 +4785,7 @@ impl LeanSpec {
     #[must_use]
     pub fn compose_all(&self, ids: &[&str], proof: &str) -> Composed {
         let stated = format!("#check _root_.{}", ids.first().copied().unwrap_or_default());
-        let mut composed = self.with_proof(Some(stated), proof);
+        let mut composed = self.with_proof(None, Some(stated), proof);
         composed.require(ids);
         composed
     }
@@ -4808,13 +4802,13 @@ impl LeanSpec {
             .filter(|id| theorems.contains(&format!("{id}.holds")))
             .map(String::as_str)
             .collect();
-        let mut composed = self.with_proof(None, proof);
+        let mut composed = self.with_proof(Some(DRAFT_MODULE), None, proof);
         composed.require(&ids);
         composed.lean_code.push_str(DECLARED_COMMAND);
         composed
     }
 
-    fn with_proof(&self, last: Option<String>, proof: &str) -> Composed {
+    fn with_proof(&self, module: Option<&str>, last: Option<String>, proof: &str) -> Composed {
         let spec = self.source.trim_start_matches('\u{feff}');
         let proof = proof.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
@@ -4825,7 +4819,8 @@ impl LeanSpec {
                 .iter()
                 .chain(&proof_imports)
                 .map(|import| import.module.as_str())
-                .filter(|module| !resolved_by_formal(module)),
+                .filter(|module| !resolved_by_formal(module))
+                .chain(module),
         );
         let header = u32::try_from(lines.len()).unwrap_or(u32::MAX);
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));

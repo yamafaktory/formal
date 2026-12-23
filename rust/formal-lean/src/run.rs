@@ -1196,7 +1196,13 @@ impl Runner {
         let file = Audit::imported_before(lean_code);
         match self.cold(&file, self.timeout, &|| false) {
             Ok(captured) if captured.timed_out => timed_out(self.timeout),
-            Ok(captured) => Audit::from_cold_file(parse_output(&captured)),
+            Ok(captured) if matches!(captured.code, Some(0 | 1)) => {
+                Audit::from_cold_file(parse_output(&captured))
+            }
+            Ok(captured) => failed(format!(
+                "Lean stopped before the end of the file. {}",
+                captured.stderr.trim()
+            )),
             Err(e) => failed(e.to_string()),
         }
     }
