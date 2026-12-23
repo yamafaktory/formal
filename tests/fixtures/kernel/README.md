@@ -20,7 +20,8 @@ These two are tests of Lean itself, from `tests/elab/` in Lean 4.37.0, under the
 4.34.0 fixes the bug. We changed them in these places:
 
 - We removed the lines that expect the error, and what follows `#exit` in the first file.
-- The error names the declaration that the kernel refuses, and our test requires that name.
+- The error names the declaration that the kernel refuses and the kernel's reason. Our test requires
+  both.
 - The second file also stops when its two terms no longer share a hash. The first file already did.
 
 The same release fixes two more bugs, which no file here covers. Pull request #14807 fixes how the kernel

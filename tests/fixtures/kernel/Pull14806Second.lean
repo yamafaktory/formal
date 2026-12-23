@@ -57,7 +57,7 @@ private def bool := mkConst ``Bool
 private def checked (env : Environment) (decl : Declaration) : CoreM Environment := do
   match env.addDeclCore 800000 10000 decl none with
   | .ok next => return next
-  | .error _ => throwError "the kernel refuses {decl.getTopLevelNames}"
+  | .error e => throwError "the kernel refuses {decl.getTopLevelNames}: {e.toMessageData {}}"
 
 private def define (env : Environment) (name : Name) (type value : Expr) :
     CoreM Environment :=

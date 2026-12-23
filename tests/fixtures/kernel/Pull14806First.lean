@@ -35,7 +35,7 @@ private def bool := mkConst ``Bool
 private def checked (env : Environment) (decl : Declaration) : CoreM Environment := do
   match env.addDeclCore 800000 8000 decl none with
   | .ok next => return next
-  | .error _ => throwError "the kernel refuses {decl.getTopLevelNames}"
+  | .error e => throwError "the kernel refuses {decl.getTopLevelNames}: {e.toMessageData {}}"
 
 private def pad (salt : Nat) (e : Expr) : Expr :=
   mkApp (mkLambda `salt .default (mkConst ``Nat) (e.liftLooseBVars 0 1)) (mkNatLit salt)

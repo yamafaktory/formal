@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Fixed
 
-- A proof without a spec can no longer hide what it proves. A theorem could give `∣` or `+` a meaning of its own inside the statement, and **formal** printed it as `2025 ∣ n` with an empty `uses`. It now reads each printed statement back, and prints it in full when the short text means something else. A proof of a spec was never affected.
+- A proof without a spec could hide what it proves. A theorem could give `∣` or `+` a meaning of its own inside the statement, and **formal** printed it as `2025 ∣ n` with an empty `uses`. It now prints such a statement in full, with the hidden meaning. It also prints the type of a variable, a number or a set when the rest of the text does not settle it, and it leaves out no part of a long statement. A proof of a spec was never affected.
 
 ### Changed
 

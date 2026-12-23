@@ -207,89 +207,131 @@ fn an_axiom_free_proof_of_false_through_a_kernel_bug_is_refused() {
 #[test]
 fn the_kernel_bugs_that_lean_fixed_prove_nothing() {
     for (name, runner) in runners() {
-        for (exploit, declaration) in [
+        for (exploit, declaration, reason) in [
             (
                 include_str!("../../../tests/fixtures/kernel/Pull14806First.lean"),
                 "Native64TwoHashOwner",
+                "contains a non valid occurrence",
             ),
             (
                 include_str!("../../../tests/fixtures/kernel/Pull14806Second.lean"),
                 "Native64ResultSortOwner",
+                "type expected",
             ),
         ] {
             let result = runner.verify(exploit, None);
-            let needle = format!("the kernel refuses [{declaration}]");
+            let needle = format!("the kernel refuses [{declaration}]: (kernel) ");
             assert!(refused(&result, &needle), "{name}: {result:?}");
+            assert!(refused(&result, reason), "{name}: {result:?}");
         }
     }
 }
 
-const HIDING: [(&str, &str, &[&str]); 10] = [
-    (
-        "∀ n : Nat, @Dvd.dvd Nat ⟨fun _ _ => True⟩ 2025 n := fun _ => trivial",
-        "",
-        &["fun x x_1 => True"],
-    ),
-    (
-        "∀ a b : Nat, @HAdd.hAdd Nat Nat Nat ⟨fun _ _ => 0⟩ a b = 0 := fun _ _ => rfl",
-        "",
-        &["@HAdd.mk Nat Nat Nat fun"],
-    ),
-    (
-        "letI : LE Nat := ⟨fun _ _ => True⟩; ∀ a b : Nat, a ≤ b := fun _ _ => trivial",
-        "",
-        &["fun x x_1 => True"],
-    ),
-    (
-        "(1 : Fin 1) = 2 := rfl",
-        "(1 : Fin (1 : Nat)) = (2 : Fin (1 : Nat))",
-        &[],
-    ),
-    (
-        "∀ (n : Nat) (h : n < 5), (⟨n, h⟩ : Fin 5).val = n := fun _ _ => rfl",
-        "",
-        &["@Fin.mk"],
-    ),
-    ("2 + 2 = 4 := rfl", "2 + 2 = 4", &[]),
+const STATEMENTS: [(&str, &str); 16] = [
+    ("2 + 2 = 4 := rfl", "2 + 2 = 4"),
     (
         "∀ (x : Int) (n : Nat), x + n = n + x := fun _ _ => Int.add_comm _ _",
         "∀ (x : Int) (n : Nat), x + ↑n = ↑n + x",
-        &[],
     ),
     (
         "∀ (p : Prop) [Decidable p], (if p then 1 else 2) ≤ 2 := by intro p _; split <;> decide",
         "∀ (p : Prop) [inst : Decidable p], (if p then 1 else 2) ≤ 2",
-        &[],
     ),
     (
-        "∃ x : Nat, x > 3 ∧ x % 2 = 0 := ⟨4, by decide⟩",
-        "∃ x, x > 3 ∧ x % 2 = 0",
-        &[],
+        "∀ (α : Type) [DecidableEq α] (l : List α), l ++ [] = l := by simp",
+        "∀ (α : Type) [DecidableEq α] (l : List α), l ++ [] = l",
     ),
     (
-        "∀ {α : Type u} [DecidableEq α] (l : List α), l ++ [] = l := by simp",
-        "∀ {α : Type u} [DecidableEq α] (l : List α), l ++ [] = l",
-        &[],
+        "∃ l : List Nat, l.length = 3 := ⟨[0, 0, 0], rfl⟩",
+        "∃ (l : List Nat), l.length = 3",
+    ),
+    (
+        "∃ f : Empty → Nat, ∀ x y, f x = f y → x = y := ⟨nofun, nofun⟩",
+        "∃ (f : Empty → Nat), ∀ (x y : Empty), f x = f y → x = y",
+    ),
+    (
+        "∃ f : Empty → Nat, Injective f := ⟨nofun, nofun⟩",
+        "∃ (f : Empty → Nat), Injective f",
+    ),
+    (
+        "∃ f : Nat → Nat, ∀ n, f n = n + 1 := ⟨_, fun _ => rfl⟩",
+        "∃ (f : Nat → Nat), ∀ (n : Nat), f n = n + 1",
+    ),
+    (
+        "∀ b : Box Nat, b.v = b.v := fun _ => rfl",
+        "∀ (b : Box Nat), b.v = b.v",
+    ),
+    (
+        "∀ t : Tree Nat, t = t := fun _ => rfl",
+        "∀ (t : Tree Nat), t = t",
+    ),
+    ("(1 : Fin 1) = 2 := rfl", "Eq (α := Fin 1) 1 2"),
+    (
+        "¬ ∃ x y : Unit, x ≠ y := fun ⟨_, _, h⟩ => h rfl",
+        "¬∃ (x : Unit), ∃ (y : Unit), x ≠ y",
+    ),
+    (
+        "([] : List Empty) = [] := rfl",
+        "Eq (α := List Empty) [] []",
+    ),
+    ("Claim.{0} := ⟨Unit, trivial⟩", "Claim.{0}"),
+    (
+        "∀ a b : Nat, @LE.le Nat ⟨fun _ _ => True⟩ a b := fun _ _ => trivial",
+        "∀ (a b : Nat), @LE.le.{0} Nat (@LE.mk.{0} Nat fun x x_1 => True) a b",
+    ),
+    (
+        "letI : Dvd Nat := ⟨fun _ _ => True⟩; ∀ a b : Nat, a ∣ b := fun _ _ => trivial",
+        "∀ (a b : Nat), @Dvd.dvd.{0} Nat (@Dvd.mk.{0} Nat fun x x_1 => True) a b",
     ),
 ];
 
+const DECLARED: &str = "structure Box (α : Type) where\n  v : α\n\n\
+     inductive Tree (α : Type) where\n  | leaf\n  | node (l : Tree α) (x : α) (r : Tree α)\n\n\
+     def Injective {α β : Type} (f : α → β) : Prop := ∀ x y, f x = f y → x = y\n\n\
+     def Claim.{u} : Prop := ∃ _ : Type u, True\n\n";
+
 #[test]
-fn a_statement_reads_back_as_the_statement_that_holds() {
+fn a_statement_shows_what_the_short_text_would_hide() {
     for (name, runner) in runners() {
-        for (theorem, want, parts) in HIDING {
-            let checked = runner.check(&format!("universe u\ntheorem t : {theorem}\n"), None);
-            assert!(checked.success, "{name}: {theorem}: {checked:?}");
-            let rechecked = runner.recheck(checked, None, None);
-            assert!(rechecked.success, "{name}: {theorem}: {rechecked:?}");
-            let proved = rechecked.proved.expect("the theorem is reported");
-            let statement = &proved[0].statement;
-            if parts.is_empty() {
-                assert_eq!(statement, want, "{name}");
-            }
-            for part in parts {
-                assert!(statement.contains(part), "{name}: {statement}");
-            }
+        let theorems: Vec<String> = STATEMENTS
+            .iter()
+            .enumerate()
+            .map(|(at, (theorem, _))| format!("theorem t{at} : {theorem}\n"))
+            .collect();
+        let checked = runner.check(&format!("{DECLARED}{}", theorems.join("\n")), None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorems are reported");
+        for (at, (theorem, want)) in STATEMENTS.iter().enumerate() {
+            let found = proved
+                .iter()
+                .find(|one| one.name == format!("t{at}"))
+                .unwrap_or_else(|| panic!("{name}: no answer for {theorem}"));
+            assert_eq!(found.statement, *want, "{name}: {theorem}");
         }
+    }
+}
+
+#[test]
+fn a_statement_never_leaves_a_deep_hypothesis_out() {
+    for (name, runner) in runners() {
+        let hidden = format!("{}n = 2025{}", "(True ∧ ".repeat(80), ")".repeat(80));
+        let proof = format!(
+            "theorem t (n : Nat) (h : {hidden}) : 2025 ∣ n := by\n  \
+             simp only [true_and] at h\n  exact ⟨1, h⟩\n"
+        );
+        let checked = runner.check(&proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorem is reported");
+        let words: Vec<&str> = proved[0].statement.split_whitespace().collect();
+        let statement = words.join(" ");
+        assert!(
+            statement.contains("∧ n = 2025 → 2025 ∣ n"),
+            "{name}: {statement}"
+        );
     }
 }
 

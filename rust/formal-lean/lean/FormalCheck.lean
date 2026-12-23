@@ -155,6 +155,43 @@ def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order 
     unless foreign.isEmpty do found := found.push s!"`{name}` rests on {foreign.toList}"
   return (found, some (checked, vouched))
 
+def usualInstances (type : Expr) : MetaM Bool := do
+  let odd ← IO.mkRef false
+  Meta.forEachExpr' type fun e => do
+    if ← odd.get then return false
+    let type ← Meta.inferType e
+    let some name ← Meta.isClass? type | return true
+    if name == ``Decidable || (← Meta.isProp type) then return false
+    unless ← match ← Meta.synthInstance? type with
+      | some usual => Meta.isDefEq usual e
+      | none => pure false do odd.set true
+    return false
+  return !(← odd.get)
+
+def hidesLevel (env : Environment) (type : Expr) : Bool :=
+  (type.find? fun
+    | .const name levels@(_ :: _) =>
+      (env.find? name).any fun info =>
+        let shown := (collectLevelParams {} info.type).params
+        (info.levelParams.zip levels).any fun (u, _) => !shown.contains u
+    | _ => false).isSome
+
+def onlyNaturals (type : Expr) : Bool :=
+  (type.find? fun e => e.isAppOf ``OfNat.ofNat && e.getAppNumArgs == 3 &&
+    !(e.getArg! 0).isConstOf ``Nat).isNone
+
+def statement (type : Expr) : MetaM String := do
+  let usual ← tryCatchRuntimeEx (usualInstances type) fun _ => return false
+  let levels := hidesLevel (← getEnv) type
+  let options := (← getOptions).set `pp.maxSteps (100000 : Nat) |>.setBool `pp.deepTerms true
+  let options := if usual then
+      options.setBool `pp.analyze true
+        |>.setBool `pp.funBinderTypes true
+        |>.setBool `pp.analyze.trustOfNat (onlyNaturals type)
+        |>.setBool `pp.universes levels
+    else options.setBool `pp.explicit true |>.setBool `pp.universes true
+  return toString (← withOptions (fun _ => options) (Meta.ppExpr type))
+
 def withDeclared (env : Environment) (fresh : Std.HashMap Name ConstantInfo) :
     Except Kernel.Exception Environment :=
   fresh.toList.foldlM (init := env) fun env (name, info) => do
@@ -163,41 +200,16 @@ def withDeclared (env : Environment) (fresh : Std.HashMap Name ConstantInfo) :
       | .defnInfo v => .defnDecl v
       | _ => .axiomDecl { info.toConstantVal with isUnsafe := false }
 
-def readsBack (levels : List Name) (type : Expr) (text : String) : MetaM Bool := do
-  let .ok term := Parser.runParserCategory (← getEnv) `term text | return false
-  let before ← Core.getAndEmptyMessageLog
-  let same ← tryCatchRuntimeEx
-    (Term.TermElabM.run' <| Term.withLevelNames levels <| Term.withoutErrToSorry do
-      let read ← Term.elabType term
-      Term.synthesizeSyntheticMVarsNoPostponing
-      Meta.isDefEq (← instantiateMVars read) type)
-    fun _ => return false
-  let failed := (← Core.getAndEmptyMessageLog).hasErrors
-  Core.setMessageLog before
-  return same && !failed
-
-def statement (levels : List Name) (type : Expr) : MetaM String := do
-  let plain := (← getOptions).set `pp.maxSteps (100000 : Nat)
-  let typed := plain.setBool `pp.numericTypes true
-  let shown (options : Options) : MetaM String := do
-    return toString (← withOptions (fun _ => options) (Meta.ppExpr type))
-  for options in [plain, typed] do
-    let text ← shown options
-    if ← readsBack levels type text then return text
-  shown <| typed.setBool `pp.explicit true |>.setBool `pp.deepTerms true
-    |>.setBool `pp.proofs true
-
-def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment)
-    (vouched : List Name) : CommandElabM (Array Json) := do
+def proved (env : Environment) (fresh : Std.HashMap Name ConstantInfo)
+    (checked : Kernel.Environment) (vouched : List Name) : CommandElabM (Array Json) := do
   let plain (name : Name) := (privateToUserName? name).getD name
   let user (name : Name) := (plain name).toString
-  let env ← liftCoreM <| ofExceptKernelException (withDeclared (← getEnv) fresh)
   liftCoreM <| withEnv env do
     let mut shown := #[]
     for name in vouched do
       if let some (.thmInfo v) := checked.find? name then
         unless (plain name).isInternalDetail do
-          let statement ← Meta.MetaM.run' (statement v.levelParams v.type)
+          let statement ← Meta.MetaM.run' (statement v.type)
           let uses := v.type.getUsedConstants.filter fresh.contains
           shown := shown.push <| Json.mkObj [
             ("name", user name),
@@ -262,18 +274,22 @@ syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* :
     | names => names.map fun scope => (scope, some scope.toName)
   let env ← getEnv
   let (fresh, order) ← declared env (← IO.FS.readFile file)
+  let shown ← if properties.isEmpty then
+      liftCoreM <| ofExceptKernelException (withDeclared env fresh)
+    else pure env
   let mut verdicts := #[]
   for (scope, prefix?) in scopes do
     let (found, replayed) ← problems env fresh order prefix? (named.map (·.toName)) properties
-    let shown ← match replayed with
+    let statements ← match replayed with
       | some (checked, vouched) =>
         if found.isEmpty then
           let written ← fullExport checked (certificates ++ vouched)
           logInfo m!"formal-replay {nonce} {scope}\n{written}"
-        proved fresh checked vouched
+        if properties.isEmpty then proved shown fresh checked vouched else pure #[]
       | none => pure #[]
     verdicts := verdicts.push
-      (scope, Json.mkObj [("problems", Json.arr (found.map Json.str)), ("proved", Json.arr shown)])
+      (scope, Json.mkObj [("problems", Json.arr (found.map Json.str)),
+        ("proved", Json.arr statements)])
   logInfo m!"formal-recheck {nonce} {(Json.mkObj verdicts.toList).compress}"
 
 end FormalCheck
