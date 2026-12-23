@@ -1082,6 +1082,28 @@ mod on_a_lean_spec {
     }
 
     #[test]
+    fn an_attempt_that_ran_out_of_time_is_not_tried_again_within_the_hour() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = Fake {
+            result: Some(LeanResult {
+                errors: vec![LeanError {
+                    severity: "error".to_string(),
+                    data: "timeout".to_string(),
+                    line: Some(0),
+                    col: Some(0),
+                    pos: None,
+                }],
+                ..LeanResult::default()
+            }),
+            ..Fake::default()
+        };
+        proving(&dir, &cache, &fake);
+        proving(&dir, &cache, &fake);
+        assert_eq!(*fake.calls.lock(), 1);
+    }
+
+    #[test]
     fn an_error_in_the_proof_names_the_proof_line() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = cache(&dir);

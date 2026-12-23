@@ -660,13 +660,16 @@ impl PinnedLean {
     }
 }
 
+/// The error of a run that Lean did not finish in time.
+pub const TIMED_OUT: &str = "timeout";
+
 fn timed_out(after: Duration) -> LeanResult {
     LeanResult {
         success: false,
         output: format!("Lean verification timed out after {}s", after.as_secs()),
         errors: vec![LeanError {
             severity: "error".to_string(),
-            data: "timeout".to_string(),
+            data: TIMED_OUT.to_string(),
             line: Some(0),
             col: Some(0),
             pos: None,

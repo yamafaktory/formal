@@ -884,6 +884,9 @@ The library proves its own rules:
 - `Temporal.leadsTo_of_ranks` is the rule of `leadsTo_of_measure` over a table of states.
   Each entry holds a state, its rank and the entry each action leads to. `Temporal.Table`
   holds the entries as a balanced tree, so the kernel reaches each entry in a few steps.
+- `Temporal.leadsTo_of_checked` takes a table that the function `Temporal.checked` accepts. Each
+  entry also names its helpful action, so the rule covers several fair actions. The kernel goes
+  over the table once. `Temporal.row` writes a function on `Fin n` as the list of its values.
 - `Temporal.leadsTo_of_everywhere` gives `leadsTo p q` from `leadsTo (fun _ => True) q`.
 - `Temporal.leadsTo_trans` chains two `leadsTo`. `Temporal.leadsTo_or` joins two that
   reach the same `q`, and `Temporal.leadsTo_of_imp` gives `leadsTo p q` when `p` implies `q`.
@@ -985,13 +988,17 @@ cases `formal check` prints `not settled` under the property. Any other shape is
 proof.
 
 `formal check` then tries to prove a property that held, when the walk reached at most
-2,000 states. It gives each state a rank. No action raises the rank before `q` holds, and one
-fair action lowers it or reaches `q`. The ranks come from the graph of the walk, with each
-loop that avoids `q` at one rank. **formal** writes the proof with
-`Temporal.leadsTo_of_ranks`, and Lean's kernel checks the ranks on each state by
-`decide +kernel`. When no ranks work from `p`, **formal** tries ranks from every state and
-narrows them with `Temporal.leadsTo_of_everywhere`. A property that needs two fair actions
-in turn to reach `q` keeps its bound, since no single fair action lowers the rank.
+10,000 states. It gives a rank to each state that still waits for `q`, and names one fair
+action that helps there. No action raises the rank before `q` holds. The helpful action lowers it
+or reaches `q`, and an action that keeps the rank keeps the helpful action too. The ranks come
+from the graph of the walk. States that reach each other without `q` share a rank, and some fair
+action never stays among them, since otherwise a fair run could avoid `q` for good. So such ranks
+exist for each property that held, with any number of fair actions. A state gets no
+such proof yet when it holds a subtype, a function on a type other than `Fin n`, or an inductive
+type with a function in one of its constructors. **formal** writes the proof
+with `Temporal.leadsTo_of_checked`. Lean's kernel runs one function over the table of states by
+`decide +kernel`, and that rule proves the function correct. On a grid of 9,800 states, a run with
+an empty cache takes 64 s on an Intel i9-13900H laptop.
 
 The ranks follow these papers:
 

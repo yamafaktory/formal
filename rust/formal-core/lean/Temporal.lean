@@ -179,6 +179,173 @@ theorem leadsTo_of_ranks {σ α : Type} {init : σ} {step : σ → α → σ} {p
   obtain ⟨m, hm, hq⟩ := lifted.2 run hr k hp
   exact ⟨m, hm, by rw [(indexed run m).2]; exact hq⟩
 
+def Table.find {β : Type} : Table β → Nat → Option β
+  | .leaf, _ => none
+  | .node left entry right, i =>
+    match i with
+    | 0 => some entry
+    | i + 1 => bif Nat.beq (i % 2) 0 then left.find (i / 2) else right.find (i / 2)
+
+def Table.every {β : Type} (f : β → Bool) : Table β → Bool
+  | .leaf => true
+  | .node left entry right => f entry && (left.every f && right.every f)
+
+theorem Table.every_find {β : Type} {f : β → Bool} {t : Table β} (h : t.every f = true) :
+    ∀ {i e}, t.find i = some e → f e = true := by
+  induction t with
+  | leaf => intro i e he; simp [Table.find] at he
+  | node left entry right hl hr =>
+    simp only [Table.every, Bool.and_eq_true] at h
+    intro i e he
+    cases i with
+    | zero => simp only [Table.find, Option.some.injEq] at he; exact he ▸ h.1
+    | succ i =>
+      simp only [Table.find] at he
+      cases hb : Nat.beq (i % 2) 0 <;> simp only [hb, cond] at he
+      · exact hr h.2.2 he
+      · exact hl h.2.1 he
+
+protected def row {n : Nat} {β : Type} (values : List β) (size : values.length = n)
+    (i : Fin n) : β :=
+  values.get (i.cast size.symm)
+
+protected def decideRows {n : Nat} {β : Type} [DecidableEq β] :
+    DecidableEq (Fin n → β) := fun f g =>
+  decidable_of_iff (∀ i, f i = g i) ⟨funext, fun h _ => h ▸ rfl⟩
+
+protected abbrev Ranked (σ : Type) := σ × Nat × Nat × List Nat
+
+protected def follows {σ α : Type} [DecidableEq σ] [DecidableEq α] (t : Table (Temporal.Ranked σ))
+    (step : σ → α → σ) (q : σ → Bool) (fairs : List α) (e : Temporal.Ranked σ) (waits : Bool) :
+    List α → List Nat → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | b :: bs, j :: js =>
+    match t.find j with
+    | none => false
+    | some e' =>
+      decide (step e.1 b = e'.1) &&
+      (bif waits then q e'.1 || (Nat.blt 0 e'.2.1 && (Nat.blt e'.2.1 e.2.1 ||
+        (Nat.beq e'.2.1 e.2.1 && (Nat.beq e'.2.2.1 e.2.2.1 &&
+          (Nat.blt e.2.2.1 fairs.length && !decide (fairs[e.2.2.1]? = some b)))))) else true) &&
+      Temporal.follows t step q fairs e waits bs js
+
+protected def checked {σ α : Type} [DecidableEq σ] [DecidableEq α] (init : σ) (step : σ → α → σ)
+    (p q : σ → Prop) [DecidablePred p] [DecidablePred q] (fairs actions : List α)
+    (t : Table (Temporal.Ranked σ)) : Bool :=
+  (match t.find 0 with
+    | none => false
+    | some e => decide (e.1 = init)) &&
+  t.every fun e =>
+    (Nat.blt 0 e.2.1 || !decide (p e.1) || decide (q e.1)) &&
+      Temporal.follows t step (fun s => decide (q s)) fairs e
+        (Nat.blt 0 e.2.1 && !decide (q e.1)) actions e.2.2.2
+
+protected theorem follows_spec {σ α : Type} [DecidableEq σ] [DecidableEq α]
+    {t : Table (Temporal.Ranked σ)}
+    {step : σ → α → σ} {q : σ → Bool} {fairs : List α} {e : Temporal.Ranked σ} {waits : Bool} :
+    ∀ {bs : List α} {js : List Nat}, Temporal.follows t step q fairs e waits bs js = true →
+    ∀ b ∈ bs,
+      ∃ j e', t.find j = some e' ∧ step e.1 b = e'.1 ∧
+        (waits = true → q e'.1 = true ∨ (0 < e'.2.1 ∧ (e'.2.1 < e.2.1 ∨ (e'.2.1 = e.2.1 ∧
+          e'.2.2.1 = e.2.2.1 ∧ e.2.2.1 < fairs.length ∧ fairs[e.2.2.1]? ≠ some b))))
+  | [], _, _, b, hb => by simp at hb
+  | _ :: _, [], h, _, _ => by simp [Temporal.follows] at h
+  | c :: cs, j :: js, h, b, hb => by
+    simp only [Temporal.follows] at h
+    cases hj : t.find j with
+    | none => simp [hj] at h
+    | some e' =>
+      simp only [hj, Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases List.mem_cons.mp hb with same | hb
+      · subst same
+        refine ⟨j, e', hj, h.1.1, fun hw => ?_⟩
+        have hk := h.1.2
+        simpa only [hw, Bool.cond_true, Bool.or_eq_true, Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq,
+          Bool.not_eq_true', decide_eq_false_iff_not] using hk
+      · exact Temporal.follows_spec h.2 b hb
+
+theorem leadsTo_of_checked {σ α : Type} [DecidableEq σ] [DecidableEq α] {init : σ}
+    {step : σ → α → σ} {p q : σ → Prop} [DecidablePred p] [DecidablePred q]
+    {assumed : (Nat → α) → Prop} (fairs : List α)
+    (fairness : ∀ run, assumed run → ∀ a ∈ fairs, fair a run) (possible : ∃ run, assumed run)
+    (actions : List α) (complete : ∀ b, b ∈ actions) (t : Table (Temporal.Ranked σ))
+    (h : Temporal.checked init step p q fairs actions t = true) :
+    leadsTo init step assumed p q := by
+  simp only [Temporal.checked, Bool.and_eq_true] at h
+  have entry : ∀ {i e}, t.find i = some e → ∀ b, ∃ j e', t.find j = some e' ∧
+      step e.1 b = e'.1 ∧ (0 < e.2.1 → ¬ q e.1 → q e'.1 ∨ (0 < e'.2.1 ∧ (e'.2.1 < e.2.1 ∨
+        (e'.2.1 = e.2.1 ∧ e'.2.2.1 = e.2.2.1 ∧ e.2.2.1 < fairs.length ∧
+          fairs[e.2.2.1]? ≠ some b)))) := by
+    intro i e he b
+    have here := Table.every_find h.2 he
+    simp only [Bool.and_eq_true] at here
+    obtain ⟨j, e', hj, hs, hk⟩ := Temporal.follows_spec here.2 b (complete b)
+    exact ⟨j, e', hj, hs, fun hr hq => by simpa using hk (by simp [hr, hq])⟩
+  have reach : ∀ run n, ∃ i e, t.find i = some e ∧ states init step run n = e.1 := by
+    intro run n
+    induction n with
+    | zero =>
+      cases h0 : t.find 0 with
+      | none => simp [h0] at h
+      | some e => simp [h0] at h; exact ⟨0, e, h0, h.1.symm⟩
+    | succ n ih =>
+      obtain ⟨i, e, he, hs⟩ := ih
+      obtain ⟨j, e', hj, hn, _⟩ := entry he (run n)
+      exact ⟨j, e', hj, by show step (states init step run n) (run n) = _; rw [hs, hn]⟩
+  refine ⟨possible, fun run hr n hp => ?_⟩
+  have descend : ∀ k n i e, t.find i = some e → states init step run n = e.1 → e.2.1 = k →
+      0 < k → ∃ m, n ≤ m ∧ q (states init step run m) := by
+    intro k
+    induction k using Nat.strongRecOn with
+    | ind k ihk =>
+      intro n i e he hs hrank hpos
+      have move : ∀ l, n ≤ l → ∀ i' e', t.find i' = some e' → states init step run l = e'.1 →
+          e'.2.1 = k → (∃ m, n ≤ m ∧ q (states init step run m)) ∨
+            (e'.2.2.1 < fairs.length ∧ fairs[e'.2.2.1]? ≠ some (run l) ∧
+              ∃ j e'', t.find j = some e'' ∧ states init step run (l + 1) = e''.1 ∧
+                e''.2.1 = k ∧ e''.2.2.1 = e'.2.2.1) := by
+        intro l hl i' e' he' hs' hrank'
+        by_cases hq : q e'.1
+        · exact Or.inl ⟨l, hl, hs' ▸ hq⟩
+        · obtain ⟨j, e'', hj, hn, hk⟩ := entry he' (run l)
+          have hs'' : states init step run (l + 1) = e''.1 := by
+            show step (states init step run l) (run l) = _
+            rw [hs', hn]
+          rcases hk (hrank' ▸ hpos) hq with hq'' | ⟨hpos'', hlt | ⟨hsame, hhelp, hin, hnot⟩⟩
+          · exact Or.inl ⟨l + 1, Nat.le_succ_of_le hl, hs'' ▸ hq''⟩
+          · obtain ⟨m, hm, hqm⟩ := ihk e''.2.1 (hrank' ▸ hlt) (l + 1) j e'' hj hs'' rfl hpos''
+            exact Or.inl ⟨m, Nat.le_trans (Nat.le_succ_of_le hl) hm, hqm⟩
+          · exact Or.inr ⟨hin, hnot, j, e'', hj, hs'', hsame.trans hrank', hhelp⟩
+      rcases move n (Nat.le_refl n) i e he hs hrank with done | ⟨hin, _⟩
+      · exact done
+      · obtain ⟨m, hm, hma⟩ := fairness run hr _ (List.getElem_mem hin) n
+        have walk : ∀ d, (∃ l, n ≤ l ∧ q (states init step run l)) ∨ ∃ i' e',
+            t.find i' = some e' ∧ states init step run (n + d) = e'.1 ∧ e'.2.1 = k ∧
+              e'.2.2.1 = e.2.2.1 := by
+          intro d
+          induction d with
+          | zero => exact Or.inr ⟨i, e, he, hs, hrank, rfl⟩
+          | succ d ih =>
+            rcases ih with done | ⟨i', e', he', hs', hrank', hhelp'⟩
+            · exact Or.inl done
+            · rcases move (n + d) (Nat.le_add_right _ _) i' e' he' hs' hrank' with
+                done | ⟨_, _, j, e'', hj, hs'', hrank'', hhelp''⟩
+              · exact Or.inl done
+              · exact Or.inr ⟨j, e'', hj, hs'', hrank'', hhelp''.trans hhelp'⟩
+        rcases walk (m - n) with done | ⟨i', e', he', hs', hrank', hhelp'⟩
+        · exact done
+        · rw [Nat.add_sub_cancel' hm] at hs'
+          rcases move m hm i' e' he' hs' hrank' with done | ⟨_, hnot, _⟩
+          · exact done
+          · exact absurd (by rw [hhelp', hma, List.getElem?_eq_getElem hin]) hnot
+  obtain ⟨i, e, he, hs⟩ := reach run n
+  by_cases hq : q e.1
+  · exact ⟨n, Nat.le_refl n, hs ▸ hq⟩
+  · have here := Table.every_find h.2 he
+    simp only [Bool.and_eq_true] at here
+    exact descend e.2.1 n i e he hs rfl (by simpa [show p e.1 from hs ▸ hp, hq] using here.1)
+
 theorem leadsTo_of_everywhere {σ α : Type} {init : σ} {step : σ → α → σ}
     {assumed : (Nat → α) → Prop} {p q : σ → Prop}
     (everywhere : leadsTo init step assumed (fun _ => True) q) : leadsTo init step assumed p q :=

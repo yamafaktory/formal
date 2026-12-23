@@ -440,13 +440,16 @@ a fair action the actions leave out, it gets no answer, and `Session::stopped` s
 Any other shape is left to its proof.
 
 When such a walk reached at most `RANKED_STATES` states, `formal check` tries a proof first.
-`LeanSpec::ranking` builds one file that walks the machine again and ranks each state. No
-action raises the rank before `q` holds, and one fair action lowers it or reaches `q`.
-`LeanSpec::ranked_proof` writes the reached states and their ranks as a `Temporal.Table`, and
-proves the property with `Temporal.leadsTo_of_ranks` and `decide +kernel`. When no ranks work
-from `p`, the file ranks from every state, and the proof narrows them with
-`Temporal.leadsTo_of_everywhere`. The check of that proof gets 30 ms for each state and 10 ms
-for each state and action.
+`LeanSpec::ranking` builds one file that walks the machine again. It ranks each state that waits
+for `q`, and names the fair action that helps there. States that reach each other without `q` share
+both. `LeanSpec::ranked_proof` writes the reached states, their ranks and their helpful actions as a
+`Temporal.Table`, and proves the property with `Temporal.leadsTo_of_checked` and `decide +kernel`,
+which runs `Temporal.checked` once over the table. Each entry of the table starts a line, because
+Lean's parser counts the columns of a line again for each record in it. A function on `Fin n` in a
+state is written with `Temporal.row`. `LeanSpec::kernel_equality` compares a structure through its
+fields, because the kernel gets stuck in the equality Lean derives when a field is a function.
+The check of that proof gets 30 ms for each state
+and 10 ms for each state and action, and at most 5 minutes.
 
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on

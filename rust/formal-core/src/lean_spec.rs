@@ -752,56 +752,63 @@ end FormalInductive";
 
 const DEFAULT_DEPTH: &str = "10";
 
+const RANKED_ROWS: &str = r#"instance (priority := high) {n : Nat} {β : Type} [Repr β] : Repr (Fin n → β) :=
+  ⟨fun f _ => f!"(Temporal.row {repr ((List.finRange n).map f)} rfl)"⟩"#;
+
+const DECIDED_ROWS: &str = "instance {n : Nat} {β : Type} [DecidableEq β] : DecidableEq (Fin n → β) := Temporal.decideRows";
+
 const RANK_HELPERS: &str = r#"namespace FormalRank
 
 
-def ranks {σ α : Type} [BEq α] (g : FormalLasso.Graph σ α) (a : α) (p q : σ → Bool) :
-    Option (Array Nat) := Id.run do
+def ranks {σ α : Type} [BEq α] (g : FormalLasso.Graph σ α) (fair : List α) (p q : σ → Bool) :
+    Option (Array (Nat × Nat)) := Id.run do
   let n := g.states.size
-  let pv := g.states.map p
   let qv := g.states.map q
-  let live := pv.zipWith (fun a b => a && !b) qv
-  let mut weighted : Array (Array (Nat × Nat)) := Array.replicate n #[]
-  for i in [0:n] do
-    if live[i]! then
-      for (b, j) in g.edges[i]! do
-        if !qv[j]! then
-          if !pv[j]! then return none
-          weighted := weighted.modify i (·.push (if b == a then 1 else 0, j))
-  let comp := FormalLasso.components g.edges live ((Array.range n).filter (live[·]!))
+  let mut live := g.states.map fun s => p s && !q s
+  let mut queue := (Array.range n).filter (live[·]!)
+  let mut at' := 0
+  while at' < queue.size do
+    for (_, j) in g.edges[queue[at']!]! do
+      if !qv[j]! && !live[j]! then
+        live := live.set! j true
+        queue := queue.push j
+    at' := at' + 1
+  let comp := FormalLasso.components g.edges live queue
   let mut members : Array (Array Nat) := Array.replicate n #[]
-  for i in [0:n] do
-    if live[i]! then members := members.modify comp[i]! (·.push i)
-  let mut rank : Array Nat := Array.replicate n 0
+  for i in queue do members := members.modify comp[i]! (·.push i)
+  let mut found : Array (Nat × Nat) := Array.replicate n (0, 0)
   for c in [0:n] do
+    let mut rank := 1
+    let mut inside : List α := []
     for i in members[c]! do
-      for (w, j) in weighted[i]! do
-        if comp[j]! == c then
-          if w == 1 then return none
-        else
-          rank := rank.set! c (max rank[c]! (rank[comp[j]!]! + w))
-  return some ((Array.range n).map fun i => if live[i]! then rank[comp[i]!]! else 0)
+      for (b, j) in g.edges[i]! do
+        if live[j]! then
+          if comp[j]! == c then
+            if !inside.contains b then inside := b :: inside
+          else rank := max rank (found[comp[j]!]!.1 + 1)
+    if !inside.isEmpty then
+      match fair.findIdx? (!inside.contains ·) with
+      | some k => found := found.set! c (rank, k)
+      | none => return none
+    else found := found.set! c (rank, 0)
+  return some ((Array.range n).map fun i => if live[i]! then found[comp[i]!]! else (0, 0))
 
 def report {σ α : Type} [Repr σ] [BEq α] (mark id : String) (g : FormalLasso.Graph σ α)
-    (fair : List α) (p : Option (σ → Bool)) (q : σ → Bool) : String := Id.run do
-  if !g.complete then return s!"{mark} {id} unranked"
-  let starts := match p with
-    | some p => [(p, false), (fun _ => true, true)]
-    | none => [(fun _ => true, false)]
-  for (start, weakened) in starts do
-    for (a, k) in fair.zipIdx do
-      if let some rank := ranks g a start q then
-        let entries := g.states.toList.zipIdx.map fun (s, i) =>
-          s!"({(repr s).pretty 1000000000}, {rank[i]!}, {(g.edges[i]!.map (·.2)).toList})"
-        return s!"{mark} {id} ranked {k} {weakened}\x1f" ++ "\x1f".intercalate entries
-  return s!"{mark} {id} unranked"
+    (fair : List α) (p q : σ → Bool) : String :=
+  match if g.complete then ranks g fair p q else none with
+  | none => s!"{mark} {id} unranked"
+  | some found =>
+    let entries := g.states.toList.zipIdx.map fun (s, i) =>
+      let (rank, helps) := found[i]!
+      s!"({(repr s).pretty 1000000000}, {rank}, {helps}, {(g.edges[i]!.map (·.2)).toList})"
+    s!"{mark} {id} ranked\x1f" ++ "\x1f".intercalate entries
 
 end FormalRank"#;
 
 const RANK_MARK: &str = "formal-ranked";
 
 /// The most states a ranked proof covers. The kernel checks each state against each action.
-pub const RANKED_STATES: u32 = 2_000;
+pub const RANKED_STATES: u32 = 10_000;
 
 const IDLE: &str = "step";
 
@@ -1064,6 +1071,9 @@ pub struct Machine {
     pub invariants: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
     pub types: Vec<String>,
+    /// Each `structure` of `types` whose header holds no parameter and no type, so that its name
+    /// alone is a type with fields.
+    pub structures: Vec<String>,
     /// Each class the spec derives for one of `types`, as the type and the class's last name.
     pub derived: Vec<(String, String)>,
     /// The actions the bounded check tries at each step. Nothing when there is neither
@@ -1105,17 +1115,12 @@ pub struct Liveness {
     pub goal: Predicate,
 }
 
-/// The ranks the walk found for a liveness property: which fair action lowers them, and for
-/// each reached state, in the walk's order, the state, its rank and the index of its
-/// successor by each action.
+/// The ranks the walk found for a liveness property: for each reached state, in the walk's
+/// order, the state, its rank, the place of its helpful action in the property's list of fair
+/// actions and the index of its successor by each action.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Ranking {
-    /// The place of the fair action in the property's list of fair actions.
-    pub fair: usize,
-    /// Whether the ranks hold from every state rather than from those where the property
-    /// starts, so that the proof narrows them to its start.
-    pub weakened: bool,
-    /// One Lean term per state: `(<state>, <rank>, [<successors>])`.
+    /// One Lean term per state: `(<state>, <rank>, <helpful action>, [<successors>])`.
     pub entries: Vec<String>,
 }
 
@@ -1135,30 +1140,29 @@ impl Ranking {
 /// The ranks of the liveness property `id` in what the ranking file printed.
 #[must_use]
 pub fn read_ranking(id: &str, printed: &[&str]) -> Option<Ranking> {
-    let mark = format!("{RANK_MARK} {id} ranked ");
+    let mark = format!("{RANK_MARK} {id} ranked\u{1f}");
     let line = printed.iter().find_map(|line| line.strip_prefix(&mark))?;
-    let mut fields = line.trim_end().split('\u{1f}');
-    let (fair, weakened) = fields.next()?.split_once(' ')?;
-    let fair = fair.parse().ok()?;
-    let weakened = weakened.parse().ok()?;
-    let entries: Vec<String> = fields.map(str::to_string).collect();
-    (!entries.is_empty()).then_some(Ranking {
-        fair,
-        weakened,
-        entries,
-    })
+    let entries = line
+        .trim_end()
+        .split('\u{1f}')
+        .map(str::to_string)
+        .collect();
+    Some(Ranking { entries })
 }
 
-/// How a proof takes the fair action at `at` from the property's assumption, and a run that
+/// How a proof takes each fair action from the property's assumption `h`, and a run that
 /// satisfies the assumption.
-fn fair_terms(fair: &[String], at: usize) -> Option<(String, String)> {
-    let rest = ".2".repeat(at);
-    let projection = if at + 1 == fair.len() {
-        format!("h{rest}")
-    } else {
-        format!("h{rest}.1")
-    };
+fn fair_terms(fair: &[String]) -> Option<(String, String)> {
     let (first, others) = fair.split_first()?;
+    let each = (0..fair.len())
+        .rev()
+        .fold("(fun _ h => nomatch h)".to_string(), |rest, at| {
+            let last = if at + 1 == fair.len() { "" } else { ".1" };
+            format!(
+                "(List.forall_mem_cons.mpr ⟨h{}{last}, {rest}⟩)",
+                ".2".repeat(at)
+            )
+        });
     let possible = if others.is_empty() {
         format!("⟨fun _ => {first}, Temporal.fair_constant _⟩")
     } else {
@@ -1169,7 +1173,7 @@ fn fair_terms(fair: &[String], at: usize) -> Option<(String, String)> {
             .collect();
         format!("⟨Temporal.cycle {first} [{others}], {}⟩", each.join(", "))
     };
-    Some((projection, possible))
+    Some((each, possible))
 }
 
 fn braun(entries: &[String], at: &[usize]) -> String {
@@ -1246,7 +1250,12 @@ impl Actions {
     fn proof(&self) -> String {
         match self {
             Self::Constructors(_) => "(by intro a; cases a <;> simp)".to_string(),
-            Self::Samples(samples) => format!("(by intro a; cases a <;> simp [{samples}])"),
+            Self::Samples(samples) => {
+                format!(
+                    "(by intro a; cases a <;> simp [{samples}] <;> \
+                     first | decide +revert | (rename_i x; cases x <;> simp))"
+                )
+            }
         }
     }
 }
@@ -2053,6 +2062,13 @@ fn declared_type_pattern() -> &'static Regex {
     })
 }
 
+fn plain_structure_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || {
+        format!(r"(?m)^[ \t]*structure\s+({IDENTIFIER})\s[^(\[{{⦃:]*?\bwhere\b")
+    })
+}
+
 fn derived(code: &str, types: &[String], namespace: &str) -> Vec<(String, String)> {
     static NEXT: OnceLock<Regex> = OnceLock::new();
     static CLAUSE: OnceLock<Regex> = OnceLock::new();
@@ -2316,6 +2332,7 @@ fn machine(
         invariants,
         derived: derived(masked, &types, namespace),
         types,
+        structures: captured_in_block(plain_structure_pattern(), masked, blocks),
         actions,
         depth,
         states: NATIVE_BUDGET,
@@ -3838,6 +3855,26 @@ impl LeanSpec {
         })
     }
 
+    /// Equality of the machine's types that the kernel can compute. The one Lean derives for a
+    /// structure rewrites along the equality of each field, and the kernel stops there when the
+    /// field is a function. So a structure compares its fields instead, when Lean can compare each
+    /// one on its own.
+    fn kernel_equality(&self, machine: &Machine) -> Vec<String> {
+        let mut lines = vec![DECIDED_ROWS.to_string()];
+        lines.extend(self.deriving(Some(machine), &["DecidableEq"], ""));
+        lines.extend(machine.structures.iter().map(|declared| {
+            let path = format!("{}.{declared}", self.namespace);
+            format!(
+                "instance : DecidableEq {path} := by\n  \
+                 first\n  \
+                 | exact fun a b => match a, b with\n    \
+                 | .mk .., .mk .. => @decidable_of_iff _ _ (Iff.of_eq ({path}.mk.injEq ..)).symm inferInstance\n  \
+                 | exact inferInstance"
+            )
+        }));
+        lines
+    }
+
     fn derived(&self, scope: &str) -> Vec<String> {
         self.deriving(
             self.machine.as_ref().filter(|machine| machine.runs()),
@@ -3878,7 +3915,7 @@ impl LeanSpec {
 
     fn decided(&self, predicate: &Predicate) -> (Option<String>, String) {
         match predicate {
-            Predicate::Term(term) => (None, format!("(fun s => decide ({term} s))")),
+            Predicate::Term(term) => (None, format!("(fun formal_s => decide ({term} formal_s))")),
             Predicate::Named(name) => {
                 let (instance, decided) = self.decision(name);
                 (Some(instance), decided)
@@ -3956,17 +3993,17 @@ impl LeanSpec {
             .liveness_of(id)
             .filter(|liveness| !liveness.fair.is_empty())?;
         let namespace = &self.namespace;
-        let (mut lines, _) = self.exploration_parts(&[], "", false);
+        let (mut lines, _) = self.exploration_parts(&[], "", false, Some(RANKED_ROWS));
         lines.push(RANK_HELPERS.to_string());
         let mut decision = |predicate: &Predicate| {
             let (instance, decided) = self.decided(predicate);
             lines.extend(instance);
             decided
         };
-        let start = liveness.start.as_ref().map_or_else(
-            || "none".to_string(),
-            |start| format!("(some {})", decision(start)),
-        );
+        let start = liveness
+            .start
+            .as_ref()
+            .map_or_else(|| "(fun _ => true)".to_string(), &mut decision);
         let goal = decision(&liveness.goal);
         lines.push(format!(
             "namespace {namespace}\n#eval IO.println (FormalRank.report \"{RANK_MARK}\" \"{id}\" \
@@ -3979,13 +4016,11 @@ impl LeanSpec {
     }
 
     /// A proof of the liveness property `id` from the ranks of its states: each step keeps the
-    /// rank or reaches the goal, and the fair action lowers it or reaches the goal.
+    /// rank, lowers it or reaches the goal, and the helpful action of the state does not keep it.
     #[must_use]
     pub fn ranked_proof(&self, id: &str, ranking: &Ranking) -> Option<String> {
         let (machine, actions) = self.explored()?;
         let liveness = self.liveness_of(id)?;
-        let fair = liveness.fair.get(ranking.fair)?;
-        let action = machine.action.as_ref()?;
         if ranking.entries.iter().any(|entry| names_code(entry)) {
             return None;
         }
@@ -3997,10 +4032,9 @@ impl LeanSpec {
         let start = liveness
             .start
             .as_ref()
-            .filter(|_| !ranking.weakened)
             .map_or_else(|| "(fun _ => True)".to_string(), prop);
         let goal = prop(&liveness.goal);
-        let mut lines: Vec<String> = self.deriving(Some(machine), &["DecidableEq"], "");
+        let mut lines = self.kernel_equality(machine);
         lines.extend(
             liveness
                 .start
@@ -4011,51 +4045,37 @@ impl LeanSpec {
                     Predicate::Term(_) => None,
                 }),
         );
-        let count = ranking.entries.len();
-        let order: Vec<usize> = (0..count).collect();
+        let entries: Vec<String> = ranking
+            .entries
+            .iter()
+            .map(|entry| format!("\n{entry}"))
+            .collect();
+        let order: Vec<usize> = (0..entries.len()).collect();
         let state = &machine.state;
-        let entry = format!("({name}.formal_table.get ({namespace}.init, 0, []) i)");
-        let (projection, possible) = fair_terms(&liveness.fair, ranking.fair)?;
+        let (each, possible) = fair_terms(&liveness.fair)?;
+        let fair = liveness.fair.join(", ");
+        let eventually = if liveness.start.is_none() {
+            "Temporal.eventually_of_leadsTo (p := fun _ => True) trivial\n    "
+        } else {
+            ""
+        };
         lines.push(format!(
             "namespace {namespace}\n\
              theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
              set_option maxRecDepth 100000 in\n\
-             def {name}.formal_table : Temporal.Table ({state} × Nat × List Nat) :=\n  {}\n\
-             def {name}.formal_r (i : Nat) : {state} := {entry}.1\n\
-             def {name}.formal_rank (i : Nat) : Nat := {entry}.2.1\n\
-             def {name}.formal_next (i : Nat) (b : {action}) : Nat := {entry}.2.2.getD ({list}.idxOf b) 0\n\
-             theorem {name}.formal_closed : ∀ i, i < {count} → ∀ b ∈ {list},\n    \
-             {name}.formal_next i b < {count} ∧ step ({name}.formal_r i) b = {name}.formal_r ({name}.formal_next i b) := by\n  \
-             decide +kernel\n\
-             theorem {name}.formal_kept : ∀ i, i < {count} → ∀ b ∈ {list},\n    \
-             {start} ({name}.formal_r i) → ¬ {goal} ({name}.formal_r i) →\n    \
-             {goal} ({name}.formal_r ({name}.formal_next i b)) ∨\n    \
-             ({start} ({name}.formal_r ({name}.formal_next i b)) ∧ {name}.formal_rank ({name}.formal_next i b) ≤ {name}.formal_rank i) := by\n  \
-             decide +kernel\n\
-             theorem {name}.formal_helps : ∀ i, i < {count} →\n    \
-             {start} ({name}.formal_r i) → ¬ {goal} ({name}.formal_r i) →\n    \
-             {goal} ({name}.formal_r ({name}.formal_next i {fair})) ∨\n    \
-             ({start} ({name}.formal_r ({name}.formal_next i {fair})) ∧ {name}.formal_rank ({name}.formal_next i {fair}) < {name}.formal_rank i) := by\n  \
+             set_option maxHeartbeats 0 in\n\
+             noncomputable def {name}.formal_table : Temporal.Table (Temporal.Ranked ({state})) :=\n  {}\n\
+             set_option maxHeartbeats 0 in\n\
+             theorem {name}.formal_checked : Temporal.checked init step {start}\n    \
+             {goal} [{fair}] {list} {name}.formal_table = true := by\n  \
              decide +kernel\n\
              theorem _root_.{id}.holds : _root_.{id} := by\n  \
              unfold _root_.{id}\n  \
-             exact {}(Temporal.leadsTo_of_ranks {fair} (fun _ h => {}) {possible} {count}\n    \
-             {id}.formal_r {id}.formal_next {id}.formal_rank ⟨by decide, rfl⟩\n    \
-             (fun i h b => {id}.formal_closed i h b ({id}.formal_complete b))\n    \
-             (fun i h b hp hq => {id}.formal_kept i h b ({id}.formal_complete b) hp hq)\n    \
-             (fun i h hp hq => {id}.formal_helps i h hp hq))\n\
+             exact {eventually}(Temporal.leadsTo_of_checked [{fair}]\n    \
+             (fun _ h => {each}) {possible}\n    \
+             {list} {id}.formal_complete {id}.formal_table {id}.formal_checked)\n\
              end {namespace}",
-            braun(&ranking.entries, &order),
-            match (&liveness.start, ranking.weakened) {
-                (None, _) => {
-                    "Temporal.eventually_of_leadsTo (p := fun _ => True) trivial\n    ".to_string()
-                }
-                (Some(_), true) => {
-                    "Temporal.leadsTo_of_everywhere\n    ".to_string()
-                }
-                (Some(_), false) => String::new(),
-            },
-            projection,
+            braun(&entries, &order),
         ));
         Some(format!("{}\n", lines.join("\n")))
     }
@@ -4261,6 +4281,7 @@ impl LeanSpec {
         ids: &[&str],
         budget: &str,
         native: bool,
+        printing: Option<&str>,
     ) -> (Vec<String>, Vec<(String, String)>) {
         let spec = self.source.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
@@ -4269,6 +4290,7 @@ impl LeanSpec {
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         prelude.push(blanked(spec, &spec_imports));
+        prelude.extend(printing.map(ToString::to_string));
         prelude.extend(self.exploration_instances());
         let lines = ids
             .iter()
@@ -4285,7 +4307,8 @@ impl LeanSpec {
     /// The file that explores the machine to its depth, once for each property in `ids`.
     #[must_use]
     pub fn exploration(&self, ids: &[&str]) -> Exploration {
-        let (mut lines, explored) = self.exploration_parts(ids, &STATE_BUDGET.to_string(), false);
+        let (mut lines, explored) =
+            self.exploration_parts(ids, &STATE_BUDGET.to_string(), false, None);
         let (ids, walks): (Vec<String>, Vec<String>) = explored.into_iter().unzip();
         lines.extend(walks);
         Exploration {
@@ -4315,7 +4338,7 @@ impl LeanSpec {
         if !self.compiles() {
             return None;
         }
-        let (mut lines, explored) = self.exploration_parts(ids, "budget", true);
+        let (mut lines, explored) = self.exploration_parts(ids, "budget", true, None);
         let mut printed = Vec::new();
         let mut found = Vec::new();
         for (at, (id, line)) in explored.into_iter().enumerate() {
@@ -7343,7 +7366,7 @@ mod tests {
         let line = spec.exploration(&["Flip.settles"]).lean_code;
         assert!(
             line.contains(
-                "(FormalLasso.stable (FormalAll.starts State (fun s => decide ((fun _ => True) s)) 100000) Flip.step (FormalBounded.complete Flip.Action.samples (by intro a; cases a <;> simp [Flip.Action.samples])) (fun s => decide (Flip.done s)) 10 100000)"
+                "(FormalLasso.stable (FormalAll.starts State (fun formal_s => decide ((fun _ => True) formal_s)) 100000) Flip.step (FormalBounded.complete Flip.Action.samples (by intro a; cases a <;> simp [Flip.Action.samples] <;> first | decide +revert | (rename_i x; cases x <;> simp))) (fun s => decide (Flip.done s)) 10 100000)"
             ),
             "{line}"
         );
@@ -7419,6 +7442,7 @@ mod tests {
             Some(Machine {
                 invariants: vec!["count_below_three".to_string()],
                 types: vec!["Action".to_string(), "State".to_string()],
+                structures: vec!["State".to_string()],
                 derived: Vec::new(),
                 actions: Some(Actions::Constructors(
                     "[Counter.Action.inc, Counter.Action.reset]".to_string()
@@ -7965,17 +7989,18 @@ mod tests {
     }
 
     #[test]
-    fn the_ranks_are_read_with_their_fair_action_and_whether_they_hold_from_every_state() {
+    fn the_ranks_are_read_one_entry_for_each_state() {
         let printed = [
             "noise",
-            "formal-ranked Live.a_fair_reset_empties_it ranked 0 false\u{1f}(a, 1, [0, 1])\u{1f}(b, 0, [1, 1])",
+            "formal-ranked Live.a_fair_reset_empties_it ranked\u{1f}(a, 1, 0, [0, 1])\u{1f}(b, 0, 0, [1, 1])",
         ];
         assert_eq!(
             read_ranking("Live.a_fair_reset_empties_it", &printed),
             Some(Ranking {
-                fair: 0,
-                weakened: false,
-                entries: vec!["(a, 1, [0, 1])".to_string(), "(b, 0, [1, 1])".to_string()],
+                entries: vec![
+                    "(a, 1, 0, [0, 1])".to_string(),
+                    "(b, 0, 0, [1, 1])".to_string()
+                ],
             })
         );
         assert_eq!(read_ranking("Live.two_comes", &printed), None);
@@ -7989,29 +8014,64 @@ mod tests {
     fn a_proof_takes_each_fair_action_from_its_place_in_the_conjunction() {
         let one = ["A.up".to_string()];
         assert_eq!(
-            fair_terms(&one, 0),
+            fair_terms(&one),
             Some((
-                "h".to_string(),
+                "(List.forall_mem_cons.mpr ⟨h, (fun _ h => nomatch h)⟩)".to_string(),
                 "⟨fun _ => A.up, Temporal.fair_constant _⟩".to_string()
             ))
         );
         let three = ["a".to_string(), "b".to_string(), "c".to_string()];
-        let projections: Vec<String> = (0..3)
-            .filter_map(|at| fair_terms(&three, at))
-            .map(|(projection, _)| projection)
+        let (each, _) = fair_terms(&three).expect("three fair actions");
+        let taken: Vec<&str> = each
+            .split('⟨')
+            .skip(1)
+            .filter_map(|part| part.split(',').next())
             .collect();
-        assert_eq!(projections, ["h.1", "h.2.1", "h.2.2"]);
-        assert_eq!(fair_terms(&[], 0), None);
+        assert_eq!(taken, ["h.1", "h.2.1", "h.2.2"]);
+        assert_eq!(fair_terms(&[]), None);
+    }
+
+    #[test]
+    fn the_kernel_compares_a_structure_through_its_fields() {
+        let equality = |source: &str| {
+            let spec = parse(source).expect("it parses");
+            spec.kernel_equality(spec.machine.as_ref().expect("a machine"))
+        };
+        let lines = equality(LIVE);
+        assert_eq!(lines[0], DECIDED_ROWS);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("Live.State.mk.injEq"))
+        );
+        assert!(lines.contains(&"deriving instance DecidableEq for Live.Action".to_string()));
+        assert!(lines.contains(&"deriving instance DecidableEq for Live.State".to_string()));
+    }
+
+    #[test]
+    fn only_a_structure_without_a_parameter_or_a_type_compares_through_its_fields() {
+        let found = |code: &str| -> Vec<String> {
+            plain_structure_pattern()
+                .captures_iter(code)
+                .map(|found| found[1].to_string())
+                .collect()
+        };
+        assert_eq!(
+            found(
+                "structure Base where\n  a : Nat\nstructure State extends Base where\n  b : Nat\n\
+                 structure Pair (α : Type) where\n  c : α\nstructure Box {α : Type} where\n  d : Nat\n\
+                 structure Good (s : State) : Prop where\n  e : s.a = 0\ninductive Kind where\n  | one\n"
+            ),
+            ["Base", "State"]
+        );
     }
 
     #[test]
     fn a_ranking_counts_each_state_once_for_each_action() {
         let ranking = Ranking {
-            fair: 0,
-            weakened: false,
             entries: vec![
-                "({ xs := [1, 2] }, 1, [0, 1, 1])".to_string(),
-                "({ xs := [] }, 0, [1, 1, 1])".to_string(),
+                "({ xs := [1, 2] }, 1, 0, [0, 1, 1])".to_string(),
+                "({ xs := [] }, 0, 0, [1, 1, 1])".to_string(),
             ],
         };
         assert_eq!(ranking.pairs(), 6);
@@ -8031,26 +8091,15 @@ mod tests {
     fn a_ranked_proof_needs_a_fair_action_and_entries_that_name_no_code() {
         let spec = parse(LIVE).expect("it parses");
         let ranking = Ranking {
-            fair: 0,
-            weakened: false,
-            entries: vec!["({ count := 0 }, 0, [1, 0])".to_string()],
+            entries: vec!["({ count := 0 }, 0, 0, [1, 0])".to_string()],
         };
         let proof = spec
             .ranked_proof("Live.a_fair_reset_empties_it", &ranking)
             .expect("a proof");
         assert!(
-            proof.contains("Temporal.leadsTo_of_ranks Action.reset"),
+            proof.contains("Temporal.leadsTo_of_checked [Action.reset]"),
             "{proof}"
         );
-        assert!(!proof.contains("leadsTo_of_everywhere"), "{proof}");
-        let weakened = Ranking {
-            weakened: true,
-            ..ranking.clone()
-        };
-        let proof = spec
-            .ranked_proof("Live.a_fair_reset_empties_it", &weakened)
-            .expect("a proof");
-        assert!(proof.contains("Temporal.leadsTo_of_everywhere"), "{proof}");
         let eventually = spec
             .ranked_proof("Live.two_comes", &ranking)
             .expect("a proof");
@@ -8058,14 +8107,8 @@ mod tests {
             eventually.contains("Temporal.eventually_of_leadsTo"),
             "{eventually}"
         );
-        let elsewhere = Ranking {
-            fair: 2,
-            ..ranking.clone()
-        };
-        assert_eq!(spec.ranked_proof("Live.two_comes", &elsewhere), None);
         let code = Ranking {
-            entries: vec!["(IO.println 1, 0, [0])".to_string()],
-            ..ranking
+            entries: vec!["(IO.println 1, 0, 0, [0])".to_string()],
         };
         assert_eq!(spec.ranked_proof("Live.two_comes", &code), None);
     }
@@ -8133,10 +8176,10 @@ mod tests {
         let exploration = spec.exploration(&ids);
         assert_eq!(exploration.ids, ids);
         assert!(exploration.lean_code.contains(
-            "instance : DecidablePred Live.positive := fun s => by unfold Live.positive; first | (split <;> infer_instance) | infer_instance\nnamespace Live\n#eval IO.println (FormalLasso.report \"formal-bounded\" \"Live.a_fair_reset_empties_it\" (FormalLasso.search Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) [Action.reset] (some (fun s => decide (Live.positive s))) (fun s => decide ((fun s => s.count = 0) s)) 10 100000))\nend Live"
+            "instance : DecidablePred Live.positive := fun s => by unfold Live.positive; first | (split <;> infer_instance) | infer_instance\nnamespace Live\n#eval IO.println (FormalLasso.report \"formal-bounded\" \"Live.a_fair_reset_empties_it\" (FormalLasso.search Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) [Action.reset] (some (fun s => decide (Live.positive s))) (fun formal_s => decide ((fun s => s.count = 0) formal_s)) 10 100000))\nend Live"
         ), "{}", exploration.lean_code);
         assert!(exploration.lean_code.contains(
-            "[Action.inc, Action.reset] none (fun s => decide ((fun s => s.count = 2) s))"
+            "[Action.inc, Action.reset] none (fun formal_s => decide ((fun s => s.count = 2) formal_s))"
         ));
         assert_ne!(
             spec.exploration_key(ids[0], false),
@@ -8742,7 +8785,7 @@ mod tests {
         let exploration = spec.exploration(&ids);
         assert_eq!(exploration.ids, ids);
         assert!(exploration.lean_code.contains(
-            "(FormalReach.search (rfl : _root_.Live.two = Temporal.reachable _root_.Live.init _root_.Live.step (fun s => s.count = 2)) Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) true (fun s => decide ((fun s => s.count = 2) s)) 10 100000))"
+            "(FormalReach.search (rfl : _root_.Live.two = Temporal.reachable _root_.Live.init _root_.Live.step (fun s => s.count = 2)) Live.init Live.step (FormalBounded.complete [Live.Action.inc, Live.Action.reset] (by intro a; cases a <;> simp)) true (fun formal_s => decide ((fun s => s.count = 2) formal_s)) 10 100000))"
         ), "{}", exploration.lean_code);
         let keys: Vec<String> = ids
             .iter()

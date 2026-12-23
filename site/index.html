@@ -222,7 +222,7 @@ end DieHard</code></pre>
       <li><code>Temporal.fair a</code>: the run takes the action <code>a</code> infinitely often.</li>
     </ul>
     <p>On the states that the bounded walk reaches, a violation is a loop that takes every fair action and never reaches <code>q</code>.</p>
-    <p>When the walk reaches every state, <b>formal</b> also writes the proof. It gives each state a rank. No action raises the rank before <code>q</code> holds, and one fair action lowers it or reaches <code>q</code>. Lean's kernel checks the ranks on each state of the walk, up to 2,000 states. A ranking function as a certificate of liveness comes from <a href="https://arxiv.org/abs/2605.00487">zero-knowledge model checking</a> and <a href="https://par.nsf.gov/biblio/10477169">LVR</a>.</p>
+    <p>When the walk reaches every state, <b>formal</b> also writes the proof. It gives each state that waits for <code>q</code> a rank, and names one fair action that helps there. No action raises the rank before <code>q</code> holds, and the helpful action lowers it or reaches <code>q</code>. Such ranks exist for each property that held, with any number of fair actions. Lean's kernel checks the ranks on each state of the walk, up to 10,000 states. A ranking function as a certificate of liveness comes from <a href="https://arxiv.org/abs/2605.00487">zero-knowledge model checking</a> and <a href="https://par.nsf.gov/biblio/10477169">LVR</a>.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">Live.lean</span><code class="lean">import Formal.Temporal
