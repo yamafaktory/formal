@@ -7726,9 +7726,9 @@ mod tests {
         assert_eq!(stated("∀ a, step s a = s"), ["kept"]);
         assert_eq!(stated("∀ a, Counter.step s a = s"), ["kept"]);
         assert_eq!(stated("∀ a, _root_.Counter.step s a = s"), ["kept"]);
-        assert!(stated("s.step = 0").is_empty());
-        assert!(stated("Other.step s = 0").is_empty());
-        assert!(stated("step' s = 0").is_empty());
+        assert_eq!(stated("s.step = 0"), Vec::<String>::new());
+        assert_eq!(stated("Other.step s = 0"), Vec::<String>::new());
+        assert_eq!(stated("step' s = 0"), Vec::<String>::new());
         assert_eq!(
             conditions(
                 "def even' (s : State) : Prop := step s .inc = s\n\ndef even (s : State) : Prop := s.count = 0"
