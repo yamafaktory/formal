@@ -879,10 +879,17 @@ impl Session {
             .collect();
         let (found, symbolic) = thread::scope(|scope| {
             let found = scope.spawn(|| breaking(checker, cache, spec, &standing, &waiting, until));
-            let symbolic: Vec<Symbolic> = waiting
+            let bounded: Vec<&str> = waiting
                 .iter()
+                .copied()
                 .filter(|name| !explored.contains(name))
-                .filter_map(|name| survived(checker, cache, spec, name, until))
+                .collect();
+            let symbolic: Vec<Symbolic> =
+                in_parallel(&bounded, checker.lanes().saturating_sub(1), |name| {
+                    survived(checker, cache, spec, name, until)
+                })
+                .into_iter()
+                .flatten()
                 .collect();
             let found = found
                 .join()
