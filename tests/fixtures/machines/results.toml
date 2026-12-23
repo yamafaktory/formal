@@ -233,7 +233,7 @@ open = ["agree"]
 survives = []
 
 [NamedNodes]
-proved = ["all_finish", "one_holds", "two_finish"]
+proved = ["all_finish", "two_finish", "one_holds"]
 refuted = ["right_waits"]
 open = []
 survives = []
