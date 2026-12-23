@@ -11,7 +11,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Changed
 
-- A liveness proof on a large machine can take longer. A grid of 9,800 states takes 78 s, and took 61 s.
+- A liveness proof on a large machine can take longer. A grid of 9,800 states takes about 80 s, and took 61 s.
 
 ### Fixed
 

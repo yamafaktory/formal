@@ -1064,7 +1064,7 @@ type with a function in one of its constructors.
 **formal** writes the table of states and ranks into the proof, with `Temporal.leadsTo_of_checked`. That rule proves
 `Temporal.checked` correct, and Lean's kernel runs this function over the table by `decide +kernel`.
 Both are in `rust/formal-core/lean/Ranked.lean`. Only these proofs contain that file, so it slows down no other check.
-On a grid of 9,800 states, a run with an empty cache takes 78 s on an Intel i9-13900H laptop.
+On a grid of 9,800 states, a run with an empty cache takes about 80 s on an Intel i9-13900H laptop.
 Lean gets at most 5 minutes to check the table, so a machine with many states and many actions can stay open.
 Before 3.19.0, `Formal.Temporal` held `leadsTo_of_checked`, `checked`, `Table` and `row`. The
 [changelog](CHANGELOG.md) says what to use instead.
