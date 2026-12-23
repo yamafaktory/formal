@@ -5,7 +5,6 @@ import argparse
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -48,8 +47,8 @@ def checked(folder: Path, name: str) -> tuple[list[str], list[str], float]:
             folder,
         )
         seconds = time.monotonic() - started
-    proved = re.findall(r"^✓ (\S+)", output, re.M)
-    left = re.findall(r"^[·✗] (\S+)  (?:no proof|refuted|.*proof)", output, re.M)
+    proved = re.findall(r"^✓ (\S+)", output, re.MULTILINE)
+    left = re.findall(r"^[·✗] (\S+)  (?:no proof|refuted|.*proof)", output, re.MULTILINE)
     return proved, left, seconds
 
 
