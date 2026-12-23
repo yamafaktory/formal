@@ -591,14 +591,14 @@ def moves {σ α : Type} [BEq σ] (states : Array σ) (step : σ → α → σ) 
 /-- The clauses that keep a step from breaking `target`, from a state where `assumed` holds. When
 `assumed` leaves out a condition of `target`, they also exclude each state where it fails. -/
 def choose [Bound] {σ α : Type} [BEq σ] (all : Array σ) (step : σ → α → σ) (actions : List α)
-    (assumed target : σ → Bool) (alone : Bool) (lang : Lang σ) (cs : Array Clause)
+    (assumed target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
     (most rounds : Nat) :
     List Nat := Id.run do
   let mut chosen : List Nat := []
   let mut pool := all.filter assumed
   for pass in [0:3] do
     let taken := sample pool most
-    let still := if alone then (taken.filter (!target ·)).map fun s => (s, s) else #[]
+    let still := (taken.filter (!target ·)).map fun s => (s, s)
     let moved := still ++ moves taken step actions
     let n := moved.size
     let full := 2 ^ n - 1
@@ -757,8 +757,8 @@ structure Limits where
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
     let all ← IO.lazyPure fun _ => near reached limits.near ++ draw σ limits.drawn
     let chosen ← IO.lazyPure fun _ =>
-      choose all step actions (fun s => kept.all (·.2 s)) target (!conditions.isEmpty) lang cs
-        limits.most limits.rounds
+      choose all step actions (fun s => kept.all (·.2 s)) target lang cs limits.most
+        limits.rounds
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
   else if stage == "breaking" then

@@ -1112,6 +1112,8 @@ pub struct Machine {
     /// Each invariant whose text names `step`: a condition on the next step, such as the one of a
     /// refinement. formal proves it from the other invariants, before and after that step.
     pub conditions: Vec<String>,
+    /// The other definitions of the spec that reach `step`.
+    pub through: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
     pub types: Vec<String>,
     /// Each `structure` of `types` whose header holds no parameter and no type, so that its name
@@ -2414,8 +2416,12 @@ fn machine(
         return None;
     }
     let types = captured_in_block(declared_type_pattern(), masked, blocks);
+    let (conditions, through) = reaching_step(masked, namespace)
+        .into_iter()
+        .partition(|name| invariants.contains(name));
     Some(Machine {
-        conditions: conditions(masked, &invariants),
+        conditions,
+        through,
         invariants,
         listed: listed(masked, &types, !stable.is_empty(), namespace),
         derived: derived(masked, &types, namespace),
@@ -2434,22 +2440,32 @@ fn machine(
     })
 }
 
-fn conditions(masked: &str, invariants: &[String]) -> Vec<String> {
-    static STEP: OnceLock<Regex> = OnceLock::new();
-    let step = pattern(&STEP, || r"(?:^|[^\w.])(?:\w+\.)*step\b".to_string());
-    invariants
-        .iter()
-        .filter(|name| {
-            Regex::new(&format!(
-                r"{COMMAND_START}{DEFINITION}{}\b",
-                regex::escape(name)
-            ))
-            .expect("the pattern is built from an identifier")
-            .find(masked)
-            .is_some_and(|found| step.is_match(declaration(masked, found.end())))
+fn reaching_step(masked: &str, namespace: &str) -> Vec<String> {
+    let declared: Vec<(String, &str)> = qualified_at(masked, named_declaration_pattern())
+        .into_iter()
+        .filter_map(|(name, at)| {
+            let name = name.strip_prefix(namespace)?.strip_prefix('.')?.to_string();
+            Some((name, declaration(masked, at)))
         })
-        .cloned()
-        .collect()
+        .collect();
+    let mut stepping = vec!["step".to_string()];
+    let mut read = 0;
+    while let Some(name) = stepping.get(read) {
+        let named = Regex::new(&format!(
+            r"(?:^|[^\w.'])(?:(?:_root_\.)?{}\.)?{}(?:[^\w.']|$)",
+            regex::escape(namespace),
+            regex::escape(name)
+        ))
+        .expect("the pattern is built from identifiers");
+        let found: Vec<String> = declared
+            .iter()
+            .filter(|(other, text)| !stepping.contains(other) && named.is_match(text))
+            .map(|(other, _)| other.clone())
+            .collect();
+        stepping.extend(found);
+        read += 1;
+    }
+    stepping.split_off(1)
 }
 
 fn declaration(code: &str, from: usize) -> &str {
@@ -4764,13 +4780,34 @@ impl LeanSpec {
         lines
     }
 
-    /// `invariants` without the conditions on the next step.
     fn kept_by_steps<'a>(&self, invariants: &[&'a str]) -> Vec<&'a str> {
         invariants
             .iter()
             .copied()
             .filter(|name| !self.is_condition(name))
             .collect()
+    }
+
+    /// The conditions on the next step among the invariants: those whose text reaches `step`.
+    #[must_use]
+    pub fn conditions(&self) -> Vec<&str> {
+        self.machine
+            .iter()
+            .flat_map(|machine| &machine.conditions)
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// This spec, where a step keeps each invariant but the conditions in `left`.
+    #[must_use]
+    pub fn with_conditions(&self, left: &[&str]) -> Self {
+        let mut spec = self.clone();
+        if let Some(machine) = &mut spec.machine {
+            machine
+                .conditions
+                .retain(|name| left.contains(&name.as_str()));
+        }
+        spec
     }
 
     fn is_condition(&self, name: &str) -> bool {
@@ -4780,13 +4817,20 @@ impl LeanSpec {
             .any(|condition| condition == name)
     }
 
-    /// The theorem that the condition `name` on the next step follows from `kept`, the invariants
-    /// that each step keeps.
     fn following_theorem(&self, kept: &[&str], name: &str) -> String {
         let namespace = &self.namespace;
-        let action = self
-            .action()
-            .map_or_else(String::new, |action| format!(" _root_.{action}"));
+        let unfolded = std::iter::once(name)
+            .chain(
+                self.machine
+                    .iter()
+                    .flat_map(|machine| machine.through.iter().map(String::as_str)),
+            )
+            .map(|name| format!("_root_.{namespace}.{name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (action, typed) = self.action().map_or_else(Default::default, |action| {
+            (format!(" _root_.{action}"), format!(" : _root_.{action}"))
+        });
         let every = self
             .definitions
             .iter()
@@ -4794,8 +4838,8 @@ impl LeanSpec {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "theorem _root_.{namespace}.{name}.{FOLLOWS} (s : _) (h : {}) (next : ∀ a, {}) : _root_.{namespace}.{name} s := by\n  \
-             simp only [_root_.{namespace}.{name}]\n  \
+            "theorem _root_.{namespace}.{name}.{FOLLOWS} (s : _) (h : {}) (next : ∀ a{typed}, {}) : _root_.{namespace}.{name} s := by\n  \
+             simp only [{unfolded}]\n  \
              formal_condition next{action}\n  \
              all_goals (try simp only [_root_.{namespace}.step] at *) <;> (try split) <;> \
              (set_option linter.unusedSimpArgs false in try simp only [funext_iff, {every}] at *) <;> \
@@ -4914,6 +4958,12 @@ impl LeanSpec {
             .take(proved)
             .map(|name| {
                 let id = self.always(name);
+                if kept.is_empty() {
+                    return format!(
+                        "theorem _root_.{id}.holds : _root_.{id} := fun _ =>\n  \
+                         _root_.{namespace}.{name}.{FOLLOWS} _ trivial (fun _ => trivial)"
+                    );
+                }
                 let last = if let Some(at) = kept.iter().position(|other| other == name) {
                     let mut pick = ".2".repeat(at);
                     if at + 1 < kept.len() {
@@ -5077,6 +5127,10 @@ impl LeanSpec {
         if wider {
             let at = lines.iter().position(|line| line == OPEN_FINITE)?;
             lines.insert(at + 1, WIDER.to_string());
+            let every = format!("⟨formal_samples {action}⟩");
+            for line in &mut lines {
+                *line = line.replace(&every, &format!("⟨formal_some {action}⟩"));
+            }
         }
         let sampler = if wider {
             "formal_some"
@@ -5241,11 +5295,10 @@ impl LeanSpec {
                  let cs : Array (List (Nat × Bool)) := ({clauses} : List (List (Nat × Bool))).toArray\n  \
                  let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES}\n  \
                  let all := FormalLearn.near reached {NEAR_STATES} ++ FormalLearn.draw {namespace}.{state} {DRAWN_STATES}\n  \
-                 let chosen := FormalLearn.choose all {namespace}.step FormalLearn.actions (fun s => {}) (fun s => {}) {} FormalLearn.lang cs {CHOOSE_STATES} {LEARN_ROUNDS}\n  \
+                 let chosen := FormalLearn.choose all {namespace}.step FormalLearn.actions (fun s => {}) (fun s => {}) FormalLearn.lang cs {CHOOSE_STATES} {LEARN_ROUNDS}\n  \
                  for i in FormalLearn.lang.mirrors cs chosen do IO.println s!\"{LEARN_MARK} {{FormalLearn.text FormalLearn.lang (cs.getD i [])}}\"",
                 holds(&kept),
-                holds(invariants),
-                kept.len() < invariants.len()
+                holds(invariants)
             ),
         )
     }
@@ -7661,6 +7714,36 @@ mod tests {
     const COUNTER: &str = "namespace Counter\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .reset => ⟨0⟩\n\ndef count_below_three : State → Prop := fun s => s.count < 3\n\ndef init_is_zero : Prop := init.count = 0\n\nend Counter\n";
 
     #[test]
+    fn a_condition_reaches_step_itself_or_through_a_definition() {
+        let conditions = |added: &str| {
+            let source =
+                COUNTER.replace("def init_is_zero", &format!("{added}\n\ndef init_is_zero"));
+            let spec = parse(&source).expect("it parses");
+            let found: Vec<String> = spec.conditions().into_iter().map(String::from).collect();
+            found
+        };
+        let stated = |body: &str| conditions(&format!("def kept (s : State) : Prop := {body}"));
+        assert_eq!(stated("∀ a, step s a = s"), ["kept"]);
+        assert_eq!(stated("∀ a, Counter.step s a = s"), ["kept"]);
+        assert_eq!(stated("∀ a, _root_.Counter.step s a = s"), ["kept"]);
+        assert!(stated("s.step = 0").is_empty());
+        assert!(stated("Other.step s = 0").is_empty());
+        assert!(stated("step' s = 0").is_empty());
+        assert_eq!(
+            conditions(
+                "def even' (s : State) : Prop := step s .inc = s\n\ndef even (s : State) : Prop := s.count = 0"
+            ),
+            ["even'"]
+        );
+        assert_eq!(
+            conditions(
+                "def moves (s : State) (a : Action) : Prop := step s a = s\n\ndef kept (s : State) : Prop := ∀ a, moves s a"
+            ),
+            ["kept"]
+        );
+    }
+
+    #[test]
     fn a_condition_on_the_next_step_follows_from_the_other_invariants() {
         let source = COUNTER.replace(
             "def init_is_zero",
@@ -7675,7 +7758,7 @@ mod tests {
         let names = ["small_step", "count_below_three"];
         let steps = spec.steps(&names).lean_code;
         assert!(
-            steps.contains("theorem _root_.Counter.small_step.formal_follows (s : _) (h : _root_.Counter.count_below_three s) (next : ∀ a, _root_.Counter.count_below_three (_root_.Counter.step s a))"),
+            steps.contains("theorem _root_.Counter.small_step.formal_follows (s : _) (h : _root_.Counter.count_below_three s) (next : ∀ a : _root_.Counter.Action, _root_.Counter.count_below_three (_root_.Counter.step s a))"),
             "{steps}"
         );
         assert!(
@@ -7688,7 +7771,10 @@ mod tests {
             "{proof}"
         );
         let alone = spec.steps(&["small_step"]).lean_code;
-        assert!(alone.contains("(h : True) (next : ∀ a, True)"), "{alone}");
+        assert!(
+            alone.contains("(h : True) (next : ∀ a : _root_.Counter.Action, True)"),
+            "{alone}"
+        );
     }
 
     #[test]
@@ -7699,6 +7785,7 @@ mod tests {
             Some(Machine {
                 invariants: vec!["count_below_three".to_string()],
                 conditions: Vec::new(),
+                through: Vec::new(),
                 types: vec!["Action".to_string(), "State".to_string()],
                 structures: vec!["State".to_string()],
                 derived: Vec::new(),

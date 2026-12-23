@@ -622,16 +622,31 @@ impl Session {
             })
             .collect();
         let mut proved = Vec::new();
+        let mut left = spec.conditions();
         if candidates
             .iter()
             .any(|name| ids.contains(&spec.always(name)))
         {
+            let mut inductive =
+                by_induction(checker, cache, &spec.with_conditions(&[]), &candidates);
+            let holds = |found: &[Outcome], name: &str| {
+                let id = spec.always(name);
+                found.iter().any(|outcome| outcome.id == id)
+            };
+            left.retain(|name| !holds(&inductive, name));
+            if left.iter().any(|name| candidates.contains(name)) {
+                let following =
+                    by_induction(checker, cache, &spec.with_conditions(&left), &candidates);
+                inductive.retain(|outcome| following.iter().all(|other| other.id != outcome.id));
+                inductive.extend(following);
+            }
             proved.extend(
-                by_induction(checker, cache, spec, &candidates)
+                inductive
                     .into_iter()
                     .filter(|outcome| ids.contains(&outcome.id)),
             );
         }
+        let spec = &spec.with_conditions(&left);
         for id in ids {
             if proved.iter().all(|outcome: &Outcome| outcome.id != *id) {
                 proved.extend(self.by_tactics(checker, cache, spec, id));
