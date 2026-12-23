@@ -632,7 +632,7 @@ whole file on `LeanSpec::bare`, without this command, because the command itself
 Each property keeps the reason of its own run. `#formal_direct` skips the weak search of a property
 that also reaches the function through another definition, because the mutant replaces it only in
 the property itself. `SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ x z, s = x ++ a ++ z ∧ …`
-and `∀ t, b ≠ a :: t`, with proofs. `formal-lean/tests/spec.rs` requires a search of each property
+`∀ t, b ≠ a :: t` and `∃ i, low ≤ i ∧ i ≤ high ∧ …` on `Int`, also with `<`, with proofs. `formal-lean/tests/spec.rs` requires a search of each property
 in `spec/`. `read_search` counts only Plausible's own wording as "nothing found". Any other text on
 the line is `Answer::Untested`. That, a run at its time limit and a Lean that died reach
 `Session::unsearched` with a `NoAnswer`. Such a run is not tried again for an hour under the same

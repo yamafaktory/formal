@@ -979,6 +979,30 @@ theorem start_iff {α : Type u} {b : List α} {a : α} : (∀ t, b ≠ a :: t) �
 scoped instance (priority := high) {α : Type u} [DecidableEq α] {b : List α} {a : α} :
     Decidable (∀ t, b ≠ a :: t) := decidable_of_iff _ start_iff.symm
 
+class AtLeast (q : Int → Prop) (low : outParam Int) : Prop where
+  iff : ∀ i, q i ↔ low ≤ i
+
+class Below (q : Int → Prop) (high : outParam Int) : Prop where
+  iff : ∀ i, q i ↔ i < high
+
+scoped instance {a : Int} : AtLeast (fun i => a ≤ i) a := ⟨fun _ => Iff.rfl⟩
+scoped instance {a : Int} : AtLeast (fun i => a < i) (a + 1) := ⟨fun _ => Iff.rfl⟩
+scoped instance {b : Int} : Below (fun i => i < b) b := ⟨fun _ => Iff.rfl⟩
+scoped instance {b : Int} : Below (fun i => i ≤ b) (b + 1) := ⟨fun _ => Int.lt_add_one_iff.symm⟩
+
+theorem between_iff {q r p : Int → Prop} {a b : Int} [low : AtLeast q a] [high : Below r b] :
+    (∃ k, k < (b - a).toNat ∧ p (a + k)) ↔ ∃ i, q i ∧ r i ∧ p i := by
+  simp only [low.iff, high.iff]
+  constructor
+  · rintro ⟨k, h, hp⟩
+    exact ⟨a + k, by omega, by omega, hp⟩
+  · rintro ⟨i, hq, hr, hp⟩
+    refine ⟨(i - a).toNat, by omega, ?_⟩
+    rwa [Int.toNat_of_nonneg (by omega), show a + (i - a) = i by omega]
+
+scoped instance {q r p : Int → Prop} {a b : Int} [AtLeast q a] [Below r b] [DecidablePred p] :
+    Decidable (∃ i, q i ∧ r i ∧ p i) := decidable_of_iff _ between_iff
+
 class Keys (α : Type) where
   keys : List α
   other : Option α

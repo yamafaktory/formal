@@ -1127,6 +1127,17 @@ fn a_search_draws_a_type_at_each_of_its_parameters() {
 }
 
 #[test]
+fn a_search_decides_whether_an_integer_exists_between_two_bounds() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    holds_to_its_names(
+        &runner,
+        include_str!("../../../tests/fixtures/search/Bounded.lean"),
+    );
+}
+
+#[test]
 fn a_search_keeps_the_instances_a_spec_writes() {
     let Some(runner) = runner() else {
         return;
