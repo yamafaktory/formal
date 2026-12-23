@@ -2452,6 +2452,19 @@ fn conditions(masked: &str, invariants: &[String]) -> Vec<String> {
         .collect()
 }
 
+fn takes_functions(code: &str, declared: &str) -> bool {
+    Regex::new(&format!(
+        r"(?m)^[ \t]*(?:inductive|structure)\s+{}(?:[^\w.']|$)",
+        regex::escape(declared)
+    ))
+    .expect("the pattern is built from literals")
+    .find(code)
+    .is_some_and(|found| {
+        let text = declaration(code, found.start());
+        text.contains('→') || text.contains("->")
+    })
+}
+
 fn declaration(code: &str, from: usize) -> &str {
     let rest = &code[from..];
     let first = rest.find('\n').map_or(rest.len(), |index| index + 1);
@@ -5062,6 +5075,14 @@ impl LeanSpec {
         Some(format!("{}\n", lines.join("\n")))
     }
 
+    fn acts_on_functions(&self) -> bool {
+        let action = self
+            .machine
+            .as_ref()
+            .and_then(|machine| machine.action.as_deref());
+        action.is_some_and(|action| takes_functions(&without_comments(&self.source), action))
+    }
+
     fn learner(
         &self,
         invariants: &[&str],
@@ -5078,7 +5099,7 @@ impl LeanSpec {
             let at = lines.iter().position(|line| line == OPEN_FINITE)?;
             lines.insert(at + 1, WIDER.to_string());
         }
-        let sampler = if wider {
+        let sampler = if wider || self.acts_on_functions() {
             "formal_some"
         } else {
             "formal_samples"
@@ -8569,6 +8590,25 @@ mod tests {
         assert!(program(&spec).is_some_and(|text| text.contains("def main : IO Unit")));
         let exporting = parse(&COUNTER.replace("def step", "@[export lean_nat_add] def step"));
         assert_eq!(program(&exporting.expect("it parses")), None);
+    }
+
+    #[test]
+    fn the_learner_samples_the_actions_when_one_holds_a_function() {
+        let sampled = |source: &str| {
+            parse(source)
+                .expect("it parses")
+                .program(&["count_below_three"], Clauses::Plain)
+                .expect("a program")
+                .contains("(formal_some Counter.Action)")
+        };
+        assert!(!sampled(COUNTER));
+        assert!(!sampled(&COUNTER.replace(
+            "structure State where",
+            "structure Table where\n  row : Nat → Bool\n\nstructure State where"
+        )));
+        assert!(sampled(
+            &COUNTER.replace("| reset", "| fill (row : Nat → Bool)\n  | reset")
+        ));
     }
 
     #[test]

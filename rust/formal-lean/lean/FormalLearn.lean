@@ -216,6 +216,10 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
             out := out.push (← `(Atom.mk $(quote s!"{base} < v{w}")
               (fun s v => decide ($pid s $args* < v[$(quote w)]!)) $(quote s!"{f}<")
               $(quote (vs.push w)) $id))
+            if holes.getNat != 0 then
+              out := out.push (← `(Atom.mk $(quote s!"v{w} < {base}")
+                (fun s v => decide (v[$(quote w)]! < $pid s $args*)) $(quote s!"<{f}")
+                $(quote (vs.push w)) $id))
         else if let some (.inductInfo info) := env.find? res then
           for c in info.ctors do
             let .ctorInfo made ← getConstInfo c | continue
@@ -235,6 +239,14 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
               $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
               (fun s v => (List.range bound).any fun w => $pid s $args*)
               $(quote s!"∃{f}{hole}") $(quote vs) $id))
+            for (g, gs, gres, grs) in fields do
+              unless gs.isEmpty && gres == ``Nat && compared.contains grs do continue
+              unless ps[hole]? == some grs do continue
+              let most := mkIdent (n ++ g)
+              out := out.push (← `(Atom.mk
+                $(quote s!"(∃ w, w ≤ s.{g} ∧ s.{f} {String.intercalate " " shown} = true)")
+                (fun s v => (List.range (min bound ($most s + 1))).any fun w => $pid s $args*)
+                $(quote s!"∃{f}{hole}≤{g}") $(quote vs) $id))
     for (c, ps, bool) in preds do
       for vs in choices ps do
         let args ← vs.mapM nth
@@ -328,6 +340,8 @@ abbrev keyed {α β : Type} [Samples α] [BEq α] [Draw β] : Draw (α → β) :
       let n := max keys.length 1
       if keys.idxOf a == i % n then Draw.vary (i / n) (f a) else f a⟩
 
+def mostTables : Nat := 256
+
 def mixed (i : Nat) : Nat :=
   let word := fun (k : Nat) =>
     let a : UInt64 := UInt64.ofNat (4 * i + k) * 0x9E3779B97F4A7C15
@@ -335,6 +349,21 @@ def mixed (i : Nat) : Nat :=
     let c := (b ^^^ (b >>> 27)) * 0x94D049BB133111EB
     (c ^^^ (c >>> 31)).toNat
   (List.range 4).foldl (fun acc k => (acc <<< 64) ||| word k) 0
+
+def tables (α β : Type) [Samples α] [BEq α] [Samples β] : List (α → β) :=
+  let keys := (Samples.all (α := α)).toArray
+  let values := (Samples.all (α := β)).toArray
+  let size := values.size
+  (List.range (min (size ^ keys.size) mostTables)).filterMap fun i =>
+    let i := if size ^ keys.size ≤ mostTables then i else mixed i % size ^ keys.size
+    let row := (Array.range keys.size).filterMap fun k => values[i / size ^ k % size]?
+    values[0]?.map fun first a =>
+      match keys.findIdx? (· == a) with
+      | some k => row.getD k first
+      | none => first
+
+instance (priority := low) {α β : Type} [Samples α] [BEq α] [Samples β] : Samples (α → β) :=
+  ⟨tables α β⟩
 
 def draw (σ : Type) [Draw σ] (most : Nat) : Array σ :=
   let n := Draw.count σ

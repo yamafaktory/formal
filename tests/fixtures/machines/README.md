@@ -49,6 +49,8 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `NamedKinds` | one is false. Its state holds functions on `Bool`, on the actions and on an enumeration with a wide value | formal's own |
 | `CommitRefines` | none. Its one invariant says that two-phase commit refines transaction commit | after `TwoPhase.tla` and `TCommit.tla` of the TLA+ Examples |
 | `CommitRefinesWrong` | one is false, because its simpler machine lets no prepared node abort | formal's own change to `CommitRefines` |
+| `Smokers` | none | after `CigaretteSmokers.tla` of the TLA+ Examples |
+| `DijkstraRing` | none | after `EWD840.tla` of the TLA+ Examples |
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
 
