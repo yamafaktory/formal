@@ -18,7 +18,10 @@ what **formal** proves about each one, alone and with an agent.
 | GermanData | cache coherence | 1 of 5 | 200 s | 5 of 5 | 337 s | $0.38 |
 | Bosco | Byzantine consensus in one step | 0 of 3 | 77 s | 3 of 3 | 158 s | $0.29 |
 | Sailfish | Byzantine consensus on a graph of blocks | 0 of 3 | 89 s | 3 of 3 | 297 s | $0.90 |
-| **All** | | **7 of 21** | | **21 of 21** | 22 min 32 s | $2.49 |
+| TwoPhaseRefines | two-phase commit refines transaction commit | 1 of 1 | 21 s | not needed | |  |
+| Ewd840Refines | the ring refines termination detection | 0 of 1 | 24 s | 1 of 1 | 196 s | $0.37 |
+| GermanRefines | the cache with data refines the one without | 0 of 1 | 103 s | 1 of 1 | 442 s | $0.21 |
+| **All** | | **8 of 24** | | **24 of 24** | 33 min 10 s | $3.07 |
 
 - **Alone** is one `formal check` with an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.
   Two checks ran at the same time.
@@ -45,23 +48,28 @@ what **formal** proves about each one, alone and with an agent.
   property needs four fair actions. That gap led to a change that proves it.
 - Most type invariants of the originals are not in the table, because Lean's types state what they say.
   Two rows hold a part of one: `dealer_offers` of `CigaretteSmokers`, which **formal** proves alone,
-  and `edges_descend` of `Sailfish`. Without these two, **formal** alone proves 6 of 19.
+  and `edges_descend` of `Sailfish`. Without these two, **formal** alone proves 7 of 22.
 - The two properties of `ReadersWriters` are the two parts of one theorem, `Safety`.
-- `EWD840`, `GermanData` and `TwoPhase` also ask for a refinement, and `EWD840` for a liveness
-  property. The refinements have no form in **formal** yet
-  ([#218](https://github.com/yamafaktory/formal/issues/218)). The liveness property is not in the model.
+- The last three rows are refinements that `TwoPhase`, `EWD840` and `GermanData` ask for. Each one is
+  an invariant that names `step`, on the model of the row with the same protocol. They cover which steps
+  the simpler machine allows. The simpler machine of `EWD840` also promises to detect termination in
+  the end, and the model leaves that out. The liveness property of `EWD840` is not in the model either.
+- An agent proved `TwoPhaseRefines` too, in 177 s and for $0.17, before **formal** did so alone in
+  version 3.15.0.
 - `SimpleAllocator` also has four theorems about liveness, on `ClientsWillReturn`, `ClientsWillObtain`
   and `InfOftenSatisfied`. `ReadersWriters` defines a `Liveness` property without a theorem. Neither
   model holds them.
 - `Lemma3_0` and `Lemma3_1` of Bosco say the same thing, so the model states them once.
 
-## Why formal alone left 14 properties open
+## Why formal alone left 16 properties open
 
 For each one, the agent proved a stronger invariant that the property does not state.
 
 - In `LamportMutex`, `Bosco` and `Sailfish` the invariant talks about the order of messages, about the
   size of a set of nodes, or about paths in a graph. The clauses of the learner cannot say that.
 - In `GermanData` the agent's invariant has 15 parts.
+- `Ewd840Refines` and `GermanRefines` need the invariants of their protocols, so they stay open for the
+  same reasons.
 - In `Ewd840` and `CigaretteSmokers` one more fact is enough, and the agent needed less than 90 seconds.
 
 So a stronger learner helps the last group. The others need richer clauses, or an agent.
@@ -135,5 +143,7 @@ Papers:
 - Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
   Arquint and Ilya Sergey, "Efficient Multi-modal Verification of Distributed Protocols",
   https://arxiv.org/abs/2612.22330.
+- Martín Abadi and Leslie Lamport, "The Existence of Refinement Mappings", Theoretical Computer
+  Science 82(2), 1991, https://doi.org/10.1016/0304-3975(91)90224-P. We know of no arXiv version.
 - Yee Jiun Song and Robbert van Renesse, "Bosco: One-Step Byzantine Asynchronous Consensus", DISC
   2008. We know of no arXiv version.

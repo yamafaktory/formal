@@ -913,6 +913,26 @@ invariant.
 **formal** also names each action that changes no state the walk reached, such as a guard that no
 state satisfies. That line is advice, and fails nothing.
 
+A machine refines a simpler one when each of its steps is a step of the simpler machine, or changes
+nothing that the simpler machine sees. This is an invariant that names `step`. Here `view` maps a
+detailed state to a simple one, and `next` relates a simple state to the one after it:
+
+```lean
+def refines (s : State) : Prop :=
+  ∀ a, view (step s a) = view s ∨ next (view s) (view (step s a))
+```
+
+It holds in each state that the machine reaches, so each run of the machine is a run of the simpler
+one. A second invariant, or a first part of this one, says that the machine starts where the simpler
+one may start. **formal** proves such a condition from the other invariants, before and after the
+step. It learns invariants for it too, and refutes a wrong one with the actions that break it. For
+two-phase commit it proves alone, for any number of nodes, that the protocol refines transaction
+commit. The refinement covers what the simpler machine allows, and not what it promises to do in the
+end. Refinement mappings come from this paper:
+
+- Martín Abadi and Leslie Lamport, "The Existence of Refinement Mappings", Theoretical Computer
+  Science 82(2), 1991, https://doi.org/10.1016/0304-3975(91)90224-P. We know of no arXiv version.
+
 A stability property states that something holds for good after some point. `Temporal.stable initial step p`
 says that on each run from a state where `initial` holds, `p` holds from some point on. A run
 must move while some action can move it. That is `Temporal.progress`, weak fairness on the
@@ -1178,14 +1198,14 @@ holds a model to traces that a real system records.
 theorems they must satisfy. We chose ten of the smaller ones before any run, and wrote Lean models of
 them. Each model reaches as many states as TLC finds at each depth of the same small instance.
 
-- **formal** alone proves 7 of the 21 properties.
-- An agent that uses **formal** proved the other 14, in one run for each specification. The six runs
-  took 64 to 410 s each, and $2.49 together.
+- **formal** alone proves 8 of the 24 properties. One of them says that two-phase commit refines
+  transaction commit.
+- An agent that uses **formal** proved the other 16, in one run for each model. The eight runs took 64
+  to 442 s each, and $3.07 together.
 - The ten include Lamport's distributed lock, a cache coherence protocol and two Byzantine consensus
   protocols. The proofs hold for any number of nodes.
 
-This does not compare **formal** with InVeil, which reports results on the whole benchmark. The
-refinements that three of the ten ask for have no form in **formal** yet.
+This does not compare **formal** with InVeil, which reports results on the whole benchmark.
 [The report](bench/protocols/README.md) gives each result, what the results do not say, and the
 commands.
 
