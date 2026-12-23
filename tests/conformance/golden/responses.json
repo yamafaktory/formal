@@ -131,8 +131,8 @@
  "guide_machines": {
   "body": {
    "instructions": {
-    "chars": 9181,
-    "sha256": "dc8aa31b07ed886122c51a4e45886ffb8e82db1cd6861fc6c24d79b2052019c6"
+    "chars": 9374,
+    "sha256": "bcac8a653a6dfc386b9b122a1d78e3165db5963475ce0850fdb14b8bb42a30ff"
    },
    "topic": "machines"
   },

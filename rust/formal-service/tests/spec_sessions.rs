@@ -258,6 +258,52 @@ fn a_false_property_is_never_verified() {
 }
 
 #[test]
+fn one_file_proves_only_the_properties_whose_theorem_states_them() {
+    let Some(runner) = runner() else { return };
+    let dir = TempDir::new().expect("a temporary directory");
+    let spec = demo_with(
+        &dir,
+        "def one : Prop := ∀ a b : Nat, a + b = b + a\ndef two : Prop := ∀ a : Nat, a < a + 1\n\
+         def three : Prop := ∀ a b : Nat, a * b = b * a",
+    );
+    let shared = "theorem shared (a b : Nat) : a + b = b + a := Nat.add_comm a b\n\
+                  theorem Demo.one.holds : Demo.one := shared\n\
+                  theorem Demo.two.holds : Demo.two := Nat.lt_succ_self\n";
+    let both = |text: &str| -> Vec<(String, String)> {
+        ["Demo.one", "Demo.two"]
+            .map(|id| (id.to_string(), text.to_string()))
+            .into()
+    };
+    let good = check(&runner, &dir, spec.clone(), &both(shared));
+    assert!(
+        good.outcomes.iter().all(Outcome::verified),
+        "{:?}",
+        good.outcomes
+    );
+    assert_eq!(good.accepted.len(), 2);
+
+    let dir = TempDir::new().expect("a temporary directory");
+    let wrong = shared.replace("Demo.two := Nat.lt_succ_self", "Demo.one := shared");
+    let split = check(&runner, &dir, spec.clone(), &both(&wrong));
+    let accepted: Vec<&str> = split.accepted.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(accepted, ["Demo.one"], "{:?}", split.outcomes);
+
+    let dir = TempDir::new().expect("a temporary directory");
+    let assumed = shared
+        .replace("Nat.lt_succ_self", "fun a => (cheat a)")
+        .replace(
+            "theorem Demo.two",
+            "axiom cheat (a : Nat) : a < a + 1\ntheorem Demo.two",
+        );
+    let refused = check(&runner, &dir, spec, &both(&assumed));
+    assert!(
+        refused.accepted.iter().all(|(id, _)| id != "Demo.two"),
+        "{:?}",
+        refused.outcomes
+    );
+}
+
+#[test]
 fn an_error_names_the_line_of_the_proof() {
     let Some(runner) = runner() else {
         return;

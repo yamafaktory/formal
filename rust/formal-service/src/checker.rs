@@ -224,6 +224,15 @@ pub fn can_cache(outcome: &Outcome) -> bool {
         && check_syntax(&outcome.lean_code).0
 }
 
+/// Whether two properties failed on the same error of the same proof.
+#[must_use]
+pub fn same_failure(one: &Outcome, other: &Outcome) -> bool {
+    one.status == Status::Failed
+        && other.status == Status::Failed
+        && one.lean_code == other.lean_code
+        && (one.line, one.col, &one.error) == (other.line, other.col, &other.error)
+}
+
 fn mentions_sorry(lean_code: &str) -> bool {
     lean_code.match_indices("sorry").any(|(at, word)| {
         let before = lean_code[..at].chars().next_back();
@@ -457,12 +466,12 @@ pub trait Verifier: Sync {
     }
 
     /// The verdict on `lean_code` once a Lean that runs none of its code has checked a pass
-    /// again, reading `spec` first: the text before the proof, and the property it is for.
+    /// again, reading `spec` first: the text before the proof, and the properties it is for.
     fn recheck(
         &self,
         result: LeanResult,
         lean_code: &str,
-        spec: Option<(&str, &str)>,
+        spec: Option<(&str, &[&str])>,
         timeout: Option<Duration>,
     ) -> LeanResult;
 
@@ -519,7 +528,7 @@ impl Verifier for formal_lean::run::Runner {
         &self,
         result: LeanResult,
         _lean_code: &str,
-        spec: Option<(&str, &str)>,
+        spec: Option<(&str, &[&str])>,
         timeout: Option<Duration>,
     ) -> LeanResult {
         Self::recheck(self, result, spec, timeout)
@@ -570,7 +579,7 @@ pub struct Checker<'a, V: Verifier> {
 struct Composing<'a, V: Verifier> {
     inner: &'a V,
     spec: &'a LeanSpec,
-    id: &'a str,
+    ids: Vec<&'a str>,
 }
 
 impl<V: Verifier> Composing<'_, V> {
@@ -578,7 +587,7 @@ impl<V: Verifier> Composing<'_, V> {
         if audit::leaves_an_in_open(lean_code) {
             return audit::unaudited();
         }
-        let composed = self.spec.compose(self.id, &blank_comments(lean_code));
+        let composed = self.spec.compose_all(&self.ids, &blank_comments(lean_code));
         run(&composed.lean_code).map_lines(|line| composed.proof_line(line))
     }
 }
@@ -593,7 +602,7 @@ impl<V: Verifier> Verifier for Composing<'_, V> {
     }
 
     fn auto_tactic_attempt(&self, lean_code: &str) -> Option<String> {
-        let composed = self.spec.compose(self.id, &blank_comments(lean_code));
+        let composed = self.spec.compose_all(&self.ids, &blank_comments(lean_code));
         let chain = auto_tactics(imports_mathlib(&composed.lean_code));
         replace_proof(lean_code, &format!("{}{chain}", self.spec.opening()))
     }
@@ -610,13 +619,13 @@ impl<V: Verifier> Verifier for Composing<'_, V> {
         &self,
         result: LeanResult,
         lean_code: &str,
-        _spec: Option<(&str, &str)>,
+        _spec: Option<(&str, &[&str])>,
         timeout: Option<Duration>,
     ) -> LeanResult {
-        let composed = self.spec.compose(self.id, &blank_comments(lean_code));
+        let composed = self.spec.compose_all(&self.ids, &blank_comments(lean_code));
         let trusted = composed.before_proof();
         self.inner
-            .recheck(result, lean_code, Some((&trusted, self.id)), timeout)
+            .recheck(result, lean_code, Some((&trusted, &self.ids)), timeout)
     }
 
     fn recheck_batch(
@@ -634,13 +643,52 @@ impl<V: Verifier> Verifier for Composing<'_, V> {
 fn composing<'s, V: Verifier>(
     inner: &'s V,
     spec: &'s LeanSpec,
-    submission: &'s Submission,
+    submissions: &[&'s Submission],
 ) -> Composing<'s, V> {
     Composing {
         inner,
         spec,
-        id: &submission.id,
+        ids: submissions
+            .iter()
+            .map(|submission| submission.id.as_str())
+            .collect(),
     }
+}
+
+/// Put `outcomes` in the order the caller asked.
+fn in_order(outcomes: &mut [Outcome], submissions: &[Submission]) {
+    outcomes.sort_by_key(|outcome| {
+        submissions
+            .iter()
+            .position(|submission| submission.id == outcome.id)
+            .unwrap_or(usize::MAX)
+    });
+}
+
+/// The submissions with the same proof, together, in the order asked.
+fn by_proof(submissions: &[Submission]) -> Vec<Vec<&Submission>> {
+    let mut groups: Vec<Vec<&Submission>> = Vec::new();
+    for submission in submissions {
+        match groups
+            .iter_mut()
+            .find(|group| group[0].lean_code == submission.lean_code)
+        {
+            Some(group) => group.push(submission),
+            None => groups.push(vec![submission]),
+        }
+    }
+    groups
+}
+
+/// Whether `result` says the same of each property its proof is for: it passed, or it failed
+/// before Lean asked for one of them by name.
+fn answers_for_each(result: &LeanResult) -> bool {
+    result.success
+        || result.errors.is_empty()
+        || result
+            .errors
+            .iter()
+            .any(|error| error.position().0.is_some())
 }
 
 enum First {
@@ -741,7 +789,8 @@ impl<'a, V: Verifier> Checker<'a, V> {
 
     /// Check each proof of a property of `spec`, with the spec put before it for Lean.
     ///
-    /// The first Lean runs go at once, on [`Verifier::lanes`] threads. Then each proof whose run
+    /// A proof that several submissions share runs once for all of them. The first Lean runs go at
+    /// once, on [`Verifier::lanes`] threads. Then each proof whose run
     /// failed goes through the recovery chain alone, in the order asked. The screen, the recovery
     /// chain and the outcome all see the proof alone, and a line in the outcome is a line of the
     /// proof.
@@ -752,18 +801,53 @@ impl<'a, V: Verifier> Checker<'a, V> {
         submissions: &[Submission],
         timeout: Option<Duration>,
     ) -> Vec<Outcome> {
-        let firsts = in_parallel(submissions, self.verifier.lanes(), |submission| {
-            let composing = composing(self.verifier, spec, submission);
-            Checker::new(&composing, self.table).first(submission, timeout)
+        let groups = by_proof(submissions);
+        let firsts = in_parallel(&groups, self.verifier.lanes(), |group| {
+            let composing = composing(self.verifier, spec, group);
+            Checker::new(&composing, self.table).first(group[0], timeout)
         });
-        submissions
+        let mut outcomes: Vec<Outcome> = groups
             .iter()
             .zip(firsts)
-            .map(|(submission, first)| {
-                let composing = composing(self.verifier, spec, submission);
-                Checker::new(&composing, self.table).settle(submission, first, timeout)
-            })
-            .collect()
+            .flat_map(|(group, first)| self.settle_group(spec, group, first, timeout))
+            .collect();
+        in_order(&mut outcomes, submissions);
+        outcomes
+    }
+
+    fn settle_group(
+        &self,
+        spec: &LeanSpec,
+        group: &[&Submission],
+        first: First,
+        timeout: Option<Duration>,
+    ) -> Vec<Outcome> {
+        let alone = |submission: &Submission, first: Option<First>| {
+            let composing = composing(self.verifier, spec, &[submission]);
+            let checker = Checker::new(&composing, self.table);
+            let first = first.unwrap_or_else(|| checker.first(submission, timeout));
+            checker.settle(submission, first, timeout)
+        };
+        match (group, first) {
+            ([submission], first) => vec![alone(submission, Some(first))],
+            (_, First::Refused(refused)) => group
+                .iter()
+                .map(|submission| Outcome {
+                    id: submission.id.clone(),
+                    ..refused.clone()
+                })
+                .collect(),
+            (_, First::Ran { result, .. }) if answers_for_each(&result) => group
+                .iter()
+                .map(|submission| {
+                    self.to_outcome(&submission.id, &submission.lean_code, &result, false)
+                })
+                .collect(),
+            _ => group
+                .iter()
+                .map(|submission| alone(submission, None))
+                .collect(),
+        }
     }
 
     /// The proof formal's own tactics write for a property of `spec` that has no proof.
@@ -772,7 +856,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         Composing {
             inner: self.verifier,
             spec,
-            id,
+            ids: vec![id],
         }
         .auto_tactic_attempt(&format!("theorem {id}.holds : {id} := by\n  sorry\n"))
     }
@@ -1296,7 +1380,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         let composing = Composing {
             inner: self.verifier,
             spec,
-            id,
+            ids: vec![id],
         };
         let result = refused(attempt).unwrap_or_else(|| composing.verify(attempt, Some(timeout)));
         self.to_outcome(id, attempt, &result, true)
@@ -1451,17 +1535,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
             outcomes.push(self.settled(submission, result, started_at, timeout));
         }
 
-        // The caller asked in an order; answer in it.
-        let asked: Vec<&str> = submissions
-            .iter()
-            .map(|submission| submission.id.as_str())
-            .collect();
-        outcomes.sort_by_key(|outcome| {
-            asked
-                .iter()
-                .position(|id| *id == outcome.id.as_str())
-                .unwrap_or(usize::MAX)
-        });
+        in_order(&mut outcomes, submissions);
         outcomes
     }
 

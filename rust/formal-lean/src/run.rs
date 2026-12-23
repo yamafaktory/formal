@@ -1181,14 +1181,14 @@ impl Runner {
 
     /// Check a passing result again, in a Lean that runs none of the checked file's code.
     ///
-    /// `spec` is the text the second Lean reads first, with its header, and the property the
+    /// `spec` is the text the second Lean reads first, with its header, and the properties the
     /// proof is for. Without one, the second Lean reads only the imports of the checked file,
     /// then replays what the file declares through the kernel and reads its axioms.
     #[must_use]
     pub fn recheck(
         &self,
         result: LeanResult,
-        spec: Option<(&str, &str)>,
+        spec: Option<(&str, &[&str])>,
         timeout: Option<Duration>,
     ) -> LeanResult {
         if !result.success {
@@ -1263,7 +1263,7 @@ impl Runner {
     fn problems(
         &self,
         exported: &Exported,
-        spec: Option<(&str, &str)>,
+        spec: Option<(&str, &[&str])>,
         scopes: &[String],
         timeout: Option<Duration>,
     ) -> Vec<Verdict> {
@@ -1275,7 +1275,7 @@ impl Runner {
     fn try_problems(
         &self,
         exported: &Exported,
-        spec: Option<(&str, &str)>,
+        spec: Option<(&str, &[&str])>,
         scopes: &[String],
         timeout: Duration,
     ) -> Result<Vec<Verdict>, RunError> {
@@ -1286,9 +1286,9 @@ impl Runner {
         })?;
         let told = scratch(&dir, ".export", &exported.text)?;
         let nonce = uuid::Uuid::new_v4().simple().to_string();
-        let property = spec.map_or_else(String::new, |(_, id)| format!(" {id}"));
+        let properties = spec.map_or_else(String::new, |(_, ids)| [&[""], ids].concat().join(" "));
         let call = format!(
-            "#formal_recheck \"{nonce}\" {:?} \"{}\"{property}\n",
+            "#formal_recheck \"{nonce}\" {:?} \"{}\"{properties}\n",
             told.path().to_string_lossy(),
             scopes.join(" ")
         );

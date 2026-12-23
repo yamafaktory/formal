@@ -132,7 +132,7 @@ impl Verifier for Fake {
         &self,
         result: LeanResult,
         _lean_code: &str,
-        _spec: Option<(&str, &str)>,
+        _spec: Option<(&str, &[&str])>,
         _timeout: Option<Duration>,
     ) -> LeanResult {
         result
@@ -326,7 +326,7 @@ mod recovery {
             &self,
             result: LeanResult,
             _lean_code: &str,
-            _spec: Option<(&str, &str)>,
+            _spec: Option<(&str, &[&str])>,
             _timeout: Option<Duration>,
         ) -> LeanResult {
             result
@@ -368,7 +368,7 @@ mod recovery {
             &self,
             result: LeanResult,
             _lean_code: &str,
-            _spec: Option<(&str, &str)>,
+            _spec: Option<(&str, &[&str])>,
             _timeout: Option<Duration>,
         ) -> LeanResult {
             result
@@ -581,7 +581,7 @@ mod induction {
             &self,
             result: LeanResult,
             _lean_code: &str,
-            _spec: Option<(&str, &str)>,
+            _spec: Option<(&str, &[&str])>,
             _timeout: Option<Duration>,
         ) -> LeanResult {
             result
@@ -1256,7 +1256,7 @@ mod recheck {
 
     use super::*;
 
-    type Asked = (String, Option<(String, String)>);
+    type Asked = (String, Option<(String, Vec<String>)>);
 
     #[derive(Default)]
     struct Recording {
@@ -1287,12 +1287,17 @@ mod recheck {
             &self,
             result: LeanResult,
             lean_code: &str,
-            spec: Option<(&str, &str)>,
+            spec: Option<(&str, &[&str])>,
             _timeout: Option<Duration>,
         ) -> LeanResult {
             self.asked.lock().push((
                 lean_code.to_string(),
-                spec.map(|(trusted, id)| (trusted.to_string(), id.to_string())),
+                spec.map(|(trusted, ids)| {
+                    (
+                        trusted.to_string(),
+                        ids.iter().map(ToString::to_string).collect(),
+                    )
+                }),
             ));
             result
         }
@@ -1322,10 +1327,11 @@ mod recheck {
         );
         assert!(outcomes[0].verified(), "{outcomes:?}");
         let asked = fake.asked.lock();
-        let [(lean_code, Some((trusted, id)))] = asked.as_slice() else {
+        let [(lean_code, Some((trusted, ids)))] = asked.as_slice() else {
             panic!("one recheck with the spec, got {asked:?}");
         };
-        assert_eq!((lean_code.as_str(), id.as_str()), (PROOF, "S.p"));
+        assert_eq!(lean_code, PROOF);
+        assert_eq!(*ids, ["S.p"]);
         assert!(trusted.contains("def p : Prop := True"), "{trusted}");
         assert!(!trusted.contains("smuggled"), "{trusted}");
     }
@@ -1397,5 +1403,94 @@ mod confirming {
         );
         let verified: Vec<bool> = outcomes.iter().map(Outcome::verified).collect();
         assert_eq!(verified, [true, false], "{outcomes:?}");
+    }
+}
+
+mod one_proof_of_several_properties {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const BOTH: &str = "theorem S.p.holds : S.p := trivial\ntheorem S.q.holds : S.q := trivial\n";
+
+    fn spec(dir: &TempDir) -> LeanSpec {
+        let path = dir.path().join("S.lean");
+        std::fs::write(
+            &path,
+            "namespace S\ndef p : Prop := True\ndef q : Prop := True\ndef r : Prop := True\nend S\n",
+        )
+        .expect("writable");
+        LeanSpec::load(&path.to_string_lossy()).expect("it loads")
+    }
+
+    fn checked(fake: &Fake, submissions: &[Submission]) -> Vec<Outcome> {
+        let dir = TempDir::new().expect("a temporary directory");
+        Checker::new(fake, table()).check_all_against(&spec(&dir), submissions, None)
+    }
+
+    fn shared() -> [Submission; 3] {
+        [
+            Submission::new("S.p", BOTH),
+            Submission::new("S.r", "theorem S.r.holds : S.r := trivial\n"),
+            Submission::new("S.q", BOTH),
+        ]
+    }
+
+    #[test]
+    fn it_costs_one_run_that_states_each_of_them() {
+        let fake = Fake::default();
+        let outcomes = checked(&fake, &shared());
+        assert!(outcomes.iter().all(Outcome::verified), "{outcomes:?}");
+        let ids: Vec<&str> = outcomes.iter().map(|outcome| outcome.id.as_str()).collect();
+        assert_eq!(ids, ["S.p", "S.r", "S.q"]);
+        let asked = fake.verified.lock();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert!(
+            asked
+                .iter()
+                .any(|code| code.contains("#formal_holds \"S.p\"")
+                    && code.contains("#formal_holds \"S.q\"")),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn an_error_on_a_line_of_the_proof_is_the_error_of_each_of_them() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let first = spec(&dir)
+            .compose("S.p", BOTH)
+            .lean_code
+            .lines()
+            .position(|line| line.starts_with("theorem S.p.holds"))
+            .expect("the proof is there");
+        let line = u32::try_from(first + 1).expect("a line");
+        let fake = Fake::answering(fail("type mismatch", line, 4, "noise"));
+        let [p, _, q] = shared();
+        let outcomes = checked(&fake, &[p, q]);
+        assert_eq!(fake.verify_calls(), 1);
+        for outcome in &outcomes {
+            assert_eq!(
+                (outcome.error.as_str(), outcome.line),
+                ("type mismatch", Some(1))
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_outside_the_proof_is_settled_for_each_of_them_alone() {
+        let fake = Fake::answering(fail("there is no theorem `S.q.holds`", 9999, 0, "noise"));
+        let [p, _, q] = shared();
+        let outcomes = checked(&fake, &[p, q]);
+        assert!(!outcomes.iter().any(Outcome::verified));
+        let asked = fake.verified.lock();
+        let both = |code: &String| {
+            code.contains("#formal_holds \"S.p\"") && code.contains("#formal_holds \"S.q\"")
+        };
+        assert_eq!(
+            asked.iter().filter(|code| both(code)).count(),
+            1,
+            "{asked:?}"
+        );
+        assert!(asked.len() > 2, "{asked:?}");
     }
 }

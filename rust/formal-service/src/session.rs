@@ -122,6 +122,7 @@ use crate::{
         can_cache,
         inductive_together,
         learned_together,
+        same_failure,
     },
 };
 
@@ -2250,9 +2251,12 @@ pub fn dead_ends<V: Verifier>(
     spec: &LeanSpec,
     outcomes: &[Outcome],
 ) -> Vec<DeadEnd> {
-    let mut goals: Vec<(String, String, String)> = Vec::new();
-    for outcome in outcomes {
-        if unsolved(&outcome.error).is_empty() {
+    let mut goals: Vec<(&Outcome, String, String)> = Vec::new();
+    for (at, outcome) in outcomes.iter().enumerate() {
+        let known = outcomes[..at]
+            .iter()
+            .any(|earlier| same_failure(earlier, outcome));
+        if known || unsolved(&outcome.error).is_empty() {
             continue;
         }
         let Some(error) = typed_goals(verifier, cache, spec, outcome) else {
@@ -2269,7 +2273,7 @@ pub fn dead_ends<V: Verifier>(
                 None if count == 1 => "the goal".to_string(),
                 None => format!("goal {}", at + 1),
             };
-            goals.push((outcome.id.clone(), name, goal.proposition));
+            goals.push((outcome, name, goal.proposition));
         }
     }
     let keys: Vec<String> = goals
@@ -2283,13 +2287,19 @@ pub fn dead_ends<V: Verifier>(
     goals
         .into_iter()
         .zip(found)
-        .filter_map(|((id, goal, _), found)| match found {
-            Ok(Answer::Refuted(refutation)) => Some(DeadEnd {
-                id,
-                goal,
-                refutation,
-            }),
+        .filter_map(|((failed, goal, _), found)| match found {
+            Ok(Answer::Refuted(refutation)) => Some((failed, goal, refutation)),
             _ => None,
+        })
+        .flat_map(|(failed, goal, refutation)| {
+            outcomes
+                .iter()
+                .filter(move |outcome| same_failure(failed, outcome))
+                .map(move |outcome| DeadEnd {
+                    id: outcome.id.clone(),
+                    goal: goal.clone(),
+                    refutation: refutation.clone(),
+                })
         })
         .collect()
 }
@@ -3281,7 +3291,7 @@ mod tests {
             &self,
             result: LeanResult,
             _lean_code: &str,
-            _spec: Option<(&str, &str)>,
+            _spec: Option<(&str, &[&str])>,
             _timeout: Option<Duration>,
         ) -> LeanResult {
             result

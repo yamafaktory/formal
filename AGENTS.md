@@ -147,8 +147,12 @@ requires its type to be the property. Like `#formal_audit`, it is defined in the
 `FormalAudit` module (`formal-lean/lean/FormalAudit.lean`). Every check imports it through
 `FormalCheck` before the proof, so no notation or variable in the proof can change what it does.
 `Checker::check_all_against` composes at the Lean boundary, so the screen, the recovery
-chain and the cache all see the proof alone. Each proof of a spec costs its own Lean
-run: one file cannot hold the spec once per proof, so spec proofs are never batched.
+chain and the cache all see the proof alone. Each proof text of a spec costs its own
+Lean run: one file cannot hold the spec once per proof, so different proofs are never batched. Submissions
+with the same text share one run (`by_proof`), which ends with a `#formal_holds` for each, and the second
+Lean confirms each. An error on a line of the proof is then the error of each property. Any other error sends
+each property through a run of its own. `formal check` gives a property without a file the first file in
+`proofs/<Namespace>/` that declares its theorem (`proof_files`).
 `Checker::check_all_against` runs their first checks in parallel instead, on `Runner::lanes`
 threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Then a proof that
 failed goes through the recovery chain alone, in the order asked, so its tactics never share the

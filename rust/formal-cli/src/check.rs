@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     path::{
         Path,
@@ -16,6 +17,7 @@ use formal_core::{
         SEEDS,
         Second,
         TRACE_BUDGET,
+        declared_theorems,
     },
     lean_text::{
         blank_comments,
@@ -37,6 +39,7 @@ use formal_service::{
         Checker,
         Outcome,
         Status,
+        same_failure,
     },
     session::{
         CompareError,
@@ -402,7 +405,7 @@ fn write_inputs(session: &Session, file: &Path) -> Result<(), String> {
 
 fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
     let work = session.work_ids();
-    layout
+    let mut proofs: Vec<Proof> = layout
         .iter()
         .filter(|(id, _)| work.contains(&id.as_str()))
         .filter(|(id, _)| session.refuted.iter().all(|refuted| refuted.id != *id))
@@ -410,6 +413,43 @@ fn proof_files(session: &Session, layout: &[(String, PathBuf)]) -> Vec<Proof> {
             id: id.clone(),
             found: path.is_file(),
             path: path.clone(),
+        })
+        .collect();
+    if proofs.iter().all(|proof| proof.found) {
+        return proofs;
+    }
+    let beside = proofs_beside(layout);
+    for proof in proofs.iter_mut().filter(|proof| !proof.found) {
+        let theorem = format!("{}.holds", proof.id);
+        if let Some((path, _)) = beside.iter().find(|(_, names)| names.contains(&theorem)) {
+            proof.path.clone_from(path);
+            proof.found = true;
+        }
+    }
+    proofs
+}
+
+/// Each Lean file in the directories of `layout`, by name, with the theorems it declares.
+fn proofs_beside(layout: &[(String, PathBuf)]) -> Vec<(PathBuf, Vec<String>)> {
+    let directories: BTreeSet<&Path> = layout
+        .iter()
+        .filter_map(|(_, path)| path.parent())
+        .collect();
+    let files: BTreeSet<PathBuf> = directories
+        .into_iter()
+        .filter_map(|directory| fs::read_dir(directory).ok())
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "lean")
+        })
+        .collect();
+    files
+        .into_iter()
+        .filter_map(|path| {
+            let declared = declared_theorems(&fs::read_to_string(&path).ok()?);
+            Some((path, declared))
         })
         .collect()
 }
@@ -771,6 +811,19 @@ fn property<'a>(
         (Some(line), Some(col)) => format!("{}:{line}:{col}", file.path.display()),
         _ => file.path.display().to_string(),
     };
+    let as_above = outcomes
+        .iter()
+        .take_while(|outcome| outcome.id != id)
+        .filter(|outcome| same_failure(outcome, failed))
+        .any(|outcome| {
+            files
+                .iter()
+                .any(|earlier| earlier.id == outcome.id && earlier.path == file.path)
+        });
+    if as_above {
+        lines.push(format!("✗ {id}  {place}, as above"));
+        return;
+    }
     lines.push(format!("✗ {id}  {place}"));
     lines.extend(failed.error.lines().map(|line| format!("    {line}")));
     let before = lines.len();
@@ -1551,6 +1604,63 @@ mod tests {
         assert_eq!(
             parse_answers(r#"{"R.wrap": 1}"#),
             Err("the answers for R.wrap are not a list".to_string())
+        );
+    }
+
+    #[test]
+    fn an_error_in_a_file_that_two_properties_share_is_shown_once() {
+        let session = session(&["R.p", "R.q"]);
+        let shared = |id: &str| Proof {
+            id: id.to_string(),
+            path: PathBuf::from("proofs/R/both.lean"),
+            found: true,
+        };
+        let mut failed =
+            ["R.p", "R.q"].map(|id| Outcome::rejected(id, "", "type mismatch", "swap"));
+        for outcome in &mut failed {
+            (outcome.line, outcome.col) = (Some(4), Some(2));
+        }
+        let files = [shared("R.p"), shared("R.q")];
+        assert_eq!(
+            render(
+                &session,
+                &failed,
+                &Comparison::default(),
+                None,
+                &files,
+                None
+            ),
+            "✗ R.p  proofs/R/both.lean:4:2\n    type mismatch\n  hint: swap\n\
+             ✗ R.q  proofs/R/both.lean:4:2, as above\n0 of 2 properties hold"
+        );
+    }
+
+    #[test]
+    fn a_property_without_a_file_takes_the_file_that_declares_its_theorem() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let shared = dir.path().join("invariant.lean");
+        fs::write(
+            &shared,
+            "namespace R\ntheorem p.holds : p := trivial\ntheorem q.holds : q := trivial\nend R\n\
+             -- theorem R.r.holds : R.r\n",
+        )
+        .expect("written");
+        let own = dir.path().join("q.lean");
+        fs::write(&own, "theorem R.q.holds : R.q := trivial\n").expect("written");
+        let layout = ["p", "q", "r"]
+            .map(|name| (format!("R.{name}"), dir.path().join(format!("{name}.lean"))));
+        let files = proof_files(&session(&["R.p", "R.q", "R.r"]), &layout);
+        let found: Vec<(&Path, bool)> = files
+            .iter()
+            .map(|file| (file.path.as_path(), file.found))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (shared.as_path(), true),
+                (own.as_path(), true),
+                (dir.path().join("r.lean").as_path(), false)
+            ]
         );
     }
 
