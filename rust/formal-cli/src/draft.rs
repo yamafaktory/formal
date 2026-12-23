@@ -147,7 +147,7 @@ fn render(found: &Draft, spec: &Path, file: &Path) -> String {
         let outside = if unnamed == 0 {
             String::new()
         } else {
-            format!(", {} outside a declaration", plural(unnamed, "error"))
+            format!(", {} without a name", plural(unnamed, "error"))
         };
         lines.push(format!(
             "{} to fix{outside}, {} open",

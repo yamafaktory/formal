@@ -243,4 +243,25 @@ mod tests {
             .collect();
         assert_eq!(open, [(Some("b"), 6), (None, 15)]);
     }
+    #[test]
+    fn an_error_on_a_shared_line_belongs_to_the_declaration_that_holds_its_column() {
+        let table = Table::shipped().expect("the table ships");
+        let at = |col: u32, data: &str| LeanError {
+            col: Some(col),
+            ..error(1, data)
+        };
+        let errors = [at(8, "declaration uses `sorry`"), at(40, "mismatch")];
+        let lines = [
+            declared("a", (1, 0), (1, 26)),
+            declared("b", (1, 27), (1, 51)),
+        ];
+        let found = read(Some(&lines), &errors, table);
+        assert_eq!(found.open[0].name.as_deref(), Some("a"));
+        assert_eq!(found.broken[0].name.as_deref(), Some("b"));
+        assert!(!found.cut);
+
+        let cut = read(None, &errors, table);
+        assert_eq!(cut.broken[0].name, None);
+        assert!(cut.cut);
+    }
 }
