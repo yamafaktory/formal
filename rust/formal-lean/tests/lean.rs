@@ -3059,6 +3059,28 @@ fn the_search_for_a_fair_loop_agrees_with_each_set_of_states_tried_in_turn() {
 }
 
 #[test]
+fn each_random_graph_has_a_fair_loop_or_ranks_that_the_checker_accepts() {
+    let Some(runner) = runner() else { return };
+    let graphs = include_str!("../../../tests/fixtures/fairness/ranks.lean");
+    let code = graphs.replacen(
+        "import FormalWalk\n",
+        concat!(
+            "import FormalWalk\n",
+            include_str!("../../formal-core/lean/Temporal.lean"),
+            include_str!("../../formal-core/lean/Ranked.lean")
+        ),
+        1,
+    );
+    let result = runner.verify(&code, Some(Duration::from_mins(1)));
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed().concat();
+    assert!(printed.ends_with(", wrong 0\n"), "{printed}");
+    for none in ["ranked 0,", "nested 0,", "deeper 0,", "looping 0,"] {
+        assert!(!printed.contains(none), "{printed}");
+    }
+}
+
+#[test]
 fn the_learner_lists_the_shapes_of_a_wide_state() {
     let Some(runner) = runner() else { return };
     let code = "import FormalLearn\nopen FormalLearn\n\

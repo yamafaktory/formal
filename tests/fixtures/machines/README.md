@@ -43,6 +43,9 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `FairTape` | none, and the type of one field depends on another field | formal's own |
 | `FairPair` | none, and it declares types with a parameter and a structure in `Prop` | formal's own |
 | `FairRows` | one is false, because it leaves out a fair action. The other needs three, in a state that holds functions | formal's own |
+| `FairLock` | one is false, because weak fairness lets one thread wait for the lock for good. The other two assume strong fairness | formal's own |
+| `FairPasses` | none, and the goal holds in one state that each run leaves | formal's own |
+| `FairWide` | none, and it has 161 actions in 160 states | formal's own |
 | `NamedNodes` | one is false. Its nodes are an enumeration, and its state holds a function on them | formal's own |
 | `NamedFlip` | one is false. Its state is a function on an enumeration, and it has no `init` | formal's own |
 | `NamedPhase` | one is false. Its state is a function from one enumeration to another, and it has no `init` | formal's own |
@@ -115,7 +118,10 @@ Papers:
   Checking", https://arxiv.org/abs/2605.00487, and Jianan Yao, Runzhou Tao, Ronghui Gu and
   Jason Nieh, "Mostly Automated Verification of Liveness Properties for Distributed Protocols
   with Ranking Functions", POPL 2024, https://par.nsf.gov/biblio/10477169, which has no arXiv
-  version. `FairClimb`, `FairGrid`, `FairNames`, `FairPair`, `FairRows` and `FairTape` are proved with ranks, the ranking functions of both papers.
+  version. `FairClimb`, `FairGrid`, `FairLock`, `FairNames`, `FairPair`, `FairPasses`, `FairRows`, `FairTape` and `FairWide` are proved
+  with ranks, the ranking functions of both papers. The nested ranks of `FairLock` follow
+  E. Allen Emerson and Chin-Laung Lei, "Modalities for Model Checking: Branching Time Logic Strikes Back",
+  Science of Computer Programming 8(3), 1987, https://doi.org/10.1016/0167-6423(87)90036-0. We know of no arXiv version.
 
 The MIT notice of tlaplus/Examples:
 

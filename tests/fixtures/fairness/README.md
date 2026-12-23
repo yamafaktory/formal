@@ -1,11 +1,14 @@
 # Weak and strong fairness
 
 - `Door.lean`: a door that opens and closes. Weak fairness does not get anyone inside, and strong fairness
-  does. `strong_is_enough.lean` proves the second with the rules of `Formal.Temporal`.
+  does. **formal** proves the second with ranks. `strong_is_enough.lean` proves it with the rules of
+  `Formal.Temporal`.
 - `Cut.lean`: true properties on a walk that stops before the last action of a state. **formal** must refute
   none of them.
 - `Wide.lean`: samples that leave out actions. The weak property gets no answer, and the false invariant
   still gets its native walk.
+- `ranks.lean`: takes 10,000 random graphs. Each has a fair loop, or ranks that `Temporal.checked` accepts, and
+  never both.
 - `loops.lean`: compares `FormalLasso.fairLoop` with brute force on 4,000 small graphs.
 
 The method for strong fairness is from E. Allen Emerson and Chin-Laung Lei, "Modalities for Model Checking:

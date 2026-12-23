@@ -246,31 +246,42 @@ def Fairness.takes {α : Type} (need : Fairness α) (v w : Nat) (a : α) : Bool 
     | .again _ => true
     | _ => w != v
 
+def Fairness.moves {α : Type} (need : Fairness α) (edges : Array (Array (α × Nat))) (v : Nat) :
+    Array (α × Nat) :=
+  edges[v]!.filter fun (b, w) => need.takes v w b
+
+def parts {α : Type} (edges : Array (Array (α × Nat))) (allowed : Array Bool)
+    (roots : Array Nat) : Array Nat × Array (Array Nat) := Id.run do
+  let comp := components edges allowed roots
+  let mut parts : Array (Array Nat) := Array.replicate edges.size #[]
+  for v in [0:edges.size] do
+    if comp[v]! < edges.size then parts := parts.modify comp[v]! (·.push v)
+  return (comp, parts)
+
+def unmet {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fairness α))
+    (part : Array Nat) (inside : Nat → Bool) : List (Fairness α × Nat) :=
+  needs.zipIdx.filter fun (need, _) => !part.any fun v => (need.moves edges v).any (inside ·.2)
+
 def fairLoop {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fairness α))
     (allowed : Array Bool) (roots : Array Nat) : Option (List α × Nat) := Id.run do
   let n := edges.size
-  let moves := fun (need : Fairness α) (v : Nat) =>
-    (edges[v]!).filter fun (b, w) => need.takes v w b
   let mut allowed := allowed
   let mut roots := roots
   while !roots.isEmpty do
     let mut left : Array Nat := #[]
-    let comp := components edges allowed roots
-    let mut parts : Array (Array Nat) := Array.replicate n #[]
-    for v in [0:n] do
-      if comp[v]! < n then parts := parts.modify comp[v]! (·.push v)
+    let (comp, parts) := parts edges allowed roots
     for part in parts do
       let some x := part[0]? | continue
       let inside := fun w => comp[w]! == comp[x]!
       if !part.any (edges[·]!.any (inside ·.2)) then continue
-      let unmet := needs.filter fun need => !part.any fun v => (moves need v).any (inside ·.2)
+      let unmet := unmet edges needs part inside
       let closed := unmet.any fun
-        | .again _ => true
-        | .weak g => part.all fun v => !(moves (.weak g) v).isEmpty
-        | .strong _ => false
+        | (.again _, _) => true
+        | (.weak g, _) => part.all fun v => !((Fairness.weak g).moves edges v).isEmpty
+        | (.strong _, _) => false
       if closed then continue
       let opened := part.filter fun v => unmet.any fun
-        | .strong g => !(moves (.strong g) v).isEmpty
+        | (.strong g, _) => !((Fairness.strong g).moves edges v).isEmpty
         | _ => false
       if !opened.isEmpty then
         left := left ++ part.filter (!opened.contains ·)
@@ -281,11 +292,11 @@ def fairLoop {α : Type} (edges : Array (Array (α × Nat))) (needs : List (Fair
       for need in needs do
         let (near, around) := reach edges within [cur]
         let hop := around.findSome? fun u =>
-          ((moves need u).find? (inside ·.2)).map (u, ·)
+          ((need.moves edges u).find? (inside ·.2)).map (u, ·)
         if let some (u, (a, w)) := hop then
           loop := loop ++ (back near u).2 ++ [a]
           cur := w
-        else if let some u := around.find? fun u => (moves need u).isEmpty then
+        else if let some u := around.find? fun u => (need.moves edges u).isEmpty then
           loop := loop ++ (back near u).2
           cur := u
       if loop.isEmpty then
@@ -352,6 +363,57 @@ def reportStable {σ α : Type} [Repr σ] [Repr α] (mark id : String) :
     s!"unstable\x1f{reprStr s}\x1f{reprStr pre}\x1f{reprStr loop}"
 
 end FormalLasso
+
+namespace FormalRank
+
+def ranks {α : Type} (edges : Array (Array (α × Nat))) (needs : List (FormalLasso.Fairness α)) :
+    Nat → Array Bool → Array Nat → Option (Array (List (Nat × Nat)))
+  | 0, _, _ => none
+  | fuel + 1, allowed, roots => Id.run do
+    let n := edges.size
+    let (comp, parts) := FormalLasso.parts edges allowed roots
+    let mut found : Array (List (Nat × Nat)) := Array.replicate n []
+    for rank in [0:n] do
+      let part := parts[rank]!
+      let inside := fun w => comp[w]! == rank
+      if !part.any (edges[·]!.any (inside ·.2)) then
+        for v in part do found := found.set! v [(rank, 0)]
+        continue
+      let unmet := FormalLasso.unmet edges needs part inside
+      let ready := fun (need : FormalLasso.Fairness α) v => !(need.moves edges v).isEmpty
+      let helps := unmet.find? fun
+        | (.again _, _) => true
+        | (need, _) => part.all (ready need)
+      if let some (_, k) := helps then
+        for v in part do found := found.set! v [(rank, k)]
+        continue
+      let opens := unmet.find? fun
+        | (.strong g, _) => part.any (ready (.strong g))
+        | _ => false
+      let some (need, k) := opens | return none
+      let closed := part.filter (!ready need ·)
+      let within := closed.foldl (fun (a : Array Bool) v => a.set! v true) (Array.replicate n false)
+      let some inner := ranks edges needs fuel within closed | return none
+      for v in part do found := found.set! v ((rank, k) :: inner[v]!)
+    return some found
+
+def waiting {σ α : Type} (g : FormalLasso.Graph σ α) (p q : σ → Bool) : Array Bool × Array Nat :=
+  let good := g.states.map (!q ·)
+  let sources := (List.range g.states.size).filter fun i => g.states[i]?.any p
+  let (seen, order) := FormalLasso.reach g.edges good sources
+  (seen.map (·.isSome), order)
+
+def report {σ α : Type} [Repr σ] (mark id : String) (g : FormalLasso.Graph σ α)
+    (needs : List (FormalLasso.Fairness α)) (p q : σ → Bool) : String :=
+  let (allowed, roots) := waiting g p q
+  match if g.complete then ranks g.edges needs (needs.length + 1) allowed roots else none with
+  | none => s!"{mark} {id} unranked"
+  | some found =>
+    let entries := g.states.toList.zipIdx.map fun (s, i) =>
+      s!"({(repr s).pretty 1000000000}, {found[i]!}, {i}, {g.edges[i]!.toList.map (·.2)})"
+    s!"{mark} {id} ranked\x1f" ++ "\x1f".intercalate entries
+
+end FormalRank
 
 namespace FormalAll
 
