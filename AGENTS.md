@@ -430,10 +430,11 @@ puts before the spec as it does a spec import. It is part of formal's trusted ba
 Lean, with its rules proved in the file, and every proof that uses it is checked against it.
 A `Formal.` import formal does not ship is refused.
 
-A type whose constructors take no argument is an enumeration. When the spec takes a function of one
-or quantifies over one (`Machine::listed`), each file that walks the machine starts with
+A type whose constructors take no argument is an enumeration. When the spec takes a function of one,
+quantifies over one or states a stable property (`Machine::listed`), each file that walks the machine starts with
 `LISTED_HELPERS` and the list of its values, which Lean proves complete. From that list Lean
-compares, hashes, prints and decides functions on the type. Other specs get no such text, so their
+compares, hashes, prints and decides functions on the type. A function of `Bool` gets the same. An
+enumeration of an imported spec does not. Other specs get no such text, so their
 keys stay.
 
 A liveness property is a `def <name> : Prop` written as `Temporal.leadsTo init step A p q`
