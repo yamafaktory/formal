@@ -1041,12 +1041,16 @@ impl Runner {
         Ok(dir)
     }
 
-    fn lean_command(&self, path: &Path) -> Vec<OsString> {
+    fn lean_command(&self, path: &Path, options: &[&str]) -> Vec<OsString> {
         let lean = self
             .toolchain
             .which("lean")
             .map_or_else(|| OsString::from("lean"), Into::into);
-        vec![lean, OsString::from("--json"), path.into()]
+        [lean, OsString::from("--json")]
+            .into_iter()
+            .chain(options.iter().map(OsString::from))
+            .chain([path.into()])
+            .collect()
     }
 
     /// Write `lean_code` to a scratch file and check it.
@@ -1158,12 +1162,13 @@ impl Runner {
             };
             return Ok((captured, true));
         }
-        Ok((self.cold(cold, timeout, stop)?, false))
+        Ok((self.cold(cold, &[], timeout, stop)?, false))
     }
 
     fn cold(
         &self,
         text: &str,
+        options: &[&str],
         timeout: Duration,
         stop: &dyn Fn() -> bool,
     ) -> Result<Captured, RunError> {
@@ -1174,7 +1179,9 @@ impl Runner {
         })?;
         sweep_stale_temps(&dir);
         let scratch = scratch(&dir, ".lean", text)?;
-        let wrapped = self.sandbox.wrap(&self.lean_command(scratch.path()))?;
+        let wrapped = self
+            .sandbox
+            .wrap(&self.lean_command(scratch.path(), options))?;
         self.note_unconfined();
         let env = self.audited_env()?;
         Ok(run_command_until(
@@ -1190,11 +1197,12 @@ impl Runner {
     /// What Lean says about an unfinished file, without the audit. It is never a verdict: a file
     /// that this accepts can still rest on an axiom or on a declaration the kernel rejects.
     ///
-    /// Lean runs cold here, because it then checks the theorems of the file in parallel.
+    /// Lean runs cold here, because it then checks the theorems of the file in parallel. It stops at
+    /// no number of errors, because it names the declarations only at the end of the file.
     #[must_use]
     pub fn draft(&self, lean_code: &str) -> LeanResult {
         let file = Audit::imported_before(lean_code);
-        match self.cold(&file, self.timeout, &|| false) {
+        match self.cold(&file, &["-DmaxErrors=0"], self.timeout, &|| false) {
             Ok(captured) if captured.timed_out => timed_out(self.timeout),
             Ok(captured) if matches!(captured.code, Some(0 | 1)) => {
                 Audit::from_cold_file(parse_output(&captured))

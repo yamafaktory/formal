@@ -920,6 +920,26 @@ fn a_draft_with_an_open_comment_says_that_lean_did_not_read_it_all() {
 }
 
 #[test]
+fn a_draft_names_every_declaration_of_a_file_with_many_errors() {
+    if !lean_is_set_up() {
+        return;
+    }
+    let dir = draft_spec(DRAFT_SPEC);
+    let many: Vec<String> = (0..120)
+        .map(|n| format!("theorem t{n} : 1 = 2 := nope\n"))
+        .collect();
+    let (said, _) = draft(dir.path(), &many.concat(), &[]);
+    assert!(said.contains("120 declarations to fix, 0 open"), "{said}");
+
+    let (said, _) = draft(
+        dir.path(),
+        "theorem a : 1 = 1 := sorry theorem b : 2 = 2 := rfl\n",
+        &[],
+    );
+    assert!(said.contains("· a  a.lean:1 uses sorry"), "{said}");
+}
+
+#[test]
 fn a_draft_refuses_a_spec_with_a_hole() {
     if !lean_is_set_up() {
         return;

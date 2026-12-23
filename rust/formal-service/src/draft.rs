@@ -119,10 +119,12 @@ pub fn draft<V: Verifier>(
 fn read(declared: Option<&[Declared]>, errors: &[LeanError], table: &Table) -> Draft {
     let cut = declared.is_none();
     let declared = declared.unwrap_or_default();
-    let owner = |line: Option<u32>| {
+    let owner = |error: &LeanError| {
+        let (line, column) = error.position();
+        let place = (line?, column.unwrap_or_default());
         declared
             .iter()
-            .rfind(|found| line.is_some_and(|line| (found.first..=found.last).contains(&line)))
+            .rfind(|found| (found.first..=found.last).contains(&place))
     };
     let (holes, rejected): (Vec<&LeanError>, Vec<&LeanError>) =
         errors.iter().partition(|error| uses_sorry(error));
@@ -131,7 +133,7 @@ fn read(declared: Option<&[Declared]>, errors: &[LeanError], table: &Table) -> D
         .map(|error| {
             let (line, col) = error.position();
             Broken {
-                name: owner(line).map(|found| found.name.clone()),
+                name: owner(error).map(|found| found.name.clone()),
                 line,
                 col,
                 error: error.data.clone(),
@@ -141,8 +143,7 @@ fn read(declared: Option<&[Declared]>, errors: &[LeanError], table: &Table) -> D
         .collect();
     let holes: Vec<(u32, Option<&Declared>)> = holes
         .into_iter()
-        .filter_map(|error| error.position().0)
-        .map(|line| (line, owner(Some(line))))
+        .filter_map(|error| Some((error.position().0?, owner(error))))
         .collect();
     let mut open: Vec<Open> = declared
         .iter()
@@ -154,7 +155,7 @@ fn read(declared: Option<&[Declared]>, errors: &[LeanError], table: &Table) -> D
         })
         .map(|found| Open {
             name: Some(found.name.clone()),
-            line: found.first,
+            line: found.first.0,
             axiom: found.axiom,
         })
         .collect();
@@ -184,7 +185,7 @@ fn uses_sorry(error: &LeanError) -> bool {
 mod tests {
     use super::*;
 
-    fn declared(name: &str, first: u32, last: u32) -> Declared {
+    fn declared(name: &str, first: (u32, u32), last: (u32, u32)) -> Declared {
         Declared {
             name: name.to_string(),
             first,
@@ -207,11 +208,11 @@ mod tests {
         let table = Table::shipped().expect("the table ships");
         let found = read(
             Some(&[
-                declared("a", 1, 4),
-                declared("b", 6, 9),
-                declared("d", 30, 39),
-                declared("d.inner", 33, 34),
-                declared("c", 20, 21),
+                declared("a", (1, 0), (4, 9)),
+                declared("b", (6, 0), (9, 9)),
+                declared("d", (30, 0), (39, 9)),
+                declared("d.inner", (33, 0), (34, 9)),
+                declared("c", (20, 0), (21, 9)),
             ]),
             &[
                 error(3, "mismatch"),

@@ -130,8 +130,8 @@ fn render(found: &Draft, spec: &Path, file: &Path) -> String {
     }));
     if found.cut {
         lines.push(
-            "Lean did not read the file to its end, so nothing above has a name. Close each \
-             comment, string and block first."
+            "Lean did not read the file to its end, so nothing above has a name. Look for \
+             a comment, a string or a block that is not closed."
                 .to_string(),
         );
     } else if found.broken.is_empty() && found.open.is_empty() {

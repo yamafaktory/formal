@@ -1880,10 +1880,10 @@ pub struct Composed {
 pub struct Declared {
     /// Its full name.
     pub name: String,
-    /// The line of the proof where it starts.
-    pub first: u32,
-    /// The line where it ends.
-    pub last: u32,
+    /// The line and the column of the proof where it starts.
+    pub first: (u32, u32),
+    /// The line and the column where it ends.
+    pub last: (u32, u32),
     /// Whether it is an axiom.
     pub axiom: bool,
 }
@@ -1901,15 +1901,17 @@ impl Composed {
     pub fn declared(&self, printed: &str) -> Option<Vec<Declared>> {
         printed.lines().find(|line| *line == DECLARED_MARK)?;
         let lines = u32::try_from(self.lean_code.split('\n').count()).unwrap_or(u32::MAX);
-        let line = |from_end: u32| self.proof_line(lines.checked_sub(from_end)?);
+        let place = |(from_end, column): (u32, u32)| {
+            Some((self.proof_line(lines.checked_sub(from_end)?)?, column))
+        };
         let mut declared: Vec<Declared> = printed
             .lines()
             .filter_map(|line| line.strip_prefix(DECLARED_MARK)?.strip_prefix(' '))
             .filter_map(|json| serde_json::from_str::<Declared>(json).ok())
             .filter_map(|found| {
                 Some(Declared {
-                    first: line(found.first)?,
-                    last: line(found.last)?,
+                    first: place(found.first)?,
+                    last: place(found.last)?,
                     ..found
                 })
             })
