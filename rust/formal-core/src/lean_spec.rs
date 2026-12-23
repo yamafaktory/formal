@@ -1167,10 +1167,22 @@ pub struct Liveness {
     pub name: String,
     /// The actions the property assumes fair, as the spec writes them.
     pub fair: Vec<String>,
+    /// The groups of actions the property assumes weakly or strongly fair.
+    pub groups: Vec<Group>,
     /// Where the property starts: `p` of `leadsTo`, nothing for `eventually`.
     pub start: Option<Predicate>,
     /// What must follow: `q` of `leadsTo`, or of `eventually`.
     pub goal: Predicate,
+}
+
+/// A group of actions a property assumes weakly or strongly fair.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Group {
+    /// Whether the group must act when it can act again and again, and not only when it can
+    /// act from some point on.
+    pub strong: bool,
+    /// The actions of the group.
+    pub actions: Predicate,
 }
 
 /// The ranks the walk found for a liveness property: for each reached state, in the walk's
@@ -2591,24 +2603,43 @@ fn parenthesized(argument: &str) -> Option<&str> {
     (arguments(inner).is_some()).then_some(pystr::strip(inner))
 }
 
-fn fairness(assumed: &str) -> Option<Vec<String>> {
+fn fairness(assumed: &str, namespace: &str) -> Option<(Vec<String>, Vec<Group>)> {
     let inner = parenthesized(assumed)?;
-    if let ["Temporal.fair", action] = arguments(inner)?.as_slice() {
-        return Some(vec![(*action).to_string()]);
+    let words = arguments(inner)?;
+    let (mut fair, mut groups) = (Vec::new(), Vec::new());
+    let mut assume = |condition: &[&str]| {
+        match condition {
+            ["Temporal.fair", action] => fair.push((*action).to_string()),
+            [
+                kind @ ("Temporal.weak" | "Temporal.strong"),
+                init,
+                step,
+                actions,
+            ] if own(init, "init", namespace) && own(step, "step", namespace) => {
+                groups.push(Group {
+                    strong: *kind == "Temporal.strong",
+                    actions: predicate(actions, namespace)?,
+                });
+            }
+            _ => return None,
+        }
+        Some(())
+    };
+    if words.first() != Some(&"fun") {
+        assume(&words)?;
+        return Some((fair, groups));
     }
     let (binder, body) = inner.strip_prefix("fun ")?.split_once("=>")?;
     let binder = pystr::strip(binder);
     let words = arguments(body)?;
-    if words == ["True"] {
-        return Some(Vec::new());
+    if words != ["True"] {
+        for part in words.split(|word| *word == "∧") {
+            let (run, condition) = part.split_last()?;
+            (*run == binder).then_some(())?;
+            assume(condition)?;
+        }
     }
-    words
-        .split(|word| *word == "∧")
-        .map(|part| match part {
-            ["Temporal.fair", action, run] if *run == binder => Some((*action).to_string()),
-            _ => None,
-        })
-        .collect()
+    Some((fair, groups))
 }
 
 fn predicate(argument: &str, namespace: &str) -> Option<Predicate> {
@@ -2676,9 +2707,11 @@ fn liveness(name: &str, body: &str, namespace: &str) -> Option<Liveness> {
     if !own(init, "init", namespace) || !own(step, "step", namespace) {
         return None;
     }
+    let (fair, groups) = fairness(assumed, namespace)?;
     Some(Liveness {
         name: name.to_string(),
-        fair: fairness(assumed)?,
+        fair,
+        groups,
         start: start.map_or(Some(None), |start| predicate(start, namespace).map(Some))?,
         goal: predicate(goal, namespace)?,
     })
@@ -4189,7 +4222,7 @@ impl LeanSpec {
         let (machine, actions) = self.explored()?;
         let liveness = self
             .liveness_of(id)
-            .filter(|liveness| !liveness.fair.is_empty())?;
+            .filter(|liveness| !liveness.fair.is_empty() && liveness.groups.is_empty())?;
         let namespace = &self.namespace;
         let (mut lines, _) = self.exploration_parts(&[], "", false, Some(RANKED_ROWS));
         lines.push(RANK_HELPERS.to_string());
@@ -4347,12 +4380,24 @@ impl LeanSpec {
             |start| format!("(some {})", decision(start)),
         );
         let goal = decision(&liveness.goal);
+        let (search, actions, fair) = if liveness.groups.is_empty() {
+            ("search", actions.expression(), liveness.fair.join(", "))
+        } else {
+            let again = liveness
+                .fair
+                .iter()
+                .map(|action| format!(".again (· == {action})"));
+            let groups = liveness.groups.iter().map(|group| {
+                let kind = if group.strong { "strong" } else { "weak" };
+                format!(".{kind} {}", decision(&group.actions))
+            });
+            let needs: Vec<String> = again.chain(groups).collect();
+            ("searchFair", actions.complete(), needs.join(", "))
+        };
         lines.push(format!(
             "namespace {namespace}\n#eval IO.println (FormalLasso.report \"{EXPLORATION_MARK}\" \"{namespace}.{}\" \
-             (FormalLasso.search {namespace}.init {namespace}.step {} [{}] {start} {goal} {} {budget}))\nend {namespace}",
+             (FormalLasso.{search} {namespace}.init {namespace}.step {actions} [{fair}] {start} {goal} {} {budget}))\nend {namespace}",
             liveness.name,
-            actions.expression(),
-            liveness.fair.join(", "),
             machine.depth
         ));
         lines.join("\n")

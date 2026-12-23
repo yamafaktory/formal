@@ -1398,6 +1398,41 @@ fn a_false_liveness_property_comes_back_with_a_fair_run_that_never_reaches_its_g
 }
 
 #[test]
+fn weak_fairness_leaves_a_door_that_strong_fairness_enters() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let door = include_str!("../../../tests/fixtures/fairness/Door.lean");
+    let (refuted, bounded) = liveness_answers(&runner, "Door", door);
+    let answer = |name: &str, forever: &str| {
+        let forever = format!("then forever := [{forever}]");
+        (name.to_string(), vec!["actions := []".to_string(), forever])
+    };
+    let turning = "Door.Action.turn, Door.Action.turn";
+    assert_eq!(
+        refuted,
+        [
+            answer("Door.weak_is_enough", turning),
+            answer("Door.turning_is_needed", "Door.Action.enter"),
+        ]
+    );
+    assert_eq!(bounded, ["Door.strong_is_enough"]);
+    let proof = include_str!("../../../tests/fixtures/fairness/strong_is_enough.lean");
+    let proofs = [
+        ("strong_is_enough", proof.to_string()),
+        (
+            "weak_is_enough",
+            proof.replace("strong_is_enough", "weak_is_enough"),
+        ),
+    ];
+    let proofs = proofs
+        .each_ref()
+        .map(|(name, proof)| (*name, proof.as_str()));
+    let left = failing(&runner, "Door", door, &proofs);
+    assert_eq!(left, ["Door.weak_is_enough"]);
+}
+
+#[test]
 fn a_liveness_property_on_a_walk_cut_at_its_depth_gets_no_answer() {
     let Some(runner) = runner() else {
         return;

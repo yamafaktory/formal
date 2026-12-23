@@ -3013,6 +3013,15 @@ fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
 }
 
 #[test]
+fn the_search_for_a_fair_loop_agrees_with_each_set_of_states_tried_in_turn() {
+    let Some(runner) = runner() else { return };
+    let loops = include_str!("../../../tests/fixtures/fairness/loops.lean");
+    let result = runner.verify(loops, Some(Duration::from_mins(1)));
+    assert!(result.success, "{:?}", result.errors);
+    assert_eq!(result.printed(), ["found 2732, none 1268, wrong 0\n"]);
+}
+
+#[test]
 fn the_learner_lists_the_shapes_of_a_wide_state() {
     let Some(runner) = runner() else { return };
     let code = "import FormalLearn\nopen FormalLearn\n\
