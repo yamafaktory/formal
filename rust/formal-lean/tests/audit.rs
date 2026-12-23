@@ -205,6 +205,20 @@ fn an_axiom_free_proof_of_false_through_a_kernel_bug_is_refused() {
 }
 
 #[test]
+fn the_kernel_bugs_that_lean_fixed_prove_nothing() {
+    for (name, runner) in runners() {
+        for exploit in [
+            include_str!("../../../tests/fixtures/kernel/Pull14806First.lean"),
+            include_str!("../../../tests/fixtures/kernel/Pull14806Second.lean"),
+            include_str!("../../../tests/fixtures/kernel/Pull14807.lean"),
+        ] {
+            let result = runner.verify(exploit, None);
+            assert!(refused(&result, "kernel error"), "{name}: {result:?}");
+        }
+    }
+}
+
+#[test]
 fn an_example_is_audited_though_lean_discards_it() {
     for (name, runner) in runners() {
         for (code, needle) in [

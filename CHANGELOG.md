@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- The tests hold **formal** to ten known ways to cheat in Lean, and it refuses each one. **formal** itself does not change.
+- The tests hold **formal** to ten known ways to cheat in Lean and to three more exploits of the Lean kernel. It refuses each one. **formal** itself does not change.
 
 ## 3.19.3
 
