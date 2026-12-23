@@ -28,7 +28,7 @@ only_version() {
 paths=$(git diff --no-renames --name-only "$base" HEAD)
 while read -r path; do
     case "$path" in
-        '' | site/*) continue ;;
+        '' | site/* | CHANGELOG.md) continue ;;
         rust/Cargo.toml | rust/Cargo.lock) only_version "$path" && continue ;;
     esac
     echo true
