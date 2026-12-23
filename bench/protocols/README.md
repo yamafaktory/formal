@@ -2,8 +2,8 @@
 
 [TLAPS-Bench](https://github.com/specular-org/TLAPS-Bench) collects TLA+ specifications of protocols
 and systems, with the theorems they must satisfy. This folder holds Lean models of ten smaller ones and
-of three larger ones: [etcd's full Raft](#the-full-raft-of-etcd), [HashiCorp's](#hashicorps-raft) and
-[Ivy's TLB shootdown](#ivys-tlb-shootdown). It also holds what **formal** proves about each one, alone and with
+of four larger ones: [etcd's full Raft](#the-full-raft-of-etcd), [HashiCorp's](#hashicorps-raft),
+[Ivy's TLB shootdown](#ivys-tlb-shootdown) and [the hash table of TLC](#the-hash-table-of-tlc). It also holds what **formal** proves about each one, alone and with
 an agent.
 
 ## Results of the ten
@@ -117,7 +117,7 @@ uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the 
 To check the assumptions of `Sailfish`, give Lean the model and then the proof:
 `cat bench/protocols/Sailfish.lean bench/protocols/SailfishQuorums.lean | lean --stdin`.
 
-Without `--only`, `kept` also covers `EtcdRaftFull`, `HashicorpRaft` and `IvyTlb`, and `alone` and `agent` do not. `kept` fails when a
+Without `--only`, `kept` also covers `EtcdRaftFull`, `HashicorpRaft`, `IvyTlb` and `OpenAddressing`, and `alone` and `agent` do not. `kept` fails when a
 property has no proof left. Each record names the version of **formal**, the version
 of Claude Code and the commit. The records behind the table do not, because the script did not write
 them yet. `agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
@@ -275,6 +275,61 @@ The comparison covers states, not fairness. TLC also checked `NonStarvation` on 
 processors, one map and two entries, and for two of each. With three processors, one map and one
 entry, TLC gave no answer within 25 minutes.
 
+## The hash table of TLC
+
+`OpenAddressing.lean` is the table in which TLC stores the states it visits. Several writers insert
+fingerprints into one table, without a lock. When a writer finds no free slot, it waits for the other
+writers to pause. It sorts the table and merges it into a list on disk. The model has 20 actions and five
+safety properties:
+
+- `contains`: a fingerprint is found exactly when a writer inserted it, also in the middle of a sort.
+- `duplicates`: no fingerprint is in the table twice, except during an eviction.
+- `consistent`: the table and the disk agree on where each fingerprint is, except during an eviction.
+- `sorted`: the lists on disk stay in ascending order.
+- `complete_as_safety`: once a writer is done, each fingerprint is inserted.
+
+Alone, **formal** proves none of the five in 156 s, and refutes none. It could not search `contains` and
+`consistent` for a counterexample. An agent with **formal** proved all five, in one run from scratch:
+
+| | Agent time | Cost | Main model |
+|---|---|---|---|
+| **formal** 3.19.0 | 22 min | $4.81 | Claude Opus 5.6, maximum effort, no helper agents |
+| InVeil, from its paper | 1 h 21 min | $17.38 | Claude Opus 5.5, maximum effort, with helper agents |
+| TLAPS harness, from the same paper | 7 h 41 min | $36.61 | Claude Opus 5.5, maximum effort |
+
+The proofs hold for any number of writers and any constants that the TLA+ text allows. They are in
+`proofs/OpenAddressing/`, as the agent wrote them. **formal** checks them from an empty cache in 29 s.
+
+The limits of the comparison for etcd hold here too: a newer language model, another machine, and a
+model that existed before the run. The sandbox does not block the network. We searched the agent's 29
+commands for network tools and for the TLA+ files, and found none.
+
+**What the properties do not cover.** The agent found two limits of the TLA+ text, and we checked both:
+
+- The home slot of a fingerprint comes from an integer division. Either each fingerprint has its own
+  home, or all of them share one. So probe sequences that overlap in part never occur. We computed the
+  homes for 3,520 choices of the constants and found no other case.
+- The text counts the readers, but their process is commented out. With a reader, an eviction waits for
+  good, and the sort never runs.
+
+These parts differ from the TLA+ text, and none changes what the protocol can do:
+
+- An action `start` chooses the constants once, among those that the TLA+ text allows.
+- `min(fps)` and `max(fps)` are two of these constants, `lowest` and `highest`. Each must be in `fps` and
+  bound it.
+- `pick` is two actions, one for each branch. `finish` is the branch that ends the writer.
+- The empty slot is `none`. Fingerprints and positions are integers.
+- `sorted` compares each pair of a list. The TLA+ text compares neighbours, which says the same.
+
+`protocols_tlc.py` compares the model with TLC on two instances with two writers. `OpenAddressing` has
+two slots and evicts several times. `OpenAddressingWrapped` has four slots, and its fingerprints wrap past the
+end of the table. Both reach the same number of states as TLC at each level, 13,689 and 54,437 in all. We planted
+24 mistakes in the Lean model, and the two comparisons found 20. The other four change no state of these
+instances, so we compared those lines by reading.
+
+TLC also checked the five properties on the TLA+ text. They hold on five more instances, the largest
+with 5,409,992 states.
+
 ## How the ten were chosen
 
 We chose them before the first run, by three rules: an MIT licence, a state machine, and at most
@@ -306,6 +361,10 @@ That repository states no licence, as of 23 December 2026. The case study follow
 `IvyTlb.lean` follows `ivy_examples_tlb.tla` of TLAPS-Bench, which translates `tlb.ivy` of
 [Ivy](https://github.com/kenmcmil/ivy). We rewrote it in Lean and changed what its section lists. The
 original is Copyright (c) Microsoft Corporation, under the MIT licence, in `LICENSE`.
+
+`OpenAddressing.lean` follows `OpenAddressing.tla` of TLAPS-Bench, which comes from the `mku-OA` branch of a
+[fork of the TLA+ Examples](https://github.com/lemmy/Examples). Markus A. Kuppe wrote it. We rewrote it in
+Lean and changed what its section lists. The original is under the MIT licence.
 
 Papers:
 

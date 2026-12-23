@@ -1226,10 +1226,10 @@ table says what their documentation and papers said on 22 December 2026, for Vei
 | Supporting invariants | found by its own learner, or written by you | found by `#updr`, or written by you | found by Veil with `--synthesize-invariant`, or written by you |
 | Liveness | checked on every reachable state. Small machines are proved without help, others by your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
 | What a proof trusts | Lean's kernel. A second kernel also replays each proof that your agent sends | the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone | the solver for an inductive invariant. A proof file may rest on Lean's standard axioms alone, unless `--trust-smt` allows the solver. Quint's parser and its translation are trusted too |
-| Published results | the machines below, the safety of two full Raft specifications, etcd's and HashiCorp's, the TLB shootdown of Ivy with its liveness, and ten smaller specifications of TLAPS-Bench, for any number of nodes. An agent wrote the proofs of both Rafts and of the shootdown | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of both Raft specifications is among them | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
+| Published results | the machines below, the safety of two full Raft specifications, etcd's and HashiCorp's, the TLB shootdown of Ivy with its liveness, the hash table of TLC, and ten smaller specifications of TLAPS-Bench, for any number of nodes. An agent wrote the proofs of both Rafts, of the shootdown and of the hash table | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of both Raft specifications is among them | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
 | Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |
 
-InVeil covers far more specifications: all 92 tasks, where **formal** has shown thirteen specifications.
+InVeil covers far more specifications: all 92 tasks, where **formal** has shown fourteen specifications.
 **formal** trusts no solver, and it holds a model to traces that a real system records.
 
 - Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
@@ -1258,8 +1258,9 @@ them. Each model reaches as many states as TLC finds at each depth of the same s
 
 These ten do not compare **formal** with InVeil, which reports results on the whole benchmark.
 
-Three larger specifications can be set side by side: the full Raft of etcd, with eight safety properties,
-that of HashiCorp, with six, and the TLB shootdown of Ivy, with one safety and one liveness property. Alone, **formal** proves none of them. An agent with **formal** proved
+Four larger specifications can be set side by side: the full Raft of etcd, with eight safety properties,
+that of HashiCorp, with six, the TLB shootdown of Ivy, with one safety and one liveness property, and the
+hash table of TLC, with five safety properties. Alone, **formal** proves none of them. An agent with **formal** proved
 all of them. The InVeil rows come from [its paper](https://arxiv.org/abs/2612.22330).
 
 | | Agent time | Cost | Main model |
@@ -1270,6 +1271,8 @@ all of them. The InVeil rows come from [its paper](https://arxiv.org/abs/2612.22
 | HashiCorp's Raft, InVeil | 2 h 32 min | $42.38 | Claude Opus 5.5 |
 | Ivy's TLB shootdown, **formal**, one run | 26 min | $5.60 | Claude Opus 5.6 |
 | Ivy's TLB shootdown, InVeil | 1 h 10 min | $19.52 | Claude Opus 5.5 |
+| TLC's hash table, **formal**, one run | 22 min | $4.81 | Claude Opus 5.6 |
+| TLC's hash table, InVeil | 1 h 21 min | $17.38 | Claude Opus 5.5 |
 
 The language models and the machines differ, and InVeil's agent had helper agents. So these numbers do
 not say how much of the gap comes from the tools.
