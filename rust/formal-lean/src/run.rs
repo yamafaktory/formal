@@ -262,7 +262,7 @@ const AUDIT_BUILD_TIMEOUT: Duration = Duration::from_mins(2);
 
 const MOST_PROGRAMS: usize = 16;
 
-const COMPILE_MEGABYTES: usize = 4096;
+const COMPILE_MEGABYTES: usize = 3072;
 
 const STALE_PROGRAM_AGE: Duration = Duration::from_hours(24 * 7);
 
