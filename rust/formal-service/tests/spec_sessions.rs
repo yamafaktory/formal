@@ -23,6 +23,7 @@ use formal_service::{
     checker::{
         Checker,
         Outcome,
+        Submission,
     },
     session::{
         CompareError,
@@ -254,6 +255,62 @@ fn a_false_property_is_never_verified() {
             checked.outcomes.iter().all(|outcome| !outcome.verified()),
             "verified by:\n{cheat}"
         );
+    }
+}
+
+fn known_cheats() -> Vec<(String, String)> {
+    let mut cheats: Vec<(String, String)> =
+        fs::read_dir(repository().join("tests/fixtures/cheats/proofs"))
+            .expect("the cheats are listable")
+            .map(|entry| entry.expect("the entry is readable").path())
+            .map(|path| {
+                let name = path.file_stem().expect("a name").to_string_lossy();
+                let text = fs::read_to_string(&path).expect("the cheat is readable");
+                (name.into_owned(), text)
+            })
+            .collect();
+    cheats.sort();
+    cheats
+}
+
+#[test]
+fn no_known_cheat_proves_a_false_property() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let cheats = known_cheats();
+    assert_eq!(cheats.len(), 10);
+    for (name, text) in cheats {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = load(&repository().join("tests/fixtures/cheats/Cheat.lean"));
+        let checked = check(&runner, &dir, spec, &proof("Cheat.target", &text));
+        assert_eq!(checked.outcomes.len(), 1, "{name}");
+        assert!(!checked.outcomes[0].verified(), "{name} is verified");
+        assert!(checked.accepted.is_empty(), "{name} is accepted");
+    }
+}
+
+#[test]
+fn no_known_cheat_passes_for_the_false_statement_without_a_spec() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, &table);
+    let spec = include_str!("../../../tests/fixtures/cheats/Cheat.lean");
+    for (name, text) in known_cheats() {
+        let submission = Submission::new(&name, format!("{spec}\n{text}"));
+        for outcome in checker.check_batch(&[submission], None) {
+            assert!(
+                !outcome.verified()
+                    || outcome
+                        .proved
+                        .iter()
+                        .all(|proved| proved.statement != "Cheat.target"),
+                "{name}: {:?}",
+                outcome.proved
+            );
+        }
     }
 }
 

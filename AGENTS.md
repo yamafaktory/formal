@@ -650,6 +650,7 @@ text the screen flags is not searched.
 
 `formal-service/tests/spec_sessions.rs` checks every proof of every spec in `spec/`
 through a session, and holds the check to proofs that try to cheat.
+`tests/fixtures/cheats/` holds ten cheats from papers, each a false proof that plain Lean accepts.
 `formal-lean/tests/spec.rs` runs that evaluation on each spec and compares the Rust with
 each answer. A new `code:` line needs a row in the `answer` table of
 `formal-lean/tests/support/answer.rs`. The specs use core Lean only.
