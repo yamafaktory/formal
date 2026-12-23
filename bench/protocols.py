@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
@@ -34,6 +35,9 @@ NAMES = (
 )
 MODEL = "claude-opus-5-6"
 AGENT_MINUTES = 40
+PAUSE = 15 * 60
+MOST_FAILURES = 40
+MOST_PARTS = 30
 
 PROMPT = """\
 `{name}.lean` in this directory is a Lean model of a protocol, with the properties it must satisfy.
@@ -79,6 +83,42 @@ def without_agent(name: str, arm: str) -> list[str]:
     return left
 
 
+def attended(name: str, prompt: str, run: Path, arguments: argparse.Namespace) -> list[tuple[bench.Outcome, str]]:
+    work = run / "agent" / "work"
+    session = str(uuid.uuid4())
+    options = [
+        "--safe-mode", "--output-format", "stream-json", "--verbose", "--model", arguments.model,
+        "--tools", bench.TOOLS, "--dangerously-skip-permissions",
+        *(["--effort", arguments.effort] if arguments.effort else []),
+    ]
+    opening = ["-p", prompt, "--session-id", session]
+    parts = []
+    failures = 0
+    left = arguments.minutes * 60.0
+    while left > 0:
+        argv = [*bench.agent_sandbox(run, "formal"), bench.CLAUDE, *opening, *options]
+        outcome, errors = bench.agent(argv, work, left)
+        parts.append((outcome, errors))
+        left -= outcome.seconds
+        if outcome.timed_out:
+            break
+        if outcome.returncode != 0 or bench.usage(outcome.output)["error"]:
+            failures += 1
+            if failures > MOST_FAILURES:
+                break
+            print(f"{name}: the agent stopped with an error, so it goes on in {PAUSE // 60} minutes", flush=True)
+            time.sleep(PAUSE)
+            again = "Go on."
+        else:
+            failures = 0
+            _, still_open, _ = checked(work, name)
+            if not still_open or len(parts) > MOST_PARTS:
+                break
+            again = f"These properties are still open: {', '.join(still_open)}. You have {left // 60:.0f} minutes left. Go on."
+        opening = ["-p", again, "--resume", session]
+    return parts
+
+
 def with_agent(name: str, arguments: argparse.Namespace) -> list[str]:
     arguments.work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="formal-protocols-", dir=arguments.work) as scratch:
@@ -87,26 +127,27 @@ def with_agent(name: str, arguments: argparse.Namespace) -> list[str]:
         work = run / "agent" / "work"
         shutil.copy2(MODELS / f"{name}.lean", work)
         prompt = PROMPT.format(name=name, minutes=arguments.minutes)
-        argv = bench.agent_sandbox(run, "formal") + [
-            bench.CLAUDE, "-p", prompt, "--safe-mode", "--no-session-persistence",
-            "--output-format", "stream-json", "--verbose", "--model", arguments.model,
-            "--tools", bench.TOOLS, "--dangerously-skip-permissions",
-        ] + (["--effort", arguments.effort] if arguments.effort else [])
-        outcome, errors = bench.agent(argv, work)
+        parts = attended(name, prompt, run, arguments)
         kept = RESULTS / "runs" / name
         shutil.rmtree(kept, ignore_errors=True)
         kept.mkdir(parents=True)
         shutil.copy2(MODELS / f"{name}.lean", kept)
         if (work / "proofs").is_dir():
             shutil.copytree(work / "proofs", kept / "proofs")
-        (kept / "claude.jsonl").write_text(outcome.output)
-        (kept / "claude.stderr").write_text(errors)
+        (kept / "claude.jsonl").write_text("".join(outcome.output for outcome, _ in parts))
+        (kept / "claude.stderr").write_text("".join(errors for _, errors in parts))
     proved, left, seconds = checked(kept, name)
-    spent = bench.usage(outcome.output)
+    spent = [bench.usage(outcome.output) for outcome, _ in parts]
+    costs = [part["cost"] for part in spent]
     write({
         "spec": name, "arm": "agent", "proved": proved, "open": left, "seconds": round(seconds, 1),
-        "agent_seconds": round(outcome.seconds), "timed_out": outcome.timed_out,
-        **{key: spent[key] for key in ("cost", "turns", "output_tokens", "models", "error")},
+        "agent_seconds": round(sum(outcome.seconds for outcome, _ in parts)),
+        "timed_out": parts[-1][0].timed_out, "parts": len(parts),
+        "cost": None if None in costs else sum(costs),
+        "turns": sum(part["turns"] or 0 for part in spent),
+        "output_tokens": sum(part["output_tokens"] for part in spent),
+        "models": sorted({model for part in spent for model in part["models"]}),
+        "error": spent[-1]["error"],
     }, arguments.model, arguments.effort)
     return left
 
@@ -121,7 +162,6 @@ def main() -> None:
     parser.add_argument("--minutes", type=int, default=AGENT_MINUTES)
     parser.add_argument("--work", type=Path, default=Path(tempfile.gettempdir()))
     arguments = parser.parse_args()
-    bench.TIME_LIMIT = arguments.minutes * 60
     with ThreadPoolExecutor(arguments.jobs) as pool:
         runs = [
             pool.submit(with_agent, name, arguments) if arguments.arm == "agent" else pool.submit(without_agent, name, arguments.arm)
