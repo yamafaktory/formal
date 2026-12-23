@@ -318,6 +318,7 @@ fn a_program_with_two_errors_ends_at_the_second() {
     assert!(took < Duration::from_secs(10), "{took:?}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_program_that_takes_too_much_memory_to_compile_is_none() {
     let Some(runner) = native() else { return };
