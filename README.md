@@ -885,6 +885,8 @@ The library proves its own rules:
 - `Temporal.leadsTo_of_ranks` is the rule of `leadsTo_of_measure` over a table of states.
   Each entry holds a state, its rank and the entry each action leads to. `Temporal.Table`
   holds the entries as a balanced tree, so the kernel reaches each entry in a few steps.
+- `Temporal.leadsTo_of_checked` is the same rule for a table that the function `Temporal.checked`
+  accepts. The kernel reads each entry once, so it is several times faster.
 - `Temporal.leadsTo_of_everywhere` gives `leadsTo p q` from `leadsTo (fun _ => True) q`.
 - `Temporal.leadsTo_trans` chains two `leadsTo`. `Temporal.leadsTo_or` joins two that
   reach the same `q`, and `Temporal.leadsTo_of_imp` gives `leadsTo p q` when `p` implies `q`.
@@ -986,11 +988,12 @@ cases `formal check` prints `not settled` under the property. Any other shape is
 proof.
 
 `formal check` then tries to prove a property that held, when the walk reached at most
-2,000 states. It gives each state a rank. No action raises the rank before `q` holds, and one
+10,000 states. It gives each state a rank. No action raises the rank before `q` holds, and one
 fair action lowers it or reaches `q`. The ranks come from the graph of the walk, with each
 loop that avoids `q` at one rank. **formal** writes the proof with
-`Temporal.leadsTo_of_ranks`, and Lean's kernel checks the ranks on each state by
-`decide +kernel`. When no ranks work from `p`, **formal** tries ranks from every state and
+`Temporal.leadsTo_of_checked`. Lean's kernel runs one function over the table of states by
+`decide +kernel`, and that rule proves the function correct. On a grid of 9,800 states, a run with an
+empty cache takes 60 s on an Intel i9-13900H laptop. When no ranks work from `p`, **formal** tries ranks from every state and
 narrows them with `Temporal.leadsTo_of_everywhere`. A property that needs two fair actions
 in turn to reach `q` keeps its bound, since no single fair action lowers the rank.
 

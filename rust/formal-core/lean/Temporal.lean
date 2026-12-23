@@ -206,7 +206,8 @@ theorem Table.every_find {β : Type} {f : β → Bool} {t : Table β} (h : t.eve
       · exact hl h.2.1 he
 
 def follows {σ α : Type} [DecidableEq σ] (t : Table (σ × Nat × List Nat)) (step : σ → α → σ)
-    (p q : σ → Bool) (lowers : α → Bool) (e : σ × Nat × List Nat) (waits : Bool) : List α → List Nat → Bool
+    (p q : σ → Bool) (lowers : α → Bool) (e : σ × Nat × List Nat) (waits : Bool) :
+    List α → List Nat → Bool
   | [], _ => true
   | _ :: _, [] => false
   | b :: bs, j :: js =>
@@ -226,7 +227,8 @@ def checked {σ α : Type} [DecidableEq σ] (init : σ) (step : σ → α → σ
   t.every fun e => follows t step p q lowers e (p e.1 && !q e.1) actions e.2.2
 
 theorem follows_spec {σ α : Type} [DecidableEq σ] {t : Table (σ × Nat × List Nat)}
-    {step : σ → α → σ} {p q : σ → Bool} {lowers : α → Bool} {e : σ × Nat × List Nat} {waits : Bool} :
+    {step : σ → α → σ} {p q : σ → Bool} {lowers : α → Bool} {e : σ × Nat × List Nat}
+    {waits : Bool} :
     ∀ {bs : List α} {js : List Nat}, follows t step p q lowers e waits bs js = true → ∀ b ∈ bs,
       ∃ j e', t.find j = some e' ∧ step e.1 b = e'.1 ∧
         (waits = true → q e'.1 = true ∨ (p e'.1 = true ∧ e'.2.1 ≤ e.2.1 ∧

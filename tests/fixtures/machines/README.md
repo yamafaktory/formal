@@ -38,6 +38,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `TokenRingSeven` | the same, with 7 nodes and 7 values | formal's own change |
 | `CountUp` | none, and its walk stops at its depth before its stable property holds | formal's own |
 | `FairClimb` | none, and a fair action raises a level until the top, while the other actions keep it | formal's own |
+| `FairGrid` | none, and a fair action climbs a grid of 2,450 states, more than formal ranked before 3.13.0 | formal's own |
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
 
@@ -93,7 +94,7 @@ Papers:
   Checking", https://arxiv.org/abs/2605.00487, and Jianan Yao, Runzhou Tao, Ronghui Gu and
   Jason Nieh, "Mostly Automated Verification of Liveness Properties for Distributed Protocols
   with Ranking Functions", POPL 2024, https://par.nsf.gov/biblio/10477169, which has no arXiv
-  version. `FairClimb` is proved with ranks, the ranking functions of both papers.
+  version. `FairClimb` and `FairGrid` are proved with ranks, the ranking functions of both papers.
 
 The MIT notice of tlaplus/Examples:
 

@@ -801,7 +801,7 @@ end FormalRank"#;
 const RANK_MARK: &str = "formal-ranked";
 
 /// The most states a ranked proof covers. The kernel checks each state against each action.
-pub const RANKED_STATES: u32 = 20_000;
+pub const RANKED_STATES: u32 = 10_000;
 
 const IDLE: &str = "step";
 
@@ -1179,7 +1179,7 @@ fn braun(entries: &[String], at: &[usize]) -> String {
     let odd: Vec<usize> = rest.iter().step_by(2).copied().collect();
     let even: Vec<usize> = rest.iter().skip(1).step_by(2).copied().collect();
     format!(
-        "\n(.node {} {} {})",
+        "(.node {} {} {})",
         braun(entries, &odd),
         entries[*first],
         braun(entries, &even)
@@ -4010,7 +4010,12 @@ impl LeanSpec {
                     Predicate::Term(_) => None,
                 }),
         );
-        let order: Vec<usize> = (0..ranking.entries.len()).collect();
+        let entries: Vec<String> = ranking
+            .entries
+            .iter()
+            .map(|entry| format!("\n{entry}"))
+            .collect();
+        let order: Vec<usize> = (0..entries.len()).collect();
         let state = &machine.state;
         let (projection, possible) = fair_terms(&liveness.fair, ranking.fair)?;
         lines.push(format!(
@@ -4027,7 +4032,7 @@ impl LeanSpec {
              (fun b => decide (b = {fair})) (by simp) {list} {id}.formal_complete\n    \
              {id}.formal_table {id}.formal_checked)\n\
              end {namespace}",
-            braun(&ranking.entries, &order),
+            braun(&entries, &order),
             match (&liveness.start, ranking.weakened) {
                 (None, _) => {
                     "Temporal.eventually_of_leadsTo (p := fun _ => True) trivial\n    ".to_string()

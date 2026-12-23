@@ -196,6 +196,12 @@ refuted = []
 open = []
 survives = []
 
+[FairGrid]
+proved = ["arrives"]
+refuted = []
+open = []
+survives = []
+
 [Queue]
 proved = []
 refuted = ["first_two_differ"]

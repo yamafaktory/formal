@@ -443,7 +443,9 @@ When such a walk reached at most `RANKED_STATES` states, `formal check` tries a 
 `LeanSpec::ranking` builds one file that walks the machine again and ranks each state. No
 action raises the rank before `q` holds, and one fair action lowers it or reaches `q`.
 `LeanSpec::ranked_proof` writes the reached states and their ranks as a `Temporal.Table`, and
-proves the property with `Temporal.leadsTo_of_ranks` and `decide +kernel`. When no ranks work
+proves the property with `Temporal.leadsTo_of_checked` and `decide +kernel`, which runs
+`Temporal.checked` once over the table. Each entry of the table starts a line, because Lean's parser
+counts the columns of a line again for each record in it. When no ranks work
 from `p`, the file ranks from every state, and the proof narrows them with
 `Temporal.leadsTo_of_everywhere`. The check of that proof gets 30 ms for each state and 10 ms
 for each state and action.
