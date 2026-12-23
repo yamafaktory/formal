@@ -185,18 +185,19 @@ def with_agent(name: str, arguments: argparse.Namespace) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("arm", choices=("alone", "agent", "kept"))
-    parser.add_argument("--only", nargs="+", choices=NAMES + LARGE, default=NAMES)
+    parser.add_argument("--only", nargs="+", choices=NAMES + LARGE)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
     parser.add_argument("--minutes", type=int, default=AGENT_MINUTES)
     parser.add_argument("--work", type=Path, default=Path(tempfile.gettempdir()))
     arguments = parser.parse_args()
+    names = arguments.only or (NAMES + LARGE if arguments.arm == "kept" else NAMES)
     pool = ThreadPoolExecutor(arguments.jobs)
     try:
         runs = [
             pool.submit(with_agent, name, arguments) if arguments.arm == "agent" else pool.submit(without_agent, name, arguments.arm)
-            for name in arguments.only
+            for name in names
         ]
         left = [name for run in runs for name in run.result()]
     except KeyboardInterrupt:
