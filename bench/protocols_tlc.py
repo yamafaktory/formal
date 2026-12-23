@@ -14,7 +14,7 @@ from pathlib import Path
 BENCH = Path(__file__).resolve().parent
 TEMPORAL = BENCH.parent / "rust" / "formal-core" / "lean" / "Temporal.lean"
 P4, P3, P2 = (f"(List.finRange {n})" for n in (4, 3, 2))
-ENUMERATIONS = ("RmState", "TmState", "CacheState", "Request", "Reply", "Thread", "Loc")
+ENUMERATIONS = ("RmState", "TmState", "CacheState", "Request", "Reply", "Thread", "Loc", "Location")
 
 
 @dataclass(frozen=True)
@@ -127,6 +127,42 @@ def freeze (s : State) : State :=
     es := fun a b => if place a < 17 ∧ place b < 17 then e[17 * place a + place b]?.getD false else false
     round := fun p => r[p.val]?.getD 0
     log := fun p => l[p.val]?.getD [] }}""",
+    ),
+    "IvyTlb": Instance(
+        "ivy_examples_tlb", "ivy_examples_tlb",
+        "CONSTANT Processor = {1,2}\nCONSTANT PMap = {1,2}\nCONSTANT PageEntry = {1,2}", ("NoError",),
+        f"s.started, {P2}.map (fun p => ((s.pc p).toNat, s.userpmap p, s.writepmap p, s.actionlock p, "
+        "s.actionneeded p, s.active p, s.interrupt p, s.currentcpu p, s.plock p, s.tlb p, s.pentry p)), "
+        f"{P2}.flatMap (fun p => {P2}.map fun q => decide (q ∈ s.todo p)), s.error",
+        definitions="Start == Init /\\ userpmap = [p \\in Processor |-> 1] /\\ writepmap = userpmap"
+        " /\\ currentcpu = userpmap /\\ tlb = userpmap /\\ pentry = [m \\in PMap |-> 1]",
+        init="Start", starts_apart=True,
+        freeze=f"""def freeze (s : State) : State :=
+  let pc' := ({P2}.map s.pc).toArray
+  let userpmap' := ({P2}.map s.userpmap).toArray
+  let writepmap' := ({P2}.map s.writepmap).toArray
+  let actionlock' := ({P2}.map s.actionlock).toArray
+  let actionneeded' := ({P2}.map s.actionneeded).toArray
+  let active' := ({P2}.map s.active).toArray
+  let interrupt' := ({P2}.map s.interrupt).toArray
+  let currentcpu' := ({P2}.map s.currentcpu).toArray
+  let plock' := ({P2}.map s.plock).toArray
+  let tlb' := ({P2}.map s.tlb).toArray
+  let pentry' := ({P2}.map s.pentry).toArray
+  let todo' := ({P2}.map s.todo).toArray
+  {{ s with
+    pc := fun i => pc'[i.val]?.getD .boot
+    userpmap := fun i => userpmap'[i.val]?.getD 0
+    writepmap := fun i => writepmap'[i.val]?.getD 0
+    actionlock := fun i => actionlock'[i.val]?.getD false
+    actionneeded := fun i => actionneeded'[i.val]?.getD false
+    active := fun i => active'[i.val]?.getD false
+    interrupt := fun i => interrupt'[i.val]?.getD false
+    currentcpu := fun i => currentcpu'[i.val]?.getD 0
+    plock := fun i => plock'[i.val]?.getD false
+    tlb := fun i => tlb'[i.val]?.getD 0
+    pentry := fun i => pentry'[i.val]?.getD 0
+    todo := fun i => todo'[i.val]?.getD [] }}""",
     ),
 }
 
