@@ -426,6 +426,9 @@ end Live</code></pre>
     <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
     <p>GitHub marks <code>gh skill</code> as a preview: the command may change without notice.</p>
     <p>For an agent that does not read skills, <code>formal guide</code> prints the same text.</p>
+    <p>A long proof needs many lemmas. An agent states them with <code>sorry</code> first and fills them in one by one. A draft names each declaration that Lean rejects and each one that is still open, from one Lean run:</p>
+    <pre class="panel"><code>formal check Ring.lean --draft proofs/Ring/in_range.lean</code></pre>
+    <p>A draft verifies nothing. Only <code>formal check</code> without <code>--draft</code> does.</p>
   </div>
 </section>
 

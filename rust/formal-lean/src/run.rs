@@ -1158,26 +1158,53 @@ impl Runner {
             };
             return Ok((captured, true));
         }
+        Ok((self.cold(cold, timeout, stop)?, false))
+    }
 
+    fn cold(
+        &self,
+        text: &str,
+        timeout: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Captured, RunError> {
         let dir = self.paths.verify_dir();
         std::fs::create_dir_all(&dir).map_err(|source| RunError::Unprepared {
             dir: dir.clone(),
             source,
         })?;
         sweep_stale_temps(&dir);
-        let scratch = scratch(&dir, ".lean", cold)?;
+        let scratch = scratch(&dir, ".lean", text)?;
         let wrapped = self.sandbox.wrap(&self.lean_command(scratch.path()))?;
         self.note_unconfined();
         let env = self.audited_env()?;
-        let captured = run_command_until(
+        Ok(run_command_until(
             &wrapped.argv,
             &self.paths.lean_project_dir,
             &env,
             timeout,
             usize::MAX,
             stop,
-        )?;
-        Ok((captured, false))
+        )?)
+    }
+
+    /// What Lean says about an unfinished file, without the audit. It is never a verdict: a file
+    /// that this accepts can still rest on an axiom or on a declaration the kernel rejects.
+    ///
+    /// Lean runs cold here, because it then checks the theorems of the file in parallel.
+    #[must_use]
+    pub fn draft(&self, lean_code: &str) -> LeanResult {
+        let file = Audit::imported_before(lean_code);
+        match self.cold(&file, self.timeout, &|| false) {
+            Ok(captured) if captured.timed_out => timed_out(self.timeout),
+            Ok(captured) if matches!(captured.code, Some(0 | 1)) => {
+                Audit::from_cold_file(parse_output(&captured))
+            }
+            Ok(captured) => failed(format!(
+                "Lean stopped before the end of the file. {}",
+                captured.stderr.trim()
+            )),
+            Err(e) => failed(e.to_string()),
+        }
     }
 
     /// Check a passing result again, in a Lean that runs none of the checked file's code.

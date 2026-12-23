@@ -49,7 +49,7 @@ STOPPED = threading.Event()
 PROMPT = """\
 `{name}.lean` in this directory is a Lean model of a protocol, with the properties it must satisfy.
 
-Prove every property that `formal check {name}.lean` does not prove by itself. Run `formal guide machines` first. Write each proof in `proofs/{name}/<property>.lean`, as the output of `formal check` says. Leave `{name}.lean` as it is: only the proofs count. When a property is false, say so and give the actions that break it.
+Prove every property that `formal check {name}.lean` does not prove by itself. Run `formal guide machines` first. Write the proofs in `proofs/{name}/`, as the guide says. Leave `{name}.lean` as it is: only the proofs count. When a property is false, say so and give the actions that break it.
 
 You have {minutes} minutes. Write each finished proof to its file as soon as formal accepts it, because the time can run out.
 """

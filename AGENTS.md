@@ -155,6 +155,18 @@ second check, and an error on no line of the proof that names the theorem of one
 through a run of its own (`needs_each_alone`). `formal check` gives a property without a file a file in
 `proofs/<Namespace>/` that declares its theorem, first the one that declares the most open theorems
 (`proof_files`). It tries the next such file when that proof fails, and then its own tactics (`submit`).
+`formal check --draft <file>` gives an unfinished proof file one Lean run (`formal_service::draft`) and
+prints what Lean rejects in each declaration. `#formal_declared`, in
+`formal-lean/lean/FormalDraft.lean`, says where each declaration starts and ends
+(`Composed::declared`), so an error outside one gets no name. Lean warns about each `sorry`, so a draft
+refuses to run when the file or its spec names `warn.sorry`. It runs Lean cold (`Runner::draft`),
+because Lean then checks the theorems of the file in parallel, and it skips the audit and the second
+check. So it never says that a property holds. A draft gets the same screen and the same blanked
+comments as any proof. `formal check` takes a cached proof only when it knows the proof files of the
+property (`reopen_changed`). It knows them when the proof is the text of the only file, or when
+`Session::keep_files` marked the same texts together at the last proof. So one of two files that goes
+away sends the property back to Lean. A property without any file keeps its cached proof, because a
+proof that came through `POST /session` has no file.
 `Checker::check_all_against` runs their first checks in parallel instead, on `Runner::lanes`
 threads (`FORMAL_LANES`, by default half the hardware threads and at most 4). Then a proof that
 failed goes through the recovery chain alone, in the order asked, so its tactics never share the

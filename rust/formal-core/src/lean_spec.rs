@@ -1,6 +1,7 @@
 //! A spec written in Lean, and the file formal checks a proof of it in.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -887,6 +888,12 @@ const RANGES_COMMAND: &str = "open Lean Elab Command in
           (map.ofPosition ranges.range.endPos)
         let json := Json.mkObj [(\"name\", toJson name.toString), (\"text\", toJson text)]
         IO.println s!\"formal-range {json.compress}\"";
+
+const DECLARED_MARK: &str = "formal-declared";
+
+const DECLARED_COMMAND: &str = "#formal_declared \"formal-declared\"\n";
+
+const DRAFT_MODULE: &str = "FormalDraft";
 
 #[derive(serde::Deserialize)]
 struct Range {
@@ -1863,11 +1870,61 @@ pub fn unmarked(spec: &serde_json::Value) -> serde_json::Value {
 pub struct Composed {
     /// The file to check.
     pub lean_code: String,
+    header: u32,
     offset: u32,
     proof_lines: u32,
 }
 
+/// A declaration of an unfinished proof, as Lean read it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Declared {
+    /// Its full name.
+    pub name: String,
+    /// The line of the proof where it starts.
+    pub first: u32,
+    /// The line where it ends.
+    pub last: u32,
+    /// Whether it is an axiom.
+    pub axiom: bool,
+}
+
 impl Composed {
+    fn require(&mut self, ids: &[&str]) {
+        self.lean_code
+            .extend(ids.iter().map(|id| format!("{HOLDS_COMMAND} \"{id}\"\n")));
+    }
+
+    /// What the proof declares, from what [`LeanSpec::draft`] printed, in the order of the file.
+    /// Lean counts the lines from the end, because a run can put an import before the file.
+    /// Nothing when Lean did not read the file to its end.
+    #[must_use]
+    pub fn declared(&self, printed: &str) -> Option<Vec<Declared>> {
+        printed.lines().find(|line| *line == DECLARED_MARK)?;
+        let lines = u32::try_from(self.lean_code.split('\n').count()).unwrap_or(u32::MAX);
+        let line = |from_end: u32| self.proof_line(lines.checked_sub(from_end)?);
+        let mut declared: Vec<Declared> = printed
+            .lines()
+            .filter_map(|line| line.strip_prefix(DECLARED_MARK)?.strip_prefix(' '))
+            .filter_map(|json| serde_json::from_str::<Declared>(json).ok())
+            .filter_map(|found| {
+                Some(Declared {
+                    first: line(found.first)?,
+                    last: line(found.last)?,
+                    ..found
+                })
+            })
+            .collect();
+        declared.sort_by_key(|found| (found.first, Reverse(found.last)));
+        Some(declared)
+    }
+
+    /// The line of the spec's source that a line of the composed file came from.
+    #[must_use]
+    pub fn spec_line(&self, line: u32) -> Option<u32> {
+        line.checked_sub(self.header)
+            .filter(|&spec_line| spec_line >= 1 && line <= self.offset)
+    }
+
     /// The file up to the proof: the header, the spec and the check that the property exists.
     #[must_use]
     pub fn before_proof(&self) -> String {
@@ -3147,6 +3204,16 @@ impl LeanSpec {
     #[must_use]
     pub fn attempt_key(&self, id: &str, attempt: &str) -> String {
         lean_spec_attempt_key(&self.key_source_of(id, attempt), id, &key_text(attempt))
+    }
+
+    /// The key under which the cache keeps that the proof files `texts` gave a proof of `id`.
+    #[must_use]
+    pub fn files_key(&self, id: &str, texts: &[&str]) -> String {
+        let keys: Vec<String> = texts
+            .iter()
+            .map(|text| self.attempt_key(id, text))
+            .collect();
+        sha256_hex(&format!("proof-files\n{}", keys.join("\n")))
     }
 
     /// What the key of `id` digests when `proof` proves it: [`LeanSpec::key_source`] without
@@ -4710,6 +4777,37 @@ impl LeanSpec {
     /// to state the spec's own property.
     #[must_use]
     pub fn compose(&self, id: &str, proof: &str) -> Composed {
+        self.compose_all(&[id], proof)
+    }
+
+    /// The file that checks `proof` against each property in `ids`, as `compose` does for one.
+    #[must_use]
+    pub fn compose_all(&self, ids: &[&str], proof: &str) -> Composed {
+        let stated = format!("#check _root_.{}", ids.first().copied().unwrap_or_default());
+        let mut composed = self.with_proof(None, Some(stated), proof);
+        composed.require(ids);
+        composed
+    }
+
+    /// The file that checks an unfinished `proof`. It requires the property of each theorem that
+    /// is named after one, and its last command prints what the proof declares, which
+    /// [`Composed::declared`] reads.
+    #[must_use]
+    pub fn draft(&self, proof: &str) -> Composed {
+        let theorems = declared_theorems(proof);
+        let ids: Vec<&str> = self
+            .properties
+            .iter()
+            .filter(|id| theorems.contains(&format!("{id}.holds")))
+            .map(String::as_str)
+            .collect();
+        let mut composed = self.with_proof(Some(DRAFT_MODULE), None, proof);
+        composed.require(&ids);
+        composed.lean_code.push_str(DECLARED_COMMAND);
+        composed
+    }
+
+    fn with_proof(&self, module: Option<&str>, last: Option<String>, proof: &str) -> Composed {
         let spec = self.source.trim_start_matches('\u{feff}');
         let proof = proof.trim_start_matches('\u{feff}');
         let spec_imports = imports(spec);
@@ -4720,17 +4818,19 @@ impl LeanSpec {
                 .iter()
                 .chain(&proof_imports)
                 .map(|import| import.module.as_str())
-                .filter(|module| !resolved_by_formal(module)),
+                .filter(|module| !resolved_by_formal(module))
+                .chain(module),
         );
+        let header = u32::try_from(lines.len()).unwrap_or(u32::MAX);
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
         lines.extend(self.closing.iter().cloned());
-        lines.push(format!("#check _root_.{id}"));
+        lines.extend(last);
         let offset = u32::try_from(lines.len()).unwrap_or(u32::MAX);
         let body = blanked(proof, &proof_imports);
         lines.extend(body.split('\n').map(str::to_string));
-        lines.push(format!("{HOLDS_COMMAND} \"{id}\""));
         Composed {
             lean_code: format!("{}\n", lines.join("\n")),
+            header,
             offset,
             proof_lines: u32::try_from(body.split('\n').count()).unwrap_or(u32::MAX),
         }
@@ -5542,17 +5642,6 @@ impl LeanSpec {
             step.witness
         ));
         Some(format!("{}\n", lines.join("\n")))
-    }
-
-    /// The file that checks `proof` against each property in `ids`, as `compose` does for one.
-    #[must_use]
-    pub fn compose_all(&self, ids: &[&str], proof: &str) -> Composed {
-        let mut composed = self.compose(ids.first().copied().unwrap_or_default(), proof);
-        let rest = ids.iter().skip(1);
-        composed
-            .lean_code
-            .extend(rest.map(|id| format!("{HOLDS_COMMAND} \"{id}\"\n")));
-        composed
     }
 
     /// The file that states that the invariant `name` holds after `steps` actions, whatever
