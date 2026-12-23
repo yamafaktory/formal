@@ -165,6 +165,105 @@ theorem majorities_meet {n : Nat} {a b : List Nat} (da : a.Nodup) (db : b.Nodup)
   majorities_meet_in (m := List.range n) da db (fun x h => List.mem_range.mpr (ha x h))
     (fun x h => List.mem_range.mpr (hb x h)) (by simpa using la) (by simpa using lb)
 
+def disjunction : List Expr → Expr
+  | [] => mkConst ``False
+  | [e] => e
+  | e :: rest => mkApp2 (mkConst ``Or) e (disjunction rest)
+
+/-- The functions that `g` and its hypotheses name and whose values are an enumeration. -/
+def enumerated (g : MVarId) : MetaM (Array (Expr × Expr × InductiveVal)) := g.withContext do
+  let scope ← getLCtx
+  let mut read := #[← instantiateMVars (← g.getType)]
+  for d in scope do
+    unless d.isImplementationDetail do read := read.push (← instantiateMVars d.type)
+  let found ← IO.mkRef #[]
+  for e in read do
+    Meta.forEachExpr e fun t => do
+      if t.hasLooseBVars || t.hasExprMVar || t.hasAnyFVar (!scope.contains ·) then return
+      unless t.isApp || t.isFVar do return
+      let .forallE _ dom ran _ ← whnfR (← inferType t) | return
+      if ran.hasLooseBVars || (← isProp ran) then return
+      let .const name _ ← whnfR ran | return
+      unless name != ``Bool && (← isEnumType name) do return
+      let .inductInfo info ← getConstInfo name | return
+      unless info.ctors.length ≤ 8 && !(← found.get).any (·.1 == t) do return
+      found.modify (·.push (t, dom, info))
+  found.get
+
+/-- A proof that each value of an enumeration is one of its constructors. -/
+def exhausted (info : InductiveVal) : MetaM (Expr × Expr) := do
+  let holds ← withLocalDeclD `x (mkConst info.name) fun x => do
+    mkForallFVars #[x] (disjunction (← info.ctors.mapM fun c => mkEq x (mkConst c)))
+  let all ← mkFreshExprMVar holds
+  let (x, inner) ← all.mvarId!.intro1
+  for made in ← inner.cases x do
+    let mut rest := made.mvarId
+    repeat
+      let target ← rest.getType
+      unless target.isAppOfArity ``Or 2 do
+        rest.refl
+        break
+      let some (_, a, b) := target.appFn!.appArg!.eq? | break
+      if a == b then
+        rest.assign (← mkAppOptM ``Or.inl #[none, some target.appArg!, some (← mkEqRefl a)])
+        break
+      let next ← mkFreshExprMVar target.appArg!
+      rest.assign (← mkAppOptM ``Or.inr #[some target.appFn!.appArg!, none, some next])
+      rest := next.mvarId!
+  return (holds, ← instantiateMVars all)
+
+/-- Opens a condition on the next step: `next` states the invariants after each action, and the
+goal names some actions of type `action`. -/
+elab "formal_condition " next:ident action:(ppSpace ident)? : tactic => do
+  evalTactic (← `(tactic| repeat' first | (intro _; skip) | apply And.intro))
+  let action ← action.mapM fun name => realizeGlobalConstNoOverload name
+  let goals ← (← getUnsolvedGoals).mapM fun g => g.withContext do
+    let mut goal := g
+    let after := (← getLocalDeclFromUserName next.getId).toExpr
+    let mut taken := #[]
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      if action.isSome && (← whnfR d.type).getAppFn.constName? == action then
+        taken := taken.push d.fvarId
+        let e := mkApp after d.toExpr
+        goal := (← (← goal.assert `after (← instantiateForall (← inferType after) #[d.toExpr])
+          e).intro1).2
+    goal ← goal.tryClear after.fvarId!
+    for (f, dom, info) in ← enumerated goal do
+      let (holds, all) ← exhausted info
+      let (type, value) ← goal.withContext <| withLocalDeclD `x dom fun x => do
+        let v := (mkApp f x).headBeta
+        return (← mkForallFVars #[x] (← instantiateForall holds #[v]),
+          ← mkLambdaFVars #[x] (mkApp all v))
+      goal := (← (← goal.assert `values type value).intro1).2
+    let mut left := [goal]
+    for d in taken do
+      left := (← left.mapM fun g => return (← g.cases d).toList.map (·.mvarId)).flatten
+    return left
+  replaceMainGoal goals.flatten
+
+partial def alternatives (g : MVarId) : MetaM (List MVarId) := g.withContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let type ← instantiateMVars d.type
+    if type.isAppOfArity ``Or 2 || type.isAppOfArity ``And 2 || type.isAppOfArity ``Exists 2 then
+      return (← (← g.cases d.fvarId).toList.mapM fun made => alternatives made.mvarId).flatten
+  return [g]
+
+/-- Splits the hypotheses, and says what each one that holds for each number says about the
+first ones. -/
+elab "formal_points" : tactic => liftMetaTactic fun g => do
+  (← alternatives g).mapM fun g => g.withContext do
+    let mut goal := g
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let .forallE _ dom _ _ ← whnfR (← instantiateMVars d.type) | continue
+      unless (← whnfR dom).isConstOf ``Nat && (← isProp d.type) do continue
+      for value in [0, 1, 2, 3] do
+        let e := mkApp d.toExpr (mkNatLit value)
+        goal := (← (← goal.assert `point (← inferType e) e).intro1).2
+    return goal
+
 syntax (name := formalFirst) "formal_first " "[" sepBy1(tacticSeq, " | ") "]" : tactic
 
 def goalKey (branches : Nat) : TacticM UInt64 := withMainContext do
