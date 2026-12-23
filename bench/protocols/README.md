@@ -304,7 +304,8 @@ That repository states no licence, as of 23 December 2026. The case study follow
 [hashicorp/raft](https://github.com/hashicorp/raft), and no code of it is here.
 
 `IvyTlb.lean` follows `ivy_examples_tlb.tla` of TLAPS-Bench, which translates `tlb.ivy` of
-[Ivy](https://github.com/kenmcmil/ivy). We rewrote it in Lean and changed what its section lists.
+[Ivy](https://github.com/kenmcmil/ivy). We rewrote it in Lean and changed what its section lists. The
+original is Copyright (c) Microsoft Corporation, under the MIT licence, in `LICENSE`.
 
 Papers:
 

@@ -291,6 +291,7 @@ third time on about half of them, because the account reached its usage limit.
 the full Raft of etcd and of HashiCorp, and about the TLB shootdown of Ivy, alone and with an agent.
 [`protocols/README.md`](protocols/README.md) holds the results and the commands. `protocols_raft_tlc.py`
 compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` that of HashiCorp's.
+`protocols_tlc.py` compares the other models, Ivy's included.
 
 ## The script's own tests
 

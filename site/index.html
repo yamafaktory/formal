@@ -270,7 +270,7 @@ end Live</code></pre>
     <p>A machine <em>refines</em> a simpler one when each of its steps is a step of the simpler machine, or changes nothing that the simpler machine sees. In <b>formal</b> this is an invariant that names <code>step</code>. For any number of nodes, <b>formal</b> proves on its own that two-phase commit refines transaction commit. When a small instance breaks a wrong refinement, <b>formal</b> prints the actions that do it. The idea comes from Martín Abadi and Leslie Lamport, “The Existence of Refinement Mappings”, <a href="https://doi.org/10.1016/0304-3975(91)90224-P">Theoretical Computer Science 82(2), 1991</a>.</p>
   </div>
   <div class="panels single">
-    <p class="note">Veil and Quint also verify such machines. The table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint 0.35.0. We ran neither tool for it. A model check covers one size of the system, in all three tools. InVeil covers far more specifications: all 92 tasks of TLAPS-Bench that hold, where <b>formal</b> has shown twelve specifications.</p>
+    <p class="note">Veil and Quint also verify such machines. The table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint 0.35.0. We ran neither tool for it. A model check covers one size of the system, in all three tools. InVeil covers far more specifications: all 92 tasks of TLAPS-Bench that hold, where <b>formal</b> has shown thirteen specifications.</p>
     <div class="scroll">
       <table class="results">
         <thead><tr><th></th><th><b>formal</b></th><th>Veil</th><th>Quint</th></tr></thead>

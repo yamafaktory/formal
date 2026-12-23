@@ -714,7 +714,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   change there.
 - `bench/protocols/` holds the Lean models of ten specifications of TLAPS-Bench, and the proofs that
   agents wrote for them. `EtcdRaftFull.lean`, `HashicorpRaft.lean` and `IvyTlb.lean` there are larger, and only `kept` includes
-  them without `--only`. `bench/protocols_raft_tlc.py` and `bench/protocols_hashicorp_tlc.py` compare them with TLC.
+  them without `--only`. `bench/protocols_raft_tlc.py` and `bench/protocols_hashicorp_tlc.py` compare the two
+  Raft models with TLC. `bench/protocols_tlc.py` compares the others, through a `<Name>Small.lean`.
   `uv run bench/protocols.py kept` must prove all 40 properties after any change there.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.

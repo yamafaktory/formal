@@ -1229,7 +1229,7 @@ table says what their documentation and papers said on 22 December 2026, for Vei
 | Published results | the machines below, the safety of two full Raft specifications, etcd's and HashiCorp's, the TLB shootdown of Ivy with its liveness, and ten smaller specifications of TLAPS-Bench, for any number of nodes. An agent wrote the proofs of both Rafts and of the shootdown | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of both Raft specifications is among them | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
 | Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |
 
-InVeil covers far more specifications: all 92 tasks, where **formal** has shown twelve specifications.
+InVeil covers far more specifications: all 92 tasks, where **formal** has shown thirteen specifications.
 **formal** trusts no solver, and it holds a model to traces that a real system records.
 
 - Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
