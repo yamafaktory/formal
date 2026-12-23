@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.19.4
+
+### Added
+
+- The tests hold **formal** to ten known ways to cheat in Lean, and it refuses each one. **formal** itself does not change.
+
 ## 3.19.3
 
 ### Fixed
