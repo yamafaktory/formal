@@ -36,7 +36,7 @@ what **formal** proves about each one, alone and with an agent.
 
 ## What the results do not say
 
-- These are ten of the smaller specifications, with at most about 140 lines of model each. The
+- These are ten of the smaller specifications, with at most about 210 lines of model each. The
   benchmark also holds much larger ones, such as Raft. InVeil reports all 92 tasks of the benchmark that hold, so
   this table does not compare the two tools.
 - Claude wrote the Lean models from the TLA+ text, and Claude also ran as the agent. The comparison with

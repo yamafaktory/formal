@@ -925,7 +925,8 @@ def refines (s : State) : Prop :=
 It holds in each state that the machine reaches, so each run of the machine is a run of the simpler
 one. A second invariant, or a first part of this one, says that the machine starts where the simpler
 one may start. **formal** proves such a condition from the other invariants, before and after the
-step. It learns invariants for it too, and refutes a wrong one with the actions that break it. For
+step. It learns invariants for it too. When a small instance breaks a wrong one, **formal** prints the
+actions that do it, and Lean proves that they do. For
 two-phase commit it proves alone, for any number of nodes, that the protocol refines transaction
 commit. The refinement covers what the simpler machine allows, and not what it promises to do in the
 end. Refinement mappings come from this paper:

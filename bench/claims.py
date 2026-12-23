@@ -10,7 +10,7 @@ import sys
 import tempfile
 import tomllib
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -124,7 +124,8 @@ def run(arguments: argparse.Namespace) -> None:
     ]
     random.Random(195).shuffle(jobs)
     with ThreadPoolExecutor(arguments.jobs) as pool, path.open("a") as records:
-        for record in pool.map(lambda job: judge(*job), jobs):
+        for done in as_completed([pool.submit(judge, *job) for job in jobs]):
+            record = done.result()
             records.write(json.dumps(record) + "\n")
             records.flush()
             print(record["task"], record["kind"], record["arm"], record.get("faithful", record.get("error")), flush=True)
