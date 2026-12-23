@@ -128,13 +128,11 @@ def shapesUpTo (most : Array Nat) (ordered : Array Bool) (total : Nat) : Array S
   let all := all.map fun c => Shape.mk c ordered
   ((List.range (total + 1)).flatMap fun n => all.filter fun h => h.vars == n).toArray
 
-def mostShapes : Nat := 5200
+def mostShapes : Nat := 300
 
-/-- The shapes of at most `total` variables, or of fewer when these are too many. -/
 def shapes (most : Array Nat) (ordered : Array Bool) (total : Nat) : Array Shape := Id.run do
   let mut found := shapesUpTo most ordered 0
   for n in [1:total + 1] do
-    if found.size * most.size > 20 * mostShapes then break
     let more := shapesUpTo most ordered n
     if more.size > mostShapes then break
     found := more

@@ -262,7 +262,6 @@ const AUDIT_BUILD_TIMEOUT: Duration = Duration::from_mins(2);
 
 const MOST_PROGRAMS: usize = 16;
 
-/// What Lean may take to compile one program. Two of them compile at once.
 const COMPILE_MEGABYTES: usize = 4096;
 
 const STALE_PROGRAM_AGE: Duration = Duration::from_hours(24 * 7);

@@ -308,6 +308,9 @@ fn a_program_with_two_errors_ends_at_the_second() {
     let Some(runner) = native() else { return };
     let program = "def one : Nat := nonsense\ndef main : IO Unit := nonsense\n\
                    #eval (IO.sleep 15000 : IO Unit)\n";
+    let limit = Duration::from_mins(2);
+    let first = runner.compute("def main : IO Unit := return\n", "", limit, &|| false);
+    assert!(first.is_some());
     let started = Instant::now();
     let ran = runner.compute(program, "", Duration::from_mins(1), &|| false);
     assert_eq!(ran, None);

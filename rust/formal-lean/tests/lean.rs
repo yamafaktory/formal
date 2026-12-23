@@ -3015,17 +3015,16 @@ fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
 #[test]
 fn the_learner_lists_the_shapes_of_a_wide_state() {
     let Some(runner) = runner() else { return };
-    let listed = |kinds: &str| {
-        let code = format!(
-            "import FormalLearn\n#eval ({kinds}).map fun n =>\n  \
-             (FormalLearn.shapes (Array.replicate n 2) (Array.replicate n false) 5).size\n"
-        );
-        let result = runner.verify(&code, Some(Duration::from_secs(30)));
-        assert!(result.success, "{:?}", result.errors);
-        result.printed()
-    };
-    assert_eq!(listed("[4, 12]"), ["[66, 5096]"]);
-    assert_eq!(listed("[28, 60, 200]"), ["[4467, 1891, 201]"]);
+    let code = "import FormalLearn\nopen FormalLearn\n\
+        def counts (all : Array Shape) := all.map fun h => (h.counts, h.ordered)\n\
+        def listed (list : Array Nat → Array Bool → Nat → Array Shape) (n : Nat) :=\n  \
+        counts (list (Array.replicate n 2) (Array.replicate n false) 5)\n\
+        #eval [1, 4, 6].map fun n => listed shapes n == listed shapesUpTo n\n\
+        #eval [4, 12, 28, 60, 200].map fun n => (listed shapes n).size\n";
+    let result = runner.verify(code, Some(Duration::from_secs(30)));
+    assert!(result.success, "{:?}", result.errors);
+    let expected = ["[true, true, true]", "[66, 91, 29, 61, 201]"];
+    assert_eq!(result.printed(), expected);
 }
 
 #[test]
