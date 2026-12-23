@@ -409,19 +409,18 @@ of an invariant's proof, and the next run tries that tactic first, even after an
 
 | Run | Time |
 |---|---|
-| Empty cache | 22.7 s |
-| Again, nothing changed | 88 ms |
-| After a new comment line | 64 ms |
-| After an edit to an invariant | 11.3 s |
+| Empty cache | 13.2 s |
+| Again, nothing changed | 113 ms |
+| After a new comment line | 90 ms |
+| After an edit to an invariant | 11.5 s |
 
 The key of a property also leaves out the other properties it does not name. Lean says where
 each declaration ends, so formal never guesses it from the text. A cached proof that names one
 of them holds only while that property stays the same. On `spec/Verifier.lean`, with its 16
-proofs in `proofs/`, a run with an empty cache takes 76.5 s. After an edit to one property,
-the 15 other proofs come from the cache and the run takes 40.7 s. **formal** checks the proofs of
+proofs in `proofs/`, a run with an empty cache takes 41 s. After an edit to one property,
+the 15 other proofs come from the cache and the run takes 25 s. **formal** checks the proofs of
 one check in parallel, on half the hardware threads and at most 4 (`FORMAL_LANES`). Checked one
-after the other, the 16 proofs took 153 s. Ten lanes take 64 s, with about twice the memory of
-four. A proof that fails goes through the recovery chain after the others, alone, so its tactics
+after the other, the 16 proofs take 72 s. Ten lanes take 36 s. A proof that fails goes through the recovery chain after the others, alone, so its tactics
 get the warm Lean and the whole machine.
 
 ### Approving a spec
@@ -1167,23 +1166,23 @@ holds a model to traces that a real system records.
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
 from Veil, four from the Endive collection, and TokenRing from Veil's liveness examples.
 **formal** proves every property of each one with its own tactics, except TokenRing. An agent
-wrote the TokenRing proof, and **formal** checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is one `formal check` with an empty
-cache, on **formal** 2.24.3 and Lean 4.36.0, on an Intel i9-13900H laptop with 14 cores,
+wrote the TokenRing proof, and **formal** checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is the median of three
+runs of `formal check` with an empty cache, on **formal** 3.12.2 and Lean 4.37.0, on an Intel i9-13900H laptop with 14 cores,
 20 threads and 64 GB of memory.
 
 | Protocol | Source | **formal** | Time | Other tools, as published |
 |---|---|---|---|---|
 | RicartAgrawala | Veil, ivybench | 3 of 3 proved | 3 s | Veil 0.41 s, Ivy 0.18 s |
-| DecentralizedLock | Veil, ivybench | 4 of 4 proved | 6 s | Veil 0.80 s, Ivy 1.28 s |
-| TwoPhaseCommit | Veil, ivybench | 11 of 11 proved | 6 s | Veil 2.55 s, Ivy 0.21 s |
-| Ring | Veil, as a ring that nodes join | 9 of 9 proved | 25 s | Veil 0.67 s, Ivy 1.29 s |
-| DieHard | Veil, tlaplus | 2 of 2 proved | 9 s | none |
+| DecentralizedLock | Veil, ivybench | 4 of 4 proved | 7 s | Veil 0.80 s, Ivy 1.28 s |
+| TwoPhaseCommit | Veil, ivybench | 11 of 11 proved | 5 s | Veil 2.55 s, Ivy 0.21 s |
+| Ring | Veil, as a ring that nodes join | 9 of 9 proved | 13 s | Veil 0.67 s, Ivy 1.29 s |
+| DieHard | Veil, tlaplus | 2 of 2 proved | 7 s | none |
 | BuggyCircularBuffer | Veil, Konnov | 1 proved, 1 refuted | 3 s | none |
-| Lockserv | Endive `pyv-lockserv` | 1 of 1 proved | 9 s | Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s |
-| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 3 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
-| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 17 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
-| ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 5 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
-| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 12 s | none |
+| Lockserv | Endive `pyv-lockserv` | 1 of 1 proved | 7 s | Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s |
+| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 2 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
+| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 15 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
+| ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 4 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
+| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 8 s | none |
 
 The last column compares unlike measurements:
 

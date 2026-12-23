@@ -21,6 +21,7 @@ use std::{
         Mutex,
         OnceLock,
         atomic::{
+            AtomicBool,
             AtomicUsize,
             Ordering,
         },
@@ -761,15 +762,8 @@ impl Session {
         let (explored, unexplored): (Vec<&str>, Vec<&str>) = open
             .iter()
             .partition(|name| walked_in_full(&self.bounded, &self.stopped, &spec.always(name)));
-        let (refuted, guessed, waited) = thread::scope(|scope| {
-            let search = scope.spawn(|| refutations(checker, cache, spec, &unexplored));
-            let guessed = learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET);
-            let learned_at = Instant::now();
-            let refuted = search
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            (refuted, guessed, learned_at.elapsed())
-        });
+        let (refuted, guessed, waited) =
+            search_beside_learning(checker, cache, spec, &unexplored, candidates, open);
         let refuted_names: Vec<&str> = refuted.iter().map(|(name, _)| *name).collect();
         let Learning {
             proved,
@@ -1645,16 +1639,57 @@ pub fn induct<V: Verifier>(
     (not_inductive, together)
 }
 
+/// The traces that refute some of `unexplored`, what the learner proves meanwhile, and how long the
+/// learner's result waited for the search. The search ends once the learner proves all of `open`,
+/// because no trace refutes a proved invariant.
+fn search_beside_learning<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    unexplored: &[&'a str],
+    candidates: &[&'a str],
+    open: &[&'a str],
+) -> (Vec<(&'a str, Broken)>, Learning<'a>, Duration) {
+    beside(
+        |stop| refutations(checker, cache, spec, unexplored, stop),
+        || learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET),
+        |guessed| guessed.waiting.is_empty(),
+    )
+}
+
+/// The results of `search` and `learn`, which run at the same time, and how long the second waited
+/// for the first. `search` is told to stop once `settles` accepts what `learn` found.
+fn beside<S: Send, L>(
+    search: impl FnOnce(&dyn Fn() -> bool) -> S + Send,
+    learn: impl FnOnce() -> L,
+    settles: impl FnOnce(&L) -> bool,
+) -> (S, L, Duration) {
+    let settled = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let settled = &settled;
+        let search = scope.spawn(move || search(&|| settled.load(Ordering::Relaxed)));
+        let learned = learn();
+        settled.store(settles(&learned), Ordering::Relaxed);
+        let learned_at = Instant::now();
+        let found = search
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (found, learned, learned_at.elapsed())
+    })
+}
+
 fn refutations<'a, V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
     spec: &LeanSpec,
     names: &[&'a str],
+    stop: &dyn Fn() -> bool,
 ) -> Vec<(&'a str, Broken)> {
     names
         .iter()
+        .take_while(|_| !stop())
         .filter_map(|name| {
-            let found = broken_by(checker, cache, spec, name)?;
+            let found = broken_by(checker, cache, spec, name, stop)?;
             checker.stop_learning();
             Some((*name, found))
         })
@@ -1729,11 +1764,12 @@ fn broken_by<V: Verifier>(
     cache: &ProofCache,
     spec: &LeanSpec,
     name: &str,
+    stop: &dyn Fn() -> bool,
 ) -> Option<Broken> {
     let text = spec.refuted_by(name, &Broken::default());
     let what = format!("broken {name} {:?}", crate::checker::FINITE_SIZES);
     let key = versioned(spec, &what, &text);
-    remembered(cache, &key, || checker.broken(spec, name))
+    remembered(cache, &key, || checker.broken(spec, name, stop))
 }
 
 struct Settling {
@@ -2257,8 +2293,8 @@ fn mutate<V: Verifier>(verifier: &V, cache: &ProofCache, spec: &LeanSpec) -> Opt
 }
 
 /// The mutants no input tells apart, one per function, and the mutants the inputs tell apart,
-/// at most [`MUTANTS_SEARCHED`] of them. Without a search that answered, a mutant whose answers
-/// equal the spec's is one no input tells apart.
+/// at most [`MUTANTS_SEARCHED`] of them. Without a search that answered, a mutant with the
+/// function's answers on the drawn inputs is one no input tells apart.
 #[must_use]
 pub fn sort_mutants<'a>(
     mutation: &'a Mutation,
@@ -2272,13 +2308,10 @@ pub fn sort_mutants<'a>(
         }) else {
             continue;
         };
-        let same = evaluated.same.as_ref().map_or_else(
-            || {
-                mutant.answers.len() == evaluated.answers.len()
-                    && evaluated.first_difference(&mutant.answers).is_none()
-            },
-            |same| same.contains(&mutant.index),
-        );
+        let same = evaluated
+            .same
+            .as_ref()
+            .map_or(mutant.same, |same| same.contains(&mutant.index));
         if same {
             if too_few.iter().all(|known| known.subject != mutant.function) {
                 too_few.push(Advice {
@@ -2286,7 +2319,7 @@ pub fn sort_mutants<'a>(
                     said: format!("inputs too few: {} gives the same answers", mutant.said),
                 });
             }
-        } else if evaluated.same.is_some() || mutant.answers.len() == evaluated.answers.len() {
+        } else {
             differing.push(mutant);
         }
     }
@@ -3346,14 +3379,14 @@ mod tests {
 
     #[test]
     fn a_search_that_answered_decides_which_changes_no_input_tells_apart() {
-        let mutant = |index: u32, answers: &[i64]| Mutant {
+        let mutant = |index: u32, same: bool| Mutant {
             function: "R.f".to_string(),
             index,
             said: format!("change {index}"),
-            answers: answers.iter().map(|answer| (*answer).into()).collect(),
+            same,
         };
         let mutation = Mutation {
-            mutants: vec![mutant(0, &[1, 2]), mutant(1, &[1, 3])],
+            mutants: vec![mutant(0, true), mutant(1, false)],
             lints: Vec::new(),
         };
         let evaluated = |same: Option<Vec<u32>>, answers: &[i64]| Evaluated {
@@ -3397,5 +3430,24 @@ mod tests {
                 vec![0]
             )
         );
+    }
+
+    #[test]
+    fn a_search_stops_once_what_was_learned_settles_it() {
+        let (stopped, learned, _) = beside(
+            |stop| {
+                let started = Instant::now();
+                while !stop() && started.elapsed() < Duration::from_mins(1) {
+                    thread::yield_now();
+                }
+                stop()
+            },
+            || 7,
+            |learned| *learned == 7,
+        );
+        assert!(stopped);
+        assert_eq!(learned, 7);
+        let (stopped, ..) = beside(|stop| stop(), || 7, |_| false);
+        assert!(!stopped);
     }
 }

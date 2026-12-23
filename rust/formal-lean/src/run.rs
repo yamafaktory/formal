@@ -1067,12 +1067,24 @@ impl Runner {
         lean_code: &str,
         timeout: Option<Duration>,
     ) -> Result<LeanResult, RunError> {
-        self.audited_run(lean_code, timeout, &Audit::new())
+        self.audited_run(lean_code, timeout, &Audit::new(), &|| false)
+    }
+
+    /// The same as [`Runner::verify`], but `stop` ends a run in a Lean of its own early. Such a run
+    /// counts as one that ran out of time.
+    pub fn verify_until(
+        &self,
+        lean_code: &str,
+        timeout: Option<Duration>,
+        stop: &dyn Fn() -> bool,
+    ) -> LeanResult {
+        self.audited_run(lean_code, timeout, &Audit::new(), stop)
+            .unwrap_or_else(|e| failed(e.to_string()))
     }
 
     /// Check a proof, and keep what its file declares for [`Runner::recheck`].
     pub fn check(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
-        self.audited_run(lean_code, timeout, &Audit::new().exporting())
+        self.audited_run(lean_code, timeout, &Audit::new().exporting(), &|| false)
             .unwrap_or_else(|e| failed(e.to_string()))
     }
 
@@ -1081,6 +1093,7 @@ impl Runner {
         lean_code: &str,
         timeout: Option<Duration>,
         audit: &Audit,
+        stop: &dyn Fn() -> bool,
     ) -> Result<LeanResult, RunError> {
         if lean_code.trim().is_empty() {
             return Ok(failed("Empty Lean code"));
@@ -1092,8 +1105,13 @@ impl Runner {
         let effective = timeout.unwrap_or(self.timeout);
         let warm =
             warm_command(lean_code).map(|(header, command)| (header, audit.called_after(&command)));
-        let (captured, warmed) =
-            self.lean_on(&self.warm, warm, &audit.cold_file(lean_code), effective)?;
+        let (captured, warmed) = self.lean_on(
+            &self.warm,
+            warm,
+            &audit.cold_file(lean_code),
+            effective,
+            stop,
+        )?;
         if captured.timed_out {
             return Ok(timed_out(effective));
         }
@@ -1118,6 +1136,7 @@ impl Runner {
         warm: Option<(String, String)>,
         cold: &str,
         timeout: Duration,
+        stop: &dyn Fn() -> bool,
     ) -> Result<(Captured, bool), RunError> {
         let launch = std::cell::OnceCell::new();
         let launched = || launch.get_or_init(|| self.warm_launch()).clone();
@@ -1146,7 +1165,14 @@ impl Runner {
         let wrapped = self.sandbox.wrap(&self.lean_command(scratch.path()))?;
         self.note_unconfined();
         let env = self.audited_env()?;
-        let captured = run_command(&wrapped.argv, &self.paths.lean_project_dir, &env, timeout)?;
+        let captured = run_command_until(
+            &wrapped.argv,
+            &self.paths.lean_project_dir,
+            &env,
+            timeout,
+            usize::MAX,
+            stop,
+        )?;
         Ok((captured, false))
     }
 
@@ -1272,7 +1298,7 @@ impl Runner {
         let cold = format!("import {}\n{trusted}{call}", audit::CHECK_MODULE);
         let each = u32::try_from(scopes.len()).unwrap_or(u32::MAX).max(1);
         let batch = timeout.saturating_mul(each);
-        let (captured, _) = self.lean_on(&self.recheck_warm, warm, &cold, batch)?;
+        let (captured, _) = self.lean_on(&self.recheck_warm, warm, &cold, batch, &|| false)?;
         if captured.timed_out {
             let late = format!("the second check took more than {}s", batch.as_secs());
             return Ok(vec![Verdict::failed(vec![late]); scopes.len()]);

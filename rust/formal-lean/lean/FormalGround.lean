@@ -177,6 +177,18 @@ def remembered (memory : String) (key : UInt64) : Option Nat :=
     | [k, branch] => if k.toNat? == some key.toNat then branch.toNat? else none
     | _ => none
 
+def race {α : Type} (jobs : List (TacticM α)) : TacticM α := do
+  let first : IO.Promise Nat ← IO.Promise.new
+  let started ← jobs.zipIdx.mapM fun (job, i) => TacticM.asTask do
+    let closed ← tryCatchRuntimeEx (some <$> job) fun _ => return none
+    if closed.isSome then first.resolve i
+    return closed
+  let winner ← IO.wait first.result?
+  for (stop, _) in started do stop
+  if let some (_, task) := winner.bind (started[·]?) then
+    if let some closed ← (← IO.wait task) then return closed
+  throwError "formal_first: no branch closed the goal"
+
 @[tactic formalFirst] def evalFormalFirst : Tactic := fun stx => do
   let branches := stx[2].getSepArgs
   let key ← goalKey branches.size
@@ -184,13 +196,10 @@ def remembered (memory : String) (key : UInt64) : Option Nat :=
   let order := match remembered (formal.memory.get (← getOptions)) key with
     | some pick => if pick < branches.size then pick :: all.filter (· != pick) else all
     | none => all
-  for pick in order do
-    try
-      withoutRecover (evalTactic branches[pick]!)
-      logInfo m!"formal_first {key}:{pick}"
-      return
-    catch _ =>
-      pure ()
-  throwError "formal_first: no branch closed the goal"
+  let closes (pick : Nat) : TacticM Nat := do
+    withoutRecover (evalTactic branches[pick]!)
+    return pick
+  let pick ← try closes order.head! catch _ => race (order.tail.map closes)
+  logInfo m!"formal_first {key}:{pick}"
 
 end FormalGround

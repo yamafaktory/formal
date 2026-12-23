@@ -11,7 +11,10 @@ use std::{
     collections::HashSet,
     fs,
     path::Path,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use formal_core::{
@@ -92,6 +95,50 @@ fn formal_first_moves_on_from_a_branch_that_logs_an_error_as_first_does() {
         );
         assert!(result.success, "{combinator}: {}", result.output);
     }
+}
+
+#[test]
+fn a_race_of_branches_ends_whichever_of_them_close_the_goal() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let many = (0..100)
+        .map(|n| {
+            format!(
+                "theorem many{n} (a b : Nat) (h : a < b) : a + {n} < b + {n} := by\n  \
+                 formal_first [fail | formal_first [fail | (wait 1; omega) | grind] | (wait 1; omega)]\n"
+            )
+        })
+        .collect::<Vec<String>>()
+        .concat();
+    let prelude = "import FormalGround\n\n\
+                   open Lean Elab Tactic in\n\
+                   elab \"wait\" n:num : tactic => do\n  \
+                   for _ in [0:n.getNat] do\n    \
+                   Core.checkInterrupted\n    \
+                   IO.sleep 10\n\
+                   open Lean Elab Tactic in\n\
+                   elab \"deep\" : tactic => throwMaxRecDepthAt .missing\n\n";
+    let closed = runner.verify(
+        &format!(
+            "{prelude}\
+             theorem quick : 1 = 1 := by formal_first [fail | wait 100000 | deep | rfl]\n\
+             theorem split : 1 = 1 ∧ 2 = 2 := by\n  \
+             formal_first [fail | (wait 100000; constructor) | exact ⟨rfl, rfl⟩]\n{many}"
+        ),
+        None,
+    );
+    assert!(closed.success, "{}", closed.output);
+    let open = runner.verify(
+        &format!("{prelude}theorem wrong : 1 = 2 := by formal_first [fail | deep | fail | rfl]\n"),
+        None,
+    );
+    assert!(!open.success);
+    assert!(
+        open.output.contains("no branch closed the goal"),
+        "{}",
+        open.output
+    );
 }
 
 #[test]
@@ -2963,4 +3010,18 @@ fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
     let apart = read_apart("First.neg", &printed).expect("Lean printed the search");
     assert_eq!(apart.apart, []);
     assert!(apart.tried > 0);
+}
+
+#[test]
+fn a_run_ends_when_its_caller_no_longer_needs_the_answer() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let started = Instant::now();
+    let stop = || started.elapsed() > Duration::from_secs(3);
+    let endless =
+        "import FormalFinite\npartial def loop (n : Nat) : IO Unit := loop (n + 1)\n#eval loop 0\n";
+    let result = runner.verify_until(endless, Some(Duration::from_mins(2)), &stop);
+    assert!(!result.success, "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(20));
 }

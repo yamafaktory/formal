@@ -288,16 +288,16 @@ end Live</code></pre>
         <thead><tr><th>Protocol</th><th>Source</th><th><b>formal</b></th><th>Time</th><th>Other tools, as published</th></tr></thead>
         <tbody>
           <tr><td>RicartAgrawala</td><td>Veil, ivybench</td><td>3 of 3 proved</td><td>3 s</td><td>Veil 0.41 s, Ivy 0.18 s</td></tr>
-          <tr><td>DecentralizedLock</td><td>Veil, ivybench</td><td>4 of 4 proved</td><td>6 s</td><td>Veil 0.80 s, Ivy 1.28 s</td></tr>
-          <tr><td>TwoPhaseCommit</td><td>Veil, ivybench</td><td>11 of 11 proved</td><td>6 s</td><td>Veil 2.55 s, Ivy 0.21 s</td></tr>
-          <tr><td>Ring</td><td>Veil, as a ring that nodes join</td><td>9 of 9 proved</td><td>25 s</td><td>Veil 0.67 s, Ivy 1.29 s</td></tr>
-          <tr><td>DieHard</td><td>Veil, tlaplus</td><td>2 of 2 proved</td><td>9 s</td><td>none</td></tr>
+          <tr><td>DecentralizedLock</td><td>Veil, ivybench</td><td>4 of 4 proved</td><td>7 s</td><td>Veil 0.80 s, Ivy 1.28 s</td></tr>
+          <tr><td>TwoPhaseCommit</td><td>Veil, ivybench</td><td>11 of 11 proved</td><td>5 s</td><td>Veil 2.55 s, Ivy 0.21 s</td></tr>
+          <tr><td>Ring</td><td>Veil, as a ring that nodes join</td><td>9 of 9 proved</td><td>13 s</td><td>Veil 0.67 s, Ivy 1.29 s</td></tr>
+          <tr><td>DieHard</td><td>Veil, tlaplus</td><td>2 of 2 proved</td><td>7 s</td><td>none</td></tr>
           <tr><td>BuggyCircularBuffer</td><td>Veil, Konnov</td><td>1 proved, 1 refuted</td><td>3 s</td><td>none</td></tr>
-          <tr><td>Lockserv</td><td>Endive</td><td>1 of 1 proved</td><td>9 s</td><td>Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s</td></tr>
-          <tr><td>QuorumLeaderElection</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>3 s</td><td>Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s</td></tr>
-          <tr><td>ShardedKv</td><td>Endive</td><td>1 of 1 proved</td><td>17 s</td><td>Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s</td></tr>
-          <tr><td>ConsensusEpr</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>5 s</td><td>Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s</td></tr>
-          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved, any ring, the agent's proof</td><td>12 s</td><td>none</td></tr>
+          <tr><td>Lockserv</td><td>Endive</td><td>1 of 1 proved</td><td>7 s</td><td>Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s</td></tr>
+          <tr><td>QuorumLeaderElection</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>2 s</td><td>Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s</td></tr>
+          <tr><td>ShardedKv</td><td>Endive</td><td>1 of 1 proved</td><td>15 s</td><td>Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s</td></tr>
+          <tr><td>ConsensusEpr</td><td>Endive</td><td>1 of 1 proved, 3 nodes</td><td>4 s</td><td>Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s</td></tr>
+          <tr><td>TokenRing</td><td>Veil, tlaplus</td><td>1 of 1 proved, any ring, the agent's proof</td><td>8 s</td><td>none</td></tr>
         </tbody>
       </table>
     </div>
@@ -354,7 +354,7 @@ end Live</code></pre>
   <div class="text">
     <p class="label">08 <span>/</span> Pipeline</p>
     <h2>The verification pipeline</h2>
-    <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer from Lean. Its key leaves out comments, blank lines and spaces at the end of a line, so an edit Lean cannot see costs no Lean run. The cache also keeps which tactic closed each goal of an invariant's proof, and the next run tries that tactic first. On Ring, on an Intel i9-13900H laptop, a run with an empty cache takes 22.7 s. A second run takes 88 ms, a run after a new comment line takes 64 ms, and a run after an edit to an invariant takes 11.3 s. The key of a property also leaves out the other properties it does not name, where Lean says each one ends. On formal's own <code>spec/Verifier.lean</code>, with 16 proofs, an edit to one property brings a run from 76.5 s down to 40.7 s. <b>formal</b> checks the proofs of a spec in parallel, on half the hardware threads and at most 4. One after the other, they took 153 s.</p>
+    <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds. The cache keeps each answer from Lean. Its key leaves out comments, blank lines and spaces at the end of a line, so an edit Lean cannot see costs no Lean run. The cache also keeps which tactic closed each goal of an invariant's proof, and the next run tries that tactic first. On Ring, on an Intel i9-13900H laptop, a run with an empty cache takes 13.2 s. A second run takes 113 ms, a run after a new comment line takes 90 ms, and a run after an edit to an invariant takes 11.5 s. The key of a property also leaves out the other properties it does not name, where Lean says each one ends. On formal's own <code>spec/Verifier.lean</code>, with 16 proofs, an edit to one property brings a run from 41 s down to 25 s. <b>formal</b> checks the proofs of a spec in parallel, on half the hardware threads and at most 4. One after the other, they take 72 s.</p>
   </div>
   <div class="panels single">
     <ol class="points">
