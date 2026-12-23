@@ -394,6 +394,16 @@ pub trait Verifier: Sync {
     /// Check one proof.
     fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult;
 
+    /// Check one proof, and give up when `stop` says so.
+    fn verify_until(
+        &self,
+        lean_code: &str,
+        timeout: Option<Duration>,
+        _stop: &dyn Fn() -> bool,
+    ) -> LeanResult {
+        self.verify(lean_code, timeout)
+    }
+
     /// Check one proof that someone sent, keeping what [`Verifier::recheck`] needs.
     fn check(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
         self.verify(lean_code, timeout)
@@ -464,6 +474,15 @@ pub trait Verifier: Sync {
 impl Verifier for formal_lean::run::Runner {
     fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
         Self::verify(self, lean_code, timeout)
+    }
+
+    fn verify_until(
+        &self,
+        lean_code: &str,
+        timeout: Option<Duration>,
+        stop: &dyn Fn() -> bool,
+    ) -> LeanResult {
+        Self::verify_until(self, lean_code, timeout, stop)
     }
 
     fn check(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
@@ -869,15 +888,27 @@ impl<'a, V: Verifier> Checker<'a, V> {
         (search, proof.proof.results, result)
     }
 
-    /// The trace that Lean proves the invariant `name` breaks on.
+    /// The trace that Lean proves the invariant `name` breaks on. Nothing, and not by Lean, when
+    /// `stop` ends the search.
     #[must_use]
-    pub fn broken(&self, spec: &LeanSpec, name: &str) -> Settled<Option<Broken>> {
+    pub fn broken(
+        &self,
+        spec: &LeanSpec,
+        name: &str,
+        stop: &dyn Fn() -> bool,
+    ) -> Settled<Option<Broken>> {
         let mut by_lean = true;
         for size in FINITE_SIZES {
             let Some(search) = spec.finite(name, size) else {
                 break;
             };
-            let result = self.verifier.verify(&search, Some(FINITE_TIMEOUT));
+            if stop() {
+                by_lean = false;
+                break;
+            }
+            let result = self
+                .verifier
+                .verify_until(&search, Some(FINITE_TIMEOUT), stop);
             let printed = result.printed();
             let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
             let read = read_finite(name, &printed);

@@ -21,6 +21,7 @@ use std::{
         Mutex,
         OnceLock,
         atomic::{
+            AtomicBool,
             AtomicUsize,
             Ordering,
         },
@@ -761,15 +762,8 @@ impl Session {
         let (explored, unexplored): (Vec<&str>, Vec<&str>) = open
             .iter()
             .partition(|name| walked_in_full(&self.bounded, &self.stopped, &spec.always(name)));
-        let (refuted, guessed, waited) = thread::scope(|scope| {
-            let search = scope.spawn(|| refutations(checker, cache, spec, &unexplored));
-            let guessed = learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET);
-            let learned_at = Instant::now();
-            let refuted = search
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            (refuted, guessed, learned_at.elapsed())
-        });
+        let (refuted, guessed, waited) =
+            search_beside_learning(checker, cache, spec, &unexplored, candidates, open);
         let refuted_names: Vec<&str> = refuted.iter().map(|(name, _)| *name).collect();
         let Learning {
             proved,
@@ -1645,16 +1639,43 @@ pub fn induct<V: Verifier>(
     (not_inductive, together)
 }
 
+/// The traces that refute some of `unexplored`, what the learner proves meanwhile, and how long the
+/// learner's result waited for the search. The search ends once the learner proves all of `open`,
+/// because no trace refutes a proved invariant.
+fn search_beside_learning<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    unexplored: &[&'a str],
+    candidates: &[&'a str],
+    open: &[&'a str],
+) -> (Vec<(&'a str, Broken)>, Learning<'a>, Duration) {
+    let all_proved = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let stop = || all_proved.load(Ordering::Relaxed);
+        let search = scope.spawn(move || refutations(checker, cache, spec, unexplored, &stop));
+        let guessed = learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET);
+        all_proved.store(guessed.waiting.is_empty(), Ordering::Relaxed);
+        let learned_at = Instant::now();
+        let refuted = search
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (refuted, guessed, learned_at.elapsed())
+    })
+}
+
 fn refutations<'a, V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
     spec: &LeanSpec,
     names: &[&'a str],
+    stop: &dyn Fn() -> bool,
 ) -> Vec<(&'a str, Broken)> {
     names
         .iter()
+        .take_while(|_| !stop())
         .filter_map(|name| {
-            let found = broken_by(checker, cache, spec, name)?;
+            let found = broken_by(checker, cache, spec, name, stop)?;
             checker.stop_learning();
             Some((*name, found))
         })
@@ -1729,11 +1750,12 @@ fn broken_by<V: Verifier>(
     cache: &ProofCache,
     spec: &LeanSpec,
     name: &str,
+    stop: &dyn Fn() -> bool,
 ) -> Option<Broken> {
     let text = spec.refuted_by(name, &Broken::default());
     let what = format!("broken {name} {:?}", crate::checker::FINITE_SIZES);
     let key = versioned(spec, &what, &text);
-    remembered(cache, &key, || checker.broken(spec, name))
+    remembered(cache, &key, || checker.broken(spec, name, stop))
 }
 
 struct Settling {

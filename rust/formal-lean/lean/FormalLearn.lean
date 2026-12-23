@@ -728,7 +728,7 @@ structure Limits where
   most : Nat
   rounds : Nat
 
-def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
+@[nospecialize] def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
     (limits : Limits) (init : σ) (step : σ → α → σ) (actions : List α)
     (judged : List (String × (σ → Option (List String))))
     (lang : Lang σ) (wide : Bool) (stage clauses : String) : IO Unit := do

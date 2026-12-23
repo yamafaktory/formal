@@ -4,18 +4,38 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+const COMMANDS: &str = "eval|exit|guard|lint|html|widget|sample|test|formal_mutate|formal_separate|formal_try|formal_fold";
+
+const WORDS: &str = r"run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Elab|Qq|ProofWidgets|env_linter|timeit|type_of%|eval%|println!|dbg_trace\w*|include_str";
+
 fn runs_code_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
         let start = r"(?:\b|[^\x00-\x7f]|(?:^|[^\w'])[0-9]\w*?)";
         let end = r"(?:\b|[^\x00-\x7f])";
-        let words = r"run_\w+|by_elab|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|\w*initialize|\w*simproc(?:_\w+)?|unsafe\w*|implemented_by|extern|(?:command|term|tactic)_elab|delab|(?:E|Base)?IO|Lean|Elab|Qq|ProofWidgets|env_linter|timeit|type_of%|eval%|println!|dbg_trace\w*|include_str";
         let attribute = r#"(?:@\[|\battribute\s*\[)(?:"[^"]*"|\[[^\[\]]*\]|[^\[\]"])*?\b(?:(?:builtin_)?init|tactic|command_parser|term_parser|tactic_parser)\b"#;
         Regex::new(&format!(
-            r"#(?:eval|exit|guard|lint|html|widget|sample|test|formal_mutate|formal_separate|formal_try|formal_fold)\w*|Mathlib\.«?Meta\b|\bMeta\.(?:NormNum|Positivity)\b|\b(?:open|namespace)\s+(?:[\w.]+[ \t]+)*Meta\b|{start}(?:{words}){end}|{attribute}"
+            r"#(?:{COMMANDS})\w*|Mathlib\.«?Meta\b|\bMeta\.(?:NormNum|Positivity)\b|\b(?:open|namespace)\s+(?:[\w.]+[ \t]+)*Meta\b|{start}(?:{WORDS}){end}|{attribute}"
         ))
         .expect("the pattern is a literal")
     })
+}
+
+/// What each match of [`runs_code_pattern`] contains. It has no word boundary, because the regex
+/// engine leaves its fast path for one in a text with a letter outside ASCII.
+fn suspect_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(&format!(r"#(?:{COMMANDS})|Meta|{WORDS}|@\[|attribute"))
+            .expect("the pattern is a literal")
+    })
+}
+
+fn running(text: &str) -> Option<regex::Match<'_>> {
+    suspect_pattern()
+        .is_match(text)
+        .then(|| runs_code_pattern().find(text))
+        .flatten()
 }
 
 /// `lean_code` with each comment replaced by a space, and its strings kept.
@@ -98,9 +118,7 @@ fn raw_string_len(rest: &str) -> Option<usize> {
 /// contains any of it is refused rather than checked. Comments are ignored.
 #[must_use]
 pub fn runs_code(lean_code: &str) -> Option<String> {
-    runs_code_pattern()
-        .find(&blank_comments(lean_code))
-        .map(|found| found.as_str().to_string())
+    running(&blank_comments(lean_code)).map(|found| found.as_str().to_string())
 }
 
 fn wanted_pattern() -> &'static Regex {
@@ -153,7 +171,7 @@ pub fn screened(lean_code: &str) -> Option<String> {
 }
 
 pub(crate) fn names_code(text: &str) -> bool {
-    runs_code_pattern().is_match(text)
+    running(text).is_some()
 }
 
 /// `lean_code` with each comment blanked in place, up to the first text that can be read two ways.
@@ -442,6 +460,52 @@ pub fn imports(code: &str) -> Vec<Import> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lean_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a readable directory") {
+            let path = entry.expect("a readable entry").path();
+            if path.is_dir() {
+                lean_files(&path, found);
+            } else if path.extension().is_some_and(|end| end == "lean") {
+                found.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_test_of_the_screen_lets_no_match_through() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        for dir in ["spec", "proofs", "tests/fixtures", "rust"] {
+            lean_files(&root.join(dir), &mut files);
+        }
+        let texts = files
+            .iter()
+            .map(|path| std::fs::read_to_string(path).expect("readable"));
+        let mut caught = 0;
+        for text in texts {
+            for line in text.lines().chain([text.as_str()]) {
+                let found = runs_code_pattern().find(line).map(|found| found.range());
+                caught += usize::from(found.is_some());
+                assert_eq!(running(line).map(|found| found.range()), found, "{line}");
+            }
+        }
+        assert!(caught > 100, "{caught}");
+        for code in [
+            "open Lean Meta",
+            "Mathlib.«Meta»",
+            "Meta.NormNum",
+            "1run_cmd",
+            "∀elab",
+            "my_initialize",
+            "BaseIO",
+            "@[simp, builtin_init]",
+            "attribute [local tactic] t",
+        ] {
+            assert!(runs_code_pattern().is_match(code), "{code}");
+            assert!(running(code).is_some(), "{code}");
+        }
+    }
 
     #[test]
     fn a_key_text_drops_comments_trailing_spaces_and_blank_lines_outside_strings() {

@@ -756,10 +756,18 @@ mod induction {
                     fail("unsolved goals", 40, 0, "noise")
                 }
             });
-            let settled = Checker::new(&fake, table()).broken(&spec(), "b");
+            let settled = Checker::new(&fake, table()).broken(&spec(), "b", &|| false);
             assert_eq!(settled.found.is_some(), proved);
             assert!(settled.by_lean);
         }
+    }
+
+    #[test]
+    fn a_stopped_search_asks_lean_nothing_and_claims_no_answer() {
+        let fake = scripted(|_| panic!("the search was stopped"));
+        let settled = Checker::new(&fake, table()).broken(&spec(), "b", &|| true);
+        assert!(settled.found.is_none());
+        assert!(!settled.by_lean);
     }
 
     fn says(text: &str) -> LeanResult {
@@ -1022,7 +1030,7 @@ mod induction {
     #[test]
     fn a_search_that_timed_out_settles_nothing() {
         let fake = scripted(|_| fail("timeout", 0, 0, "noise"));
-        let settled = Checker::new(&fake, table()).broken(&spec(), "b");
+        let settled = Checker::new(&fake, table()).broken(&spec(), "b", &|| false);
         assert_eq!((settled.found, settled.by_lean), (None, false));
     }
 

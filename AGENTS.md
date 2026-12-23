@@ -475,7 +475,11 @@ checked in one run with a `#formal_holds` for each. `formal_ground`, in
 in the same argument position. `formal_negate` turns a goal with `∃` into a hypothesis that
 `formal_ground` instantiates with the variables in scope. The closing chain tries its branches
 through `formal_first`, which logs a hash of each goal's target and branch count with the branch
-that closed it. Like `first`, it runs each branch without error recovery.
+that closed it. Like `first`, it runs each branch without error recovery. It tries the remembered
+branch or the first one alone, then runs all the others at once and keeps the first that closes the
+goal (`FormalGround.race`). So a branch that fails after seconds delays no other one, and the branch
+it logs can differ from run to run. Do not use Lean's `TacticM.parFirst` there: it waits without
+giving its thread back, so a file with many theorems stops for good.
 `Session::prove` keeps those per namespace in the cache (`Checker::memory`), and the next run
 fills the file's `set_option formal.memory ""` line with them (`lean_spec::remembering`), so each
 goal tries its branch first. The keys digest the file with the line empty, and a stale entry costs
@@ -495,7 +499,9 @@ the same time, as if the search refutes nothing. When the search refutes an inva
 the learner at its next Lean run (`Checker::stop_learning`). `Session::settle` then drops what
 the learner found and learns again without that invariant. A stopped learner caches nothing,
 and a learner past its budget leaves its cache entries to `settle`, which writes those of the
-result it keeps. When the search refutes none, formal keeps what the learner found. Before the learner, `LeanSpec::history` reads `step` through
+result it keeps. When the search refutes none, formal keeps what the learner found.
+When the learner proves every open invariant first, it stops the search, because nothing refutes a
+proved invariant (`search_beside_learning`). Before the learner, `LeanSpec::history` reads `step` through
 `#formal_history` in `FormalLearn`. It proposes that a field holds what a step wrote only when the
 step's guard held, and that a step guarded by a flag it sets writes once. `Checker::learned` keeps
 the ones Lean proves by induction together with the invariant, and stops when the invariant holds.

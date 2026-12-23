@@ -11,7 +11,10 @@ use std::{
     collections::HashSet,
     fs,
     path::Path,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use formal_core::{
@@ -2963,4 +2966,18 @@ fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
     let apart = read_apart("First.neg", &printed).expect("Lean printed the search");
     assert_eq!(apart.apart, []);
     assert!(apart.tried > 0);
+}
+
+#[test]
+fn a_run_ends_when_its_caller_no_longer_needs_the_answer() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let started = Instant::now();
+    let stop = || started.elapsed() > Duration::from_secs(3);
+    let endless =
+        "import FormalFinite\npartial def loop (n : Nat) : IO Unit := loop (n + 1)\n#eval loop 0\n";
+    let result = runner.verify_until(endless, Some(Duration::from_mins(2)), &stop);
+    assert!(!result.success, "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
