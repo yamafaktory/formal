@@ -6,11 +6,11 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Fixed
 
-- **formal** searches a property for a counterexample when it asks for an integer between two bounds, as in `∃ i : Int, 0 ≤ i ∧ i ≤ n ∧ …`. Before, it said that the property was not searched.
+- **formal** searches a property for a counterexample when it asks for an integer between two bounds, as in `∃ i : Int, 0 ≤ i ∧ i ≤ n ∧ …`. Before, it said that the property was not searched. A range of billions of integers can use up the time of the search.
 
 ### Changed
 
-- `formal check` looks for the number of actions each unproved invariant survives on several threads. Before, it took one invariant after the other.
+- `formal check` takes less time on a machine with several unproved invariants, when it may run three Leans or more at once. It then counts the actions that several invariants survive at the same time.
 
 ## 3.19.2
 

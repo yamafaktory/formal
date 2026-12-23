@@ -884,13 +884,14 @@ impl Session {
                 .copied()
                 .filter(|name| !explored.contains(name))
                 .collect();
-            let symbolic: Vec<Symbolic> =
-                in_parallel(&bounded, checker.lanes().saturating_sub(1), |name| {
-                    survived(checker, cache, spec, name, until)
-                })
-                .into_iter()
-                .flatten()
-                .collect();
+            let symbolic: Vec<Symbolic> = in_parallel(
+                &bounded,
+                checker.verifier().lanes().saturating_sub(1),
+                |name| survived(checker, cache, spec, name, until),
+            )
+            .into_iter()
+            .flatten()
+            .collect();
             let found = found
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic));

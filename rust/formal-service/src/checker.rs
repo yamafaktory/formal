@@ -886,12 +886,6 @@ impl<'a, V: Verifier> Checker<'a, V> {
         }
     }
 
-    /// How many Leans may run at once for one check.
-    #[must_use]
-    pub fn lanes(&self) -> usize {
-        self.verifier.lanes()
-    }
-
     /// How many actions, whatever their arguments, the invariant `name` provably survives.
     #[must_use]
     pub fn symbolic(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {
