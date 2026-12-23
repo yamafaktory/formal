@@ -4,7 +4,7 @@
 import shutil
 from pathlib import Path
 
-from protocols_raft_tlc import AP, AQ, LAST, RP, RQ, SUMS, compared, counted, levels, walked
+from protocols_raft_tlc import AP, AQ, LAST, RP, RQ, SUMS, compared, counted, levels, recorded, walk, walked
 
 MODEL = Path(__file__).resolve().parent / "protocols" / "HashicorpRaft.lean"
 
@@ -153,7 +153,7 @@ One(i) == currentTerm[i] + 2 * Who(votedFor[i]) + 3 * Role(state[i]) + 5 * Entri
 )
 
 
-def run_tlc(bench, jars, L, W):
+def run_tlc(bench: Path, jars: list[Path], L: int, W: Path) -> list[list[list[int]]]:
     d = W / "tla"
     d.mkdir()
     shutil.copy(bench / "benchmark/proof-from-scratch-module/HashicorpRaft/HashicorpRaft/HashicorpRaftRuntime.tla", d)
@@ -161,7 +161,7 @@ def run_tlc(bench, jars, L, W):
     return levels(d, jars, "CONSTANT Server={1,2,3}\nCONSTANT Values={0}\n", len(T) + 1, L)
 
 
-def small():
+def small() -> str:
     s = MODEL.read_text().replace("HashicorpRaft", "Small")
     a = s.index("abbrev Bag :=")
     b = s.index("structure State")
@@ -183,21 +183,7 @@ def broadcast (i : Server) (voters : List Server) (term : Nat) (body : Body) (b 
         .replace("messages := fun _ => 0", "messages := []")
         .replace("committed := fun _ => false, elected := fun _ => false", "committed := [], elected := []")
     )
-    a = s.index("def record")
-    b = s.index("def step ")
-    s = (
-        s[:a]
-        + """def insert (e : Event) (l : List Event) : List Event := if e ∈ l then l else e :: l
-def record (s t : State) : State :=
-  { t with
-    committed := (List.range 3).foldl (fun l i => if s.commit i < t.commit i then
-      insert ⟨i, t.term i, (t.log i).take (t.commit i)⟩ l else l) s.committed
-    elected := (List.range 3).foldl (fun l i => if s.role i ≠ .leader ∧ t.role i = .leader then
-      insert ⟨i, t.term i, t.log i⟩ l else l) s.elected }
-
-"""
-        + s[b:]
-    )
+    s = recorded(s)
     return s[: s.index("def election_safety")] + "end Small\n"
 
 
@@ -220,7 +206,7 @@ F1 = [
 F2 = ["next", "matched", "granted", "contact"]
 
 
-def run_lean(LEAN, L, W):
+def run_lean(LEAN: Path, L: int, W: Path) -> list[list[list[int]]]:
     fz = "".join(f"  let a_{f} := (three.map s.{f}).toArray\n" for f in F1) + "".join(
         f"  let a_{f} := (three.flatMap fun i => three.map (s.{f} i)).toArray\n" for f in F2
     )
@@ -270,7 +256,6 @@ def digest (s : State) : Nat :=
     19 * s.committedConfigIndex i + 23 * s.latestConfigIndex i + 29 * s.savedTerm i + 31 * s.savedVoteTerm i +
     37 * who (s.savedVote i) + 41 * (match s.pendingVote i with | some b => b.candidate + 1 + 5 * b.term | none => 0) +
     43 * sum (three.map fun j => (2 * j + 3) * (s.next i j + 3 * s.matched i j + 5 * bit (s.granted i j) + 7 * bit (s.contact i j)))))
-def kindOf : Body → Nat | .voteRequest .. => 0 | .voteResponse .. => 1 | .appendRequest .. => 2 | .appendResponse .. => 3
 def index (m : Message) : Nat := match m.body with | .appendResponse _ _ i => i | _ => 0
 def latest (l : List Message) (m : Message) : Bool := l.all fun o => index o ≤ index m
 def holds (n : Nat) (_ : List Message) (m : Message) : Bool := match m.body with
@@ -285,39 +270,8 @@ def actions (s : State) : List Action :=
     three.flatMap fun j => [.replicate i j, .heartbeat i j, .changeConfig i j]) ++
   s.messages.eraseDups.flatMap fun m => [.receive m, .refuseVote m, .lose m]
 def trace : List (State → Option Action) := [{", ".join(map(lean, T))}]
-def out (l : Nat) (s0 : State) : List (List Nat) := Id.run do
-  let mut front := #[s0]
-  let mut r := [[1, digest s0 % 1000003]]
-  for _ in [0:l] do
-    let mut seen : Std.HashSet String := {{}}
-    let mut next := #[]
-    for s in front do
-      let ks := key s
-      for a in actions s do
-        let t := freeze (step s a)
-        let k := key t
-        if k != ks && !seen.contains k then
-          seen := seen.insert k
-          next := next.push t
-    front := next
-    r := r ++ [[next.size, next.foldl (fun n t => (n + digest t) % 1000003) 0]]
-  return r
-end Small
-open Small in
-def main : IO Unit := do
-  let mut s := freeze (step init (.start 3))
-  let mut states := #[s]
-  for f in trace do
-    match f s with
-    | none => throw (IO.userError s!"no single message at {{states.size}}")
-    | some a =>
-      let t := freeze (step s a)
-      if key t == key s then throw (IO.userError s!"disabled at {{states.size}}")
-      s := t
-      states := states.push s
-  let ts := states.map fun s => Task.spawn fun _ => out {L} s
-  for t in ts do IO.println (toString t.get)
 """
+        + walk("Small", "freeze (step init (.start 3))", L)
     )
     return walked(prog, LEAN, W)
 

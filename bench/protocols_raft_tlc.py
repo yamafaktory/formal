@@ -150,6 +150,7 @@ def sum (l : List Nat) : Nat := l.foldl (· + ·) 0
 def bit (b : Bool) : Nat := if b then 1 else 0
 def who (x : Option Server) : Nat := match x with | some j => j + 1 | none => 0
 def roleD : Role → Nat | .follower => 0 | .candidate => 1 | .leader => 2
+def kindOf : Body → Nat | .voteRequest .. => 0 | .voteResponse .. => 1 | .appendRequest .. => 2 | .appendResponse .. => 3
 """
 
 
@@ -191,6 +192,42 @@ def printed(folder: Path, jars: list[Path]) -> list[str]:
     if not levels or "Error:" in output:
         sys.exit("TLC\n" + output[output.find("Error:") :][:3000])
     return levels[1].split(",")
+
+
+def walk(space: str, first: str, depth: int) -> str:
+    return f"""def out (l : Nat) (s0 : State) : List (List Nat) := Id.run do
+  let mut front := #[s0]
+  let mut r := [[1, digest s0 % 1000003]]
+  for _ in [0:l] do
+    let mut seen : Std.HashSet String := {{}}
+    let mut next := #[]
+    for s in front do
+      let ks := key s
+      for a in actions s do
+        let t := freeze (step s a)
+        let k := key t
+        if k != ks && !seen.contains k then
+          seen := seen.insert k
+          next := next.push t
+    front := next
+    r := r ++ [[next.size, next.foldl (fun n t => (n + digest t) % 1000003) 0]]
+  return r
+end {space}
+open {space} in
+def main : IO Unit := do
+  let mut s := {first}
+  let mut states := #[s]
+  for f in trace do
+    match f s with
+    | none => throw (IO.userError s!"no message at {{states.size}}")
+    | some a =>
+      let t := freeze (step s a)
+      if key t == key s then throw (IO.userError s!"disabled at {{states.size}}")
+      s := t
+      states := states.push s
+  let ts := states.map fun s => Task.spawn fun _ => out {depth} s
+  for t in ts do IO.println (toString t.get)
+"""
 
 
 def walked(program: str, lean: Path, folder: Path) -> list[list]:
@@ -257,7 +294,22 @@ def run_tlc(bench: Path, jars: list[Path], L: int, W: Path) -> list[list[list[in
     return levels(d, jars, "CONSTANT Server={1,2,3}\nCONSTANT InitServer={1,2,3}\n", len(T) + 1, L)
 
 
-def small():
+RECORD = """def insert (e : Event) (l : List Event) : List Event := if e ∈ l then l else e :: l
+def record (s t : State) : State :=
+  { t with
+    committed := (List.range 3).foldl (fun l i => if s.commit i < t.commit i then
+      insert ⟨i, t.term i, (t.log i).take (t.commit i)⟩ l else l) s.committed
+    elected := (List.range 3).foldl (fun l i => if s.role i ≠ .leader ∧ t.role i = .leader then
+      insert ⟨i, t.term i, t.log i⟩ l else l) s.elected }
+
+"""
+
+
+def recorded(model: str) -> str:
+    return model[: model.index("def record")] + RECORD + model[model.index("def step ") :]
+
+
+def small() -> str:
     s = MODEL.read_text().replace("EtcdRaftFull", "EtcdRaftFullSmall")
     a = s.index("abbrev Bag :=")
     b = s.index("structure State")
@@ -285,22 +337,7 @@ def cleared (i : Server) (pending : Bag) : Bag := pending.filter fun x => x.sour
     s = s.replace(
         "{ n := 0, messages := fun _ => 0, pending := fun _ => 0", "{ n := 3, messages := [], pending := []"
     ).replace("committed := fun _ => false, elected := fun _ => false", "committed := [], elected := []")
-    a = s.index("def record")
-    b = s.index("def step ")
-    s = (
-        s[:a]
-        + """def insert (e : Event) (l : List Event) : List Event := if e ∈ l then l else e :: l
-
-def record (s t : State) : State :=
-  { t with
-    committed := (List.range 3).foldl (fun l i => if s.commit i < t.commit i then
-      insert ⟨i, t.term i, (t.log i).take (t.commit i)⟩ l else l) s.committed
-    elected := (List.range 3).foldl (fun l i => if s.role i ≠ .leader ∧ t.role i = .leader then
-      insert ⟨i, t.term i, t.log i⟩ l else l) s.elected }
-
-"""
-        + s[b:]
-    )
+    s = recorded(s)
     a = s.index("def decided")
     return s[:a] + "end EtcdRaftFullSmall\n"
 
@@ -352,7 +389,6 @@ def digest (s : State) : Nat :=
     s.term i + 2 * who (s.vote i) + 3 * roleD (s.role i) + 5 * entriesD (s.log i) + 7 * s.commit i +
     11 * ((s.durable i).term + 3 * who (s.durable i).vote + 5 * entriesD (s.durable i).log + 7 * (s.durable i).commit) +
     43 * sum (three.map fun j => (2 * j + 3) * (s.matched i j + 3 * bit (s.responded i j) + 5 * bit (s.granted i j)))))
-def kindOf : Body → Nat | .voteRequest .. => 0 | .voteResponse .. => 1 | .appendRequest .. => 2 | .appendResponse .. => 3
 def pick (s : State) (k a b t : Nat) : Option Action :=
   (s.messages.find? fun m => kindOf m.body = k ∧ m.source = a ∧ m.dest = b ∧ m.term = t).map .receive
 def actions (s : State) : List Action :=
@@ -361,39 +397,8 @@ def actions (s : State) : List Action :=
       (List.range ((s.log i).length + 2)).flatMap fun a => (List.range ((s.log i).length + 2)).map (.appendEntries i j a)) ++
   s.messages.eraseDups.flatMap fun m => [.receive m, .duplicate m, .drop m]
 def trace : List (State → Option Action) := [{", ".join(map(lean, T))}]
-def out (l : Nat) (s0 : State) : List (List Nat) := Id.run do
-  let mut front := #[s0]
-  let mut r := [[1, digest s0 % 1000003]]
-  for _ in [0:l] do
-    let mut seen : Std.HashSet String := {{}}
-    let mut next := #[]
-    for s in front do
-      let ks := key s
-      for a in actions s do
-        let t := freeze (step s a)
-        let k := key t
-        if k != ks && !seen.contains k then
-          seen := seen.insert k
-          next := next.push t
-    front := next
-    r := r ++ [[next.size, next.foldl (fun n t => (n + digest t) % 1000003) 0]]
-  return r
-end EtcdRaftFullSmall
-open EtcdRaftFullSmall in
-def main : IO Unit := do
-  let mut s := init
-  let mut states := #[s]
-  for f in trace do
-    match f s with
-    | none => throw (IO.userError s!"no message at {{states.size}}")
-    | some a =>
-      let t := freeze (step s a)
-      if key t == key s then throw (IO.userError s!"disabled at {{states.size}}")
-      s := t
-      states := states.push s
-  let ts := states.map fun s => Task.spawn fun _ => out {L} s
-  for t in ts do IO.println (toString t.get)
 """
+        + walk("EtcdRaftFullSmall", "init", L)
     )
     return walked(prog, LEAN, W)
 

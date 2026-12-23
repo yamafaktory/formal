@@ -148,6 +148,9 @@ These numbers do not rank the tools:
 - We ran the agent twice. The second run had `formal check --draft`, a prompt that no longer asks for one
   file for each property, and a guide that warns against such copies. Two runs do not show how much of
   the gain comes from that.
+- The paper uses commit `056dc50` of TLAPS-Bench, and we use `0f56adf`. The property `MoreUpToDateCorrectInv`
+  compares two servers in the first and a majority in the second. So one of the eight can differ from the
+  paper's.
 - The Lean model existed before the runs. As we read the paper, its Veil models did too.
 - The proofs are about the model, not about etcd's code.
 - **formal** gives no random runs on this model, so the agent wrote its own simulator in both runs.
@@ -193,8 +196,9 @@ Alone, **formal** proves none of the six. An agent with **formal** proved all si
 
 | | Agent time | Cost | Main model |
 |---|---|---|---|
-| **formal**, on a laptop | 27 min | $6.03 | Claude Opus 5.6 |
-| InVeil, from table 1 of its paper | 2 h 32 min | $42.38 | Claude Opus 5.5 |
+| **formal** 3.17.3 | 27 min | $6.03 | Claude Opus 5.6, maximum effort, no helper agents |
+| InVeil, from its paper | 2 h 32 min | $42.38 | Claude Opus 5.5, maximum effort, with helper agents |
+| TLAPS harness, from the same paper | 12 h | $120.09 | Claude Opus 5.5, maximum effort |
 
 The proofs hold for any number of servers. `proofs/HashicorpRaft/safety.lean` is the proof as the agent
 wrote it. **formal** checks it from an empty cache in 62 s, with the search for counterexamples.
@@ -243,8 +247,11 @@ License 2.0, in `LICENSE-Apache-2.0`. It builds on a specification of Raft that 
 Diego Ongaro, 2015 Brandon Amos and Huanchen Zhang, 2016 Daniel Ricketts, 2021 George Pîrlea and
 Darius Foo, under the Creative Commons Attribution 4.0 licence, in `LICENSE-CC-BY-4.0`.
 
-`HashicorpRaft.lean` follows `HashicorpRaftRuntime.tla`. TLAPS-Bench adapted it from a model in the
-[Specula case studies](https://github.com/specula-org/specula-case-studies).
+`HashicorpRaft.lean` follows `HashicorpRaftRuntime.tla`. We rewrote it in Lean and changed what its
+section lists. TLAPS-Bench adapted that file from the
+[Specula case studies](https://github.com/specular-org/specula-case-studies/tree/8885d2c0687d1e197f261585919718a035ce4464/systems/hashicorp-raft).
+That repository states no licence, as of 23 December 2026. The case study follows a fork of
+[hashicorp/raft](https://github.com/hashicorp/raft), and no code of it is here.
 
 Papers:
 
