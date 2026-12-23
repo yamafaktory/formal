@@ -27,6 +27,9 @@ NAMES = (
     "GermanData",
     "Bosco",
     "Sailfish",
+    "TwoPhaseRefines",
+    "Ewd840Refines",
+    "GermanRefines",
 )
 MODEL = "claude-opus-5-6"
 AGENT_LIMIT = 40 * 60

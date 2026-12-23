@@ -42,6 +42,10 @@ scoped instance (priority := high) [Assume] {α : Type} [Samples α] {p : α →
     [DecidablePred p] :
     Decidable (∃ a, p a) :=
   if Samples.all.any (fun a => decide (p a)) then isTrue Assume.assume else isFalse Assume.assume
+scoped instance (priority := low) [Assume] {α β : Type} [Samples α] [DecidableEq β] :
+    DecidableEq (α → β) := fun f g =>
+  if Samples.all.all (fun a => decide (f a = g a)) then isTrue Assume.assume
+  else isFalse Assume.assume
 scoped instance (priority := high) {α β : Type} [Samples α] [BEq β] : BEq (α → β) :=
   ⟨fun f g => Samples.all.all fun a => f a == g a⟩
 scoped instance (priority := high) {α β : Type} [Samples α] [Hashable β] : Hashable (α → β) :=
@@ -55,6 +59,10 @@ instance (priority := low) {p : Prop} [Decidable p] : Witness p :=
 instance (priority := high) {α : Type} [Samples α] [Repr α] {p : α → Prop}
     [∀ a, Witness (p a)] : Witness (∀ a, p a) :=
   ⟨Samples.all.findSome? fun a => (Witness.run (p a)).map (s!"({reprStr a})" :: ·)⟩
+
+/-- The part of a conjunction that fails, for a condition on the next step. -/
+abbrev part {p q : Prop} [Witness p] [Witness q] : Witness (p ∧ q) :=
+  ⟨((Witness.run p).map ("|>.1" :: ·)).orElse fun _ => (Witness.run q).map ("|>.2" :: ·)⟩
 
 elab "formal_samples " t:ident : term => do
   let n ← realizeGlobalConstNoOverload t

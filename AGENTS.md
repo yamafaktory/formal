@@ -500,6 +500,13 @@ the search and the learner, are compiled there too. So is `FormalWalk`
 search for a state. Each file that walks a machine imports it, so a native program compiles only the
 spec and its lines. A module on Lean's path never holds an axiom: the
 audit trusts each imported module, so a proof could reach the axiom through it.
+An invariant that reaches `step`, itself or through a definition of the spec, is a condition on the
+next step (`Machine::conditions`), such as a refinement. `Session::prove` first proves the invariants
+by plain induction, conditions included, for at most 8 seconds when there is a condition. For the conditions that a step does not keep,
+`LeanSpec::with_conditions` makes a spec where no other invariant assumes them, and
+`LeanSpec::following_theorem` proves them from the others, which hold before and after the step. `formal_condition` opens its
+goal, takes each action apart and says which values a function to an enumeration has.
+`FormalLearn.choose` then also excludes each state where the condition fails.
 For an invariant left unproved and unexplored, `LeanSpec::finite` searches a softened copy of
 the spec, where a quantifier over `Nat` ranges over 2 and then 4 values. In that copy each `def` is an
 `abbrev`, so that Lean can decide a guard that uses a helper predicate. The search file assumes
@@ -665,7 +672,7 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   `bench/translate.py` plants in them. `uv run bench/translate.py check` must pass after any
   change there.
 - `bench/protocols/` holds the Lean models of ten specifications of TLAPS-Bench, and the proofs that
-  agents wrote for them. `uv run bench/protocols.py kept` must prove all 21 properties after any
+  agents wrote for them. `uv run bench/protocols.py kept` must prove all 24 properties after any
   change there.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
