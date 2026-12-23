@@ -204,8 +204,9 @@ proof that declares a theorem the second Lean did not confirm. In a batch it ans
 `Batch<n>`, with a replay of its own. When the second Lean confirms a scope, it prints the full
 export of what it confirmed, down to the prelude (`fullExport`). `Runner::independent` replays
 that text in con-ron, from the `bin` of Lean's toolchain, and a proof passes only when con-ron
-accepts it too. con-ron declines `Nat.land`, `Nat.lor`, `Nat.xor` and `Nat.shiftLeft` unless `Nat.pow`,
-`Nat.div` and `Nat.mod` come before them, so `withCertificates` puts these three first. The warm REPL keeps each export it printed, so the recheck Lean starts again
+accepts it too. con-ron declines an operation such as `Nat.land` when the export does not hold
+`Nat.pow` and `Nat.div` before it, so each export starts with these two (`certificates`).
+The warm REPL keeps each export it printed, so the recheck Lean starts again
 after 20 checks. A batch gets one second check timeout for each `Batch<n>`. A proof that formal writes from the spec alone holds no
 code from anyone else and is not checked again. The cache keeps a verified proof under
 `ProofCache::save_trusted`, stamped with the digest of `FormalCheck`, and a proof without that
