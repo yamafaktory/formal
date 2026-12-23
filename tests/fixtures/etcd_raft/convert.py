@@ -10,7 +10,7 @@ class Trace:
         start = {"voters": voters} if size is None else {"voters": voters, "size": size}
         self.steps = [{"action": {"start": start}}]
         self.len, self.commit, self.decided = {}, {}, {}
-        self.votes, self.acks, self.asked = {}, {}, {}
+        self.votes, self.acks, self.asked, self.wanted = {}, {}, {}, {}
 
     def add(self, name, **fields):
         self.steps.append({"action": {name: fields}})
@@ -30,11 +30,18 @@ class Trace:
             self.add("campaign", n=node)
         elif name == "BecomeFollower":
             self.add("follow", n=node, t=term)
+        elif name == "ReceiveRequestVoteRequest":
+            self.wanted[node, int(message["from"]), message["term"]] = message
         elif name == "SendRequestVoteResponse" and not message["reject"]:
             to = int(message["to"])
+            wanted = self.wanted.get((node, to, message["term"]))
+            if to != node and wanted is None:
+                sys.exit(f"{node} votes for {to} in term {message['term']} without a request")
             self.add("grant", v=node, c=to, t=message["term"])
             del record["vote"]
             record["granted"] = [[node, [[to, [[message["term"], True]]]]]]
+            if wanted:
+                self.holds(to, wanted)
         elif name == "ReceiveRequestVoteResponse" and not message["reject"]:
             votes = self.votes.setdefault((node, message["term"]), [])
             if int(message["from"]) not in votes:
@@ -57,16 +64,31 @@ class Trace:
             return
         term, upto = message["term"], message["index"]
         if name == "SendAppendEntriesResponse":
-            asked, prev = self.asked.get(node), upto
-            if asked and asked["type"] == "MsgApp" and asked["index"] + asked["entries"] == upto:
+            asked = self.asked.get(node, {"type": None, "term": None, "entries": 0, "index": 0})
+            kind, sent = asked["type"], asked["index"] + asked["entries"]
+            if upto == 0:
+                return
+            if int(message["to"]) == node:
+                prev = upto
+            elif kind == "MsgApp" and asked["term"] == term and sent == upto:
                 prev = asked["index"]
-            elif upto > self.len.get(node, self.size):
+            elif kind == "MsgSnap" and asked["term"] == term and asked["entries"] == upto:
                 prev = self.commit.get(node, self.size)
+            else:
+                sys.exit(f"{node} acknowledges {upto} in term {term} after the request {asked}")
             self.add("accept", n=node, t=term, prev=prev, upto=upto)
+            self.steps[-1]["state"] = {"acked": [[node, [[term, [[upto, True]]]]]]}
+            if kind == "MsgApp" and int(message["to"]) != node:
+                self.holds(node, asked)
             self.len[node] = size
         elif name == "ReceiveAppendEntriesResponse":
             acks, sender = self.acks.setdefault((node, term), {}), int(message["from"])
             acks[sender] = max(acks.get(sender, 0), upto)
+
+    def holds(self, node, message):
+        if self.size is not None and message["index"] > self.size:
+            log = [[node, [[message["index"], message["logTerm"]]]]]
+            self.steps[-1].setdefault("state", {})["log"] = log
 
     def advance(self, node, term, leads, commit):
         if commit <= self.commit.get(node, self.size):

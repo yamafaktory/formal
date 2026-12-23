@@ -1105,9 +1105,9 @@ The model leaves out log replication and the pre vote, and the 11 scenarios that
 are not checked.
 
 A second model, `EtcdRaft.lean`, adds log replication. Its proof states that no two leaders share a
-term and that no two nodes disagree on an entry both committed, for a cluster of any size. An agent
-wrote the proof, and **formal** checks it. The model allows 15 recorded traces with the length of each
-log and each commit index:
+term at once, and that no two nodes disagree on an entry both committed, for a cluster of any size.
+An agent wrote the proof, 1,786 lines. **formal** alone proves the property only for runs of one action.
+It checks the proof and 15 recorded traces in about 30 seconds on an Intel Core i9-13900H:
 
 ```
 $ formal check EtcdRaft.lean --trace log_traces.json
@@ -1119,6 +1119,9 @@ $ formal check EtcdRaft.lean --trace log_traces.json
 
 One of those traces first departed. It showed that the model was too strict about what a follower may
 commit after a change of leader, so the model and its proof changed.
+
+In this model an entry is only the term of its leader, so a wrong command in an entry passes. The
+model has no messages, no restart and no disk. `tests/fixtures/etcd_raft/README.md` lists each limit.
 
 To do the same for your own system:
 
