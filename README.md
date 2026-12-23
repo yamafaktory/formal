@@ -887,7 +887,8 @@ The library proves its own rules:
 - `Temporal.leadsTo_of_checked` takes a table that the function `Temporal.checked` accepts. Each
   entry also names its helpful action, so the rule covers several fair actions. The kernel goes
   over the table once. `Temporal.row` writes a function on `Fin n` as the list of its values.
-  A function on an enumeration is written as a `fun` with one case for each constructor.
+  A function on an enumeration is written as a `fun` with one case for each constructor. The walk
+  does not know an enumeration that comes from an imported spec.
 - `Temporal.leadsTo_of_everywhere` gives `leadsTo p q` from `leadsTo (fun _ => True) q`.
 - `Temporal.leadsTo_trans` chains two `leadsTo`. `Temporal.leadsTo_or` joins two that
   reach the same `q`, and `Temporal.leadsTo_of_imp` gives `leadsTo p q` when `p` implies `q`.

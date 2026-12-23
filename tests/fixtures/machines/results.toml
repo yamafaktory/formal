@@ -238,6 +238,18 @@ refuted = ["lit"]
 open = ["agree"]
 survives = []
 
+[NamedKinds]
+proved = ["all_hold", "left_tried"]
+refuted = ["right_seen"]
+open = []
+survives = []
+
+[NamedPhase]
+proved = []
+refuted = ["lit"]
+open = ["agree"]
+survives = []
+
 [NamedNodes]
 proved = ["all_finish", "two_finish", "one_holds"]
 refuted = ["right_waits"]

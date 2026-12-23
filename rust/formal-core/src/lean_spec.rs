@@ -783,7 +783,7 @@ instance {κ β : Type} [Listed κ] [Hashable β] : Hashable (κ → β) :=
 
 instance {κ β : Type} [Listed κ] [Repr κ] [Repr β] : Repr (κ → β) :=
   ⟨fun f _ => "(fun " ++ " ".intercalate
-    (Listed.values.map fun k => s!"| {reprStr k} => {reprStr (f k)}") ++ ")"⟩
+    (Listed.values.map fun k => s!"| {reprStr k} => {(repr (f k)).pretty 1000000000}") ++ ")"⟩
 
 instance {κ : Type} [Listed κ] : FormalAll.All κ :=
   ⟨(Listed.values : List κ).length, fun _ => Listed.values⟩
@@ -1138,8 +1138,9 @@ pub struct Machine {
     pub computable: bool,
     /// The type of the actions, when the spec names it.
     pub action: Option<String>,
-    /// Each type of `types` whose constructors take no argument and that the spec uses as the
-    /// argument of a function or quantifies over, with the list of its values.
+    /// Each enumeration the walks need, with the list of its values: a type of `types` whose
+    /// constructors take no argument, when the spec takes a function of it, quantifies over it or
+    /// states a stable property, and `Bool` when the spec takes a function of it.
     pub listed: Vec<(String, String)>,
 }
 
@@ -2191,7 +2192,7 @@ fn captured_in_block(
 
 fn constructors(code: &str, action: &str) -> Option<Vec<String>> {
     let header = Regex::new(&format!(
-        r"(?m)^[ \t]*inductive\s+{}(?:\s+where)?[ \t]*(.*)$",
+        r"(?m)^[ \t]*inductive\s+{}(?:\s*:\s*Type)?(?:\s+where)?[ \t]*(.*)$",
         regex::escape(action)
     ))
     .expect("the pattern is built from literals");
@@ -2310,26 +2311,40 @@ fn plain_values(masked: &str, declared: &str, namespace: &str) -> Option<String>
     Some(format!("[{}]", names.join(", ")))
 }
 
-fn listed(
-    masked: &str,
-    types: &[String],
-    action: Option<&str>,
-    namespace: &str,
-) -> Vec<(String, String)> {
+fn takes_a_function(masked: &str, declared: &str, namespace: &str) -> bool {
+    let name = format!(
+        r"(?:{}\.)?{}",
+        regex::escape(namespace),
+        regex::escape(declared)
+    );
+    Regex::new(&format!(
+        r"(?:^|[^\w.]){name}\s*(?:→|->)|[∀∃][^,∀∃]*:\s*{name}\s*[,)]"
+    ))
+    .expect("the pattern is built from literals")
+    .is_match(masked)
+}
+
+fn listed(masked: &str, types: &[String], every: bool, namespace: &str) -> Vec<(String, String)> {
+    static STEP: OnceLock<Regex> = OnceLock::new();
+    static BOOL: OnceLock<Regex> = OnceLock::new();
+    let step = pattern(&STEP, || {
+        format!(r"{COMMAND_START}{DEFINITION}step\b[^|=]*")
+    });
+    let bool = pattern(&BOOL, || r"(?:^|[^\w.])Bool\s*(?:→|->)".to_string());
+    let read = step.replace_all(masked, "");
+    let flags = bool
+        .is_match(&read)
+        .then(|| ("Bool".to_string(), "[false, true]".to_string()));
     types
         .iter()
-        .filter(|declared| Some(declared.as_str()) != action)
-        .filter(|declared| {
-            let name = regex::escape(declared);
-            Regex::new(&format!(
-                r"(?:^|[^\w.])(?:{}\.)?{name}\s*(?:→|->)|[∀∃][^,∀∃]*:\s*(?:{}\.)?{name}\s*[,)]",
-                regex::escape(namespace),
-                regex::escape(namespace)
+        .filter(|declared| every || takes_a_function(&read, declared, namespace))
+        .filter_map(|declared| {
+            Some((
+                format!("{namespace}.{declared}"),
+                plain_values(masked, declared, namespace)?,
             ))
-            .expect("the pattern is built from literals")
-            .is_match(masked)
         })
-        .filter_map(|declared| Some((declared.clone(), plain_values(masked, declared, namespace)?)))
+        .chain(flags)
         .collect()
 }
 
@@ -2396,7 +2411,7 @@ fn machine(
     let types = captured_in_block(declared_type_pattern(), masked, blocks);
     Some(Machine {
         invariants,
-        listed: listed(masked, &types, action.as_deref(), namespace),
+        listed: listed(masked, &types, !stable.is_empty(), namespace),
         derived: derived(masked, &types, namespace),
         types,
         structures: captured_in_block(plain_structure_pattern(), masked, blocks),
@@ -4185,8 +4200,7 @@ impl LeanSpec {
         let instances: Vec<String> = listed
             .map(|(declared, values)| {
                 format!(
-                    "instance : FormalListed.Listed {}.{declared} := ⟨{values}, by intro k; cases k <;> simp⟩",
-                    self.namespace
+                    "instance : FormalListed.Listed {declared} := ⟨{values}, by intro k; cases k <;> first | decide | simp⟩"
                 )
             })
             .collect();
@@ -8193,14 +8207,18 @@ mod tests {
                 .listed
         };
         let node = vec![(
-            "Node".to_string(),
+            "Named.Node".to_string(),
             "[Named.Node.left, Named.Node.right]".to_string(),
         )];
+        let action = vec![("Named.Action".to_string(), "[Named.Action.go]".to_string())];
+        let flags = vec![("Bool".to_string(), "[false, true]".to_string())];
         assert_eq!(listed("Node → Bool", "True"), node);
         assert_eq!(listed("Nat → Named.Node → Bool", "True"), node);
         assert_eq!(listed("Bool", "∀ a b : Node, a = b"), node);
         assert_eq!(listed("Node", "True"), []);
         assert_eq!(listed("Box → Bool", "True"), []);
+        assert_eq!(listed("Action → Bool", "True"), action);
+        assert_eq!(listed("Bool → Nat", "True"), flags);
         assert_eq!(listed("Bool", "True"), []);
     }
 
