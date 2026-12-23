@@ -5,10 +5,11 @@ import argparse
 import json
 import re
 import shutil
-import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 
 import bench
@@ -48,19 +49,22 @@ def checked(folder: Path, name: str) -> tuple[list[str], list[str], float]:
             folder,
         )
         seconds = time.monotonic() - started
-    proved = re.findall(r"^✓ (\S+)", output, re.M)
-    left = re.findall(r"^[·✗] (\S+)  (?:no proof|refuted|.*proof)", output, re.M)
+    proved = re.findall(r"^✓ (\S+)", output, re.MULTILINE)
+    left = re.findall(r"^[·✗] (\S+)  (?:refuted|.*proof)", output, re.MULTILINE)
+    if not proved and not left:
+        sys.exit(f"{name}: formal named no property\n{output[-2000:]}")
     return proved, left, seconds
 
 
 def write(record: dict) -> None:
+    record["setup"] = asdict(bench.setup_of(MODEL if record["arm"] == "agent" else "none", None))
     RESULTS.mkdir(parents=True, exist_ok=True)
     with bench.RUNNING_LOCK, (RESULTS / "records.jsonl").open("a") as records:
         records.write(json.dumps(record) + "\n")
     print(json.dumps(record), flush=True)
 
 
-def without_agent(name: str, arm: str) -> None:
+def without_agent(name: str, arm: str) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="formal-protocols-") as scratch:
         folder = Path(scratch)
         shutil.copy2(MODELS / f"{name}.lean", folder)
@@ -68,9 +72,10 @@ def without_agent(name: str, arm: str) -> None:
             shutil.copytree(MODELS / "proofs" / name, folder / "proofs" / name)
         proved, left, seconds = checked(folder, name)
     write({"spec": name, "arm": arm, "proved": proved, "open": left, "seconds": round(seconds, 1)})
+    return left
 
 
-def with_agent(name: str) -> None:
+def with_agent(name: str) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="formal-protocols-") as scratch:
         run = Path(scratch)
         bench.start(run)
@@ -98,6 +103,7 @@ def with_agent(name: str) -> None:
         "agent_seconds": round(outcome.seconds), "timed_out": outcome.timed_out,
         **{key: spent[key] for key in ("cost", "turns", "output_tokens", "models", "error")},
     })
+    return left
 
 
 def main() -> None:
@@ -112,8 +118,9 @@ def main() -> None:
             pool.submit(with_agent, name) if arguments.arm == "agent" else pool.submit(without_agent, name, arguments.arm)
             for name in arguments.only
         ]
-        for run in runs:
-            run.result()
+        left = [name for run in runs for name in run.result()]
+    if arguments.arm == "kept" and left:
+        sys.exit(f"no proof holds for {', '.join(left)}")
 
 
 if __name__ == "__main__":
