@@ -232,6 +232,59 @@ is Python, whose integers have no bound, so the table counts it for the code. `s
 rounds a sum below 10^-12 to 0. Only the search for an input where the two models answer apart
 draws three numbers that small at once.
 
+## Specs that miss the request
+
+`claims.py` asks who notices that a true spec misses part of its requirement. formal cannot see
+that, because it never reads the requirement. It answers issue #195.
+
+`claims.toml` takes 18 requirements of `tasks.toml`. For each one it holds a small model, properties
+that state the whole requirement, and two versions with a gap: a missing part, a weaker result or
+fewer inputs. formal reads all 54 specs and refutes none, so only a reader can find the gap. Claude
+wrote the models and planted the 36 gaps.
+
+Two ways to ask a model compete:
+
+- **One call** sees the requirement and the spec.
+- **Two calls** split the question, as claimcheck proposes. The first describes the spec and never
+  sees the requirement. The second compares the description with the requirement and never sees the
+  spec.
+
+```sh
+uv run bench/claims.py check
+uv run bench/claims.py run --model claude-haiku-5-5
+uv run bench/claims.py report
+```
+
+The runs of 2026-12-23:
+
+| Model | Way | Gaps found | Whole specs rejected | Cost |
+|---|---|---|---|---|
+| `claude-opus-5-6` | one call | 65 of 65 | 0 of 37 | $2.10 |
+| `claude-opus-5-6` | two calls | 67 of 67 | 0 of 30 | $5.84 |
+| `claude-haiku-5-5` | one call | 108 of 108 | 0 of 54 | $0.12 |
+| `claude-haiku-5-5` | two calls | 107 of 108 | 17 of 54 | $0.42 |
+
+The smaller model ran three times on each spec. The larger one ran once on each, and a second and
+third time on about half of them, because the account reached its usage limit.
+
+- One call that sees both found each gap, and it rejected no whole spec. So the skill asks for that.
+- The two calls cost about three times as much and found no gap that one call missed. The second model
+  has to guess what the description leaves out. At least 6 of the 17 rejections say that `α : Type`
+  leaves out higher universes, and 5 are about the type of the numbers. At least two argue that the
+  spec is faithful and then answer no.
+- The paper reports a gain in macro recall for the split on Lean, from 79.7 to 87.9. Its abstract says that the gain
+  shrinks to within a point for the strongest judge, against one call with the same instructions. That
+  fits this result. The prompts here are not those of the paper, which also list the rewrites that
+  keep a meaning.
+- The gaps here are planted in small specs with one property each, so they are easier than those in
+  long specs. One call leaves no room for a better score.
+- Three of the 17 rejections concern `rs-sqrt`. Its requirement ends with "computed without
+  overflow", and a strict reader can ask the spec to state that too.
+- The runs do not measure whether the agent that wrote a spec finds its own gaps.
+
+- Martin Amster, One An et al., "claimcheck: Measuring and Improving Specification Faithfulness",
+  https://arxiv.org/abs/2610.17358.
+
 ## Protocols of TLAPS-Bench
 
 `protocols.py` measures what formal proves about ten TLA+ specifications, alone and with an agent.

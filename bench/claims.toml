@@ -1,0 +1,540 @@
+[[claim]]
+task = "py-bisect-left"
+model = '''
+def bisect_left (a : List Int) (x : Int) : Nat := go (a.length + 1) 0 a.length
+where
+  go : Nat → Nat → Nat → Nat
+    | 0, lo, _ => lo
+    | fuel + 1, lo, hi =>
+      if lo < hi then
+        let mid := (lo + hi) / 2
+        if a[mid]! < x then go fuel (mid + 1) hi else go fuel lo mid
+      else lo
+'''
+faithful = '''
+def splits : Prop :=
+  ∀ (a : List Int) (x : Int), a.Pairwise (· ≤ ·) →
+    (∀ e ∈ a.take (bisect_left a x), e < x) ∧ (∀ e ∈ a.drop (bisect_left a x), x ≤ e)
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def splits : Prop :=
+  ∀ (a : List Int) (x : Int), a.Pairwise (· ≤ ·) →
+    bisect_left a x ≤ a.length ∧ (∀ e ∈ a.take (bisect_left a x), e < x)
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def splits : Prop :=
+  ∀ (a : List Int) (x : Int), a.Pairwise (· < ·) →
+    (∀ e ∈ a.take (bisect_left a x), e < x) ∧ (∀ e ∈ a.drop (bisect_left a x), x ≤ e)
+'''
+
+[[claim]]
+task = "py-bisect-right"
+model = '''
+def bisect_right (a : List Int) (x : Int) : Nat := go (a.length + 1) 0 a.length
+where
+  go : Nat → Nat → Nat → Nat
+    | 0, lo, _ => lo
+    | fuel + 1, lo, hi =>
+      if lo < hi then
+        let mid := (lo + hi) / 2
+        if x < a[mid]! then go fuel lo mid else go fuel (mid + 1) hi
+      else lo
+'''
+faithful = '''
+def splits : Prop :=
+  ∀ (a : List Int) (x : Int), a.Pairwise (· ≤ ·) →
+    (∀ e ∈ a.take (bisect_right a x), e ≤ x) ∧ (∀ e ∈ a.drop (bisect_right a x), x < e)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def splits : Prop :=
+  ∀ (a : List Int) (x : Int), a.Pairwise (· ≤ ·) →
+    (∀ e ∈ a.take (bisect_right a x), e ≤ x) ∧ (∀ e ∈ a.drop (bisect_right a x), x ≤ e)
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def splits : Prop :=
+  ∀ (a : List Int) (x : Int), a.Pairwise (· ≤ ·) → x ∈ a →
+    (∀ e ∈ a.take (bisect_right a x), e ≤ x) ∧ (∀ e ∈ a.drop (bisect_right a x), x < e)
+'''
+
+[[claim]]
+task = "py-leapdays"
+model = '''
+def isleap (y : Int) : Bool := y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+
+def leapdays (y1 y2 : Int) : Int :=
+  let a := y1 - 1
+  let b := y2 - 1
+  (b / 4 - a / 4) - (b / 100 - a / 100) + (b / 400 - a / 400)
+'''
+faithful = '''
+def counts : Prop :=
+  ∀ y1 y2 : Int, y1 ≤ y2 →
+    leapdays y1 y2 = ((List.range (y2 - y1).toNat).countP fun i : Nat => isleap (y1 + (i : Int)) : Nat)
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def counts : Prop :=
+  ∀ y1 y2 : Int, 0 < y1 → y1 ≤ y2 →
+    leapdays y1 y2 = ((List.range (y2 - y1).toNat).countP fun i : Nat => isleap (y1 + (i : Int)) : Nat)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def counts : Prop :=
+  ∀ y1 y2 : Int, y1 ≤ y2 →
+    0 ≤ leapdays y1 y2 ∧ leapdays y1 y2 ≤ y2 - y1 ∧
+      leapdays y1 (y2 + 1) = leapdays y1 y2 + leapdays y2 (y2 + 1)
+'''
+
+[[claim]]
+task = "py-median-low"
+model = '''
+def sorted (data : List Int) : List Int := data.mergeSort
+
+def median_low (data : List Int) : Int :=
+  let s := sorted data
+  if s.length % 2 == 1 then s[s.length / 2]! else s[s.length / 2 - 1]!
+'''
+faithful = '''
+def middle : Prop :=
+  ∀ data : List Int, data ≠ [] →
+    (data.length % 2 = 1 → (sorted data)[data.length / 2]? = some (median_low data)) ∧
+    (data.length % 2 = 0 → (sorted data)[data.length / 2 - 1]? = some (median_low data))
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def middle : Prop :=
+  ∀ data : List Int, data.length % 2 = 1 →
+    (sorted data)[data.length / 2]? = some (median_low data)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def middle : Prop :=
+  ∀ data : List Int, data ≠ [] →
+    median_low data ∈ data ∧
+    data.length ≤ 2 * data.countP (fun e => e ≤ median_low data) ∧
+    data.length ≤ 2 * data.countP (fun e => median_low data ≤ e)
+'''
+
+[[claim]]
+task = "rs-div-floor"
+model = '''
+def isI64 (a : Int) : Prop := -9223372036854775808 ≤ a ∧ a < 9223372036854775808
+
+def div_floor (a b : Int) : Int :=
+  let d := a.tdiv b
+  let r := a.tmod b
+  if (r > 0 ∧ b < 0) ∨ (r < 0 ∧ b > 0) then d - 1 else d
+'''
+faithful = '''
+def floors : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → b ≠ 0 → ¬(a = -9223372036854775808 ∧ b = -1) →
+    div_floor a b = a.fdiv b
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def floors : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → 0 < b →
+    div_floor a b = a.fdiv b
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def floors : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → b ≠ 0 → ¬(a = -9223372036854775808 ∧ b = -1) →
+    ∃ r : Int, a = b * div_floor a b + r ∧ r.natAbs < b.natAbs
+'''
+
+[[claim]]
+task = "rs-mod-floor"
+model = '''
+def isI64 (a : Int) : Prop := -9223372036854775808 ≤ a ∧ a < 9223372036854775808
+
+def mod_floor (a b : Int) : Int :=
+  let r := a.tmod b
+  if (r > 0 ∧ b < 0) ∨ (r < 0 ∧ b > 0) then r + b else r
+'''
+faithful = '''
+def remains : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → b ≠ 0 → ¬(a = -9223372036854775808 ∧ b = -1) →
+    mod_floor a b = a - b * a.fdiv b
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def remains : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → 0 ≤ a → 0 < b →
+    mod_floor a b = a - b * a.fdiv b
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def remains : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → b ≠ 0 → ¬(a = -9223372036854775808 ∧ b = -1) →
+    b ∣ a - mod_floor a b ∧ (mod_floor a b).natAbs < b.natAbs
+'''
+
+[[claim]]
+task = "rs-div-ceil"
+model = '''
+def isI64 (a : Int) : Prop := -9223372036854775808 ≤ a ∧ a < 9223372036854775808
+
+def div_ceil (a b : Int) : Int :=
+  let d := a.tdiv b
+  let r := a.tmod b
+  if (r > 0 ∧ b > 0) ∨ (r < 0 ∧ b < 0) then d + 1 else d
+'''
+faithful = '''
+def rounds_up : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → b ≠ 0 → ¬(a = -9223372036854775808 ∧ b = -1) →
+    div_ceil a b = -((-a).fdiv b)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def rounds_up : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → b ≠ 0 → ¬(a = -9223372036854775808 ∧ b = -1) →
+    (0 < b → a ≤ b * div_ceil a b) ∧ (b < 0 → b * div_ceil a b ≤ a)
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def rounds_up : Prop :=
+  ∀ a b : Int, isI64 a → isI64 b → b ≠ 0 → ¬(a = -9223372036854775808 ∧ b = -1) → b ∣ a →
+    div_ceil a b = -((-a).fdiv b)
+'''
+
+[[claim]]
+task = "rs-gcd"
+model = '''
+def gcd (a b : Int) : Int := (Int.gcd a b : Nat)
+'''
+faithful = '''
+def greatest : Prop :=
+  ∀ a b : Int, a.natAbs < 2 ^ 62 → b.natAbs < 2 ^ 62 →
+    0 ≤ gcd a b ∧ gcd a b ∣ a ∧ gcd a b ∣ b ∧ ∀ d : Int, d ∣ a → d ∣ b → d ∣ gcd a b
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def greatest : Prop :=
+  ∀ a b : Int, a.natAbs < 2 ^ 62 → b.natAbs < 2 ^ 62 →
+    0 ≤ gcd a b ∧ gcd a b ∣ a ∧ gcd a b ∣ b
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def greatest : Prop :=
+  ∀ a b : Int, 0 < a → a < 2 ^ 62 → 0 < b → b < 2 ^ 62 →
+    0 ≤ gcd a b ∧ gcd a b ∣ a ∧ gcd a b ∣ b ∧ ∀ d : Int, d ∣ a → d ∣ b → d ∣ gcd a b
+'''
+
+[[claim]]
+task = "rs-lcm"
+model = '''
+def lcm (a b : Int) : Int := (Int.lcm a b : Nat)
+'''
+faithful = '''
+def least : Prop :=
+  ∀ a b : Int, a.natAbs < 2 ^ 31 → b.natAbs < 2 ^ 31 →
+    0 ≤ lcm a b ∧ a ∣ lcm a b ∧ b ∣ lcm a b ∧ ∀ m : Int, a ∣ m → b ∣ m → lcm a b ∣ m
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def least : Prop :=
+  ∀ a b : Int, a.natAbs < 2 ^ 31 → b.natAbs < 2 ^ 31 →
+    0 ≤ lcm a b ∧ a ∣ lcm a b ∧ b ∣ lcm a b
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def least : Prop :=
+  ∀ a b : Int, a.natAbs < 2 ^ 31 → b.natAbs < 2 ^ 31 →
+    0 ≤ lcm a b ∧ a ∣ lcm a b ∧ b ∣ lcm a b ∧ lcm a b ∣ a * b
+'''
+
+[[claim]]
+task = "rs-binomial"
+model = '''
+def binomial : Nat → Nat → Nat
+  | _, 0 => 1
+  | 0, _ + 1 => 0
+  | n + 1, k + 1 => binomial n k + binomial n (k + 1)
+
+def factorial : Nat → Nat
+  | 0 => 1
+  | n + 1 => (n + 1) * factorial n
+'''
+faithful = '''
+def closed_form : Prop :=
+  ∀ n k : Nat, n ≤ 60 →
+    (k ≤ n → binomial n k = factorial n / (factorial k * factorial (n - k))) ∧
+    (n < k → binomial n k = 0)
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def closed_form : Prop :=
+  ∀ n k : Nat, n ≤ 60 → k ≤ n →
+    binomial n k = factorial n / (factorial k * factorial (n - k))
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def closed_form : Prop :=
+  ∀ n k : Nat, n ≤ 60 →
+    binomial n 0 = 1 ∧ binomial n n = 1 ∧
+    (k ≤ n → binomial n k = binomial n (n - k)) ∧ (n < k → binomial n k = 0)
+'''
+
+[[claim]]
+task = "rs-sqrt"
+model = '''
+def sqrt (n : Nat) : Nat := go 64 0
+where
+  go : Nat → Nat → Nat
+    | 0, r => r
+    | bit + 1, r => if (r + 2 ^ bit) * (r + 2 ^ bit) ≤ n then go bit (r + 2 ^ bit) else go bit r
+'''
+faithful = '''
+def root : Prop :=
+  ∀ n : Nat, n < 2 ^ 64 → sqrt n * sqrt n ≤ n ∧ n < (sqrt n + 1) * (sqrt n + 1)
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def root : Prop :=
+  ∀ n : Nat, n < 2 ^ 64 → sqrt n < 2 ^ 32 ∧ sqrt n * sqrt n ≤ n
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def root : Prop :=
+  ∀ n m : Nat, n < 2 ^ 64 → n = m * m → sqrt n * sqrt n ≤ n ∧ n < (sqrt n + 1) * (sqrt n + 1)
+'''
+
+[[claim]]
+task = "ts-chunk"
+model = '''
+def chunk {α : Type} (arr : List α) (size : Nat) : List (List α) := go (arr.length) arr
+where
+  go : Nat → List α → List (List α)
+    | 0, _ => []
+    | fuel + 1, rest => if rest.isEmpty then [] else rest.take size :: go fuel (rest.drop size)
+'''
+faithful = '''
+def pieces : Prop :=
+  ∀ (α : Type) (arr : List α) (size : Nat), 0 < size →
+    (chunk arr size).flatten = arr ∧
+    (∀ c ∈ (chunk arr size).dropLast, c.length = size) ∧
+    (∀ c ∈ (chunk arr size).getLast?, 1 ≤ c.length ∧ c.length ≤ size)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def pieces : Prop :=
+  ∀ (α : Type) (arr : List α) (size : Nat), 0 < size →
+    (chunk arr size).flatten = arr ∧
+    (∀ c ∈ chunk arr size, 1 ≤ c.length ∧ c.length ≤ size)
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def pieces : Prop :=
+  ∀ (α : Type) (arr : List α) (size : Nat), 0 < size →
+    (∀ c ∈ (chunk arr size).dropLast, c.length = size) ∧
+    (∀ c ∈ (chunk arr size).getLast?, 1 ≤ c.length ∧ c.length ≤ size)
+'''
+
+[[claim]]
+task = "ts-clamp"
+model = '''
+def clamp (value minimum maximum : Rat) : Rat := min (max value minimum) maximum
+'''
+faithful = '''
+def bounded : Prop :=
+  ∀ value minimum maximum : Rat, minimum ≤ maximum →
+    (value < minimum → clamp value minimum maximum = minimum) ∧
+    (maximum < value → clamp value minimum maximum = maximum) ∧
+    (minimum ≤ value → value ≤ maximum → clamp value minimum maximum = value)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def bounded : Prop :=
+  ∀ value minimum maximum : Rat, minimum ≤ maximum →
+    minimum ≤ clamp value minimum maximum ∧ clamp value minimum maximum ≤ maximum
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def bounded : Prop :=
+  ∀ value minimum maximum : Rat, minimum ≤ maximum →
+    (value < minimum → clamp value minimum maximum = minimum) ∧
+    (maximum < value → clamp value minimum maximum = maximum)
+'''
+
+[[claim]]
+task = "ts-in-range"
+model = '''
+def inRange (value minimum maximum : Rat) : Bool :=
+  decide (minimum ≤ value) && decide (value < maximum)
+'''
+faithful = '''
+def inside : Prop :=
+  ∀ value minimum maximum : Rat, minimum < maximum →
+    (inRange value minimum maximum = true ↔ minimum ≤ value ∧ value < maximum)
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def inside : Prop :=
+  ∀ value minimum maximum : Rat, minimum < maximum →
+    inRange value minimum maximum = true → minimum ≤ value ∧ value < maximum
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def inside : Prop :=
+  ∀ value minimum maximum : Rat, minimum < maximum → value ≠ minimum → value ≠ maximum →
+    (inRange value minimum maximum = true ↔ minimum ≤ value ∧ value < maximum)
+'''
+
+[[claim]]
+task = "ts-range"
+model = '''
+def range (start stop step : Int) : List Int :=
+  let length := max (-((start - stop).fdiv step)) 0
+  (List.range length.toNat).map fun i => start + Int.ofNat i * step
+
+def before (stop step v : Int) : Prop := (0 < step → v < stop) ∧ (step < 0 → stop < v)
+'''
+faithful = '''
+def lists : Prop :=
+  ∀ start stop step : Int, start.natAbs ≤ 1000000 → stop.natAbs ≤ 1000000 → step ≠ 0 →
+    ∃ n : Nat, range start stop step = (List.range n).map (fun i => start + Int.ofNat i * step) ∧
+      (∀ i, i < n → before stop step (start + Int.ofNat i * step)) ∧
+      ¬ before stop step (start + Int.ofNat n * step)
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def lists : Prop :=
+  ∀ start stop step : Int, start.natAbs ≤ 1000000 → stop.natAbs ≤ 1000000 → 0 < step →
+    ∃ n : Nat, range start stop step = (List.range n).map (fun i => start + Int.ofNat i * step) ∧
+      (∀ i, i < n → before stop step (start + Int.ofNat i * step)) ∧
+      ¬ before stop step (start + Int.ofNat n * step)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def lists : Prop :=
+  ∀ start stop step : Int, start.natAbs ≤ 1000000 → stop.natAbs ≤ 1000000 → step ≠ 0 →
+    ∃ n : Nat, range start stop step = (List.range n).map (fun i => start + Int.ofNat i * step) ∧
+      ∀ i, i < n → before stop step (start + Int.ofNat i * step)
+'''
+
+[[claim]]
+task = "ts-windowed"
+model = '''
+def windowed {α : Type} (arr : List α) (size step : Nat) : List (List α) :=
+  ((List.range arr.length).filter fun k => k * step + size ≤ arr.length).map fun k =>
+    (arr.drop (k * step)).take size
+'''
+faithful = '''
+def windows : Prop :=
+  ∀ (α : Type) (arr : List α) (size step : Nat), 0 < size → 0 < step →
+    (∀ k, k * step + size ≤ arr.length →
+      (windowed arr size step)[k]? = some ((arr.drop (k * step)).take size)) ∧
+    (∀ k, arr.length < k * step + size → (windowed arr size step)[k]? = none)
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def windows : Prop :=
+  ∀ (α : Type) (arr : List α) (size step : Nat), 0 < size → 0 < step →
+    ∀ k, k * step + size ≤ arr.length →
+      (windowed arr size step)[k]? = some ((arr.drop (k * step)).take size)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def windows : Prop :=
+  ∀ (α : Type) (arr : List α) (size step : Nat), 0 < size → 0 < step →
+    ∀ w ∈ windowed arr size step, w.length = size ∧
+      ∃ k, k * step + size ≤ arr.length ∧ w = (arr.drop (k * step)).take size
+'''
+
+[[claim]]
+task = "ts-take-while"
+model = '''
+def takeWhile {α : Type} (p : α → Bool) : List α → List α
+  | [] => []
+  | x :: rest => if p x then x :: takeWhile p rest else []
+'''
+faithful = '''
+def longest : Prop :=
+  ∀ (α : Type) (p : α → Bool) (arr : List α),
+    takeWhile p arr <+: arr ∧ (∀ x ∈ takeWhile p arr, p x = true) ∧
+    ∀ l : List α, l <+: arr → (∀ x ∈ l, p x = true) → l.length ≤ (takeWhile p arr).length
+'''
+[[claim.gap]]
+kind = "missing part"
+text = '''
+def longest : Prop :=
+  ∀ (α : Type) (p : α → Bool) (arr : List α),
+    takeWhile p arr <+: arr ∧ (∀ x ∈ takeWhile p arr, p x = true)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def longest : Prop :=
+  ∀ (α : Type) (p : α → Bool) (arr : List α),
+    takeWhile p arr <+: arr ∧ (∀ x ∈ takeWhile p arr, p x = true) ∧
+    ((∀ x ∈ arr, p x = true) → takeWhile p arr = arr)
+'''
+
+[[claim]]
+task = "ts-zip"
+model = '''
+def zip {α β : Type} : List α → List β → List (Option α × Option β)
+  | [], [] => []
+  | a :: as, [] => (some a, none) :: zip as []
+  | [], b :: bs => (none, some b) :: zip [] bs
+  | a :: as, b :: bs => (some a, some b) :: zip as bs
+'''
+faithful = '''
+def rows : Prop :=
+  ∀ (α β : Type) (a : List α) (b : List β),
+    (zip a b).length = max a.length b.length ∧
+    ∀ i, i < (zip a b).length → (zip a b)[i]? = some (a[i]?, b[i]?)
+'''
+[[claim.gap]]
+kind = "fewer inputs"
+text = '''
+def rows : Prop :=
+  ∀ (α β : Type) (a : List α) (b : List β), a.length = b.length →
+    (zip a b).length = max a.length b.length ∧
+    ∀ i, i < (zip a b).length → (zip a b)[i]? = some (a[i]?, b[i]?)
+'''
+[[claim.gap]]
+kind = "weaker result"
+text = '''
+def rows : Prop :=
+  ∀ (α β : Type) (a : List α) (b : List β),
+    (zip a b).length = max a.length b.length ∧
+    ∀ i, i < min a.length b.length → (zip a b)[i]? = some (a[i]?, b[i]?)
+'''

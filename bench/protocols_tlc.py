@@ -157,7 +157,7 @@ Done == PrintT(<<"LEVELS", [i \\in 1..300 |-> TLCGet(100 + i)]>>)
         ["java", "-cp", str(jar), "tlc2.TLC", "-workers", "1", "-config", "Count.cfg", "Count.tla"],
         cwd=folder, capture_output=True, text=True,
     ).stdout
-    found = re.search(r'"LEVELS",\s*<<(.*?)>>', output, re.S)
+    found = re.search(r'"LEVELS",\s*<<(.*?)>>', output, re.DOTALL)
     if found is None or "Error:" in output:
         sys.exit(f"{name}: TLC failed\n{output[-2000:]}")
     counts = [int(count) for count in found[1].split(",")]
