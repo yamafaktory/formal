@@ -288,9 +288,9 @@ third time on about half of them, because the account reached its usage limit.
 ## Protocols of TLAPS-Bench
 
 `protocols.py` measures what formal proves about ten TLA+ specifications and about
-etcd's full Raft, alone and with an agent.
+the full Raft of etcd and of HashiCorp, alone and with an agent.
 [`protocols/README.md`](protocols/README.md) holds the results and the commands. `protocols_raft_tlc.py`
-compares the model of etcd's full Raft with TLC.
+compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` that of HashiCorp's.
 
 ## The script's own tests
 

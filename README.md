@@ -1202,10 +1202,10 @@ table says what their documentation and papers said on 22 December 2026, for Vei
 | Supporting invariants | found by its own learner, or written by you | found by `#updr`, or written by you | found by Veil with `--synthesize-invariant`, or written by you |
 | Liveness | checked on every reachable state. Small machines are proved without help, others by your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
 | What a proof trusts | Lean's kernel. A second kernel also replays each proof that your agent sends | the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone | the solver for an inductive invariant. A proof file may rest on Lean's standard axioms alone, unless `--trust-smt` allows the solver. Quint's parser and its translation are trusted too |
-| Published results | the machines below, the safety of etcd's full Raft specification, and ten smaller specifications of TLAPS-Bench, for any number of nodes. An agent wrote the proof of Raft | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of etcd's full Raft specification is one of the 92 | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
+| Published results | the machines below, the safety of two full Raft specifications, etcd's and HashiCorp's, and ten smaller specifications of TLAPS-Bench, for any number of nodes. An agent wrote both proofs of Raft | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. Both Raft specifications are among them | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
 | Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |
 
-InVeil covers far more specifications: all 92 tasks, where **formal** has shown eleven specifications.
+InVeil covers far more specifications: all 92 tasks, where **formal** has shown twelve specifications.
 **formal** trusts no solver, and it holds a model to traces that a real system records.
 
 - Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
@@ -1234,13 +1234,16 @@ them. Each model reaches as many states as TLC finds at each depth of the same s
 
 These ten do not compare **formal** with InVeil, which reports results on the whole benchmark.
 
-One larger specification can be set side by side: etcd's full Raft, with its eight safety properties.
-Alone, **formal** proves none of them. An agent with **formal** proved all eight, in each of two runs.
+Two larger specifications can be set side by side: the full Raft of etcd, with eight safety properties,
+and that of HashiCorp, with six. Alone, **formal** proves none of them. An agent with **formal** proved
+all of them. The InVeil rows come from [its paper](https://arxiv.org/abs/2612.22330).
 
 | | Agent time | Cost | Main model |
 |---|---|---|---|
-| **formal**, two runs | 41 min and 27 min | $7.43 and $5.44 | Claude Opus 5.6 |
-| InVeil, from [its paper](https://arxiv.org/abs/2612.22330) | 2 h 10 min | $21.48 | Claude Opus 5.5 |
+| etcd's Raft, **formal**, two runs | 41 min and 27 min | $7.43 and $5.44 | Claude Opus 5.6 |
+| etcd's Raft, InVeil | 2 h 10 min | $21.48 | Claude Opus 5.5 |
+| HashiCorp's Raft, **formal**, one run | 27 min | $6.03 | Claude Opus 5.6 |
+| HashiCorp's Raft, InVeil | 2 h 32 min | $42.38 | Claude Opus 5.5 |
 
 The language models and the machines differ, and InVeil's agent had helper agents. So these numbers do
 not say how much of the gap comes from the tools.

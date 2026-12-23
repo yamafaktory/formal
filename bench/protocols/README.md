@@ -116,7 +116,7 @@ uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the 
 To check the assumptions of `Sailfish`, give Lean the model and then the proof:
 `cat bench/protocols/Sailfish.lean bench/protocols/SailfishQuorums.lean | lean --stdin`.
 
-Without `--only`, `kept` also covers `EtcdRaftFull`, and `alone` and `agent` do not. `kept` fails when a
+Without `--only`, `kept` also covers `EtcdRaftFull` and `HashicorpRaft`, and `alone` and `agent` do not. `kept` fails when a
 property has no proof left. Each record names the version of **formal**, the version
 of Claude Code and the commit. The records behind the table do not, because the script did not write
 them yet. `agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
@@ -138,8 +138,9 @@ of the eight. An agent with **formal** proved all of them, in each of two runs:
 | TLAPS harness, from the same paper | 11 h 10 min | $110.55 | Claude Opus 5.5, maximum effort |
 
 The proofs hold for any number of servers. `proofs/EtcdRaftFull/invariant.lean` is the proof of the
-second run, as the agent wrote it. **formal** checks it from an empty cache in 13 to 25 s, which depends
-on what else the laptop does.
+second run, as the agent wrote it. **formal** checks it from an empty cache in 25 s. An
+earlier version of this page said 13 to 25 s. The 13 s came from a setup where **formal** could not search
+for counterexamples.
 
 These numbers do not rank the tools:
 - Our language model is newer than the paper's, so part of the gap can come from it.
@@ -188,7 +189,23 @@ An agent that stops with a property still open is told so, and goes on until its
 model of etcd leaves out: a leader changes the set of voters, one server at a time. A server also saves
 a vote in two steps, a disk can stall, and a leader steps down when its lease ends.
 
-RESULT_PLACEHOLDER
+Alone, **formal** proves none of the six. An agent with **formal** proved all six, in one run from scratch:
+
+| | Agent time | Cost | Main model |
+|---|---|---|---|
+| **formal**, on a laptop | 27 min | $6.03 | Claude Opus 5.6 |
+| InVeil, from table 1 of its paper | 2 h 32 min | $42.38 | Claude Opus 5.5 |
+
+The proofs hold for any number of servers. `proofs/HashicorpRaft/safety.lean` is the proof as the agent
+wrote it. **formal** checks it from an empty cache in 62 s, with the search for counterexamples.
+
+The limits of the comparison for etcd hold here too: a newer language model, another machine, and a
+model that existed before the run. The sandbox does not block the network. We read the agent's commands,
+and none used it. The sandbox also hides our other proofs from the agent.
+
+An earlier run does not count. Its login expired after 17 minutes and $4.00, with one of the six
+properties proved. The agent of the second run started from an empty folder. Between the two runs we
+fixed a fault that let **formal** fill the memory of the laptop on this model.
 
 These parts differ from the TLA+ text, and none changes what the protocol can do:
 - The servers are all numbers, and an action `start` sets the size of the cluster once.
