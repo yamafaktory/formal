@@ -51,7 +51,6 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `CommitRefinesWrong` | one is false, because its simpler machine lets no prepared node abort | formal's own change to `CommitRefines` |
 | `Smokers` | none | after `CigaretteSmokers.tla` of the TLA+ Examples |
 | `DijkstraRing` | none | after `EWD840.tla` of the TLA+ Examples |
-||||||| 0c10d1f
 | `StepHelps` | none. One invariant names `step`, and the other needs it | formal's own |
 | `SoleRefinement` | none. Its one invariant is a refinement that reaches `step` through a definition | formal's own |
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
