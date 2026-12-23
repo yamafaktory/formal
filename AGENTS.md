@@ -430,6 +430,12 @@ puts before the spec as it does a spec import. It is part of formal's trusted ba
 Lean, with its rules proved in the file, and every proof that uses it is checked against it.
 A `Formal.` import formal does not ship is refused.
 
+A type whose constructors take no argument is an enumeration. When the spec takes a function of one
+or quantifies over one (`Machine::listed`), each file that walks the machine starts with
+`LISTED_HELPERS` and the list of its values, which Lean proves complete. From that list Lean
+compares, hashes, prints and decides functions on the type. Other specs get no such text, so their
+keys stay.
+
 A liveness property is a `def <name> : Prop` written as `Temporal.leadsTo init step A p q`
 or `Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, several of them
 joined with `∧`, or `fun _ => True`. `LeanSpec::exploration` checks each one on the graph
@@ -448,8 +454,8 @@ which runs `Temporal.checked` once over the table. Each entry of the table start
 Lean's parser counts the columns of a line again for each record in it. A function on `Fin n` in a
 state is written with `Temporal.row`. `LeanSpec::kernel_equality` compares a structure through its
 fields, because the kernel gets stuck in the equality Lean derives when a field is a function.
-The check of that proof gets 20 ms for each state
-and 1 ms for each state and action, and at most 5 minutes.
+The check of that proof gets 30 ms for each state
+and 10 ms for each state and action, and at most 5 minutes.
 
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
@@ -464,7 +470,7 @@ states that `p` holds for good after some point, on each run from a state where 
 holds, when the run moves while some action can move it (`Temporal.progress`). Such a machine
 needs no `init`, and formal reads its state type from `step`. `LeanSpec::exploration` walks it
 from each state of that type where `initial` holds. `FormalAll` lists those states, for `Bool`,
-`Fin n` and `Fin n → β`. A state where `p` fails refutes the property when it sits on a loop
+`Fin n` and `Fin n → β`. `LISTED_WALK` adds the enumerations of the spec. A state where `p` fails refutes the property when it sits on a loop
 of steps that change the state, or when no step changes it. The refutation gives the start,
 the actions to the loop and the loop. The walk needs a complete list of actions, so Lean proves
 `<Action>.samples` complete before the walk uses it. A property that held becomes a bound only

@@ -95,7 +95,10 @@ use formal_lean::{
         Tag,
         log,
     },
-    run::Captured,
+    run::{
+        Captured,
+        TIMED_OUT,
+    },
     verifier::{
         LeanError,
         LeanResult,
@@ -132,10 +135,10 @@ const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
 const SEPARATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the check of a ranked proof may take for each state it covers.
-const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(20);
+const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(30);
 
 /// How long the check of a ranked proof may take for each state and action it covers.
-const RANKED_CHECK_PER_PAIR: Duration = Duration::from_millis(1);
+const RANKED_CHECK_PER_PAIR: Duration = Duration::from_millis(10);
 
 /// The longest check of a ranked proof.
 const RANKED_CHECK_LIMIT: Duration = Duration::from_mins(5);
@@ -199,7 +202,7 @@ fn lean_answered(alone: &LeanResult) -> bool {
 }
 
 fn of_lean(error: &str) -> bool {
-    error != "timeout" && error != UNAUDITED
+    error != TIMED_OUT && error != UNAUDITED
 }
 
 /// Why `alone`, Lean's verdict on the spec `source` from the file `spec` that reads `text`,
@@ -710,15 +713,17 @@ impl Session {
             );
         for (attempt, timeout) in attempts {
             let key = spec.attempt_key(id, &attempt);
-            if cache.load::<Unproved>(&key).is_some() {
+            if fresh::<Vec<String>>(cache, &key).is_some() {
                 continue;
             }
             let outcome = checker.prove_against(spec, id, &attempt, timeout);
             if outcome.verified() {
                 return Some(outcome);
             }
-            if outcome.line.is_some() {
-                cache.save(&key, &Unproved {});
+            let by_lean = outcome.line.is_some();
+            if by_lean || outcome.error == TIMED_OUT {
+                let found = Vec::<String>::new();
+                kept(cache, &key, Settled { found, by_lean });
             }
         }
         None
@@ -1127,9 +1132,6 @@ fn cached_proof(
     verified(&proved).filter(|found| spec.proved_key(id, &found.lean_code) == proved)
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
-struct Unproved {}
-
 /// What the search found over the properties of a spec.
 #[derive(Debug, Default)]
 pub struct Found {
@@ -1215,7 +1217,7 @@ pub enum NoAnswer {
 impl NoAnswer {
     fn of(result: &LeanResult) -> Self {
         let named = |data: &str| result.errors.iter().any(|error| error.data == data);
-        if named("timeout") {
+        if named(TIMED_OUT) {
             return Self::Time;
         }
         if named(UNAUDITED) {

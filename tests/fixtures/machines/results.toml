@@ -208,9 +208,15 @@ refuted = []
 open = []
 survives = []
 
+[FairTape]
+proved = ["arrives"]
+refuted = []
+open = []
+survives = []
+
 [FairRows]
 proved = ["lit"]
-refuted = []
+refuted = ["dim"]
 open = []
 survives = []
 
