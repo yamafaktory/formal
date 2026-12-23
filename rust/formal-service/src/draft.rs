@@ -9,6 +9,7 @@ use formal_core::{
     lean_text::blank_comments,
 };
 use formal_lean::{
+    audit::leaves_an_in_open,
     run::TIMED_OUT,
     verifier::{
         LeanError,
@@ -52,7 +53,7 @@ pub struct Draft {
     pub broken: Vec<Broken>,
     /// What the file takes for granted, in the order of the file.
     pub open: Vec<Open>,
-    /// Whether Lean stopped before the end of the file, at an unclosed comment for example. Then
+    /// Whether Lean stopped before the end of the file, at a missing import for example. Then
     /// nothing has a name.
     pub cut: bool,
 }
@@ -89,6 +90,11 @@ pub fn draft<V: Verifier>(
             "a draft and its spec cannot name the option `warn.sorry`, because Lean's warning says \
              what is still open"
                 .to_string(),
+        ));
+    }
+    if leaves_an_in_open(&blank) {
+        return Err(Undrafted::Unanswered(
+            "the file ends in `... in`, which waits for one more command".to_string(),
         ));
     }
     let composed = spec.draft(&blank);

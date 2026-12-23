@@ -1232,7 +1232,7 @@ them. Each model reaches as many states as TLC finds at each depth of the same s
 - The ten include Lamport's distributed lock, a cache coherence protocol and two Byzantine consensus
   protocols. The proofs hold for any number of nodes.
 
-This does not compare **formal** with InVeil, which reports results on the whole benchmark.
+These ten do not compare **formal** with InVeil, which reports results on the whole benchmark.
 
 One larger specification can be set side by side: etcd's full Raft, with its eight safety properties.
 Alone, **formal** proves none of them. An agent with **formal** proved all eight, in each of two runs.

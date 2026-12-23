@@ -917,6 +917,22 @@ fn a_draft_with_an_open_comment_says_that_lean_did_not_read_it_all() {
         "{said}"
     );
     assert!(!said.contains("0 declarations"), "{said}");
+
+    let (said, code) = draft(
+        dir.path(),
+        "import Nope\ntheorem S.p.holds : S.p := rfl\n",
+        &[],
+    );
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("an import that fails"), "{said}");
+
+    let (said, code) = draft(
+        dir.path(),
+        "theorem S.p.holds : S.p := rfl\nopen Nat in\n",
+        &[],
+    );
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("waits for one more command"), "{said}");
 }
 
 #[test]

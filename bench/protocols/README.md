@@ -116,7 +116,8 @@ uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the 
 To check the assumptions of `Sailfish`, give Lean the model and then the proof:
 `cat bench/protocols/Sailfish.lean bench/protocols/SailfishQuorums.lean | lean --stdin`.
 
-`kept` fails when a property has no proof left. Each record names the version of **formal**, the version
+Without `--only`, `kept` also covers `EtcdRaftFull`, and `alone` and `agent` do not. `kept` fails when a
+property has no proof left. Each record names the version of **formal**, the version
 of Claude Code and the commit. The records behind the table do not, because the script did not write
 them yet. `agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
 [the other benchmark](../README.md) describes. The count needs Java and a clone of TLAPS-Bench. We
@@ -125,7 +126,8 @@ used commit `0f56adfcfd21fa314432ddb4246bceb46e6ff935` and TLC 1.8.0.
 ## The full Raft of etcd
 
 `EtcdRaftFull.lean` is the first large specification. It is not one of the ten. The model states the
-eight safety properties. It leaves out the ninth theorem, `CommitLiveness`. Alone, **formal** proves none
+eight safety properties. It leaves out the ninth theorem, `CommitLiveness`, and so does the result of
+the paper below. Alone, **formal** proves none
 of the eight. An agent with **formal** proved all of them, in each of two runs:
 
 | | Agent time | Cost | Main model |
@@ -136,17 +138,19 @@ of the eight. An agent with **formal** proved all of them, in each of two runs:
 | TLAPS harness, from the same paper | 11 h 10 min | $110.55 | Claude Opus 5.5, maximum effort |
 
 The proofs hold for any number of servers. `proofs/EtcdRaftFull/invariant.lean` is the proof of the
-second run, as the agent wrote it. **formal** checks it from an empty cache in 25 s.
+second run, as the agent wrote it. **formal** checks it from an empty cache in 13 s.
 
 These numbers do not rank the tools:
-- Our model is newer than the paper's, so part of the gap can come from the model.
+- Our language model is newer than the paper's, so part of the gap can come from it.
 - The machines differ: a laptop here, a server with 128 GiB of memory in the paper.
-- We ran the agent twice. The second run had `formal check --draft` and one sentence less in its prompt.
-  Two runs do not show how much of the gain comes from that.
+- We ran the agent twice. The second run had `formal check --draft`, and a prompt and a guide that no
+  longer ask for one file for each property. Two runs do not show how much of the gain comes from that.
 - The Lean model existed before the runs. As we read the paper, its Veil models did too.
 - The proofs are about the model, not about etcd's code.
 - **formal** gives no random runs on this model, so the agent wrote its own simulator in both runs.
-- The agent's commands used no network but **formal**'s own local server, in the first run. The model may know proofs of Raft.
+- The sandbox does not block the network, and InVeil's does. We read the commands of both runs. None used
+  the network, except for **formal**'s own local server in the first run. The language model may know
+  proofs of Raft.
 
 The paper is by Yueyang Feng et al., "Efficient Multi-modal Verification of Distributed Protocols",
 https://arxiv.org/abs/2612.22330. [Issue 225](https://github.com/yamafaktory/formal/issues/225) holds the
