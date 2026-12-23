@@ -49,6 +49,10 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `NamedKinds` | one is false. Its state holds functions on `Bool`, on the actions and on an enumeration with a wide value | formal's own |
 | `CommitRefines` | none. Its one invariant says that two-phase commit refines transaction commit | after `TwoPhase.tla` and `TCommit.tla` of the TLA+ Examples |
 | `CommitRefinesWrong` | one is false, because its simpler machine lets no prepared node abort | formal's own change to `CommitRefines` |
+| `Smokers` | none | after `CigaretteSmokers.tla` of the TLA+ Examples |
+| `DijkstraRing` | none | after `EWD840.tla` of the TLA+ Examples |
+| `DijkstraMarks` | none. It is `DijkstraRing`, with an abbreviation for the type of a function | formal's own change to `DijkstraRing` |
+| `LearnedCondition` | none. Its one invariant names `step`, and needs itself and learned invariants | formal's own |
 | `StepHelps` | none. One invariant names `step`, and the other needs it | formal's own |
 | `SoleRefinement` | none. Its one invariant is a refinement that reaches `step` through a definition | formal's own |
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
@@ -91,6 +95,11 @@ Papers:
   "Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language
   Models", https://arxiv.org/abs/2605.24619. It reports results for Endive, IC3PO, SWISS, DistAI
   and its own tool on the Endive protocols.
+- Edsger W. Dijkstra, W. H. J. Feijen and A. J. M. van Gasteren, "Derivation of a termination
+  detection algorithm for distributed computations", Information Processing Letters 16(5), 1983,
+  https://doi.org/10.1016/0020-0190(83)90092-3. We know of no arXiv version.
+- Aman Goel and Karem A. Sakallah, "Towards an Automatic Proof of Lamport's Paxos",
+  https://arxiv.org/abs/2108.08796. It learns invariants over ordered values.
 - DistAI: Jianan Yao, Runzhou Tao, Ronghui Gu, Jason Nieh, Suman Jana and Gabriel Ryan,
   "DistAI: Data-Driven Automated Invariant Learning for Distributed Protocols", OSDI 2021,
   https://www.usenix.org/conference/osdi21/presentation/yao. formal's learner takes its

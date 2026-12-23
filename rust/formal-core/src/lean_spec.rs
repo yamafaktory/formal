@@ -1112,6 +1112,8 @@ pub struct Machine {
     /// Each invariant whose text names `step`: a condition on the next step, such as the one of a
     /// refinement. formal proves it from the other invariants, before and after that step.
     pub conditions: Vec<String>,
+    /// The conditions that formal proves from the other invariants, and not by induction alone.
+    pub following: Vec<String>,
     /// The other definitions of the spec that reach `step`.
     pub through: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
@@ -2416,10 +2418,11 @@ fn machine(
         return None;
     }
     let types = captured_in_block(declared_type_pattern(), masked, blocks);
-    let (conditions, through) = reaching_step(masked, namespace)
+    let (conditions, through): (Vec<String>, _) = reaching_step(masked, namespace)
         .into_iter()
         .partition(|name| invariants.contains(name));
     Some(Machine {
+        following: conditions.clone(),
         conditions,
         through,
         invariants,
@@ -2441,18 +2444,21 @@ fn machine(
 }
 
 fn reaching_step(masked: &str, namespace: &str) -> Vec<String> {
+    static DEFINES: OnceLock<Regex> = OnceLock::new();
+    let defines = pattern(&DEFINES, || format!(r"^\s*{DEFINITION}"));
     let declared: Vec<(String, &str)> = qualified_at(masked, named_declaration_pattern())
         .into_iter()
         .filter_map(|(name, at)| {
             let name = name.strip_prefix(namespace)?.strip_prefix('.')?.to_string();
-            Some((name, declaration(masked, at)))
+            let text = declaration(masked, at);
+            defines.is_match(text).then_some((name, text))
         })
         .collect();
     let mut stepping = vec!["step".to_string()];
     let mut read = 0;
     while let Some(name) = stepping.get(read) {
         let named = Regex::new(&format!(
-            r"(?:^|[^\w.'])(?:(?:_root_\.)?{}\.)?{}(?:[^\w.']|$)",
+            r"(?:^|[^\w.'])(?:(?:_root_\.)?{}\.)?{}(?:[^\w.':\s]|\s+[^:\s]|\s*$)",
             regex::escape(namespace),
             regex::escape(name)
         ))
@@ -4788,12 +4794,13 @@ impl LeanSpec {
             .collect()
     }
 
-    /// The conditions on the next step among the invariants: those whose text reaches `step`.
+    /// The conditions on the next step that follow from the other invariants. At first these are all
+    /// the invariants whose text reaches `step`.
     #[must_use]
     pub fn conditions(&self) -> Vec<&str> {
         self.machine
             .iter()
-            .flat_map(|machine| &machine.conditions)
+            .flat_map(|machine| &machine.following)
             .map(String::as_str)
             .collect()
     }
@@ -4804,7 +4811,7 @@ impl LeanSpec {
         let mut spec = self.clone();
         if let Some(machine) = &mut spec.machine {
             machine
-                .conditions
+                .following
                 .retain(|name| left.contains(&name.as_str()));
         }
         spec
@@ -4813,7 +4820,7 @@ impl LeanSpec {
     fn is_condition(&self, name: &str) -> bool {
         self.machine
             .iter()
-            .flat_map(|machine| &machine.conditions)
+            .flat_map(|machine| &machine.following)
             .any(|condition| condition == name)
     }
 
@@ -5063,28 +5070,26 @@ impl LeanSpec {
         let state = self.state();
         let conditions = !machine.conditions.is_empty();
         let optional = if conditions { maybe(size) } else { "" };
+        let samples = |known: &String| {
+            let samples = if self.sampled.contains(known) {
+                format!("{namespace}.{known}.samples")
+            } else {
+                format!("formal_samples {namespace}.{known}")
+            };
+            format!("{optional}instance : FormalFinite.Samples {namespace}.{known} := ⟨{samples}⟩")
+        };
         lines.extend(
             machine
                 .types
                 .iter()
-                .filter(|known| {
-                    (conditions || *known != declared) && Some(*known) != state.as_ref()
-                })
-                .map(|declared| {
-                    let samples = if self.sampled.contains(declared) {
-                        format!("{namespace}.{declared}.samples")
-                    } else {
-                        format!("formal_samples {namespace}.{declared}")
-                    };
-                    format!(
-                        "{optional}instance : FormalFinite.Samples {namespace}.{declared} := ⟨{samples}⟩"
-                    )
-                }),
+                .filter(|known| *known != declared && Some(*known) != state.as_ref())
+                .map(samples),
         );
         lines.extend(self.deriving(Some(machine), &["Repr"], maybe(size)));
         lines.extend(self.deriving(Some(machine), &["BEq", "Hashable"], optional));
         if conditions {
             lines.extend(self.deriving(Some(machine), &["DecidableEq"], optional));
+            lines.push(samples(declared));
             lines.push("attribute [local instance] FormalFinite.part".to_string());
         }
         Some((lines, action))
@@ -5124,19 +5129,16 @@ impl LeanSpec {
         let namespace = &self.namespace;
         let state = self.state()?;
         let (mut lines, action) = self.instance(size, LEARN_MODULE)?;
-        if wider {
+        let sampler = if wider {
             let at = lines.iter().position(|line| line == OPEN_FINITE)?;
             lines.insert(at + 1, WIDER.to_string());
-            let every = format!("⟨formal_samples {action}⟩");
-            for line in &mut lines {
-                *line = line.replace(&every, &format!("⟨formal_some {action}⟩"));
-            }
-        }
-        let sampler = if wider {
             "formal_some"
         } else {
-            "formal_samples"
+            "formal_listed"
         };
+        for line in &mut lines {
+            *line = line.replace("⟨formal_samples ", &format!("⟨{sampler} "));
+        }
         let types = &self.machine.as_ref()?.types;
         lines.extend(
             types
@@ -7729,6 +7731,13 @@ mod tests {
         assert_eq!(stated("s.step = 0"), Vec::<String>::new());
         assert_eq!(stated("Other.step s = 0"), Vec::<String>::new());
         assert_eq!(stated("step' s = 0"), Vec::<String>::new());
+        let counted = COUNTER
+            .replace("count : Nat", "count : Nat\n  step : Nat")
+            .replace("⟨0⟩", "{ count := 0, step := 0 }");
+        assert_eq!(
+            parse(&counted).expect("it parses").conditions(),
+            Vec::<&str>::new()
+        );
         assert_eq!(
             conditions(
                 "def even' (s : State) : Prop := step s .inc = s\n\ndef even (s : State) : Prop := s.count = 0"
@@ -7785,6 +7794,7 @@ mod tests {
             Some(Machine {
                 invariants: vec!["count_below_three".to_string()],
                 conditions: Vec::new(),
+                following: Vec::new(),
                 through: Vec::new(),
                 types: vec!["Action".to_string(), "State".to_string()],
                 structures: vec!["State".to_string()],
@@ -8664,14 +8674,14 @@ mod tests {
         let plain = spec
             .program(&["count_below_three"], Clauses::Plain)
             .expect("a machine");
-        assert!(!plain.contains(WIDER) && plain.contains("(formal_samples Counter.Action)"));
+        assert!(!plain.contains(WIDER) && plain.contains("(formal_listed Counter.Action)"));
         let wider = spec
             .wider_program(&["count_below_three"])
             .expect("a machine");
         assert_eq!(
             wider
                 .replace(&format!("{WIDER}\n"), "")
-                .replace("formal_some", "formal_samples"),
+                .replace("formal_some", "formal_listed"),
             plain
         );
     }

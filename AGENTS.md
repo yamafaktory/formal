@@ -502,7 +502,7 @@ spec and its lines. A module on Lean's path never holds an axiom: the
 audit trusts each imported module, so a proof could reach the axiom through it.
 An invariant that reaches `step`, itself or through a definition of the spec, is a condition on the
 next step (`Machine::conditions`), such as a refinement. `Session::prove` first proves the invariants
-by plain induction, conditions included, for at most 8 seconds when there is a condition. For the conditions that a step does not keep,
+by plain induction, conditions included. When there is a condition, that proof gets 8 seconds. For the conditions that a step does not keep,
 `LeanSpec::with_conditions` makes a spec where no other invariant assumes them, and
 `LeanSpec::following_theorem` proves them from the others, which hold before and after the step. `formal_condition` opens its
 goal, takes each action apart and says which values a function to an enumeration has.
@@ -534,7 +534,12 @@ helpers it calls. A clause ranges over distinct values of a sort, or over ordere
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
 and `LeanSpec::candidates`, `surviving` and `choosing` build the three files that learn clauses,
 check them on a larger instance and pick those that block bad steps. `Clauses::Existential` adds
-facts such as `∃ w, s.no w = true`, and runs only after the plain clauses fail for every group. `Checker::learned` keeps the
+facts such as `∃ w, s.no w = true`, `∃ w, w ≤ s.tpos ∧ s.black w = true` and `v0 < s.n`, and runs
+only after the plain clauses fail for every group. An action can hold a function: `tables` lists the
+functions of a type, at most 256 of them. `formal_listed` asks Lean whether a type holds a function,
+also behind an abbreviation or a structure, and then takes a sample of its values with
+`formal_some`. When nothing proves a condition within the first minute, the learner tries once more
+with each condition as a plain invariant. `Checker::learned` keeps the
 ones Lean proves together with the invariant, and `LeanSpec::with_learned` puts them in the proof
 and never in the spec. The learner
 runs as a native program when it can: `LeanSpec::program` is compiled once with Lean's `leanc`, and

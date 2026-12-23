@@ -967,9 +967,11 @@ case. It needs no external solver, and Lean's kernel checks each proof.
 An invariant that is not inductive needs supporting invariants. **formal** learns them: it reads from
 `step` which positions hold the same kind of value, finds the clauses that are true in each
 state a small instance reaches, and picks those that block the bad steps. When those do not
-suffice, it also learns clauses that say that some value satisfies a relation. Lean then
-proves them together with the invariant. A wrong guess therefore costs time, never a wrong
-`✓`. The
+suffice, it also learns clauses that say that some value satisfies a relation. That value can lie at
+or below a field. For termination detection on a ring, **formal** learns the invariant of Dijkstra,
+Feijen and van Gasteren this way: each node above the token is passive, or some node at or below it
+is black, or the token itself is black. Lean then proves the
+clauses together with the invariant. A wrong guess therefore costs time, never a wrong `✓`. The
 learned invariants are part of the proof, and **formal** prints them on the run that learns them.
 A check starts no new learning after one minute. An unsettled search is tried again after an
 hour.
@@ -979,6 +981,14 @@ compiler that Lean ships, so the learner needs no extra install. The program run
 in the sandbox, or outside it on a Linux machine without bubblewrap. When a spec
 does not compile, **formal** runs the learner in Lean's interpreter, which is slower. The program
 only guesses clauses. Lean still proves each clause that **formal** uses.
+
+The papers behind these clauses:
+
+- Edsger W. Dijkstra, W. H. J. Feijen and A. J. M. van Gasteren, "Derivation of a termination
+  detection algorithm for distributed computations", Information Processing Letters 16(5), 1983,
+  https://doi.org/10.1016/0020-0190(83)90092-3. We know of no arXiv version.
+- Aman Goel and Karem A. Sakallah, "Towards an Automatic Proof of Lamport's Paxos",
+  https://arxiv.org/abs/2108.08796. It learns invariants over ordered values.
 
 A relation over any number of nodes is a function such as `Nat → Bool`. For an invariant
 that **formal** neither proves nor explores, it searches a small instance of the machine, where
@@ -1199,10 +1209,12 @@ holds a model to traces that a real system records.
 theorems they must satisfy. We chose ten of the smaller ones before any run, and wrote Lean models of
 them. Each model reaches as many states as TLC finds at each depth of the same small instance.
 
-- **formal** alone proves 8 of the 24 properties. One of them says that two-phase commit refines
-  transaction commit.
-- An agent that uses **formal** proved the other 16, in one run for each model. The eight runs took 64
-  to 442 s each, and $3.07 together.
+- **formal** alone proves 11 of the 24 properties. One of them says that two-phase commit refines
+  transaction commit. Another is termination detection on a ring, for which **formal** finds
+  Dijkstra's invariant.
+- An agent that uses **formal** proved the other 13, in one run for each model. The five runs took 158
+  to 442 s each, and $2.41 together.
+- We changed the learner after we saw what it missed on these models.
 - The ten include Lamport's distributed lock, a cache coherence protocol and two Byzantine consensus
   protocols. The proofs hold for any number of nodes.
 
