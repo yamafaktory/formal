@@ -262,6 +262,8 @@ const AUDIT_BUILD_TIMEOUT: Duration = Duration::from_mins(2);
 
 const MOST_PROGRAMS: usize = 16;
 
+const COMPILE_MEGABYTES: usize = 3072;
+
 const STALE_PROGRAM_AGE: Duration = Duration::from_hours(24 * 7);
 
 const PROGRAM: &str = "program-";
@@ -1595,7 +1597,13 @@ impl Runner {
         link.extend(shared_libraries(&libraries));
         let steps: [Vec<OsString>; 3] = [
             vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "ulimit -c 0; exec \"$@\"".into(),
+                "lean".into(),
                 prefix.join("bin/lean").into(),
+                "-DmaxErrors=1".into(),
+                format!("--memory={COMPILE_MEGABYTES}").into(),
                 "-c".into(),
                 at("Program.c").into(),
                 at("Program.lean").into(),

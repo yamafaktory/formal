@@ -3013,6 +3013,21 @@ fn two_models_that_differ_in_the_sign_of_zero_do_not_answer_apart() {
 }
 
 #[test]
+fn the_learner_lists_the_shapes_of_a_wide_state() {
+    let Some(runner) = runner() else { return };
+    let code = "import FormalLearn\nopen FormalLearn\n\
+        def counts (all : Array Shape) := all.map fun h => (h.counts, h.ordered)\n\
+        def listed (list : Array Nat → Array Bool → Nat → Array Shape) (n : Nat) :=\n  \
+        counts (list (Array.replicate n 2) (Array.replicate n false) 5)\n\
+        #eval [1, 4, 6].map fun n => listed shapes n == listed shapesUpTo n\n\
+        #eval [4, 12, 28, 60, 200].map fun n => (listed shapes n).size\n";
+    let result = runner.verify(code, Some(Duration::from_secs(30)));
+    assert!(result.success, "{:?}", result.errors);
+    let expected = ["[true, true, true]", "[66, 91, 29, 61, 201]"];
+    assert_eq!(result.printed(), expected);
+}
+
+#[test]
 fn a_run_ends_when_its_caller_no_longer_needs_the_answer() {
     let Some(runner) = runner() else {
         return;

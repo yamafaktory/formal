@@ -13,7 +13,10 @@ use std::{
         PathBuf,
     },
     process::Command,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use formal_lean::{
@@ -298,6 +301,32 @@ fn a_program_that_does_not_compile_is_none_and_one_that_does_not_end_times_out()
         .compute(endless, "", Duration::from_secs(5), &|| false)
         .expect("it compiles");
     assert!(ran.timed_out && ran.code.is_none(), "{ran:?}");
+}
+
+#[test]
+fn a_program_with_two_errors_ends_at_the_second() {
+    let Some(runner) = native() else { return };
+    let program = "def one : Nat := nonsense\ndef main : IO Unit := nonsense\n\
+                   #eval (IO.sleep 15000 : IO Unit)\n";
+    let limit = Duration::from_mins(2);
+    let first = runner.compute("def main : IO Unit := return\n", "", limit, &|| false);
+    assert!(first.is_some());
+    let started = Instant::now();
+    let ran = runner.compute(program, "", Duration::from_mins(1), &|| false);
+    assert_eq!(ran, None);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_takes_too_much_memory_to_compile_is_none() {
+    let Some(runner) = native() else { return };
+    let greedy = "def grow (n : Nat) : List Nat := Id.run do\n  let mut all := []\n  \
+                  for i in [0:n] do all := i :: all\n  return all\n\n\
+                  #eval (grow 200000000).length\n\ndef main : IO Unit := IO.println \"done\"\n";
+    let ran = runner.compute(greedy, "", Duration::from_mins(1), &|| false);
+    assert_eq!(ran, None);
 }
 
 fn asking(seconds: &str) -> Option<Runner> {

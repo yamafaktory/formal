@@ -41,7 +41,7 @@ MOST_PAUSES = 40
 MOST_PARTS = 30
 WAITED_OUT = (
     r"(hit|reached) your (?!.*spend).*limit|usage limit|rate.?limit|overloaded|API Error: 5\d\d|connection error"
-    r"|unable to connect"
+    r"|unable to connect|OAuth session expired"
 )
 REFUSED_WITHIN = 60
 STOPPED = threading.Event()
