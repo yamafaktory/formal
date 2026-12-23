@@ -757,6 +757,44 @@ const RANKED_ROWS: &str = r#"instance (priority := high) {n : Nat} {β : Type} [
 
 const DECIDED_ROWS: &str = "instance {n : Nat} {β : Type} [DecidableEq β] : DecidableEq (Fin n → β) := Temporal.decideRows";
 
+const LISTED_HELPERS: &str = r"namespace FormalListed
+
+class Listed (κ : Type) where
+  values : List κ
+  complete : ∀ k, k ∈ values
+
+instance {κ β : Type} [Listed κ] [DecidableEq β] : DecidableEq (κ → β) := fun f g =>
+  decidable_of_iff (∀ k ∈ Listed.values, f k = g k)
+    ⟨fun h => funext fun k => h k (Listed.complete k), fun h _ _ => h ▸ rfl⟩
+
+instance {κ : Type} [Listed κ] {p : κ → Prop} [DecidablePred p] : Decidable (∀ k, p k) :=
+  decidable_of_iff (∀ k ∈ Listed.values, p k) ⟨fun h k => h k (Listed.complete k), fun h k _ => h k⟩
+
+instance {κ : Type} [Listed κ] {p : κ → Prop} [DecidablePred p] : Decidable (∃ k, p k) :=
+  decidable_of_iff (∃ k ∈ Listed.values, p k)
+    ⟨fun ⟨k, _, h⟩ => ⟨k, h⟩, fun ⟨k, h⟩ => ⟨k, Listed.complete k, h⟩⟩
+
+end FormalListed";
+
+const LISTED_WALK: &str = r#"namespace FormalListed
+
+instance {κ β : Type} [Listed κ] [Hashable β] : Hashable (κ → β) :=
+  ⟨fun f => hash (Listed.values.map f)⟩
+
+instance {κ β : Type} [Listed κ] [Repr κ] [Repr β] : Repr (κ → β) :=
+  ⟨fun f _ => "(fun " ++ " ".intercalate
+    (Listed.values.map fun k => s!"| {reprStr k} => {(repr (f k)).pretty 1000000000}") ++ ")"⟩
+
+instance {κ : Type} [Listed κ] : FormalAll.All κ :=
+  ⟨(Listed.values : List κ).length, fun _ => Listed.values⟩
+
+instance {κ β : Type} [Listed κ] [DecidableEq κ] [FormalAll.All β] : FormalAll.All (κ → β) :=
+  ⟨FormalAll.All.size β ^ (Listed.values : List κ).length, fun _ =>
+    (FormalAll.tables (FormalAll.All.all ()) (Listed.values : List κ).length).map fun v k =>
+      v[Listed.values.idxOf k]'(List.idxOf_lt_length_of_mem (Listed.complete k))⟩
+
+end FormalListed"#;
+
 const RANK_HELPERS: &str = r#"namespace FormalRank
 
 
@@ -1100,6 +1138,10 @@ pub struct Machine {
     pub computable: bool,
     /// The type of the actions, when the spec names it.
     pub action: Option<String>,
+    /// Each enumeration the walks need, with the list of its values: a type of `types` whose
+    /// constructors take no argument, when the spec takes a function of it, quantifies over it or
+    /// states a stable property, and `Bool` when the spec takes a function of it.
+    pub listed: Vec<(String, String)>,
 }
 
 /// A liveness property the lasso check can refute.
@@ -2150,7 +2192,7 @@ fn captured_in_block(
 
 fn constructors(code: &str, action: &str) -> Option<Vec<String>> {
     let header = Regex::new(&format!(
-        r"(?m)^[ \t]*inductive\s+{}(?:\s+where)?[ \t]*(.*)$",
+        r"(?m)^[ \t]*inductive\s+{}(?:\s*:\s*Type)?(?:\s+where)?[ \t]*(.*)$",
         regex::escape(action)
     ))
     .expect("the pattern is built from literals");
@@ -2261,6 +2303,51 @@ fn depth_pattern() -> &'static Regex {
     })
 }
 
+fn plain_values(masked: &str, declared: &str, namespace: &str) -> Option<String> {
+    let names: Vec<String> = constructors(masked, declared)?
+        .iter()
+        .map(|name| format!("{namespace}.{declared}.{name}"))
+        .collect();
+    Some(format!("[{}]", names.join(", ")))
+}
+
+fn takes_a_function(masked: &str, declared: &str, namespace: &str) -> bool {
+    let name = format!(
+        r"(?:{}\.)?{}",
+        regex::escape(namespace),
+        regex::escape(declared)
+    );
+    Regex::new(&format!(
+        r"(?:^|[^\w.]){name}\s*(?:→|->)|[∀∃][^,∀∃]*:\s*{name}\s*[,)]"
+    ))
+    .expect("the pattern is built from literals")
+    .is_match(masked)
+}
+
+fn listed(masked: &str, types: &[String], every: bool, namespace: &str) -> Vec<(String, String)> {
+    static STEP: OnceLock<Regex> = OnceLock::new();
+    static BOOL: OnceLock<Regex> = OnceLock::new();
+    let step = pattern(&STEP, || {
+        format!(r"{COMMAND_START}{DEFINITION}step\b[^|=]*")
+    });
+    let bool = pattern(&BOOL, || r"(?:^|[^\w.])Bool\s*(?:→|->)".to_string());
+    let read = step.replace_all(masked, "");
+    let flags = bool
+        .is_match(&read)
+        .then(|| ("Bool".to_string(), "[false, true]".to_string()));
+    types
+        .iter()
+        .filter(|declared| every || takes_a_function(&read, declared, namespace))
+        .filter_map(|declared| {
+            Some((
+                format!("{namespace}.{declared}"),
+                plain_values(masked, declared, namespace)?,
+            ))
+        })
+        .chain(flags)
+        .collect()
+}
+
 fn machine(
     masked: &str,
     code: &str,
@@ -2282,14 +2369,8 @@ fn machine(
     let state = regex::escape(&written);
     let action = action_type(masked, blocks, &state, namespace);
     let actions = action.as_ref().and_then(|action| {
-        constructors(masked, action)
-            .map(|names| {
-                let names: Vec<String> = names
-                    .iter()
-                    .map(|name| format!("{namespace}.{action}.{name}"))
-                    .collect();
-                Actions::Constructors(format!("[{}]", names.join(", ")))
-            })
+        plain_values(masked, action, namespace)
+            .map(Actions::Constructors)
             .or_else(|| {
                 (defined.get(format!("{action}.samples").as_str()) == Some(&true))
                     .then(|| Actions::Samples(format!("{namespace}.{action}.samples")))
@@ -2330,6 +2411,7 @@ fn machine(
     let types = captured_in_block(declared_type_pattern(), masked, blocks);
     Some(Machine {
         invariants,
+        listed: listed(masked, &types, !stable.is_empty(), namespace),
         derived: derived(masked, &types, namespace),
         types,
         structures: captured_in_block(plain_structure_pattern(), masked, blocks),
@@ -3861,6 +3943,7 @@ impl LeanSpec {
     /// one on its own.
     fn kernel_equality(&self, machine: &Machine) -> Vec<String> {
         let mut lines = vec![DECIDED_ROWS.to_string()];
+        lines.extend(self.listed_values());
         lines.extend(self.deriving(Some(machine), &["DecidableEq"], ""));
         lines.extend(machine.structures.iter().map(|declared| {
             let path = format!("{}.{declared}", self.namespace);
@@ -4100,11 +4183,34 @@ impl LeanSpec {
     }
 
     fn exploration_instances(&self) -> Vec<String> {
-        self.deriving(
+        let mut lines = self.listed_values();
+        if !lines.is_empty() {
+            lines.push(LISTED_WALK.to_string());
+        }
+        lines.extend(self.deriving(
             self.machine.as_ref(),
             &["Repr", "BEq", "Hashable", "DecidableEq"],
             "",
-        )
+        ));
+        lines
+    }
+
+    fn listed_values(&self) -> Vec<String> {
+        let listed = self.machine.iter().flat_map(|machine| &machine.listed);
+        let instances: Vec<String> = listed
+            .map(|(declared, values)| {
+                format!(
+                    "instance : FormalListed.Listed {declared} := ⟨{values}, by intro k; cases k <;> first | decide | simp⟩"
+                )
+            })
+            .collect();
+        if instances.is_empty() {
+            return instances;
+        }
+        [LISTED_HELPERS.to_string()]
+            .into_iter()
+            .chain(instances)
+            .collect()
     }
 
     fn lasso_of(
@@ -7456,6 +7562,7 @@ mod tests {
                 init: true,
                 computable: true,
                 action: Some("Action".to_string()),
+                listed: Vec::new(),
             })
         );
         assert_eq!(
@@ -8085,6 +8192,34 @@ mod tests {
             braun(&entries, &order),
             "(.node (.node (.node .leaf 3 .leaf) 1 (.node .leaf 5 .leaf)) 0 (.node (.node .leaf 4 .leaf) 2 .leaf))"
         );
+    }
+
+    #[test]
+    fn a_walk_lists_the_values_of_each_type_that_a_function_takes() {
+        let listed = |field: &str, bound: &str| {
+            let source = format!(
+                "namespace Named\n\ninductive Node where\n  | left\n  | right\n\ninductive Box where\n  | full (n : Nat)\n\nstructure State where\n  at_ : {field}\n\ninductive Action where\n  | go\n\ndef step (s : State) : Action → State\n  | .go => s\n\ndef init : State := start\n\ndef good (s : State) : Prop := {bound}\n\nend Named\n"
+            );
+            parse(&source)
+                .expect("it parses")
+                .machine
+                .expect("a machine")
+                .listed
+        };
+        let node = vec![(
+            "Named.Node".to_string(),
+            "[Named.Node.left, Named.Node.right]".to_string(),
+        )];
+        let action = vec![("Named.Action".to_string(), "[Named.Action.go]".to_string())];
+        let flags = vec![("Bool".to_string(), "[false, true]".to_string())];
+        assert_eq!(listed("Node → Bool", "True"), node);
+        assert_eq!(listed("Nat → Named.Node → Bool", "True"), node);
+        assert_eq!(listed("Bool", "∀ a b : Node, a = b"), node);
+        assert_eq!(listed("Node", "True"), []);
+        assert_eq!(listed("Box → Bool", "True"), []);
+        assert_eq!(listed("Action → Bool", "True"), action);
+        assert_eq!(listed("Bool → Nat", "True"), flags);
+        assert_eq!(listed("Bool", "True"), []);
     }
 
     #[test]

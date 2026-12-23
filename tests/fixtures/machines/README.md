@@ -43,6 +43,10 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `FairTape` | none, and the type of one field depends on another field | formal's own |
 | `FairPair` | none, and it declares types with a parameter and a structure in `Prop` | formal's own |
 | `FairRows` | one is false, because it leaves out a fair action. The other needs three, in a state that holds functions | formal's own |
+| `NamedNodes` | one is false. Its nodes are an enumeration, and its state holds a function on them | formal's own |
+| `NamedFlip` | one is false. Its state is a function on an enumeration, and it has no `init` | formal's own |
+| `NamedPhase` | one is false. Its state is a function from one enumeration to another, and it has no `init` | formal's own |
+| `NamedKinds` | one is false. Its state holds functions on `Bool`, on the actions and on an enumeration with a wide value | formal's own |
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
 

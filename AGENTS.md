@@ -430,6 +430,13 @@ puts before the spec as it does a spec import. It is part of formal's trusted ba
 Lean, with its rules proved in the file, and every proof that uses it is checked against it.
 A `Formal.` import formal does not ship is refused.
 
+A type whose constructors take no argument is an enumeration. When the spec takes a function of one,
+quantifies over one or states a stable property (`Machine::listed`), each file that walks the machine starts with
+`LISTED_HELPERS` and the list of its values, which Lean proves complete. From that list Lean
+compares, hashes, prints and decides functions on the type. A function of `Bool` gets the same. An
+enumeration of an imported spec does not. Other specs get no such text, so their
+keys stay.
+
 A liveness property is a `def <name> : Prop` written as `Temporal.leadsTo init step A p q`
 or `Temporal.eventually init step A q`, where `A` is `Temporal.fair a`, several of them
 joined with `∧`, or `fun _ => True`. `LeanSpec::exploration` checks each one on the graph
@@ -464,7 +471,7 @@ states that `p` holds for good after some point, on each run from a state where 
 holds, when the run moves while some action can move it (`Temporal.progress`). Such a machine
 needs no `init`, and formal reads its state type from `step`. `LeanSpec::exploration` walks it
 from each state of that type where `initial` holds. `FormalAll` lists those states, for `Bool`,
-`Fin n` and `Fin n → β`. A state where `p` fails refutes the property when it sits on a loop
+`Fin n` and `Fin n → β`. `LISTED_WALK` adds the enumerations of the spec. A state where `p` fails refutes the property when it sits on a loop
 of steps that change the state, or when no step changes it. The refutation gives the start,
 the actions to the loop and the loop. The walk needs a complete list of actions, so Lean proves
 `<Action>.samples` complete before the walk uses it. A property that held becomes a bound only

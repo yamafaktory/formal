@@ -887,6 +887,8 @@ The library proves its own rules:
 - `Temporal.leadsTo_of_checked` takes a table that the function `Temporal.checked` accepts. Each
   entry also names its helpful action, so the rule covers several fair actions. The kernel goes
   over the table once. `Temporal.row` writes a function on `Fin n` as the list of its values.
+  A function on an enumeration is written as a `fun` with one case for each constructor. The walk
+  does not know an enumeration that comes from an imported spec.
 - `Temporal.leadsTo_of_everywhere` gives `leadsTo p q` from `leadsTo (fun _ => True) q`.
 - `Temporal.leadsTo_trans` chains two `leadsTo`. `Temporal.leadsTo_or` joins two that
   reach the same `q`, and `Temporal.leadsTo_of_imp` gives `leadsTo p q` when `p` implies `q`.
@@ -921,7 +923,8 @@ def stab : Prop := Temporal.stable (fun _ => True) step unique
 ```
 
 **formal** walks the machine from each state where `initial` holds. It lists those states when the
-state is `Bool`, `Fin n` or `Fin n → β`, and gives no answer for another type. The walk needs
+state is `Bool`, `Fin n`, an enumeration of the spec, or a function from `Fin n` or an enumeration to
+such a type. It gives no answer for another type. The walk needs
 every action, so Lean proves `<Action>.samples` complete first. A state where `p` fails refutes
 the property when it lies on a loop of steps that change the state, or when no step changes it.
 The refutation names the start, the actions to the loop and the loop. A property that held
@@ -994,7 +997,8 @@ or reaches `q`, and an action that keeps the rank keeps the helpful action too. 
 from the graph of the walk. States that reach each other without `q` share a rank, and some fair
 action never stays among them, since otherwise a fair run could avoid `q` for good. So such ranks
 exist for each property that held, with any number of fair actions. A state gets no
-such proof yet when it holds a subtype, a function on a type other than `Fin n`, or an inductive
+such proof yet when it holds a subtype, a function on a type other than
+`Fin n`, `Bool` or an enumeration of the spec, or an inductive
 type with a function in one of its constructors. **formal** writes the proof
 with `Temporal.leadsTo_of_checked`. Lean's kernel runs one function over the table of states by
 `decide +kernel`, and that rule proves the function correct. On a grid of 9,800 states, a run with
