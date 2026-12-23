@@ -255,7 +255,7 @@ theorem stable_of_measure {σ α : Type} {initial : σ → Prop} {step : σ → 
     have down : ∀ n, μ (states start step run (n + 1)) ≤ μ (states start step run n) := by
       intro n
       by_cases moved : states start step run (n + 1) = states start step run n
-      · rw [moved]; exact Nat.le_refl _
+      · exact Nat.le_of_eq (congrArg μ moved)
       · exact Nat.le_of_lt (drops _ _ (holds n) (fails n) moved)
     have below : ∀ n k, μ (states start step run (n + k)) ≤ μ (states start step run n) := by
       intro n k

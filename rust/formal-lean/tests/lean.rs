@@ -3059,6 +3059,18 @@ fn the_search_for_a_fair_loop_agrees_with_each_set_of_states_tried_in_turn() {
 }
 
 #[test]
+fn the_temporal_library_holds_beside_mathlib() {
+    let Some(runner) = runner() else { return };
+    let code = concat!(
+        "import Mathlib\n",
+        include_str!("../../formal-core/lean/Temporal.lean"),
+        include_str!("../../formal-core/lean/Ranked.lean")
+    );
+    let result = runner.verify(code, Some(Duration::from_mins(1)));
+    assert!(result.success, "{:?}", result.errors);
+}
+
+#[test]
 fn each_random_graph_has_a_fair_loop_or_ranks_that_the_checker_accepts() {
     let Some(runner) = runner() else { return };
     let graphs = include_str!("../../../tests/fixtures/fairness/ranks.lean");

@@ -16,6 +16,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 ### Fixed
 
 - `formal check` proves `Temporal.eventually` when a run only passes through the goal and leaves it again. Before, it said that the property held on each state and left the proof open.
+- A spec can import both `Mathlib` and `Formal.Temporal`. Before, **formal** rejected it with `No goals to be solved`.
 
 ### Removed
 
