@@ -1,0 +1,280 @@
+# /// script
+# requires-python = ">=3.11"
+# ///
+import shutil
+from pathlib import Path
+
+from protocols_raft_tlc import AP, AQ, LAST, RP, RQ, SUMS, compared, counted, levels, recorded, walk, walked
+
+MODEL = Path(__file__).resolve().parent / "protocols" / "HashicorpRaft.lean"
+
+
+def r(t, s, d, n, x=None):
+    return ("recv", t, s, d, n, x)
+
+
+def app(a, b, t):
+    return [("ReplicateEntries", a, b), r(AQ, a, b, t), r(AP, b, a, t)]
+
+
+def vote(a, b, t):
+    return [r(RQ, a, b, t), ("CompletePersistVote", b), r(RP, b, a, t)]
+
+
+T = [
+    ("Timeout", 1),
+    *vote(1, 2, 1),
+    ("BecomeLeader", 1),
+    ("ClientRequest", 1),
+    *app(1, 2, 1),
+    ("AdvanceCommitIndex", 1),
+    ("ProposeConfigChange", 1, 3),
+    *app(1, 2, 1),
+    ("AdvanceCommitIndex", 1),
+    ("SendHeartbeat", 1, 2),
+    r(AQ, 1, 2, 1),
+    r(AP, 2, 1, 1),
+    ("CheckLeaderLease", 1),
+    ("DiskBlock", 1),
+    ("DiskUnblock", 1),
+    *app(1, 3, 1),
+    ("ProposeConfigChange", 1, 3),
+    ("Timeout", 2),
+    r(RQ, 2, 1, 2),
+    r(RP, 1, 2, 2),
+    ("Timeout", 1),
+    *vote(1, 3, 3),
+    ("BecomeLeader", 1),
+    *app(1, 3, 3),
+    ("ClientRequest", 1),
+    ("Crash", 2),
+    *app(1, 2, 3),
+    *app(1, 2, 3),
+    ("AdvanceCommitIndex", 1),
+    ("ClientRequest", 1),
+    ("Timeout", 2),
+    r(RQ, 2, 1, 4),
+    r(RP, 1, 2, 4),
+    *vote(2, 3, 4),
+    ("BecomeLeader", 2),
+    ("ClientRequest", 2),
+    *app(2, 1, 4),
+    ("AdvanceCommitIndex", 2),
+    ("ProposeConfigChange", 2, 3),
+    *app(2, 1, 4),
+    ("AdvanceCommitIndex", 2),
+    ("ProposeConfigChange", 2, 2),
+    *app(2, 1, 4),
+    ("AdvanceCommitIndex", 2),
+    ("Crash", 1),
+    ("Timeout", 1),
+    ("BecomeLeader", 1),
+    ("ClientRequest", 1),
+    ("AdvanceCommitIndex", 1),
+    ("ProposeConfigChange", 1, 2),
+    ("ReplicateEntries", 1, 2),
+    ("ClientRequest", 1),
+    ("ReplicateEntries", 1, 2),
+    r(AQ, 1, 2, 5, 2),
+    r(AQ, 1, 2, 5, 3),
+    r(AP, 2, 1, 5, "max"),
+    r(AP, 2, 1, 5),
+    ("AdvanceCommitIndex", 1),
+]
+
+
+def tla(a):
+    if a[0] == "recv":
+        h = {
+            RQ: "HandleRequestVoteRequest(m.mdest,m) /\\ persistVars' # persistVars",
+            RP: "HandleRequestVoteResponse(m.mdest,m)",
+            AQ: "HandleAppendEntriesRequest(m.mdest,m)",
+            AP: "(HandleReplicateResponse(m.mdest,m) \\/ HandleHeartbeatResponse(m.mdest,m))",
+        }[a[1]]
+        x = (
+            ""
+            if a[5] is None
+            else " /\\ \\A o \\in DOMAIN messages : (o.mtype=m.mtype /\\ o.msource=m.msource /\\ o.mdest=m.mdest /\\ o.mterm=m.mterm) => o.mmatchIndex <= m.mmatchIndex"
+            if a[5] == "max"
+            else f" /\\ Len(m.mentries)={a[5]}"
+        )
+        return f"\\E m \\in DOMAIN messages : m.mtype={a[1]} /\\ m.msource={a[2]} /\\ m.mdest={a[3]} /\\ m.mterm={a[4]}{x} /\\ {h}"
+    if a[0] == "ClientRequest":
+        return f"ClientRequest({a[1]},0)"
+    return f"{a[0]}({','.join(map(str, a[1:]))})"
+
+
+N = {
+    "Timeout": "timeout",
+    "BecomeLeader": "becomeLeader",
+    "CompletePersistVote": "persistVote",
+    "CheckLeaderLease": "checkLease",
+    "DiskBlock": "diskBlock",
+    "DiskUnblock": "diskUnblock",
+    "Crash": "crash",
+    "AdvanceCommitIndex": "advanceCommit",
+    "ReplicateEntries": "replicate",
+    "SendHeartbeat": "heartbeat",
+    "ProposeConfigChange": "changeConfig",
+}
+K = {RQ: 0, RP: 1, AQ: 2, AP: 3}
+
+
+def lean(a):
+    if a[0] == "recv":
+        return f"fun s => pick s {K[a[1]]} {a[2] - 1} {a[3] - 1} {a[4]} {'(fun _ _ => true)' if a[5] is None else 'latest' if a[5] == 'max' else f'(holds {a[5]})'}"
+    if a[0] == "ClientRequest":
+        return f"fun _ => some (.clientRequest {a[1] - 1} 0)"
+    return "fun _ => some (." + N[a[0]] + " " + " ".join(str(x - 1) for x in a[1:]) + ")"
+
+
+DIGEST = (
+    r"""
+Members(S) == Sum(LAMBDA x : 2^x, S)
+Entry(e) == 7 * e.term + (IF e.type = ConfigEntry THEN 11 * Members(e.config) ELSE 3)
+Entries(e) == Sum(LAMBDA k : k * Entry(e[k]), 1..Len(e))
+Heart(m) == Bit(m.msubtype = "heartbeat")
+Body(m) == CASE m.mtype = RequestVoteRequest -> 100 + 5 * m.mlastLogTerm + 7 * m.mlastLogIndex
+  [] m.mtype = RequestVoteResponse -> 200 + 5 * Bit(m.mvoteGranted)
+  [] m.mtype = AppendEntriesRequest -> 300 + 5 * Heart(m) + 7 * m.mprevLogIndex + 11 * m.mprevLogTerm
+       + 13 * Entries(m.mentries) + 17 * m.mcommitIndex
+  [] m.mtype = AppendEntriesResponse -> 400 + 5 * Heart(m) + 7 * Bit(m.msuccess) + 11 * m.mmatchIndex
+Pair(i, j) == nextIndex[i][j] + 3 * matchIndex[i][j] + 5 * Bit(j \in votesGranted[i])
+  + 7 * Bit(j \in leaseContact[i])
+Pending(b) == IF b = Nil THEN 0 ELSE b.candidate + 5 * b.term
+One(i) == currentTerm[i] + 2 * Who(votedFor[i]) + 3 * Role(state[i]) + 5 * Entries(log[i])
+  + 7 * commitIndex[i] + 11 * Bit(diskBlocked[i]) + 13 * Members(committedConfig[i])
+  + 17 * Members(latestConfig[i]) + 19 * committedConfigIndex[i] + 23 * latestConfigIndex[i]
+  + 29 * persistedTerm[i] + 31 * persistedVoteTerm[i] + 37 * Who(persistedVotedFor[i])
+  + 41 * Pending(pendingVote[i]) + 43 * Sum(LAMBDA j : (2 * j + 1) * Pair(i, j), Server)
+"""
+    + LAST
+    + "Digest == Mail(messages) + Histories + Servers"
+)
+
+
+def run_tlc(bench: Path, jars: list[Path], L: int, W: Path) -> list[list[list[int]]]:
+    d = W / "tla"
+    d.mkdir()
+    shutil.copy(bench / "benchmark/proof-from-scratch-module/HashicorpRaft/HashicorpRaft/HashicorpRaftRuntime.tla", d)
+    (d / "Count.tla").write_text(counted("HashicorpRaftRuntime", DIGEST, T, tla, L))
+    return levels(d, jars, "CONSTANT Server={1,2,3}\nCONSTANT Values={0}\n", len(T) + 1, L)
+
+
+def small() -> str:
+    s = MODEL.read_text().replace("HashicorpRaft", "Small")
+    a = s.index("abbrev Bag :=")
+    b = s.index("structure State")
+    s = (
+        s[:a]
+        + """abbrev Bag := List Message
+def count (b : Bag) (m : Message) : Nat := b.count m
+def add (m : Message) (b : Bag) : Bag := m :: b
+def remove (m : Message) (b : Bag) : Bag := b.erase m
+def broadcast (i : Server) (voters : List Server) (term : Nat) (body : Body) (b : Bag) : Bag :=
+  (voters.filter (· ≠ i)).map (fun j => ⟨i, j, term, body⟩) ++ b
+
+"""
+        + s[b:]
+    )
+    s = (
+        s.replace("committed : Event → Bool", "committed : List Event")
+        .replace("elected : Event → Bool", "elected : List Event")
+        .replace("messages := fun _ => 0", "messages := []")
+        .replace("committed := fun _ => false, elected := fun _ => false", "committed := [], elected := []")
+    )
+    s = recorded(s)
+    return s[: s.index("def election_safety")] + "end Small\n"
+
+
+F1 = [
+    "term",
+    "vote",
+    "role",
+    "log",
+    "commit",
+    "blocked",
+    "committedConfig",
+    "latestConfig",
+    "committedConfigIndex",
+    "latestConfigIndex",
+    "savedTerm",
+    "savedVoteTerm",
+    "savedVote",
+    "pendingVote",
+]
+F2 = ["next", "matched", "granted", "contact"]
+
+
+def run_lean(LEAN: Path, L: int, W: Path) -> list[list[list[int]]]:
+    fz = "".join(f"  let a_{f} := (three.map s.{f}).toArray\n" for f in F1) + "".join(
+        f"  let a_{f} := (three.flatMap fun i => three.map (s.{f} i)).toArray\n" for f in F2
+    )
+    fz += (
+        "  { s with\n"
+        + "\n".join(
+            [f"    {f} := fun i => a_{f}[i]!" for f in F1] + [f"    {f} := fun i j => a_{f}[3 * i + j]!" for f in F2]
+        )
+        + " }\n"
+    )
+    key = " ++ ".join(
+        [f"toString (repr (three.map s.{f}))" for f in F1]
+        + [f"toString (repr (three.map fun i => three.map (s.{f} i)))" for f in F2]
+        + [
+            f"toString ((s.{f}.map fun e => (repr e).pretty 100000).mergeSort (· ≤ ·))"
+            for f in ("messages", "committed", "elected")
+        ]
+    )
+    prog = (
+        "import Std.Data.HashSet\n"
+        + small()
+        + f"""
+namespace Small
+def three : List Nat := [0,1,2]
+instance : Inhabited Role := ⟨.follower⟩
+def freeze (s : State) : State :=
+{fz}
+def key (s : State) : String := {key}
+{SUMS}
+def members (l : List Server) : Nat := sum (l.map fun j => 2 ^ (j + 1))
+def entriesD (l : List Entry) : Nat := sum ((List.range l.length).map fun k => match (l[k]? : Option Entry) with
+  | some ⟨t, .config v⟩ => (k + 1) * (7 * t + 11 * members v)
+  | some ⟨t, .value _⟩ => (k + 1) * (7 * t + 3)
+  | none => 0)
+def heart : Kind → Nat | .heartbeat => 1 | .replicate => 0
+def bodyD : Body → Nat
+  | .voteRequest t i => 100 + 5 * t + 7 * i
+  | .voteResponse g => 200 + 5 * bit g
+  | .appendRequest k p pt e c => 300 + 5 * heart k + 7 * p + 11 * pt + 13 * entriesD e + 17 * c
+  | .appendResponse k ok i => 400 + 5 * heart k + 7 * bit ok + 11 * i
+def eventsD (l : List Event) : Nat := sum (l.map fun e => 31 * (e.server + 1) + 37 * e.term + 41 * entriesD e.entries)
+def digest (s : State) : Nat :=
+  sum (s.messages.map fun m => bodyD m.body + 19 * (m.source + 1) + 23 * (m.dest + 1) + 29 * m.term) +
+  2 * eventsD s.committed + 3 * eventsD s.elected + sum (three.map fun i => (2 * i + 3) * (
+    s.term i + 2 * who (s.vote i) + 3 * roleD (s.role i) + 5 * entriesD (s.log i) + 7 * s.commit i +
+    11 * bit (s.blocked i) + 13 * members (s.committedConfig i) + 17 * members (s.latestConfig i) +
+    19 * s.committedConfigIndex i + 23 * s.latestConfigIndex i + 29 * s.savedTerm i + 31 * s.savedVoteTerm i +
+    37 * who (s.savedVote i) + 41 * (match s.pendingVote i with | some b => b.candidate + 1 + 5 * b.term | none => 0) +
+    43 * sum (three.map fun j => (2 * j + 3) * (s.next i j + 3 * s.matched i j + 5 * bit (s.granted i j) + 7 * bit (s.contact i j)))))
+def index (m : Message) : Nat := match m.body with | .appendResponse _ _ i => i | _ => 0
+def latest (l : List Message) (m : Message) : Bool := l.all fun o => index o ≤ index m
+def holds (n : Nat) (_ : List Message) (m : Message) : Bool := match m.body with
+  | .appendRequest _ _ _ e _ => e.length = n | _ => false
+def pick (s : State) (k a b t : Nat) (f : List Message → Message → Bool) : Option Action :=
+  let l := (s.messages.filter fun m => kindOf m.body = k ∧ m.source = a ∧ m.dest = b ∧ m.term = t).eraseDups
+  match l.filter (f l) with
+  | [m] => some (.receive m)
+  | _ => none
+def actions (s : State) : List Action :=
+  (three.flatMap fun i => [.timeout i, .becomeLeader i, .persistVote i, .checkLease i, .diskBlock i, .diskUnblock i, .crash i, .advanceCommit i, .clientRequest i 0] ++
+    three.flatMap fun j => [.replicate i j, .heartbeat i j, .changeConfig i j]) ++
+  s.messages.eraseDups.flatMap fun m => [.receive m, .refuseVote m, .lose m]
+def trace : List (State → Option Action) := [{", ".join(map(lean, T))}]
+"""
+        + walk("Small", "freeze (step init (.start 3))", L)
+    )
+    return walked(prog, LEAN, W)
+
+
+if __name__ == "__main__":
+    compared(run_tlc, run_lean, T)

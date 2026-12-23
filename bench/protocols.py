@@ -33,7 +33,7 @@ NAMES = (
     "Ewd840Refines",
     "GermanRefines",
 )
-LARGE = ("EtcdRaftFull",)
+LARGE = ("EtcdRaftFull", "HashicorpRaft")
 MODEL = "claude-opus-5-6"
 AGENT_MINUTES = 40
 PAUSE = 15 * 60

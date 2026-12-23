@@ -116,7 +116,7 @@ uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the 
 To check the assumptions of `Sailfish`, give Lean the model and then the proof:
 `cat bench/protocols/Sailfish.lean bench/protocols/SailfishQuorums.lean | lean --stdin`.
 
-Without `--only`, `kept` also covers `EtcdRaftFull`, and `alone` and `agent` do not. `kept` fails when a
+Without `--only`, `kept` also covers `EtcdRaftFull` and `HashicorpRaft`, and `alone` and `agent` do not. `kept` fails when a
 property has no proof left. Each record names the version of **formal**, the version
 of Claude Code and the commit. The records behind the table do not, because the script did not write
 them yet. `agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
@@ -138,8 +138,9 @@ of the eight. An agent with **formal** proved all of them, in each of two runs:
 | TLAPS harness, from the same paper | 11 h 10 min | $110.55 | Claude Opus 5.5, maximum effort |
 
 The proofs hold for any number of servers. `proofs/EtcdRaftFull/invariant.lean` is the proof of the
-second run, as the agent wrote it. **formal** checks it from an empty cache in 13 to 25 s, which depends
-on what else the laptop does.
+second run, as the agent wrote it. **formal** checks it from an empty cache in 25 s. An
+earlier version of this page said 13 to 25 s. The 13 s came from a setup where **formal** could not search
+for counterexamples.
 
 These numbers do not rank the tools:
 - Our language model is newer than the paper's, so part of the gap can come from it.
@@ -147,6 +148,9 @@ These numbers do not rank the tools:
 - We ran the agent twice. The second run had `formal check --draft`, a prompt that no longer asks for one
   file for each property, and a guide that warns against such copies. Two runs do not show how much of
   the gain comes from that.
+- The paper uses commit `056dc50` of TLAPS-Bench, and we use `0f56adf`. The property `MoreUpToDateCorrectInv`
+  compares two servers in the first and a majority in the second. So one of the eight can differ from the
+  paper's.
 - The Lean model existed before the runs. As we read the paper, its Veil models did too.
 - The proofs are about the model, not about etcd's code.
 - **formal** gives no random runs on this model, so the agent wrote its own simulator in both runs.
@@ -164,21 +168,62 @@ These parts differ from the TLA+ text, and none changes what the protocol can do
 - The numeric length of the durable log is left out, because it is always the length of the saved log.
 - An append request whose entries are already there takes one branch. In TLA+ a second one changes nothing.
 
-`protocols_raft_tlc.py` compares the model with TLC. Both follow one run of 58 steps, with two
+`protocols_raft_tlc.py` compares the model with TLC. Both follow one run of 69 steps, with three
 elections, a log conflict, a commit, a snapshot and restarts. After each step, both take every
-possible next step, and the script compares how many states they reach. It needs
-`CommunityModules-deps.jar` too. At depth 3, both reach 264,846 states.
+possible next step. The script compares how many states they reach, and a sum over the contents of
+these states. It needs `CommunityModules-deps.jar` too. At depth 2, both reach 26,206 states.
 
 ```sh
 uv run bench/protocols_raft_tlc.py <TLAPS-Bench> <tla2tools.jar> <CommunityModules-deps.jar> --lean <lean of the toolchain>
 uv run bench/protocols.py agent --only EtcdRaftFull --minutes 720 --model claude-opus-5-6 --effort max --work <a folder on disk>
 ```
 
-The count compares numbers of states and not the states. It uses a cluster of three, and it does not
-check the properties. We compared those with the original by reading.
+Two different sets of states can still have the same number and the same sum, but this is unlikely. The
+script uses a cluster of three, and it does not check the properties. We compared those with the original
+by reading. We planted nine mistakes in the Lean model to test the script, and it found six. This run does
+not reach the states where the other three matter, so we compared those lines by reading too.
 
 An agent that runs out of usage waits and goes on in the same session, and the wait is not counted.
 An agent that stops with a property still open is told so, and goes on until its time ends.
+
+## HashiCorp's Raft
+
+`HashicorpRaft.lean` is the second large specification, with six safety properties. It adds what the
+model of etcd leaves out: a leader changes the set of voters, one server at a time. A server also saves
+a vote in two steps, a disk can stall, and a leader steps down when its lease ends.
+
+Alone, **formal** proves none of the six. An agent with **formal** proved all six, in one run from scratch:
+
+| | Agent time | Cost | Main model |
+|---|---|---|---|
+| **formal** 3.17.3 | 27 min | $6.03 | Claude Opus 5.6, maximum effort, no helper agents |
+| InVeil, from its paper | 2 h 32 min | $42.38 | Claude Opus 5.5, maximum effort, with helper agents |
+| TLAPS harness, from the same paper | 12 h | $120.09 | Claude Opus 5.5, maximum effort |
+
+The proofs hold for any number of servers. `proofs/HashicorpRaft/safety.lean` is the proof as the agent
+wrote it. **formal** checks it from an empty cache in 62 s, with the search for counterexamples.
+
+The limits of the comparison for etcd hold here too: a newer language model, another machine, and a
+model that existed before the run. The sandbox does not block the network. We read the agent's commands,
+and none used it. The sandbox also hides our other proofs from the agent.
+
+An earlier run does not count. Its login expired after 17 minutes and $4.00, with one of the six
+properties proved. The agent of the second run started from an empty folder. Between the two runs we
+fixed a fault that let **formal** fill the memory of the laptop on this model.
+
+These parts differ from the TLA+ text, and none changes what the protocol can do:
+- The servers are all numbers, and an action `start` sets the size of the cluster once.
+- A client value is a number.
+- A set of voters is a list in order, so two equal sets are one value.
+- `DropStaleMessage` has no action of its own, because `lose` can remove any message.
+- The action `refuseVote` is the first branch of `HandleRequestVoteRequest`, where a follower may refuse.
+
+`protocols_hashicorp_tlc.py` compares the model with TLC, with the same arguments as the script above. Its
+run has 82 steps. It changes the voters five times, and a leader removes itself. At depth 2, both reach 14,823 states.
+
+We planted nine mistakes in the Lean model to test the script, and it found seven. The other two are a
+wrong index for the committed voters after a truncation, and a next index that can reach 0. This run never
+reaches a state where they matter, so we compared those lines by reading.
 
 ## How the ten were chosen
 
@@ -201,6 +246,12 @@ the section on the model lists. The original is Copyright 2024 The etcd Authors,
 License 2.0, in `LICENSE-Apache-2.0`. It builds on a specification of Raft that is Copyright 2014
 Diego Ongaro, 2015 Brandon Amos and Huanchen Zhang, 2016 Daniel Ricketts, 2021 George Pîrlea and
 Darius Foo, under the Creative Commons Attribution 4.0 licence, in `LICENSE-CC-BY-4.0`.
+
+`HashicorpRaft.lean` follows `HashicorpRaftRuntime.tla`. We rewrote it in Lean and changed what its
+section lists. TLAPS-Bench adapted that file from the
+[Specula case studies](https://github.com/specular-org/specula-case-studies/tree/8885d2c0687d1e197f261585919718a035ce4464/systems/hashicorp-raft).
+That repository states no licence, as of 23 December 2026. The case study follows a fork of
+[hashicorp/raft](https://github.com/hashicorp/raft), and no code of it is here.
 
 Papers:
 
