@@ -562,7 +562,7 @@ giving its thread back, so a file with many theorems stops for good.
 fills the file's `set_option formal.memory ""` line with them (`lean_spec::remembering`), so each
 goal tries its branch first. The keys digest the file with the line empty, and a stale entry costs
 time, never a verdict. `Session::prove` also runs the attempts for the properties that induction leaves (`by_attempts`) on
-the lanes, because they do not depend on each other. An attempt that runs out of time there gets one more run alone, and
+the lanes, because they do not depend on each other. An attempt that runs out of time or dies there gets one more run alone, and
 only that run goes into the cache. The walks that list states run one at a time, because each can take much memory. `FormalGround` is compiled beside `FormalAudit`, and only the proofs
 that use it import it, so an edit to the tactic drops no cached proof. `FormalFinite` and `FormalLearn`,
 the search and the learner, are compiled there too. So is `FormalWalk`

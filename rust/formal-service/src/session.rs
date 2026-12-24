@@ -728,9 +728,9 @@ impl Session {
             proved.extend(match tried {
                 Tried::Proved(outcome) => Some(*outcome),
                 Tried::Open => None,
-                Tried::OutOfTime => match by_attempts(checker, cache, spec, id, attempts, true) {
+                Tried::Unanswered => match by_attempts(checker, cache, spec, id, attempts, true) {
                     Tried::Proved(outcome) => Some(*outcome),
-                    Tried::Open | Tried::OutOfTime => None,
+                    Tried::Open | Tried::Unanswered => None,
                 },
             });
         }
@@ -2142,11 +2142,11 @@ type Attempt = (String, Duration);
 enum Tried {
     Proved(Box<Outcome>),
     Open,
-    OutOfTime,
+    Unanswered,
 }
 
-/// Try `attempts` in order. An attempt that ran out of time beside others says nothing about the
-/// time it takes `alone`, so the cache keeps it only then.
+/// Try `attempts` in order. An attempt that ran out of time or died beside others can still pass
+/// `alone`, so the cache keeps a timeout only then.
 fn by_attempts<V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
@@ -2167,8 +2167,8 @@ fn by_attempts<V: Verifier>(
         }
         let by_lean = outcome.line.is_some();
         let late = outcome.error == TIMED_OUT;
-        if late && !alone {
-            left = Tried::OutOfTime;
+        if !alone && (late || !by_lean) {
+            left = Tried::Unanswered;
         } else if by_lean || late {
             kept(cache, &key, Settled { found: (), by_lean });
         }
@@ -3468,22 +3468,24 @@ mod tests {
     #[derive(Default)]
     struct Failing {
         asked: std::sync::atomic::AtomicUsize,
-        running: std::sync::atomic::AtomicUsize,
-        most: std::sync::atomic::AtomicUsize,
         proves_alone: bool,
     }
 
     impl Verifier for Failing {
         fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
             use std::sync::atomic::Ordering::SeqCst;
-            self.asked.fetch_add(1, SeqCst);
+            let before = self.asked.fetch_add(1, SeqCst);
             if !self.proves_alone {
                 return LeanResult::default();
             }
-            let before = self.running.fetch_add(1, SeqCst);
-            self.most.fetch_max(before + 1, SeqCst);
-            thread::sleep(Duration::from_millis(50));
-            if self.running.fetch_sub(1, SeqCst) + before > 1 {
+            if before < 2 {
+                let started = Instant::now();
+                while self.asked.load(SeqCst) < 2 {
+                    if started.elapsed() > Duration::from_secs(10) {
+                        return LeanResult::default();
+                    }
+                    thread::yield_now();
+                }
                 return LeanResult {
                     errors: vec![formal_lean::verifier::LeanError {
                         severity: "error".to_string(),
@@ -3744,7 +3746,7 @@ mod tests {
             &cache,
             &ids,
         );
-        assert_eq!(verifier.most.into_inner(), 2);
+        assert_eq!(verifier.asked.into_inner(), 4);
         assert!(
             proved.iter().map(|outcome| &outcome.id).eq(&ids),
             "{proved:?}"
