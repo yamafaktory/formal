@@ -222,8 +222,8 @@ h2 {
 .button {
   display: inline-block;
   padding: 0.75rem 1.4rem;
-  border: 1px solid var(--olive);
-  background: var(--olive);
+  border: 1px solid var(--plum);
+  background: var(--plum);
   color: #fff;
   font-size: 0.72rem;
   font-weight: 400;
@@ -235,10 +235,11 @@ h2 {
 
 .button:hover {
   background: #fff;
-  color: var(--olive);
+  color: var(--plum);
 }
 
 .button.ghost {
+  border-color: var(--olive);
   background: #fff;
   color: var(--olive);
 }
@@ -701,6 +702,12 @@ main > .chapter:last-child {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .menu svg {
+    transition: none !important;
+  }
+}
+
 @media (max-width: 860px) {
   .bar {
     flex-wrap: wrap;
@@ -712,15 +719,31 @@ main > .chapter:last-child {
   }
 
   .menu {
-    display: block;
-    min-height: 44px;
-    padding: 0 0 0 1rem;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-right: -10px;
+    padding: 0;
     border: 0;
     background: none;
-    color: var(--olive);
-    font: inherit;
-    font-size: 0.95rem;
     cursor: pointer;
+  }
+
+  .menu svg {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: var(--plum);
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-dasharray: 0.01 20;
+    transition: stroke-dasharray 0.25s, stroke-width 0.25s;
+  }
+
+  .menu[aria-expanded="true"] svg {
+    stroke-width: 2;
+    stroke-dasharray: 9.9 20;
   }
 
   .bar nav {
