@@ -28,6 +28,32 @@ The same release fixes two more bugs, which no file here covers. Pull request #1
 recognizes a proposition. Its test in Lean 4.37.0 stops earlier, at the bug of #14806. Pull request #14838 fixes
 an overflow that needs 18 GB of memory.
 
+## What con-ron says alone
+
+Lean 4.37.0 refuses each file, so con-ron never sees it. To learn what con-ron says alone, we compiled each exploit with an
+older Lean whose kernel accepts it. That Lean then holds a proof of `False` that names no axiom. con-ron from Lean 4.37.0 read the
+compiled module and all its imports.
+
+| Exploit | Accepted by | con-ron rejects | Reason it gives |
+|---|---|---|---|
+| Issue #14576 | Lean 4.32.1 | inductive `E` | invalid projection: the node names another structure |
+| The first of pull request #14806 | Lean 4.33.0 | inductive `Native64TwoHashOwner` | nested positivity: non valid occurrence of the datatypes being declared |
+| The second of pull request #14806 | Lean 4.33.0 | inductive `Native64ResultSortOwner` | direct sum: type former does not reduce to a sort |
+
+con-ron accepts `theorem fine : 2 + 2 = 4 := rfl` from each of the two versions, so it reads their modules.
+
+**Pull request #14807 stays open.** con-ron rejects its test too, but at `PR14806Subst.proposition`. That is the step that needs the
+bug of #14806. con-ron never reaches the bug of #14807, so this run says nothing about it.
+
+To repeat this, take the numerals 78670 and 24083 for `Issue14576.lean`. Take the other two from `tests/elab/` of Lean
+4.34.0: `kernel_is_def_eq_equiv_manager_1.lean` and `kernel_is_def_eq_equiv_manager_2.lean`. Remove `#guard_msgs` with its comment, and the
+line `#exit`. Then run the old `lean`, and `con-ron` of Lean 4.37.0:
+
+```sh
+lean -o Exploit.olean Exploit.lean
+con-ron --olean --search-path=.:<old toolchain>/lib/lean Exploit
+```
+
 Sources:
 
 - Lean issue "Kernel accepts wrong-structure projections, allowing an axiom-free proof of
