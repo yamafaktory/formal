@@ -88,7 +88,7 @@ test = "the_second_check_refuses_an_axiom_that_a_forged_audit_hides"
 
 [[guard]]
 name = "a proof without an export fails the second check"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "return refused(result, vec![UNEXPORTED.to_string()]);"
 new = "return refused(result, Vec::new());"
 target = "-p formal-lean --test audit"
@@ -96,59 +96,59 @@ test = "a_pass_that_reports_no_declarations_fails_the_second_check"
 
 [[guard]]
 name = "an error in the second Lean fails each proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "_ if !errors.is_empty() => Verdict::failed(errors.clone()),"
 new = "_ if false => Verdict::failed(errors.clone()),"
 target = "-p formal-lean --lib"
-test = "run::tests::the_second_check_passes_a_scope_only_on_its_own_empty_verdict"
+test = "run::second::tests::the_second_check_passes_a_scope_only_on_its_own_empty_verdict"
 
 [[guard]]
 name = "a second Lean that says nothing fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "let silent = || Verdict::failed(vec![\"the second check gave no verdict\".to_string()]);"
 new = "let silent = Verdict::default;"
 target = "-p formal-lean --lib"
-test = "run::tests::the_second_check_passes_a_scope_only_on_its_own_empty_verdict"
+test = "run::second::tests::the_second_check_passes_a_scope_only_on_its_own_empty_verdict"
 
 [[guard]]
 name = "a proof that con-ron refuses fails"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "Some(1) => Some(format!(\"{KERNEL_REFUSED}{reason}\")),"
 new = "Some(1) => None,"
 target = "-p formal-lean --lib"
-test = "run::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
+test = "run::second::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
 
 [[guard]]
 name = "a proof that con-ron cannot read fails"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "_ => Some(format!(\"{KERNEL_UNREAD}{reason}\")),"
 new = "_ => None,"
 target = "-p formal-lean --lib"
-test = "run::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
+test = "run::second::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
 
 [[guard]]
 name = "a toolchain without con-ron fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "return Ok(Some(NO_KERNEL.to_string()));"
 new = "return Ok(None);"
 target = "-p formal-lean --lib"
-test = "run::tests::a_true_proof_fails_in_a_toolchain_without_con_ron"
+test = "run::second::tests::a_true_proof_fails_in_a_toolchain_without_con_ron"
 
 [[guard]]
 name = "con-ron replays what the second Lean confirms"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "            self.independent(export, timeout)\n"
 new = "            Some(export).filter(|_| timeout.is_zero()).map(str::to_string)\n"
 target = "-p formal-lean --lib"
-test = "run::tests::a_true_proof_fails_in_a_toolchain_without_con_ron"
+test = "run::second::tests::a_true_proof_fails_in_a_toolchain_without_con_ron"
 
 [[guard]]
 name = "a proof without the export for con-ron fails"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = ".map_or_else(|| Some(UNREPLAYED.to_string()), &replay)"
 new = ".and_then(&replay)"
 target = "-p formal-lean --lib"
-test = "run::tests::each_replay_lands_on_its_own_verdict"
+test = "run::second::tests::each_replay_lands_on_its_own_verdict"
 
 [[guard]]
 name = "a proof sent alone goes to the second Lean"
@@ -216,7 +216,7 @@ test = "lean_spec::imports::tests::a_missing_import_a_cycle_and_an_import_that_r
 
 [[guard]]
 name = "a file that takes formal's next command is refused"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/check.rs"
 old = "if audit::leaves_an_in_open(lean_code) {"
 new = "if audit::leaves_an_in_open(lean_code) && lean_code.is_empty() {"
 target = "-p formal-lean --test audit"
@@ -232,19 +232,19 @@ test = "recheck::a_spec_proof_that_takes_the_next_command_is_not_proved"
 
 [[guard]]
 name = "a hole that Lean only warns about fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/verdict.rs"
 old = ".filter(|message| message.severity == \"warning\""
 new = ".filter(|message| message.severity == \"no warning\""
 target = "-p formal-lean --lib"
-test = "run::tests::reading::a_sorry_warning_is_promoted_so_a_hole_is_not_a_pass"
+test = "run::verdict::tests::reading::a_sorry_warning_is_promoted_so_a_hole_is_not_a_pass"
 
 [[guard]]
 name = "a Lean that fails without a word fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/verdict.rs"
 old = "success: captured.code == Some(0) && errors.is_empty(),"
 new = "success: errors.is_empty(),"
 target = "-p formal-lean --lib"
-test = "run::tests::reading::a_nonzero_exit_with_nothing_to_report_is_still_a_failure"
+test = "run::verdict::tests::reading::a_nonzero_exit_with_nothing_to_report_is_still_a_failure"
 
 [[guard]]
 name = "Lean reports the declarations that it discards"
@@ -256,15 +256,15 @@ test = "an_example_is_audited_though_lean_discards_it"
 
 [[guard]]
 name = "a second Lean that cannot run fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "vec![Verdict::failed(vec![e.to_string()]); scopes.len()]"
 new = "{\n            drop(e);\n            vec![Verdict::default(); scopes.len()]\n        }"
 target = "-p formal-lean --lib"
-test = "run::tests::a_second_lean_that_cannot_run_fails_the_proof"
+test = "run::second::tests::a_second_lean_that_cannot_run_fails_the_proof"
 
 [[guard]]
 name = "a second Lean out of time fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "Verdict::failed(vec![late])"
 new = "Verdict::failed(vec![late].split_off(1))"
 target = "-p formal-lean --test audit"
@@ -272,19 +272,19 @@ test = "a_second_check_out_of_time_fails_the_proof"
 
 [[guard]]
 name = "a con-ron that cannot run fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = ".unwrap_or_else(|e| Some(e.to_string()))\n    }\n\n    fn try_independent"
 new = ".unwrap_or_default()\n    }\n\n    fn try_independent"
 target = "-p formal-lean --lib"
-test = "run::tests::a_con_ron_that_cannot_run_fails_the_proof"
+test = "run::second::tests::a_con_ron_that_cannot_run_fails_the_proof"
 
 [[guard]]
 name = "a con-ron out of time fails the proof"
-file = "rust/formal-lean/src/run.rs"
+file = "rust/formal-lean/src/run/second.rs"
 old = "_ if ran.timed_out => Some(format!(\"{KERNEL} took more than {}s\", timeout.as_secs())),"
 new = "_ if ran.timed_out => Some(timeout).and(None),"
 target = "-p formal-lean --lib"
-test = "run::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
+test = "run::second::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
 
 [[guard]]
 name = "the second Lean must confirm each theorem that a proof declares"
