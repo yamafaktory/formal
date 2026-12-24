@@ -770,6 +770,21 @@ fn the_proofs_an_agent_wrote_for_two_protocols_hold() {
 }
 
 #[test]
+fn a_spec_that_imports_the_temporal_library_gets_a_native_learner() {
+    let Some(runner) = runner() else { return };
+    let spec = load(&repository().join("bench/protocols/Ticket.lean"));
+    let program = spec
+        .program(&["mutual_exclusion"], Clauses::Plain)
+        .expect("a machine");
+    let ran = runner
+        .compute(&program, "candidates 2\n", Duration::from_mins(1), &|| {
+            false
+        })
+        .expect("a native program");
+    assert_eq!((ran.code, ran.timed_out), (Some(0), false), "{ran:?}");
+}
+
+#[test]
 fn a_stage_without_a_clause_to_try_prints_no_list() {
     let Some(runner) = runner() else { return };
     let spec = load(&repository().join("bench/ic3syn/LearningSwitch.lean"));

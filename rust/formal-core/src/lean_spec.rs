@@ -6134,7 +6134,14 @@ fn names_a_function_type(source: &str) -> bool {
     })
 }
 
+/// The spec with an `abbrev` for each `def`, so that Lean can decide a condition that uses a helper.
+/// formal's own library stays as it is, because its proofs need its definitions closed.
 fn softened(source: &str) -> String {
+    for (_, library) in LIBRARIES {
+        if let Some((before, after)) = source.split_once(library.trim()) {
+            return [&softened(before), library.trim(), &softened(after)].concat();
+        }
+    }
     static CLASSICAL: OnceLock<Regex> = OnceLock::new();
     static DEF: OnceLock<Regex> = OnceLock::new();
     let computable = pattern(&CLASSICAL, || {
@@ -9290,6 +9297,14 @@ mod tests {
             "{proof}"
         );
         assert_eq!(spec.layered("count_below_three", &[]), None);
+    }
+
+    #[test]
+    fn the_softened_copy_leaves_the_library_as_it_is() {
+        let spec = parse(FLIP).expect("it parses");
+        let soft = softened(&spec.source);
+        assert!(soft.contains(include_str!("../lean/Temporal.lean").trim()));
+        assert!(soft.contains("abbrev done (s : State) : Prop"));
     }
 
     #[test]

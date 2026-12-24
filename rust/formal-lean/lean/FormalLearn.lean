@@ -266,7 +266,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
             comparing := true
             out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
               (fun s v => $pid s $args* == $(quote c)) $(quote s!"{f}#{c}") $(quote vs) $id))
-          if holes.getNat == 2 && compared.contains rs then
+          if (holes.getNat == 2 || equal) && compared.contains rs then
             for (g, gs, gres, grs) in fields do
               unless gres == ``Nat && grs == rs do continue
               let other := mkIdent (n ++ g)
@@ -846,8 +846,10 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
           left := left &&& held.getD i full
   return (chosen, quiet == parts.size)
 
-def Atom.field {σ : Type} (a : Atom σ) : String :=
-  String.ofList ((a.key.toList.dropWhile (· == '<')).takeWhile fun c => !['=', '<', '#'].contains c)
+/-- The fields of the state that the atom names, such as `m` and `c` in `s.m v0 < s.c v0`. -/
+def Atom.fields {σ : Type} (a : Atom σ) : List String :=
+  ((a.text.splitToList fun c => " ()".contains c).filter (·.startsWith "s.")).map fun name =>
+    String.ofList (name.toList.drop 2)
 
 /-- The clauses that `widen` chooses, from as few fields of the state as it can. A fact about a
 field that the property does not need costs Lean time, and may need more such facts. -/
@@ -860,9 +862,9 @@ def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : �
     (states, spread states fun states => states.filter fun s =>
       !target s || (steps step actions s).any fun (_, t) => !target t)
   let mut best := (cs, widen parts step actions lang cs visits)
-  for field in (lang.atoms.map (·.field)).eraseDups do
-    let names := fun (c : Clause) => c.any fun (i, _) => atoms[i]!.field == field
-    unless best.2.2 && best.2.1.any (fun i => names (best.1.getD i [])) do continue
+  for field in (lang.atoms.flatMap (·.fields)).eraseDups do
+    let names := fun (c : Clause) => c.any fun (i, _) => atoms[i]!.fields.contains field
+    if best.2.2 && !best.2.1.any (fun i => names (best.1.getD i [])) then continue
     let fewer := best.1.filter (!names ·)
     let less := widen parts step actions lang fewer visits
     if less.2 then best := (fewer, less)
@@ -1012,6 +1014,9 @@ structure Limits where
   most : Nat
   rounds : Nat
 
+/-- How many steps the learner looks at while it chooses the clauses with the fewest fields. -/
+def mostSteps : Nat := 5000000
+
 @[nospecialize] def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
     (limits : Limits) (kind : α → Nat) (init : σ) (step : σ → α → σ) (actions : List α)
     (judged : List (String × (σ → Option (List String)))) (conditions : List String)
@@ -1048,7 +1053,8 @@ structure Limits where
       if deep then
         let pool := all.filter holds
         let further := drift (sample pool 6000) step (alike kind actions) holds 6
-        fewest (sample (pool ++ further) 12000) step actions target lang cs limits.most 200
+        let pool := sample (pool ++ further) (mostSteps / (actions.length + 1))
+        fewest pool step actions target lang cs limits.most 400
       else (cs, choose all step actions holds target lang cs limits.most limits.rounds)
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"

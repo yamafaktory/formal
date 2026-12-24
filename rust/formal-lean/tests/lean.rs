@@ -3351,14 +3351,15 @@ fn the_learner_lists_the_shapes_of_a_wide_state() {
 }
 
 #[test]
-fn each_atom_of_the_learner_says_which_field_it_reads() {
+fn each_atom_of_the_learner_says_which_fields_it_reads() {
     let Some(runner) = runner() else { return };
     let code = "import FormalLearn\nopen FormalLearn\n\
-        def atom (key : String) := (⟨\"\", fun _ _ => true, key, #[], 0⟩ : Atom Nat).field\n\
-        #eval [\"term\", \"<term\", \"term<\", \"term=\", \"term#1\"].map atom\n";
+        def fields (text : String) := (⟨text, fun _ _ => true, \"\", #[], 0⟩ : Atom Nat).fields\n\
+        #eval [\"s.on v0 = true\", \"v0 < s.term\", \"s.m v0 < s.c v1\", \"v0 = 1\",\n  \
+        \"(∃ w, w ≤ s.top ∧ s.on w v0 = true)\", \"_root_.M.near s v0\"].map fields\n";
     let result = runner.verify(code, Some(Duration::from_secs(30)));
     assert!(result.success, "{:?}", result.errors);
-    let expected = [r#"["term", "term", "term", "term", "term"]"#];
+    let expected = [r#"[["on"], ["term"], ["m", "c"], [], ["top", "on"], []]"#];
     assert_eq!(result.printed(), expected);
 }
 
