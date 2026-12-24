@@ -6,8 +6,8 @@ proofs that an agent wrote. Six of the models are in [`tests/fixtures/machines`]
 tests check them.
 
 **All 29 are proved.** **formal** proves **27 of the 29** alone. An agent wrote the proofs of the two others, and **formal** checks
-them. `LearningSwitchFlood` takes 201 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 79 s, `LearningSwitch` 62 s and
-`ShardedKvNoLostKeys` 43 s. Each of the others takes less than 17 s.
+them. `LearningSwitchFlood` takes 201 s, `SimpleRegular` 90 s, `TwoPhaseCommit` 65 s, `LearningSwitch` 62 s and
+`ShardedKvNoLostKeys` 25 s. Each of the others takes less than 16 s.
 
 | | Name in the paper | Model | Proved alone | Time |
 |---|---|---|---|---|
@@ -16,19 +16,19 @@ them. `LearningSwitchFlood` takes 201 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 
 | 3 | `i4-lock-server` | [`LockServer`](LockServer.lean) | yes | 4.0 s |
 | 4 | `ex-quorum-leader-election` | [`QuorumLeaderElection`](../../tests/fixtures/machines/QuorumLeaderElection.lean) | yes | 2.7 s |
 | 5 | `pyv-toy-consensus-forall` | [`ToyConsensusForall`](ToyConsensusForall.lean) | yes | 2.7 s |
-| 6 | `tla-simple` | [`Simple`](Simple.lean) | yes | 16.1 s |
+| 6 | `tla-simple` | [`Simple`](Simple.lean) | yes | 15.3 s |
 | 7 | `ex-lockserv-automaton` | [`LockservAutomaton`](LockservAutomaton.lean) | yes | 7.0 s |
-| 8 | `tla-simpleregular` | [`SimpleRegular`](SimpleRegular.lean) | yes | 87.9 s |
-| 9 | `pyv-sharded-kv` | [`ShardedKv`](../../tests/fixtures/machines/ShardedKv.lean) | yes | 15.8 s |
+| 8 | `tla-simpleregular` | [`SimpleRegular`](SimpleRegular.lean) | yes | 90 s |
+| 9 | `pyv-sharded-kv` | [`ShardedKv`](../../tests/fixtures/machines/ShardedKv.lean) | yes | 12.9 s |
 | 10 | `pyv-lockserv` | [`Lockserv`](../../tests/fixtures/machines/Lockserv.lean) | yes | 7.0 s |
 | 11 | `tla-twophase` | [`TwoPhase`](TwoPhase.lean) | yes | 12.5 s |
 | 12 | `i4-learning-switch` | [`LearningSwitchFlood`](LearningSwitchFlood.lean) | yes | 201 s |
 | 13 | `ex-simple-decentralized-lock` | [`DecentralizedLockToken`](DecentralizedLockToken.lean) | yes | 11.2 s |
-| 14 | `i4-two-phase-commit` | [`TwoPhaseCommit`](TwoPhaseCommit.lean) | yes | 78.6 s |
+| 14 | `i4-two-phase-commit` | [`TwoPhaseCommit`](TwoPhaseCommit.lean) | yes | 65.3 s |
 | 15 | `pyv-consensus-wo-decide` | [`ConsensusWithoutDecide`](ConsensusWithoutDecide.lean) | yes | 3.9 s |
 | 16 | `pyv-consensus-forall` | [`ConsensusForall`](../../tests/fixtures/machines/ConsensusForall.lean) | yes | 4.5 s |
 | 17 | `pyv-learning-switch` | [`LearningSwitch`](LearningSwitch.lean) | yes | 62 s |
-| 18 | `pyv-sharded-kv-no-lost-keys` | [`ShardedKvNoLostKeys`](ShardedKvNoLostKeys.lean) | yes | 42.9 s |
+| 18 | `pyv-sharded-kv-no-lost-keys` | [`ShardedKvNoLostKeys`](ShardedKvNoLostKeys.lean) | yes | 24.5 s |
 | 19 | `ex-naive-consensus` | [`NaiveConsensus`](NaiveConsensus.lean) | yes | 2.9 s |
 | 20 | `pyv-client-server-ae` | [`ClientServer`](ClientServer.lean) | yes | 4.4 s |
 | 21 | `ex-simple-election` | [`SimpleElection`](../../tests/fixtures/machines/SimpleElection.lean) | yes | 2.8 s |
@@ -42,7 +42,7 @@ them. `LearningSwitchFlood` takes 201 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 
 | 29 | `pyv-paxos-epr` | [`PaxosEpr`](PaxosEpr.lean) | no, [an agent wrote the proof](proofs/PaxosEpr/safety.always.lean) | 6 s |
 
 - **Proved alone** is one `formal check` with an empty cache and no proof file. **formal** uses no language model.
-- **Time** is one run, and the median of three for `TransactionCommit` and `TwoPhaseCommit`,
+- **Time** is one run, and the median of three for `ShardedKv` and `TransactionCommit`,
   on an Intel i9-13900H laptop with Lean 4.37.0. One check ran at a time.
 - For the two protocols with a proof of an agent, the time is the time to check that proof. Without the proof, **formal** gives up
   after 50 s and 69 s, and finds no counterexample.

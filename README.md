@@ -1310,7 +1310,7 @@ model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean model
 from Veil, four from the Endive collection, and TokenRing from Veil's liveness examples.
 **formal** proves every property of each one with its own tactics, except TokenRing. An agent
 wrote the TokenRing proof, and **formal** checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is the median of three
-runs of `formal check` with an empty cache, on **formal** 3.12.2 and Lean 4.37.0, on an Intel i9-13900H laptop with 14 cores,
+runs of `formal check` with an empty cache, on **formal** 3.24.0 and Lean 4.37.0, on an Intel i9-13900H laptop with 14 cores,
 20 threads and 64 GB of memory.
 
 | Protocol | Source | **formal** | Time | Other tools, as published |
@@ -1319,13 +1319,13 @@ runs of `formal check` with an empty cache, on **formal** 3.12.2 and Lean 4.37.0
 | DecentralizedLock | Veil, ivybench | 4 of 4 proved | 7 s | Veil 0.80 s, Ivy 1.28 s |
 | TwoPhaseCommit | Veil, ivybench | 11 of 11 proved | 5 s | Veil 2.55 s, Ivy 0.21 s |
 | Ring | Veil, as a ring that nodes join | 9 of 9 proved | 13 s | Veil 0.67 s, Ivy 1.29 s |
-| DieHard | Veil, tlaplus | 2 of 2 proved | 7 s | none |
+| DieHard | Veil, tlaplus | 2 of 2 proved | 9 s | none |
 | BuggyCircularBuffer | Veil, Konnov | 1 proved, 1 refuted | 3 s | none |
 | Lockserv | Endive `pyv-lockserv` | 1 of 1 proved | 7 s | Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s |
-| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 2 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
-| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 15 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
+| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 3 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
+| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 13 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
 | ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 4 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
-| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 8 s | none |
+| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 9 s | none |
 
 The last column compares unlike measurements:
 
