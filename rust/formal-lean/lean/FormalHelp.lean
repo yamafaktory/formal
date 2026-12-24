@@ -195,33 +195,40 @@ def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step
   let bits := free.flatMap fun (text, f) =>
     [(s!"bit (¬ ∃ u, {text})", fun (s : σ) => if us.any (f s t) then 0 else 1),
       (s!"bit (∃ u, {text})", fun (s : σ) => if us.any (f s t) then 1 else 0)]
-  let sums := words.own.flatMap fun (x, f) => free.map fun (text, g) =>
-    (s!"sum {x} | {text}",
-      fun (s : σ) => us.foldl (fun out u => if g s t u then out + f s u else out) 0)
-  let mut parts : List (String × List (Nat × Nat)) := []
-  for (text, f) in differences ++ bits ++ sums do
-    let values := steps.map fun (i, _, next) => ((all[i]?).elim 0 f, f next)
-    unless values.all (fun (b, a) => b == a) || parts.any (·.2 == values) do
-      parts := parts ++ [(text, values)]
+  let part (one : String × (σ → Nat)) : String × List (Nat × Nat) :=
+    (one.1, steps.map fun ((i, _, next) : Nat × Nat × σ) => ((all[i]?).elim 0 one.2, one.2 next))
+  let plain := (differences ++ bits).foldl (fun parts one =>
+    let (text, values) := part one
+    if values.all (fun (b, a) => b == a) || parts.any (·.2 == values) then parts
+    else parts ++ [(text, values)]) ([] : List (String × List (Nat × Nat)))
+  let mut levels := helpers.map fun ((text, f) : List String × (σ → Nat → Nat → Bool)) =>
+    let single := states.all fun (_, s) => (us.filter (f s t)).length == 1
+    let own : List (String × List (Nat × Nat)) := words.own.map
+      fun ((x, g) : String × (σ → Nat → Nat)) =>
+      part (s!"at {x}", fun s => us.foldl (fun out u => if f s t u then out + g s u else out) 0)
+    (text, f, plain ++ own.filter fun ((_, values) : String × List (Nat × Nat)) =>
+      single && values.any fun (b, a) => b != a,
+      [(([] : List String), steps.map fun _ => ([] : List (Nat × Nat)))])
   let mut out : List Found := []
-  let mut level : List (List String × List (List (Nat × Nat))) := [([], steps.map fun _ => [])]
   for _ in [0:3] do
-    let mut next := []
-    for (names, values) in level do
-      for (text, own) in parts do
-        if names.contains text then continue
-        let longer := values.zipWith (fun v w => v ++ [w]) own
-        if longer.any raises then continue
-        if (longer.zip values).all fun (l, v) => lowers l == lowers v then continue
-        next := next ++ [(names ++ [text], longer)]
-    for (names, values) in next do
-      for (helper, f) in helpers do
-        let ok := (steps.zip values).all fun ((i, thread, after), v) =>
-          lowers v || (all[i]?).all fun s =>
-            !f s t thread && us.all fun u => !f s t u || f after t u
-        if ok then out := out ++ [⟨helper, names, heldFacts words n reached helper⟩]
+    let mut nexts := []
+    for (helper, f, parts, level) in levels do
+      let mut next := []
+      for (names, values) in level do
+        for (text, own) in parts do
+          if names.contains text then continue
+          let longer := values.zipWith (fun v w => v ++ [w]) own
+          if longer.any raises then continue
+          if (longer.zip values).all fun (l, v) => lowers l == lowers v then continue
+          next := next ++ [(names ++ [text], longer)]
+          let ok := (steps.zip longer).all fun ((i, thread, after), v) =>
+            lowers v || (all[i]?).all fun s =>
+              !f s t thread && us.all fun u => !f s t u || f after t u
+          if ok then
+            out := out ++ [⟨helper, names ++ [text], heldFacts words n reached helper⟩]
+      nexts := nexts ++ [(helper, f, parts, next)]
     unless out.isEmpty do return answer out
-    level := next
+    levels := nexts
   return answer []
 
 def report (mark id : String) (answer : Answer) : String :=

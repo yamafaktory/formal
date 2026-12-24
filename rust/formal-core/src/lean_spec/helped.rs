@@ -23,6 +23,8 @@ const HELPED: &str = include_str!("../../lean/Helped.lean");
 
 /// Closes one case of a step: it follows the step, splits its guards and leaves the rest to `grind`.
 const OBLIGATION: &str = "first
+    | (simp only [step] at * <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> grind (branches := 40) (instances := 4000))
+    | (simp only [step] at *; split at hq <;> grind (branches := 20))
     | (simp only [step] at *; split <;> grind (branches := 20))
     | (simp only [step] at *; grind (branches := 20))
     | grind (branches := 20)";
@@ -222,18 +224,22 @@ impl LeanSpec {
             goal,
             ..
         } = self.served_of(id)?;
-        if guess.measure.iter().any(|part| part.starts_with("sum ")) {
-            return None;
-        }
         let machine = self.machine.as_ref()?;
         let (state, action) = (&machine.state, machine.action.as_ref()?);
         let namespace = &self.namespace;
         let (began, moved) = (head(start), head(group));
+        let own = |part: &String| part.strip_prefix("at ").map(str::to_string);
         let parts: Vec<String> = guess
             .measure
             .iter()
-            .map(|part| format!("({part})"))
+            .map(|part| {
+                own(part).map_or_else(
+                    || format!("({part})"),
+                    |own| format!("(Temporal.atHelper (formal_helper t s) (fun u => {own}))"),
+                )
+            })
             .collect();
+        let at_helper: Vec<String> = guess.measure.iter().filter_map(own).collect();
         let kind = vec!["Nat"; parts.len()].join(" × ");
         let rank = nested(&parts);
         let (less, founded) = smaller(parts.len());
@@ -245,6 +251,17 @@ impl LeanSpec {
             .collect();
         let names: Vec<String> = (0..facts.len()).map(|at| format!("h{at}")).collect();
         let taken = format!("obtain ⟨{}⟩ := h", names.join(", "));
+        let ranges: Vec<&str> = clauses
+            .iter()
+            .zip(&names[helped.fixed.len()..])
+            .filter(|(clause, _)| guess.held.contains(clause))
+            .map(|(_, name)| name.as_str())
+            .collect();
+        let known = if ranges.is_empty() {
+            taken.clone()
+        } else {
+            format!("{taken}\n  clear {}", ranges.join(" "))
+        };
         let proved: Vec<String> = (0..helped.fixed.len())
             .map(|at| format!("formal_fixed_{at} hn _ hs"))
             .chain((0..clauses.len()).map(|at| format!("{LEARNED}_{at}.always.holds actions")))
@@ -290,7 +307,7 @@ impl LeanSpec {
                 .map(|(at, field)| format!("cases c{at} : s.{field} {thread} <;> "))
                 .collect::<String>()
         };
-        let ranges: Vec<String> = guess
+        let witnesses: Vec<String> = guess
             .held
             .iter()
             .filter_map(|fact| {
@@ -304,7 +321,53 @@ impl LeanSpec {
                 ))
             })
             .collect();
+        let state_name = state;
         let unfolded = "simp only [formal_rank, formal_helper, Temporal.lex_lt, Temporal.bit_lt, Temporal.bit_eq, Prod.mk.injEq] at *";
+        let counted = |found: &str, rest: &str| {
+            if at_helper.is_empty() {
+                return format!("{unfolded}\n  cases a <;> {rest}{OBLIGATION}");
+            }
+            let equal = |name: &str, state: &str, one: &str| -> String {
+                at_helper
+                    .iter()
+                    .enumerate()
+                    .map(|(at, own)| {
+                        format!(
+                            "have {name}{at} := Temporal.atHelper_eq (f := fun u => (fun s : {state_type} => {own}) {state}) {one}\n    ",
+                            state_type = state_name
+                        )
+                    })
+                    .collect()
+            };
+            let rewritten = |name: &str| {
+                (0..at_helper.len())
+                    .map(|at| format!("{name}{at}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!(
+                "{found}have one : ∀ v, formal_helper {thread} s v → v = w := by\n    \
+                 intro v hv\n    simp only [formal_helper] at hv hw\n    grind (branches := 20)\n  \
+                 by_cases hw' : formal_helper {thread} (step s a) w\n  \
+                 · have one' : ∀ v, formal_helper {thread} (step s a) v → v = w := by\n      \
+                 intro v hv\n      simp only [formal_helper] at hv hw hw'\n      cases a <;> {rest}{OBLIGATION}\n    \
+                 {}{}simp only [formal_rank, {}, {}]\n    \
+                 simp only [formal_helper, Temporal.lex_lt, Temporal.bit_lt, Temporal.bit_eq, Prod.mk.injEq] at *\n    \
+                 clear one one' {} {}\n    \
+                 cases a <;> {rest}{OBLIGATION}\n  \
+                 · clear one\n    simp only [formal_rank]\n    \
+                 generalize Temporal.atHelper (formal_helper {thread} (step s a)) = after\n    \
+                 generalize Temporal.atHelper (formal_helper {thread} s) = before\n    \
+                 simp only [formal_helper, Temporal.lex_lt, Temporal.bit_lt, Temporal.bit_eq, Prod.mk.injEq] at *\n    \
+                 cases a <;> {rest}{OBLIGATION}",
+                equal("e", "s", "hw one"),
+                equal("f", "(step s a)", "hw' one'"),
+                rewritten("e"),
+                rewritten("f"),
+                rewritten("e").replace(',', ""),
+                rewritten("f").replace(',', ""),
+            )
+        };
         let given = format!(
             "{{{size} {thread} : Nat}} (h0 : {thread} < {size}) (s : {state}) (a : {action})"
         );
@@ -334,19 +397,17 @@ theorem formal_some {{{size} {thread} : Nat}} (h0 : {thread} < {size}) (s : {sta
     ∃ {u}, {u} < {size} ∧ formal_helper {thread} s {u} := by
   {taken}
   simp only [formal_helper] at *
-  first{ranges}
+  first{witnesses}
     | grind (branches := 20)
 theorem formal_kept {given} {holds} (hq : ¬ {goal} (step s a)) :
     {waits} (step s a) ∧ ({lower} ∨ formal_rank {thread} (step s a) = formal_rank {thread} s) := by
-  {taken}
-  {unfolded}
-  cases a <;> {OBLIGATION}
+  {some_first}{known}
+  {kept_body}
 theorem formal_same {given} ({u} : Nat) {holds}
     (hu : formal_helper {thread} s {u}) (hq : ¬ {goal} (step s a)) :
     {lower} ∨ formal_helper {thread} (step s a) {u} := by
-  {taken}
-  {unfolded}
-  cases a <;> {OBLIGATION}
+  {known}
+  {same_body}
 theorem formal_ready {{{size} {thread} : Nat}} (s : {state}) ({u} : Nat) {holds} (hu : formal_helper {thread} s {u}) :
     Temporal.enabled step {group} s := by
   apply Classical.byContradiction
@@ -354,7 +415,7 @@ theorem formal_ready {{{size} {thread} : Nat}} (s : {state}) ({u} : Nat) {holds}
   have all : ∀ a, {group} a → step s a = s := fun a h => Classical.byContradiction fun e => no ⟨a, h, e⟩
 {kept}
   clear all no
-  {taken}
+  {known}
   simp only [{moved}, forall_eq_or_imp, forall_eq, step, formal_helper] at {at_kept} hu
   first
     | grind (branches := 20)
@@ -362,9 +423,8 @@ theorem formal_ready {{{size} {thread} : Nat}} (s : {state}) ({u} : Nat) {holds}
 theorem formal_helps {given} ({u} : Nat) {holds}
     (hu : formal_helper {thread} s {u}) (ha : {group} a) (hne : step s a ≠ s) (hq : ¬ {goal} (step s a)) :
     {lower} := by
-  {taken}
-  {unfolded}
-  cases a <;> simp only [{moved}] at ha <;> {OBLIGATION}
+  {known}
+  {helps_body}
 theorem _root_.{id}.holds : _root_.{id} := by
   intro {size} {thread} ht
   exact Temporal.leadsTo_of_helper (inv := formal_facts {size}) {founded} (fun {u} => {group}) (· < {size})
@@ -379,13 +439,35 @@ theorem _root_.{id}.holds : _root_.{id} := by
     (fun s a {u} h hp _ hu ha hne hq => formal_helps ht s a {u} h hp hu ha hne hq)
 end {namespace}
 ",
+            some_first = if at_helper.is_empty() {
+                String::new()
+            } else {
+                format!("obtain ⟨w, _, hw⟩ := formal_some h0 s h hp\n  ")
+            },
+            kept_body = counted("", ""),
+            same_body = if at_helper.is_empty() {
+                counted("", "")
+            } else {
+                format!(
+                    "by_cases still : formal_helper {thread} (step s a) {u}\n  · exact .inr still\n  \
+                     · left\n    simp only [formal_rank]\n    \
+                     generalize Temporal.atHelper (formal_helper {thread} (step s a)) = after\n    \
+                     generalize Temporal.atHelper (formal_helper {thread} s) = before\n    \
+                     simp only [formal_helper, Temporal.lex_lt, Temporal.bit_lt, Temporal.bit_eq, Prod.mk.injEq] at *\n    \
+                     cases a <;> {OBLIGATION}"
+                )
+            },
+            helps_body = counted(
+                &format!("obtain ⟨w, hw⟩ : ∃ w, w = {u} := ⟨_, rfl⟩\n  subst hw\n  have hw := hu\n  "),
+                &format!("simp only [{moved}] at ha <;> "),
+            ),
             facts = facts.join(" ∧\n  "),
             helper = guess.helper.join(" ∧ "),
             fixed = fixed.join("\n"),
             starts = starts.concat(),
             some = some.concat(),
             proved = proved.join(", "),
-            ranges = ranges.concat(),
+            witnesses = witnesses.concat(),
             kept = kept.join("\n"),
             at_kept = at_kept.join(" "),
             splits = split(u),

@@ -67,4 +67,14 @@ theorem lex_lt {β γ : Type} {l : β → β → Prop} {m : γ → γ → Prop} 
     Prod.Lex l m (a, b) (c, d) ↔ l a c ∨ a = c ∧ m b d := by
   simp [Prod.lex_def]
 
+open Classical in
+noncomputable def atHelper (c : Nat → Prop) (f : Nat → Nat) : Nat :=
+  if h : ∃ u, c u then f (Classical.choose h) else 0
+
+theorem atHelper_eq {c : Nat → Prop} {f : Nat → Nat} {u : Nat} (h : c u)
+    (one : ∀ v, c v → v = u) : atHelper c f = f u := by
+  have some : ∃ u, c u := ⟨u, h⟩
+  unfold atHelper
+  rw [dif_pos some, one _ (Classical.choose_spec some)]
+
 end Temporal
