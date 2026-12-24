@@ -271,6 +271,15 @@ instance : Draw Kind := formal_draw Kind
     );
 }
 
+fn evaluated(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["severity"] == "information")
+        .filter_map(|message| Some(message["data"].as_str()?.trim().to_string()))
+        .collect()
+}
+
 #[test]
 fn the_learner_drops_a_clause_that_no_proof_can_keep() {
     let Some(runner) = runner() else { return };
@@ -286,24 +295,70 @@ def target (s : Nat) : Bool := s != 3
 def pool : Array Nat := #[0, 1, 2, 4, 5]
 def many : Array Nat := (Array.replicate 24 4).set! 12 2 |>.set! 13 1 |>.set! 14 0
 def known : Array Clause := #[[(0, false)], [(1, false)], [(2, false)]]
+def far : Nat := 1000000000000
 #eval choose pool move [true, false] target target lang known 100 14
 #eval choose many move [true, false] target target lang known 6 14
 #eval choose pool move [true, false] target target lang #[[(0, false)]] 100 14
-#eval widen #[(pool, #[1, 2])] move [true, false] lang known 20
-#eval widen #[(pool, #[1, 2])] move [true, false] lang #[[(0, false)]] 20
+#eval widen #[(pool, #[1, 2])] move [true, false] lang known 20 far false
+#eval widen #[(pool, #[1, 2])] move [true, false] lang #[[(0, false)]] 20 far false
 ";
     let result = runner.verify(proof, None);
     assert!(result.success, "{:?}", result.errors);
-    let answers: Vec<String> = result
-        .output
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|message| message["severity"] == "information")
-        .filter_map(|message| Some(message["data"].as_str()?.trim().to_string()))
-        .collect();
     assert_eq!(
-        answers,
-        ["[1, 2]", "[1, 2]", "[]", "([1, 2], true)", "([], false)"]
+        evaluated(&result.output),
+        ["[1, 2]", "[1, 2]", "[]", "some ([1, 2], true)", "none"]
+    );
+}
+
+#[test]
+fn the_learner_keeps_a_clause_that_only_a_number_outside_the_instance_breaks() {
+    let Some(runner) = runner() else { return };
+    let proof = r"
+import FormalLearn
+open FormalFinite FormalLearn
+namespace M
+structure State where
+  flag : Bool
+  broken : Bool
+  cur : Nat
+  ok : Nat → Bool
+inductive Action where
+  | jump | down | reset | check
+def init : State := ⟨false, false, 0, fun _ => false⟩
+def missing (s : State) (v : Nat) : Prop := s.flag = true ∧ s.cur = v ∧ s.ok v = false
+instance (s : State) (v : Nat) : Decidable (missing s v) := by unfold missing; infer_instance
+def step (s : State) : Action → State
+  | .jump => if s.flag = false then { s with flag := true, cur := 8, ok := fun q => if q = 8 then true else s.ok q } else s
+  | .down => if s.cur ≠ 0 then { s with cur := s.cur - 1, ok := fun q => if q = s.cur - 1 then s.ok s.cur else s.ok q } else s
+  | .reset => { s with flag := false, ok := fun _ => false }
+  | .check => if missing s 0 then { s with broken := true } else s
+def safe (s : State) : Prop := s.broken = false
+end M
+local instance : BEq M.State := ⟨fun a b => a.flag == b.flag && a.broken == b.broken && a.cur == b.cur && (List.range 10).all fun i => a.ok i == b.ok i⟩
+local instance : Hashable M.State := ⟨fun a => hash (a.flag, a.broken, a.cur, (List.range 10).map a.ok)⟩
+def acts : List M.Action := [.jump, .down, .reset, .check]
+section
+local instance : Bound := ⟨2⟩
+instance : Draw M.State := formal_draw M.State
+def lang : Lang M.State := formal_lang M.State 3 0 from M.step M.safe
+def reached := reach M.init M.step acts 3000
+def all := near reached 20000 ++ draw M.State 20000
+def cs := clauses lang reached 3
+def holds (s : M.State) : Bool := !s.broken
+def said (cs : Array Clause) (chosen : List Nat) : List String :=
+  (lang.mirrors cs chosen).map fun i => text lang (cs.getD i [])
+#eval said cs (choose all M.step acts holds holds lang cs 1500 14)
+#eval show IO _ from do
+  let (cs, chosen) ← fewest ((sample all 6000).filter holds) M.step acts holds lang cs 1500 40
+  return said cs chosen
+end
+";
+    let result = runner.verify(proof, None);
+    assert!(result.success, "{:?}", result.errors);
+    let clause = "∀ v0 : Nat, (¬(_root_.M.missing s v0))";
+    assert_eq!(
+        evaluated(&result.output),
+        [format!("[\"{clause}\"]"), format!("[\"{clause}\"]")]
     );
 }
 
