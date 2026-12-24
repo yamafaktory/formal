@@ -2,6 +2,18 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.1
+
+### Changed
+
+- **formal** gives up earlier on a machine that it cannot prove. It drops each learned fact that no proof can keep, and does not send it to Lean. `LamportMutex` of TLAPS-Bench stays open and takes 347 s instead of 725 s.
+- The released programs hold almost no paths of the machine that built them.
+
+### Fixed
+
+- The learner of **formal** also works fast on a machine that stores messages of several kinds with arguments. Before, it ran out of time on each step.
+- **formal** proves both properties of the `SingleLaneBridge` example of TLA+ alone. Before, it chose facts that no proof can keep.
+
 ## 3.25.0
 
 ### Added
