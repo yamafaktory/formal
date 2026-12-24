@@ -239,8 +239,9 @@ theorem majorities_meet {n : Nat} {a b : List Nat} (da : a.Nodup) (db : b.Nodup)
 /-- Fails unless the goal or a hypothesis names a list without duplicates, which both lemmas on
 majorities need. -/
 elab "formal_majority" : tactic => withMainContext do
-  let named (e : Expr) : MetaM Bool :=
-    return ((← instantiateMVars e).find? (·.isConstOf ``List.Nodup)).isSome
+  let named (e : Expr) : MetaM Bool := do
+    let e ← Sym.unfoldReducible (← instantiateMVars e)
+    return (e.find? (·.isConstOf ``List.Nodup)).isSome
   if ← named (← getMainTarget) then return
   for d in ← getLCtx do
     if !d.isImplementationDetail && (← named d.type) then return

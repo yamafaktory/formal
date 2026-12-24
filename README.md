@@ -435,7 +435,8 @@ proofs in `proofs/`, a run with an empty cache takes 41 s. After an edit to one 
 the 15 other proofs come from the cache and the run takes 25 s. **formal** checks the proofs of
 one check in parallel, on half the hardware threads and at most 4 (`FORMAL_LANES`). Checked one
 after the other, the 16 proofs take 72 s. Ten lanes take 36 s. A proof that fails goes through the recovery chain after the others, alone, so its tactics
-get the warm Lean and the whole machine.
+get the warm Lean and the whole machine. The proofs that **formal** writes itself also run in parallel. One that runs out of time there
+gets a second run alone.
 
 ### Approving a spec
 
@@ -1692,7 +1693,7 @@ reads.
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
 | `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
-| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
+| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, how many properties **formal** proves itself at once, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |

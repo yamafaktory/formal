@@ -715,14 +715,25 @@ impl Session {
             );
         }
         let spec = &spec.with_conditions(&left);
-        let waiting: Vec<&String> = ids
+        let waiting: Vec<(&String, Vec<Attempt>)> = ids
             .iter()
             .filter(|id| proved.iter().all(|outcome: &Outcome| outcome.id != **id))
+            .map(|id| (id, self.attempts(checker, cache, spec, id)))
             .collect();
-        let by_tactics = in_parallel(&waiting, checker.verifier().lanes(), |id| {
-            self.by_tactics(checker, cache, spec, id)
+        let lanes = checker.verifier().lanes().min(waiting.len());
+        let beside = in_parallel(&waiting, lanes, |(id, attempts)| {
+            by_attempts(checker, cache, spec, id, attempts, lanes < 2)
         });
-        proved.extend(by_tactics.into_iter().flatten());
+        for ((id, attempts), tried) in waiting.iter().zip(beside) {
+            proved.extend(match tried {
+                Tried::Proved(outcome) => Some(*outcome),
+                Tried::Open => None,
+                Tried::OutOfTime => match by_attempts(checker, cache, spec, id, attempts, true) {
+                    Tried::Proved(outcome) => Some(*outcome),
+                    Tried::Open | Tried::OutOfTime => None,
+                },
+            });
+        }
         let open: Vec<&str> = candidates
             .iter()
             .copied()
@@ -763,13 +774,14 @@ impl Session {
         proved
     }
 
-    fn by_tactics<V: Verifier>(
+    /// The proofs formal writes for `id`, with the time that Lean may take for each.
+    fn attempts<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
         spec: &LeanSpec,
         id: &str,
-    ) -> Option<Outcome> {
+    ) -> Vec<Attempt> {
         let witness = self
             .reached
             .iter()
@@ -780,7 +792,7 @@ impl Session {
             let (ranking, timeout) = listed(checker, cache, spec, &file, id, limit)?;
             Some((spec.ranked_proof(id, &ranking)?, timeout))
         });
-        let attempts = witness
+        witness
             .map(|witness| (witness, AUTO_TACTIC_TIMEOUT))
             .into_iter()
             .chain(ranked)
@@ -788,22 +800,8 @@ impl Session {
                 checker
                     .attempt(spec, id)
                     .map(|attempt| (attempt, AUTO_TACTIC_TIMEOUT)),
-            );
-        for (attempt, timeout) in attempts {
-            let key = spec.attempt_key(id, &attempt);
-            if fresh::<()>(cache, &key).is_some() {
-                continue;
-            }
-            let outcome = checker.prove_against(spec, id, &attempt, timeout);
-            if outcome.verified() {
-                return Some(outcome);
-            }
-            let by_lean = outcome.line.is_some();
-            if by_lean || outcome.error == TIMED_OUT {
-                kept(cache, &key, Settled { found: (), by_lean });
-            }
-        }
-        None
+            )
+            .collect()
     }
 
     /// How long the walk that lists the states behind a proof of `id` may take. Only the walk of a
@@ -2139,6 +2137,45 @@ fn keep_memory<V: Verifier>(checker: &Checker<'_, V>, cache: &ProofCache, spec: 
     cache.save(&memory_key(spec), &memory);
 }
 
+type Attempt = (String, Duration);
+
+enum Tried {
+    Proved(Box<Outcome>),
+    Open,
+    OutOfTime,
+}
+
+/// Try `attempts` in order. An attempt that ran out of time beside others says nothing about the
+/// time it takes `alone`, so the cache keeps it only then.
+fn by_attempts<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    id: &str,
+    attempts: &[Attempt],
+    alone: bool,
+) -> Tried {
+    let mut left = Tried::Open;
+    for (attempt, timeout) in attempts {
+        let key = spec.attempt_key(id, attempt);
+        if fresh::<()>(cache, &key).is_some() {
+            continue;
+        }
+        let outcome = checker.prove_against(spec, id, attempt, *timeout);
+        if outcome.verified() {
+            return Tried::Proved(Box::new(outcome));
+        }
+        let by_lean = outcome.line.is_some();
+        let late = outcome.error == TIMED_OUT;
+        if late && !alone {
+            left = Tried::OutOfTime;
+        } else if by_lean || late {
+            kept(cache, &key, Settled { found: (), by_lean });
+        }
+    }
+    left
+}
+
 fn kept<T: serde::Serialize>(cache: &ProofCache, key: &str, settled: Settled<T>) -> T {
     let entry = Remembered {
         found: settled.found,
@@ -3431,13 +3468,41 @@ mod tests {
     #[derive(Default)]
     struct Failing {
         asked: std::sync::atomic::AtomicUsize,
+        running: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+        proves_alone: bool,
     }
 
     impl Verifier for Failing {
         fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-            self.asked
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            LeanResult::default()
+            use std::sync::atomic::Ordering::SeqCst;
+            self.asked.fetch_add(1, SeqCst);
+            if !self.proves_alone {
+                return LeanResult::default();
+            }
+            let before = self.running.fetch_add(1, SeqCst);
+            self.most.fetch_max(before + 1, SeqCst);
+            thread::sleep(Duration::from_millis(50));
+            if self.running.fetch_sub(1, SeqCst) + before > 1 {
+                return LeanResult {
+                    errors: vec![formal_lean::verifier::LeanError {
+                        severity: "error".to_string(),
+                        data: TIMED_OUT.to_string(),
+                        line: None,
+                        col: None,
+                        pos: None,
+                    }],
+                    ..LeanResult::default()
+                };
+            }
+            LeanResult {
+                success: true,
+                ..LeanResult::default()
+            }
+        }
+
+        fn lanes(&self) -> usize {
+            2
         }
 
         fn verify_batch(
@@ -3653,56 +3718,8 @@ mod tests {
         );
     }
 
-    #[derive(Default)]
-    struct Overlapping {
-        inner: Failing,
-        running: std::sync::atomic::AtomicUsize,
-        most: std::sync::atomic::AtomicUsize,
-    }
-
-    impl Verifier for Overlapping {
-        fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
-            use std::sync::atomic::Ordering::SeqCst;
-            let running = self.running.fetch_add(1, SeqCst) + 1;
-            self.most.fetch_max(running, SeqCst);
-            thread::sleep(Duration::from_millis(50));
-            self.running.fetch_sub(1, SeqCst);
-            self.inner.verify(lean_code, timeout)
-        }
-
-        fn verify_batch(
-            &self,
-            entries: &mut [formal_lean::verifier::BatchEntry],
-            timeout: Option<Duration>,
-        ) -> Option<Vec<(String, LeanResult)>> {
-            self.inner.verify_batch(entries, timeout)
-        }
-
-        fn recheck(
-            &self,
-            result: LeanResult,
-            lean_code: &str,
-            spec: Option<(&str, &[&str])>,
-            timeout: Option<Duration>,
-        ) -> LeanResult {
-            self.inner.recheck(result, lean_code, spec, timeout)
-        }
-
-        fn recheck_batch(
-            &self,
-            results: Vec<(String, LeanResult)>,
-            timeout: Option<Duration>,
-        ) -> Vec<(String, LeanResult)> {
-            self.inner.recheck_batch(results, timeout)
-        }
-
-        fn lanes(&self) -> usize {
-            2
-        }
-    }
-
     #[test]
-    fn two_properties_that_do_not_depend_on_each_other_are_proved_at_once() {
+    fn an_attempt_out_of_time_beside_another_gets_a_run_alone() {
         let dir = TempDir::new().expect("a temporary directory");
         let path = dir.path().join("T.lean");
         std::fs::write(
@@ -3718,13 +3735,20 @@ mod tests {
         let session = Sessions::default()
             .open_spec(&Failing::default(), &cache, spec)
             .expect("the spec compares nothing");
-        let overlapping = Overlapping::default();
-        let checker = Checker::new(&overlapping, table());
-        session
-            .lock()
-            .expect("a fresh session")
-            .prove(&checker, &cache, &ids);
-        assert_eq!(overlapping.most.into_inner(), 2);
+        let verifier = Failing {
+            proves_alone: true,
+            ..Failing::default()
+        };
+        let proved = session.lock().expect("a fresh session").prove(
+            &Checker::new(&verifier, table()),
+            &cache,
+            &ids,
+        );
+        assert_eq!(verifier.most.into_inner(), 2);
+        assert!(
+            proved.iter().map(|outcome| &outcome.id).eq(&ids),
+            "{proved:?}"
+        );
     }
 
     #[test]
