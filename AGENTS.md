@@ -13,6 +13,10 @@ The workspace is `rust/`, in five crates:
 - `formal-service` — what formal does with a proof: screen, check, remember.
 - `formal-server` / `formal-cli` — the HTTP surface, and the binary named `formal`.
 
+A large topic gets a folder with one file for each part of it, such as `formal-core/src/lean_spec/`. Its
+`mod.rs` holds the main type and names what other crates use. The first line of each file says what the file
+is about. The unit tests of a file sit at its end, and `testing.rs` holds what they share.
+
 After every change, from `rust/`:
 
 ```sh
@@ -123,7 +127,7 @@ code, named after it: `spec/Pystr.lean` for `formal_core::pystr`,
 `proofs/<Namespace>/<name>.lean`, which declares `theorem <Namespace>.<name>.holds`.
 
 formal checks a spec itself: `POST /session` with `{"spec": path}`.
-`formal-core/src/lean_spec.rs` reads the spec and composes each proof after it. A
+`formal-core/src/lean_spec/` reads the spec and composes each proof after it. A
 header line `import Spec.<Name>` reads `<Name>.lean` from the directory of the spec the
 session opens on, for nested imports too.
 `LeanSpec::source` is what Lean reads: the imported specs in dependency order, then
