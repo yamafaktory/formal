@@ -86,8 +86,8 @@ no proof of an agent.
 |---|---|---|---|---|---|
 | Peterson | Peterson's lock for two processes | 3 of 3 | 28 s | not needed | |
 | SimpleMutex | the first half of that lock, without the turn | 2 of 3 | 5 s | | `preserved`: a step keeps the invariant from any state, not only from a reached one |
-| Ticket | a lock that hands out tickets | 2 of 2 | 36 s | not needed | |
-| TicketNested | the same, with work inside the critical section | 2 of 2 | 74 s | not needed | |
+| Ticket | a lock that hands out tickets | 2 of 2 | 33 s | not needed | |
+| TicketNested | the same, with work inside the critical section | 2 of 2 | 71 s | not needed | |
 | AlternatingBit | the alternating bit protocol | 0 of 2 | 52 s | 1 of 2, [the proof](proofs/AlternatingBit/values_from_sender.always.lean) | each value arrives |
 | BlockingQueue | a bounded queue between producers and consumers | 1 of 1 | 23 s | not needed | |
 | AtomicBakery | Lamport's bakery with atomic reads | 0 of 1 | 195 s | 1 of 1, [the proof](proofs/AtomicBakery/mutual_exclusion.always.lean) | |
