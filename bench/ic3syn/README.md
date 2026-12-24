@@ -40,7 +40,8 @@ tests check them.
 | 29 | `pyv-paxos-epr` | [`PaxosEpr`](PaxosEpr.lean) | no | 62.9 s |
 
 - **Proved alone** is one `formal check` with an empty cache and no proof file. **formal** uses no language model.
-- **Time** is one run, and the median of three for `TransactionCommit` and `TwoPhaseCommit`, on an Intel i9-13900H laptop with Lean 4.37.0. One check ran at a time.
+- **Time** is one run, and the median of three for `TransactionCommit` and `TwoPhaseCommit`,
+  on an Intel i9-13900H laptop with Lean 4.37.0. One check ran at a time.
 - The time of a protocol that stays open is the time until **formal** gives up. It found no counterexample to any of them.
 - `LearningSwitch` and `LearningSwitchFlood` have four properties each, and `TwoPhaseCommit` has three. The other models have one.
 
