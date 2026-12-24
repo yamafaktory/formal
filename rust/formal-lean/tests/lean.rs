@@ -3359,7 +3359,7 @@ fn each_atom_of_the_learner_says_which_fields_it_reads() {
         \"(∃ w, w ≤ s.top ∧ s.on w v0 = true)\", \"_root_.M.near s v0\"].map fields\n";
     let result = runner.verify(code, Some(Duration::from_secs(30)));
     assert!(result.success, "{:?}", result.errors);
-    let expected = [r#"[["on"], ["term"], ["m", "c"], [], ["top", "on"], []]"#];
+    let expected = [r#"[["on"], ["term"], ["m", "c"], [], ["top", "on"], ["_root_.M.near"]]"#];
     assert_eq!(result.printed(), expected);
 }
 
