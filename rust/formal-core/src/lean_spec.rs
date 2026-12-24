@@ -907,6 +907,8 @@ const CHEAP: &str = "assumption | (grind; done) | (omega; done)";
 
 const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (intros; grind [FormalGround.majorities_meet, FormalGround.majorities_meet_in]; done)";
 
+const BOUNDS: &str = include_str!("../lean/Bounds.lean");
+
 const SEARCH_HELPERS: &str = "namespace FormalRefute
 open Plausible
 
@@ -979,44 +981,15 @@ theorem start_iff {α : Type u} {b : List α} {a : α} : (∀ t, b ≠ a :: t) �
 scoped instance (priority := high) {α : Type u} [DecidableEq α] {b : List α} {a : α} :
     Decidable (∀ t, b ≠ a :: t) := decidable_of_iff _ start_iff.symm
 
-class Low (p : Int → Prop) (low : outParam Int) : Prop where
-  le : ∀ i, p i → low ≤ i
+section
+open FormalBounds
+variable {α : Type} {p : α → Prop} {a : α} {n : String}
 
-class High (p : Int → Prop) (high : outParam Int) : Prop where
-  lt : ∀ i, p i → i < high
-
-scoped instance {a : Int} : Low (fun i => a ≤ i) a := ⟨fun _ h => h⟩
-scoped instance {a : Int} : Low (fun i => a < i) (a + 1) := ⟨fun _ h => h⟩
-scoped instance {a : Int} : Low (fun i => i ≥ a) a := ⟨fun _ h => h⟩
-scoped instance {a : Int} : Low (fun i => i > a) (a + 1) := ⟨fun _ h => h⟩
-
-scoped instance {b : Int} : High (fun i => i < b) b := ⟨fun _ h => h⟩
-scoped instance {b : Int} : High (fun i => i ≤ b) (b + 1) := ⟨fun _ h => Int.lt_add_one_of_le h⟩
-scoped instance {b : Int} : High (fun i => b > i) b := ⟨fun _ h => h⟩
-scoped instance {b : Int} : High (fun i => b ≥ i) (b + 1) := ⟨fun _ h => Int.lt_add_one_of_le h⟩
-
-scoped instance {p q : Int → Prop} {a : Int} [Low q a] : Low (fun i => p i ∧ q i) a :=
-  ⟨fun i h => Low.le i h.2⟩
-scoped instance {p q : Int → Prop} {a : Int} [Low p a] : Low (fun i => p i ∧ q i) a :=
-  ⟨fun i h => Low.le i h.1⟩
-scoped instance {p q : Int → Prop} {b : Int} [High q b] : High (fun i => p i ∧ q i) b :=
-  ⟨fun i h => High.lt i h.2⟩
-scoped instance {p q : Int → Prop} {b : Int} [High p b] : High (fun i => p i ∧ q i) b :=
-  ⟨fun i h => High.lt i h.1⟩
-
-theorem between_iff {p : Int → Prop} {a b : Int} [Low p a] [High p b] :
-    (∃ k, k < (b - a).toNat ∧ p (a + k)) ↔ ∃ i, p i := by
-  constructor
-  · rintro ⟨k, _, h⟩
-    exact ⟨_, h⟩
-  · rintro ⟨i, h⟩
-    have low := Low.le i h
-    have high := High.lt i h
-    refine ⟨(i - a).toNat, by omega, ?_⟩
-    rwa [Int.toNat_of_nonneg (by omega), show a + (i - a) = i by omega]
-
-scoped instance (priority := low) {p : Int → Prop} {a b : Int} [Low p a] [High p b]
-    [DecidablePred p] : Decidable (∃ i, p i) := decidable_of_iff _ between_iff
+scoped instance [LE α] [Below p a] : Below (fun i => NamedBinder n (p i)) a :=
+  ⟨fun i h => Below.holds (p := p) i h⟩
+scoped instance [LT α] [Above p a] : Above (fun i => NamedBinder n (p i)) a :=
+  ⟨fun i h => Above.holds (p := p) i h⟩
+end
 
 class Keys (α : Type) where
   keys : List α
@@ -1116,6 +1089,9 @@ pub struct Machine {
     pub following: Vec<String>,
     /// The other definitions of the spec that reach `step`.
     pub through: Vec<String>,
+    /// Each property whose text holds a quantifier and a comparison, so that it may range over the
+    /// numbers between two bounds.
+    pub ranged: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
     pub types: Vec<String>,
     /// Each `structure` of `types` whose header holds no parameter and no type, so that its name
@@ -2521,13 +2497,30 @@ fn machine(
         return None;
     }
     let types = captured_in_block(declared_type_pattern(), masked, blocks);
-    let (conditions, through): (Vec<String>, _) = reaching_step(masked, namespace)
-        .into_iter()
-        .partition(|name| invariants.contains(name));
+    let declared = definitions_of(masked, namespace);
+    let property = |name: &String| {
+        invariants.contains(name) || stated.iter().any(|(stated, _)| stated == name)
+    };
+    let own: Vec<String> = declared
+        .iter()
+        .filter(|(name, text)| property(name) && bounds_a_quantifier(text))
+        .map(|(name, _)| name.clone())
+        .collect();
+    let mut ranged = own.clone();
+    ranged.extend(
+        naming(&declared, namespace, own)
+            .into_iter()
+            .filter(property),
+    );
+    let (conditions, through): (Vec<String>, _) =
+        naming(&declared, namespace, vec!["step".to_string()])
+            .into_iter()
+            .partition(|name| invariants.contains(name));
     Some(Machine {
         following: conditions.clone(),
         conditions,
         through,
+        ranged,
         invariants,
         listed: listed(masked, &types, !stable.is_empty(), namespace),
         derived: derived(masked, &types, namespace),
@@ -2546,20 +2539,32 @@ fn machine(
     })
 }
 
-fn reaching_step(masked: &str, namespace: &str) -> Vec<String> {
+fn bounds_a_quantifier(text: &str) -> bool {
+    static ARROW: OnceLock<Regex> = OnceLock::new();
+    static QUANTIFIER: OnceLock<Regex> = OnceLock::new();
+    let arrow = pattern(&ARROW, || r"=>|<?->|<-|\|>|<\||<;>".to_string());
+    let quantifier = pattern(&QUANTIFIER, || r"[∀∃]|\b(?:forall|exists)\b".to_string());
+    quantifier.is_match(text) && arrow.replace_all(text, " ").contains(['<', '≤', '>', '≥'])
+}
+
+fn definitions_of<'a>(masked: &'a str, namespace: &str) -> Vec<(String, &'a str)> {
     static DEFINES: OnceLock<Regex> = OnceLock::new();
     let defines = pattern(&DEFINES, || format!(r"^\s*{DEFINITION}"));
-    let declared: Vec<(String, &str)> = qualified_at(masked, named_declaration_pattern())
+    qualified_at(masked, named_declaration_pattern())
         .into_iter()
         .filter_map(|(name, at)| {
             let name = name.strip_prefix(namespace)?.strip_prefix('.')?.to_string();
             let text = declaration(masked, at);
             defines.is_match(text).then_some((name, text))
         })
-        .collect();
-    let mut stepping = vec!["step".to_string()];
+        .collect()
+}
+
+fn naming(declared: &[(String, &str)], namespace: &str, roots: Vec<String>) -> Vec<String> {
+    let own = roots.len();
+    let mut reaching = roots;
     let mut read = 0;
-    while let Some(name) = stepping.get(read) {
+    while let Some(name) = reaching.get(read) {
         let named = Regex::new(&format!(
             r"(?:^|[^\w.'])(?:(?:_root_\.)?{}\.)?{}(?:[^\w.':\s]|\s+[^:\s]|\s*$)",
             regex::escape(namespace),
@@ -2568,13 +2573,13 @@ fn reaching_step(masked: &str, namespace: &str) -> Vec<String> {
         .expect("the pattern is built from identifiers");
         let found: Vec<String> = declared
             .iter()
-            .filter(|(other, text)| !stepping.contains(other) && named.is_match(text))
+            .filter(|(other, text)| !reaching.contains(other) && named.is_match(text))
             .map(|(other, _)| other.clone())
             .collect();
-        stepping.extend(found);
+        reaching.extend(found);
         read += 1;
     }
-    stepping.split_off(1)
+    reaching.split_off(own)
 }
 
 fn declaration(code: &str, from: usize) -> &str {
@@ -4065,7 +4070,9 @@ impl LeanSpec {
     }
 
     fn line_key(&self, line: &str) -> String {
-        let helpers = std::iter::once(SEARCH_HELPERS.to_string())
+        let helpers = [BOUNDS, SEARCH_HELPERS]
+            .into_iter()
+            .map(ToString::to_string)
             .chain(self.derived(""))
             .chain([AID_SOURCE.to_string(), SEARCHABLE.to_string()])
             .chain(self.folded().map(|fold| format!("{TRACE_SOURCE}\n{fold}")))
@@ -4334,9 +4341,22 @@ impl LeanSpec {
         } else {
             String::new()
         };
+        lines.push(format!("namespace {namespace}"));
+        if let Some(bounds) = self.bounds() {
+            lines.insert(1, bounds);
+            lines.extend(
+                liveness.start.iter().chain([&liveness.goal]).filter_map(
+                    |predicate| match predicate {
+                        Predicate::Term(term) => Some(format!(
+                            "instance : DecidablePred ({term} : {state} → Prop) := inferInstance"
+                        )),
+                        Predicate::Named(_) => None,
+                    },
+                ),
+            );
+        }
         lines.push(format!(
-            "namespace {namespace}\n\
-             theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
+            "theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
              set_option maxRecDepth 100000 in\n\
              set_option maxHeartbeats 0 in\n\
              noncomputable def {name}.formal_table : Temporal.Table (Temporal.Ranked ({state})) :=\n  {}\n\
@@ -4380,12 +4400,26 @@ impl LeanSpec {
         if !lines.is_empty() {
             lines.push(LISTED_WALK.to_string());
         }
+        lines.extend(self.bounds());
         lines.extend(self.deriving(
             self.machine.as_ref(),
             &["Repr", "BEq", "Hashable", "DecidableEq"],
             "",
         ));
         lines
+    }
+
+    fn bounds(&self) -> Option<String> {
+        let machine = self.machine.as_ref()?;
+        (!machine.ranged.is_empty()).then(|| BOUNDS.to_string())
+    }
+
+    fn is_ranged(&self, id: &str) -> bool {
+        self.machine.as_ref().is_some_and(|machine| {
+            self.invariant_of(id)
+                .or_else(|| self.named(id))
+                .is_some_and(|name| machine.ranged.iter().any(|ranged| ranged == name))
+        })
     }
 
     fn listed_values(&self) -> Vec<String> {
@@ -4608,8 +4642,10 @@ impl LeanSpec {
         prelude.push(blanked(spec, &spec_imports));
         prelude.extend(printing.map(ToString::to_string));
         prelude.extend(self.exploration_instances());
-        let lines = ids
+        let (ranged, plain): (Vec<&str>, Vec<&str>) = ids.iter().partition(|id| self.is_ranged(id));
+        let lines = plain
             .iter()
+            .chain(&ranged)
             .filter_map(|id| {
                 Some((
                     (*id).to_string(),
@@ -4692,7 +4728,12 @@ impl LeanSpec {
                 .chain(spec_imports.iter().map(|import| import.module.as_str())),
         );
         lines.extend(blanked(spec, &spec_imports).split('\n').map(str::to_string));
-        lines.extend(SEARCH_HELPERS.split('\n').map(str::to_string));
+        lines.extend(
+            [BOUNDS, SEARCH_HELPERS]
+                .iter()
+                .flat_map(|text| text.lines())
+                .map(str::to_string),
+        );
         let namespace = &self.namespace;
         lines.extend(aid.map(str::to_string));
         lines.extend(self.derived(scope));
@@ -4787,7 +4828,7 @@ impl LeanSpec {
         lean_spec_search_key(
             &self.key_source(),
             &format!(
-                "{SEARCH_HELPERS}\n{WALK_SOURCE}\n{INDUCTION_HELPERS}\n{}",
+                "{BOUNDS}\n{SEARCH_HELPERS}\n{WALK_SOURCE}\n{INDUCTION_HELPERS}\n{}",
                 self.derived("").join("\n")
             ),
             &format!("inductive:{line}"),
@@ -7982,6 +8023,7 @@ mod tests {
                 conditions: Vec::new(),
                 following: Vec::new(),
                 through: Vec::new(),
+                ranged: Vec::new(),
                 types: vec!["Action".to_string(), "State".to_string()],
                 structures: vec!["State".to_string()],
                 derived: Vec::new(),
@@ -8145,6 +8187,44 @@ mod tests {
         let set = parse(&COUNTER.replace("end Counter", "def depth : Nat := 4\n\nend Counter"))
             .expect("it parses");
         assert_eq!(set.machine.expect("a machine").depth, "Counter.depth");
+    }
+
+    #[test]
+    fn only_a_machine_with_a_range_gets_the_bounds_and_walks_the_range_last() {
+        let ids = ["Counter.inside.always", "Counter.count_below_three.always"];
+        let with = |property: &str| {
+            let text = COUNTER.replace(
+                "def init_is_zero",
+                &format!("{property}\n\ndef init_is_zero"),
+            );
+            let spec = parse(&text).expect("the spec parses");
+            spec.exploration(&ids)
+        };
+        let plain = with("def inside (s : State) : Prop := [0, 1].map (fun n => n) = [0, 1]");
+        assert!(!plain.lean_code.contains(BOUNDS), "{}", plain.lean_code);
+        assert_eq!(plain.ids, ids);
+        for range in [
+            "def inside (s : State) : Prop := ∃ i, 1 ≤ i ∧ i ≤ s.count + 1",
+            "def inside (s : State) : Prop := forall i, 1 <= i -> i < s.count -> i != 3",
+        ] {
+            let ranged = with(range);
+            assert!(ranged.lean_code.contains(BOUNDS), "{range}");
+            assert_eq!(ranged.ids, [ids[1], ids[0]], "{range}");
+        }
+    }
+
+    #[test]
+    fn a_goal_that_names_a_range_is_walked_after_the_goals_that_do_not() {
+        let text = COUNTER.replace("namespace Counter", "import Formal.Temporal\n\nnamespace Counter").replace(
+            "def init_is_zero",
+            "def some_below (s : State) : Prop := ∃ l, 1 ≤ l ∧ l ≤ 9 ∧ l = s.count\n\n\
+             def named : Prop := Temporal.eventually init step (Temporal.fair .inc) some_below\n\n\
+             def plain : Prop := Temporal.eventually init step (Temporal.fair .inc) (fun s => s.count = 9)\n\n\
+             def init_is_zero",
+        );
+        let spec = parse(&text).expect("the spec parses");
+        let explored = spec.exploration(&["Counter.named", "Counter.plain"]);
+        assert_eq!(explored.ids, ["Counter.plain", "Counter.named"]);
     }
 
     #[test]
