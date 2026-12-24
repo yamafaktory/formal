@@ -166,6 +166,8 @@ elab "formal_ground" : tactic => liftMetaTactic fun g => do
 
 def existential (e : Expr) : Bool := (e.find? (·.isConstOf ``Exists)).isSome
 
+def mostCases : Nat := 32
+
 partial def witnesses (g : MVarId) : MetaM (List MVarId) := g.withContext do
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
@@ -180,12 +182,17 @@ terms inside a quantified one. -/
 elab "formal_witnesses" : tactic => liftMetaTactic fun g => do
   let named ← witnesses (← refuting g)
   let found ← named.mapM fun g => do witnesses (← grounded g true existential)
+  if found.flatten.length > mostCases then throwError "too many cases"
   found.flatten.mapM fun g => do grounded (← splitAll g) true fun _ => true
 
 /-- Splits the goal on the condition of an `if` that sits below a binder of the goal. -/
 elab "formal_guard" : tactic => do
   let target ← instantiateMVars (← getMainTarget)
-  let some found := target.find? fun e => e.isAppOfArity ``ite 5 && !e.hasLooseBVars
+  let known ← withMainContext do
+    (← getLCtx).foldlM (init := #[]) fun known d => return known.push (← instantiateMVars d.type)
+  let some found := target.find? fun e =>
+      e.isAppOfArity ``ite 5 && !e.hasLooseBVars &&
+        !known.any fun h => h == e.getArg! 1 || h == mkNot (e.getArg! 1)
     | throwError "no condition to split on"
   let guard ← Term.exprToSyntax (found.getArg! 1)
   evalTactic (← `(tactic| (by_cases formal_guard : $guard <;>

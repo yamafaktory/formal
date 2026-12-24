@@ -98,6 +98,48 @@ fn formal_first_moves_on_from_a_branch_that_logs_an_error_as_first_does() {
 }
 
 #[test]
+fn formal_guard_splits_a_condition_that_split_cannot_reach() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let proof = |split: &str| {
+        format!(
+            "import FormalGround\n\n\
+             structure S where\n  \
+             f : Nat → Nat\n\n\
+             theorem t (s : S) (k : Nat) :\n    \
+             (∀ i, i < 3 → (if k = 1 then ({{ f := fun _ => 0 }} : S) else s).f i = 2) → k = 1 → False := by\n  \
+             {split} <;> grind\n"
+        )
+    };
+    let split = runner.verify(&proof("split"), None);
+    assert!(split.output.contains("Could not split"), "{}", split.output);
+    let guard = runner.verify(&proof("formal_guard"), None);
+    assert!(guard.success, "{}", guard.output);
+}
+
+#[test]
+fn formal_witness_instantiates_the_goal_with_what_a_hypothesis_says_exists() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let proof = |close: &str| {
+        format!(
+            "import FormalGround\n\n\
+             theorem t (owner : Nat → Nat → Bool) (sent : Nat → Nat → Nat → Bool) (n k v : Nat)\n    \
+             (kept : ∀ j, (∃ w, owner w j = true) ∨ ∃ w u, sent w j u = true) (h : sent n k v = true) :\n    \
+             ∀ j, (∃ w, (if w = n ∧ j = k then true else owner w j) = true) ∨\n      \
+             ∃ w u, (if w = n ∧ j = k ∧ u = v then false else sent w j u) = true := by\n  \
+             {close}\n"
+        )
+    };
+    let ground = runner.verify(&proof("intros; formal_negate; formal_ground; grind"), None);
+    assert!(!ground.success);
+    let witness = runner.verify(&proof("intros; formal_witness <;> grind"), None);
+    assert!(witness.success, "{}", witness.output);
+}
+
+#[test]
 fn a_race_of_branches_ends_whichever_of_them_close_the_goal() {
     let Some(runner) = runner() else {
         return;

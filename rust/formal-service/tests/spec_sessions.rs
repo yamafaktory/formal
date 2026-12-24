@@ -656,6 +656,29 @@ fn a_native_program_prints_what_the_interpreter_prints() {
 }
 
 #[test]
+fn the_learner_names_a_constant_of_the_spec_and_two_unknowns() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    for (machine, invariant, clause) in [
+        ("Simple", "correct", "s.x v0 = 1"),
+        (
+            "ShardedKvNoLostKeys",
+            "safety",
+            "(∃ w u, s.transfer_msg w v0 u = true)",
+        ),
+    ] {
+        let spec = load(&repository().join(format!("bench/ic3syn/{machine}.lean")));
+        let learned =
+            Checker::new(&runner, table.clone()).learned(&spec, &[invariant], Clauses::Constant);
+        assert!(
+            learned.found.iter().any(|found| found.contains(clause)),
+            "{machine}: {:?}",
+            learned.found
+        );
+    }
+}
+
+#[test]
 fn the_layered_bound_reaches_every_list_of_ten_actions() {
     let Some(runner) = runner() else { return };
     let machine = repository().join("tests/fixtures/machines/RicartAgrawalaSafety.lean");
