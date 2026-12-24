@@ -863,6 +863,41 @@ def shown (e : Expr) : MetaM String :=
   withOptions (fun o => o.setBool `pp.fullNames true |>.setBool `pp.funBinderTypes true) do
     return toString (← ppExpr e)
 
+def emptyAt (field : Name) (s : Expr) (keys : Array Expr) (value c : Expr) :
+    MetaM (Option (List Nat)) :=
+  forallTelescope c fun bound e => do
+    unless !bound.isEmpty && e.isAppOfArity ``Eq 3 do return none
+    let entry := e.appFn!.appArg!
+    let args := entry.getAppArgs
+    unless entry.isAppOf field && args.size == keys.size + 1 && args[0]! == s do return none
+    if ← isDefEq e.appArg! value then return none
+    let places := List.range keys.size
+    let free := places.filter fun p => bound.contains args[p + 1]!
+    let named := free.map (args[· + 1]!)
+    unless named.length == bound.size && named.eraseDups == named do return none
+    let shared := places.filter (!free.contains ·)
+    return if shared.all fun p => args[p + 1]! == keys[p]! then some shared else none
+
+def once (field : Name) (s : Expr) (keys : Array Expr) (value : Expr) (shared : List Nat) :
+    MetaM String := do
+  let rest := (List.range keys.size).filter (!shared.contains ·)
+  let typed (tag : String) (ks : List Nat) := ks.toArray.mapIdxM fun j p => do
+    return (Name.mkSimple s!"{tag}{j}", ← inferType keys[p]!)
+  let decls := (← typed "k" shared) ++ (← typed "a" rest) ++ (← typed "b" rest)
+  withLocalDeclsDND decls fun vars => do
+    let left := vars.extract shared.length (shared.length + rest.length)
+    let right := vars.extract (shared.length + rest.length) vars.size
+    let args (side : Array Expr) := (List.range keys.size).toArray.map fun p =>
+      match shared.idxOf? p, rest.idxOf? p with
+      | some j, _ => vars[j]!
+      | none, some j => side[j]!
+      | none, none => keys[p]!
+    let premise (side : Array Expr) := do
+      mkEq (← mkAppM field (#[s] ++ args side)) value
+    let equal ← (left.zip right).toList.mapM fun (a, b) => mkEq a b
+    shown (← mkForallFVars vars
+      (← mkArrow (← premise left) (← mkArrow (← premise right) (mkAndN equal))))
+
 def histories (stName stepName actName initName : Name) : MetaM (Array String) := do
   let env ← getEnv
   let some (.inductInfo ind) := env.find? actName | throwError "no inductive {actName}"
@@ -899,32 +934,15 @@ def histories (stName stepName actName initName : Name) : MetaM (Array String) :
         let mut acc := #[]
         for (f, fk, fv) in writes do
           if xs.any (fv.containsFVar ·.fvarId!) then continue
-          for (g, gk, _) in writes do
-            if g == f || gk.isEmpty || gk.size ≥ fk.size || !gk.all fk.contains then continue
+          let flags ← writes.filterMapM fun (g, gk, _) => do
+            if g == f || gk.isEmpty || gk.size ≥ fk.size || !gk.all fk.contains then return none
             let flag ← mkAppM (stName ++ g) (#[s] ++ gk)
             let guarded ← (conjuncts guard).anyM fun c =>
               if c.isAppOfArity ``Eq 3 then isDefEq c.appFn!.appArg! flag else pure false
-            unless guarded do continue
-            let rest := (List.range fk.size).filter (!gk.contains fk[·]!)
-            let typed (tag : String) (ks : List Nat) := ks.toArray.mapIdxM fun j p => do
-              return (Name.mkSimple s!"{tag}{j}", ← inferType fk[p]!)
-            let decls := (← typed "k" ((List.range gk.size).map fun j => fk.idxOf gk[j]!)) ++
-              (← typed "a" rest) ++ (← typed "b" rest)
-            let made ← withLocalDeclsDND decls fun vars => do
-              let shared := vars.extract 0 gk.size
-              let left := vars.extract gk.size (gk.size + rest.length)
-              let right := vars.extract (gk.size + rest.length) vars.size
-              let args (side : Array Expr) := (List.range fk.size).toArray.map fun p =>
-                match gk.idxOf? fk[p]!, rest.idxOf? p with
-                | some j, _ => shared[j]!
-                | none, some j => side[j]!
-                | none, none => fk[p]!
-              let premise (side : Array Expr) := do
-                mkEq (← mkAppM (stName ++ f) (#[s] ++ args side)) fv
-              let equal ← (left.zip right).toList.mapM fun (a, b) => mkEq a b
-              shown (← mkForallFVars vars
-                (← mkArrow (← premise left) (← mkArrow (← premise right) (mkAndN equal))))
-            acc := acc.push made
+            return if guarded then some (gk.toList.map (fk.idxOf ·)) else none
+          let unwritten ← (conjuncts guard).filterMapM (emptyAt (stName ++ f) s fk fv)
+          for shared in (flags.toList ++ unwritten).eraseDups do
+            acc := acc.push (← once (stName ++ f) s fk fv shared)
         let changed := writes.map (·.1)
         let stable := (conjuncts guard).filter fun c => !changed.any (mentions stName s · c)
         for (field, keys, v) in writes do
@@ -933,7 +951,7 @@ def histories (stName stepName actName initName : Name) : MetaM (Array String) :
             let replace (e : Expr) : Expr :=
               (keys.zip ks).foldl (fun e (t, k) => e.replaceFVar t k) e
             let start ← whnfD (← mkAppM (stName ++ field) (#[Lean.mkConst initName] ++ ks))
-            if ← isDefEq start (replace v) then return none
+            if ← isDefEq start (replace v) then return []
             let others ← (writes.filter (·.1 != field)).mapM fun (g, gk, gv) => do
               mkEq (← mkAppM (stName ++ g) (#[s] ++ gk)) gv
             let facts := (stable ++ others.toList).map replace
@@ -945,8 +963,12 @@ def histories (stName stepName actName initName : Name) : MetaM (Array String) :
             let premise ← mkEq (← mkAppM (stName ++ field) (#[s] ++ ks)) value
             let body ← exist.foldrM (fun x acc => do
               mkAppM ``Exists #[← mkLambdaFVars #[x] acc]) (mkAndN facts)
-            return some (← shown (← mkForallFVars (ks ++ univ) (← mkArrow premise body)))
-          if let some made := made then acc := acc.push made
+            let alone := facts.filter fun fact => !exist.any (fact.containsFVar ·.fvarId!)
+            let bodies := if facts.isEmpty then [] else if exist.isEmpty then [body] else
+              body :: if alone.isEmpty then [] else [mkAndN alone]
+            bodies.mapM fun body => do
+              shown (← mkForallFVars (ks ++ univ) (← mkArrow premise body))
+          acc := acc ++ made
         return acc
     out := out ++ found
   return out
