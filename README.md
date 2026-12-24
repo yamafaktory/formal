@@ -1806,7 +1806,8 @@ input written by a model. So **formal** also runs Lean inside
 - **No writable directory.** The project and the modules that Lean trusts stay read only.
   While **formal** compiles a native program, the build writes only in a fresh folder.
 - **Fewer system calls.** The kernel refuses `io_uring`, `bpf`, `userfaultfd`, kernel modules, the
-  key store, mounts and new namespaces. A program can open Unix, IP and netlink sockets only.
+  key store, mounts and new namespaces. A program can open Unix, IP and netlink sockets only, and
+  a 32 bit program cannot run. When root runs **formal**, Lean gets none of the powers of root.
   The command of `--run` gets the same limits, so a container or a browser with its own sandbox
   cannot start there. The filter works on x86-64 and on ARM64.
 

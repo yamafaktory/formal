@@ -6,11 +6,12 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- The sandbox on Linux refuses the system calls that Lean does not need, such as `io_uring`, `bpf`, mounts and new namespaces. Code that gets past Lean then reaches less of the kernel. Each start of Lean takes about 1 ms longer.
+- The sandbox on Linux refuses the system calls that Lean does not need, such as `io_uring`, `bpf`, mounts and new namespaces. Code that gets past Lean then reaches less of the kernel. Each start of Lean takes about 1.5 ms longer.
+- When root runs **formal**, Lean and `--run` get none of the powers of root.
 
 ### Changed
 
-- The command of `formal check --run` runs under the same filter. A command that starts a container or its own namespace fails there. `--run-unconfined` still runs it outside the sandbox.
+- The command of `formal check --run` runs under the same filter. A command that starts a container, its own namespace or a 32 bit program fails there. `--run-unconfined` still runs it outside the sandbox.
 
 ## 3.21.0
 

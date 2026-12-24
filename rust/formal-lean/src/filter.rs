@@ -1,8 +1,8 @@
 //! The system calls that a confined process cannot make on Linux.
 //!
 //! bubblewrap hides files and the network, but its process still talks to the whole kernel.
-//! This filter refuses what neither Lean nor a program needs and what has reached deep into
-//! the kernel before. The list follows the default profile of Docker, which refuses them too.
+//! This filter refuses calls that neither Lean nor a program needs and that reach deep into the
+//! kernel. Docker's default profile refuses them too.
 
 use std::{
     fs::File,
@@ -11,16 +11,23 @@ use std::{
     sync::OnceLock,
 };
 
-use libc::c_long;
+use libc::{
+    SECCOMP_RET_ALLOW,
+    SECCOMP_RET_ERRNO,
+    c_long,
+};
+use rustix::fs::{
+    MemfdFlags,
+    SealFlags,
+    fcntl_add_seals,
+    memfd_create,
+};
 
-const LOAD: u16 = 0x20;
-const EQUALS: u16 = 0x15;
-const AT_LEAST: u16 = 0x35;
-const ANY_BIT: u16 = 0x45;
-const ANSWER: u16 = 0x06;
-
-const ALLOW: u32 = 0x7fff_0000;
-const REFUSE: u32 = 0x0005_0000;
+const LOAD: u32 = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
+const EQUALS: u32 = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+const AT_LEAST: u32 = libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K;
+const ANY_BIT: u32 = libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K;
+const ANSWER: u32 = libc::BPF_RET | libc::BPF_K;
 
 const NUMBER: u32 = 0;
 const ARCHITECTURE: u32 = 4;
@@ -55,7 +62,14 @@ const UNKNOWN: [c_long; 4] = [
     libc::SYS_clone3,
 ];
 
-const FORBIDDEN: [c_long; 31] = [
+const OPEN_TREE_ATTR: c_long = 467;
+
+#[cfg(target_arch = "x86_64")]
+const KEXEC_FILE_LOAD: c_long = 320;
+#[cfg(target_arch = "aarch64")]
+const KEXEC_FILE_LOAD: c_long = 294;
+
+const FORBIDDEN: [c_long; 32] = [
     libc::SYS_acct,
     libc::SYS_add_key,
     libc::SYS_bpf,
@@ -68,7 +82,7 @@ const FORBIDDEN: [c_long; 31] = [
     libc::SYS_fspick,
     libc::SYS_init_module,
     libc::SYS_kcmp,
-    libc::SYS_kexec_file_load,
+    KEXEC_FILE_LOAD,
     libc::SYS_kexec_load,
     libc::SYS_keyctl,
     libc::SYS_mount,
@@ -77,6 +91,7 @@ const FORBIDDEN: [c_long; 31] = [
     libc::SYS_move_pages,
     libc::SYS_open_by_handle_at,
     libc::SYS_open_tree,
+    OPEN_TREE_ATTR,
     libc::SYS_perf_event_open,
     libc::SYS_pivot_root,
     libc::SYS_quotactl,
@@ -90,7 +105,7 @@ const FORBIDDEN: [c_long; 31] = [
 ];
 
 struct Step {
-    code: u16,
+    code: u32,
     then: u8,
     otherwise: u8,
     value: u32,
@@ -105,7 +120,7 @@ fn load(at: u32) -> Step {
     }
 }
 
-fn test(code: u16, value: u32, then: u8, otherwise: u8) -> Step {
+fn test(code: u32, value: u32, then: u8, otherwise: u8) -> Step {
     Step {
         code,
         then,
@@ -124,7 +139,7 @@ fn answer(value: u32) -> Step {
 }
 
 fn refuse(error: libc::c_int) -> Step {
-    answer(REFUSE | error.cast_unsigned())
+    answer(SECCOMP_RET_ERRNO | error.cast_unsigned())
 }
 
 fn number(call: c_long) -> u32 {
@@ -152,13 +167,17 @@ fn steps() -> Vec<Step> {
         load(FIRST_ARGUMENT),
         test(ANY_BIT, NAMESPACES.cast_unsigned(), 0, 1),
         refuse(libc::EPERM),
-        answer(ALLOW),
-        test(EQUALS, number(libc::SYS_socket), 1, 0),
-        answer(ALLOW),
+        answer(SECCOMP_RET_ALLOW),
+        test(EQUALS, number(libc::SYS_socket), 2, 0),
+        test(EQUALS, number(libc::SYS_socketpair), 1, 0),
+        answer(SECCOMP_RET_ALLOW),
         load(FIRST_ARGUMENT),
     ]);
     for family in FAMILIES {
-        steps.extend([test(EQUALS, family.cast_unsigned(), 0, 1), answer(ALLOW)]);
+        steps.extend([
+            test(EQUALS, family.cast_unsigned(), 0, 1),
+            answer(SECCOMP_RET_ALLOW),
+        ]);
     }
     steps.push(refuse(libc::EAFNOSUPPORT));
     steps
@@ -169,7 +188,8 @@ fn program() -> Vec<u8> {
         .iter()
         .flat_map(|step| {
             let mut bytes = [0; 8];
-            bytes[..2].copy_from_slice(&step.code.to_ne_bytes());
+            let code = u16::try_from(step.code).expect("an operation has a small code");
+            bytes[..2].copy_from_slice(&code.to_ne_bytes());
             bytes[2] = step.then;
             bytes[3] = step.otherwise;
             bytes[4..].copy_from_slice(&step.value.to_ne_bytes());
@@ -179,19 +199,118 @@ fn program() -> Vec<u8> {
 }
 
 fn written() -> std::io::Result<File> {
-    let mut file = tempfile::tempfile()?;
+    let mut file = File::from(memfd_create(
+        "formal-filter",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?);
     file.write_all(&program())?;
+    fcntl_add_seals(
+        &file,
+        SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
+    )?;
     Ok(file)
 }
 
-pub(crate) fn path() -> &'static str {
-    static FILTER: OnceLock<(Option<File>, String)> = OnceLock::new();
-    let (_, path) = FILTER.get_or_init(|| match written() {
-        Ok(file) => {
-            let path = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
-            (Some(file), path)
+pub(crate) fn path() -> std::io::Result<String> {
+    static FILTER: OnceLock<File> = OnceLock::new();
+    let file = if let Some(file) = FILTER.get() {
+        file
+    } else {
+        let file = written()?;
+        FILTER.get_or_init(|| file)
+    };
+    Ok(format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        file.as_raw_fd()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn judged(architecture: u32, call: u32, argument: u64) -> u32 {
+        let steps = steps();
+        let low = u32::try_from(argument & 0xffff_ffff).expect("half a word");
+        let (mut at, mut held) = (0, 0);
+        loop {
+            let step = &steps[at];
+            at += 1;
+            let jump = |holds: bool| usize::from(if holds { step.then } else { step.otherwise });
+            match step.code {
+                LOAD => {
+                    held = match step.value {
+                        NUMBER => call,
+                        ARCHITECTURE => architecture,
+                        FIRST_ARGUMENT => low,
+                        other => panic!("nothing is read at {other}"),
+                    };
+                }
+                EQUALS => at += jump(held == step.value),
+                AT_LEAST => at += jump(held >= step.value),
+                ANY_BIT => at += jump(held & step.value != 0),
+                ANSWER => return step.value,
+                other => panic!("no operation is {other}"),
+            }
         }
-        Err(error) => (None, format!("/formal has no system call filter: {error}")),
-    });
-    path
+    }
+
+    fn refused(error: libc::c_int) -> u32 {
+        SECCOMP_RET_ERRNO | error.cast_unsigned()
+    }
+
+    #[test]
+    fn each_listed_call_is_refused_and_the_others_are_not() {
+        for call in 0..1000 {
+            let want = if UNKNOWN.iter().any(|known| number(*known) == call) {
+                refused(libc::ENOSYS)
+            } else if FORBIDDEN.iter().any(|known| number(*known) == call) {
+                refused(libc::EPERM)
+            } else {
+                SECCOMP_RET_ALLOW
+            };
+            assert_eq!(judged(NATIVE, call, 1), want, "{call}");
+        }
+    }
+
+    #[test]
+    fn a_second_way_to_make_a_call_does_not_exist() {
+        let read = number(libc::SYS_read);
+        assert_eq!(judged(NATIVE, read, 0), SECCOMP_RET_ALLOW);
+        assert_eq!(judged(NATIVE, read | X32, 0), refused(libc::ENOSYS));
+        assert_eq!(judged(0x4000_0003, read, 0), refused(libc::ENOSYS));
+    }
+
+    #[test]
+    fn a_clone_starts_a_thread_and_no_namespace() {
+        let clone = number(libc::SYS_clone);
+        assert_eq!(judged(NATIVE, clone, 0x003d_0f00), SECCOMP_RET_ALLOW);
+        for bit in [17, 25, 26, 27, 28, 29, 30] {
+            assert_eq!(
+                judged(NATIVE, clone, (1 << bit) + 17),
+                refused(libc::EPERM),
+                "{bit}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_socket_and_a_pair_of_them_have_a_usual_family() {
+        let usual = FAMILIES.map(i32::cast_unsigned);
+        for call in [libc::SYS_socket, libc::SYS_socketpair] {
+            for family in 0..64 {
+                let want = if usual.contains(&family) {
+                    SECCOMP_RET_ALLOW
+                } else {
+                    refused(libc::EAFNOSUPPORT)
+                };
+                assert_eq!(
+                    judged(NATIVE, number(call), family.into()),
+                    want,
+                    "{family}"
+                );
+            }
+        }
+    }
 }

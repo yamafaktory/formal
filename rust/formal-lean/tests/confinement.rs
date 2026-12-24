@@ -125,7 +125,10 @@ fn the_lean_project_is_readable() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("leanprover"));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 fn answers_of_the_kernel(calls: &[(&str, libc::c_long, &[libc::c_long])]) -> Option<Vec<String>> {
     let calls: Vec<String> = calls
         .iter()
@@ -147,13 +150,19 @@ fn answers_of_the_kernel(calls: &[(&str, libc::c_long, &[libc::c_long])]) -> Opt
     Some(lines.lines().map(str::to_string).collect())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 #[test]
 fn the_filter_refuses_the_calls_that_reach_deep_into_the_kernel() {
     let user = libc::c_long::from(libc::CLONE_NEWUSER);
     let child = libc::c_long::from(libc::SIGCHLD);
-    let stream = libc::c_long::from(libc::SOCK_STREAM);
     if !python_runs_confined() {
+        assert!(
+            Confiner::find(&Env::process()).is_none(),
+            "python3 does not start confined"
+        );
         return;
     }
     let Some(found) = answers_of_the_kernel(&[
@@ -162,8 +171,10 @@ fn the_filter_refuses_the_calls_that_reach_deep_into_the_kernel() {
         ("clone", libc::SYS_clone, &[user | child, 0, 0, 0, 0]),
         ("clone3", libc::SYS_clone3, &[0, 0]),
         ("keyctl", libc::SYS_keyctl, &[0, -3, 0]),
-        ("vsock", libc::SYS_socket, &[40, stream, 0]),
+        ("open_tree_attr", 467, &[-1, 0, 0, 0, 0]),
         ("alg", libc::SYS_socket, &[38, 5, 0]),
+        ("packet", libc::SYS_socket, &[17, 3, 0]),
+        ("a pair", libc::SYS_socketpair, &[17, 3, 0, 0]),
     ]) else {
         return;
     };
@@ -175,8 +186,10 @@ fn the_filter_refuses_the_calls_that_reach_deep_into_the_kernel() {
             "clone EPERM",
             "clone3 ENOSYS",
             "keyctl EPERM",
-            "vsock EAFNOSUPPORT",
+            "open_tree_attr EPERM",
             "alg EAFNOSUPPORT",
+            "packet EAFNOSUPPORT",
+            "a pair EAFNOSUPPORT",
         ]
     );
 }
@@ -185,6 +198,10 @@ fn the_filter_refuses_the_calls_that_reach_deep_into_the_kernel() {
 #[test]
 fn the_filter_lets_a_program_start_threads_processes_and_sockets() {
     if !python_runs_confined() {
+        assert!(
+            Confiner::find(&Env::process()).is_none(),
+            "python3 does not start confined"
+        );
         return;
     }
     let script = "import os, socket, subprocess, sys, threading\n\
