@@ -756,7 +756,9 @@ const DEFAULT_DEPTH: &str = "10";
 const RANKED_ROWS: &str = r#"instance (priority := high) {n : Nat} {β : Type} [Repr β] : Repr (Fin n → β) :=
   ⟨fun f _ => f!"(Temporal.row {repr ((List.finRange n).map f)} rfl)"⟩"#;
 
+const TABLE: &str = include_str!("../lean/Table.lean");
 const RANKED: &str = include_str!("../lean/Ranked.lean");
+const CLOSED: &str = include_str!("../lean/Closed.lean");
 
 const DECIDED_ROWS: &str = "instance {n : Nat} {β : Type} [DecidableEq β] : DecidableEq (Fin n → β) := Temporal.decideRows";
 
@@ -1175,13 +1177,16 @@ impl Need {
     }
 }
 
-/// The ranks the walk found for a liveness property: for each reached state, in the walk's
-/// order, the state, its ranks with the place of the condition that helps in each, its own index,
-/// and the index of the state each action leads to.
+/// The states a walk reached, in its order. For a liveness property, each entry holds the state,
+/// its ranks with the place of the condition that helps in each, its own index, and the index of
+/// the state each action leads to. For invariants, it holds the state and those last indices.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Ranking {
-    /// One Lean term per state: `(<state>, [(<rank>, <condition>)], <index>, [<index>])`.
+    /// One Lean term per state: `(<state>, [(<rank>, <condition>)], <index>, [<index>])`, or
+    /// `(<state>, [<index>])`.
     pub entries: Vec<String>,
+    /// Each invariant that fails in a reached state, with the actions that lead there.
+    pub broken: Vec<(String, String)>,
 }
 
 impl Ranking {
@@ -1197,17 +1202,29 @@ impl Ranking {
     }
 }
 
-/// The ranks of the liveness property `id` in what the ranking file printed.
+/// What a file that lists the states of a machine printed under `id`.
 #[must_use]
 pub fn read_ranking(id: &str, printed: &[&str]) -> Option<Ranking> {
-    let mark = format!("{RANK_MARK} {id} ranked\u{1f}");
-    let line = printed.iter().find_map(|line| line.strip_prefix(&mark))?;
-    let entries = line
-        .trim_end()
-        .split('\u{1f}')
-        .map(str::to_string)
-        .collect();
-    Some(Ranking { entries })
+    let ranked = format!("{RANK_MARK} {id} ranked\u{1f}");
+    let broken = format!("{RANK_MARK} {id} broken\u{1f}");
+    let parts = |line: &str| {
+        line.trim_end()
+            .split('\u{1f}')
+            .map(str::to_string)
+            .collect()
+    };
+    let lines = || printed.iter().flat_map(|text| text.lines());
+    let ranking = Ranking {
+        entries: lines()
+            .find_map(|line| line.strip_prefix(&ranked))
+            .map(parts)
+            .unwrap_or_default(),
+        broken: lines()
+            .filter_map(|line| line.strip_prefix(&broken)?.trim_end().split_once('\u{1f}'))
+            .map(|(name, trace)| (name.to_string(), trace.to_string()))
+            .collect(),
+    };
+    (!ranking.entries.is_empty() || !ranking.broken.is_empty()).then_some(ranking)
 }
 
 /// How a proof takes each condition from the property's assumption `h`, and the assumption from
@@ -4258,7 +4275,7 @@ impl LeanSpec {
     /// its states, when the walk reaches each state within [`RANKED_STATES`].
     #[must_use]
     pub fn ranking(&self, id: &str) -> Option<String> {
-        let (machine, actions) = self.explored()?;
+        let (_, actions) = self.explored()?;
         let liveness = self.liveness_of(id)?;
         let namespace = &self.namespace;
         let (mut lines, _) = self.exploration_parts(&[], "", false, Some(RANKED_ROWS));
@@ -4281,10 +4298,106 @@ impl LeanSpec {
             "namespace {namespace}\n#eval IO.println (FormalRank.report \"{RANK_MARK}\" \"{id}\" \
              (FormalLasso.build [{namespace}.init] {namespace}.step {} {} {RANKED_STATES}) [{}] {start} {goal})\nend {namespace}",
             actions.complete(),
-            machine.depth,
+            RANKED_STATES,
             needs.join(", "),
         ));
         Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// A file that lists every state the machine reaches, and where each action leads from it.
+    /// It lists none when the walk stops past [`RANKED_STATES`] states. It also names each of
+    /// `invariants` that fails in a state it reached.
+    #[must_use]
+    pub fn closing(&self, invariants: &[&str]) -> Option<String> {
+        let (_, actions) = self.explored()?;
+        let namespace = &self.namespace;
+        let (mut lines, _) = self.exploration_parts(&[], "", false, Some(RANKED_ROWS));
+        let mut broken = Vec::new();
+        for name in invariants {
+            let (instance, holds) = self.decision(name);
+            lines.push(instance);
+            broken.push(format!(
+                "if let some i := g.states.findIdx? (fun s => !{holds} s) then\n    \
+                 IO.println s!\"{RANK_MARK} {namespace} broken\\x1f{name}\\x1f{{(repr (FormalLasso.back (g.parent.map some) i).2).pretty 1000000000}}\"\n  "
+            ));
+        }
+        lines.push(format!(
+            "namespace {namespace}\n#eval\n  \
+             let g := FormalLasso.build [{namespace}.init] {namespace}.step {} {} {RANKED_STATES}\n  \
+             let rows := g.states.toList.zipIdx.map fun (s, i) =>\n    \
+             s!\"({{(repr s).pretty 1000000000}}, {{g.edges[i]!.toList.map (·.2)}})\"\n  \
+             do\n  {}IO.println (if g.complete then \"{RANK_MARK} {namespace} ranked\\x1f\" ++ \"\\x1f\".intercalate rows\n    \
+             else \"{RANK_MARK} {namespace} unranked\")\nend {namespace}",
+            actions.complete(),
+            RANKED_STATES,
+            broken.concat(),
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// The proof that each of `invariants` holds in every state of `reached`, which no action leaves.
+    #[must_use]
+    pub fn closed_proof(&self, invariants: &[&str], reached: &Ranking) -> Option<InductiveProof> {
+        let (machine, actions) = self.explored()?;
+        let holds = self.conjunction(invariants, "s");
+        let table = self.table(
+            "formal_closed",
+            &format!("{} × List Nat", machine.state),
+            reached,
+        )?;
+        let namespace = &self.namespace;
+        let mut lines = vec![format!("{TABLE}\n{}", CLOSED.trim_end())];
+        lines.extend(self.bounds());
+        lines.extend(self.kernel_equality(machine));
+        lines.extend(invariants.iter().map(|name| self.decidable(name)));
+        lines.push(format!(
+            "namespace {namespace}\n{table}\n\
+             theorem formal_closed.formal_checked : Temporal.closed init step (fun s => {holds})\n    \
+             {} formal_closed.formal_table = true := by\n  \
+             decide +kernel\n\
+             theorem formal_closed (actions : List _) : (fun s => {holds}) (actions.foldl step init) :=\n  \
+             Temporal.always_of_closed formal_closed.formal_complete formal_closed.formal_checked actions\n\
+             end {namespace}",
+            actions.list(),
+        ));
+        lines.extend(invariants.iter().enumerate().map(|(at, name)| {
+            let id = self.always(name);
+            format!(
+                "theorem _root_.{id}.holds : _root_.{id} := fun actions =>\n  \
+                 (_root_.{namespace}.formal_closed actions){}",
+                part(at, invariants.len()),
+            )
+        }));
+        Some(InductiveProof {
+            lean_code: format!("{}\n", lines.join("\n")),
+            starts: Vec::new(),
+            results: 0,
+        })
+    }
+
+    /// The table of `listed`, whose entries have type `entry`, and the proof that the actions of the
+    /// machine are complete. No entry may name code that Lean runs.
+    fn table(&self, name: &str, entry: &str, listed: &Ranking) -> Option<String> {
+        let (_, actions) = self.explored()?;
+        if listed.entries.is_empty() || listed.entries.iter().any(|entry| names_code(entry)) {
+            return None;
+        }
+        let entries: Vec<String> = listed
+            .entries
+            .iter()
+            .map(|entry| format!("\n{entry}"))
+            .collect();
+        let order: Vec<usize> = (0..entries.len()).collect();
+        Some(format!(
+            "theorem {name}.formal_complete : ∀ b, b ∈ {} := {}\n\
+             set_option maxRecDepth 100000 in\n\
+             set_option maxHeartbeats 0 in\n\
+             noncomputable def {name}.formal_table : Temporal.Table ({entry}) :=\n  {}\n\
+             set_option maxHeartbeats 0 in",
+            actions.list(),
+            actions.proof(),
+            braun(&entries, &order),
+        ))
     }
 
     /// A proof of the liveness property `id` from the ranks of its states: each step keeps the
@@ -4294,20 +4407,18 @@ impl LeanSpec {
     pub fn ranked_proof(&self, id: &str, ranking: &Ranking) -> Option<String> {
         let (machine, actions) = self.explored()?;
         let liveness = self.liveness_of(id)?;
-        if ranking.entries.iter().any(|entry| names_code(entry)) {
-            return None;
-        }
         let namespace = &self.namespace;
         let name = &liveness.name;
         let list = actions.list();
-        let proof = actions.proof();
+        let state = &machine.state;
+        let table = self.table(name, &format!("Temporal.Ranked ({state})"), ranking)?;
         let prop = |predicate: &Predicate| predicate.meant(namespace);
         let start = liveness
             .start
             .as_ref()
             .map_or_else(|| format!("(fun s => s = {namespace}.init)"), prop);
         let goal = prop(&liveness.goal);
-        let mut lines = vec![RANKED.trim_end().to_string()];
+        let mut lines = vec![format!("{TABLE}\n{}", RANKED.trim_end())];
         lines.extend(self.kernel_equality(machine));
         lines.extend(
             liveness
@@ -4328,13 +4439,6 @@ impl LeanSpec {
             })
             .collect();
         let needs = needs.join(", ");
-        let entries: Vec<String> = ranking
-            .entries
-            .iter()
-            .map(|entry| format!("\n{entry}"))
-            .collect();
-        let order: Vec<usize> = (0..entries.len()).collect();
-        let state = &machine.state;
         let (each, whole) = assumption_terms(&liveness.needs);
         let eventually = if liveness.start.is_none() {
             format!("Temporal.eventually_of_leadsTo (p := {start}) rfl\n    ")
@@ -4356,11 +4460,7 @@ impl LeanSpec {
             );
         }
         lines.push(format!(
-            "theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
-             set_option maxRecDepth 100000 in\n\
-             set_option maxHeartbeats 0 in\n\
-             noncomputable def {name}.formal_table : Temporal.Table (Temporal.Ranked ({state})) :=\n  {}\n\
-             set_option maxHeartbeats 0 in\n\
+            "{table}\n\
              theorem {name}.formal_checked : Temporal.checked init step {start}\n    \
              {goal} [{needs}] {list} {name}.formal_table = true := by\n  \
              decide +kernel\n\
@@ -4370,8 +4470,7 @@ impl LeanSpec {
              (fun _ h => {each})\n    \
              ((Temporal.needs_possible init step [{needs}] {list} (by decide +kernel)).imp fun _ h => {whole})\n    \
              {list} {id}.formal_complete {id}.formal_table {id}.formal_checked)\n\
-             end {namespace}",
-            braun(&entries, &order),
+             end {namespace}"
         ));
         Some(format!("{}\n", lines.join("\n")))
     }
@@ -5210,11 +5309,7 @@ impl LeanSpec {
                     );
                 }
                 let last = if let Some(at) = kept.iter().position(|other| other == name) {
-                    let mut pick = ".2".repeat(at);
-                    if at + 1 < kept.len() {
-                        pick.push_str(".1");
-                    }
-                    format!("exact (key actions _ start){pick}")
+                    format!("exact (key actions _ start){}", part(at, kept.len()))
                 } else {
                     format!(
                         "have h := key actions _ start\n  \
@@ -5908,6 +6003,11 @@ fn obtained(count: usize) -> String {
     }
     let names: Vec<String> = (0..count).map(|at| format!("h{at}")).collect();
     format!("obtain ⟨{}⟩ := h\n  ", names.join(", "))
+}
+
+fn part(at: usize, parts: usize) -> String {
+    let last = if at + 1 < parts { ".1" } else { "" };
+    format!("{}{last}", ".2".repeat(at))
 }
 
 fn tuple(proofs: &[String]) -> String {
@@ -8619,6 +8719,7 @@ mod tests {
         assert_eq!(
             read_ranking("Live.a_fair_reset_empties_it", &printed),
             Some(Ranking {
+                broken: Vec::new(),
                 entries: vec![
                     "(a, [(1, 0)], 0, [0, 1])".to_string(),
                     "(b, [], 1, [1, 1])".to_string()
@@ -8708,6 +8809,7 @@ mod tests {
     #[test]
     fn a_ranking_counts_each_state_once_for_each_action() {
         let ranking = Ranking {
+            broken: Vec::new(),
             entries: vec![
                 "({ xs := [1, 2] }, [(1, 0)], 0, [0, 1, 1])".to_string(),
                 "({ xs := [] }, [], 1, [0, 0, 0])".to_string(),
@@ -8815,9 +8917,41 @@ mod tests {
     }
 
     #[test]
+    fn an_invariant_is_proved_from_the_states_its_machine_reaches() {
+        let spec = parse(include_str!(
+            "../../../tests/fixtures/machines/Peterson.lean"
+        ))
+        .expect("it parses");
+        let file = spec.closing(&["mutual_exclusion"]).expect("a file");
+        assert!(file.contains("if g.complete then"), "{file}");
+        let entry = |state: &str| Ranking {
+            entries: vec![format!("({state}, [0, 0])")],
+            broken: Vec::new(),
+        };
+        let proof = spec
+            .closed_proof(&["mutual_exclusion"], &entry("Peterson.init"))
+            .expect("a proof");
+        assert!(
+            proof.lean_code.contains(
+                "theorem _root_.Peterson.mutual_exclusion.always.holds : \
+                 _root_.Peterson.mutual_exclusion.always := fun actions =>\n  \
+                 (_root_.Peterson.formal_closed actions)\n"
+            ),
+            "{}",
+            proof.lean_code
+        );
+        assert_eq!(
+            spec.closed_proof(&["mutual_exclusion"], &entry("IO.println 1")),
+            None
+        );
+        assert_eq!([part(0, 1), part(0, 3), part(2, 3)], ["", ".1", ".2.2"]);
+    }
+
+    #[test]
     fn a_ranked_proof_needs_entries_that_name_no_code() {
         let spec = parse(LIVE).expect("it parses");
         let ranking = Ranking {
+            broken: Vec::new(),
             entries: vec!["({ count := 0 }, [], 0, [1, 0])".to_string()],
         };
         let proof = spec
@@ -8838,6 +8972,7 @@ mod tests {
             "{eventually}"
         );
         let code = Ranking {
+            broken: Vec::new(),
             entries: vec!["(IO.println 1, [], 0, [0])".to_string()],
         };
         assert_eq!(spec.ranked_proof("Live.two_comes", &code), None);

@@ -633,6 +633,22 @@ fn unsearched(session: &Session, id: &str) -> Option<String> {
     (lost.why == NoAnswer::Time || !settled).then(|| format!("  {lost}"))
 }
 
+/// The line that says whether the walk reached what the reachability property `id` asks for.
+fn reach(session: &Session, id: &str) -> Option<String> {
+    let reached = session.reached.iter().find(|reached| reached.id == id);
+    let missed = session.unreached.iter().find(|missed| missed.id == id);
+    reached
+        .map(|reached| format!("  reached by {}", shown(&reached.trace)))
+        .or_else(|| {
+            missed.map(|missed| {
+                format!(
+                    "  not reached up to depth {} ({} states)",
+                    missed.depth, missed.states
+                )
+            })
+        })
+}
+
 fn render(
     session: &Session,
     outcomes: &[Outcome],
@@ -646,6 +662,8 @@ fn render(
     let mut hints: Vec<&str> = Vec::new();
     for spec in &session.specs {
         let id = spec.id.as_str();
+        let settled = session.verified.contains_key(id)
+            || session.refuted.iter().any(|refuted| refuted.id == id);
         property(
             session,
             outcomes,
@@ -684,28 +702,24 @@ fn render(
             session
                 .stopped
                 .iter()
-                .filter(|stopped| stopped.id == id)
+                .filter(|stopped| stopped.id == id && !(settled && stopped.stop == Stop::Unsettled))
                 .map(|stopped| format!("  {}", stopped.stop)),
         );
-        if let Some(symbolic) = session.symbolic.iter().find(|found| found.id == id) {
+        if let Some(symbolic) = session
+            .symbolic
+            .iter()
+            .find(|found| found.id == id && !settled)
+        {
             lines.push(format!(
                 "  proved for any {} actions or fewer, whatever their arguments",
                 symbolic.steps
             ));
         }
-        if let Some(reached) = session.reached.iter().find(|reached| reached.id == id) {
-            lines.push(format!("  reached by {}", shown(&reached.trace)));
-        }
-        if let Some(missed) = session.unreached.iter().find(|missed| missed.id == id) {
-            lines.push(format!(
-                "  not reached up to depth {} ({} states)",
-                missed.depth, missed.states
-            ));
-        }
+        lines.extend(reach(session, id));
         if let Some(step) = session
             .not_inductive
             .iter()
-            .find(|step| step.id == id && !session.verified.contains_key(id))
+            .find(|step| step.id == id && !settled)
         {
             lines.push(format!(
                 "  not inductive: from {}, {} leads to {}",
@@ -1532,6 +1546,22 @@ mod tests {
             ),
             "{report}"
         );
+    }
+
+    #[test]
+    fn a_walk_that_settled_nothing_is_not_shown_under_a_proved_property() {
+        let mut session = session(&["R.live"]);
+        session.stopped.push(Stopped {
+            id: "R.live".to_string(),
+            stop: Stop::Unsettled,
+        });
+        let shown = |session: &Session| {
+            let files = [file("R.live", false)];
+            render(session, &[], &Comparison::default(), None, &files, None).contains("not settled")
+        };
+        assert!(shown(&session));
+        session.verified.insert("R.live".to_string(), String::new());
+        assert!(!shown(&session));
     }
 
     #[test]

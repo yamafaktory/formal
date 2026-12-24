@@ -1037,12 +1037,13 @@ complete. It comes back under `refuted`:
 
 A property that held comes back under `bounded` only when the walk reached every state its
 actions lead to, and `formal check` prints `held in all <n> states the machine reaches`. A
-walk cut at its depth gives no answer, since the loop may lie past it. A fair action that
+walk cut at its depth gives no answer, since the loop may lie past it. `formal check` then still tries the
+proof below, whose own walk goes past that depth. A fair action that
 `<Action>.samples` leaves out also gives no answer, since the walk never takes it. In both
-cases `formal check` prints `not settled` under the property. Any other shape is left to its
+cases `formal check` prints `not settled` under the property, unless it proves the property. Any other shape is left to its
 proof.
 
-`formal check` then tries to prove a property that held, when the walk reached at most
+`formal check` then tries to prove a property that held, when the machine has at most
 10,000 states. It gives a rank to each state that still waits for `q`, and names one fairness
 condition that helps there. No action raises the rank before `q` holds. An action that keeps the rank
 keeps the condition too.
@@ -1068,6 +1069,13 @@ On a grid of 9,800 states, a run with an empty cache takes about 80 s on an Inte
 Lean gets at most 5 minutes to check the table, so a machine with many states and many actions can stay open.
 Before 3.19.0, `Formal.Temporal` held `leadsTo_of_checked`, `checked`, `Table` and `row`. The
 [changelog](CHANGELOG.md) says what to use instead.
+
+An invariant can get a proof from a table of states too. **formal** tries it last, on an invariant that neither induction nor the
+learned invariants prove. The machine needs at most 10,000 states and a list of actions that Lean proves complete. **formal** writes each
+state that the machine reaches into the proof. Lean's kernel then checks that the invariant holds in each of them, and that no action
+leaves the table (`rust/formal-core/lean/Closed.lean`). It gets at most 5 minutes for that. When an invariant fails in one of the states, **formal**
+refutes it with the actions that lead there. Peterson's algorithm has 58 states, and
+**formal** proves its mutual exclusion this way.
 
 The ranks follow these papers:
 

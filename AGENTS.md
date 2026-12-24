@@ -478,7 +478,10 @@ becomes a bound only when the walk reached every state. On a walk cut at its dep
 a fair action the actions leave out, it gets no answer, and `Session::stopped` says `not settled`.
 Any other shape is left to its proof.
 
-When such a walk reached at most `RANKED_STATES` states, `formal check` tries a proof first.
+When such a walk reached at most `RANKED_STATES` states, or gave no answer (`Stop::Unsettled`), `formal check` tries a proof first. The
+file of `LeanSpec::ranking` walks past the spec's `depth`, up to `RANKED_STATES` states. When the first walk missed a part of the machine,
+that file gets 10 seconds (`DEEPER_LIMIT`), because an infinite machine can take all the time and memory it gets. The one file of
+`LeanSpec::closing`, for all open invariants, gets the same limit.
 `LeanSpec::ranking` builds one file that walks the machine again. `FormalRank.ranks` ranks each state
 that waits for `q`, and names the condition of `A` that helps there (`Need`). States that reach each
 other without `q` share both. Under a strong condition, a state where its group cannot act gets more ranks inside
@@ -493,7 +496,7 @@ the states of all the groups together.
 `tests/fixtures/fairness/ranks.lean` checks on random graphs that there is a fair loop or a table the checker accepts.
 `LeanSpec::ranked_proof` writes the reached states and their ranks as a
 `Temporal.Table`, and proves the property with `Temporal.leadsTo_of_checked` and `decide +kernel`,
-which runs `Temporal.checked` once over the table. `Ranked.lean` holds these. It goes only into the
+which runs `Temporal.checked` once over the table. `Table.lean` and `Ranked.lean` hold these. They go only into the
 ranked proof, because Lean elaborates `Temporal.lean` again in each file of such a spec. So keep a long proof out of
 `Temporal.lean` when only a generated file needs it. Each entry of the table starts a line, because
 Lean's parser counts the columns of a line again for each record in it. A function on `Fin n` in a
@@ -501,6 +504,14 @@ state is written with `Temporal.row`. `LeanSpec::kernel_equality` compares a str
 fields, because the kernel gets stuck in the equality Lean derives when a field is a function.
 The check of that proof gets 30 ms for each state
 and 10 ms for each state and action, and at most 5 minutes.
+
+An invariant that induction and the learner leave open gets a proof from a table of states (`Session::by_states`). Keep it after the
+learner: a table of 5,120 states and 27 actions takes all its 5 minutes, where the learner needs seconds. `LeanSpec::closing` lists each
+reached state with the index of each successor, and prints `unranked` when the walk is not complete. It also prints a trace to each invariant
+that fails in a reached state, which becomes a refutation. So the table proves only invariants that hold in it, and a false one blocks no
+other. `LeanSpec::closed_proof` proves all the
+open invariants in one run with `Temporal.always_of_closed` from `Closed.lean`, so Lean checks the table once. `Table.lean` holds what
+`Ranked.lean` and `Closed.lean` share. The check has the time limit of a ranked proof.
 
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
