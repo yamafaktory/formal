@@ -4,7 +4,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ## 3.19.7
 
-Nothing changes for a user. A README of the tests now records that con-ron refuses four known exploits of the Lean kernel on its own.
+Nothing changes for a user. A README of the tests now records that con-ron refuses three known exploits of the Lean kernel on its own.
 
 ## 3.19.6
 
