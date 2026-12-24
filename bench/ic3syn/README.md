@@ -5,7 +5,7 @@ model. Its Table 1 covers 29 distributed protocols. This folder holds Lean model
 each one without help. Six of the models are in [`tests/fixtures/machines`](../../tests/fixtures/machines), because the
 tests check them.
 
-**formal** proves **25 of the 29** alone. `SimpleRegular` takes 88 s, `TwoPhaseCommit` 78 s, `ShardedKvNoLostKeys` 43 s, and each of the others less than 17 s.
+**formal** proves **25 of the 29** alone. `SimpleRegular` takes 88 s, `TwoPhaseCommit` 79 s, `ShardedKvNoLostKeys` 43 s, and each of the others less than 17 s.
 
 | | Name in the paper | Model | Proved alone | Time |
 |---|---|---|---|---|
@@ -20,12 +20,12 @@ tests check them.
 | 9 | `pyv-sharded-kv` | [`ShardedKv`](../../tests/fixtures/machines/ShardedKv.lean) | yes | 15.8 s |
 | 10 | `pyv-lockserv` | [`Lockserv`](../../tests/fixtures/machines/Lockserv.lean) | yes | 7.0 s |
 | 11 | `tla-twophase` | [`TwoPhase`](TwoPhase.lean) | yes | 12.5 s |
-| 12 | `i4-learning-switch` | [`LearningSwitchFlood`](LearningSwitchFlood.lean) | 2 of 4 | 282.0 s |
+| 12 | `i4-learning-switch` | [`LearningSwitchFlood`](LearningSwitchFlood.lean) | 2 of 4 | 295.4 s |
 | 13 | `ex-simple-decentralized-lock` | [`DecentralizedLockToken`](DecentralizedLockToken.lean) | yes | 11.2 s |
-| 14 | `i4-two-phase-commit` | [`TwoPhaseCommit`](TwoPhaseCommit.lean) | yes | 78.3 s |
+| 14 | `i4-two-phase-commit` | [`TwoPhaseCommit`](TwoPhaseCommit.lean) | yes | 78.6 s |
 | 15 | `pyv-consensus-wo-decide` | [`ConsensusWithoutDecide`](ConsensusWithoutDecide.lean) | yes | 3.9 s |
 | 16 | `pyv-consensus-forall` | [`ConsensusForall`](../../tests/fixtures/machines/ConsensusForall.lean) | yes | 4.5 s |
-| 17 | `pyv-learning-switch` | [`LearningSwitch`](LearningSwitch.lean) | 3 of 4 | 177.4 s |
+| 17 | `pyv-learning-switch` | [`LearningSwitch`](LearningSwitch.lean) | 3 of 4 | 165.1 s |
 | 18 | `pyv-sharded-kv-no-lost-keys` | [`ShardedKvNoLostKeys`](ShardedKvNoLostKeys.lean) | yes | 42.9 s |
 | 19 | `ex-naive-consensus` | [`NaiveConsensus`](NaiveConsensus.lean) | yes | 2.9 s |
 | 20 | `pyv-client-server-ae` | [`ClientServer`](ClientServer.lean) | yes | 4.4 s |
@@ -36,8 +36,8 @@ tests check them.
 | 25 | `pyv-firewall` | [`Firewall`](Firewall.lean) | yes | 9.5 s |
 | 26 | `ex-majorityset-leader-election` | [`MajoritysetLeaderElection`](MajoritysetLeaderElection.lean) | yes | 2.9 s |
 | 27 | `pyv-consensus-epr` | [`ConsensusEpr`](../../tests/fixtures/machines/ConsensusEpr.lean) | yes | 4.1 s |
-| 28 | `mldr` | [`MongoLoglessDynamicRaft`](MongoLoglessDynamicRaft.lean) | no | 25.2 s |
-| 29 | `pyv-paxos-epr` | [`PaxosEpr`](PaxosEpr.lean) | no | 62.9 s |
+| 28 | `mldr` | [`MongoLoglessDynamicRaft`](MongoLoglessDynamicRaft.lean) | no | 49.5 s |
+| 29 | `pyv-paxos-epr` | [`PaxosEpr`](PaxosEpr.lean) | no | 69.4 s |
 
 - **Proved alone** is one `formal check` with an empty cache and no proof file. **formal** uses no language model.
 - **Time** is one run, and the median of three for `TransactionCommit` and `TwoPhaseCommit`,

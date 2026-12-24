@@ -12,6 +12,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 ### Changed
 
 - A kind of learned fact that has nothing to try for a spec now costs no walk of the machine.
+- A machine that stays open can take longer, because **formal** tries the new facts before it gives up. `MongoLoglessDynamicRaft` takes 50 s instead of 29 s.
 
 ## 3.22.2
 
