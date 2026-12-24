@@ -208,6 +208,19 @@ theorem chosen (s : S) (a b i k : Nat) (kept : ∀ j, s.f j = 0 ∨ ∃ w, s.own
 }
 
 #[test]
+fn formal_witness_tries_the_first_number_of_a_range() {
+    let Some(runner) = runner() else { return };
+    let proof = "\
+import FormalGround
+theorem first (n : Nat) (f : Nat → Bool) (some_ : n ≠ 0) (all : ∀ c, c < n → f c = false) :
+    ∃ w, w < n ∧ f w = false := by
+  formal_witness <;> grind
+";
+    let result = runner.verify(proof, None);
+    assert!(result.success, "{:?}", result.errors);
+}
+
+#[test]
 fn formal_witness_gives_up_when_the_hypotheses_make_too_many_cases() {
     let Some(runner) = runner() else {
         return;

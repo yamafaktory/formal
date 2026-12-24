@@ -204,7 +204,9 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     let ty ← inferType (mkConst (n ++ f))
     let (ok, arity, res) ← forallTelescope ty fun xs b => do
       let ds ← (xs.extract 1 xs.size).mapM fun x => do isNat (← inferType x)
-      return (ds.all id, xs.size - 1, ((← whnf b).constName?).getD .anonymous)
+      let b ← whnf b
+      let res := if equal && b.isAppOf ``List then some ``List else b.constName?
+      return (ds.all id, xs.size - 1, res.getD .anonymous)
     unless ok do continue
     let ps := (List.range arity).toArray.map fun i => root sorts s!"{f}.{i}"
     let rs := root sorts s!"{f}.r"

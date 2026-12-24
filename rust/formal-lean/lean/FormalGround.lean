@@ -65,6 +65,8 @@ def linked (deep : Bool) (links : Links) (h : Expr) : MetaM Links := do
         if a != b then links := links.insert b a
     return links
 
+/-- The terms that `e` compares with `x`, and 0 when `x` stays below a term, because a range that is
+not empty holds it. -/
 def compared (x : Expr) (xs : Array Expr) (e : Expr) : MetaM (Array Expr) := do
   let found ← IO.mkRef #[]
   let scope ← getLCtx
@@ -74,6 +76,8 @@ def compared (x : Expr) (xs : Array Expr) (e : Expr) : MetaM (Array Expr) := do
     if let some (_, a, b) := t.eq? then
       if a == x && closed b then found.modify (·.push b)
       if b == x && closed a then found.modify (·.push a)
+    if t.isAppOfArity ``LT.lt 4 && t.getArg! 0 == mkConst ``Nat && t.getArg! 2 == x then
+      if closed (t.getArg! 3) then found.modify (·.push (mkNatLit 0))
     return true
   found.get
 
