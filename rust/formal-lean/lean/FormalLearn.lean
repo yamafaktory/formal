@@ -33,42 +33,45 @@ def join (m : Sorts) (a b : String) : Sorts :=
   let (ra, rb) := (root m a, root m b)
   if ra == rb then m else m.insert ra rb
 
-partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String)) (e : Expr) :
-    MetaM (Option String) := do
+partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String))
+    (numerals : IO.Ref (Array Nat)) (e : Expr) : MetaM (Option String) := do
   let unify (a b : Option String) : MetaM Unit := do
     if let (some a, some b) := (a, b) then r.modify (join · a b)
+  if let some value := e.nat? then
+    numerals.modify (·.push value)
+    return some s!"#{value} {(← numerals.get).size}"
   match e with
-  | .mdata _ b => infer st r order b
+  | .mdata _ b => infer st r order numerals b
   | .fvar id => return some s!"x{id.name}"
   | .lam n d b bi =>
-    discard <| infer st r order d
-    withLocalDecl n bi d fun x => do discard <| infer st r order (b.instantiate1 x)
+    discard <| infer st r order numerals d
+    withLocalDecl n bi d fun x => do discard <| infer st r order numerals (b.instantiate1 x)
     return none
   | .forallE n d b bi =>
-    discard <| infer st r order d
-    withLocalDecl n bi d fun x => do discard <| infer st r order (b.instantiate1 x)
+    discard <| infer st r order numerals d
+    withLocalDecl n bi d fun x => do discard <| infer st r order numerals (b.instantiate1 x)
     return none
   | .letE _ _ v b _ =>
-    discard <| infer st r order v
-    infer st r order (b.instantiate1 v)
+    discard <| infer st r order numerals v
+    infer st r order numerals (b.instantiate1 v)
   | .app .. =>
     let f := e.getAppFn
     let args := e.getAppArgs
     let .const n _ := f | do
-      for a in args do discard <| infer st r order a
+      for a in args do discard <| infer st r order numerals a
       return none
     if n == ``Eq || n == ``Ne || n == ``LT.lt || n == ``LE.le || n == ``GT.gt || n == ``GE.ge then
       let k := args.size
-      let a ← infer st r order args[k-2]!
-      let b ← infer st r order args[k-1]!
+      let a ← infer st r order numerals args[k-2]!
+      let b ← infer st r order numerals args[k-1]!
       unify a b
       unless n == ``Eq || n == ``Ne do
         for side in [a, b] do if let some side := side then order.modify (·.push side)
       return none
     if n == ``ite then
-      discard <| infer st r order args[1]!
-      let a ← infer st r order args[args.size-2]!
-      let b ← infer st r order args[args.size-1]!
+      discard <| infer st r order numerals args[1]!
+      let a ← infer st r order numerals args[args.size-2]!
+      let b ← infer st r order numerals args[args.size-1]!
       unify a b
       return a <|> b
     if n == st ++ `mk then
@@ -76,18 +79,18 @@ partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String))
         lambdaTelescope a fun xs body => do
           for h : i in [0:xs.size] do
             unify (some s!"x{xs[i].fvarId!.name}") (some s!"{field}.{i}")
-          unify (← infer st r order body) (some s!"{field}.r")
+          unify (← infer st r order numerals body) (some s!"{field}.r")
       return none
     if n.getPrefix == st &&
         (getStructureFields (← getEnv) st).contains (n.componentsRev.headD .anonymous) then
       let field := n.componentsRev.headD .anonymous
       for h : i in [1:args.size] do
-        unify (← infer st r order args[i]!) (some s!"{field}.{i-1}")
+        unify (← infer st r order numerals args[i]!) (some s!"{field}.{i-1}")
       return some s!"{field}.r"
-    for a in args do discard <| infer st r order a
+    for a in args do discard <| infer st r order numerals a
     return none
   | .proj s i b =>
-    discard <| infer st r order b
+    discard <| infer st r order numerals b
     if s == st then return (getStructureFields (← getEnv) st)[i]?.map fun f => s!"{f}.r"
     return none
   | _ => return none
@@ -152,6 +155,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
   let space := n.getPrefix
   let r ← IO.mkRef ({} : Sorts)
   let order ← IO.mkRef (#[] : Array String)
+  let numerals ← IO.mkRef (#[] : Array Nat)
   let called ← IO.mkRef (#[] : Array Name)
   let flat (v : Expr) : MetaM Expr := Meta.transform v (pre := fun e => do
     if let some app ← matchMatcherApp? e then return .visit (mkAppN (mkConst `alts) app.alts)
@@ -161,10 +165,13 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
           called.modify (·.push c)
           return .visit ((info.value.instantiateLevelParams info.levelParams us).beta e.getAppArgs)
     return .continue)
-  for c in cs do
+  let mut existential := false
+  for (c, at_) in cs.toList.zipIdx do
     let c ← realizeGlobalConstNoOverload c
     if let some v := (← getConstInfo c).value? then
-      discard <| infer n r order (← flat v)
+      let v ← flat v
+      existential := existential || (at_ != 0 && (v.find? (·.isConstOf ``Exists)).isSome)
+      discard <| infer n r order numerals v
   let isNat (e : Expr) : MetaM Bool := return (← whnf e).isConstOf ``Nat
   let mut predicates : Array (Name × Array String × Bool) := #[]
   for c in ((← called.get).toList.eraseDups.toArray.qsort (·.toString < ·.toString)) do
@@ -183,7 +190,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
       let body ← flat app
       if (body.find? fun e => (e.isForall && !e.isArrow) || e.isConstOf ``Exists).isSome then
         return none
-      discard <| infer n r order body
+      discard <| infer n r order numerals body
       return some (xs.extract 1 xs.size |>.map fun x => s!"x{x.fvarId!.name}", bool)
     if let some (ps, bool) := found then predicates := predicates.push (c, ps, bool)
   let sorts ← r.get
@@ -207,7 +214,12 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     (fields.map (·.2.1) ++ preds.map (·.2.1)).foldl (fun m ps => max m (ps.filter (· == p)).size) k
   let all := shapes (names.map widest) (names.map compared.contains) together
   let mut out : Array (TSyntax `term) := #[]
-  let mut comparing := holes.getNat != 2
+  let numerals ← numerals.get
+  let numbered := if holes.getNat == 3 then numerals.toList.zipIdx 1 else []
+  let constants (p : String) : List Nat :=
+    let same := numbered.filter fun (value, at_) => root sorts s!"#{value} {at_}" == p
+    (same.map (·.1)).eraseDups.take 4
+  let mut comparing := decide (holes.getNat < 2)
   for (h, at_) in all.toList.zipIdx do
     let id := quote at_
     let blocks := h.blocks.toArray
@@ -219,6 +231,13 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     let nth (i : Nat) : TermElabM (TSyntax `term) := `(v[$(quote i)]!)
     let value (f : Name) (vs : Array Nat) : String :=
       " ".intercalate (s!"s.{f}" :: vs.toList.map fun i => s!"v{i}")
+    for p in names do
+      for i in places p do
+        for c in constants p do
+          comparing := true
+          out := out.push (← `(Atom.mk $(quote s!"v{i} = {c}")
+            (fun _ v => v[$(quote i)]! == $(quote c))
+            $(quote s!"#{c}") $(quote #[i]) $id))
     for (f, ps, res, rs) in fields do
       let pid := mkIdent (n ++ f)
       for vs in choices ps do
@@ -236,6 +255,10 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
               out := out.push (← `(Atom.mk $(quote s!"v{w} < {base}")
                 (fun s v => decide (v[$(quote w)]! < $pid s $args*)) $(quote s!"<{f}")
                 $(quote (vs.push w)) $id))
+          for c in constants rs do
+            comparing := true
+            out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
+              (fun s v => $pid s $args* == $(quote c)) $(quote s!"{f}#{c}") $(quote vs) $id))
           if holes.getNat == 2 && compared.contains rs then
             for (g, gs, gres, grs) in fields do
               unless gres == ``Nat && grs == rs do continue
@@ -280,6 +303,20 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
                 $(quote s!"(∃ w, w ≤ s.{g} ∧ s.{f} {String.intercalate " " shown} = true)")
                 (fun s v => (List.range (min bound ($most s + 1))).any fun w => $pid s $args*)
                 $(quote s!"∃{f}{hole}≤{g}") $(quote vs) $id))
+      if res == ``Bool && holes.getNat == 3 && existential then
+        for second in List.range ps.size do
+          for first in List.range second do
+            for vs in choices ((ps.eraseIdxIfInBounds second).eraseIdxIfInBounds first) do
+              comparing := true
+              let rest ← vs.mapM nth
+              let fill {α : Type} (known : Array α) (w u : α) : Array α :=
+                (known.insertIdxIfInBounds first w).insertIdxIfInBounds second u
+              let shown := " ".intercalate (fill (vs.map fun i => s!"v{i}") "w" "u").toList
+              let args := fill rest (← `(w)) (← `(u))
+              out := out.push (← `(Atom.mk $(quote s!"(∃ w u, s.{f} {shown} = true)")
+                (fun s v => (List.range bound).any fun w =>
+                  (List.range bound).any fun u => $pid s $args*)
+                $(quote s!"∃{f}{first},{second}") $(quote vs) $id))
     for (c, ps, bool) in preds do
       for vs in choices ps do
         let args ← vs.mapM nth
@@ -823,6 +860,7 @@ structure Limits where
   let target := fun s => invariants.all (·.2 s)
   let kept := invariants.filter (!conditions.contains ·.1)
   let cs := readClauses clauses
+  if stage == "candidates" && lang.atoms.isEmpty then return
   if stage == "candidates" then
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
     let found ← IO.lazyPure fun _ => FormalLearn.clauses lang reached limits.literals

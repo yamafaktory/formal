@@ -907,7 +907,7 @@ const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
 const CHEAP: &str = "assumption | (grind; done) | (omega; done)";
 
-const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (intros; grind [FormalGround.majorities_meet, FormalGround.majorities_meet_in]; done)";
+const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (intros; grind [FormalGround.majorities_meet, FormalGround.majorities_meet_in]; done) | (formal_exists; (repeat' formal_guard) <;> intros <;> formal_witness <;> (grind; done))";
 
 const BOUNDS: &str = include_str!("../lean/Bounds.lean");
 
@@ -5499,6 +5499,7 @@ impl LeanSpec {
                 Clauses::Plain => 0,
                 Clauses::Existential => 1,
                 Clauses::Comparing => 2,
+                Clauses::Constant => 3,
             },
             sources.join(" ")
         ));
@@ -5558,7 +5559,7 @@ impl LeanSpec {
         let state = self.state()?;
         let blocking = match kind {
             Clauses::Plain => "cs".to_string(),
-            Clauses::Existential | Clauses::Comparing => format!(
+            Clauses::Existential | Clauses::Comparing | Clauses::Constant => format!(
                 "(FormalLearn.blocking lang (FormalLearn.draw {namespace}.{state} {BLOCK_STATES}) cs)"
             ),
         };
@@ -5570,6 +5571,7 @@ impl LeanSpec {
             &format!(
                 "#eval do\n  \
                  let lang := FormalLearn.lang\n  \
+                 if lang.atoms.isEmpty then return\n  \
                  let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES}\n  \
                  let cs := FormalLearn.clauses lang reached {LEARN_LITERALS}\n  \
                  IO.println s!\"{LEARN_MARK} {{repr {blocking}.toList}}\""
@@ -5973,6 +5975,8 @@ pub enum Clauses {
     Existential,
     /// Those that may also compare two numbers of the state.
     Comparing,
+    /// Those that may also name a constant of the spec, or say that two values satisfy a relation.
+    Constant,
 }
 
 /// A trace after which an invariant may not hold.
@@ -9220,6 +9224,7 @@ mod tests {
         assert!(asked(Clauses::Plain).contains(&format!("{lang} 0 from")));
         assert!(asked(Clauses::Existential).contains(&format!("{lang} 1 from")));
         assert!(asked(Clauses::Comparing).contains(&format!("{lang} 2 from")));
+        assert!(asked(Clauses::Constant).contains(&format!("{lang} 3 from")));
     }
 
     #[test]
