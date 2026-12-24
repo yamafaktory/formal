@@ -217,4 +217,6 @@ jobs:
         with:
           workspaces: rust
       - run: cargo +stable build --release --locked -p formal-cli --target ${{ matrix.target }}
+        env:
+          CARGO_PROFILE_RELEASE_TRIM_PATHS: object
       - run: target/${{ matrix.target }}/release/formal --version
