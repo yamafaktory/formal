@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.2
+
+### Changed
+
+- Nothing changes when you use **formal**. Each check that can refuse a proof now has a test that fails without that check, and CI turns off each one to prove it.
+
 ## 3.25.1
 
 ### Changed
