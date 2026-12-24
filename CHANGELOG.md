@@ -2,6 +2,21 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.0
+
+### Added
+
+- **formal** learns facts about the length of a list, such as "the buffer never holds more than its capacity". It also learns facts such as "some thread below the count does not wait". With them it proves alone that `BlockingQueue` of TLAPS-Bench never deadlocks.
+- The benchmark holds proofs for the safety of `AtomicBakery` and `AlternatingBit` of TLAPS-Bench. An agent wrote them.
+
+### Changed
+
+- A machine that stays open can take longer, because **formal** tries the new facts before it gives up.
+
+### Fixed
+
+- The fast version of the learner now works for a spec that imports `Formal.Temporal`. Before, **formal** used the slow one and did not say so. The safety of `TicketNested` is now proved alone.
+
 ## 3.24.0
 
 ### Added
