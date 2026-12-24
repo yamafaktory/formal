@@ -1,18 +1,18 @@
 [[guard]]
 name = "the screen refuses a proof that can run code"
-file = "rust/formal-lean/src/verifier.rs"
+file = "rust/formal-lean/src/verifier/syntax.rs"
 old = "= screened(lean_code) {"
 new = "= screened(lean_code).filter(|_| false) {"
 target = "-p formal-lean --lib"
-test = "verifier::tests::syntax_check::a_proof_that_can_run_code_is_refused_by_what_it_contains"
+test = "verifier::syntax::tests::syntax_check::a_proof_that_can_run_code_is_refused_by_what_it_contains"
 
 [[guard]]
 name = "the screen refuses a command that states and proves nothing"
-file = "rust/formal-lean/src/verifier.rs"
+file = "rust/formal-lean/src/verifier/syntax.rs"
 old = "= states_only(lean_code) {"
 new = "= states_only(lean_code).filter(|_| false) {"
 target = "-p formal-lean --lib"
-test = "verifier::tests::a_proof_that_only_states_something_is_refused_with_the_reason"
+test = "verifier::syntax::tests::a_proof_that_only_states_something_is_refused_with_the_reason"
 
 [[guard]]
 name = "the audit names an axiom that is not standard"

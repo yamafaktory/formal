@@ -90,7 +90,7 @@ def replaceProof (code tactic : List Char) : Option (List Char) :=
   else if declares (splitOnce marker code).2 then none
   else some ((splitOnce marker code).1 ++ marker ++ ' ' :: tactic ++ ['\n'])
 
-/-- code: rust/formal-lean/src/verifier.rs replace_proof -/
+/-- code: rust/formal-lean/src/verifier/tactics.rs replace_proof -/
 def replaceProofOn (input : List Char × List Char) : Option (List Char) :=
   replaceProof input.1 input.2
 
