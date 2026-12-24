@@ -785,6 +785,21 @@ fn a_spec_that_imports_the_temporal_library_gets_a_native_learner() {
 }
 
 #[test]
+fn a_field_that_the_property_does_not_need_hides_no_proof() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let spec = load(&repository().join("bench/protocols/TicketNested.lean"));
+    let learned =
+        Checker::new(&runner, table).learned(&spec, &["mutual_exclusion"], Clauses::Equal);
+    assert!(!learned.found.is_empty());
+    assert!(
+        learned.found.iter().all(|fact| !fact.contains("s.c ")),
+        "{:?}",
+        learned.found
+    );
+}
+
+#[test]
 fn a_stage_without_a_clause_to_try_prints_no_list() {
     let Some(runner) = runner() else { return };
     let spec = load(&repository().join("bench/ic3syn/LearningSwitch.lean"));
