@@ -461,7 +461,7 @@ took 20 GB. Keep those instances out of the other files: with them the learner a
 bound ran for 25 more seconds on `Election` and found nothing more. A step drawn when the session
 opened goes away when Lean proves that another invariant excludes its state
 (`LeanSpec::ruled_out`). `formal check` prints only the fields that the step changes (`changed` in
-`check.rs`).
+`check/report.rs`).
 
 `import Formal.Temporal` resolves to `rust/formal-core/lean/Temporal.lean`, which formal
 puts before the spec as it does a spec import. It is part of formal's trusted base: core
