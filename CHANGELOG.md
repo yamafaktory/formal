@@ -6,12 +6,12 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- **formal** learns facts that say which node a number of the state names, such as "the source of packet p is node v". With them it proves `LearningSwitchFlood` alone, in @FLOOD@ s. The model of that protocol now allows any links between its nodes. Before, the links were fixed.
+- **formal** learns facts that say which node a number of the state names, such as "the source of packet p is node v". With them it proves `LearningSwitchFlood` alone, in 201 s. The model of that protocol now allows any links between its nodes. Before, the links were fixed.
 - The benchmark holds a proof for each of the 29 protocols of IC3Syn. **formal** proves 27 alone, and an agent wrote the proofs of `PaxosEpr` and `MongoLoglessDynamicRaft`.
 
 ### Changed
 
-- The learner reads the states of long runs faster. **formal** now proves `LearningSwitch` alone, in 65 s.
+- The learner reads the states of long runs faster. **formal** now proves `LearningSwitch` alone, in 62 s.
 - An invariant that the earlier kinds of facts do not prove takes longer, because **formal** then tries these new facts too.
 
 ## 3.23.3

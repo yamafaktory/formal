@@ -6,7 +6,7 @@ proofs that an agent wrote. Six of the models are in [`tests/fixtures/machines`]
 tests check them.
 
 **All 29 are proved.** **formal** proves **27 of the 29** alone. An agent wrote the proofs of the two others, and **formal** checks
-them. `LearningSwitchFlood` takes 206 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 79 s, `LearningSwitch` 65 s and
+them. `LearningSwitchFlood` takes 201 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 79 s, `LearningSwitch` 62 s and
 `ShardedKvNoLostKeys` 43 s. Each of the others takes less than 17 s.
 
 | | Name in the paper | Model | Proved alone | Time |
@@ -22,12 +22,12 @@ them. `LearningSwitchFlood` takes 206 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 
 | 9 | `pyv-sharded-kv` | [`ShardedKv`](../../tests/fixtures/machines/ShardedKv.lean) | yes | 15.8 s |
 | 10 | `pyv-lockserv` | [`Lockserv`](../../tests/fixtures/machines/Lockserv.lean) | yes | 7.0 s |
 | 11 | `tla-twophase` | [`TwoPhase`](TwoPhase.lean) | yes | 12.5 s |
-| 12 | `i4-learning-switch` | [`LearningSwitchFlood`](LearningSwitchFlood.lean) | yes | 206 s |
+| 12 | `i4-learning-switch` | [`LearningSwitchFlood`](LearningSwitchFlood.lean) | yes | 201 s |
 | 13 | `ex-simple-decentralized-lock` | [`DecentralizedLockToken`](DecentralizedLockToken.lean) | yes | 11.2 s |
 | 14 | `i4-two-phase-commit` | [`TwoPhaseCommit`](TwoPhaseCommit.lean) | yes | 78.6 s |
 | 15 | `pyv-consensus-wo-decide` | [`ConsensusWithoutDecide`](ConsensusWithoutDecide.lean) | yes | 3.9 s |
 | 16 | `pyv-consensus-forall` | [`ConsensusForall`](../../tests/fixtures/machines/ConsensusForall.lean) | yes | 4.5 s |
-| 17 | `pyv-learning-switch` | [`LearningSwitch`](LearningSwitch.lean) | yes | 65 s |
+| 17 | `pyv-learning-switch` | [`LearningSwitch`](LearningSwitch.lean) | yes | 62 s |
 | 18 | `pyv-sharded-kv-no-lost-keys` | [`ShardedKvNoLostKeys`](ShardedKvNoLostKeys.lean) | yes | 42.9 s |
 | 19 | `ex-naive-consensus` | [`NaiveConsensus`](NaiveConsensus.lean) | yes | 2.9 s |
 | 20 | `pyv-client-server-ae` | [`ClientServer`](ClientServer.lean) | yes | 4.4 s |
@@ -45,7 +45,7 @@ them. `LearningSwitchFlood` takes 206 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 
 - **Time** is one run, and the median of three for `TransactionCommit` and `TwoPhaseCommit`,
   on an Intel i9-13900H laptop with Lean 4.37.0. One check ran at a time.
 - For the two protocols with a proof of an agent, the time is the time to check that proof. Without the proof, **formal** gives up
-  after 49.5 s and 69.4 s, and finds no counterexample.
+  after 50 s and 69 s, and finds no counterexample.
 - `LearningSwitch` and `LearningSwitchFlood` have four properties each, and `TwoPhaseCommit` has three. The other models have one.
 
 ## How this compares with the paper
