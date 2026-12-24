@@ -4,18 +4,19 @@ structure State where
   started : Bool
   src : Nat → Nat
   dst : Nat → Nat
+  link : Nat → Nat
   pending : Nat → Nat → Nat → Bool
   routeDom : Nat → Nat → Bool
   routeTc : Nat → Nat → Nat → Bool
 inductive Action where
   | address (p a b : Nat)
+  | connect (a b : Nat)
   | start
   | newPacket (p : Nat)
   | flood (p sw0 sw1 : Nat)
   | route (p sw0 sw1 sw2 : Nat)
-def link (n : Nat) : Nat := if n % 2 = 0 then n + 1 else n - 1
 def init : State :=
-  ⟨false, fun _ => 0, fun _ => 0, fun _ _ _ => false, fun _ _ => false,
+  ⟨false, fun _ => 0, fun _ => 0, fun _ => 0, fun _ _ _ => false, fun _ _ => false,
     fun _ x y => decide (x = y)⟩
 def learn (s : State) (p sw0 sw1 : Nat) : State :=
   if s.routeDom (s.src p) sw1 = false ∧ s.src p ≠ sw1 then
@@ -30,6 +31,8 @@ noncomputable def step (s : State) : Action → State
   | .address p a b => if s.started = false then
       { s with src := fun q => if q = p then a else s.src q,
                dst := fun q => if q = p then b else s.dst q } else s
+  | .connect a b => if s.started = false then
+      { s with link := fun n => if n = a then b else s.link n } else s
   | .start => { s with started := true }
   | .newPacket p => if s.started = true then
       { s with pending := fun q x y =>
@@ -37,7 +40,7 @@ noncomputable def step (s : State) : Action → State
   | .flood p sw0 sw1 => if s.pending p sw0 sw1 = true ∧ s.routeDom (s.dst p) sw1 = false then
       { learn s p sw0 sw1 with
         pending := fun q x y =>
-          if s.dst p ≠ sw1 ∧ q = p ∧ x = sw1 then decide (link sw1 = y ∧ y ≠ sw0)
+          if s.dst p ≠ sw1 ∧ q = p ∧ x = sw1 then decide (s.link sw1 = y ∧ y ≠ sw0)
           else s.pending q x y } else s
   | .route p sw0 sw1 sw2 =>
       if s.pending p sw0 sw1 = true ∧ s.routeDom (s.dst p) sw1 = true ∧

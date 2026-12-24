@@ -3351,6 +3351,18 @@ fn the_learner_lists_the_shapes_of_a_wide_state() {
 }
 
 #[test]
+fn each_atom_of_the_learner_says_which_field_it_reads() {
+    let Some(runner) = runner() else { return };
+    let code = "import FormalLearn\nopen FormalLearn\n\
+        def atom (key : String) := (⟨\"\", fun _ _ => true, key, #[], 0⟩ : Atom Nat).field\n\
+        #eval [\"term\", \"<term\", \"term<\", \"term=\", \"term#1\"].map atom\n";
+    let result = runner.verify(code, Some(Duration::from_secs(30)));
+    assert!(result.success, "{:?}", result.errors);
+    let expected = [r#"["term", "term", "term", "term", "term"]"#];
+    assert_eq!(result.printed(), expected);
+}
+
+#[test]
 fn a_run_ends_when_its_caller_no_longer_needs_the_answer() {
     let Some(runner) = runner() else {
         return;

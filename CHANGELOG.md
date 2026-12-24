@@ -2,6 +2,18 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.24.0
+
+### Added
+
+- **formal** learns facts that say which node a number of the state names, such as "the source of packet p is node v". With them it proves `LearningSwitchFlood` alone, in 201 s. In the model of that protocol, each node now links to any one node. Before, the links were fixed.
+- The benchmark holds a proof for each of the 29 protocols of IC3Syn. **formal** proves 27 alone, and an agent wrote the proofs of `PaxosEpr` and `MongoLoglessDynamicRaft`.
+
+### Changed
+
+- The learner reads the states of long runs faster. **formal** now proves `LearningSwitch` alone, in 62 s.
+- An invariant that the earlier kinds of facts do not prove takes longer, because **formal** then tries these new facts too.
+
 ## 3.23.3
 
 ### Changed

@@ -991,8 +991,9 @@ suffice, it also learns clauses that say that some value satisfies a relation. T
 or below a field. For termination detection on a ring, **formal** learns the invariant of Dijkstra,
 Feijen and van Gasteren this way: each node above the token is passive, or some node at or below it
 is black, or the token itself is black. When that does not suffice either, it learns clauses that compare two
-numbers of the state. For a ticket lock, it learns that two waiting threads never hold the same ticket. Last, it learns clauses that name a constant of the spec,
-and, when an invariant says "there is", clauses with two unknowns. Lean then proves the
+numbers of the state. For a ticket lock, it learns that two waiting threads never hold the same ticket. After that, it learns clauses that name a constant of the spec,
+and, when an invariant says "there is", clauses with two unknowns. Last, it learns clauses that say which
+node a number of the state names, such as "the source of packet p is node v". Lean then proves the
 clauses together with the invariant. A wrong guess therefore costs time, never a wrong `✓`. The
 learned invariants are part of the proof, and **formal** prints them on the run that learns them.
 For each kind of clause, a check starts no new learning after one minute. An unsettled search is tried again after an
@@ -1001,7 +1002,7 @@ hour.
 The learner runs as a native program. **formal** compiles the spec and the learner with the C
 compiler that Lean ships, so the learner needs no extra install. The program runs where Lean runs:
 in the sandbox, or outside it on a Linux machine without bubblewrap. When a spec
-does not compile, **formal** runs the learner in Lean's interpreter, which is slower. The program
+does not compile, **formal** runs the learner in Lean's interpreter, which is slower and leaves out the last kind of clause. The program
 only guesses clauses. Lean still proves each clause that **formal** uses.
 
 The papers behind these clauses:
@@ -1296,9 +1297,9 @@ commands.
 ### The 29 protocols of IC3Syn
 
 [IC3Syn](https://arxiv.org/abs/2605.24619) finds the inductive invariants of a protocol with a language
-model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean models of them, and **formal** proves
-**25 of the 29** alone, without an agent. `LearningSwitch`, `LearningSwitchFlood`, `PaxosEpr` and
-`MongoLoglessDynamicRaft` stay open. [The table](bench/ic3syn/README.md) gives the time for each protocol.
+model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean models of them, and **all 29 are proved**.
+**formal** proves **27 of the 29** alone, without an agent. An agent wrote the proofs of `PaxosEpr` and
+`MongoLoglessDynamicRaft`, and **formal** checks them. [The table](bench/ic3syn/README.md) gives the time for each protocol.
 
 - Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, "Synthesizing Inductive
   Invariants for Distributed Protocols via IC3 and Large Language Models", https://arxiv.org/abs/2605.24619.

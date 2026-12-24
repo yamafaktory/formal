@@ -77,6 +77,14 @@ elab "formal_samples " t:ident : term => do
     out ← `($e ++ $out)
   elabTerm out (some (← mkAppM ``List #[mkConst n]))
 
+unsafe def samePointer {σ : Type} (s t : σ) : Bool := ptrAddrUnsafe s == ptrAddrUnsafe t
+
+/-- Whether two states are the same object. An action that cannot run gives its state back, and then
+no function of the state needs a comparison. -/
+@[implemented_by samePointer] def sameObject {σ : Type} (_ _ : σ) : Bool := false
+
+def unmoved {σ : Type} [BEq σ] (s t : σ) : Bool := sameObject s t || t == s
+
 def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
     (broken : σ → Option (List String)) (depth budget : Nat) :
     Option (List α × List String) := Id.run do
@@ -88,7 +96,7 @@ def walk {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α →
     for (s, trace) in frontier do
       for a in actions do
         let t := step s a
-        if t != s && !seen.contains t then
+        if !unmoved s t && !seen.contains t then
           seen := seen.insert t
           if let some w := broken t then return some (trace ++ [a], w)
           if seen.size > budget then return none

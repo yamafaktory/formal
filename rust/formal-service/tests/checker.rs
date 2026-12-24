@@ -871,6 +871,17 @@ mod induction {
     }
 
     #[test]
+    fn the_interpreter_never_learns_which_node_a_number_names() {
+        let fake = scripted(|code| {
+            assert!(!code.contains("FormalLearn.lang"), "the interpreter ran");
+            broken_at(code, "b.formal_step").unwrap_or_else(ok)
+        });
+        let settled = Checker::new(&fake, table()).learned(&spec(), &["b"], Clauses::Equal);
+        assert_eq!(settled.found, Vec::<String>::new());
+        assert_eq!(fake.computed.lock().len(), 1);
+    }
+
+    #[test]
     fn a_history_invariant_that_holds_with_the_property_needs_no_learner() {
         let fake = scripted(|code| {
             assert!(!code.contains("FormalLearn.lang"), "the learner ran");

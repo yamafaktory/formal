@@ -5495,12 +5495,7 @@ impl LeanSpec {
              open {namespace} in\n\
              def FormalLearn.actions := ({sampler} {action})\n\
              {body}",
-            match clauses {
-                Clauses::Plain => 0,
-                Clauses::Existential => 1,
-                Clauses::Comparing => 2,
-                Clauses::Constant => 3,
-            },
+            clauses as u8,
             sources.join(" ")
         ));
         Some(format!("{}\n", lines.join("\n")))
@@ -5539,15 +5534,16 @@ impl LeanSpec {
                 )
             })
             .collect();
-        let wide = kind != Clauses::Plain;
+        let action = self.action()?;
         let body = format!(
             "open {namespace} in\n\
              def main : IO Unit :=\n  \
-             FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩\n    \
-             {namespace}.init {namespace}.step FormalLearn.actions [{}] [{}] FormalLearn.lang {wide}\n    \
+             FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩ {action}.ctorIdx\n    \
+             {namespace}.init {namespace}.step FormalLearn.actions [{}] [{}] FormalLearn.lang {}\n    \
              (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
             held.join(", "),
-            conditions.join(", ")
+            conditions.join(", "),
+            kind as u8
         );
         self.learner(invariants, None, kind, wider, &body)
     }
@@ -5558,7 +5554,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         let state = self.state()?;
         let blocking = match kind {
-            Clauses::Plain => "cs".to_string(),
+            Clauses::Plain | Clauses::Equal => "cs".to_string(),
             Clauses::Existential | Clauses::Comparing | Clauses::Constant => format!(
                 "(FormalLearn.blocking lang (FormalLearn.draw {namespace}.{state} {BLOCK_STATES}) cs)"
             ),
@@ -5977,6 +5973,9 @@ pub enum Clauses {
     Comparing,
     /// Those that may also name a constant of the spec, or say that two values satisfy a relation.
     Constant,
+    /// Those that may also say that a number of the state equals a variable, learned from longer runs
+    /// and on an instance with more nodes.
+    Equal,
 }
 
 /// A trace after which an invariant may not hold.
@@ -9225,6 +9224,7 @@ mod tests {
         assert!(asked(Clauses::Existential).contains(&format!("{lang} 1 from")));
         assert!(asked(Clauses::Comparing).contains(&format!("{lang} 2 from")));
         assert!(asked(Clauses::Constant).contains(&format!("{lang} 3 from")));
+        assert!(asked(Clauses::Equal).contains(&format!("{lang} 4 from")));
     }
 
     #[test]

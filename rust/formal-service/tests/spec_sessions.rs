@@ -705,6 +705,71 @@ fn a_constant_of_the_spec_settles_what_was_open() {
 }
 
 #[test]
+fn the_learner_says_which_node_a_number_of_the_state_names() {
+    let Some(runner) = runner() else { return };
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("Owner.lean");
+    fs::write(
+        &path,
+        "namespace Owner\nstructure State where\n  owner : Nat\n  marked : Nat → Bool\n  bad : Bool\ninductive Action where\n  | give (i j : Nat)\n  | mark (i : Nat)\n  | check (i : Nat)\ndef init : State := { owner := 0, marked := fun _ => false, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .give i j => if s.owner = i ∧ s.marked i = false then { s with owner := j } else s\n  | .mark i => if s.owner = i then { s with marked := fun k => if k = i then true else s.marked k } else s\n  | .check i => if s.marked i = true ∧ s.owner ≠ i then { s with bad := true } else s\ndef fine (s : State) : Prop := s.bad = false\nend Owner\n",
+    )
+    .expect("writable");
+    let spec = load(&path);
+    let program = spec.program(&["fine"], Clauses::Equal).expect("a machine");
+    let stage = |input: String| {
+        let ran = runner
+            .compute(&program, &input, Duration::from_mins(1), &|| false)
+            .expect("a native program");
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        read_learned(&[&ran.stdout])
+    };
+    let found = stage("candidates 3\n".to_string());
+    let kept = stage(format!("surviving 4\n{}", found[0]));
+    let chosen = stage(format!("choosing 3\n{}", kept[0]));
+    assert!(
+        chosen.iter().any(|fact| fact.contains("s.owner = v0")),
+        "{chosen:?}"
+    );
+}
+
+#[test]
+fn a_long_run_of_a_machine_costs_no_lookup_through_its_steps() {
+    let Some(runner) = runner() else { return };
+    let spec = load(&repository().join("bench/ic3syn/LearningSwitch.lean"));
+    let program = spec
+        .program(&["antisymmetric"], Clauses::Plain)
+        .expect("a machine");
+    let ran = runner
+        .compute(&program, "candidates 3\n", Duration::from_mins(1), &|| {
+            false
+        })
+        .expect("a native program");
+    assert_eq!((ran.code, ran.timed_out), (Some(0), false), "{ran:?}");
+    assert_eq!(read_learned(&[&ran.stdout]).len(), 1, "{ran:?}");
+}
+
+#[test]
+fn the_proofs_an_agent_wrote_for_two_protocols_hold() {
+    let Some(runner) = runner() else { return };
+    let dir = TempDir::new().expect("a temporary directory");
+    let folder = repository().join("bench/ic3syn");
+    for machine in ["PaxosEpr", "MongoLoglessDynamicRaft"] {
+        let lean = fs::read_to_string(folder.join(format!("proofs/{machine}/safety.always.lean")))
+            .expect("a proof");
+        let checked = check(
+            &runner,
+            &dir,
+            load(&folder.join(format!("{machine}.lean"))),
+            &proof(&format!("{machine}.safety.always"), &lean),
+        );
+        let [outcome] = checked.outcomes.as_slice() else {
+            panic!("one outcome, got {}", checked.outcomes.len());
+        };
+        assert!(outcome.verified(), "{machine}: {}", outcome.error);
+    }
+}
+
+#[test]
 fn a_stage_without_a_clause_to_try_prints_no_list() {
     let Some(runner) = runner() else { return };
     let spec = load(&repository().join("bench/ic3syn/LearningSwitch.lean"));

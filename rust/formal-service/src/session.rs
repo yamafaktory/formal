@@ -1925,7 +1925,7 @@ fn learning<'a, V: Verifier>(
         .map(|name| vec![*name])
         .filter(|group| *group != standing)
         .collect();
-    let until = Instant::now() + budget;
+    let mut until = Instant::now() + budget;
     let plain = spec.with_conditions(&[]);
     let mut proved: Vec<Outcome> = Vec::new();
     let mut learned = Vec::new();
@@ -1935,9 +1935,12 @@ fn learning<'a, V: Verifier>(
         .map(|kind| (spec, kind, None))
         .into_iter()
         .chain(as_plain)
-        .chain([Clauses::Comparing, Clauses::Constant].map(|kind| (spec, kind, None)));
-    for (spec, kind, until) in tries {
-        let until = until.unwrap_or_else(|| Instant::now() + budget);
+        .chain(
+            [Clauses::Comparing, Clauses::Constant, Clauses::Equal].map(|kind| (spec, kind, None)),
+        );
+    for (spec, kind, end) in tries {
+        let started = Instant::now();
+        let end = end.unwrap_or(started + budget);
         for groups in [std::slice::from_ref(&standing), &alone] {
             if checker.learning_stopped() {
                 break;
@@ -1947,13 +1950,13 @@ fn learning<'a, V: Verifier>(
                 .filter(|group| group.iter().any(|name| waiting.contains(name)))
                 .collect();
             let lanes = lanes.min(asked.len());
-            let learn = |group: &[&str], until, alone| {
+            let learn = |group: &[&str], end, alone| {
                 if checker.learning_stopped() {
                     return Some(Learned::default());
                 }
-                by_learning(checker, cache, spec, group, kind, until, alone)
+                by_learning(checker, cache, spec, group, kind, end, alone)
             };
-            let beside = in_parallel(&asked, lanes, |group| learn(group, until, lanes < 2));
+            let beside = in_parallel(&asked, lanes, |group| learn(group, end, lanes < 2));
             let again = Instant::now() + budget;
             for (group, found) in asked.iter().zip(beside) {
                 let Some(Learned {
@@ -1976,6 +1979,9 @@ fn learning<'a, V: Verifier>(
                 learned.sort();
                 learned.dedup();
             }
+        }
+        if kind == Clauses::Equal {
+            until += started.elapsed();
         }
     }
     Learning {
@@ -3531,6 +3537,7 @@ mod tests {
         proves_alone: bool,
         waits: bool,
         slow_at_first: bool,
+        slow_program: Option<String>,
     }
 
     impl Verifier for Failing {
@@ -3580,6 +3587,19 @@ mod tests {
 
         fn lanes(&self) -> usize {
             2
+        }
+
+        fn compute(
+            &self,
+            program: &str,
+            _input: &str,
+            _timeout: Duration,
+            _stop: &dyn Fn() -> bool,
+        ) -> Option<Captured> {
+            if self.slow_program.as_deref() == Some(program) {
+                thread::sleep(Duration::from_millis(300));
+            }
+            None
         }
 
         fn verify_batch(
@@ -3716,6 +3736,26 @@ mod tests {
     }
 
     #[test]
+    fn the_last_kind_of_facts_takes_no_time_from_the_bound() {
+        let budget = Duration::from_secs(20);
+        let end = |kind| {
+            let dir = TempDir::new().expect("a temporary directory");
+            let (spec, cache) = machine(&dir);
+            let failing = Failing {
+                slow_program: spec.program(&["b"], kind),
+                ..Failing::default()
+            };
+            let checker = Checker::new(&failing, table());
+            let started = Instant::now();
+            let learned = learning(&checker, &cache, &spec, &["b"], &["b"], budget, 1);
+            learned.until - started
+        };
+        let slow = budget + Duration::from_millis(300);
+        assert!(end(Clauses::Constant) < slow);
+        assert!(end(Clauses::Equal) >= slow);
+    }
+
+    #[test]
     fn a_learning_past_its_budget_leaves_the_cache_to_the_caller() {
         let dir = TempDir::new().expect("a temporary directory");
         let (spec, cache) = machine(&dir);
@@ -3723,7 +3763,7 @@ mod tests {
         let checker = Checker::new(&failing, table());
         let names = ["a", "b"];
         let learned = learning(&checker, &cache, &spec, &names, &names, Duration::ZERO, 1);
-        assert_eq!(learned.skipped.len(), 12, "{:?}", learned.skipped);
+        assert_eq!(learned.skipped.len(), 15, "{:?}", learned.skipped);
         for key in &learned.skipped {
             assert!(
                 cache.load::<Remembered<Vec<String>>>(key).is_none(),
