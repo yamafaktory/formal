@@ -737,10 +737,24 @@ cargo test -p formal-cli --test budget             # formal check prints what wa
 cargo test -p formal-cli --test run_code           # formal runs the command that answers for the code
 ```
 
-CI runs all nine sandboxed, in the four parallel jobs of `lean-suite`: the six `formal-lean`
-suites, `spec_sessions`, `budget` with `run_code`, and the GitHub Action. Each job fails before its tests if Lean
+CI runs all nine sandboxed, in the five parallel jobs of `lean-suite`: the six `formal-lean`
+suites, `spec_sessions`, `budget` with `run_code`, the guards, and the GitHub Action. Each job fails before its tests if Lean
 or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
-requires, passes only when all four passed.
+requires, passes only when all five passed.
+
+`tests/guards.toml` lists each check that can refuse a proof: the screen, the audit, the second Lean, con-ron
+and the cache. Each entry holds an edit that turns one check off, and a test that must fail then.
+`scripts/check-guards.py` copies the tree, and each test must pass there first. Then it makes one edit at a time
+and runs the test. It fails when the test still passes, and when the text of the edit no longer occurs once in the file.
+One edit does not let a bad proof through: a declaration that the kernel refuses also has no export for con-ron.
+Its test then fails on the message. A new check that can
+refuse a proof needs an entry there. The idea comes from the guard mutation checks of
+[Anneal](https://github.com/google/anneal/blob/main/docs/how-anneal-earns-trust.md).
+
+```sh
+python3 scripts/check-guards.py                  # all of them
+python3 scripts/check-guards.py --only con-ron   # those whose name holds this text
+```
 
 A pull request that changes only `site/`, `CHANGELOG.md` and the version line skips the `lean-suite`, `lean`,
 `setup` and `action` jobs, and the `test-macos` and `setup-macos` jobs of `macos.yml`.

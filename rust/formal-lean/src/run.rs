@@ -1654,6 +1654,59 @@ mod tests {
         serde_json::json!({ "severity": severity, "data": data }).to_string()
     }
 
+    fn without_a_project() -> (TempDir, Runner) {
+        let dir = TempDir::new().expect("a temporary directory");
+        let file = dir.path().join("project");
+        std::fs::write(&file, "").expect("the file is writable");
+        let project = file.to_string_lossy().to_string();
+        let runner = Runner::resolve(&Env::from_pairs([("LEAN_PROJECT_DIR", project)]));
+        (dir, runner.with_warm(0))
+    }
+
+    #[test]
+    fn a_second_lean_that_cannot_run_fails_the_proof() {
+        let (_dir, runner) = without_a_project();
+        let passing = LeanResult {
+            success: true,
+            exported: Some(Exported::new("")),
+            ..LeanResult::default()
+        };
+        let rechecked = runner.recheck(passing, None, None);
+        assert!(!rechecked.success, "{rechecked:?}");
+    }
+
+    #[test]
+    fn a_con_ron_that_cannot_run_fails_the_proof() {
+        let (_dir, runner) = without_a_project();
+        let problem = runner.independent("", Duration::from_secs(1));
+        assert!(problem.is_some());
+    }
+
+    #[test]
+    fn a_true_proof_fails_in_a_toolchain_without_con_ron() {
+        let runner = Runner::from_env().with_warm(0);
+        let project = &runner.paths().lean_project_dir;
+        if !project.join("lakefile.toml").is_file() || !project.join(".lake").is_dir() {
+            return;
+        }
+        let empty = TempDir::new().expect("a temporary directory");
+        runner
+            .prefix
+            .set(empty.path().to_path_buf())
+            .expect("nothing asked for the toolchain yet");
+        let checked = runner.check("theorem t : 1 + 1 = 2 := rfl\n", None);
+        assert!(checked.success, "{checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(!rechecked.success, "{rechecked:?}");
+        assert!(
+            rechecked
+                .errors
+                .iter()
+                .any(|error| error.data.contains(NO_KERNEL)),
+            "{rechecked:?}"
+        );
+    }
+
     #[test]
     fn the_second_check_passes_a_scope_only_on_its_own_empty_verdict() {
         let scopes = ["Batch0".to_string(), "Batch1".to_string()];

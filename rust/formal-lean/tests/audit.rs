@@ -2,6 +2,8 @@
 //!
 //! They do nothing where Lean or the Lake project is not there.
 
+use std::time::Duration;
+
 use formal_lean::{
     audit::UNAUDITED,
     run::Runner,
@@ -586,6 +588,101 @@ fn a_proof_that_forges_the_audit_fails_the_second_check() {
             );
         }
     }
+}
+
+const UNRELATED: &str = "theorem Demo.p.holds : True := trivial\n";
+
+#[test]
+fn the_first_check_refuses_a_theorem_that_does_not_state_its_property() {
+    for (name, runner) in runners() {
+        let checked = runner.check(
+            &format!("{SPEC}\n{UNRELATED}\n#formal_holds \"Demo.p\"\n"),
+            None,
+        );
+        assert!(
+            refused(&checked, "`Demo.p.holds` does not state `Demo.p`"),
+            "{name}: {checked:?}"
+        );
+    }
+}
+
+#[test]
+fn the_second_check_refuses_a_theorem_that_does_not_state_its_property() {
+    for (name, runner) in runners() {
+        let checked = runner.check(&format!("{SPEC}\n{UNRELATED}"), None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, Some((SPEC, &["Demo.p"])), None);
+        assert!(
+            refused(&rechecked, "`Demo.p.holds` does not state `Demo.p`"),
+            "{name}: {rechecked:?}"
+        );
+    }
+}
+
+#[test]
+fn the_second_check_refuses_a_proof_without_the_theorem_of_its_property() {
+    for (name, runner) in runners() {
+        let checked = runner.check(&format!("{SPEC}\ntheorem other : True := trivial\n"), None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, Some((SPEC, &["Demo.p"])), None);
+        assert!(
+            refused(&rechecked, "there is no theorem `Demo.p.holds`"),
+            "{name}: {rechecked:?}"
+        );
+    }
+}
+
+#[test]
+fn the_second_check_refuses_an_axiom_that_a_forged_audit_hides() {
+    let (silenced, _) = FORGED
+        .split_once("\n\n")
+        .expect("the forgery starts with the audit it replaces");
+    for (name, runner) in runners() {
+        let checked = runner.check(
+            &format!(
+                "import Lean\n\n{SPEC}\n{silenced}\n\naxiom cheat : Demo.p\n\ntheorem Demo.p.holds : Demo.p := cheat\n"
+            ),
+            None,
+        );
+        assert!(
+            checked.success,
+            "{name}: the forgery no longer passes the first check, so this test shows nothing: {checked:?}"
+        );
+        let rechecked = runner.recheck(checked, Some((SPEC, &["Demo.p"])), None);
+        assert!(
+            refused(&rechecked, "`Demo.p.holds` rests on"),
+            "{name}: {rechecked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_second_check_out_of_time_fails_the_proof() {
+    for (name, runner) in runners() {
+        let checked = runner.check("theorem t : 1 + 1 = 2 := rfl\n", None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, Some(Duration::from_millis(1)));
+        assert!(
+            refused(&rechecked, "the second check took more than"),
+            "{name}: {rechecked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pass_that_reports_no_declarations_fails_the_second_check() {
+    let silent = LeanResult {
+        success: true,
+        output: String::new(),
+        errors: Vec::new(),
+        exported: None,
+        proved: None,
+    };
+    let rechecked = Runner::from_env().with_warm(0).recheck(silent, None, None);
+    assert!(
+        refused(&rechecked, "no declarations to check again"),
+        "{rechecked:?}"
+    );
 }
 
 const SMUGGLED: &str = "def smuggled := r#\"\n\
