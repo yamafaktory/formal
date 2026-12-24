@@ -189,6 +189,7 @@ def search {σ α : Type} (words : Words σ) (n : Nat) (start : Nat → σ) (ste
   let steps : List (σ × Nat × Nat × σ) := moves.toList.flatMap fun (i, u, next) =>
     (all[i]?).elim [] fun s =>
       (us.filter fun t => p t s && !q t s && !q t next).map (s, ·, u, next)
+  if steps.any fun (_, t, _, next) => !p t next then return answer []
   let singles := words.atoms.map fun (text, f) => ([text], f)
   let pairs := (words.atoms.zipIdx).flatMap fun ((x, f), i) =>
     (words.atoms.drop (i + 1)).map fun (y, g) => ([x, y], fun s t u => f s t u && g s t u)
@@ -212,8 +213,8 @@ def search {σ α : Type} (words : Words σ) (n : Nat) (start : Nat → σ) (ste
   let free := (words.atoms.filter fun (text, _) =>
     text != "u = t" && !(text.splitOn " ").contains "t")
   let bits := free.flatMap fun (text, f) =>
-    [(s!"bit (¬ ∃ u, {text})", fun (s : σ) t => if us.any (f s t) then 0 else 1),
-      (s!"bit (∃ u, {text})", fun (s : σ) t => if us.any (f s t) then 1 else 0)]
+    [(s!"Temporal.bit (¬ ∃ u, {text})", fun (s : σ) t => if us.any (f s t) then 0 else 1),
+      (s!"Temporal.bit (∃ u, {text})", fun (s : σ) t => if us.any (f s t) then 1 else 0)]
   let part (own : Bool) (one : String × (σ → Nat → Nat)) : Part × List (Nat × Nat) :=
     (⟨one.1, own⟩, steps.map fun ((s, t, _, next) : σ × Nat × Nat × σ) =>
       (one.2 s t, one.2 next t))

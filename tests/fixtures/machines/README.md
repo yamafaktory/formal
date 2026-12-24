@@ -67,7 +67,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |
 | `MutexRingFree` | "at most one node is critical", because no node waits for the token. Each waiting node still gets in | formal's own change to `MutexRing` |
 | `MutexRingNamed` | "no node is ever critical", which is false on purpose. The other properties hold, in a spec that names its parts in another way | formal's own change to `MutexRing` |
-| `MutexRingStuck` | none. Its liveness property stays open, because nothing makes a node leave the critical section | formal's own change to `MutexRing` |
+| `MutexRingStuck` | "each waiting node gets the token", because nothing makes a node leave the critical section. **formal** cannot refute a property of this form, so it stays open | formal's own change to `MutexRing` |
 | `Peterson` | none. Its machine is deeper than the default depth, and neither induction nor a learned invariant proves its mutual exclusion. `second_enters` waits on `pc 0`, because `Wait(i)` of the original ignores `i` | after `Peterson.tla` of the [TLAPS examples](https://github.com/tlaplus/tlapm/tree/main/examples), under the BSD 2-Clause licence in `LICENSE-TLAPS` |
 | `RareFailure` | one is false, but only after 30 equal steps in a row, which no walk to depth 10 and no random run finds | formal's own |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |

@@ -112,6 +112,25 @@ pub fn induct<V: Verifier>(
     (not_inductive, together)
 }
 
+/// The `candidates` that hold by induction together, in the cache under one key.
+pub(super) fn inductive<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    candidates: &[&str],
+    limit: Option<Duration>,
+) -> Vec<String> {
+    let key = versioned(spec, "inductive set", &spec.steps(candidates).lean_code);
+    remembered(cache, &key, || {
+        checker.kept(spec, candidates, &|left| {
+            Some(Together {
+                limit,
+                ..inductive_together(spec, left)
+            })
+        })
+    })
+}
+
 pub(super) fn by_induction<V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
@@ -123,10 +142,7 @@ pub(super) fn by_induction<V: Verifier>(
         limit,
         ..inductive_together(spec, names)
     };
-    let key = versioned(spec, "inductive set", &spec.steps(candidates).lean_code);
-    let kept = remembered(cache, &key, || {
-        checker.kept(spec, candidates, &|left| Some(together(left)))
-    });
+    let kept = inductive(checker, cache, spec, candidates, limit);
     if kept.is_empty() {
         return Vec::new();
     }

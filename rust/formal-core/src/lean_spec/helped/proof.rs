@@ -103,7 +103,7 @@ impl Proof<'_> {
         format!(
             "def formal_facts ({N} : Nat) (s : {state}) : Prop :=\n  {}\n\
              def formal_helper (t : Nat) (s : {state}) (u : Nat) : Prop := {}\n\
-             open Temporal Classical in\n\
+             open Classical in\n\
              noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {}\n",
             facts.join(" ∧\n  "),
             self.guess.helper.join(" ∧ "),

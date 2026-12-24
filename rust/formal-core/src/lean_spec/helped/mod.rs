@@ -134,7 +134,7 @@ impl LeanSpec {
     #[must_use]
     pub fn helping(&self, id: &str) -> Option<String> {
         let served = self.served_of(id)?;
-        let machine = self.machine.as_ref()?;
+        let machine = self.machine.as_ref().filter(|machine| machine.runs())?;
         let namespace = &self.namespace;
         let (mut lines, action) = self.instance(Some(THREADS), HELP_MODULE)?;
         lines.extend(self.deriving(Some(machine), &["DecidableEq"], "#formal_maybe "));
@@ -180,9 +180,11 @@ impl LeanSpec {
             .cloned()
             .collect();
         let served = self.served_proof(id, helped, guess, invariants, &clauses)?;
-        let (extended, mut definitions) = self
-            .with_learned(&clauses)
-            .unwrap_or_else(|| (self.clone(), String::new()));
+        let (extended, mut definitions) = if clauses.is_empty() {
+            (self.clone(), String::new())
+        } else {
+            self.with_learned(&clauses)?
+        };
         let every = extended.invariants();
         let added = &every[every.len() - clauses.len()..];
         let names: Vec<&str> = added.iter().chain(invariants).copied().collect();
@@ -218,14 +220,18 @@ fn quantified(text: &str) -> Option<(Vec<&str>, &str)> {
     plain.then_some((names, rest))
 }
 
+/// `term` with other names for its variables. A name before `:=` is a field of a structure and
+/// stays.
 fn renamed(term: &str, names: &[(&str, &str)]) -> String {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || format!(r"\.?{IDENTIFIER}"))
         .replace_all(term, |found: &Captures<'_>| {
+            let word = found.get_match();
+            let field = term[word.end()..].trim_start().starts_with(":=");
             names
                 .iter()
-                .find(|(from, _)| *from == &found[0])
-                .map_or_else(|| found[0].to_string(), |(_, to)| (*to).to_string())
+                .find(|(from, _)| *from == word.as_str() && !field)
+                .map_or_else(|| word.as_str().to_string(), |(_, to)| (*to).to_string())
         })
         .into_owned()
 }
@@ -313,6 +319,10 @@ mod tests {
             renamed("(fun s => s.n < n ∧ n.succ = t)", &[("n", "x"), ("t", "y")]),
             "(fun s => s.n < x ∧ x.succ = y)"
         );
+        assert_eq!(
+            renamed("{ n := n, m := t }", &[("n", "x")]),
+            "{ n := x, m := t }"
+        );
     }
 
     #[test]
@@ -339,7 +349,7 @@ mod tests {
             node: None,
             measure: vec![
                 part("s.m t - s.service"),
-                part("bit (¬ ∃ u, s.pc u = Ticket.Location.critical)"),
+                part("Temporal.bit (¬ ∃ u, s.pc u = Ticket.Location.critical)"),
             ],
             held: vec![Held {
                 fact: "∀ k : Nat, s.service ≤ k → k < s.nextTicket → ∃ u, s.pc u ≠ Ticket.Location.idle ∧ s.m u = k".to_string(),
@@ -375,6 +385,18 @@ mod tests {
         };
         assert!(!written(&bare, &[], &[]).contains("mutual_exclusion.always.holds"));
         assert_eq!(screened(&proof), None);
+    }
+
+    #[test]
+    fn a_machine_without_a_start_gets_no_search() {
+        let spec = TICKET.replace(
+            "def init : State := begun 0",
+            "def settles : Prop := Temporal.stable (fun _ => True) step (fun s => s.n = s.n)",
+        );
+        assert_ne!(spec, TICKET);
+        let spec = parse(&spec).expect("it parses");
+        assert!(spec.served_of("Ticket.non_starvation").is_some());
+        assert_eq!(spec.helping("Ticket.non_starvation"), None);
     }
 
     #[test]

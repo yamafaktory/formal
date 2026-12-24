@@ -20,7 +20,10 @@ use formal_lean::{
 
 use super::{
     Session,
-    induct::by_induction,
+    induct::{
+        by_induction,
+        inductive,
+    },
     memory::{
         fresh,
         keep_memory,
@@ -110,6 +113,34 @@ fn by_attempts<V: Verifier>(
         }
     }
     left
+}
+
+/// Try the attempts of each property on the lanes. A property that got no answer beside the others
+/// gets a run alone.
+fn on_lanes<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    waiting: &[(&str, Vec<Attempt>)],
+) -> Vec<Outcome> {
+    let lanes = checker.verifier().lanes().min(waiting.len());
+    let beside = in_parallel(waiting, lanes, |(id, attempts)| {
+        by_attempts(checker, cache, spec, id, attempts, lanes < 2)
+    });
+    waiting
+        .iter()
+        .zip(beside)
+        .filter_map(|((id, attempts), tried)| {
+            let tried = match tried {
+                Tried::Unanswered => by_attempts(checker, cache, spec, id, attempts, true),
+                answered => answered,
+            };
+            match tried {
+                Tried::Proved(outcome) => Some(*outcome),
+                Tried::Open | Tried::Unanswered => None,
+            }
+        })
+        .collect()
 }
 
 /// The states that `file` lists under `name` within `limit`, and how long Lean may check them.
@@ -253,18 +284,17 @@ impl Session {
         proved: &[Outcome],
     ) -> Vec<Outcome> {
         let holds = |id: &str| proved.iter().any(|outcome| outcome.id == id);
-        let lanes = checker.verifier().lanes();
         let open: Vec<&String> = ids.iter().copied().filter(|id| !holds(id)).collect();
-        let guessed: Vec<(&String, Helped)> = in_parallel(&open, lanes, |id| {
-            let file = spec.helping(id)?;
-            let key = versioned(spec, "helped", &file);
-            let helped: Helped =
-                remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT))?;
-            (!helped.found.is_empty()).then_some((*id, helped))
-        })
-        .into_iter()
-        .flatten()
-        .collect();
+        let guessed: Vec<(&String, Helped)> = open
+            .into_iter()
+            .filter_map(|id| {
+                let file = spec.helping(id)?;
+                let key = versioned(spec, "helped", &file);
+                let helped: Helped =
+                    remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT))?;
+                (!helped.found.is_empty()).then_some((id, helped))
+            })
+            .collect();
         if guessed.is_empty() {
             return Vec::new();
         }
@@ -273,33 +303,40 @@ impl Session {
             spec.invariants().into_iter().filter(holds).collect()
         };
         let accepted = named(&|id| self.verified.contains_key(id));
-        let invariants = named(&|id| holds(id) || self.verified.contains_key(id));
+        let known = named(&|id| holds(id) || self.verified.contains_key(id));
         let learned = if self.learned.is_empty() && !accepted.is_empty() {
-            self.settle(checker, cache, spec, &invariants, &accepted)
-                .learned
+            self.settle(checker, cache, spec, &known, &accepted).learned
         } else {
             self.learned.clone()
         };
-        in_parallel(&guessed, lanes, |(id, helped)| {
-            let attempts: Vec<Attempt> = helped
-                .found
-                .iter()
-                .take(GUESSES)
-                .filter_map(|guess| spec.helped_proof(id, helped, guess, &invariants, &learned))
-                .map(|proof| (proof, HELPED_CHECK_LIMIT))
-                .collect();
-            match by_attempts(checker, cache, spec, id, &attempts, true) {
-                Tried::Proved(outcome) => Some(*outcome),
-                Tried::Open | Tried::Unanswered => None,
-            }
-        })
-        .into_iter()
-        .flatten()
-        .collect()
+        let invariants = if accepted.is_empty() {
+            known
+        } else {
+            let extended = spec.with_learned(&learned).map(|(extended, _)| extended);
+            let extended = extended.as_ref().unwrap_or(spec);
+            let clauses = &extended.invariants()[spec.invariants().len()..];
+            let candidates: Vec<&str> = known.iter().chain(clauses).copied().collect();
+            let kept = inductive(checker, cache, extended, &candidates, None);
+            known
+                .into_iter()
+                .filter(|name| kept.iter().any(|known| known == name))
+                .collect()
+        };
+        let waiting: Vec<(&str, Vec<Attempt>)> = guessed
+            .iter()
+            .map(|(id, helped)| {
+                let first = helped.found.iter().take(GUESSES);
+                let attempts = first
+                    .filter_map(|guess| spec.helped_proof(id, helped, guess, &invariants, &learned))
+                    .map(|proof| (proof, HELPED_CHECK_LIMIT))
+                    .collect();
+                (id.as_str(), attempts)
+            })
+            .collect();
+        on_lanes(checker, cache, spec, &waiting)
     }
 
-    /// Prove each of `ids` with the proofs formal writes for it, on the lanes. One that got no
-    /// answer beside the others gets a run alone.
+    /// Prove each of `ids` with the proofs formal writes for it.
     fn by_tactics<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
@@ -311,24 +348,7 @@ impl Session {
             .iter()
             .map(|id| (id.as_str(), self.attempts(checker, cache, spec, id)))
             .collect();
-        let lanes = checker.verifier().lanes().min(waiting.len());
-        let beside = in_parallel(&waiting, lanes, |(id, attempts)| {
-            by_attempts(checker, cache, spec, id, attempts, lanes < 2)
-        });
-        waiting
-            .iter()
-            .zip(beside)
-            .filter_map(|((id, attempts), tried)| {
-                let tried = match tried {
-                    Tried::Unanswered => by_attempts(checker, cache, spec, id, attempts, true),
-                    answered => answered,
-                };
-                match tried {
-                    Tried::Proved(outcome) => Some(*outcome),
-                    Tried::Open | Tried::Unanswered => None,
-                }
-            })
-            .collect()
+        on_lanes(checker, cache, spec, &waiting)
     }
 
     /// The proofs formal writes for `id`, with the time that Lean may take for each.
