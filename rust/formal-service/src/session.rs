@@ -1947,19 +1947,20 @@ fn learning<'a, V: Verifier>(
                 .filter(|group| group.iter().any(|name| waiting.contains(name)))
                 .collect();
             let lanes = lanes.min(asked.len());
-            let learn = |group: &[&str], alone| {
+            let learn = |group: &[&str], until, alone| {
                 if checker.learning_stopped() {
                     return Some(Learned::default());
                 }
                 by_learning(checker, cache, spec, group, kind, until, alone)
             };
-            let beside = in_parallel(&asked, lanes, |group| learn(group, lanes < 2));
+            let beside = in_parallel(&asked, lanes, |group| learn(group, until, lanes < 2));
+            let again = Instant::now() + budget;
             for (group, found) in asked.iter().zip(beside) {
                 let Some(Learned {
                     outcomes,
                     helpers,
                     late,
-                }) = found.or_else(|| learn(group, true))
+                }) = found.or_else(|| learn(group, again, true))
                 else {
                     continue;
                 };
@@ -3529,12 +3530,16 @@ mod tests {
         met: std::sync::atomic::AtomicBool,
         proves_alone: bool,
         waits: bool,
+        slow_at_first: bool,
     }
 
     impl Verifier for Failing {
         fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
             use std::sync::atomic::Ordering::SeqCst;
             let before = self.asked.fetch_add(1, SeqCst);
+            if self.slow_at_first && before < 2 {
+                thread::sleep(Duration::from_millis(700));
+            }
             if self.waits {
                 if self.running.fetch_add(1, SeqCst) > 0 {
                     self.met.store(true, SeqCst);
@@ -3833,6 +3838,20 @@ mod tests {
         assert!(met(&["a", "b"], 2));
         assert!(!met(&["a", "b"], 1));
         assert!(!met(&["a"], 2));
+    }
+
+    #[test]
+    fn a_run_alone_has_time_when_the_run_beside_others_used_it_up() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (spec, cache) = machine(&dir);
+        let slow = Failing {
+            slow_at_first: true,
+            ..Failing::default()
+        };
+        let checker = Checker::new(&slow, table());
+        let budget = Duration::from_millis(500);
+        let found = learning(&checker, &cache, &spec, &[], &["a", "b"], budget, 2);
+        assert_eq!(found.skipped, Vec::<String>::new());
     }
 
     #[test]
