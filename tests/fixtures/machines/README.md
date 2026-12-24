@@ -32,6 +32,8 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `QuorumLeaderElection` | Endive `benchmarks/quorum_leader_election.tla` | Endive |
 | `ShardedKv` | Endive `benchmarks/sharded_kv.tla` | Endive |
 | `ConsensusEpr` | Endive `benchmarks/consensus_epr.tla` | Endive |
+| `SimpleElection` | Endive `benchmarks/simple_election.tla`, and its proof needs "each acceptor promises once" | Endive |
+| `ConsensusForall` | Endive `benchmarks/consensus_forall.tla`, and its proof needs "each node votes once" | Endive |
 | `TokenRing` | `Examples/LivenessMC/TLAPlus/TokenRing.lean` | tlaplus/Examples `specifications/ewd426/TokenRing.tla`, MIT |
 | `TokenRingAny` | the same, for any N ≥ 2 nodes and M ≥ N values | formal's own change |
 | `TokenRingFewValues` | the same, with 3 values for 6 nodes | formal's own change |
@@ -73,8 +75,10 @@ What differs from Veil and Endive:
 - `BuggyCircularBuffer` puts any `Nat`, where Veil picks from {0, 1}, into a buffer
   `Nat → Nat`. `in_range` is formal's own.
 - `DieHard` states Veil's `not_solved` as the reachability property `solved`.
-- `TwoPhaseCommit` splits Veil's safety clause into three invariants.
-- `QuorumLeaderElection` and `ConsensusEpr` fix 3 nodes, and a quorum is a list of distinct
+- `TwoPhaseCommit` splits Veil's safety clause into three invariants. Each number is a node there and in
+  `TwoPhaseCommitSafety`, so a finite run never gets all the votes and no node commits.
+  `bench/ic3syn/TwoPhaseCommit.lean` has any finite number of nodes, and a node can commit in it.
+- `QuorumLeaderElection`, `ConsensusEpr`, `SimpleElection` and `ConsensusForall` fix 3 nodes, and a quorum is a list of distinct
   nodes that holds more than half of them. In Endive the nodes and, for `consensus_epr`, the
   quorums are constants of the model's configuration.
 - `ShardedKv` starts with node `k` owning key `k`. Endive starts from any ownership in which
