@@ -274,7 +274,7 @@ impl Sandbox {
     }
 
     fn bwrap(&self, bwrap: &Path, binds: &[(Access, &Path)]) -> Vec<OsString> {
-        let mut wrapped: Vec<OsString> = vec![bwrap.into()];
+        let mut wrapped = filtered(bwrap);
         let mut push = |args: &[&dyn AsRef<Path>]| {
             wrapped.extend(args.iter().map(|a| a.as_ref().as_os_str().into()));
         };
@@ -374,6 +374,30 @@ impl Sandbox {
         }
         wrapped
     }
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn filtered(bwrap: &Path) -> Vec<OsString> {
+    vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "exec 3<\"$0\"; exec \"$@\"".into(),
+        crate::filter::path().into(),
+        bwrap.into(),
+        "--seccomp".into(),
+        "3".into(),
+    ]
+}
+
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+fn filtered(bwrap: &Path) -> Vec<OsString> {
+    vec![bwrap.into()]
 }
 
 fn seatbelt_runs() -> bool {

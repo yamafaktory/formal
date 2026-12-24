@@ -354,6 +354,7 @@ name = "formal-lean"
 version = "3.21.0"
 dependencies = [
  "formal-core",
+ "libc",
  "regex",
  "rustix",
  "serde",
