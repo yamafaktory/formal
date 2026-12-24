@@ -215,9 +215,32 @@ import FormalGround
 theorem first (n : Nat) (f : Nat → Bool) (some_ : n ≠ 0) (all : ∀ c, c < n → f c = false) :
     ∃ w, w < n ∧ f w = false := by
   formal_witness <;> grind
+theorem known (n k : Nat) (h : k < n) : ∃ w, w < n ∧ k ≤ w := by
+  formal_witness <;> grind
 ";
     let result = runner.verify(proof, None);
     assert!(result.success, "{:?}", result.errors);
+}
+
+#[test]
+fn the_learner_draws_each_short_list_once() {
+    let Some(runner) = runner() else { return };
+    let proof = "\
+import FormalLearn
+open FormalFinite FormalLearn
+local instance : Bound := ⟨3⟩
+#eval
+  let n := Draw.count (List Nat)
+  let all := (List.range n).map (Draw.nth (α := List Nat))
+  (n, all.eraseDups.length, all.all (·.length ≤ 3), all.all (·.all (· < 3)))
+";
+    let result = runner.verify(proof, None);
+    assert!(result.success, "{:?}", result.errors);
+    assert!(
+        result.output.contains("(40, 40, true, true)"),
+        "{}",
+        result.output
+    );
 }
 
 #[test]

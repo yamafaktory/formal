@@ -65,8 +65,6 @@ def linked (deep : Bool) (links : Links) (h : Expr) : MetaM Links := do
         if a != b then links := links.insert b a
     return links
 
-/-- The terms that `e` compares with `x`, and 0 when `x` stays below a term, because a range that is
-not empty holds it. -/
 def compared (x : Expr) (xs : Array Expr) (e : Expr) : MetaM (Array Expr) := do
   let found ← IO.mkRef #[]
   let scope ← getLCtx
@@ -76,10 +74,14 @@ def compared (x : Expr) (xs : Array Expr) (e : Expr) : MetaM (Array Expr) := do
     if let some (_, a, b) := t.eq? then
       if a == x && closed b then found.modify (·.push b)
       if b == x && closed a then found.modify (·.push a)
-    if t.isAppOfArity ``LT.lt 4 && t.getArg! 0 == mkConst ``Nat && t.getArg! 2 == x then
-      if closed (t.getArg! 3) then found.modify (·.push (mkNatLit 0))
     return true
   found.get
+
+def existential (e : Expr) : Bool := (e.find? (·.isConstOf ``Exists)).isSome
+
+def below (x : Expr) (e : Expr) : MetaM Bool := do
+  let some t := e.find? fun t => t.isAppOfArity ``LT.lt 4 && t.getArg! 2 == x | return false
+  return (← whnfR (t.getArg! 0)).isConstOf ``Nat
 
 def instances (links : Links) (ground : Slots) (h : Expr) (negated deep : Bool) :
     MetaM (Array Expr) := do
@@ -113,6 +115,8 @@ def instances (links : Links) (ground : Slots) (h : Expr) (negated deep : Bool) 
           unless d.isImplementationDetail || xs.contains d.toExpr do
             if !found.contains d.toExpr then
               if ← isDefEq d.type xty then found := found.push d.toExpr
+      if deep && !existential rest && !found.contains (mkNatLit 0) then
+        if ← below x rest then found := found.push (mkNatLit 0)
       unless rest.containsFVar x.fvarId! do found := found.extract 0 1
       acc := acc.flatMap fun pre => found.map (pre.push ·)
       if acc.size > 600 then acc := acc.extract 0 600
@@ -162,8 +166,6 @@ def refuting (g : MVarId) : MetaM MVarId := do
 
 elab "formal_ground" : tactic => liftMetaTactic fun g => do
   return [← grounded (← refuting g) false fun _ => true]
-
-def existential (e : Expr) : Bool := (e.find? (·.isConstOf ``Exists)).isSome
 
 partial def alternatives (g : MVarId) (opened : Expr → Bool := fun _ => true)
     (most : Option Nat := none) : MetaM (List MVarId) := do

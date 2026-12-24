@@ -812,7 +812,7 @@ fn the_learner_reads_the_length_of_a_list() {
     let spec = load(&repository().join("bench/protocols/BlockingQueue.lean"));
     let learned =
         Checker::new(&runner, table).learned(&spec, &["deadlock_freedom"], Clauses::Equal);
-    for part in ["s.buffer.length < s.capacity", "(∃ w, w < s.consumers"] {
+    for part in ["(s.buffer).length < s.capacity", "(∃ w, w < s.consumers"] {
         assert!(
             learned.found.iter().any(|fact| fact.contains(part)),
             "{:?}",

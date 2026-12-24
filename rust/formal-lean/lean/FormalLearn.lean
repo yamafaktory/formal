@@ -211,7 +211,8 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     let ps := (List.range arity).toArray.map fun i => root sorts s!"{f}.{i}"
     let rs := root sorts s!"{f}.r"
     for p in ps do unless names.contains p do names := names.push p
-    if res == ``Nat || res == ``List then unless names.contains rs do names := names.push rs
+    if res == ``Nat || (res == ``List && compared.contains rs) then
+      unless names.contains rs do names := names.push rs
     fields := fields.push (f, ps, res, rs)
   let preds := preds.filter fun (_, ps, _) => ps.all names.contains
   let widest (p : String) :=
@@ -233,14 +234,12 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     let choices (ps : Array String) : List (Array Nat) :=
       ps.foldl (fun acc p => acc.flatMap fun t => (places p).map fun i => t.push i) [#[]]
     let nth (i : Nat) : TermElabM (TSyntax `term) := `(v[$(quote i)]!)
-    let lists := fields.filterMap fun (f, _, res, _) => if res == ``List then some f else none
-    let value (f : Name) (vs : Array Nat) : String :=
+    let value (f res : Name) (vs : Array Nat) : String :=
       let base := " ".intercalate (s!"s.{f}" :: vs.toList.map fun i => s!"v{i}")
-      if !lists.contains f then base
-      else if vs.isEmpty then s!"{base}.length" else s!"({base}).length"
-    let number (f : Name) (args : Array (TSyntax `term)) : TermElabM (TSyntax `term) :=
+      if res == ``List then s!"({base}).length" else base
+    let number (f res : Name) (args : Array (TSyntax `term)) : TermElabM (TSyntax `term) :=
       let id := mkIdent (n ++ f)
-      if lists.contains f then `(List.length ($id s $args*)) else `($id s $args*)
+      if res == ``List then `(List.length ($id s $args*)) else `($id s $args*)
     for p in names do
       for i in places p do
         for c in constants p do
@@ -252,16 +251,12 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
       let pid := mkIdent (n ++ f)
       for vs in choices ps do
         let args ← vs.mapM nth
-        let base := value f vs
+        let base := value f res vs
         if res == ``Bool then
           out := out.push (← `(Atom.mk $(quote s!"{base} = true") (fun s v => $pid s $args*)
             $(quote s!"{f}") $(quote vs) $id))
         else if res == ``Nat || res == ``List then
-          let here ← number f args
-          if res == ``List then
-            comparing := true
-            out := out.push (← `(Atom.mk $(quote s!"{base} = 0") (fun s v => $here == 0)
-              $(quote s!"{f}#0") $(quote vs) $id))
+          let here ← number f res args
           for w in places rs do
             if equal && !compared.contains rs then
               comparing := true
@@ -276,8 +271,8 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
               out := out.push (← `(Atom.mk $(quote s!"v{w} < {base}")
                 (fun s v => decide (v[$(quote w)]! < $here)) $(quote s!"<{f}")
                 $(quote (vs.push w)) $id))
-          for c in constants rs do
-            if res == ``List && c == 0 then continue
+          let numerals := if res == ``List then (0 :: constants rs).eraseDups else constants rs
+          for c in numerals do
             comparing := true
             out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
               (fun s v => $here == $(quote c)) $(quote s!"{f}#{c}") $(quote vs) $id))
@@ -286,8 +281,8 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
               unless (gres == ``Nat || gres == ``List) && grs == rs do continue
               for ws in choices gs do
                 if f == g && vs == ws then continue
-                let other ← number g (← ws.mapM nth)
-                let right := value g ws
+                let other ← number g gres (← ws.mapM nth)
+                let right := value g gres ws
                 comparing := true
                 out := out.push (← `(Atom.mk $(quote s!"{base} < {right}")
                   (fun s v => decide ($here < $other)) $(quote s!"{f}<{g}")
@@ -305,40 +300,33 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
             out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
               (fun s v => match ($pid s $args*) with | $m => true | _ => false)
               $(quote s!"{f}={c}") $(quote vs) $id))
-      if res == ``Bool && holes.getNat != 0 && !equal then
+      if res == ``Bool && holes.getNat != 0 then
         for hole in List.range ps.size do
           for vs in choices (ps.eraseIdxIfInBounds hole) do
             let rest ← vs.mapM nth
             let args := (rest.extract 0 hole).push (← `(w)) ++ rest.extract hole rest.size
             let shown := vs.toList.map (fun i => s!"v{i}")
             let shown := shown.take hole ++ ["w"] ++ shown.drop hole
-            out := out.push (← `(Atom.mk
-              $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
-              (fun s v => (List.range bound).any fun w => $pid s $args*)
-              $(quote s!"∃{f}{hole}") $(quote vs) $id))
+            unless equal do
+              out := out.push (← `(Atom.mk
+                $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
+                (fun s v => (List.range bound).any fun w => $pid s $args*)
+                $(quote s!"∃{f}{hole}") $(quote vs) $id))
             for (g, gs, gres, grs) in fields do
               unless gs.isEmpty && gres == ``Nat && compared.contains grs do continue
               unless ps[hole]? == some grs do continue
               let most := mkIdent (n ++ g)
+              if equal then
+                comparing := true
+                out := out.push (← `(Atom.mk
+                  $(quote s!"(∃ w, w < s.{g} ∧ s.{f} {String.intercalate " " shown} = false)")
+                  (fun s v => (List.range (min bound ($most s))).any fun w => !($pid s $args*))
+                  $(quote s!"∃{f}{hole}<{g}") $(quote vs) $id))
+                continue
               out := out.push (← `(Atom.mk
                 $(quote s!"(∃ w, w ≤ s.{g} ∧ s.{f} {String.intercalate " " shown} = true)")
                 (fun s v => (List.range (min bound ($most s + 1))).any fun w => $pid s $args*)
                 $(quote s!"∃{f}{hole}≤{g}") $(quote vs) $id))
-      if res == ``Bool && equal then
-        for hole in List.range ps.size do
-          for (g, gs, gres, grs) in fields do
-            unless gs.isEmpty && gres == ``Nat && compared.contains grs do continue
-            unless ps[hole]? == some grs do continue
-            for vs in choices (ps.eraseIdxIfInBounds hole) do
-              let rest ← vs.mapM nth
-              let args := (rest.extract 0 hole).push (← `(w)) ++ rest.extract hole rest.size
-              let shown := vs.toList.map (fun i => s!"v{i}")
-              let shown := shown.take hole ++ ["w"] ++ shown.drop hole
-              let most := mkIdent (n ++ g)
-              out := out.push (← `(Atom.mk
-                $(quote s!"(∃ w, w < s.{g} ∧ s.{f} {String.intercalate " " shown} = false)")
-                (fun s v => (List.range (min bound ($most s))).any fun w => !($pid s $args*))
-                $(quote s!"∃{f}{hole}<{g}") $(quote vs) $id))
       if res == ``Bool && holes.getNat == 3 && existential then
         for second in List.range ps.size do
           for first in List.range second do
@@ -420,14 +408,14 @@ def listAt {β : Type} [Draw β] : Nat → Nat → List β
   | most + 1, i =>
     if i == 0 then [] else
     let n := Draw.count β
-    if n == 0 then [] else Draw.nth ((i - 1) % n) :: listAt most ((i - 1) / n)
+    Draw.nth ((i - 1) % n) :: listAt most ((i - 1) / n)
 
 instance [Bound] {β : Type} [Draw β] : Draw (List β) :=
   ⟨(List.range (bound + 1)).foldl (fun total _ => total * Draw.count β + 1) 0, listAt bound,
     fun i l => match i % 3 with
       | 0 => l.drop 1
-      | 1 => if Draw.count β == 0 then l else l ++ [Draw.nth (i / 3 % Draw.count β)]
-      | _ => l.modify (i / 3 % max l.length 1) (Draw.vary (i / 3 / max l.length 1)),
+      | 1 => l ++ [Draw.nth (i / 3 % Draw.count β)]
+      | _ => l.modify (i / 3 % l.length) (Draw.vary (i / 3 / l.length)),
     fun l => (l.map fun a => (Draw.tables a).1, ())⟩
 
 elab "formal_draw " t:ident : term => do
@@ -895,7 +883,7 @@ helper predicate when it is one. -/
 def Atom.fields {σ : Type} (a : Atom σ) : List String :=
   (a.text.splitToList fun c => " ()".contains c).filterMap fun name =>
     if name.startsWith "s." then
-      some (String.ofList ((name.toList.drop 2).takeWhile (· != '.')))
+      some (String.ofList (name.toList.drop 2))
     else if name.startsWith "_root_." then some name else none
 
 /-- After how many milliseconds `fewest` starts no new attempt. The stage prints only at its end, so

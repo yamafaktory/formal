@@ -5973,7 +5973,8 @@ pub enum Clauses {
     Comparing,
     /// Those that may also name a constant of the spec, or say that two values satisfy a relation.
     Constant,
-    /// Those that may also say that a number of the state equals a variable, or compare two numbers.
+    /// Those that may also say that a number of the state equals a variable or a constant, compare two
+    /// numbers or the length of a list, or say that some node below a count lacks a mark.
     /// They come from longer runs and an instance with more nodes, and name as few fields as they can.
     Equal,
 }
