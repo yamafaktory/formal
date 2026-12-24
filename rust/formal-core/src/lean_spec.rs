@@ -2498,17 +2498,24 @@ fn machine(
     }
     let types = captured_in_block(declared_type_pattern(), masked, blocks);
     let declared = definitions_of(masked, namespace);
-    let ranged = declared
+    let property = |name: &String| {
+        invariants.contains(name) || stated.iter().any(|(stated, _)| stated == name)
+    };
+    let own: Vec<String> = declared
         .iter()
-        .filter(|(name, text)| {
-            let property = invariants.contains(name) || stated.iter().any(|(own, _)| own == name);
-            property && bounds_a_quantifier(text)
-        })
+        .filter(|(name, text)| property(name) && bounds_a_quantifier(text))
         .map(|(name, _)| name.clone())
         .collect();
-    let (conditions, through): (Vec<String>, _) = reaching_step(&declared, namespace)
-        .into_iter()
-        .partition(|name| invariants.contains(name));
+    let mut ranged = own.clone();
+    ranged.extend(
+        naming(&declared, namespace, own)
+            .into_iter()
+            .filter(property),
+    );
+    let (conditions, through): (Vec<String>, _) =
+        naming(&declared, namespace, vec!["step".to_string()])
+            .into_iter()
+            .partition(|name| invariants.contains(name));
     Some(Machine {
         following: conditions.clone(),
         conditions,
@@ -2553,10 +2560,11 @@ fn definitions_of<'a>(masked: &'a str, namespace: &str) -> Vec<(String, &'a str)
         .collect()
 }
 
-fn reaching_step(declared: &[(String, &str)], namespace: &str) -> Vec<String> {
-    let mut stepping = vec!["step".to_string()];
+fn naming(declared: &[(String, &str)], namespace: &str, roots: Vec<String>) -> Vec<String> {
+    let own = roots.len();
+    let mut reaching = roots;
     let mut read = 0;
-    while let Some(name) = stepping.get(read) {
+    while let Some(name) = reaching.get(read) {
         let named = Regex::new(&format!(
             r"(?:^|[^\w.'])(?:(?:_root_\.)?{}\.)?{}(?:[^\w.':\s]|\s+[^:\s]|\s*$)",
             regex::escape(namespace),
@@ -2565,13 +2573,13 @@ fn reaching_step(declared: &[(String, &str)], namespace: &str) -> Vec<String> {
         .expect("the pattern is built from identifiers");
         let found: Vec<String> = declared
             .iter()
-            .filter(|(other, text)| !stepping.contains(other) && named.is_match(text))
+            .filter(|(other, text)| !reaching.contains(other) && named.is_match(text))
             .map(|(other, _)| other.clone())
             .collect();
-        stepping.extend(found);
+        reaching.extend(found);
         read += 1;
     }
-    stepping.split_off(1)
+    reaching.split_off(own)
 }
 
 fn declaration(code: &str, from: usize) -> &str {
@@ -8203,6 +8211,20 @@ mod tests {
             assert!(ranged.lean_code.contains(BOUNDS), "{range}");
             assert_eq!(ranged.ids, [ids[1], ids[0]], "{range}");
         }
+    }
+
+    #[test]
+    fn a_goal_that_names_a_range_is_walked_after_the_goals_that_do_not() {
+        let text = COUNTER.replace("namespace Counter", "import Formal.Temporal\n\nnamespace Counter").replace(
+            "def init_is_zero",
+            "def some_below (s : State) : Prop := ∃ l, 1 ≤ l ∧ l ≤ 9 ∧ l = s.count\n\n\
+             def named : Prop := Temporal.eventually init step (Temporal.fair .inc) some_below\n\n\
+             def plain : Prop := Temporal.eventually init step (Temporal.fair .inc) (fun s => s.count = 9)\n\n\
+             def init_is_zero",
+        );
+        let spec = parse(&text).expect("the spec parses");
+        let explored = spec.exploration(&["Counter.named", "Counter.plain"]);
+        assert_eq!(explored.ids, ["Counter.plain", "Counter.named"]);
     }
 
     #[test]
