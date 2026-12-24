@@ -5094,7 +5094,7 @@ impl LeanSpec {
         let own = Self::opened(own);
         let every = Self::opened(self.definitions.iter().cloned());
         format!(
-            "(try {own}) <;> (repeat' split) <;> formal_first [{first}{CHEAP} | ({every} <;> (repeat' split) <;> formal_first [{first}{CHEAP} | {HEAVY}]) | {HEAVY}]"
+            "(try {own}) <;> (repeat' split) <;> (try dsimp only at *) <;> formal_first [{first}{CHEAP} | ({every} <;> (repeat' split) <;> formal_first [{first}{CHEAP} | {HEAVY}]) | {HEAVY}]"
         )
     }
 
