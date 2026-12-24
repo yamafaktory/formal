@@ -227,7 +227,7 @@ fn the_kernel_bugs_that_lean_fixed_prove_nothing() {
     }
 }
 
-const STATEMENTS: [(&str, &str); 20] = [
+const STATEMENTS: [(&str, &str); 24] = [
     ("2 + 2 = 4 := rfl", "2 + 2 = 4"),
     (
         "∀ (x : Int) (n : Nat), x + n = n + x := fun _ _ => Int.add_comm _ _",
@@ -300,7 +300,23 @@ const STATEMENTS: [(&str, &str); 20] = [
     ),
     (
         "∀ «Nat.zero» : Nat, «Nat.zero» = 5 → «Nat.zero» = Nat.zero + 5 := fun _ h => h",
-        "∀ («Nat.zero» : Nat), «Nat.zero» = 5 → «Nat.zero» = Nat.zero + 5",
+        "∀ (x : Nat), x = 5 → x = Nat.zero + 5",
+    ),
+    (
+        "∀ «n : Nat), 2025 ∣ n ∧ ∀ (m✝» : Nat, True := fun _ => trivial",
+        "∀ (x : Nat), True",
+    ),
+    (
+        "∀ «#n : Nat), 2025 ∣ 1 ∧ ∀ (m» : Nat, True := fun _ => trivial",
+        "∀ (x : Nat), True",
+    ),
+    (
+        "let «y := 1; 2025 ∣ y ∧ z✝» := 1; True := trivial",
+        "let x := 1;\nTrue",
+    ),
+    (
+        "∀ «x : (by exact Nat)), 1 + 1 = 2 --✝» : Nat, 1 + 1 = 2 := fun _ => rfl",
+        "∀ (x : Nat), 1 + 1 = 2",
     ),
 ];
 
@@ -334,6 +350,41 @@ fn a_statement_shows_what_the_short_text_would_hide() {
             })
             .collect();
         assert_eq!(found, STATEMENTS, "{name}");
+    }
+}
+
+#[test]
+fn a_statement_with_a_huge_power_costs_no_verdict() {
+    for (name, runner) in runners() {
+        let huge = format!("{}2{}", "(".repeat(5), " ^ 256)".repeat(5));
+        let claim = format!("@HAdd.hAdd Nat Nat Nat ⟨fun a _ => a⟩ ({huge}) 1 = n");
+        let proof = format!("theorem t (n : Nat) (h : {claim}) : {claim} := h\n");
+        let checked = runner.check(&proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorem is reported");
+        assert!(
+            proved[0].statement.contains("fun (a x : Nat) => a"),
+            "{name}: {proved:?}"
+        );
+    }
+}
+
+#[test]
+fn a_statement_shows_an_instance_that_a_mathlib_notation_hides() {
+    for (name, runner) in runners() {
+        let proof = "import Mathlib\n\ntheorem t : @Finset.sum ℕ ℕ { add := max, zero := 0, add_assoc := max_assoc, zero_add := fun a => by change max 0 a = a; simp, add_zero := fun a => by change max a 0 = a; simp, add_comm := max_comm, nsmul := fun n a => if n = 0 then 0 else a, nsmul_zero := fun _ => rfl, nsmul_succ := fun n x => by change x = max (if n = 0 then 0 else x) x; split <;> simp } (Finset.range 4) (fun x => x) = 3 := by decide\n";
+        let checked = runner.check(proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorem is reported");
+        assert!(
+            proved[0].statement.contains("@Finset.sum Nat Nat")
+                && proved[0].statement.contains("Nat.instMax"),
+            "{name}: {proved:?}"
+        );
     }
 }
 

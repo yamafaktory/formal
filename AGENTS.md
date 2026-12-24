@@ -203,7 +203,9 @@ of the check answer carry. A printed statement pins nothing when `uses` is not e
 short texts first and longer ones after them, and keeps the first one that Lean reads back as the same
 statement (`readsBack`). A hole in that text counts only when it is the proof of a proposition that the
 text shows. Each step gets its own budget, so a text never costs the check its time. When no text
-reads back, `statement` prints every argument, or marks the text as incomplete. `withDeclared` adds the
+reads back, `statement` adds a marker to the longest one. Never show a text without that marker when
+Lean did not read it back. `withPlainBinders` first renames each variable whose name is no plain word,
+because such a name could forge a part of the statement or hold a tactic that Lean then runs. `withDeclared` adds the
 declarations of a proof without compiling them, and with no instance and no notation of the proof.
 Keep it so, because Lean could otherwise run a tactic of the proof while it reads the text. `check_batch` fails a
 proof that declares a theorem the second Lean did not confirm. In a batch it answers once for each

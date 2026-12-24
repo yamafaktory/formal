@@ -155,16 +155,32 @@ def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order 
     unless foreign.isEmpty do found := found.push s!"`{name}` rests on {foreign.toList}"
   return (found, some (checked, vouched))
 
-partial def escapes : Name → Bool
-  | .str parent text => text.contains '»' || escapes parent
-  | .num parent _ => escapes parent
-  | .anonymous => false
+def plainWord (text : String) : Bool :=
+  match text.toList with
+  | first :: rest => isIdFirst first && rest.all isIdRest
+  | [] => false
 
-def readable (levels : List Name) (type : Expr) : Bool :=
-  !levels.any escapes && (type.find? fun
-    | .const name _ | .lam name .. | .forallE name .. | .letE name .. | .proj name .. =>
-      escapes name
-    | _ => false).isNone
+def plainName : Name → Bool
+  | .str parent text => plainWord text && plainName parent
+  | .num parent _ => plainName parent
+  | .anonymous => true
+
+def plainBinder (name : Name) : Name :=
+  match name.eraseMacroScopes with
+  | .str .anonymous text => if plainWord text then name else `x
+  | _ => `x
+
+def withPlainBinders (type : Expr) : CoreM Expr :=
+  Core.transform type (post := fun
+    | .lam name type body info => return .done (.lam (plainBinder name) type body info)
+    | .forallE name type body info => return .done (.forallE (plainBinder name) type body info)
+    | .letE name type value body nondep =>
+      return .done (.letE (plainBinder name) type value body nondep)
+    | e => return .done e)
+
+def readable (env : Environment) (levels : List Name) (type : Expr) : Bool :=
+  levels.all (plainName ·.eraseMacroScopes) && type.getUsedConstants.all fun name =>
+    (env.getModuleIdxFor? name).isSome || plainName ((privateToUserName? name).getD name)
 
 def settled (read : Expr) : MetaM Bool := do
   if read.hasLevelMVar || read.hasSyntheticSorry then return false
@@ -174,9 +190,11 @@ def settled (read : Expr) : MetaM Bool := do
 
 def readsBack (levels : List Name) (type : Expr) (text : String) : MetaM Bool := do
   let .ok term := Parser.runParserCategory (← getEnv) `term text | return false
+  if (term.find? (·.isOfKind ``Parser.Term.byTactic)).isSome then return false
   let before ← Core.getAndEmptyMessageLog
   let same ← Term.TermElabM.run' <| Term.withLevelNames levels <| Term.withoutErrToSorry <|
-    withEnableInfoTree false do
+    withEnableInfoTree false <| withOptions (fun options =>
+      options.set `exponentiation.threshold (0 : Nat) |>.set `shiftLeft.threshold (0 : Nat)) do
       let read ← Term.elabType term
       Term.synthesizeSyntheticMVarsNoPostponing
       let read ← instantiateMVars read
@@ -201,28 +219,27 @@ def spelled (options : Options) (type : Expr) : MetaM (Option String) := do
 
 def shortest (levels : List Name) (type : Expr) (options : List Options) :
     MetaM (Option String) := do
-  unless readable levels type do return none
+  unless readable (← getEnv) levels type do return none
   options.findSomeM? fun options => within 40000 none do
     let some text ← spelled options type | return none
     return if ← readsBack levels type text then some text else none
 
 def statement (hurry : Bool) (levels : List Name) (type : Expr) : MetaM String := do
-  let usual := (← getOptions).set `pp.maxSteps (20000 : Nat)
-  let deep := usual.setBool `pp.deepTerms true
-  let binders := deep.setBool `pp.funBinderTypes true
+  let type ← withPlainBinders type
+  let short := (← getOptions).set `pp.maxSteps (20000 : Nat) |>.setBool `pp.deepTerms true
+  let binders := short.setBool `pp.funBinderTypes true
   let numerals := binders.setBool `pp.numericTypes true
   let analyzed := binders.setBool `pp.analyze true |>.setBool `pp.analyze.trustOfNat false
     |>.setBool `pp.analyze.trustOfScientific false
   let explicit := binders.setBool `pp.explicit true |>.setBool `pp.proofs true
-  let full := explicit.setBool `pp.universes true
+  let plain := explicit.setBool `pp.notation false
+  let levelled := analyzed.setBool `pp.universes true
+  let full := plain.setBool `pp.universes true
   unless hurry do
-    let levelled := analyzed.setBool `pp.universes true
-    let options := [deep, binders, numerals, analyzed, explicit, levelled]
+    let options := [short, binders, numerals, analyzed, explicit, plain, levelled, full]
     if let some text ← shortest levels type options then return text
-    if let some text ← within 40000 none (spelled full type) then
-      unless text.contains '⋯' do return text
-  let text ← within 40000 none (spelled usual type)
-  return s!"{text.getD "…"} [formal could not print this statement in full]"
+  let text ← within 40000 none (spelled full type)
+  return s!"{text.getD "…"} [Lean did not read this text back as the same statement]"
 
 def withDeclared (env : Environment) (fresh : Std.HashMap Name ConstantInfo) :
     Except Kernel.Exception Environment :=

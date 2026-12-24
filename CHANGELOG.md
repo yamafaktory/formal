@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Fixed
 
-- A proof without a spec could hide what it proves. A theorem could give `∣` or `+` a meaning of its own inside the statement, and **formal** printed it as `2025 ∣ n` with an empty `uses`. Lean now reads each printed statement back, and **formal** shows a short text only when it means the same. Otherwise the text shows the hidden types and arguments. When no text is complete, the answer says so. A proof of a spec was never affected.
+- A proof without a spec could hide what it proves. A theorem could give `∣` or `+` a meaning of its own inside the statement, and **formal** printed it as `2025 ∣ n` with an empty `uses`. Lean now reads each printed statement back, and **formal** shows a short text only when it means the same. Otherwise the text shows the hidden types and arguments. When Lean reads no text back, the text says so. A proof of a spec was never affected.
 
 ### Changed
 

@@ -1535,7 +1535,9 @@ checked. **formal** closes both gaps:
   or one that the proof makes up. So the second Lean reads each text back before it shows it.
   It keeps a short text only when Lean understands the same statement from it. Otherwise it adds
   types, as in `(1 : Fin (1 : Nat)) = (2 : Fin (1 : Nat))`, and in the end every hidden argument.
-  When no text is complete, the answer says that **formal** could not print the statement in full.
+  When Lean reads no text back, the text ends in
+  `[Lean did not read this text back as the same statement]`. A variable whose name is no plain word
+  prints as `x`, because a name could otherwise pretend to be a part of the statement.
 
   A statement can also name what the proof defines. So each entry lists those constants of the
   proof under `uses`. An empty `uses` means that the statement rests on Lean and the imported
