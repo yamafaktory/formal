@@ -610,9 +610,13 @@ check them on a larger instance and pick those that block bad steps. `Clauses::E
 facts such as `∃ w, s.no w = true`, `∃ w, w ≤ s.tpos ∧ s.black w = true` and `v0 < s.n`, and runs
 only after the plain clauses fail for every group. `Clauses::Comparing` adds comparisons of two numbers of the state, such as
 `s.m v0 = s.m v1`, and runs after them. Keep it apart, because its many atoms make `clauses` stop at shorter clauses. `Clauses::Constant` runs
-last. It adds the first 4 numerals that the spec compares or stores with a sort, such as `s.x v0 = 1`, and two unknowns in one
+after them. It adds the first 4 numerals that the spec compares or stores with a sort, such as `s.x v0 = 1`, and two unknowns in one
 relation, such as `∃ w u, s.transfer_msg w v0 u = true`. It adds the two unknowns only when an invariant says `∃`, because
-machines that stay open would otherwise pay a minute for them. An action can hold a function: `tables` lists the
+machines that stay open would otherwise pay a minute for them. `Clauses::Equal` runs last, in the native program alone. It adds
+`s.src v0 = v1` for a sort that the spec never orders. It also takes longer runs, chooses on 4 nodes too, and leaves out each field of the
+state that the choice does not need (`fewest`), because Lean runs out of time on the facts about such a field. `Draw.keep` puts each
+function of a state behind a table. Without it, a lookup runs every step that led to the state. Keep the pairs in `Draw.tables`: Lean
+otherwise compiles it to a function that builds the table again at each lookup. An action can hold a function: `tables` lists the
 functions of a type, at most 256 of them. `formal_listed` asks Lean whether a type holds a function,
 also behind an abbreviation or a structure, and then takes a sample of its values with
 `formal_some`. When nothing proves a condition within the first minute, the learner tries once more
@@ -768,7 +772,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   Raft models with TLC. `bench/protocols_tlc.py` compares the others, through a `<Name>Small.lean` when there is one.
   `uv run bench/protocols.py kept` must prove all 45 properties after any change there.
 - `bench/ic3syn/` holds the models of the 29 protocols of IC3Syn that the tests do not check. Its README says which
-  ones **formal** proves alone. Run each one again with `formal check` before you change that table.
+  ones **formal** proves alone. An agent wrote the two proofs in its `proofs/`, and `spec_sessions` checks them. Run each one again with
+  `formal check` before you change that table.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
 - `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py` tests the scripts.

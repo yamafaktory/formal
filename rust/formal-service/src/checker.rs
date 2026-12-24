@@ -1313,7 +1313,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
                     })
                 })
                 .unwrap_or_else(|| {
-                    if self.learning_stopped() {
+                    if self.learning_stopped() || kind == Clauses::Equal {
                         none(false)
                     } else {
                         self.ask(file())

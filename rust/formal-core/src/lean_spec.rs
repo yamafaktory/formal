@@ -9231,6 +9231,7 @@ mod tests {
         assert!(asked(Clauses::Existential).contains(&format!("{lang} 1 from")));
         assert!(asked(Clauses::Comparing).contains(&format!("{lang} 2 from")));
         assert!(asked(Clauses::Constant).contains(&format!("{lang} 3 from")));
+        assert!(asked(Clauses::Equal).contains(&format!("{lang} 4 from")));
     }
 
     #[test]

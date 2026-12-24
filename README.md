@@ -1296,9 +1296,9 @@ commands.
 ### The 29 protocols of IC3Syn
 
 [IC3Syn](https://arxiv.org/abs/2605.24619) finds the inductive invariants of a protocol with a language
-model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean models of them, and **formal** proves
-**25 of the 29** alone, without an agent. `LearningSwitch`, `LearningSwitchFlood`, `PaxosEpr` and
-`MongoLoglessDynamicRaft` stay open. [The table](bench/ic3syn/README.md) gives the time for each protocol.
+model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean models of them, and **all 29 are proved**.
+**formal** proves **27 of the 29** alone, without an agent. An agent wrote the proofs of `PaxosEpr` and
+`MongoLoglessDynamicRaft`, and **formal** checks them. [The table](bench/ic3syn/README.md) gives the time for each protocol.
 
 - Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, "Synthesizing Inductive
   Invariants for Distributed Protocols via IC3 and Large Language Models", https://arxiv.org/abs/2605.24619.
