@@ -15,7 +15,7 @@ an agent. [Seven more small ones](#seven-more-small-ones) come after them.
 | SimpleAllocator | resource allocator | 1 of 1 | 2 s | not needed | |  |
 | Ewd840 | termination detection on a ring | 1 of 1 | 14 s | not needed | |  |
 | CigaretteSmokers | cigarette smokers | 2 of 2 | 8 s | not needed | |  |
-| LamportMutex | Lamport's distributed lock | 0 of 2 | 347 s | 2 of 2 | 410 s | $0.62 |
+| LamportMutex | Lamport's distributed lock | 0 of 2 | 413 s | 2 of 2 | 410 s | $0.62 |
 | TwoPhase | two-phase commit | 1 of 1 | 18 s | not needed | |  |
 | GermanData | cache coherence | 1 of 5 | 223 s | 5 of 5 | 337 s | $0.38 |
 | Bosco | Byzantine consensus in one step | 0 of 3 | 70 s | 3 of 3 | 158 s | $0.29 |

@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Changed
 
-- **formal** gives up earlier on a machine that it cannot prove. It drops each learned fact that no proof can keep, and does not send it to Lean. `LamportMutex` of TLAPS-Bench stays open and takes 347 s instead of 725 s.
+- **formal** gives up earlier on a machine that it cannot prove. It drops each learned fact that no proof can keep, and does not send it to Lean. `LamportMutex` of TLAPS-Bench stays open and takes 413 s instead of 725 s.
 - To build **formal** from source, you now need Rust 1.101. The released programs work as before.
 - The released programs hold almost no paths of the machine that built them.
 

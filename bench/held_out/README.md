@@ -5,9 +5,9 @@ ones. These three published TLA+ examples were chosen for version 3.25.0 before 
 
 | Model | What it is | 3.24.0 | 3.25.0 | 3.25.1 |
 |---|---|---|---|---|
-| [`Barriers`](Barriers.lean) | a barrier that threads use again and again | 2 of 3, 195 s | 2 of 3, 331 s | 2 of 3, 188 s |
-| [`SingleLaneBridge`](SingleLaneBridge.lean) | cars that cross a bridge with one lane | 0 of 2, 43 s | 0 of 2, 159 s | 2 of 2, 39 s |
-| [`DiningPhilosophers`](DiningPhilosophers.lean) | the philosophers who share forks | 0 of 1, 113 s | 0 of 1, 136 s | 0 of 1, 97 s |
+| [`Barriers`](Barriers.lean) | a barrier that threads use again and again | 2 of 3, 195 s | 2 of 3, 331 s | 2 of 3, 192 s |
+| [`SingleLaneBridge`](SingleLaneBridge.lean) | cars that cross a bridge with one lane | 0 of 2, 43 s | 0 of 2, 159 s | 2 of 2, 51 s |
+| [`DiningPhilosophers`](DiningPhilosophers.lean) | the philosophers who share forks | 0 of 1, 113 s | 0 of 1, 136 s | 0 of 1, 102 s |
 
 - Each result is one `formal check` with an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0. The runs of 3.24.0 and 3.25.0
   went side by side.
