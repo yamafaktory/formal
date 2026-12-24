@@ -63,6 +63,9 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `RangedGoal` | one is false. Its properties range over the numbers between two bounds | formal's own |
 | `Ticket` | none. Its proof needs invariants that compare two numbers of the state. The number of threads and the action that sets it are formal's own | after `ticket.ivy` of Ivy's liveness examples, through the TLA+ text of TLAPS-Bench. Copyright (c) Microsoft Corporation, under the MIT licence |
+| `TicketNested` | none. A thread does some work inside the critical section, and its measure counts that work | the same, in its nested form |
+| `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |
+| `MutexRingStuck` | none. Its liveness property stays open, because nothing makes a node leave the critical section | formal's own change to `MutexRing` |
 | `Peterson` | none. Its machine is deeper than the default depth, and neither induction nor a learned invariant proves its mutual exclusion. `second_enters` waits on `pc 0`, because `Wait(i)` of the original ignores `i` | after `Peterson.tla` of the [TLAPS examples](https://github.com/tlaplus/tlapm/tree/main/examples), under the BSD 2-Clause licence in `LICENSE-TLAPS` |
 | `RareFailure` | one is false, but only after 30 equal steps in a row, which no walk to depth 10 and no random run finds | formal's own |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
@@ -122,6 +125,9 @@ Papers:
 - Yueyang Feng, Qiyuan Zhao, Dipesh Kafle, George Pîrlea, Vasilii Nesterov, Riyaz Ahuja, Linard
   Arquint and Ilya Sergey, "Efficient Multi-modal Verification of Distributed Protocols",
   https://arxiv.org/abs/2612.22330. `Election` is the leader election of its Fig. 1.
+- Raz Lotan, Neta Elad, Oded Padon and Sharon Shoham, "Verifying First-Order Temporal
+  Properties of Infinite-State Systems via Timers and Rankings",
+  https://arxiv.org/abs/2601.13325. `MutexRing` follows its Appendix C.
 - Pascal Berrang, Mirco Giacobbe, Jacob Swales and Xiao Yang, "Zero-Knowledge Model
   Checking", https://arxiv.org/abs/2605.00487, and Jianan Yao, Runzhou Tao, Ronghui Gu and
   Jason Nieh, "Mostly Automated Verification of Liveness Properties for Distributed Protocols
@@ -131,7 +137,7 @@ Papers:
   E. Allen Emerson and Chin-Laung Lei, "Modalities for Model Checking: Branching Time Logic Strikes Back",
   Science of Computer Programming 8(3), 1987, https://doi.org/10.1016/0167-6423(87)90036-0. We know of no arXiv version.
 
-The MIT notice of tlaplus/Examples. The same text covers `Ticket`, with the line
+The MIT notice of tlaplus/Examples. The same text covers `Ticket` and `TicketNested`, with the line
 "Copyright (c) Microsoft Corporation":
 
 > Copyright (c) 2016: The TLA+ project and other contributors:

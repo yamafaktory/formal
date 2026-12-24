@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.26.0
+
+### Added
+
+- `formal check` can now prove that each waiting thread gets its turn, for any number of threads. It guesses a measure and the thread that lowers it on a small instance, and Lean proves the property from them. The README says how to write such a property. **formal** proves it alone for a ticket lock, for the same lock with work inside the critical section, and for a token on a ring. Many properties of this form stay open.
+
 ## 3.25.13
 
 ### Changed

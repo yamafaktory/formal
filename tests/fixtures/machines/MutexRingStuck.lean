@@ -1,0 +1,56 @@
+import Formal.Temporal
+
+namespace MutexRingStuck
+
+abbrev Node := Nat
+
+inductive Phase where
+  | neutral
+  | waiting
+  | critical
+  deriving DecidableEq
+
+structure State where
+  n : Nat
+  phase : Node → Phase
+  token : Nat
+
+inductive Action where
+  | start (n : Nat)
+  | wait (i : Node)
+  | enter (i : Node)
+  | leave (i : Node)
+
+def begun (n : Nat) : State := ⟨n, fun _ => .neutral, 0⟩
+
+def init : State := begun 0
+
+def step (s : State) : Action → State
+  | .start n => if s.n = 0 then begun n else s
+  | .wait i =>
+    if i < s.n ∧ s.phase i = .neutral ∧ s.token ≠ i then
+      { s with phase := fun j => if j = i then .waiting else s.phase j }
+    else s
+  | .enter i =>
+    if i < s.n ∧ s.phase i ≠ .critical ∧ s.token = i then
+      { s with phase := fun j => if j = i then .critical else s.phase j }
+    else s
+  | .leave i =>
+    if i < s.n ∧ s.phase i = .critical then
+      { s with
+        phase := fun j => if j = i then .neutral else s.phase j
+        token := if i + 1 = s.n then 0 else i + 1 }
+    else s
+
+def mutual_exclusion (s : State) : Prop :=
+  ∀ i j, s.phase i = .critical → s.phase j = .critical → i = j
+
+def moves (i : Node) (a : Action) : Prop := a = .wait i ∨ a = .enter i
+
+def served : Prop :=
+  ∀ n t, t < n →
+    Temporal.leadsTo (begun n) step
+      (fun run => ∀ u, u < n → Temporal.weak (begun n) step (moves u) run)
+      (fun s => s.phase t = .waiting) (fun s => s.phase t = .critical)
+
+end MutexRingStuck
