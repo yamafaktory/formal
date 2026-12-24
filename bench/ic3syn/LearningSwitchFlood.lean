@@ -35,7 +35,8 @@ noncomputable def step (s : State) : Action → State
       { s with pending := fun q x y =>
           if q = p ∧ x = s.src p ∧ y = s.src p then true else s.pending q x y } else s
   | .flood p sw0 sw1 => if s.pending p sw0 sw1 = true ∧ s.routeDom (s.dst p) sw1 = false then
-      { learn s p sw0 sw1 with pending := fun q x y =>
+      { learn s p sw0 sw1 with
+        pending := fun q x y =>
           if s.dst p ≠ sw1 ∧ q = p ∧ x = sw1 then decide (link sw1 = y ∧ y ≠ sw0)
           else s.pending q x y } else s
   | .route p sw0 sw1 sw2 =>
@@ -43,7 +44,8 @@ noncomputable def step (s : State) : Action → State
         s.routeTc (s.dst p) sw1 sw2 = true ∧ sw1 ≠ sw2 ∧
         (∀ z, s.routeTc (s.dst p) sw1 z = true → sw1 ≠ z → s.routeTc (s.dst p) sw2 z = true)
       then
-      { learn s p sw0 sw1 with pending := fun q x y =>
+      { learn s p sw0 sw1 with
+        pending := fun q x y =>
           if s.dst p ≠ sw1 ∧ q = p ∧ x = sw1 ∧ y = sw2 then true else s.pending q x y } else s
 def reflexive (s : State) : Prop := ∀ n x, s.routeTc n x x = true
 def transitive (s : State) : Prop :=
