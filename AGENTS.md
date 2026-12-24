@@ -548,7 +548,8 @@ in the same argument position. `formal_negate` turns a goal with `∃` into a hy
 proves only through a value it says exists. `formal_guard` splits an `if` below a binder when `simp` rewrote its condition, such as `i < size` to `i < 3`. `split` fails there.
 `formal_witness` names the values that the hypotheses say exist, and instantiates the goal with them. It reads the
 terms inside a quantified hypothesis too. It leaves out the decision procedures of each `if` (`visit`), because these
-hold a term of every sort, and would put each number in each place. It gives up past `mostCases` cases. Keep
+hold a term of every sort, and would put each number in each place. It gives up past `mostCases` cases. `dsimp only` tidies each goal once before the chain. So the branch that unfolds
+every definition fails at once when none is left, and does not try each branch again on the same goal. Keep
 `formal_guard` out of the splits before the chain: there it makes more goals, and `CommitRefines` then takes minutes. The closing chain tries its branches
 through `formal_first`, which logs a hash of each goal's target and branch count with the branch
 that closed it. Like `first`, it runs each branch without error recovery. It tries the remembered
@@ -559,7 +560,8 @@ giving its thread back, so a file with many theorems stops for good.
 `Session::prove` keeps those per namespace in the cache (`Checker::memory`), and the next run
 fills the file's `set_option formal.memory ""` line with them (`lean_spec::remembering`), so each
 goal tries its branch first. The keys digest the file with the line empty, and a stale entry costs
-time, never a verdict. That module is compiled beside `FormalAudit`, and only the proofs
+time, never a verdict. `Session::prove` also runs the attempts for the properties that induction leaves (`by_tactics`) on
+the lanes, because they do not depend on each other. `FormalGround` is compiled beside `FormalAudit`, and only the proofs
 that use it import it, so an edit to the tactic drops no cached proof. `FormalFinite` and `FormalLearn`,
 the search and the learner, are compiled there too. So is `FormalWalk`
 (`formal-core/lean/FormalWalk.lean`): the walk, the random runs, the search for a loop and the
@@ -595,7 +597,8 @@ Each set of clauses it chooses is checked with them. Like the learned clauses, t
 proof and never into the spec.
 `FormalGround.majorities_meet`
 states that two majorities of the nodes below `n` meet, and `majorities_meet_in` states it for the
-nodes of any list. The closing chain hands both to `grind`. `tests/fixtures/etcd_raft/` needs the
+nodes of any list. The closing chain hands both to `grind`, but only when
+`formal_majority` finds a list without duplicates in the goal or a hypothesis. Without one, the branch only repeats `grind`. `tests/fixtures/etcd_raft/` needs the
 second one, and `spec_sessions.rs` holds its two models to the traces of a real system.
 `FormalLearn` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
