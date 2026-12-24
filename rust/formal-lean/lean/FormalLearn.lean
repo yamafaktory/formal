@@ -840,6 +840,10 @@ def drift {σ α : Type} [BEq σ] [Draw σ] (starts : Array σ) (step : σ → �
   spread ((Array.range starts.size).zip starts) (·.flatMap fun (seed, s) =>
     if holds s then run s seed else #[])
 
+/-- The entries of `all` whose bit is set in `bits`. -/
+def marked {τ : Type} (bits : Nat) (all : Array τ) : Array τ :=
+  ((Array.range all.size).zip all).filterMap fun (i, a) => if bits.testBit i then some a else none
+
 /-- The states where each clause of `cs` holds. -/
 def Lang.where_ [Bound] {σ τ : Type} (lang : Lang σ) (cs : List Clause) (keep : Bool)
     (state : τ → σ) (all : Array τ) : Array τ :=
@@ -850,26 +854,15 @@ def Lang.where_ [Bound] {σ τ : Type} (lang : Lang σ) (cs : List Clause) (keep
   let tab := table few (all.map state)
   let held := cs.foldl (fun b c =>
     b &&& truth full tab (c.map fun (i, p) => (used.idxOf i, p))) full
-  ((Array.range all.size).zip all).filterMap fun (i, a) =>
-    if held.testBit i == keep then some a else none
+  marked (if keep then held else full ^^^ held) all
 
-/-- The size of the larger instance that `lasting` and `outright` look at. -/
+/-- The size of the larger instance that `outright` looks at. -/
 def wide : Nat := 12
 
 /-- At most `most` of the states, from all over the list. -/
 def scattered {σ : Type} (states : Array σ) (most : Nat) : Array σ :=
   let stride := states.size / most + 1
   (Array.range most).filterMap fun i => states[i * stride]?
-
-/-- The clauses that a larger instance does not refute in a reached state. A state can hold a
-number outside the small one, and there it breaks a clause that seems to hold. -/
-def Lang.lasting {σ : Type} (lang : Lang σ) (reached : Array σ) (cs : Array Clause) :
-    Array Clause :=
-  let _ : Bound := ⟨wide⟩
-  let states := scattered reached 100
-  let full := 2 ^ states.size - 1
-  let tab := table lang states
-  cs.filter fun c => truth full tab c == full
 
 /-- At most 20 of `states`, where each clause that is not `lost` holds. A careful look keeps only
 those where each one also holds in a larger instance. -/
@@ -880,6 +873,13 @@ def Lang.outright {σ : Type} (lang : Lang σ) (careful : Bool) (cs : Array Clau
     let own := (List.range cs.size).filterMap fun i => if lost[i]! then none else cs[i]?
     let _ : Bound := ⟨wide⟩
     lang.where_ own true id states
+
+/-- The clauses in `lost`, and each one that some state of `after` breaks. -/
+def Lang.losing [Bound] {σ : Type} (lang : Lang σ) (cs : Array Clause) (lost : Array Bool)
+    (after : Array σ) : Array Bool :=
+  let full := 2 ^ after.size - 1
+  let tab := table lang after
+  lost.mapIdx fun i gone => gone || truth full tab (cs.getD i []) != full
 
 /-- Goes over the parts of a pool, and chooses clauses until no step breaks the target or a chosen
 clause. Each part comes with its states from which a step breaks the target. Says whether it got
@@ -918,15 +918,10 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
         let hit := count (left &&& (full ^^^ held.getD i full)) bad.size
         if hit > best.2 then best := (i, hit)
       if best.2 == 0 then
-        let stuck := ((Array.range bad.size).zip bad).filterMap fun (i, s) =>
-          if left.testBit i then some s else none
-        let stuck := lang.outright careful cs lost stuck
+        let stuck := lang.outright careful cs lost (marked left bad)
         if stuck.isEmpty then return some (chosen, false)
         if hopeless then return none
-        let after := stuck.flatMap fun s => (steps step actions s).map (·.2)
-        let all := 2 ^ after.size - 1
-        let post := table lang after
-        lost := lost.mapIdx fun i gone => gone || truth all post (cs.getD i []) != all
+        lost := lang.losing cs lost (stuck.flatMap fun s => (steps step actions s).map (·.2))
         chosen := chosen.filter (!lost[·]!)
         break
       for i in best.1 :: lang.merged names atoms cs best.1 do
@@ -947,14 +942,14 @@ def Atom.fields {σ : Type} (a : Atom σ) : List String :=
 an attempt too many would lose the clauses it has. -/
 def mostTrying : Nat := 35000
 
-/-- After how many milliseconds the last attempt of `fewest` stops with the clauses it has. -/
+/-- After how many milliseconds of the stage `widen` stops with the clauses it has. -/
 def mostWidening : Nat := 50000
 
 /-- The clauses that `widen` chooses, from as few fields of the state as it can. A fact about a
 field that the property does not need costs Lean time, and may need more such facts. -/
 def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : σ → α → σ)
     (actions : List α) (target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
-    (most visits : Nat) : IO (Array Clause × List Nat) := do
+    (most visits end_ : Nat) : IO (Array Clause × List Nat) := do
   let started ← IO.monoMsNow
   let named := lang.atoms.toArray.map (·.fields)
   let parts ← IO.lazyPure fun _ =>
@@ -962,9 +957,10 @@ def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : �
       let states := pool.extract (i * most) (i * most + most)
       (states, spread states fun states => states.filter fun s =>
         !target s || (steps step actions s).any fun (_, t) => !target t)
-  let attempt := fun cs careful =>
-    widen parts step actions lang cs visits (started + mostWidening) careful
-  let some first ← (← attempt cs false).elim (attempt cs true) (pure ∘ some) | return (cs, [])
+  let quick ← widen parts step actions lang cs visits end_ false
+  let careful := quick.isNone
+  let some first ← if careful then widen parts step actions lang cs visits end_ true else pure quick
+    | return (cs, [])
   let mut best := (cs, first)
   for field in (lang.atoms.flatMap (·.fields)).eraseDups do
     if (← IO.monoMsNow) - started > mostTrying then break
@@ -972,7 +968,7 @@ def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : �
     let fewer := best.1.filter (!names ·)
     if fewer.size == best.1.size then continue
     if best.2.2 && !best.2.1.any (fun i => names (best.1.getD i [])) then continue
-    if let some less ← attempt fewer false then
+    if let some less ← widen parts step actions lang fewer visits end_ careful then
       if less.2 then best := (fewer, less)
   return (best.1, best.2.1)
 
@@ -1006,15 +1002,11 @@ def chooseWith [Bound] {σ α : Type} [BEq σ] [Draw σ] (all : Array σ) (step 
       let standing := own.foldl (fun b i => b &&& preC[i]!) full
       let broken := standing &&& (full ^^^ own.foldl (fun b i => b &&& postC[i]!) kept)
       if broken == 0 then break
-      let stuck := ((Array.range n).zip moved).filterMap fun (i, s, _) =>
-        if broken.testBit i then some s else none
-      let stuck := lang.outright careful cs lost stuck
+      let stuck := lang.outright careful cs lost ((marked broken moved).map (·.1))
       for s in stuck do
         let next := (if target s then #[] else #[s]) ++ (steps step actions s).map (·.2)
         if next.any (!target ·) then return none
-        let all := 2 ^ next.size - 1
-        let tab := table lang next
-        lost := lost.mapIdx fun i gone => gone || truth all tab (cs.getD i []) != all
+        lost := lang.losing cs lost next
         dropping := true
     chosen := chosen.filter (!lost[·]!)
     let mut okPre := chosen.foldl (fun b i => b &&& preC[i]!) full
@@ -1155,6 +1147,7 @@ def mostSteps : Nat := 5000000
     (limits : Limits) (kind : α → Nat) (init : σ) (step : σ → α → σ) (actions : List α)
     (judged : List (String × (σ → Option (List String)))) (conditions : List String)
     (lang : Lang σ) (holes : Nat) (stage clauses : String) : IO Unit := do
+  let started ← IO.monoMsNow
   let invariants := judged.map fun (name, judge) => (name, fun s => (judge s).isNone)
   let target := fun s => invariants.all (·.2 s)
   let kept := invariants.filter (!conditions.contains ·.1)
@@ -1179,8 +1172,8 @@ def mostSteps : Nat := 5000000
     let full := 2 ^ reached.size - 1
     IO.println s!"{limits.mark} {repr (cs.filter fun c => truth full tab c == full)}"
   else if stage == "choosing" then
+    let cs := cs.toArray
     let reached ← IO.lazyPure fun _ => reach limits.learn
-    let cs ← IO.lazyPure fun _ => lang.lasting reached cs.toArray
     let all ← IO.lazyPure fun _ => near reached limits.near ++ draw σ limits.drawn
     let holds := fun s => kept.all (·.2 s)
     let (cs, chosen) ← if deep then do
@@ -1188,7 +1181,7 @@ def mostSteps : Nat := 5000000
           let pool := all.filter holds
           sample (pool ++ drift (sample pool 6000) step (alike kind actions) holds 6)
             (max 12000 (mostSteps / (actions.length + 1)))
-        fewest pool step actions target lang cs limits.most 400
+        fewest pool step actions target lang cs limits.most 400 (started + mostWidening)
       else IO.lazyPure fun _ =>
         (cs, choose all step actions holds target lang cs limits.most limits.rounds)
     for i in lang.mirrors cs chosen do

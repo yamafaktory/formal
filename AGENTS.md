@@ -622,8 +622,7 @@ leaves out each field of the state that the choice does not need (`fewest`), bec
 fact. When the property itself breaks like that, they return nothing at once, because Lean would
 otherwise spend its time limit on facts that prove nothing. A state can hold a number outside the small instance, and there it breaks a fact
 that seems to hold. So before they return nothing, they start again and look at such a state in an instance of 12 values (`outright`). The
-quick look comes first, because it often chooses fewer facts. The native program also drops each fact that a reached state breaks in that
-larger instance (`lasting`). `formal_draw` lists the values of a type with several constructors too, also when
+quick look comes first, because it often chooses fewer facts. `formal_draw` lists the values of a type with several constructors too, also when
 these take arguments. Without it the native program does not compile, and each stage runs out of time in the interpreter.
 Every file of the learner holds a copy of the spec where each `def` is an `abbrev` (`softened`). The text of formal's own library stays as it
 is there, because its proofs fail with `abbrev`, and the native program then does not compile. `Draw.keep` puts each

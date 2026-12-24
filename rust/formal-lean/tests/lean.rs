@@ -349,7 +349,7 @@ def said (cs : Array Clause) (chosen : List Nat) : List String :=
   (lang.mirrors cs chosen).map fun i => text lang (cs.getD i [])
 #eval said cs (choose all M.step acts holds holds lang cs 1500 14)
 #eval show IO _ from do
-  let (cs, chosen) ← fewest ((sample all 6000).filter holds) M.step acts holds lang cs 1500 40
+  let (cs, chosen) ← fewest ((sample all 6000).filter holds) M.step acts holds lang cs 1500 40 1000000000000
   return said cs chosen
 end
 ";
