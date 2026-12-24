@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.8
+
+### Changed
+
+- Nothing changes when you use **formal**. The code that reads what Lean says moved from one file of 1,309 lines into 6 files, one for each topic.
+
 ## 3.25.7
 
 ### Changed
