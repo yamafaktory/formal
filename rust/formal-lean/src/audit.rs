@@ -72,7 +72,7 @@ fn unaudited_error() -> LeanError {
     }
 }
 
-pub(crate) const COMPILED: [&str; 10] = [
+pub(crate) const COMPILED: [&str; 9] = [
     "FormalFinite",
     "FormalLearnLang",
     "FormalLearnDraw",
@@ -81,7 +81,6 @@ pub(crate) const COMPILED: [&str; 10] = [
     "FormalLearnChoose",
     "FormalLearnHistory",
     "FormalLearn",
-    "FormalHelp",
     "FormalWalk",
 ];
 

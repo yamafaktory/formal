@@ -364,6 +364,18 @@ refuted = []
 open = []
 survives = []
 
+[MutexRingFree]
+proved = ["served"]
+refuted = ["mutual_exclusion"]
+open = []
+survives = []
+
+[MutexRingNamed]
+proved = ["served", "mutual_exclusion", "critical_has_token"]
+refuted = ["never_critical"]
+open = []
+survives = []
+
 [MutexRingStuck]
 proved = ["mutual_exclusion"]
 refuted = []

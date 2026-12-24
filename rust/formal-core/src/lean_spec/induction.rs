@@ -101,6 +101,25 @@ pub struct InductiveProof {
     pub results: u32,
 }
 
+impl InductiveProof {
+    /// The proof with `definitions` before its first theorem.
+    #[must_use]
+    pub fn defining(self, definitions: &str) -> Self {
+        let shift = u32::try_from(definitions.lines().count() + 1).unwrap_or(u32::MAX);
+        Self {
+            lean_code: self
+                .lean_code
+                .replacen("\n\n", &format!("\n\n{definitions}\n\n"), 1),
+            starts: self
+                .starts
+                .iter()
+                .map(|at| at.saturating_add(shift))
+                .collect(),
+            results: self.results.saturating_add(shift),
+        }
+    }
+}
+
 /// What the induction test printed for each group of `induction`, in order.
 ///
 /// A group is left out when Lean printed nothing for it, or when no drawn state

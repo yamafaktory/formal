@@ -131,40 +131,6 @@ fn listed<V: Verifier>(
     Some((ranking, timeout))
 }
 
-/// Prove each of `ids` that says of each thread that it is served and that is not in `proved`, from
-/// the guesses of a search on a small instance and the facts `learned` about the reachable states.
-fn by_help<V: Verifier>(
-    checker: &Checker<'_, V>,
-    cache: &ProofCache,
-    spec: &LeanSpec,
-    ids: &[&String],
-    proved: &mut Vec<Outcome>,
-    learned: &[String],
-) {
-    let prove = |id: &str| {
-        let file = spec.helping(id)?;
-        let key = versioned(spec, "helped", &file);
-        let helped: Helped = remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT))?;
-        let attempts: Vec<Attempt> = helped
-            .found
-            .iter()
-            .take(GUESSES)
-            .filter_map(|guess| spec.helped_proof(id, &helped, guess, learned))
-            .map(|proof| (proof, HELPED_CHECK_LIMIT))
-            .collect();
-        match by_attempts(checker, cache, spec, id, &attempts, true) {
-            Tried::Proved(outcome) => Some(*outcome),
-            Tried::Open | Tried::Unanswered => None,
-        }
-    };
-    let found: Vec<Outcome> = ids
-        .iter()
-        .filter(|id| proved.iter().all(|outcome| outcome.id != ***id))
-        .filter_map(|id| prove(id))
-        .collect();
-    proved.extend(found);
-}
-
 impl Session {
     /// Prove each property in `ids` that has no accepted proof with formal's own
     /// tactics, and keep what they prove.
@@ -271,9 +237,65 @@ impl Session {
         self.bounded
             .retain(|bound| !self.refuted.iter().any(|refuted| refuted.id == bound.id));
         proved.extend(closed);
-        by_help(checker, cache, spec, &waiting, &mut proved, &self.learned);
+        proved.extend(self.by_help(checker, cache, spec, &waiting, &proved));
         self.accept(checker, cache, &proved);
         proved
+    }
+
+    /// Prove each of `ids` that says of each thread that it is served and that is not in `proved`,
+    /// from the guesses of a search on a small instance and what holds in the reachable states.
+    fn by_help<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        ids: &[&String],
+        proved: &[Outcome],
+    ) -> Vec<Outcome> {
+        let holds = |id: &str| proved.iter().any(|outcome| outcome.id == id);
+        let lanes = checker.verifier().lanes();
+        let open: Vec<&String> = ids.iter().copied().filter(|id| !holds(id)).collect();
+        let guessed: Vec<(&String, Helped)> = in_parallel(&open, lanes, |id| {
+            let file = spec.helping(id)?;
+            let key = versioned(spec, "helped", &file);
+            let helped: Helped =
+                remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT))?;
+            (!helped.found.is_empty()).then_some((*id, helped))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+        if guessed.is_empty() {
+            return Vec::new();
+        }
+        let named = |holds: &dyn Fn(&str) -> bool| -> Vec<&str> {
+            let holds = |name: &&str| holds(&spec.always(name));
+            spec.invariants().into_iter().filter(holds).collect()
+        };
+        let accepted = named(&|id| self.verified.contains_key(id));
+        let invariants = named(&|id| holds(id) || self.verified.contains_key(id));
+        let learned = if self.learned.is_empty() && !accepted.is_empty() {
+            self.settle(checker, cache, spec, &invariants, &accepted)
+                .learned
+        } else {
+            self.learned.clone()
+        };
+        in_parallel(&guessed, lanes, |(id, helped)| {
+            let attempts: Vec<Attempt> = helped
+                .found
+                .iter()
+                .take(GUESSES)
+                .filter_map(|guess| spec.helped_proof(id, helped, guess, &invariants, &learned))
+                .map(|proof| (proof, HELPED_CHECK_LIMIT))
+                .collect();
+            match by_attempts(checker, cache, spec, id, &attempts, true) {
+                Tried::Proved(outcome) => Some(*outcome),
+                Tried::Open | Tried::Unanswered => None,
+            }
+        })
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// Prove each of `ids` with the proofs formal writes for it, on the lanes. One that got no

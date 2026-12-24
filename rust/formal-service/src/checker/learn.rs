@@ -19,7 +19,6 @@ use std::{
 use formal_core::lean_spec::{
     Breaking,
     Clauses,
-    InductiveProof,
     LeanSpec,
     read_breaking,
     read_learned,
@@ -63,22 +62,12 @@ pub fn learned_together<'a>(
 ) -> Option<Together<'a>> {
     let (extended, definitions) = spec.with_learned(learned)?;
     let names = learned_names(&extended, invariants, learned);
-    let proof = extended.inductive_proof(&names, invariants.len());
-    let shift = u32::try_from(definitions.lines().count() + 1).unwrap_or(u32::MAX);
     Some(Together {
         spec,
         ids: invariants.iter().map(|name| spec.always(name)).collect(),
-        proof: InductiveProof {
-            lean_code: proof
-                .lean_code
-                .replacen("\n\n", &format!("\n\n{definitions}\n\n"), 1),
-            starts: proof
-                .starts
-                .iter()
-                .map(|at| at.saturating_add(shift))
-                .collect(),
-            results: proof.results.saturating_add(shift),
-        },
+        proof: extended
+            .inductive_proof(&names, invariants.len())
+            .defining(&definitions),
         limit: None,
     })
 }
