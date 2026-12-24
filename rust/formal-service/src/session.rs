@@ -940,20 +940,24 @@ impl Session {
             .collect()
     }
 
-    fn settle<V: Verifier>(
+    fn settle<'n, V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
         spec: &LeanSpec,
-        candidates: &[&str],
-        open: &[&str],
+        candidates: &[&'n str],
+        open: &[&'n str],
     ) -> Settling {
         let (explored, unexplored): (Vec<&str>, Vec<&str>) = open
             .iter()
             .partition(|name| walked_in_full(&self.bounded, &self.stopped, &spec.always(name)));
         let (refuted, guessed, waited) =
             search_beside_learning(checker, cache, spec, &unexplored, candidates, open);
-        let refuted_names: Vec<&str> = refuted.iter().map(|(name, _)| *name).collect();
+        let stands = |names: &[&'n str]| -> Vec<&'n str> {
+            let stands = |name: &&str| refuted.iter().all(|(broken, _)| broken != name);
+            names.iter().copied().filter(stands).collect()
+        };
+        let standing = stands(candidates);
         let Learning {
             proved,
             learned,
@@ -971,20 +975,15 @@ impl Session {
                 checker,
                 cache,
                 spec,
-                candidates,
-                open,
-                &refuted_names,
+                &standing,
+                &stands(open),
                 LEARNING_BUDGET,
+                checker.verifier().lanes(),
             )
         };
         for key in &skipped {
             unsettled(cache, key);
         }
-        let standing: Vec<&str> = candidates
-            .iter()
-            .copied()
-            .filter(|name| !refuted_names.contains(name))
-            .collect();
         let (found, symbolic) = thread::scope(|scope| {
             let found = scope.spawn(|| breaking(checker, cache, spec, &standing, &waiting, until));
             let bounded: Vec<&str> = waiting
@@ -1846,7 +1845,19 @@ fn search_beside_learning<'a, V: Verifier>(
 ) -> (Vec<(&'a str, Broken)>, Learning<'a>, Duration) {
     beside(
         |stop| refutations(checker, cache, spec, unexplored, stop),
-        || learning(checker, cache, spec, candidates, open, &[], LEARNING_BUDGET),
+        || {
+            let lanes = checker.verifier().lanes();
+            let lanes = lanes - usize::from(lanes > 1 && !unexplored.is_empty());
+            learning(
+                checker,
+                cache,
+                spec,
+                candidates,
+                open,
+                LEARNING_BUDGET,
+                lanes,
+            )
+        },
         |guessed| guessed.waiting.is_empty(),
     )
 }
@@ -1904,12 +1915,11 @@ fn learning<'a, V: Verifier>(
     spec: &LeanSpec,
     candidates: &[&'a str],
     open: &[&'a str],
-    refuted: &[&str],
     budget: Duration,
+    lanes: usize,
 ) -> Learning<'a> {
-    let stands = |name: &&str| !refuted.contains(name);
-    let standing: Vec<&str> = candidates.iter().copied().filter(stands).collect();
-    let mut waiting: Vec<&str> = open.iter().copied().filter(stands).collect();
+    let standing = candidates.to_vec();
+    let mut waiting = open.to_vec();
     let alone: Vec<Vec<&str>> = waiting
         .iter()
         .map(|name| vec![*name])
@@ -1936,12 +1946,23 @@ fn learning<'a, V: Verifier>(
                 .iter()
                 .filter(|group| group.iter().any(|name| waiting.contains(name)))
                 .collect();
-            let found = in_parallel(&asked, checker.verifier().lanes(), |group| {
-                let mut skipped = Vec::new();
-                let found = by_learning(checker, cache, spec, group, kind, until, &mut skipped);
-                (found, skipped)
-            });
-            for ((outcomes, helpers), late) in found {
+            let lanes = lanes.min(asked.len());
+            let learn = |group: &[&str], alone| {
+                if checker.learning_stopped() {
+                    return Some(Learned::default());
+                }
+                by_learning(checker, cache, spec, group, kind, until, alone)
+            };
+            let beside = in_parallel(&asked, lanes, |group| learn(group, lanes < 2));
+            for (group, found) in asked.iter().zip(beside) {
+                let Some(Learned {
+                    outcomes,
+                    helpers,
+                    late,
+                }) = found.or_else(|| learn(group, true))
+                else {
+                    continue;
+                };
                 skipped.extend(late);
                 for outcome in outcomes {
                     let before = waiting.len();
@@ -2028,6 +2049,15 @@ fn survived<V: Verifier>(
     (steps > 0).then_some(Symbolic { id, steps })
 }
 
+#[derive(Default)]
+struct Learned {
+    outcomes: Vec<Outcome>,
+    helpers: Vec<String>,
+    late: Option<String>,
+}
+
+/// What the learner finds for `invariants`, or nothing when it got no answer beside others. Such a
+/// run says nothing about a run `alone`, so the cache keeps only the latter.
 fn by_learning<V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
@@ -2035,38 +2065,47 @@ fn by_learning<V: Verifier>(
     invariants: &[&str],
     kind: Clauses,
     until: Instant,
-    skipped: &mut Vec<String>,
-) -> (Vec<Outcome>, Vec<String>) {
+    alone: bool,
+) -> Option<Learned> {
     let what = format!("learned {kind:?} / {}", spec.conditions().join(" "));
     let key = versioned(spec, &what, &invariants.join(" "));
     let learned = match fresh(cache, &key) {
         Some(found) => found,
         None if Instant::now() > until => {
-            skipped.push(key);
-            Vec::new()
+            return Some(Learned {
+                late: Some(key),
+                ..Learned::default()
+            });
         }
         None => {
             let settled = checker.learned(spec, invariants, kind);
             if checker.learning_stopped() {
-                return (Vec::new(), Vec::new());
+                return Some(Learned::default());
+            }
+            if !alone && !settled.by_lean {
+                return None;
             }
             kept(cache, &key, settled)
         }
     };
     let Some(together) = learned_together(spec, invariants, &learned) else {
-        return (Vec::new(), Vec::new());
+        return Some(Learned::default());
     };
-    let proved: Vec<Outcome> = checker
+    let outcomes: Vec<Outcome> = checker
         .prove_together(&together)
         .into_iter()
         .filter(Outcome::verified)
         .collect();
-    let helpers = if proved.is_empty() {
+    let helpers = if outcomes.is_empty() {
         Vec::new()
     } else {
         learned
     };
-    (proved, helpers)
+    Some(Learned {
+        outcomes,
+        helpers,
+        late: None,
+    })
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -3486,13 +3525,26 @@ mod tests {
     #[derive(Default)]
     struct Failing {
         asked: std::sync::atomic::AtomicUsize,
+        running: std::sync::atomic::AtomicUsize,
+        met: std::sync::atomic::AtomicBool,
         proves_alone: bool,
+        waits: bool,
     }
 
     impl Verifier for Failing {
         fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
             use std::sync::atomic::Ordering::SeqCst;
             let before = self.asked.fetch_add(1, SeqCst);
+            if self.waits {
+                if self.running.fetch_add(1, SeqCst) > 0 {
+                    self.met.store(true, SeqCst);
+                }
+                let started = Instant::now();
+                while !self.met.load(SeqCst) && started.elapsed() < Duration::from_millis(50) {
+                    thread::yield_now();
+                }
+                self.running.fetch_sub(1, SeqCst);
+            }
             if !self.proves_alone {
                 return LeanResult::default();
             }
@@ -3650,15 +3702,7 @@ mod tests {
         let checker = Checker::new(&failing, table());
         checker.stop_learning();
         let names = ["a", "b"];
-        let learned = learning(
-            &checker,
-            &cache,
-            &spec,
-            &names,
-            &names,
-            &[],
-            LEARNING_BUDGET,
-        );
+        let learned = learning(&checker, &cache, &spec, &names, &names, LEARNING_BUDGET, 1);
         assert_eq!(failing.asked.load(std::sync::atomic::Ordering::Relaxed), 0);
         assert_eq!(learned.waiting, names);
         assert_eq!(learned.skipped, Vec::<String>::new());
@@ -3673,7 +3717,7 @@ mod tests {
         let failing = Failing::default();
         let checker = Checker::new(&failing, table());
         let names = ["a", "b"];
-        let learned = learning(&checker, &cache, &spec, &names, &names, &[], Duration::ZERO);
+        let learned = learning(&checker, &cache, &spec, &names, &names, Duration::ZERO, 1);
         assert_eq!(learned.skipped.len(), 12, "{:?}", learned.skipped);
         for key in &learned.skipped {
             assert!(
@@ -3771,71 +3815,61 @@ mod tests {
         );
     }
 
-    #[derive(Default)]
-    struct Overlapping {
-        running: std::sync::atomic::AtomicUsize,
-        met: std::sync::atomic::AtomicBool,
-    }
-
-    impl Verifier for Overlapping {
-        fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-            use std::sync::atomic::Ordering::SeqCst;
-            if self.running.fetch_add(1, SeqCst) > 0 {
-                self.met.store(true, SeqCst);
-            }
-            let started = Instant::now();
-            while !self.met.load(SeqCst) && started.elapsed() < Duration::from_millis(200) {
-                thread::yield_now();
-            }
-            self.running.fetch_sub(1, SeqCst);
-            LeanResult::default()
-        }
-
-        fn verify_batch(
-            &self,
-            _entries: &mut [formal_lean::verifier::BatchEntry],
-            _timeout: Option<Duration>,
-        ) -> Option<Vec<(String, LeanResult)>> {
-            None
-        }
-
-        fn recheck(
-            &self,
-            result: LeanResult,
-            _lean_code: &str,
-            _spec: Option<(&str, &[&str])>,
-            _timeout: Option<Duration>,
-        ) -> LeanResult {
-            result
-        }
-
-        fn recheck_batch(
-            &self,
-            results: Vec<(String, LeanResult)>,
-            _timeout: Option<Duration>,
-        ) -> Vec<(String, LeanResult)> {
-            results
-        }
-
-        fn lanes(&self) -> usize {
-            2
-        }
+    #[test]
+    fn open_invariants_are_learned_side_by_side() {
+        let met = |open: &[&str], lanes| {
+            let dir = TempDir::new().expect("a temporary directory");
+            let (spec, cache) = machine(&dir);
+            let verifier = Failing {
+                waits: true,
+                ..Failing::default()
+            };
+            let checker = Checker::new(&verifier, table());
+            let budget = Duration::from_mins(1);
+            let found = learning(&checker, &cache, &spec, open, open, budget, lanes);
+            assert_eq!(found.waiting, open);
+            verifier.met.into_inner()
+        };
+        assert!(met(&["a", "b"], 2));
+        assert!(!met(&["a", "b"], 1));
+        assert!(!met(&["a"], 2));
     }
 
     #[test]
-    fn open_invariants_are_learned_side_by_side() {
+    fn a_learner_without_an_answer_beside_others_gets_a_run_alone() {
         let dir = TempDir::new().expect("a temporary directory");
         let (spec, cache) = machine(&dir);
-        let met = |open: &[&str]| {
-            let overlapping = Overlapping::default();
-            let checker = Checker::new(&overlapping, table());
-            let budget = Duration::from_mins(1);
-            let found = learning(&checker, &cache, &spec, open, open, &[], budget);
-            assert_eq!(found.waiting, open);
-            overlapping.met.into_inner()
+        let failing = Failing::default();
+        let checker = Checker::new(&failing, table());
+        let until = Instant::now() + Duration::from_mins(1);
+        let learn = |name, alone| {
+            by_learning(
+                &checker,
+                &cache,
+                &spec,
+                &[name],
+                Clauses::Plain,
+                until,
+                alone,
+            )
+            .is_some()
         };
-        assert!(met(&["a", "b"]));
-        assert!(!met(&["a"]));
+        assert!(!learn("a", false));
+        assert!(!learn("a", false));
+        assert!(learn("a", true));
+        assert!(learn("a", false));
+        let open = ["a", "b"];
+        assert!(!learn("b", false));
+        learning(
+            &checker,
+            &cache,
+            &spec,
+            &open,
+            &open,
+            Duration::from_mins(1),
+            2,
+        );
+        assert!(learn("b", false));
     }
 
     #[test]

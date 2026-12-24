@@ -617,7 +617,8 @@ functions of a type, at most 256 of them. `formal_listed` asks Lean whether a ty
 also behind an abbreviation or a structure, and then takes a sample of its values with
 `formal_some`. When nothing proves a condition within the first minute, the learner tries once more
 with each condition as a plain invariant. In each stage, the learner first takes all invariants together, and then each
-open one alone. The runs for one invariant go side by side on the lanes, because none of them needs another. `Checker::learned` keeps the
+open one alone. The runs for one invariant go side by side on the lanes, because none of them needs another. One lane stays free for the search beside it. A run that gets no answer beside others gets one more alone, and only
+that one goes into the cache. `Checker::learned` keeps the
 ones Lean proves together with the invariant, and `LeanSpec::with_learned` puts them in the proof
 and never in the spec. The learner
 runs as a native program when it can: `LeanSpec::program` is compiled once with Lean's `leanc`, and
