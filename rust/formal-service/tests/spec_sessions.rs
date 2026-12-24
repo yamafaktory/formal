@@ -791,7 +791,7 @@ fn a_field_that_the_property_does_not_need_hides_no_proof() {
     let spec = load(&repository().join("bench/protocols/TicketNested.lean"));
     let learned =
         Checker::new(&runner, table).learned(&spec, &["mutual_exclusion"], Clauses::Equal);
-    assert!(!learned.found.is_empty());
+    assert_ne!(learned.found, Vec::<String>::new());
     assert!(
         learned.found.iter().all(|fact| !fact.contains("s.c ")),
         "{:?}",
