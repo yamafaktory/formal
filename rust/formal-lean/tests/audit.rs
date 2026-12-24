@@ -218,6 +218,11 @@ fn the_kernel_bugs_that_lean_fixed_prove_nothing() {
                 "Native64ResultSortOwner",
                 "type expected",
             ),
+            (
+                include_str!("../../../tests/fixtures/kernel/Pull14807.lean"),
+                "PR14806Subst.observe",
+                "type expected",
+            ),
         ] {
             let result = runner.verify(exploit, None);
             let needle = format!("the kernel refuses [{declaration}]: (kernel) ");
