@@ -715,11 +715,14 @@ impl Session {
             );
         }
         let spec = &spec.with_conditions(&left);
-        for id in ids {
-            if proved.iter().all(|outcome: &Outcome| outcome.id != *id) {
-                proved.extend(self.by_tactics(checker, cache, spec, id));
-            }
-        }
+        let waiting: Vec<&String> = ids
+            .iter()
+            .filter(|id| proved.iter().all(|outcome: &Outcome| outcome.id != **id))
+            .collect();
+        let by_tactics = in_parallel(&waiting, checker.verifier().lanes(), |id| {
+            self.by_tactics(checker, cache, spec, id)
+        });
+        proved.extend(by_tactics.into_iter().flatten());
         let open: Vec<&str> = candidates
             .iter()
             .copied()
@@ -3648,6 +3651,80 @@ mod tests {
                 vec![0]
             )
         );
+    }
+
+    #[derive(Default)]
+    struct Overlapping {
+        inner: Failing,
+        running: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Verifier for Overlapping {
+        fn verify(&self, lean_code: &str, timeout: Option<Duration>) -> LeanResult {
+            use std::sync::atomic::Ordering::SeqCst;
+            let running = self.running.fetch_add(1, SeqCst) + 1;
+            self.most.fetch_max(running, SeqCst);
+            thread::sleep(Duration::from_millis(50));
+            self.running.fetch_sub(1, SeqCst);
+            self.inner.verify(lean_code, timeout)
+        }
+
+        fn verify_batch(
+            &self,
+            entries: &mut [formal_lean::verifier::BatchEntry],
+            timeout: Option<Duration>,
+        ) -> Option<Vec<(String, LeanResult)>> {
+            self.inner.verify_batch(entries, timeout)
+        }
+
+        fn recheck(
+            &self,
+            result: LeanResult,
+            lean_code: &str,
+            spec: Option<(&str, &[&str])>,
+            timeout: Option<Duration>,
+        ) -> LeanResult {
+            self.inner.recheck(result, lean_code, spec, timeout)
+        }
+
+        fn recheck_batch(
+            &self,
+            results: Vec<(String, LeanResult)>,
+            timeout: Option<Duration>,
+        ) -> Vec<(String, LeanResult)> {
+            self.inner.recheck_batch(results, timeout)
+        }
+
+        fn lanes(&self) -> usize {
+            2
+        }
+    }
+
+    #[test]
+    fn two_properties_that_do_not_depend_on_each_other_are_proved_at_once() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("T.lean");
+        std::fs::write(
+            &path,
+            "namespace T\n\ndef p : Prop := 1 = 1\n\ndef q : Prop := 2 = 2\n\nend T\n",
+        )
+        .expect("writable");
+        let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+            Some("Lean".to_string())
+        });
+        let ids = spec.properties.clone();
+        let session = Sessions::default()
+            .open_spec(&Failing::default(), &cache, spec)
+            .expect("the spec compares nothing");
+        let overlapping = Overlapping::default();
+        let checker = Checker::new(&overlapping, table());
+        session
+            .lock()
+            .expect("a fresh session")
+            .prove(&checker, &cache, &ids);
+        assert_eq!(overlapping.most.into_inner(), 2);
     }
 
     #[test]
