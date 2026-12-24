@@ -5973,8 +5973,8 @@ pub enum Clauses {
     Comparing,
     /// Those that may also name a constant of the spec, or say that two values satisfy a relation.
     Constant,
-    /// Those that may also say that a number of the state equals a variable, learned from longer runs
-    /// and on an instance with more nodes.
+    /// Those that may also say that a number of the state equals a variable, or compare two numbers.
+    /// They come from longer runs and an instance with more nodes, and name as few fields as they can.
     Equal,
 }
 
@@ -6137,13 +6137,13 @@ fn names_a_function_type(source: &str) -> bool {
 /// The spec with an `abbrev` for each `def`, so that Lean can decide a condition that uses a helper.
 /// formal's own library stays as it is, because its proofs need its definitions closed.
 fn softened(source: &str) -> String {
+    static CLASSICAL: OnceLock<Regex> = OnceLock::new();
+    static DEF: OnceLock<Regex> = OnceLock::new();
     for (_, library) in LIBRARIES {
         if let Some((before, after)) = source.split_once(library.trim()) {
             return [&softened(before), library.trim(), &softened(after)].concat();
         }
     }
-    static CLASSICAL: OnceLock<Regex> = OnceLock::new();
-    static DEF: OnceLock<Regex> = OnceLock::new();
     let computable = pattern(&CLASSICAL, || {
         r"\bnoncomputable\b|\bopen[ \t]+Classical[ \t]+in\b".to_string()
     })

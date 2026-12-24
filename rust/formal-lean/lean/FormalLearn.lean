@@ -888,27 +888,34 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
           left := left &&& held.getD i full
   return (chosen, quiet == parts.size)
 
-/-- The fields of the state that the atom names, such as `m` and `c` in `s.m v0 < s.c v0`. -/
+/-- The fields of the state that the atom names, such as `m` and `c` in `s.m v0 < s.c v0`, and its
+helper predicate when it is one. -/
 def Atom.fields {σ : Type} (a : Atom σ) : List String :=
-  ((a.text.splitToList fun c => " ()".contains c).filter (·.startsWith "s.")).map fun name =>
-    String.ofList ((name.toList.drop 2).takeWhile (· != '.'))
+  (a.text.splitToList fun c => " ()".contains c).filterMap fun name =>
+    if name.startsWith "s." then
+      some (String.ofList ((name.toList.drop 2).takeWhile (· != '.')))
+    else if name.startsWith "_root_." then some name else none
 
 /-- The clauses that `widen` chooses, from as few fields of the state as it can. A fact about a
 field that the property does not need costs Lean time, and may need more such facts. -/
 def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : σ → α → σ)
-    (actions : List α) (target : σ → Bool) (lang : Lang σ) (cs : Array Clause) (most visits : Nat) :
-    Array Clause × List Nat := Id.run do
-  let atoms := lang.atoms.toArray
-  let parts := (Array.range ((pool.size + most - 1) / most)).map fun i =>
-    let states := pool.extract (i * most) (i * most + most)
-    (states, spread states fun states => states.filter fun s =>
-      !target s || (steps step actions s).any fun (_, t) => !target t)
-  let mut best := (cs, widen parts step actions lang cs visits)
+    (actions : List α) (target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
+    (most visits : Nat) : IO (Array Clause × List Nat) := do
+  let started ← IO.monoMsNow
+  let named := lang.atoms.toArray.map (·.fields)
+  let parts ← IO.lazyPure fun _ =>
+    (Array.range ((pool.size + most - 1) / most)).map fun i =>
+      let states := pool.extract (i * most) (i * most + most)
+      (states, spread states fun states => states.filter fun s =>
+        !target s || (steps step actions s).any fun (_, t) => !target t)
+  let mut best := (cs, ← IO.lazyPure fun _ => widen parts step actions lang cs visits)
   for field in (lang.atoms.flatMap (·.fields)).eraseDups do
-    let names := fun (c : Clause) => c.any fun (i, _) => atoms[i]!.fields.contains field
-    if best.2.2 && !best.2.1.any (fun i => names (best.1.getD i [])) then continue
+    if (← IO.monoMsNow) - started > mostTrying then break
+    let names := fun (c : Clause) => c.any fun (i, _) => named[i]!.contains field
     let fewer := best.1.filter (!names ·)
-    let less := widen parts step actions lang fewer visits
+    if fewer.size == best.1.size then continue
+    if best.2.2 && !best.2.1.any (fun i => names (best.1.getD i [])) then continue
+    let less ← IO.lazyPure fun _ => widen parts step actions lang fewer visits
     if less.2 then best := (fewer, less)
   return (best.1, best.2.1)
 
@@ -1090,14 +1097,15 @@ def mostSteps : Nat := 5000000
     let cs := cs.toArray
     let reached ← IO.lazyPure fun _ => reach limits.learn
     let all ← IO.lazyPure fun _ => near reached limits.near ++ draw σ limits.drawn
-    let (cs, chosen) ← IO.lazyPure fun _ =>
-      let holds := fun s => kept.all (·.2 s)
-      if deep then
-        let pool := all.filter holds
-        let further := drift (sample pool 6000) step (alike kind actions) holds 6
-        let pool := sample (pool ++ further) (mostSteps / (actions.length + 1))
+    let holds := fun s => kept.all (·.2 s)
+    let (cs, chosen) ← if deep then do
+        let pool ← IO.lazyPure fun _ =>
+          let pool := all.filter holds
+          sample (pool ++ drift (sample pool 6000) step (alike kind actions) holds 6)
+            (max 12000 (mostSteps / (actions.length + 1)))
         fewest pool step actions target lang cs limits.most 400
-      else (cs, choose all step actions holds target lang cs limits.most limits.rounds)
+      else IO.lazyPure fun _ =>
+        (cs, choose all step actions holds target lang cs limits.most limits.rounds)
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
   else if stage == "breaking" then
