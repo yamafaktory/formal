@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.4
+
+### Changed
+
+- Nothing changes when you use **formal**. The code of a session moved from one file of 3,949 lines into 16 files, one for each topic.
+
 ## 3.25.3
 
 ### Changed
