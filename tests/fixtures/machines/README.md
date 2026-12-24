@@ -32,6 +32,8 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `QuorumLeaderElection` | Endive `benchmarks/quorum_leader_election.tla` | Endive |
 | `ShardedKv` | Endive `benchmarks/sharded_kv.tla` | Endive |
 | `ConsensusEpr` | Endive `benchmarks/consensus_epr.tla` | Endive |
+| `SimpleElection` | Endive `benchmarks/simple_election.tla`, and its proof needs "each acceptor promises once" | Endive |
+| `ConsensusForall` | Endive `benchmarks/consensus_forall.tla`, and its proof needs "each node votes once" | Endive |
 | `TokenRing` | `Examples/LivenessMC/TLAPlus/TokenRing.lean` | tlaplus/Examples `specifications/ewd426/TokenRing.tla`, MIT |
 | `TokenRingAny` | the same, for any N ≥ 2 nodes and M ≥ N values | formal's own change |
 | `TokenRingFewValues` | the same, with 3 values for 6 nodes | formal's own change |

@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.19.6
+
+### Changed
+
+- **formal** proves more protocols alone, mostly elections and votes. It now learns from a guard such as "this node voted for nobody yet" that a node votes once.
+
 ## 3.19.5
 
 ### Fixed

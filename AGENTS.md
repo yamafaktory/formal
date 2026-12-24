@@ -564,7 +564,8 @@ result it keeps. When the search refutes none, formal keeps what the learner fou
 When the learner proves every open invariant first, it stops the search, because nothing refutes a
 proved invariant (`search_beside_learning`). Before the learner, `LeanSpec::history` reads `step` through
 `#formal_history` in `FormalLearn`. It proposes that a field holds what a step wrote only when the
-step's guard held, and that a step guarded by a flag it sets writes once. `Checker::learned` keeps
+step's guard held, and that a step guarded by a flag it sets writes once. A guard that finds no entry yet,
+such as `∀ w, s.voted n w = false`, says the same (`emptyAt`). `Checker::learned` keeps
 the ones Lean proves by induction together with the invariant, and stops when the invariant holds.
 Otherwise the learner runs on a copy of the spec that defines the kept ones and must keep them too.
 Each set of clauses it chooses is checked with them. Like the learned clauses, they go into the
