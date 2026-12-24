@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.3
+
+### Changed
+
+- Nothing changes when you use **formal**. The code that reads a spec moved from one file of 10,211 lines into 19 files, one for each topic.
+
 ## 3.25.2
 
 ### Changed
