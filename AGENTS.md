@@ -816,8 +816,7 @@ The script runs from a clean `main` that matches `origin/main`, refuses a
 version `rust/Cargo.toml` does not already carry, then tags `v<version>` and
 pushes the tag. It asks before pushing; `--yes` does not, which a shell with no
 input needs. The tag runs `release.yml`, which builds the Linux binaries `install.sh`
-downloads and refuses a tag that does not match `rust/Cargo.toml`. The release builds set `CARGO_PROFILE_RELEASE_TRIM_PATHS`
-in the workflow, because Rust 1.95 refuses `trim-paths` in `Cargo.toml`. `macos-release.yml`
+downloads and refuses a tag that does not match `rust/Cargo.toml`. `macos-release.yml`
 then attaches the macOS binaries.
 
 ## Sources

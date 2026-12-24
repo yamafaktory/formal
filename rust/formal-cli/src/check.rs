@@ -151,8 +151,7 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
     let unconfined = state
         .runner
         .unconfined()
-        .map(|reason| format!("\n! {reason}"))
-        .unwrap_or_default();
+        .map_or_default(|reason| format!("\n! {reason}"));
     match checked {
         Ok((report, true)) => {
             println!("{report}{unconfined}");
@@ -228,8 +227,7 @@ fn check(
     session.dead_ends = session
         .lean_spec
         .as_ref()
-        .map(|spec| dead_ends(&state.runner, &state.cache, spec, &outcomes))
-        .unwrap_or_default();
+        .map_or_default(|spec| dead_ends(&state.runner, &state.cache, spec, &outcomes));
     let missing: Vec<String> = files
         .iter()
         .filter(|proof| !proof.own)
@@ -327,13 +325,12 @@ fn confined(runner: &Runner, run: Command<'_>) -> bool {
 
 fn ran_outside(runner: &Runner, run: Option<Command<'_>>) -> String {
     run.filter(|run| !confined(runner, *run))
-        .map(|run| {
+        .map_or_default(|run| {
             format!(
                 "\n! `{}` ran outside the sandbox, with your files and the network.",
                 run.command
             )
         })
-        .unwrap_or_default()
 }
 
 fn ask(
@@ -555,7 +552,7 @@ fn proofs_beside(layout: &[(String, PathBuf)]) -> Vec<Beside> {
         .map(|path| {
             let text = fs::read_to_string(&path).map_err(|e| e.to_string());
             Beside {
-                theorems: text.as_deref().map(declared_theorems).unwrap_or_default(),
+                theorems: text.as_deref().map_or_default(declared_theorems),
                 path,
                 text,
             }
@@ -834,7 +831,7 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
                 .partial
                 .iter()
                 .find(|partial| partial.trace == trace)
-                .map(|partial| {
+                .map_or_default(|partial| {
                     [
                         ("not compared", left_out(partial)),
                         ("one explanation", chosen(partial)),
@@ -844,8 +841,7 @@ fn traced_lines(check: &TraceCheck) -> Vec<String> {
                     .map(|(kind, said)| format!("\n  {kind}: {said}"))
                     .collect::<Vec<_>>()
                     .concat()
-                })
-                .unwrap_or_default();
+                });
             (
                 trace,
                 format!("✓ trace {trace}  allowed by the spec{left_out}"),
@@ -984,8 +980,7 @@ fn compared(
     let code = session
         .lean_spec
         .as_ref()
-        .map(|spec| spec.code_advice(&session.evaluated))
-        .unwrap_or_default();
+        .map_or_default(|spec| spec.code_advice(&session.evaluated));
     for function in &session.evaluated {
         let name = &function.function;
         let differed = comparison.differed.iter().find(|d| d.function == *name);

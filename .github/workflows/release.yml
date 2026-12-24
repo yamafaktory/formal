@@ -42,7 +42,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - run: cargo +stable build --release --locked -p formal-cli --target ${{ matrix.target }}
         env:
-          CARGO_PROFILE_RELEASE_TRIM_PATHS: object
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
       - run: |

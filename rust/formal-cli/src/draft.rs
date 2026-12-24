@@ -62,8 +62,7 @@ fn drafted(env: &Env, spec: &Path, file: &Path) -> Result<Result<(String, bool),
     let unconfined = state
         .runner
         .unconfined()
-        .map(|reason| format!("\n! {reason}"))
-        .unwrap_or_default();
+        .map_or_default(|reason| format!("\n! {reason}"));
     let found = match found {
         Ok(found) => found,
         Err(Undrafted::Unanswered(why)) => {
@@ -160,7 +159,7 @@ fn render(found: &Draft, spec: &Path, file: &Path) -> String {
 }
 
 fn named(name: Option<&str>) -> String {
-    name.map(|name| format!("{name}  ")).unwrap_or_default()
+    name.map_or_default(|name| format!("{name}  "))
 }
 
 #[cfg(test)]
