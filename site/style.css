@@ -1,6 +1,7 @@
 :root {
   --taupe: #a29587;
   --olive: #846c5b;
+  --plum: #8e5572;
   --wash: rgb(162 149 135 / 0.07);
   --rule: rgb(162 149 135 / 0.45);
   --serif: "Merriweather", Georgia, serif;
@@ -30,6 +31,12 @@ body {
 
 a {
   color: var(--olive);
+}
+
+b,
+h1,
+.mark {
+  color: var(--plum);
 }
 
 b {
