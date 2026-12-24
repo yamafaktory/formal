@@ -16,6 +16,16 @@ TEMPORAL = BENCH.parent / "rust" / "formal-core" / "lean" / "Temporal.lean"
 P4, P3, P2 = (f"(List.finRange {n})" for n in (4, 3, 2))
 ENUMERATIONS = ("RmState", "TmState", "CacheState", "Request", "Reply", "Thread", "Loc", "Location")
 
+PROVERS = """---- MODULE TLAPS ----
+SMT == TRUE
+SMTT(limit) == TRUE
+Zenon == TRUE
+ZenonT(limit) == TRUE
+IsaM(method) == TRUE
+PTL == TRUE
+====
+"""
+
 
 @dataclass(frozen=True)
 class Instance:
@@ -211,6 +221,90 @@ def freeze (s : State) : State :=
     "OpenAddressing": hash_table(2, [1, 2, 3], 1),
     "OpenAddressingWrapped": hash_table(4, [1, 2, 3, 5], 2),
     "OpenAddressingApart": hash_table(4, [1, 2, 3], 2),
+    "SimpleMutex": Instance(
+        "SimpleMutex", "SimpleMutex", "", ("MutualExclusion",),
+        f"{P2}.map fun p => (s.trying p, (s.pc p).toNat)",
+    ),
+    "Peterson": Instance(
+        "Peterson", "Peterson", "", ("MutualExclusion",),
+        f"{P2}.map (fun p => (s.flag p, (s.pc p).toNat)), s.turn",
+    ),
+    "Ticket": Instance(
+        "ivy_examples_ticket", "ivy_examples_ticket", "CONSTANT Thread = {t1,t2,t3}\nCONSTANT Nat <- Tickets", ("MutualExclusion",),
+        "s.n, [0, 1, 2].map fun t => ((s.pc t).toNat, s.m t), s.service, s.nextTicket",
+        definitions="Tickets == 0..20", starts_apart=True, levels=12,
+        freeze="""def Action.samples : List Action :=
+  .start 3 :: [0, 1, 2].flatMap fun t => [.take t, .enter t, .leave t]
+def freeze (s : State) : State :=
+  let pc' := ([0, 1, 2].map s.pc).toArray
+  let m' := ([0, 1, 2].map s.m).toArray
+  { s with pc := fun t => pc'[t]?.getD .idle, m := fun t => m'[t]?.getD 0 }""",
+    ),
+    "TicketNested": Instance(
+        "ivy_examples_ticket_nested", "ivy_examples_ticket_nested", "CONSTANT Thread = {t1,t2,t3}\nCONSTANT Nat <- Tickets", ("MutualExclusion",),
+        "s.n, [0, 1, 2].map fun t => ((s.pc t).toNat, s.m t, s.c t), s.service, s.nextTicket",
+        definitions="Tickets == 0..20", starts_apart=True, levels=12,
+        freeze="""def Action.samples : List Action :=
+  .start 3 :: [0, 1, 2].flatMap fun t => [.take t, .enter t, .nested t, .leave t]
+def freeze (s : State) : State :=
+  let pc' := ([0, 1, 2].map s.pc).toArray
+  let m' := ([0, 1, 2].map s.m).toArray
+  let c' := ([0, 1, 2].map s.c).toArray
+  { s with pc := fun t => pc'[t]?.getD .idle, m := fun t => m'[t]?.getD 0, c := fun t => c'[t]?.getD 0 }""",
+    ),
+    "AlternatingBit": Instance(
+        "ivy_examples_alternating_bit_protocol", "ivy_examples_alternating_bit_protocol",
+        "CONSTANT Value = {v1,v2,bot}\nCONSTANT Bot = bot\nCONSTANT Nat <- Places", (),
+        "(List.range 9).map s.senderArray, (List.range 9).map s.receiverArray, s.senderI, s.senderGenI, s.receiverI, "
+        "s.senderBit, s.receiverBit, s.dataChan.map (fun m => (m.value, m.bit)), s.ackChan",
+        definitions="Places == 0..8", levels=8,
+        freeze="""def Action.samples : List Action :=
+  [.generate 0, .generate 1, .sendData, .receiveAck, .receiveData, .sendAck] ++
+    (List.range 9).flatMap fun i => [.dropData i, .dropAck i]
+def freeze (s : State) : State :=
+  let sender := ((List.range 9).map s.senderArray).toArray
+  let receiver := ((List.range 9).map s.receiverArray).toArray
+  { s with senderArray := fun i => sender[i]?.getD none, receiverArray := fun i => receiver[i]?.getD none }""",
+    ),
+    "BlockingQueue": Instance(
+        "tlaplus_examples_BlockingQueue", "BlockingQueue",
+        "CONSTANT Producers = {p1,p2}\nCONSTANT Consumers = {c1,c2,c3}\nCONSTANT BufCapacity = 2", ("TypeInv",),
+        "s.producers, s.buffer, [0, 1].map s.waitingProducer, [0, 1, 2].map s.waitingConsumer",
+        starts_apart=True,
+        freeze="""def Action.samples : List Action :=
+  .start 2 3 2 :: ([0, 1].flatMap fun p => [0, 1, 2].map (.put p)) ++ [0, 1, 2].flatMap fun c => [0, 1].map (.get c)
+def freeze (s : State) : State :=
+  let producers := ([0, 1].map s.waitingProducer).toArray
+  let consumers := ([0, 1, 2].map s.waitingConsumer).toArray
+  { s with
+    waitingProducer := fun p => producers[p]?.getD false
+    waitingConsumer := fun c => consumers[c]?.getD false }""",
+    ),
+    "AtomicBakery": Instance(
+        "AtomicBakery", "AtomicBakery", "CONSTANT N = 2", ("MutualExclusion",),
+        "s.n, [0, 1].map fun p => (s.num p, s.flag p, (s.pc p).toNat, [0, 1].map (s.unread p), s.max p, s.nxt p)",
+        definitions="Start == num = [i \\in P |-> 0] /\\ flag = [i \\in P |-> FALSE] /\\ unread = [i \\in P |-> {}]"
+        " /\\ max = num /\\ nxt = [i \\in P |-> 1] /\\ pc = [i \\in P |-> \"p1\"]",
+        init="Start", starts_apart=True, levels=40,
+        freeze="""def Action.samples : List Action :=
+  .start 2 :: [0, 1].flatMap fun p =>
+    [.choose p, .readAll p, .number p, .chosen p, .enter p, .compare p, .leave p, .reset p] ++
+    [0, 1].flatMap fun i => [.read p i, .pick p i]
+def freeze (s : State) : State :=
+  let num' := ([0, 1].map s.num).toArray
+  let flag' := ([0, 1].map s.flag).toArray
+  let pc' := ([0, 1].map s.pc).toArray
+  let unread' := ([0, 1].map fun p => ([0, 1].map (s.unread p)).toArray).toArray
+  let max' := ([0, 1].map s.max).toArray
+  let nxt' := ([0, 1].map s.nxt).toArray
+  { s with
+    num := fun p => num'[p]?.getD 0
+    flag := fun p => flag'[p]?.getD false
+    pc := fun p => pc'[p]?.getD .p1
+    unread := fun p i => (unread'[p]?.bind (·[i]?)).getD false
+    max := fun p => max'[p]?.getD 0
+    nxt := fun p => nxt'[p]?.getD 0 }""",
+    ),
 }
 
 
@@ -218,10 +312,7 @@ def tlc_levels(name: str, source: Path, jar: Path, scratch: Path) -> list[int]:
     instance = INSTANCES[name]
     folder = scratch / name
     shutil.copytree(source / "source" / instance.folder, folder)
-    module = folder / f"{instance.module}.tla"
-    text = module.read_text(errors="ignore")
-    text = re.sub(r"(EXTENDS[^\n]*?),\s*TLAPS", r"\1", text)
-    module.write_text(re.sub(r"EXTENDS\s+TLAPS\s*\n", "", text))
+    (folder / "TLAPS.tla").write_text(PROVERS)
     bound = f'Bound == TLCGet("level") <= {instance.levels}' if instance.levels else ""
     (folder / "Count.tla").write_text(f"""---- MODULE Count ----
 EXTENDS {instance.module}, TLC, Integers, Sequences

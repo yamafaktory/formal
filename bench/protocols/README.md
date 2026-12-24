@@ -4,7 +4,7 @@
 and systems, with the theorems they must satisfy. This folder holds Lean models of ten smaller ones and
 of four larger ones: [etcd's full Raft](#the-full-raft-of-etcd), [HashiCorp's](#hashicorps-raft),
 [Ivy's TLB shootdown](#ivys-tlb-shootdown) and [the hash table of TLC](#the-hash-table-of-tlc). It also holds what **formal** proves about each one, alone and with
-an agent.
+an agent. [Seven more small ones](#seven-more-small-ones) have a result for **formal** alone.
 
 ## Results of the ten
 
@@ -76,10 +76,40 @@ For each one, the agent proved a stronger invariant that the property does not s
 
 These need richer clauses, or an agent.
 
+## Seven more small ones
+
+These follow seven small state machines that the ten leave out. No agent tried them yet, so the table holds only what **formal**
+3.21.0 proves alone. The time is one `formal check` with an empty cache, on the same laptop.
+
+| Specification | What it is | Alone | Time | What stays open |
+|---|---|---|---|---|
+| Peterson | Peterson's lock for two processes | 3 of 3 | 28 s | |
+| SimpleMutex | the first half of that lock, without the turn | 2 of 3 | 5 s | `preserved`: a step keeps the invariant from any state, not only from a reached one |
+| Ticket | a lock that hands out tickets | 1 of 2 | 246 s | each waiting thread enters |
+| TicketNested | the same, with work inside the critical section | 0 of 2 | 305 s | both |
+| AlternatingBit | the alternating bit protocol | 0 of 2 | 34 s | both |
+| BlockingQueue | a bounded queue between producers and consumers | 0 of 1 | 14 s | no deadlock |
+| AtomicBakery | Lamport's bakery with atomic reads | 0 of 1 | 115 s | mutual exclusion |
+| **All** | | **6 of 14** | | |
+
+- **formal** changed on two of these models. Version 3.19.6 proved 2 of the 14, both in `SimpleMutex`. `Peterson` led to the proof from
+  a list of all states in 3.20.0, and `Ticket` to the comparisons of two numbers in 3.21.0. So these rows say less about models that
+  **formal** has not met.
+- The 14 properties stand for 12 theorems. `Peterson` splits its liveness theorem in two. **formal** adds a property to `SimpleMutex`,
+  that its invariant holds in each reached state. Counted by theorem, **formal** proves 4 of 12 alone, and 3.19.6 proved 1.
+- `Ticket`, `TicketNested`, `BlockingQueue` and `AtomicBakery` hold for any number of threads. `SimpleMutex` and `Peterson` have two
+  processes, as in the originals.
+- In `Peterson`, `second_enters` waits on the state of the first process. The original writes `pc[0]` in `Wait(i)`, so its second
+  liveness goal says that too.
+- `AtomicBakery` starts `unread`, `max` and `nxt` at fixed values, where the original allows any. Each process writes them before it
+  reads them.
+- `BlockingQueue` covers the first of its five theorems. The other four are about two refinements of it.
+- `AtomicBakery` covers one of the two versions of that file.
+
 ## The same states as TLC
 
 TLC counts the states that it reaches at each depth. `protocols_tlc.py` counts them for the Lean
-model on the same small instance, and compares the two lists. They agree on all ten specifications:
+model on the same small instance, and compares the two lists. They agree on all of these:
 
 | Specification | Instance | States |
 |---|---|---|
@@ -93,6 +123,13 @@ model on the same small instance, and compares the two lists. They agree on all 
 | GermanData | 2 nodes, 2 values | 3,390 |
 | Bosco | 4 processes, 1 faulty, the first 3 levels | 2,984 |
 | Sailfish | 4 nodes, 3 rounds, 1 Byzantine node | 6,994 |
+| SimpleMutex | 2 processes | 12 |
+| Peterson | 2 processes | 58 |
+| Ticket | 3 threads, the first 12 levels | 188 |
+| TicketNested | 3 threads, the first 12 levels | 176 |
+| AlternatingBit | 2 values, the first 8 levels | 1,302 |
+| BlockingQueue | 2 producers, 3 consumers, 2 places | 102 |
+| AtomicBakery | 2 processes, the first 40 levels | 598 |
 
 A `Small` file holds the model with finite types, for this count alone. Its `step` has the text of
 the general model, with one exception. The small `Sailfish` leaves out the check of the assumptions
@@ -117,7 +154,7 @@ uv run bench/protocols_tlc.py <TLAPS-Bench> <tla2tools.jar> --lean <lean of the 
 To check the assumptions of `Sailfish`, give Lean the model and then the proof:
 `cat bench/protocols/Sailfish.lean bench/protocols/SailfishQuorums.lean | lean --stdin`.
 
-Without `--only`, `kept` also covers `EtcdRaftFull`, `HashicorpRaft`, `IvyTlb` and `OpenAddressing`, and `alone` and `agent` do not. `kept` fails when a
+Without `--only`, `kept` also covers `EtcdRaftFull`, `HashicorpRaft`, `IvyTlb` and `OpenAddressing`, and `alone` and `agent` do not. The seven more small ones run only when `--only` names them. `kept` fails when a
 property has no proof left. Each record names the version of **formal**, the version
 of Claude Code and the commit. The records behind the table do not, because the script did not write
 them yet. `agent` starts Claude Code with your login and costs money or usage. It runs in the sandbox that
@@ -347,6 +384,16 @@ The models of the ten specifications follow these files of TLAPS-Bench, all unde
 - The other nine come from the [TLA+ Examples](https://github.com/tlaplus/Examples), Copyright (c)
   2016 The TLA+ project and other contributors. Igor Konnov, Thanh Hai Tran and Josef Widder wrote
   `bosco.tla`. Giuliano Losa wrote `Sailfish.tla`.
+
+The seven more small ones follow these files. We rewrote each one in Lean:
+
+- `SimpleMutex.tla`, `Peterson.tla` and `AtomicBakery.tla` come from the examples of the
+  [TLA+ Proof System](https://github.com/tlaplus/tlapm), Copyright (c) 2008 INRIA and Microsoft Corporation and (c) 2023 Linux
+  Foundation, under the BSD 2-Clause licence, in `LICENSE-BSD-2-Clause`.
+- `ivy_examples_ticket.tla`, `ivy_examples_ticket_nested.tla` and `ivy_examples_alternating_bit_protocol.tla` translate examples of
+  [Ivy](https://github.com/kenmcmil/ivy), Copyright (c) Microsoft Corporation, under the MIT licence, in `LICENSE`.
+- `BlockingQueue.tla` comes from [lemmy/BlockingQueue](https://github.com/lemmy/BlockingQueue), Copyright (c) 2020 Markus A. Kuppe,
+  under the MIT licence, in `LICENSE`.
 
 `EtcdRaftFull.lean` follows a larger one, `etcd_raft.tla`. We rewrote it in Lean and changed what
 the section on the model lists. The original is Copyright 2024 The etcd Authors, under the Apache
