@@ -131,15 +131,16 @@ fn listed<V: Verifier>(
     Some((ranking, timeout))
 }
 
-/// Prove each of `ids` that says of each thread that it is served, from the guesses of a search on a
-/// small instance and the facts `learned` about the reachable states.
+/// Prove each of `ids` that says of each thread that it is served and that is not in `proved`, from
+/// the guesses of a search on a small instance and the facts `learned` about the reachable states.
 fn by_help<V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
     spec: &LeanSpec,
     ids: &[&String],
+    proved: &mut Vec<Outcome>,
     learned: &[String],
-) -> Vec<Outcome> {
+) {
     let prove = |id: &str| {
         let file = spec.helping(id)?;
         let key = versioned(spec, "helped", &file);
@@ -156,7 +157,12 @@ fn by_help<V: Verifier>(
             Tried::Open | Tried::Unanswered => None,
         }
     };
-    ids.iter().filter_map(|id| prove(id)).collect()
+    let found: Vec<Outcome> = ids
+        .iter()
+        .filter(|id| proved.iter().all(|outcome| outcome.id != ***id))
+        .filter_map(|id| prove(id))
+        .collect();
+    proved.extend(found);
 }
 
 impl Session {
@@ -265,11 +271,7 @@ impl Session {
         self.bounded
             .retain(|bound| !self.refuted.iter().any(|refuted| refuted.id == bound.id));
         proved.extend(closed);
-        let unserved: Vec<&String> = waiting
-            .into_iter()
-            .filter(|id| proved.iter().all(|outcome| outcome.id != **id))
-            .collect();
-        proved.extend(by_help(checker, cache, spec, &unserved, &self.learned));
+        by_help(checker, cache, spec, &waiting, &mut proved, &self.learned);
         self.accept(checker, cache, &proved);
         proved
     }
