@@ -382,8 +382,7 @@ pub fn suggested_tactic(output: &str) -> Option<String> {
         // that way would eat a trailing n from `exact Nat.le_refl n`.
         let tactic = pystr::splitlines(&found[1])
             .first()
-            .map(|first| first.trim().trim_matches('"').trim().to_string())
-            .unwrap_or_default();
+            .map_or_default(|first| first.trim().trim_matches('"').trim().to_string());
         if !tactic.is_empty() {
             return Some(tactic);
         }

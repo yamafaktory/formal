@@ -190,11 +190,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install 1.95 --profile minimal
+      - run: rustup toolchain install 1.101 --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-      - run: cargo +1.95 check --workspace --all-targets --locked
+      - run: cargo +1.101 check --workspace --all-targets --locked
 
   musl:
     strategy:

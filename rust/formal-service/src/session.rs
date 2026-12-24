@@ -258,8 +258,7 @@ pub fn rejection(error: &LeanError, source: &str, text: &str, spec: &Path) -> St
     let hint = Table::shipped()
         .ok()
         .and_then(|table| table.spec_hint_for(&error.data))
-        .map(|hint| format!("\nhint: {hint}"))
-        .unwrap_or_default();
+        .map_or_default(|hint| format!("\nhint: {hint}"));
     format!("Lean rejected the spec: {place}\n{what}{hint}")
 }
 
@@ -2864,9 +2863,7 @@ fn separate<V: Verifier>(
     let by_lean = separation
         .as_ref()
         .is_none_or(|result| result.success || lean_answered(result));
-    let said = separation
-        .map(|result| result.printed())
-        .unwrap_or_default();
+    let said = separation.map_or_default(|result| result.printed());
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
     answered
         .iter()

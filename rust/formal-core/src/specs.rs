@@ -360,12 +360,10 @@ fn read(path: &Path) -> Result<Vec<Value>, SpecError> {
     if version.is_some_and(|v| v.as_u64() != Some(SPEC_VERSION)) {
         return Err(SpecError::Version {
             path: path.to_path_buf(),
-            found: version
-                .map(|v| {
-                    v.as_str()
-                        .map_or_else(|| v.to_string(), ToString::to_string)
-                })
-                .unwrap_or_default(),
+            found: version.map_or_default(|v| {
+                v.as_str()
+                    .map_or_else(|| v.to_string(), ToString::to_string)
+            }),
         });
     }
 
@@ -438,13 +436,12 @@ fn strings(entry: &Object, name: &str) -> Vec<String> {
     entry
         .get(name)
         .and_then(Value::as_array)
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .filter_map(|item| item.as_str().map(ToString::to_string))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// Read Lean proofs from disk so a caller need not marshal them into JSON.

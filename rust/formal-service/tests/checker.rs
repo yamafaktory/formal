@@ -942,6 +942,31 @@ mod induction {
     }
 
     #[test]
+    fn the_history_invariants_that_timed_out_get_one_more_try() {
+        let histories = Shared::from(0);
+        let fake = scripted(|code| {
+            if code.contains("#formal_history") {
+                *histories.lock() += 1;
+                says("formal-learned s.n = 1\n")
+            } else if code.contains("FormalLearn.lang") {
+                says("")
+            } else {
+                fail("timeout", 0, 0, "noise")
+            }
+        });
+        let checker = Checker::new(&fake, table());
+        for (kind, asked) in [
+            (Clauses::Existential, 1),
+            (Clauses::Existential, 2),
+            (Clauses::Comparing, 2),
+        ] {
+            let settled = checker.learned(&spec(), &["b"], kind);
+            assert_eq!((settled.found, settled.by_lean), (Vec::new(), false));
+            assert_eq!(*histories.lock(), asked, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn an_invariant_the_search_refutes_is_never_proved_by_the_learner_beside_it() {
         let dir = TempDir::new().expect("a temporary directory");
         let cache = formal_service::cache::ProofCache::new(

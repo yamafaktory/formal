@@ -15,7 +15,7 @@ an agent. [Seven more small ones](#seven-more-small-ones) come after them.
 | SimpleAllocator | resource allocator | 1 of 1 | 2 s | not needed | |  |
 | Ewd840 | termination detection on a ring | 1 of 1 | 14 s | not needed | |  |
 | CigaretteSmokers | cigarette smokers | 2 of 2 | 8 s | not needed | |  |
-| LamportMutex | Lamport's distributed lock | 0 of 2 | 725 s | 2 of 2 | 410 s | $0.62 |
+| LamportMutex | Lamport's distributed lock | 0 of 2 | 413 s | 2 of 2 | 410 s | $0.62 |
 | TwoPhase | two-phase commit | 1 of 1 | 18 s | not needed | |  |
 | GermanData | cache coherence | 1 of 5 | 223 s | 5 of 5 | 337 s | $0.38 |
 | Bosco | Byzantine consensus in one step | 0 of 3 | 70 s | 3 of 3 | 158 s | $0.29 |
@@ -26,7 +26,7 @@ an agent. [Seven more small ones](#seven-more-small-ones) come after them.
 | **All** | | **11 of 24** | | **24 of 24** | 27 min 24 s | $2.41 |
 
 - **Alone** is one `formal check` with an empty cache, on an Intel i9-13900H laptop with **formal** 3.25.0 and
-  Lean 4.37.0. Two checks ran at the same time.
+  Lean 4.37.0. Two checks ran at the same time. The time of `LamportMutex` is from 3.25.1, and that check ran alone.
 - **With an agent** is one run of Claude Code with `claude-opus-5-6`, for each specification that
   **formal** left open. The agent got the model and **formal**, and had 40 minutes. It never got the TLA+
   files or the proofs that exist for some of them.

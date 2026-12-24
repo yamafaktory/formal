@@ -7,8 +7,8 @@ authors = ["Davy Duperron <yamafaktory@gmail.com>"]
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/yamafaktory/formal"
-rust-version = "1.95"
-version = "3.25.0"
+rust-version = "1.101"
+version = "3.25.1"
 
 [workspace.dependencies]
 axum = "0.8.9"
@@ -44,3 +44,4 @@ pedantic = { level = "deny", priority = -1 }
 
 [profile.release]
 strip = true
+trim-paths = "object"

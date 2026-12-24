@@ -1217,8 +1217,7 @@ pub fn read_ranking(id: &str, printed: &[&str]) -> Option<Ranking> {
     let ranking = Ranking {
         entries: lines()
             .find_map(|line| line.strip_prefix(&ranked))
-            .map(parts)
-            .unwrap_or_default(),
+            .map_or_default(parts),
         broken: lines()
             .filter_map(|line| line.strip_prefix(&broken)?.trim_end().split_once('\u{1f}'))
             .map(|(name, trace)| (name.to_string(), trace.to_string()))
@@ -3207,9 +3206,8 @@ impl LeanSpec {
             .cloned()
             .chain(std::iter::once((path.to_path_buf(), blank.clone())))
             .collect();
-        let tail = running
-            .map(|machine| format!("\n{}\n", machine.definitions(&namespace)))
-            .unwrap_or_default();
+        let tail =
+            running.map_or_default(|machine| format!("\n{}\n", machine.definitions(&namespace)));
         let source = source(blank, &imported) + &tail;
         let mut definitions: Vec<String> = defined
             .iter()
@@ -4686,34 +4684,32 @@ impl LeanSpec {
     /// reachability property.
     #[must_use]
     pub fn explorable(&self) -> Vec<String> {
-        self.explored()
-            .map(|(machine, _)| {
-                let namespace = &self.namespace;
-                machine
-                    .invariants
-                    .iter()
-                    .map(|invariant| format!("{namespace}.{invariant}.{ALWAYS}"))
-                    .chain(
-                        machine
-                            .liveness
-                            .iter()
-                            .map(|liveness| format!("{namespace}.{}", liveness.name)),
-                    )
-                    .chain(
-                        machine
-                            .reachable
-                            .iter()
-                            .map(|(name, _)| format!("{namespace}.{name}")),
-                    )
-                    .chain(
-                        machine
-                            .stable
-                            .iter()
-                            .map(|stable| format!("{namespace}.{}", stable.name)),
-                    )
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.explored().map_or_default(|(machine, _)| {
+            let namespace = &self.namespace;
+            machine
+                .invariants
+                .iter()
+                .map(|invariant| format!("{namespace}.{invariant}.{ALWAYS}"))
+                .chain(
+                    machine
+                        .liveness
+                        .iter()
+                        .map(|liveness| format!("{namespace}.{}", liveness.name)),
+                )
+                .chain(
+                    machine
+                        .reachable
+                        .iter()
+                        .map(|(name, _)| format!("{namespace}.{name}")),
+                )
+                .chain(
+                    machine
+                        .stable
+                        .iter()
+                        .map(|stable| format!("{namespace}.{}", stable.name)),
+                )
+                .collect()
+        })
     }
 
     /// What the idle actions answer for: `<namespace>.step`, on a machine with an `init`
@@ -4922,8 +4918,7 @@ impl LeanSpec {
         let invariants: Vec<&str> = ids.iter().filter_map(|id| self.invariant_of(id)).collect();
         let line = self
             .explored()
-            .map(|(_, actions)| self.induction_of(actions, &invariants, &ids.join(",")))
-            .unwrap_or_default();
+            .map_or_default(|(_, actions)| self.induction_of(actions, &invariants, &ids.join(",")));
         lean_spec_search_key(
             &self.key_source(),
             &format!(
@@ -8477,7 +8472,7 @@ mod tests {
             matches!(refused, Err(SpecError::UnregisteredProperty { .. })),
             "{refused:?}"
         );
-        let said = refused.err().map(|e| e.to_string()).unwrap_or_default();
+        let said = refused.err().map_or_default(|e| e.to_string());
         assert!(said.contains("at the start of a line"), "{said}");
     }
 
@@ -9602,7 +9597,7 @@ mod tests {
             spec.definitions
         );
         let refused = parse("namespace Bad\n\nabbrev p : Prop := \"yes\" = \"yes\"\n\nend Bad\n");
-        let said = refused.err().map(|e| e.to_string()).unwrap_or_default();
+        let said = refused.err().map_or_default(|e| e.to_string());
         assert!(said.contains("\"yes\" = \"yes\""), "{said}");
     }
 

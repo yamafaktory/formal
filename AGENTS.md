@@ -617,7 +617,13 @@ machines that stay open would otherwise pay a minute for them. `Clauses::Equal` 
 `s.src v0 = v1` for a sort that the spec never orders, the constants and the comparisons of two numbers. It reads the length of a list as a
 number, when the spec compares it with one, and adds `∃ w, w < s.n ∧ s.f w = false`. It also takes longer runs, chooses on 4 nodes too, and
 leaves out each field of the state that the choice does not need (`fewest`), because Lean runs out of time on the facts about such a field.
-`fewest` tries that also when the choice from all facts fails, and starts no new attempt after 35 seconds, because the stage prints only at its end.
+`fewest` tries that also when the choice from all facts does not settle in time, and starts no new attempt after 35 seconds, because the stage prints only at its end.
+`choose` and `widen` drop each fact that a step breaks while all the others hold (`lost`), because no proof can keep such a
+fact. When the property itself breaks like that, they return nothing at once, because Lean would
+otherwise spend its time limit on facts that prove nothing. A state can hold a number outside the small instance, and there it breaks a fact
+that seems to hold. So before they return nothing, they start again and look at such a state in an instance of 12 values (`outright`). The
+quick look comes first, because it often chooses fewer facts. `formal_draw` lists the values of a type with several constructors too, also when
+these take arguments. Without it the native program does not compile, and each stage runs out of time in the interpreter.
 Every file of the learner holds a copy of the spec where each `def` is an `abbrev` (`softened`). The text of formal's own library stays as it
 is there, because its proofs fail with `abbrev`, and the native program then does not compile. `Draw.keep` puts each
 function of a state behind a table. Without it, a lookup runs every step that led to the state. Keep the pairs in `Draw.tables`: Lean
@@ -627,7 +633,8 @@ also behind an abbreviation or a structure, and then takes a sample of its value
 `formal_some`. When nothing proves a condition within the first minute, the learner tries once more
 with each condition as a plain invariant. In each stage, the learner first takes all invariants together, and then each
 open one alone. The runs for one invariant go side by side on the lanes, because none of them needs another. One lane stays free for the search beside it. A run that gets no answer beside others gets one more alone, and only
-that one goes into the cache. `Checker::learned` keeps the
+that one goes into the cache. The facts of `LeanSpec::history` are tried once for all kinds (`Checker::assumed`), and twice when
+Lean ran out of time on them. `Checker::learned` keeps the
 ones Lean proves together with the invariant, and `LeanSpec::with_learned` puts them in the proof
 and never in the spec. The learner
 runs as a native program when it can: `LeanSpec::program` is compiled once with Lean's `leanc`, and
@@ -779,6 +786,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
 - `bench/ic3syn/` holds the models of the 29 protocols of IC3Syn that the tests do not check. Its README says which
   ones **formal** proves alone. An agent wrote the two proofs in its `proofs/`, and `spec_sessions` checks them. Run each one again with
   `formal check` before you change that table.
+- `bench/held_out/` holds three models that were chosen before any run, to see what a change to the learner does elsewhere. Run each one
+  again with `formal check` before you change its table. For a new test on unknown models, choose new ones.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
 - `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py` tests the scripts.

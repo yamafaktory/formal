@@ -228,8 +228,7 @@ mod tests {
                 .rows
                 .iter()
                 .find(|(name, _)| name == wanted)
-                .map(|(_, value)| value.clone())
-                .unwrap_or_default()
+                .map_or_default(|(_, value)| value.clone())
         };
         assert_eq!(by_name("home"), "/srv/formal");
         assert_eq!(by_name("lean sandbox"), "off (FORMAL_SANDBOX)");
@@ -309,8 +308,7 @@ mod tests {
                 .rows
                 .into_iter()
                 .find(|(name, _)| name == "lean toolchain")
-                .map(|(_, value)| value)
-                .unwrap_or_default()
+                .map_or_default(|(_, value)| value)
         };
         let shipped = crate::setup::TOOLCHAIN.trim();
         assert_eq!(row(shipped), shipped);

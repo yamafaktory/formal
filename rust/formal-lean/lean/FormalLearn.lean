@@ -429,31 +429,44 @@ elab "formal_draw " t:ident : term => do
       elabTerm (← `(drawn $(all[0]) [$(all.extract 1 all.size),*])) (some type)
     else throwError "an empty type"
   else
-    let [ctor] := ctors | throwError "several constructors that take arguments"
-    let types ← forallTelescope (← inferType (mkConst ctor.name)) fun xs _ =>
-      xs.mapM fun x => inferType x
-    let mut made : TSyntax `term ← `($(mkIdent ctor.name))
-    let mut rest : TSyntax `term ← `(i)
-    let mut total : TSyntax `term ← `(1)
-    for ty in types do
-      let ty ← exprToSyntax ty
-      made ← `($made (Draw.nth ($rest % Draw.count $ty)))
-      rest ← `($rest / Draw.count $ty)
-      total ← `($total * Draw.count $ty)
-    let fields := (List.range types.size).toArray.map fun j => mkIdent (.mkSimple s!"x{j}")
-    let one (j : Nat) : TermElabM (TSyntax `term) := do
-      let args ← fields.mapIdxM fun at_ x =>
-        if at_ == j then `(Draw.vary (i / $(quote types.size)) $x) else `($x)
-      `($(mkIdent ctor.name) $args*)
-    let mut varied ← one 0
-    for j in List.range types.size do
-      let here ← one j
-      varied ← `(if i % $(quote types.size) == $(quote j) then $here else $varied)
-    let parts ← fields.mapM fun x => `((Draw.tables $x).1)
-    let kept ← `(($(mkIdent ctor.name) $parts*, ()))
-    let body ← `(Draw.mk $total (fun i => $made)
-      (fun i s => match s with | $(mkIdent ctor.name) $fields* => $varied)
-      (fun s => match s with | $(mkIdent ctor.name) $fields* => $kept))
+    let one := ctors.length == 1
+    let mut drawn : Option (TSyntax `term × TSyntax `term) := none
+    let mut varied : Array (TSyntax ``Parser.Term.matchAlt) := #[]
+    let mut kept : Array (TSyntax ``Parser.Term.matchAlt) := #[]
+    for ctor in ctors.reverse do
+      let types ← forallTelescope (← inferType (mkConst ctor.name)) fun xs _ =>
+        xs.mapM fun x => inferType x
+      let mut value : TSyntax `term ← `($(mkIdent ctor.name))
+      let mut rest : TSyntax `term ← `(i)
+      let mut total : TSyntax `term ← `(1)
+      for ty in types do
+        let ty ← exprToSyntax ty
+        value ← `($value (Draw.nth ($rest % Draw.count $ty)))
+        rest ← `($rest / Draw.count $ty)
+        total ← `($total * Draw.count $ty)
+      drawn ← match drawn with
+        | none => pure (some (total, value))
+        | some (count, made) => pure (some (← `($total + $count),
+            ← `(if i < $total then $value else (fun i => $made) (i - $total))))
+      let fields := (List.range types.size).toArray.map fun j => mkIdent (.mkSimple s!"x{j}")
+      let ways := if one then types.size else types.size + 1
+      let mut here : TSyntax `term ← `(again (i / $(quote ways)))
+      for j in List.range types.size do
+        let args ← fields.mapIdxM fun at_ x =>
+          if at_ == j then `(Draw.vary (i / $(quote ways)) $x) else `($x)
+        here ← `(if i % $(quote ways) == $(quote j) then $(mkIdent ctor.name) $args* else $here)
+      let named := mkIdent ctor.name
+      varied := varied.push (← `(Parser.Term.matchAltExpr| | $named $fields* => $here))
+      let parts ← fields.mapM fun x => `((Draw.tables $x).1)
+      kept := kept.push
+        (← `(Parser.Term.matchAltExpr| | $named $fields* => ($named $parts*, ())))
+    let some (count, made) := drawn | throwError "an empty type"
+    let body ← `(
+      let count := $count
+      let nth := fun i => $made
+      let again := fun i => nth (i % count)
+      Draw.mk count nth (fun i s => match s with $varied:matchAlt*)
+        (fun s => match s with $kept:matchAlt*))
     elabTerm body (some type)
 
 abbrev small {n : Nat} : Draw (Fin (n + 1)) := drawn 0 ((List.finRange (n + 1)).drop 1)
@@ -827,6 +840,10 @@ def drift {σ α : Type} [BEq σ] [Draw σ] (starts : Array σ) (step : σ → �
   spread ((Array.range starts.size).zip starts) (·.flatMap fun (seed, s) =>
     if holds s then run s seed else #[])
 
+/-- The entries of `all` whose bit is set in `bits`. -/
+def marked {τ : Type} (bits : Nat) (all : Array τ) : Array τ :=
+  ((Array.range all.size).zip all).filterMap fun (i, a) => if bits.testBit i then some a else none
+
 /-- The states where each clause of `cs` holds. -/
 def Lang.where_ [Bound] {σ τ : Type} (lang : Lang σ) (cs : List Clause) (keep : Bool)
     (state : τ → σ) (all : Array τ) : Array τ :=
@@ -837,25 +854,53 @@ def Lang.where_ [Bound] {σ τ : Type} (lang : Lang σ) (cs : List Clause) (keep
   let tab := table few (all.map state)
   let held := cs.foldl (fun b c =>
     b &&& truth full tab (c.map fun (i, p) => (used.idxOf i, p))) full
-  ((Array.range all.size).zip all).filterMap fun (i, a) =>
-    if held.testBit i == keep then some a else none
+  marked (if keep then held else full ^^^ held) all
+
+/-- The size of the larger instance that `outright` looks at. -/
+def wide : Nat := 12
+
+/-- At most `most` of the states, from all over the list. -/
+def scattered {σ : Type} (states : Array σ) (most : Nat) : Array σ :=
+  let stride := states.size / most + 1
+  (Array.range most).filterMap fun i => states[i * stride]?
+
+/-- At most 20 of `states`, where each clause that is not `lost` holds. A careful look keeps only
+those where each one also holds in a larger instance. -/
+def Lang.outright {σ : Type} (lang : Lang σ) (careful : Bool) (cs : Array Clause)
+    (lost : Array Bool) (states : Array σ) : Array σ :=
+  let states := scattered states 20
+  if !careful then states else
+    let own := (List.range cs.size).filterMap fun i => if lost[i]! then none else cs[i]?
+    let _ : Bound := ⟨wide⟩
+    lang.where_ own true id states
+
+/-- The clauses in `lost`, and each one that some state of `after` breaks. -/
+def Lang.losing [Bound] {σ : Type} (lang : Lang σ) (cs : Array Clause) (lost : Array Bool)
+    (after : Array σ) : Array Bool :=
+  let full := 2 ^ after.size - 1
+  let tab := table lang after
+  lost.mapIdx fun i gone => gone || truth full tab (cs.getD i []) != full
 
 /-- Goes over the parts of a pool, and chooses clauses until no step breaks the target or a chosen
 clause. Each part comes with its states from which a step breaks the target. Says whether it got
-there, because sometimes no clause excludes a state. -/
+there, because sometimes no clause excludes a state, or the time `end_` comes first. Gives nothing
+when a step breaks the target from a state where each clause holds that a proof can keep. -/
 def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × Array σ))
-    (step : σ → α → σ) (actions : List α) (lang : Lang σ) (cs : Array Clause) (visits : Nat) :
-    List Nat × Bool := Id.run do
+    (step : σ → α → σ) (actions : List α) (lang : Lang σ) (cs : Array Clause) (visits : Nat)
+    (end_ : Nat) (careful : Bool) : IO (Option (List Nat × Bool)) := do
   let mut chosen : List Nat := []
+  let mut lost := Array.replicate cs.size false
   let mut quiet := 0
   let names := lang.names
   let atoms := lang.atoms.toArray
   for visit in [0:visits] do
-    if quiet == parts.size then return (chosen, true)
+    if quiet == parts.size then return some (chosen, true)
+    if (← IO.monoMsNow) > end_ then break
     let (states, doomed) := parts[visit % parts.size]!
     let own := chosen.map (cs.getD · [])
     let doomed := lang.where_ own true id doomed
-    let bad := if !doomed.isEmpty then doomed else spread states fun states =>
+    let hopeless := !doomed.isEmpty
+    let bad := if hopeless then doomed else spread states fun states =>
       let moved := (lang.where_ own true id states).flatMap (steps step actions)
       (lang.where_ own false (·.2) moved).map (·.1)
     quiet := if bad.isEmpty then quiet + 1 else 0
@@ -869,14 +914,21 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
       if left == 0 then break
       let mut best := (0, 0)
       for i in [0:cs.size] do
+        if lost[i]! then continue
         let hit := count (left &&& (full ^^^ held.getD i full)) bad.size
         if hit > best.2 then best := (i, hit)
-      if best.2 == 0 then return (chosen, false)
+      if best.2 == 0 then
+        let stuck := lang.outright careful cs lost (marked left bad)
+        if stuck.isEmpty then return some (chosen, false)
+        if hopeless then return none
+        lost := lang.losing cs lost (stuck.flatMap fun s => (steps step actions s).map (·.2))
+        chosen := chosen.filter (!lost[·]!)
+        break
       for i in best.1 :: lang.merged names atoms cs best.1 do
-        unless chosen.contains i do
+        unless lost[i]! || chosen.contains i do
           chosen := chosen ++ [i]
           left := left &&& held.getD i full
-  return (chosen, quiet == parts.size)
+  return some (chosen, quiet == parts.size)
 
 /-- The fields of the state that the atom names, such as `m` and `c` in `s.m v0 < s.c v0`, and its
 helper predicate when it is one. -/
@@ -890,11 +942,14 @@ def Atom.fields {σ : Type} (a : Atom σ) : List String :=
 an attempt too many would lose the clauses it has. -/
 def mostTrying : Nat := 35000
 
+/-- After how many milliseconds of the stage `widen` stops with the clauses it has. -/
+def mostWidening : Nat := 50000
+
 /-- The clauses that `widen` chooses, from as few fields of the state as it can. A fact about a
 field that the property does not need costs Lean time, and may need more such facts. -/
 def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : σ → α → σ)
     (actions : List α) (target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
-    (most visits : Nat) : IO (Array Clause × List Nat) := do
+    (most visits end_ : Nat) : IO (Array Clause × List Nat) := do
   let started ← IO.monoMsNow
   let named := lang.atoms.toArray.map (·.fields)
   let parts ← IO.lazyPure fun _ =>
@@ -902,25 +957,31 @@ def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : �
       let states := pool.extract (i * most) (i * most + most)
       (states, spread states fun states => states.filter fun s =>
         !target s || (steps step actions s).any fun (_, t) => !target t)
-  let mut best := (cs, ← IO.lazyPure fun _ => widen parts step actions lang cs visits)
+  let quick ← widen parts step actions lang cs visits end_ false
+  let careful := quick.isNone
+  let some first ← if careful then widen parts step actions lang cs visits end_ true else pure quick
+    | return (cs, [])
+  let mut best := (cs, first)
   for field in (lang.atoms.flatMap (·.fields)).eraseDups do
     if (← IO.monoMsNow) - started > mostTrying then break
     let names := fun (c : Clause) => c.any fun (i, _) => named[i]!.contains field
     let fewer := best.1.filter (!names ·)
     if fewer.size == best.1.size then continue
     if best.2.2 && !best.2.1.any (fun i => names (best.1.getD i [])) then continue
-    let less ← IO.lazyPure fun _ => widen parts step actions lang fewer visits
-    if less.2 then best := (fewer, less)
+    if let some less ← widen parts step actions lang fewer visits end_ careful then
+      if less.2 then best := (fewer, less)
   return (best.1, best.2.1)
 
 /-- The clauses that keep a step from breaking `target`, from a state where `assumed` holds. When
-`assumed` leaves out a condition of `target`, they also exclude each state where it fails. -/
-def choose [Bound] {σ α : Type} [BEq σ] [Draw σ] (all : Array σ) (step : σ → α → σ)
+`assumed` leaves out a condition of `target`, they also exclude each state where it fails. Gives
+nothing when a step breaks `target` from a state where each clause holds that a proof can keep. -/
+def chooseWith [Bound] {σ α : Type} [BEq σ] [Draw σ] (all : Array σ) (step : σ → α → σ)
     (actions : List α) (assumed target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
-    (most rounds : Nat) :
-    List Nat := Id.run do
+    (most rounds : Nat) (careful : Bool) : Option (List Nat) := Id.run do
+  let reached := all.filter assumed
   let mut chosen : List Nat := []
-  let mut pool := all.filter assumed
+  let mut lost := Array.replicate cs.size false
+  let mut pool := reached
   for pass in [0:3] do
     let taken := sample pool most
     let still := (taken.filter (!target ·)).map fun s => (s, s)
@@ -932,24 +993,46 @@ def choose [Bound] {σ α : Type} [BEq σ] [Draw σ] (all : Array σ) (step : σ
     let post := table lang after
     let pre := before.get
     let preC := cs.map (truth full pre)
-    if preC.foldl (· &&& ·) full &&& (full ^^^ pack after target) != 0 then return []
-    let mut okPre := chosen.foldl (fun b i => b &&& preC.getD i full) full
-    let mut okPost :=
-      chosen.foldl (fun b i => b &&& truth full post (cs.getD i [])) (pack after target)
+    let postC := cs.map (truth full post)
+    let kept := pack after target
+    let mut dropping := true
+    while dropping do
+      dropping := false
+      let own := (List.range cs.size).filter (!lost[·]!)
+      let standing := own.foldl (fun b i => b &&& preC[i]!) full
+      let broken := standing &&& (full ^^^ own.foldl (fun b i => b &&& postC[i]!) kept)
+      if broken == 0 then break
+      let stuck := lang.outright careful cs lost ((marked broken moved).map (·.1))
+      for s in stuck do
+        let next := (if target s then #[] else #[s]) ++ (steps step actions s).map (·.2)
+        if next.any (!target ·) then return none
+        lost := lang.losing cs lost next
+        dropping := true
+    chosen := chosen.filter (!lost[·]!)
+    let mut okPre := chosen.foldl (fun b i => b &&& preC[i]!) full
+    let mut okPost := chosen.foldl (fun b i => b &&& postC[i]!) kept
     for _ in [0:rounds] do
       let bad := okPre &&& (full ^^^ okPost)
       if bad == 0 then break
       let mut best := (0, 0)
       for i in [0:cs.size] do
-        let hit := count (bad &&& (full ^^^ preC.getD i full)) n
+        if lost[i]! then continue
+        let hit := count (bad &&& (full ^^^ preC[i]!)) n
         if hit > best.2 then best := (i, hit)
-      if best.2 == 0 then return chosen
+      if best.2 == 0 then return some chosen
       chosen := chosen ++ [best.1]
-      okPre := okPre &&& preC.getD best.1 full
-      okPost := okPost &&& truth full post (cs.getD best.1 [])
-    if pass == 2 || pool.size ≤ most then break
-    pool := lang.where_ (chosen.map (cs.getD · [])) true id pool
-  return chosen
+      okPre := okPre &&& preC[best.1]!
+      okPost := okPost &&& postC[best.1]!
+    if pass == 2 || reached.size ≤ most then break
+    pool := lang.where_ (chosen.map (cs.getD · [])) true id reached
+  return some chosen
+
+@[inherit_doc chooseWith]
+def choose [Bound] {σ α : Type} [BEq σ] [Draw σ] (all : Array σ) (step : σ → α → σ)
+    (actions : List α) (assumed target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
+    (most rounds : Nat) : List Nat :=
+  let attempt := chooseWith all step actions assumed target lang cs most rounds
+  (attempt false <|> attempt true).getD []
 
 def levels {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (init : σ) (step : σ → α → σ)
     (actions : List α) (depth budget : Nat) : Array (Array σ) := Id.run do
@@ -1064,6 +1147,7 @@ def mostSteps : Nat := 5000000
     (limits : Limits) (kind : α → Nat) (init : σ) (step : σ → α → σ) (actions : List α)
     (judged : List (String × (σ → Option (List String)))) (conditions : List String)
     (lang : Lang σ) (holes : Nat) (stage clauses : String) : IO Unit := do
+  let started ← IO.monoMsNow
   let invariants := judged.map fun (name, judge) => (name, fun s => (judge s).isNone)
   let target := fun s => invariants.all (·.2 s)
   let kept := invariants.filter (!conditions.contains ·.1)
@@ -1097,7 +1181,7 @@ def mostSteps : Nat := 5000000
           let pool := all.filter holds
           sample (pool ++ drift (sample pool 6000) step (alike kind actions) holds 6)
             (max 12000 (mostSteps / (actions.length + 1)))
-        fewest pool step actions target lang cs limits.most 400
+        fewest pool step actions target lang cs limits.most 400 (started + mostWidening)
       else IO.lazyPure fun _ =>
         (cs, choose all step actions holds target lang cs limits.most limits.rounds)
     for i in lang.mirrors cs chosen do
