@@ -76,7 +76,7 @@ What differs from Veil and Endive:
   `Nat → Nat`. `in_range` is formal's own.
 - `DieHard` states Veil's `not_solved` as the reachability property `solved`.
 - `TwoPhaseCommit` splits Veil's safety clause into three invariants.
-- `QuorumLeaderElection` and `ConsensusEpr` fix 3 nodes, and a quorum is a list of distinct
+- `QuorumLeaderElection`, `ConsensusEpr`, `SimpleElection` and `ConsensusForall` fix 3 nodes, and a quorum is a list of distinct
   nodes that holds more than half of them. In Endive the nodes and, for `consensus_epr`, the
   quorums are constants of the model's configuration.
 - `ShardedKv` starts with node `k` owning key `k`. Endive starts from any ownership in which

@@ -732,6 +732,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   and only `kept` includes them without `--only`. `bench/protocols_raft_tlc.py` and `bench/protocols_hashicorp_tlc.py` compare the two
   Raft models with TLC. `bench/protocols_tlc.py` compares the others, through a `<Name>Small.lean` when there is one.
   `uv run bench/protocols.py kept` must prove all 45 properties after any change there.
+- `bench/ic3syn/` holds the models of the 29 protocols of IC3Syn that the tests do not check. Its README says which
+  ones **formal** proves alone. Run each one again with `formal check` before you change that table.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
 - `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py` tests the scripts.

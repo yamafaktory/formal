@@ -294,6 +294,10 @@ an agent.
 compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` that of HashiCorp's.
 `protocols_tlc.py` compares the other models, Ivy's included.
 
+## The protocols of IC3Syn
+
+[`ic3syn/`](ic3syn/README.md) holds models of 29 distributed protocols, and says which ones **formal** proves alone.
+
 ## The script's own tests
 
 ```sh
