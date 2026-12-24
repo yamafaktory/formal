@@ -3771,6 +3771,73 @@ mod tests {
         );
     }
 
+    #[derive(Default)]
+    struct Overlapping {
+        running: std::sync::atomic::AtomicUsize,
+        met: std::sync::atomic::AtomicBool,
+    }
+
+    impl Verifier for Overlapping {
+        fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self.running.fetch_add(1, SeqCst) > 0 {
+                self.met.store(true, SeqCst);
+            }
+            let started = Instant::now();
+            while !self.met.load(SeqCst) && started.elapsed() < Duration::from_millis(200) {
+                thread::yield_now();
+            }
+            self.running.fetch_sub(1, SeqCst);
+            LeanResult::default()
+        }
+
+        fn verify_batch(
+            &self,
+            _entries: &mut [formal_lean::verifier::BatchEntry],
+            _timeout: Option<Duration>,
+        ) -> Option<Vec<(String, LeanResult)>> {
+            None
+        }
+
+        fn recheck(
+            &self,
+            result: LeanResult,
+            _lean_code: &str,
+            _spec: Option<(&str, &[&str])>,
+            _timeout: Option<Duration>,
+        ) -> LeanResult {
+            result
+        }
+
+        fn recheck_batch(
+            &self,
+            results: Vec<(String, LeanResult)>,
+            _timeout: Option<Duration>,
+        ) -> Vec<(String, LeanResult)> {
+            results
+        }
+
+        fn lanes(&self) -> usize {
+            2
+        }
+    }
+
+    #[test]
+    fn open_invariants_are_learned_side_by_side() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (spec, cache) = machine(&dir);
+        let met = |open: &[&str]| {
+            let overlapping = Overlapping::default();
+            let checker = Checker::new(&overlapping, table());
+            let budget = Duration::from_mins(1);
+            let found = learning(&checker, &cache, &spec, open, open, &[], budget);
+            assert_eq!(found.waiting, open);
+            overlapping.met.into_inner()
+        };
+        assert!(met(&["a", "b"]));
+        assert!(!met(&["a"]));
+    }
+
     #[test]
     fn a_search_stops_once_what_was_learned_settles_it() {
         let (stopped, learned, _) = beside(
