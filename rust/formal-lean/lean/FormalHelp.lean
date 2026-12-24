@@ -1,4 +1,4 @@
-import Lean
+import FormalLearn
 
 namespace FormalHelp
 open Lean Meta Elab Term
@@ -77,12 +77,6 @@ elab "formal_words " state:ident : term => do
         fun s t u => $projection s u == $right) :: $atoms)
   elabTerm (← `(({ numbers := $numbers, atoms := $atoms, own := $own } : Words $state))) none
 
-/-- A step of the small instance: the state before it, its thread, and the values after it. -/
-structure Move where
-  before : Nat
-  thread : Nat
-  after : Nat
-
 structure Found where
   helper : List String
   measure : List String
@@ -98,8 +92,13 @@ private def raises : List (Nat × Nat) → Bool
 /-- The pairs of a helper and a measure that meet each condition of `Temporal.leadsTo_of_helper` on
 the states of a small instance with `n` threads, the shortest measures first. -/
 def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step : σ → α → σ)
-    (actions : List (Nat × α)) (within p q : σ → Bool) (most : Nat) : List Found := Id.run do
+    (actions : List α) (group : Nat → α → Bool) (p q : σ → Bool) (most : Nat) :
+    List Found := Id.run do
   let us := List.range n
+  let actions := actions.flatMap fun a =>
+    match us.filter (group · a) with
+    | [] => [(n, a)]
+    | owners => owners.map (·, a)
   let key := fun (s : σ) =>
     (words.numbers.map fun (_, f) => us.map (f s)) ++ (words.own.map fun (_, f) => us.map (f s)) ++
       (words.atoms.map fun (_, f) => us.flatMap fun t => us.map fun u => if f s t u then 1 else 0)
@@ -118,7 +117,7 @@ def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step
       let k := key next
       if k == key s then continue
       if p s && !q s then moves := moves.push (at_, u, next)
-      if within next && !seen.contains k then
+      unless seen.contains k do
         seen := seen.insert k all.size
         all := all.push next
     at_ := at_ + 1
@@ -174,5 +173,9 @@ def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step
     unless out.isEmpty do return out
     level := next
   return out
+
+def report (mark id : String) (found : List Found) : String :=
+  "\n".intercalate <| found.map fun f =>
+    s!"{mark} {id} {" ∧ ".intercalate f.helper}\x1f{"\x1f".intercalate f.measure}"
 
 end FormalHelp

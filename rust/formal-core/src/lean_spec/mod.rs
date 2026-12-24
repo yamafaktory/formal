@@ -5,6 +5,7 @@ mod compare;
 mod compose;
 mod draw;
 mod explore;
+mod helped;
 mod imports;
 mod induction;
 mod keys;
@@ -62,6 +63,11 @@ pub use explore::{
     Explored,
     WALK_SOURCE,
     read_exploration,
+};
+pub use helped::{
+    Helped,
+    Served,
+    read_helped,
 };
 use imports::{
     LIBRARY_PATH,

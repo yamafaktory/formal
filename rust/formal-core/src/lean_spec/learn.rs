@@ -148,7 +148,11 @@ impl LeanSpec {
         Some(format!("{}\n", lines.join("\n")))
     }
 
-    fn instance(&self, size: Option<u32>, module: &str) -> Option<(Vec<String>, String)> {
+    pub(super) fn instance(
+        &self,
+        size: Option<u32>,
+        module: &str,
+    ) -> Option<(Vec<String>, String)> {
         let namespace = &self.namespace;
         let machine = self.machine.as_ref()?;
         let declared = machine.action.as_ref()?;

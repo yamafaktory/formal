@@ -72,7 +72,7 @@ fn unaudited_error() -> LeanError {
     }
 }
 
-pub(crate) const COMPILED: [&str; 9] = [
+pub(crate) const COMPILED: [&str; 10] = [
     "FormalFinite",
     "FormalLearnLang",
     "FormalLearnDraw",
@@ -81,10 +81,11 @@ pub(crate) const COMPILED: [&str; 9] = [
     "FormalLearnChoose",
     "FormalLearnHistory",
     "FormalLearn",
+    "FormalHelp",
     "FormalWalk",
 ];
 
-pub(crate) const MODULES: [(&str, &str); 16] = [
+pub(crate) const MODULES: [(&str, &str); 17] = [
     (MODULE, MODULE_SOURCE),
     (CHECK_MODULE, CHECK_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),
@@ -116,6 +117,7 @@ pub(crate) const MODULES: [(&str, &str); 16] = [
         include_str!("../lean/FormalLearnHistory.lean"),
     ),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
+    ("FormalHelp", include_str!("../lean/FormalHelp.lean")),
     ("FormalWalk", formal_core::lean_spec::WALK_SOURCE),
     ("FormalTrace", formal_core::lean_spec::TRACE_SOURCE),
     ("FormalSearch", formal_core::lean_spec::AID_SOURCE),
