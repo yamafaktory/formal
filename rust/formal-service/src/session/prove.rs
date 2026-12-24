@@ -6,6 +6,7 @@ use std::{
 };
 
 use formal_core::lean_spec::{
+    Helped,
     LeanSpec,
     RANKED_STATES,
     Ranking,
@@ -50,6 +51,15 @@ const CONDITION_LIMIT: Duration = Duration::from_secs(8);
 
 /// How long the walk that lists the states of a small machine may take.
 const LISTING_LIMIT: Duration = Duration::from_mins(2);
+
+/// How long the search for a helper and a measure may take.
+const HELPED_LIMIT: Duration = Duration::from_mins(1);
+
+/// How long the check of a proof from a helper and a measure may take.
+const HELPED_CHECK_LIMIT: Duration = Duration::from_mins(2);
+
+/// How many guesses of that search get a proof.
+const GUESSES: usize = 3;
 
 /// How long that walk may take past the depth of an earlier walk, when the machine may be infinite.
 const DEEPER_LIMIT: Duration = Duration::from_secs(10);
@@ -119,6 +129,34 @@ fn listed<V: Verifier>(
         .saturating_add(RANKED_CHECK_PER_PAIR.saturating_mul(ranking.pairs()))
         .clamp(AUTO_TACTIC_TIMEOUT, RANKED_CHECK_LIMIT);
     Some((ranking, timeout))
+}
+
+/// Prove each of `ids` that says of each thread that it is served, from the guesses of a search on a
+/// small instance and the facts `learned` about the reachable states.
+fn by_help<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    ids: &[&String],
+    learned: &[String],
+) -> Vec<Outcome> {
+    let prove = |id: &str| {
+        let file = spec.helping(id)?;
+        let key = versioned(spec, "helped", &file);
+        let helped: Helped = remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT))?;
+        let attempts: Vec<Attempt> = helped
+            .found
+            .iter()
+            .take(GUESSES)
+            .filter_map(|guess| spec.helped_proof(id, &helped, guess, learned))
+            .map(|proof| (proof, HELPED_CHECK_LIMIT))
+            .collect();
+        match by_attempts(checker, cache, spec, id, &attempts, true) {
+            Tried::Proved(outcome) => Some(*outcome),
+            Tried::Open | Tried::Unanswered => None,
+        }
+    };
+    ids.iter().filter_map(|id| prove(id)).collect()
 }
 
 impl Session {
@@ -227,6 +265,11 @@ impl Session {
         self.bounded
             .retain(|bound| !self.refuted.iter().any(|refuted| refuted.id == bound.id));
         proved.extend(closed);
+        let unserved: Vec<&String> = waiting
+            .into_iter()
+            .filter(|id| proved.iter().all(|outcome| outcome.id != **id))
+            .collect();
+        proved.extend(by_help(checker, cache, spec, &unserved, &self.learned));
         self.accept(checker, cache, &proved);
         proved
     }

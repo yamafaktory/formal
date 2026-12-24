@@ -21,6 +21,12 @@ const HELP_MARK: &str = "formal-helped";
 
 const HELPED: &str = include_str!("../../lean/Helped.lean");
 
+/// Closes one case of a step: it follows the step, splits its guards and leaves the rest to `grind`.
+const OBLIGATION: &str = "first
+    | (simp only [step] at *; split <;> grind (branches := 20))
+    | (simp only [step] at *; grind (branches := 20))
+    | grind (branches := 20)";
+
 const THREADS: u32 = 3;
 
 const HELPED_STATES: u32 = 1_000;
@@ -316,10 +322,6 @@ def formal_helper (t : Nat) (s : {state}) (u : Nat) : Prop := {helper}
 open Temporal Classical in
 noncomputable def formal_rank (t : Nat) (s : {state}) : {kind} := {rank}
 
-macro \"formal_obligation\" : tactic => `(tactic| first
-  | (simp only [step] at *; split <;> grind (branches := 20))
-  | (simp only [step] at *; grind (branches := 20))
-  | grind (branches := 20))
 {fixed}
 theorem formal_from {{{size} : Nat}} : Temporal.always {start} step (fun s => ∃ actions : List {action}, s = actions.foldl step init) :=
   Temporal.always_of_inductive (by first | exact ⟨[], rfl⟩{starts})
@@ -338,13 +340,13 @@ theorem formal_kept {given} {holds} (hq : ¬ {goal} (step s a)) :
     {waits} (step s a) ∧ ({lower} ∨ formal_rank {thread} (step s a) = formal_rank {thread} s) := by
   {taken}
   {unfolded}
-  cases a <;> formal_obligation
+  cases a <;> {OBLIGATION}
 theorem formal_same {given} ({u} : Nat) {holds}
     (hu : formal_helper {thread} s {u}) (hq : ¬ {goal} (step s a)) :
     {lower} ∨ formal_helper {thread} (step s a) {u} := by
   {taken}
   {unfolded}
-  cases a <;> formal_obligation
+  cases a <;> {OBLIGATION}
 theorem formal_ready {{{size} {thread} : Nat}} (s : {state}) ({u} : Nat) {holds} (hu : formal_helper {thread} s {u}) :
     Temporal.enabled step {group} s := by
   apply Classical.byContradiction
@@ -362,7 +364,7 @@ theorem formal_helps {given} ({u} : Nat) {holds}
     {lower} := by
   {taken}
   {unfolded}
-  cases a <;> simp only [{moved}] at ha <;> formal_obligation
+  cases a <;> simp only [{moved}] at ha <;> {OBLIGATION}
 theorem _root_.{id}.holds : _root_.{id} := by
   intro {size} {thread} ht
   exact Temporal.leadsTo_of_helper (inv := formal_facts {size}) {founded} (fun {u} => {group}) (· < {size})
@@ -451,7 +453,13 @@ pub(super) fn served(name: &str, body: &str, namespace: &str) -> Option<Served> 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::testing::parse,
+        *,
+    };
+    use crate::lean_text::screened;
+
+    const TICKET: &str = include_str!("../../../../bench/protocols/Ticket.lean");
 
     const BODY: &str = "\n  ∀ n t, t < n →\n    Temporal.leadsTo (begun n) step\n      \
         (fun run => ∀ u, u < n → Temporal.weak (begun n) step (moves u) run)\n      \
@@ -487,6 +495,34 @@ mod tests {
         assert_eq!(read_helped("T.q", &[line]), None);
         let running = line.replace("s.a", "(by run_tac f)");
         assert_eq!(read_helped("T.p", &[&running]), None);
+    }
+
+    #[test]
+    fn the_proof_passes_the_screen_of_any_proof() {
+        let spec = parse(TICKET).expect("it parses");
+        let text = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let guess = Guess {
+            helper: text(&["s.m u = s.service", "s.pc u ≠ Ticket.Location.idle"]),
+            measure: text(&[
+                "s.m t - s.service",
+                "bit (¬ ∃ u, s.pc u = Ticket.Location.critical)",
+            ]),
+            held: text(&[
+                "∀ k : Nat, s.service ≤ k → k < s.nextTicket → ∃ u, s.pc u ≠ Ticket.Location.idle ∧ s.m u = k",
+            ]),
+        };
+        let helped = Helped {
+            found: vec![guess.clone()],
+            fixed: text(&["s.n"]),
+            functions: text(&["pc", "m"]),
+            labels: text(&["pc"]),
+            starters: text(&["Ticket.Action.start"]),
+        };
+        let learned = text(&["¬(s.nextTicket < s.service)"]);
+        let proof = spec
+            .helped_proof("Ticket.non_starvation", &helped, &guess, &learned)
+            .expect("a proof");
+        assert_eq!(screened(&proof), None);
     }
 
     #[test]
