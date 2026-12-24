@@ -1910,52 +1910,51 @@ fn learning<'a, V: Verifier>(
     let stands = |name: &&str| !refuted.contains(name);
     let standing: Vec<&str> = candidates.iter().copied().filter(stands).collect();
     let mut waiting: Vec<&str> = open.iter().copied().filter(stands).collect();
-    let mut groups: Vec<Vec<&str>> = std::iter::once(standing)
-        .chain(waiting.iter().map(|name| vec![*name]))
+    let alone: Vec<Vec<&str>> = waiting
+        .iter()
+        .map(|name| vec![*name])
+        .filter(|group| *group != standing)
         .collect();
-    groups.dedup();
     let until = Instant::now() + budget;
     let plain = spec.with_conditions(&[]);
     let mut proved: Vec<Outcome> = Vec::new();
     let mut learned = Vec::new();
     let mut skipped = Vec::new();
-    let stage = |kind| {
-        let until = Instant::now() + budget;
-        groups.iter().map(move |group| (spec, kind, group, until))
-    };
+    let as_plain = (!spec.conditions().is_empty()).then_some((&plain, Clauses::Plain, Some(until)));
     let tries = [Clauses::Plain, Clauses::Existential]
+        .map(|kind| (spec, kind, None))
         .into_iter()
-        .flat_map(stage)
-        .chain(
-            groups
+        .chain(as_plain)
+        .chain([Clauses::Comparing, Clauses::Constant].map(|kind| (spec, kind, None)));
+    for (spec, kind, until) in tries {
+        let until = until.unwrap_or_else(|| Instant::now() + budget);
+        for groups in [std::slice::from_ref(&standing), &alone] {
+            if checker.learning_stopped() {
+                break;
+            }
+            let asked: Vec<&Vec<&str>> = groups
                 .iter()
-                .filter(|_| !spec.conditions().is_empty())
-                .map(|group| (&plain, Clauses::Plain, group, until)),
-        )
-        .chain(
-            [Clauses::Comparing, Clauses::Constant]
-                .into_iter()
-                .flat_map(stage),
-        );
-    for (spec, kind, group, until) in tries {
-        if checker.learning_stopped() {
-            break;
-        }
-        if !group.iter().any(|name| waiting.contains(name)) {
-            continue;
-        }
-        let (outcomes, helpers) =
-            by_learning(checker, cache, spec, group, kind, until, &mut skipped);
-        for outcome in outcomes {
-            let before = waiting.len();
-            waiting.retain(|name| spec.always(name) != outcome.id);
-            if waiting.len() < before {
-                proved.push(outcome);
+                .filter(|group| group.iter().any(|name| waiting.contains(name)))
+                .collect();
+            let found = in_parallel(&asked, checker.verifier().lanes(), |group| {
+                let mut skipped = Vec::new();
+                let found = by_learning(checker, cache, spec, group, kind, until, &mut skipped);
+                (found, skipped)
+            });
+            for ((outcomes, helpers), late) in found {
+                skipped.extend(late);
+                for outcome in outcomes {
+                    let before = waiting.len();
+                    waiting.retain(|name| spec.always(name) != outcome.id);
+                    if waiting.len() < before {
+                        proved.push(outcome);
+                    }
+                }
+                learned.extend(helpers);
+                learned.sort();
+                learned.dedup();
             }
         }
-        learned.extend(helpers);
-        learned.sort();
-        learned.dedup();
     }
     Learning {
         proved,
