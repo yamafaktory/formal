@@ -29,6 +29,15 @@ partial def visit (f : Name → Nat → Expr → MetaM Unit) (e : Expr) : MetaM 
   | .proj _ _ b => visit f b
   | _ => return
 
+/-- `e` without the instances that decide its conditions, which hold the terms of every sort. -/
+partial def undecided (e : Expr) : Expr :=
+  e.replace fun t =>
+    if t.isAppOfArity ``ite 5 then
+      let args := t.getAppArgs
+      some (mkAppN t.getAppFn (#[args[0]!, undecided args[1]!, mkConst ``True] ++
+        (args.extract 3 5).map undecided))
+    else if t.isAppOfArity ``Decidable.decide 2 then some (undecided t.appFn!.appArg!) else none
+
 def slots (es : Array Expr) : MetaM Slots := do
   let found ← IO.mkRef ({} : Slots)
   for e in es do
@@ -46,11 +55,12 @@ partial def root (links : Links) (slot : Name × Nat) : Name × Nat :=
   | some next => if next == slot then slot else root links next
   | none => slot
 
-def linked (links : Links) (h : Expr) : MetaM Links := do
+def linked (deep : Bool) (links : Links) (h : Expr) : MetaM Links := do
   let ty ← instantiateMVars (← inferType h)
   forallTelescope ty fun xs body => do
     let mut links := links
     let parts := (← xs.mapM fun x => inferType x).push body
+    let parts := if deep then parts.map undecided else parts
     for x in xs do
       let places ← IO.mkRef (#[] : Array (Name × Nat))
       for part in parts do
@@ -61,7 +71,17 @@ def linked (links : Links) (h : Expr) : MetaM Links := do
         if a != b then links := links.insert b a
     return links
 
-def instances (links : Links) (ground : Slots) (h : Expr) (negated : Bool) :
+def compared (x : Expr) (xs : Array Expr) (e : Expr) : MetaM (Array Expr) := do
+  let found ← IO.mkRef #[]
+  let closed (t : Expr) := !t.hasLooseBVars && !t.hasAnyFVar fun v => xs.contains (.fvar v)
+  Meta.forEachExpr' e fun t => do
+    if let some (_, a, b) := t.eq? then
+      if a == x && closed b then found.modify (·.push b)
+      if b == x && closed a then found.modify (·.push a)
+    return true
+  found.get
+
+def instances (links : Links) (ground : Slots) (h : Expr) (negated deep : Bool) :
     MetaM (Array Expr) := do
   let ty ← instantiateMVars (← inferType h)
   forallTelescope ty fun xs body => do
@@ -84,9 +104,12 @@ def instances (links : Links) (ground : Slots) (h : Expr) (negated : Bool) :
             if root links slot == class_ then
               for t in terms do
                 unless (← cands.get).contains t do
-                  if ← isDefEq (← inferType t) xty then cands.modify (·.push t)) rest
+                  if ← isDefEq (← inferType t) xty then cands.modify (·.push t))
+        (if deep then undecided rest else rest)
       let mut found ← cands.get
-      if found.isEmpty || negated then
+      if deep then
+        for t in ← compared x xs rest do unless found.contains t do found := found.push t
+      if found.isEmpty || (negated && !deep) then
         for d in ← getLCtx do
           unless d.isImplementationDetail || xs.contains d.toExpr do
             if !found.contains d.toExpr then
@@ -122,12 +145,12 @@ def grounded (g : MVarId) (deep : Bool) (picked : Expr → Bool) : MetaM MVarId 
           if fact || deep then ground := ground.push ty
           if !fact && picked ty then quantified := quantified.push d.toExpr
         | none => ground := ground.push ty
-    let found ← slots ground
-    let links ← quantified.foldlM linked ({} : Links)
+    let found ← slots (if deep then ground.map undecided else ground)
+    let links ← quantified.foldlM (linked deep) ({} : Links)
     let mut goal := g
     for h in quantified do
       let negated := (← h.fvarId!.getUserName) == `formal_goal
-      for e in ← instances links found h negated do
+      for e in ← instances links found h negated deep do
         let (_, next) ← (← goal.assert `inst (← inferType e) e).intro1
         goal := next
     for h in quantified do
@@ -154,9 +177,10 @@ partial def witnesses (g : MVarId) : MetaM (List MVarId) := g.withContext do
 
 /-- `formal_ground`, which first takes the witnesses out of the hypotheses, and also reads the
 terms inside a quantified one. -/
-elab "formal_witness" : tactic => liftMetaTactic fun g => do
-  let g ← grounded (← refuting g) true existential
-  (← witnesses g).mapM fun g => do grounded (← splitAll g) true fun _ => true
+elab "formal_witnesses" : tactic => liftMetaTactic fun g => do
+  let named ← witnesses (← refuting g)
+  let found ← named.mapM fun g => do witnesses (← grounded g true existential)
+  found.flatten.mapM fun g => do grounded (← splitAll g) true fun _ => true
 
 /-- Splits the goal on the condition of an `if` that sits below a binder of the goal. -/
 elab "formal_guard" : tactic => do
@@ -178,6 +202,9 @@ macro "formal_negate" : tactic => do
      apply Classical.byContradiction
      intro $goal:ident
      (try simp only [not_or, not_exists] at $goal:ident)))
+
+macro "formal_witness" : tactic =>
+  `(tactic| (formal_negate; (try simp only [Classical.not_forall, not_exists] at *); formal_witnesses))
 
 theorem majorities_meet_in {m a b : List Nat} (da : a.Nodup) (db : b.Nodup)
     (ha : ∀ x ∈ a, x ∈ m) (hb : ∀ x ∈ b, x ∈ m) (la : 2 * a.length > m.length)
