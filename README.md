@@ -1293,6 +1293,16 @@ commands.
 - Qian Cheng et al., "TLAPS-Bench: Formally Proving Correctness of Real-World System Specifications
   with TLA+ Proof System", https://arxiv.org/abs/2611.02849.
 
+### The 29 protocols of IC3Syn
+
+[IC3Syn](https://arxiv.org/abs/2605.24619) finds the inductive invariants of a protocol with a language
+model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean models of them, and **formal** proves
+**25 of the 29** alone, without an agent. `LearningSwitch`, `LearningSwitchFlood`, `PaxosEpr` and
+`MongoLoglessDynamicRaft` stay open. [The table](bench/ic3syn/README.md) gives the time for each protocol.
+
+- Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, "Synthesizing Inductive
+  Invariants for Distributed Protocols via IC3 and Large Language Models", https://arxiv.org/abs/2605.24619.
+
 ### Protocols from other tools
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
@@ -1348,11 +1358,11 @@ same thing:
   states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction
   tests run before any proof. A second run reuses each cached answer.
 - **Ring is a larger model.** In **formal**'s Ring, nodes join a ring that starts empty, and
-  the spec adds five properties of its own. The 25 s and the 0.67 s therefore measure
+  the spec adds five properties of its own. The 13 s and the 0.67 s therefore measure
   different models.
 - **Where every tool infers invariants, the results are mixed.** Endive, IC3PO, SWISS,
   DistAI and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes
-  5 s, and the others take 26 to 207 s or fail. On Lockserv, ShardedKv and QuorumLeaderElection,
+  4 s, and the others take 26 to 207 s or fail. On Lockserv, ShardedKv and QuorumLeaderElection,
   it is faster than Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and
   QuorumLeaderElection. It calls no language model, and IC3Syn does. **formal** fixes 3 nodes
   in ConsensusEpr and QuorumLeaderElection.
@@ -1693,7 +1703,7 @@ reads.
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
 | `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
-| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, how many properties **formal** proves itself at once, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
+| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, how many properties **formal** proves or learns facts for at once, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |

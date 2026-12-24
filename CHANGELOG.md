@@ -2,6 +2,13 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.23.3
+
+### Changed
+
+- **formal** learns facts for several open invariants side by side. One machine of the tests with two such invariants takes 34 s instead of 41 s, on a computer with 20 threads. With 4 threads the time stays the same.
+- The README names the result on the 29 protocols of IC3Syn, and two times in its text now match the table beside them.
+
 ## 3.23.2
 
 Nothing changes in **formal** itself. The website shows the results in a section of their own, has a menu on phones and fits small screens. It also names a new result: **formal** proves 25 of the 29 protocols of IC3Syn alone.
