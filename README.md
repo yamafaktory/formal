@@ -991,7 +991,7 @@ or below a field. For termination detection on a ring, **formal** learns the inv
 Feijen and van Gasteren this way: each node above the token is passive, or some node at or below it
 is black, or the token itself is black. When that does not suffice either, it learns clauses that compare two
 numbers of the state. For a ticket lock, it learns that two waiting threads never hold the same ticket. Last, it learns clauses that name a constant of the spec,
-and, for a property that says "there is", clauses with two unknowns. Lean then proves the
+and, when an invariant says "there is", clauses with two unknowns. Lean then proves the
 clauses together with the invariant. A wrong guess therefore costs time, never a wrong `✓`. The
 learned invariants are part of the proof, and **formal** prints them on the run that learns them.
 For each kind of clause, a check starts no new learning after one minute. An unsettled search is tried again after an

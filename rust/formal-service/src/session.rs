@@ -3586,7 +3586,7 @@ mod tests {
         let checker = Checker::new(&failing, table());
         let names = ["a", "b"];
         let learned = learning(&checker, &cache, &spec, &names, &names, &[], Duration::ZERO);
-        assert_eq!(learned.skipped.len(), 9, "{:?}", learned.skipped);
+        assert_eq!(learned.skipped.len(), 12, "{:?}", learned.skipped);
         for key in &learned.skipped {
             assert!(
                 cache.load::<Remembered<Vec<String>>>(key).is_none(),

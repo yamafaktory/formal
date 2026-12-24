@@ -668,13 +668,39 @@ fn the_learner_names_a_constant_of_the_spec_and_two_unknowns() {
         ),
     ] {
         let spec = load(&repository().join(format!("bench/ic3syn/{machine}.lean")));
-        let learned =
-            Checker::new(&runner, table.clone()).learned(&spec, &[invariant], Clauses::Constant);
+        let learned = Checker::new(&runner, table).learned(&spec, &[invariant], Clauses::Constant);
         assert!(
             learned.found.iter().any(|found| found.contains(clause)),
             "{machine}: {:?}",
             learned.found
         );
+    }
+}
+
+#[test]
+fn a_constant_of_the_spec_settles_what_was_open() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let dir = TempDir::new().expect("a temporary directory");
+    for (namespace, invariants, clause, text) in [
+        (
+            "P",
+            &["fine"][..],
+            "∀ v0 : Nat, (¬(v0 = 1) ∨ s.on v0 = true)",
+            "namespace P\nstructure State where\n  on : Nat → Bool\n  bad : Bool\ninductive Action where\n  | off (i : Nat)\n  | check\ndef init : State := { on := fun _ => true, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .off i => if i = 0 ∧ s.on 1 = true then { s with on := fun j => j != i && s.on j } else s\n  | .check => if s.on 0 || s.on 1 then s else { s with bad := true }\ndef early (s : State) : Prop := ∀ n, n = 0 → ∃ m, m = n ∧ s.on m = true\ndef fine (s : State) : Prop := s.bad = false\nend P\n",
+        ),
+        (
+            "V",
+            &["three", "helper"],
+            "¬(s.x = 1)",
+            "namespace V\nstructure State where\n  x : Nat\n  y : Nat\nderiving DecidableEq\ninductive Action where\n  | go\ndef init : State := { x := 0, y := 0 }\ndef step (s : State) (_ : Action) : State := { x := s.x + 2 * s.y, y := s.y + 1 }\ndef three (s : State) : Prop := s.x ≠ 3\ndef helper (s : State) : Prop := s.x = 1 → s.y = 0\nend V\n",
+        ),
+    ] {
+        let path = dir.path().join(format!("{namespace}.lean"));
+        fs::write(&path, text).expect("writable");
+        let learned =
+            Checker::new(&runner, table).learned(&load(&path), invariants, Clauses::Constant);
+        assert_eq!(learned.found, [clause], "{namespace}");
     }
 }
 
@@ -1251,7 +1277,7 @@ fn a_step_comes_back_only_when_it_breaks_the_invariant_of_the_real_machine() {
         (
             "P.fine",
             Broken::Step("(P.step from action).bad = true"),
-            "namespace P\nstructure State where\n  on : Nat → Bool\n  bad : Bool\ninductive Action where\n  | off (i : Nat)\n  | check\ndef init : State := { on := fun _ => true, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .off i => if i = 0 ∧ s.on 1 = true then { s with on := fun j => j != i && s.on j } else s\n  | .check => if s.on 0 || s.on 1 then s else { s with bad := true }\ndef early (s : State) : Prop := ∀ n, n = 0 → ∃ m, m = n ∧ s.on m = true\ndef fine (s : State) : Prop := s.bad = false\nend P\n",
+            "namespace P\nstructure State where\n  on : Nat → Bool\n  bad : Bool\ninductive Action where\n  | off (i : Nat)\n  | check\ndef init : State := { on := fun _ => true, bad := false }\ndef step (s : State) (a : Action) : State :=\n  match a with\n  | .off i => if i + i = 0 ∧ s.on (0 + 1) = true then { s with on := fun j => j != i && s.on j } else s\n  | .check => if s.on (0 + 0) || s.on (0 + 1) then s else { s with bad := true }\ndef early (s : State) : Prop := ∀ n, n + n = 0 → ∃ m, m = n ∧ s.on m = true\ndef fine (s : State) : Prop := s.bad = false\nend P\n",
         ),
         (
             "R2.safe",
@@ -1271,7 +1297,7 @@ fn a_step_comes_back_only_when_it_breaks_the_invariant_of_the_real_machine() {
         (
             "V.three",
             Broken::Nothing,
-            "namespace V\nstructure State where\n  x : Nat\n  y : Nat\nderiving DecidableEq\ninductive Action where\n  | go\ndef init : State := { x := 0, y := 0 }\ndef step (s : State) (_ : Action) : State := { x := s.x + 2 * s.y, y := s.y + 1 }\ndef three (s : State) : Prop := s.x ≠ 3\ndef helper (s : State) : Prop := s.x = 1 → s.y = 0\nend V\n",
+            "namespace V\nstructure State where\n  x : Nat\n  y : Nat\nderiving DecidableEq\ninductive Action where\n  | go\ndef init : State := { x := 0, y := 0 }\ndef step (s : State) (_ : Action) : State := { x := s.x + 2 * s.y, y := s.y + 1 }\ndef three (s : State) : Prop := s.x + s.x ≠ 6\ndef helper (s : State) : Prop := s.x + s.x = 2 → s.y = 0\nend V\n",
         ),
         (
             "Fe.clean",

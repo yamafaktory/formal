@@ -11,7 +11,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Changed
 
-- A kind of learned fact that has nothing to try for a spec now costs no walk of the machine. `LearningSwitch`, which stays open, takes 177 s instead of 220 s.
+- A kind of learned fact that has nothing to try for a spec now costs no walk of the machine.
 
 ## 3.22.2
 
