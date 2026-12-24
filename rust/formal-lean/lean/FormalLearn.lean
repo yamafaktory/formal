@@ -896,6 +896,10 @@ def Atom.fields {σ : Type} (a : Atom σ) : List String :=
       some (String.ofList ((name.toList.drop 2).takeWhile (· != '.')))
     else if name.startsWith "_root_." then some name else none
 
+/-- After how many milliseconds `fewest` starts no new attempt. The stage prints only at its end, so
+an attempt too many would lose the clauses it has. -/
+def mostTrying : Nat := 35000
+
 /-- The clauses that `widen` chooses, from as few fields of the state as it can. A fact about a
 field that the property does not need costs Lean time, and may need more such facts. -/
 def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : σ → α → σ)
