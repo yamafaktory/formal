@@ -1407,6 +1407,21 @@ mod recheck {
     }
 
     #[test]
+    fn a_spec_proof_that_takes_the_next_command_is_not_proved() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("S.lean");
+        std::fs::write(&path, "namespace S\n\ndef p : Prop := True\n\nend S\n").expect("writable");
+        let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let open = "theorem S.p.holds : S.p := trivial\nset_option maxRecDepth 1000 in\n";
+        let outcomes = Checker::new(&Recording::default(), table()).check_all_against(
+            &spec,
+            &[Submission::new("S.p", open)],
+            None,
+        );
+        assert!(!outcomes[0].verified(), "{outcomes:?}");
+    }
+
+    #[test]
     fn a_spec_proof_that_the_second_check_refuses_is_not_proved() {
         let dir = TempDir::new().expect("a temporary directory");
         let path = dir.path().join("S.lean");

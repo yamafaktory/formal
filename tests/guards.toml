@@ -213,3 +213,123 @@ old = "= screened(&imported_text) {"
 new = "= screened(&imported_text).filter(|_| false) {"
 target = "-p formal-core --lib"
 test = "lean_spec::tests::a_missing_import_a_cycle_and_an_import_that_runs_code_are_refused"
+
+[[guard]]
+name = "a file that takes formal's next command is refused"
+file = "rust/formal-lean/src/run.rs"
+old = "if audit::leaves_an_in_open(lean_code) {"
+new = "if audit::leaves_an_in_open(lean_code) && lean_code.is_empty() {"
+target = "-p formal-lean --test audit"
+test = "a_trailing_option_that_breaks_the_audit_is_not_a_pass"
+
+[[guard]]
+name = "a proof of a spec that takes formal's next command is refused"
+file = "rust/formal-service/src/checker.rs"
+old = "if audit::leaves_an_in_open(lean_code) {"
+new = "if audit::leaves_an_in_open(lean_code) && lean_code.is_empty() {"
+target = "-p formal-service --test checker"
+test = "recheck::a_spec_proof_that_takes_the_next_command_is_not_proved"
+
+[[guard]]
+name = "a hole that Lean only warns about fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = ".filter(|message| message.severity == \"warning\""
+new = ".filter(|message| message.severity == \"no warning\""
+target = "-p formal-lean --lib"
+test = "run::tests::reading::a_sorry_warning_is_promoted_so_a_hole_is_not_a_pass"
+
+[[guard]]
+name = "a Lean that fails without a word fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = "success: captured.code == Some(0) && errors.is_empty(),"
+new = "success: errors.is_empty(),"
+target = "-p formal-lean --lib"
+test = "run::tests::reading::a_nonzero_exit_with_nothing_to_report_is_still_a_failure"
+
+[[guard]]
+name = "Lean reports the declarations that it discards"
+file = "rust/formal-lean/lean/FormalAudit.lean"
+old = "initialize addLinter auditDiscarded\n"
+new = ""
+target = "-p formal-lean --test audit"
+test = "an_example_is_audited_though_lean_discards_it"
+
+[[guard]]
+name = "a second Lean that cannot run fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = "vec![Verdict::failed(vec![e.to_string()]); scopes.len()]"
+new = "{\n            drop(e);\n            vec![Verdict::default(); scopes.len()]\n        }"
+target = "-p formal-lean --lib"
+test = "run::tests::a_second_lean_that_cannot_run_fails_the_proof"
+
+[[guard]]
+name = "a second Lean out of time fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = "Verdict::failed(vec![late])"
+new = "Verdict::failed(vec![late].split_off(1))"
+target = "-p formal-lean --test audit"
+test = "a_second_check_out_of_time_fails_the_proof"
+
+[[guard]]
+name = "a con-ron that cannot run fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = ".unwrap_or_else(|e| Some(e.to_string()))\n    }\n\n    fn try_independent"
+new = ".unwrap_or_default()\n    }\n\n    fn try_independent"
+target = "-p formal-lean --lib"
+test = "run::tests::a_con_ron_that_cannot_run_fails_the_proof"
+
+[[guard]]
+name = "a con-ron out of time fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = "_ if ran.timed_out => Some(format!(\"{KERNEL} took more than {}s\", timeout.as_secs())),"
+new = "_ if ran.timed_out => Some(timeout).and(None),"
+target = "-p formal-lean --lib"
+test = "run::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
+
+[[guard]]
+name = "the second Lean must confirm each theorem that a proof declares"
+file = "rust/formal-service/src/checker.rs"
+old = "let result = confirmed(result, &lean_code);"
+new = "let _ = confirmed(result.clone(), &lean_code);"
+target = "-p formal-service --test checker"
+test = "confirming::a_theorem_the_proof_declares_must_be_confirmed"
+
+[[guard]]
+name = "a proof cached under another Lean or audit is checked again"
+file = "rust/formal-service/src/cache.rs"
+old = "if audited.as_ref()"
+new = "if false && audited.as_ref()"
+target = "-p formal-service --lib"
+test = "cache::tests::an_entry_an_older_audit_accepted_is_nothing"
+
+[[guard]]
+name = "a failed proof is not cached"
+file = "rust/formal-service/src/checker.rs"
+old = "    outcome.verified()\n        && outcome.checked"
+new = "    outcome.checked"
+target = "-p formal-service --test checker"
+test = "caching::a_failure_can_never_be_cached"
+
+[[guard]]
+name = "a proof that Lean never checked is not cached"
+file = "rust/formal-service/src/checker.rs"
+old = "        && outcome.checked\n"
+new = ""
+target = "-p formal-service --test checker"
+test = "caching::an_unchecked_verdict_can_never_be_cached"
+
+[[guard]]
+name = "a proof with a hole is not cached"
+file = "rust/formal-service/src/checker.rs"
+old = "!mentions_sorry(&outcome.lean_code)"
+new = "(true || mentions_sorry(&outcome.lean_code))"
+target = "-p formal-service --test checker"
+test = "caching::a_proof_containing_sorry_can_never_be_cached"
+
+[[guard]]
+name = "a proof that the screen refuses is not cached"
+file = "rust/formal-service/src/checker.rs"
+old = "&& check_syntax(&outcome.lean_code).0"
+new = "&& (true || check_syntax(&outcome.lean_code).0)"
+target = "-p formal-service --test checker"
+test = "caching::a_proof_that_would_not_pass_screening_can_never_be_cached"

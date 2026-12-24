@@ -744,8 +744,10 @@ requires, passes only when all five passed.
 
 `tests/guards.toml` lists each check that can refuse a proof: the screen, the audit, the second Lean, con-ron
 and the cache. Each entry holds an edit that turns one check off, and a test that must fail then.
-`scripts/check-guards.py` makes one edit at a time in a copy of the tree and runs the test. It fails when the
-test still passes, and when the text of the edit no longer occurs once in the file. A new check that can
+`scripts/check-guards.py` copies the tree, and each test must pass there first. Then it makes one edit at a time
+and runs the test. It fails when the test still passes, and when the text of the edit no longer occurs once in the file.
+One edit does not let a bad proof through: a declaration that the kernel refuses also has no export for con-ron.
+Its test then fails on the message. A new check that can
 refuse a proof needs an entry there. The idea comes from the guard mutation checks of
 [Anneal](https://github.com/google/anneal/blob/main/docs/how-anneal-earns-trust.md).
 

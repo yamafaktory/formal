@@ -2,6 +2,8 @@
 //!
 //! They do nothing where Lean or the Lake project is not there.
 
+use std::time::Duration;
+
 use formal_lean::{
     audit::UNAUDITED,
     run::Runner,
@@ -649,6 +651,19 @@ fn the_second_check_refuses_an_axiom_that_a_forged_audit_hides() {
         let rechecked = runner.recheck(checked, Some((SPEC, &["Demo.p"])), None);
         assert!(
             refused(&rechecked, "`Demo.p.holds` rests on"),
+            "{name}: {rechecked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_second_check_out_of_time_fails_the_proof() {
+    for (name, runner) in runners() {
+        let checked = runner.check("theorem t : 1 + 1 = 2 := rfl\n", None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, Some(Duration::from_millis(1)));
+        assert!(
+            refused(&rechecked, "the second check took more than"),
             "{name}: {rechecked:?}"
         );
     }
