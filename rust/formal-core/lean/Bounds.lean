@@ -22,6 +22,11 @@ scoped instance {b : Int} : High (fun i => i ≤ b) (b + 1) := ⟨fun _ h => Int
 scoped instance {b : Int} : High (fun i => b > i) b := ⟨fun _ h => h⟩
 scoped instance {b : Int} : High (fun i => b ≥ i) (b + 1) := ⟨fun _ h => Int.lt_add_one_of_le h⟩
 
+scoped instance {a : Nat} : Low (fun i => a ≤ i) a := ⟨fun _ h => h⟩
+scoped instance {a : Nat} : Low (fun i => a < i) (a + 1) := ⟨fun _ h => h⟩
+scoped instance {a : Nat} : Low (fun i => i ≥ a) a := ⟨fun _ h => h⟩
+scoped instance {a : Nat} : Low (fun i => i > a) (a + 1) := ⟨fun _ h => h⟩
+
 scoped instance {b : Nat} : High (fun i => i < b) b := ⟨fun _ h => h⟩
 scoped instance {b : Nat} : High (fun i => i ≤ b) (b + 1) := ⟨fun _ h => Nat.lt_succ_of_le h⟩
 scoped instance {b : Nat} : High (fun i => b > i) b := ⟨fun _ h => h⟩
@@ -74,16 +79,45 @@ theorem under_iff {p : Nat → Prop} {b : Nat} [High p b] : (∃ i, i < b ∧ p 
 theorem up_to_iff {p : Nat → Prop} {b : Nat} [Above p b] : (∀ i, i < b → p i) ↔ ∀ i, p i :=
   ⟨fun h i => if low : i < b then h i low else Above.holds i low, fun h i _ => h i⟩
 
+theorem from_iff {p : Nat → Prop} {a b : Nat} [Low p a] [High p b] :
+    (∃ k, k < b - a ∧ p (a + k)) ↔ ∃ i, p i := by
+  constructor
+  · rintro ⟨k, _, h⟩
+    exact ⟨_, h⟩
+  · rintro ⟨i, h⟩
+    have low := Low.le i h
+    have high := High.lt i h
+    refine ⟨i - a, by omega, ?_⟩
+    rwa [show a + (i - a) = i by omega]
+
+theorem all_from_iff {p : Nat → Prop} {a b : Nat} [Below p a] [Above p b] :
+    (∀ k, k < b - a → p (a + k)) ↔ ∀ i, p i := by
+  constructor
+  · intro h i
+    by_cases low : a ≤ i
+    · by_cases high : i < b
+      · have := h (i - a) (by omega)
+        rwa [show a + (i - a) = i by omega] at this
+      · exact Above.holds i high
+    · exact Below.holds i low
+  · exact fun h _ _ => h _
+
 scoped instance (priority := low) {p : Int → Prop} {a b : Int} [Low p a] [High p b]
     [DecidablePred p] : Decidable (∃ i, p i) := decidable_of_iff _ between_iff
 
 scoped instance (priority := low) {p : Int → Prop} {a b : Int} [Below p a] [Above p b]
     [DecidablePred p] : Decidable (∀ i, p i) := decidable_of_iff _ throughout_iff
 
-scoped instance (priority := low) {p : Nat → Prop} {b : Nat} [High p b] [DecidablePred p] :
+scoped instance (priority := low) {p : Nat → Prop} {a b : Nat} [Low p a] [High p b]
+    [DecidablePred p] : Decidable (∃ i, p i) := decidable_of_iff _ from_iff
+
+scoped instance (priority := low) {p : Nat → Prop} {a b : Nat} [Below p a] [Above p b]
+    [DecidablePred p] : Decidable (∀ i, p i) := decidable_of_iff _ all_from_iff
+
+scoped instance (priority := low - 1) {p : Nat → Prop} {b : Nat} [High p b] [DecidablePred p] :
     Decidable (∃ i, p i) := decidable_of_iff _ under_iff
 
-scoped instance (priority := low) {p : Nat → Prop} {b : Nat} [Above p b] [DecidablePred p] :
+scoped instance (priority := low - 1) {p : Nat → Prop} {b : Nat} [Above p b] [DecidablePred p] :
     Decidable (∀ i, p i) := decidable_of_iff _ up_to_iff
 
 end FormalBounds

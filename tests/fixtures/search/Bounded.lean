@@ -52,4 +52,11 @@ def inside_grouped_wrong : Prop :=
 def guarded_wrong : Prop :=
   ∀ f : Nat → Bool, (∀ i, 1 ≤ i → i < 3 → f i = true) → ∃ i, i < 1 ∧ f i = true
 
+def far : Prop := ∀ n : Nat, ∃ l, n + 2 ^ 33 ≤ l ∧ l < n + 2 ^ 33 + 4 ∧ l % 4 = 0
+
+def far_wrong : Prop := ∀ n : Nat, ∃ l, n + 2 ^ 33 ≤ l ∧ l < n + 2 ^ 33 + 3 ∧ l % 4 = 0
+
+def far_inside_wrong : Prop :=
+  ∀ n : Nat, ∃ i, i ≤ n ∧ ∀ l, 2 ^ 33 < l → l ≤ 2 ^ 33 + 4 → l % 4 ≠ i
+
 end Bounded

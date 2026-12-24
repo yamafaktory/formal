@@ -643,8 +643,9 @@ the property itself. `SEARCH_HELPERS` decides `∃ z, s = a ++ z ∧ …`, `∃ 
 and `∀ t, b ≠ a :: t`, with proofs. `formal-core/lean/Bounds.lean` decides a quantifier over a range of
 `Int` or `Nat`, such as `∃ i, low ≤ i ∧ i ≤ high ∧ …` and `∀ i, low ≤ i → i < high → …`, also inside
 another one. The bounds can stand anywhere in the conjunction or among the conditions, and nothing caps
-the numbers between them. A walk gets the same file when `bounds_a_quantifier` finds a quantifier and a
-comparison in the spec. `formal-lean/tests/spec.rs`
+the numbers between them. A walk gets the same file when a property holds a quantifier and a
+comparison (`Machine::ranged`). It walks those properties last, because a wide range can take all the
+time, and the others then keep their answers. `formal-lean/tests/spec.rs`
 requires a search of each property in `spec/`. `read_search` counts only Plausible's own wording as "nothing found". Any other text on
 the line is `Answer::Untested`. That, a run at its time limit and a Lean that died reach
 `Session::unsearched` with a `NoAnswer`. Such a run is not tried again for an hour under the same

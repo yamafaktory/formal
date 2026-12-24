@@ -1089,6 +1089,9 @@ pub struct Machine {
     pub following: Vec<String>,
     /// The other definitions of the spec that reach `step`.
     pub through: Vec<String>,
+    /// Each property whose text holds a quantifier and a comparison, so that it may range over the
+    /// numbers between two bounds.
+    pub ranged: Vec<String>,
     /// Each `inductive` and `structure` the spec defines, in the spec's order.
     pub types: Vec<String>,
     /// Each `structure` of `types` whose header holds no parameter and no type, so that its name
@@ -2494,13 +2497,23 @@ fn machine(
         return None;
     }
     let types = captured_in_block(declared_type_pattern(), masked, blocks);
-    let (conditions, through): (Vec<String>, _) = reaching_step(masked, namespace)
+    let declared = definitions_of(masked, namespace);
+    let ranged = declared
+        .iter()
+        .filter(|(name, text)| {
+            let property = invariants.contains(name) || stated.iter().any(|(own, _)| own == name);
+            property && bounds_a_quantifier(text)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    let (conditions, through): (Vec<String>, _) = reaching_step(&declared, namespace)
         .into_iter()
         .partition(|name| invariants.contains(name));
     Some(Machine {
         following: conditions.clone(),
         conditions,
         through,
+        ranged,
         invariants,
         listed: listed(masked, &types, !stable.is_empty(), namespace),
         derived: derived(masked, &types, namespace),
@@ -2519,17 +2532,28 @@ fn machine(
     })
 }
 
-fn reaching_step(masked: &str, namespace: &str) -> Vec<String> {
+fn bounds_a_quantifier(text: &str) -> bool {
+    static ARROW: OnceLock<Regex> = OnceLock::new();
+    static QUANTIFIER: OnceLock<Regex> = OnceLock::new();
+    let arrow = pattern(&ARROW, || r"=>|<?->|<-|\|>|<\||<;>".to_string());
+    let quantifier = pattern(&QUANTIFIER, || r"[∀∃]|\b(?:forall|exists)\b".to_string());
+    quantifier.is_match(text) && arrow.replace_all(text, " ").contains(['<', '≤', '>', '≥'])
+}
+
+fn definitions_of<'a>(masked: &'a str, namespace: &str) -> Vec<(String, &'a str)> {
     static DEFINES: OnceLock<Regex> = OnceLock::new();
     let defines = pattern(&DEFINES, || format!(r"^\s*{DEFINITION}"));
-    let declared: Vec<(String, &str)> = qualified_at(masked, named_declaration_pattern())
+    qualified_at(masked, named_declaration_pattern())
         .into_iter()
         .filter_map(|(name, at)| {
             let name = name.strip_prefix(namespace)?.strip_prefix('.')?.to_string();
             let text = declaration(masked, at);
             defines.is_match(text).then_some((name, text))
         })
-        .collect();
+        .collect()
+}
+
+fn reaching_step(declared: &[(String, &str)], namespace: &str) -> Vec<String> {
     let mut stepping = vec!["step".to_string()];
     let mut read = 0;
     while let Some(name) = stepping.get(read) {
@@ -4309,9 +4333,22 @@ impl LeanSpec {
         } else {
             String::new()
         };
+        lines.push(format!("namespace {namespace}"));
+        if let Some(bounds) = self.bounds() {
+            lines.insert(1, bounds);
+            lines.extend(
+                liveness.start.iter().chain([&liveness.goal]).filter_map(
+                    |predicate| match predicate {
+                        Predicate::Term(term) => Some(format!(
+                            "instance : DecidablePred ({term} : {state} → Prop) := inferInstance"
+                        )),
+                        Predicate::Named(_) => None,
+                    },
+                ),
+            );
+        }
         lines.push(format!(
-            "namespace {namespace}\n\
-             theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
+            "theorem {name}.formal_complete : ∀ b, b ∈ {list} := {proof}\n\
              set_option maxRecDepth 100000 in\n\
              set_option maxHeartbeats 0 in\n\
              noncomputable def {name}.formal_table : Temporal.Table (Temporal.Ranked ({state})) :=\n  {}\n\
@@ -4355,15 +4392,26 @@ impl LeanSpec {
         if !lines.is_empty() {
             lines.push(LISTED_WALK.to_string());
         }
-        if bounds_a_quantifier(&self.source) {
-            lines.push(BOUNDS.to_string());
-        }
+        lines.extend(self.bounds());
         lines.extend(self.deriving(
             self.machine.as_ref(),
             &["Repr", "BEq", "Hashable", "DecidableEq"],
             "",
         ));
         lines
+    }
+
+    fn bounds(&self) -> Option<String> {
+        let machine = self.machine.as_ref()?;
+        (!machine.ranged.is_empty()).then(|| BOUNDS.to_string())
+    }
+
+    fn is_ranged(&self, id: &str) -> bool {
+        self.machine.as_ref().is_some_and(|machine| {
+            self.invariant_of(id)
+                .or_else(|| self.named(id))
+                .is_some_and(|name| machine.ranged.iter().any(|ranged| ranged == name))
+        })
     }
 
     fn listed_values(&self) -> Vec<String> {
@@ -4586,8 +4634,10 @@ impl LeanSpec {
         prelude.push(blanked(spec, &spec_imports));
         prelude.extend(printing.map(ToString::to_string));
         prelude.extend(self.exploration_instances());
-        let lines = ids
+        let (ranged, plain): (Vec<&str>, Vec<&str>) = ids.iter().partition(|id| self.is_ranged(id));
+        let lines = plain
             .iter()
+            .chain(&ranged)
             .filter_map(|id| {
                 Some((
                     (*id).to_string(),
@@ -5947,11 +5997,6 @@ pub fn remembering(lean_code: &str, memory: &str) -> String {
 
 /// Whether a type that the spec defines may hold a function. It reads the text alone, so it takes
 /// each definition that may be a type, and Lean then looks at the type itself.
-fn bounds_a_quantifier(source: &str) -> bool {
-    let code = without_strings(&without_comments(source));
-    code.contains(['∃', '∀']) && code.contains(['<', '≤', '>', '≥'])
-}
-
 fn names_a_function_type(source: &str) -> bool {
     static TYPE: OnceLock<Regex> = OnceLock::new();
     static NEXT: OnceLock<Regex> = OnceLock::new();
@@ -7970,6 +8015,7 @@ mod tests {
                 conditions: Vec::new(),
                 following: Vec::new(),
                 through: Vec::new(),
+                ranged: Vec::new(),
                 types: vec!["Action".to_string(), "State".to_string()],
                 structures: vec!["State".to_string()],
                 derived: Vec::new(),
@@ -8133,6 +8179,30 @@ mod tests {
         let set = parse(&COUNTER.replace("end Counter", "def depth : Nat := 4\n\nend Counter"))
             .expect("it parses");
         assert_eq!(set.machine.expect("a machine").depth, "Counter.depth");
+    }
+
+    #[test]
+    fn only_a_machine_with_a_range_gets_the_bounds_and_walks_the_range_last() {
+        let ids = ["Counter.inside.always", "Counter.count_below_three.always"];
+        let with = |property: &str| {
+            let text = COUNTER.replace(
+                "def init_is_zero",
+                &format!("{property}\n\ndef init_is_zero"),
+            );
+            let spec = parse(&text).expect("the spec parses");
+            spec.exploration(&ids)
+        };
+        let plain = with("def inside (s : State) : Prop := [0, 1].map (fun n => n) = [0, 1]");
+        assert!(!plain.lean_code.contains(BOUNDS), "{}", plain.lean_code);
+        assert_eq!(plain.ids, ids);
+        for range in [
+            "def inside (s : State) : Prop := ∃ i, 1 ≤ i ∧ i ≤ s.count + 1",
+            "def inside (s : State) : Prop := forall i, 1 <= i -> i < s.count -> i != 3",
+        ] {
+            let ranged = with(range);
+            assert!(ranged.lean_code.contains(BOUNDS), "{range}");
+            assert_eq!(ranged.ids, [ids[1], ids[0]], "{range}");
+        }
     }
 
     #[test]

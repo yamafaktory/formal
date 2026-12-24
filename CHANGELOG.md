@@ -7,7 +7,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 ### Fixed
 
 - **formal** searches more properties over a range of numbers for a counterexample. The range can now be one of `Nat`, as in `∃ l, k ≤ l ∧ l ≤ n ∧ …`. A `∀` over a range can stand inside the property. Before, **formal** said that such a property was not searched.
-- **formal** walks a machine whose invariant holds such a range, and gives the shortest run that breaks it. Before, it said that the machine was not walked.
+- **formal** walks a machine whose invariant holds such a range, and gives the shortest run that breaks it. Before, it said that the machine was not walked. A range of billions of numbers can use up the time of the walk, which then takes up to four minutes.
 
 ## 3.19.4
 
