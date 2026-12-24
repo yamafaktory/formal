@@ -545,9 +545,9 @@ checked in one run with a `#formal_holds` for each. `formal_ground`, in
 `formal-lean/lean/FormalGround.lean`, instantiates quantified hypotheses with terms that appear
 in the same argument position. `formal_negate` turns a goal with `∃` into a hypothesis that
 `formal_ground` instantiates with the variables in scope. The last branch of the chain is for facts that an old fact
-proves only through a value it says exists. `formal_guard` splits an `if` below a binder, which `split` cannot reach.
+proves only through a value it says exists. `formal_guard` splits an `if` below a binder when `simp` rewrote its condition, such as `i < size` to `i < 3`. `split` fails there.
 `formal_witness` names the values that the hypotheses say exist, and instantiates the goal with them. It reads the
-terms inside a quantified hypothesis too. It leaves out the decision procedures of each `if` (`undecided`), because these
+terms inside a quantified hypothesis too. It leaves out the decision procedures of each `if` (`visit`), because these
 hold a term of every sort, and would put each number in each place. It gives up past `mostCases` cases. Keep
 `formal_guard` out of the splits before the chain: there it makes more goals, and `CommitRefines` then takes minutes. The closing chain tries its branches
 through `formal_first`, which logs a hash of each goal's target and branch count with the branch
@@ -605,8 +605,9 @@ check them on a larger instance and pick those that block bad steps. `Clauses::E
 facts such as `∃ w, s.no w = true`, `∃ w, w ≤ s.tpos ∧ s.black w = true` and `v0 < s.n`, and runs
 only after the plain clauses fail for every group. `Clauses::Comparing` adds comparisons of two numbers of the state, such as
 `s.m v0 = s.m v1`, and runs after them. Keep it apart, because its many atoms make `clauses` stop at shorter clauses. `Clauses::Constant` runs
-last. It adds each numeral that the spec compares or stores with a sort, such as `s.x v0 = 1`, and two unknowns in one
-relation, such as `∃ w u, s.transfer_msg w v0 u = true`. An action can hold a function: `tables` lists the
+last. It adds the first 4 numerals that the spec compares or stores with a sort, such as `s.x v0 = 1`, and two unknowns in one
+relation, such as `∃ w u, s.transfer_msg w v0 u = true`. It adds the two unknowns only when an invariant says `∃`, because
+machines that stay open would otherwise pay a minute for them. An action can hold a function: `tables` lists the
 functions of a type, at most 256 of them. `formal_listed` asks Lean whether a type holds a function,
 also behind an abbreviation or a structure, and then takes a sample of its values with
 `formal_some`. When nothing proves a condition within the first minute, the learner tries once more

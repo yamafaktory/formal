@@ -34,12 +34,12 @@ def join (m : Sorts) (a b : String) : Sorts :=
   if ra == rb then m else m.insert ra rb
 
 partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String))
-    (numerals : Option (IO.Ref (Array Nat))) (e : Expr) : MetaM (Option String) := do
+    (numerals : IO.Ref (Array Nat)) (e : Expr) : MetaM (Option String) := do
   let unify (a b : Option String) : MetaM Unit := do
     if let (some a, some b) := (a, b) then r.modify (join · a b)
-  if let (some known, some value) := (numerals, e.nat?) then
-    known.modify (·.push value)
-    return some s!"#{value} {(← known.get).size}"
+  if let some value := e.nat? then
+    numerals.modify (·.push value)
+    return some s!"#{value} {(← numerals.get).size}"
   match e with
   | .mdata _ b => infer st r order numerals b
   | .fvar id => return some s!"x{id.name}"
@@ -156,7 +156,6 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
   let r ← IO.mkRef ({} : Sorts)
   let order ← IO.mkRef (#[] : Array String)
   let numerals ← IO.mkRef (#[] : Array Nat)
-  let asked := if holes.getNat == 3 then some numerals else none
   let called ← IO.mkRef (#[] : Array Name)
   let flat (v : Expr) : MetaM Expr := Meta.transform v (pre := fun e => do
     if let some app ← matchMatcherApp? e then return .visit (mkAppN (mkConst `alts) app.alts)
@@ -166,10 +165,13 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
           called.modify (·.push c)
           return .visit ((info.value.instantiateLevelParams info.levelParams us).beta e.getAppArgs)
     return .continue)
-  for c in cs do
+  let mut existential := false
+  for (c, at_) in cs.toList.zipIdx do
     let c ← realizeGlobalConstNoOverload c
     if let some v := (← getConstInfo c).value? then
-      discard <| infer n r order asked (← flat v)
+      let v ← flat v
+      existential := existential || (at_ != 0 && (v.find? (·.isConstOf ``Exists)).isSome)
+      discard <| infer n r order numerals v
   let isNat (e : Expr) : MetaM Bool := return (← whnf e).isConstOf ``Nat
   let mut predicates : Array (Name × Array String × Bool) := #[]
   for c in ((← called.get).toList.eraseDups.toArray.qsort (·.toString < ·.toString)) do
@@ -188,7 +190,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
       let body ← flat app
       if (body.find? fun e => (e.isForall && !e.isArrow) || e.isConstOf ``Exists).isSome then
         return none
-      discard <| infer n r order asked body
+      discard <| infer n r order numerals body
       return some (xs.extract 1 xs.size |>.map fun x => s!"x{x.fvarId!.name}", bool)
     if let some (ps, bool) := found then predicates := predicates.push (c, ps, bool)
   let sorts ← r.get
@@ -212,7 +214,8 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     (fields.map (·.2.1) ++ preds.map (·.2.1)).foldl (fun m ps => max m (ps.filter (· == p)).size) k
   let all := shapes (names.map widest) (names.map compared.contains) together
   let mut out : Array (TSyntax `term) := #[]
-  let numbered := (← numerals.get).toList.zipIdx 1
+  let numerals ← numerals.get
+  let numbered := if holes.getNat == 3 then numerals.toList.zipIdx 1 else []
   let constants (p : String) : List Nat :=
     let same := numbered.filter fun (value, at_) => root sorts s!"#{value} {at_}" == p
     (same.map (·.1)).eraseDups.take 4
@@ -232,7 +235,8 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
       for i in places p do
         for c in constants p do
           comparing := true
-          out := out.push (← `(Atom.mk $(quote s!"v{i} = {c}") (fun _ v => v[$(quote i)]! == $(quote c))
+          out := out.push (← `(Atom.mk $(quote s!"v{i} = {c}")
+            (fun _ v => v[$(quote i)]! == $(quote c))
             $(quote s!"#{c}") $(quote #[i]) $id))
     for (f, ps, res, rs) in fields do
       let pid := mkIdent (n ++ f)
@@ -299,7 +303,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
                 $(quote s!"(∃ w, w ≤ s.{g} ∧ s.{f} {String.intercalate " " shown} = true)")
                 (fun s v => (List.range (min bound ($most s + 1))).any fun w => $pid s $args*)
                 $(quote s!"∃{f}{hole}≤{g}") $(quote vs) $id))
-      if res == ``Bool && holes.getNat == 3 then
+      if res == ``Bool && holes.getNat == 3 && existential then
         for second in List.range ps.size do
           for first in List.range second do
             for vs in choices ((ps.eraseIdxIfInBounds second).eraseIdxIfInBounds first) do

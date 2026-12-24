@@ -14,34 +14,29 @@ def ignored : List Name :=
   [``Eq, ``Ne, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge, ``And, ``Or, ``Not, ``Iff,
   ``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``ite, ``dite, ``Decidable.decide, ``OfNat.ofNat]
 
-partial def visit (f : Name → Nat → Expr → MetaM Unit) (e : Expr) : MetaM Unit := do
+/-- `deep` leaves out the instances that decide a condition, which hold the terms of every sort. -/
+partial def visit (deep : Bool) (f : Name → Nat → Expr → MetaM Unit) (e : Expr) : MetaM Unit := do
   match e with
   | .app .. =>
     let args := e.getAppArgs
     if let .const n _ := e.getAppFn then
       unless ignored.contains n do
         for h : i in [0:args.size] do f n i args[i]
-    visit f e.getAppFn
-    for a in args do visit f a
-  | .lam _ d b _ | .forallE _ d b _ => visit f d; visit f b
-  | .letE _ t v b _ => visit f t; visit f v; visit f b
-  | .mdata _ b => visit f b
-  | .proj _ _ b => visit f b
+    let decides := if e.isAppOfArity ``Decidable.decide 2 then some 1
+      else if e.isAppOfArity ``ite 5 || e.isAppOfArity ``dite 5 then some 2 else none
+    visit deep f e.getAppFn
+    for h : i in [0:args.size] do
+      unless deep && decides == some i do visit deep f args[i]
+  | .lam _ d b _ | .forallE _ d b _ => visit deep f d; visit deep f b
+  | .letE _ t v b _ => visit deep f t; visit deep f v; visit deep f b
+  | .mdata _ b => visit deep f b
+  | .proj _ _ b => visit deep f b
   | _ => return
 
-/-- `e` without the instances that decide its conditions, which hold the terms of every sort. -/
-partial def undecided (e : Expr) : Expr :=
-  e.replace fun t =>
-    if t.isAppOfArity ``ite 5 then
-      let args := t.getAppArgs
-      some (mkAppN t.getAppFn (#[args[0]!, undecided args[1]!, mkConst ``True] ++
-        (args.extract 3 5).map undecided))
-    else if t.isAppOfArity ``Decidable.decide 2 then some (undecided t.appFn!.appArg!) else none
-
-def slots (es : Array Expr) : MetaM Slots := do
+def slots (deep : Bool) (es : Array Expr) : MetaM Slots := do
   let found ← IO.mkRef ({} : Slots)
   for e in es do
-    visit (fun n i a => do
+    visit deep (fun n i a => do
       unless a.hasLooseBVars || a.isType || a.isSort do
         found.modify fun m =>
           let old := m.getD (n, i) #[]
@@ -60,11 +55,10 @@ def linked (deep : Bool) (links : Links) (h : Expr) : MetaM Links := do
   forallTelescope ty fun xs body => do
     let mut links := links
     let parts := (← xs.mapM fun x => inferType x).push body
-    let parts := if deep then parts.map undecided else parts
     for x in xs do
       let places ← IO.mkRef (#[] : Array (Name × Nat))
       for part in parts do
-        visit (fun n i a => do if a == x then places.modify (·.push (n, i))) part
+        visit deep (fun n i a => do if a == x then places.modify (·.push (n, i))) part
       let places ← places.get
       for place in places do
         let (a, b) := (root links places[0]!, root links place)
@@ -73,7 +67,9 @@ def linked (deep : Bool) (links : Links) (h : Expr) : MetaM Links := do
 
 def compared (x : Expr) (xs : Array Expr) (e : Expr) : MetaM (Array Expr) := do
   let found ← IO.mkRef #[]
-  let closed (t : Expr) := !t.hasLooseBVars && !t.hasAnyFVar fun v => xs.contains (.fvar v)
+  let scope ← getLCtx
+  let closed (t : Expr) := !t.hasLooseBVars &&
+    !t.hasAnyFVar fun v => xs.contains (.fvar v) || !scope.contains v
   Meta.forEachExpr' e fun t => do
     if let some (_, a, b) := t.eq? then
       if a == x && closed b then found.modify (·.push b)
@@ -95,7 +91,7 @@ def instances (links : Links) (ground : Slots) (h : Expr) (negated deep : Bool) 
     for x in vars do
       let xty ← inferType x
       let cands ← IO.mkRef (#[] : Array Expr)
-      visit (fun n i a => do
+      visit deep (fun n i a => do
         if a == x then
           let class_ := root links (n, i)
           let own := ground.toList.filter fun (slot, _) => slot == (n, i)
@@ -104,8 +100,7 @@ def instances (links : Links) (ground : Slots) (h : Expr) (negated deep : Bool) 
             if root links slot == class_ then
               for t in terms do
                 unless (← cands.get).contains t do
-                  if ← isDefEq (← inferType t) xty then cands.modify (·.push t))
-        (if deep then undecided rest else rest)
+                  if ← isDefEq (← inferType t) xty then cands.modify (·.push t)) rest
       let mut found ← cands.get
       if deep then
         for t in ← compared x xs rest do unless found.contains t do found := found.push t
@@ -145,7 +140,7 @@ def grounded (g : MVarId) (deep : Bool) (picked : Expr → Bool) : MetaM MVarId 
           if fact || deep then ground := ground.push ty
           if !fact && picked ty then quantified := quantified.push d.toExpr
         | none => ground := ground.push ty
-    let found ← slots (if deep then ground.map undecided else ground)
+    let found ← slots deep ground
     let links ← quantified.foldlM (linked deep) ({} : Links)
     let mut goal := g
     for h in quantified do
@@ -166,26 +161,36 @@ elab "formal_ground" : tactic => liftMetaTactic fun g => do
 
 def existential (e : Expr) : Bool := (e.find? (·.isConstOf ``Exists)).isSome
 
-def mostCases : Nat := 32
+partial def alternatives (g : MVarId) (opened : Expr → Bool := fun _ => true)
+    (most : Option Nat := none) : MetaM (List MVarId) := do
+  let made ← IO.mkRef 1
+  let rec go (g : MVarId) : MetaM (List MVarId) := g.withContext do
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      let type ← instantiateMVars d.type
+      if type.isAppOfArity ``And 2 || type.isAppOfArity ``Exists 2 ||
+          (type.isAppOfArity ``Or 2 && opened type) then
+        let next ← g.cases d.fvarId
+        made.modify (· + next.size - 1)
+        if let some most := most then
+          if (← made.get) > most then throwError "too many cases"
+        return (← next.toList.mapM fun made => go made.mvarId).flatten
+    return [g]
+  go g
 
-partial def witnesses (g : MVarId) : MetaM (List MVarId) := g.withContext do
-  for d in ← getLCtx do
-    if d.isImplementationDetail then continue
-    let type ← instantiateMVars d.type
-    if type.isAppOfArity ``And 2 || type.isAppOfArity ``Exists 2 ||
-        (type.isAppOfArity ``Or 2 && existential type) then
-      return (← (← g.cases d.fvarId).toList.mapM fun made => witnesses made.mvarId).flatten
-  return [g]
+def mostCases : Nat := 32
 
 /-- `formal_ground`, which first takes the witnesses out of the hypotheses, and also reads the
 terms inside a quantified one. -/
 elab "formal_witnesses" : tactic => liftMetaTactic fun g => do
-  let named ← witnesses (← refuting g)
-  let found ← named.mapM fun g => do witnesses (← grounded g true existential)
+  let named ← alternatives (← refuting g) existential mostCases
+  let found ← named.mapM fun g => do
+    alternatives (← grounded g true existential) existential mostCases
   if found.flatten.length > mostCases then throwError "too many cases"
-  found.flatten.mapM fun g => do grounded (← splitAll g) true fun _ => true
+  found.flatten.mapM fun g => grounded g true fun _ => true
 
-/-- Splits the goal on the condition of an `if` that sits below a binder of the goal. -/
+/-- Splits the goal on the condition of an `if` below a binder, also after `simp` rewrote that
+condition, where `split` fails. -/
 elab "formal_guard" : tactic => do
   let target ← instantiateMVars (← getMainTarget)
   let known ← withMainContext do
@@ -199,8 +204,7 @@ elab "formal_guard" : tactic => do
     simp only [formal_guard, ↓reduceIte])))
 
 elab "formal_exists" : tactic => do
-  let target ← instantiateMVars (← getMainTarget)
-  unless (target.find? (·.isConstOf ``Exists)).isSome do throwError "no existential goal"
+  unless existential (← instantiateMVars (← getMainTarget)) do throwError "no existential goal"
 
 macro "formal_negate" : tactic => do
   let goal := mkIdent `formal_goal
@@ -211,7 +215,9 @@ macro "formal_negate" : tactic => do
      (try simp only [not_or, not_exists] at $goal:ident)))
 
 macro "formal_witness" : tactic =>
-  `(tactic| (formal_negate; (try simp only [Classical.not_forall, not_exists] at *); formal_witnesses))
+  `(tactic| (formal_negate
+             (try simp only [Classical.not_forall, not_exists] at *)
+             formal_witnesses))
 
 theorem majorities_meet_in {m a b : List Nat} (da : a.Nodup) (db : b.Nodup)
     (ha : ∀ x ∈ a, x ∈ m) (hb : ∀ x ∈ b, x ∈ m) (la : 2 * a.length > m.length)
@@ -306,14 +312,6 @@ elab "formal_condition " next:ident action:(ppSpace ident)? : tactic => do
       left := (← left.mapM fun g => return (← g.cases d).toList.map (·.mvarId)).flatten
     return left
   replaceMainGoal goals.flatten
-
-partial def alternatives (g : MVarId) : MetaM (List MVarId) := g.withContext do
-  for d in ← getLCtx do
-    if d.isImplementationDetail then continue
-    let type ← instantiateMVars d.type
-    if type.isAppOfArity ``Or 2 || type.isAppOfArity ``And 2 || type.isAppOfArity ``Exists 2 then
-      return (← (← g.cases d.fvarId).toList.mapM fun made => alternatives made.mvarId).flatten
-  return [g]
 
 /-- Splits the hypotheses, and says what each one that holds for each number says about the
 first ones. -/
