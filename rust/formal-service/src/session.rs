@@ -715,25 +715,11 @@ impl Session {
             );
         }
         let spec = &spec.with_conditions(&left);
-        let waiting: Vec<(&String, Vec<Attempt>)> = ids
+        let waiting: Vec<&String> = ids
             .iter()
             .filter(|id| proved.iter().all(|outcome: &Outcome| outcome.id != **id))
-            .map(|id| (id, self.attempts(checker, cache, spec, id)))
             .collect();
-        let lanes = checker.verifier().lanes().min(waiting.len());
-        let beside = in_parallel(&waiting, lanes, |(id, attempts)| {
-            by_attempts(checker, cache, spec, id, attempts, lanes < 2)
-        });
-        for ((id, attempts), tried) in waiting.iter().zip(beside) {
-            proved.extend(match tried {
-                Tried::Proved(outcome) => Some(*outcome),
-                Tried::Open => None,
-                Tried::Unanswered => match by_attempts(checker, cache, spec, id, attempts, true) {
-                    Tried::Proved(outcome) => Some(*outcome),
-                    Tried::Open | Tried::Unanswered => None,
-                },
-            });
-        }
+        proved.extend(self.by_tactics(checker, cache, spec, &waiting));
         let open: Vec<&str> = candidates
             .iter()
             .copied()
@@ -772,6 +758,39 @@ impl Session {
         proved.extend(closed);
         self.accept(checker, cache, &proved);
         proved
+    }
+
+    /// Prove each of `ids` with the proofs formal writes for it, on the lanes. One that got no
+    /// answer beside the others gets a run alone.
+    fn by_tactics<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        ids: &[&String],
+    ) -> Vec<Outcome> {
+        let waiting: Vec<(&str, Vec<Attempt>)> = ids
+            .iter()
+            .map(|id| (id.as_str(), self.attempts(checker, cache, spec, id)))
+            .collect();
+        let lanes = checker.verifier().lanes().min(waiting.len());
+        let beside = in_parallel(&waiting, lanes, |(id, attempts)| {
+            by_attempts(checker, cache, spec, id, attempts, lanes < 2)
+        });
+        waiting
+            .iter()
+            .zip(beside)
+            .filter_map(|((id, attempts), tried)| {
+                let tried = match tried {
+                    Tried::Unanswered => by_attempts(checker, cache, spec, id, attempts, true),
+                    answered => answered,
+                };
+                match tried {
+                    Tried::Proved(outcome) => Some(*outcome),
+                    Tried::Open | Tried::Unanswered => None,
+                }
+            })
+            .collect()
     }
 
     /// The proofs formal writes for `id`, with the time that Lean may take for each.
