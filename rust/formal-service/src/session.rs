@@ -1935,7 +1935,7 @@ fn learning<'a, V: Verifier>(
         .map(|kind| (spec, kind, None))
         .into_iter()
         .chain(as_plain)
-        .chain([Clauses::Comparing, Clauses::Constant].map(|kind| (spec, kind, None)));
+        .chain([Clauses::Comparing, Clauses::Constant, Clauses::Equal].map(|kind| (spec, kind, None)));
     for (spec, kind, until) in tries {
         let until = until.unwrap_or_else(|| Instant::now() + budget);
         for groups in [std::slice::from_ref(&standing), &alone] {

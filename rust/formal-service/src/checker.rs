@@ -85,6 +85,9 @@ const LEARN_SIZE: u32 = 3;
 
 const CHOOSE_SIZES: [u32; 2] = [2, 3];
 
+/// The same, for [`Clauses::Equal`].
+const DEEP_SIZES: [u32; 2] = [3, 4];
+
 const LEARN_TIMEOUT: Duration = Duration::from_mins(1);
 
 pub(crate) const FINITE_SIZES: [u32; 2] = [2, 4];
@@ -1329,7 +1332,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
         let Some(clauses) = checked.found.first() else {
             return none(checked.by_lean && by_lean);
         };
-        for size in CHOOSE_SIZES {
+        let sizes = if kind == Clauses::Equal {
+            DEEP_SIZES
+        } else {
+            CHOOSE_SIZES
+        };
+        for size in sizes {
             let chosen = stage("choosing", size, clauses, &|| {
                 base.choosing(&goals, clauses, size, kind)
             });

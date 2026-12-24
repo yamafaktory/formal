@@ -5500,6 +5500,7 @@ impl LeanSpec {
                 Clauses::Existential => 1,
                 Clauses::Comparing => 2,
                 Clauses::Constant => 3,
+                Clauses::Equal => 4,
             },
             sources.join(" ")
         ));
@@ -5539,12 +5540,14 @@ impl LeanSpec {
                 )
             })
             .collect();
-        let wide = kind != Clauses::Plain;
+        let wide = !matches!(kind, Clauses::Plain | Clauses::Equal);
+        let deep = kind == Clauses::Equal;
+        let action = self.action()?;
         let body = format!(
             "open {namespace} in\n\
              def main : IO Unit :=\n  \
-             FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩\n    \
-             {namespace}.init {namespace}.step FormalLearn.actions [{}] [{}] FormalLearn.lang {wide}\n    \
+             FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩ {action}.ctorIdx\n    \
+             {namespace}.init {namespace}.step FormalLearn.actions [{}] [{}] FormalLearn.lang {wide} {deep}\n    \
              (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
             held.join(", "),
             conditions.join(", ")
@@ -5558,7 +5561,7 @@ impl LeanSpec {
         let namespace = &self.namespace;
         let state = self.state()?;
         let blocking = match kind {
-            Clauses::Plain => "cs".to_string(),
+            Clauses::Plain | Clauses::Equal => "cs".to_string(),
             Clauses::Existential | Clauses::Comparing | Clauses::Constant => format!(
                 "(FormalLearn.blocking lang (FormalLearn.draw {namespace}.{state} {BLOCK_STATES}) cs)"
             ),
@@ -5977,6 +5980,9 @@ pub enum Clauses {
     Comparing,
     /// Those that may also name a constant of the spec, or say that two values satisfy a relation.
     Constant,
+    /// Those that may also say that a number of the state equals a variable, learned from longer runs
+    /// and on an instance with more nodes.
+    Equal,
 }
 
 /// A trace after which an invariant may not hold.
