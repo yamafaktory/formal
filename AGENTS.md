@@ -549,7 +549,8 @@ proves only through a value it says exists. `formal_guard` splits an `if` below 
 `formal_witness` names the values that the hypotheses say exist, and instantiates the goal with them. It reads the
 terms inside a quantified hypothesis too. It leaves out the decision procedures of each `if` (`visit`), because these
 hold a term of every sort, and would put each number in each place. It gives up past `mostCases` cases. `dsimp only` tidies each goal once before the chain. So the branch that unfolds
-every definition fails at once when none is left, and does not try each branch again on the same goal. Keep
+every definition fails at once when none is left. It then splits no `if` that `dsimp only` uncovered: the 31 step theorems
+of a review gave the same results without that split, and a split right after `dsimp only` lost three of them. Keep
 `formal_guard` out of the splits before the chain: there it makes more goals, and `CommitRefines` then takes minutes. The closing chain tries its branches
 through `formal_first`, which logs a hash of each goal's target and branch count with the branch
 that closed it. Like `first`, it runs each branch without error recovery. It tries the remembered
