@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.13
+
+### Changed
+
+- Nothing changes when you use **formal**, and your cached proofs stay. The learner moved from one Lean file of 1,352 lines into 7 files, one for each topic. **formal** compiles its own Lean modules once more after the update.
+
 ## 3.25.12
 
 ### Changed
