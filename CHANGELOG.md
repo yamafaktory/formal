@@ -2,6 +2,13 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.19.5
+
+### Fixed
+
+- **formal** searches more properties over a range of numbers for a counterexample. The range can now be one of `Nat`, as in `∃ l, k ≤ l ∧ l ≤ n ∧ …`. A `∀` over a range can stand inside the property. Before, **formal** said that such a property was not searched.
+- **formal** walks a machine whose invariant holds such a range, and gives the shortest run that breaks it. Before, it said that the machine was not walked.
+
 ## 3.19.4
 
 ### Fixed
