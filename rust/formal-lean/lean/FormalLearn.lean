@@ -964,8 +964,8 @@ def histories (stName stepName actName initName : Name) : MetaM (Array String) :
             let body ← exist.foldrM (fun x acc => do
               mkAppM ``Exists #[← mkLambdaFVars #[x] acc]) (mkAndN facts)
             let alone := facts.filter fun fact => !exist.any (fact.containsFVar ·.fvarId!)
-            let bodies := if facts.isEmpty then [] else if exist.isEmpty then [body] else
-              body :: if alone.isEmpty then [] else [mkAndN alone]
+            let bodies := (if facts.isEmpty then [] else [body]) ++
+              (if exist.isEmpty || alone.isEmpty then [] else [mkAndN alone])
             bodies.mapM fun body => do
               shown (← mkForallFVars (ks ++ univ) (← mkArrow premise body))
           acc := acc ++ made

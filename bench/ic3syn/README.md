@@ -2,15 +2,15 @@
 
 [IC3Syn](https://arxiv.org/abs/2605.24619) finds the inductive invariants of a protocol with a language
 model. Its Table 1 covers 29 distributed protocols. This folder holds Lean models of them, and what **formal** proves about
-each one without help. Seven of the models are in [`tests/fixtures/machines`](../../tests/fixtures/machines), because the
+each one without help. Six of the models are in [`tests/fixtures/machines`](../../tests/fixtures/machines), because the
 tests check them.
 
-**formal** proves **22 of the 29** alone, each in less than 27 s.
+**formal** proves **22 of the 29** alone. `TwoPhaseCommit` takes 74 s, and each of the others less than 27 s.
 
 | | Name in the paper | Model | Proved alone | Time |
 |---|---|---|---|---|
 | 1 | `tla-consensus` | [`Consensus`](Consensus.lean) | yes | 1.5 s |
-| 2 | `tla-tcommit` | [`TransactionCommit`](TransactionCommit.lean) | yes | 1.8 s |
+| 2 | `tla-tcommit` | [`TransactionCommit`](TransactionCommit.lean) | yes | 2.8 s |
 | 3 | `i4-lock-server` | [`LockServer`](LockServer.lean) | yes | 4.0 s |
 | 4 | `ex-quorum-leader-election` | [`QuorumLeaderElection`](../../tests/fixtures/machines/QuorumLeaderElection.lean) | yes | 2.7 s |
 | 5 | `pyv-toy-consensus-forall` | [`ToyConsensusForall`](ToyConsensusForall.lean) | yes | 2.7 s |
@@ -22,7 +22,7 @@ tests check them.
 | 11 | `tla-twophase` | [`TwoPhase`](TwoPhase.lean) | yes | 12.5 s |
 | 12 | `i4-learning-switch` | [`LearningSwitchFlood`](LearningSwitchFlood.lean) | 2 of 4 | 282.0 s |
 | 13 | `ex-simple-decentralized-lock` | [`DecentralizedLockToken`](DecentralizedLockToken.lean) | yes | 11.2 s |
-| 14 | `i4-two-phase-commit` | [`TwoPhaseCommit`](../../tests/fixtures/machines/TwoPhaseCommit.lean) | yes | 5.0 s |
+| 14 | `i4-two-phase-commit` | [`TwoPhaseCommit`](TwoPhaseCommit.lean) | yes | 74.3 s |
 | 15 | `pyv-consensus-wo-decide` | [`ConsensusWithoutDecide`](ConsensusWithoutDecide.lean) | yes | 3.9 s |
 | 16 | `pyv-consensus-forall` | [`ConsensusForall`](../../tests/fixtures/machines/ConsensusForall.lean) | yes | 4.5 s |
 | 17 | `pyv-learning-switch` | [`LearningSwitch`](LearningSwitch.lean) | 3 of 4 | 157.7 s |
@@ -40,9 +40,9 @@ tests check them.
 | 29 | `pyv-paxos-epr` | [`PaxosEpr`](PaxosEpr.lean) | no | 62.9 s |
 
 - **Proved alone** is one `formal check` with an empty cache and no proof file. **formal** uses no language model.
-- **Time** is one run on an Intel i9-13900H laptop with Lean 4.37.0. One check ran at a time.
+- **Time** is one run, and the median of three for `TransactionCommit` and `TwoPhaseCommit`, on an Intel i9-13900H laptop with Lean 4.37.0. One check ran at a time.
 - The time of a protocol that stays open is the time until **formal** gives up. It found no counterexample to any of them.
-- `LearningSwitch` and `LearningSwitchFlood` have four properties each. The other models of this folder have one.
+- `LearningSwitch` and `LearningSwitchFlood` have four properties each, and `TwoPhaseCommit` has three. The other models have one.
 
 ## How this compares with the paper
 
@@ -50,11 +50,29 @@ IC3Syn finds an invariant for each of the 29, so it does more than **formal** do
 compare with the times of the paper, for three reasons:
 
 - The hardware differs, and IC3Syn waits for a language model.
-- The result differs. IC3Syn gives an invariant, which its authors then prove with TLAPS. **formal** gives a proof that
-  Lean checks.
-- Some models are smaller. The models with a quorum fix 3 nodes, because a quorum is a list of
-  distinct nodes with more than half of them. So does `TwoPhase`, and so do `Simple` and `SimpleRegular`. TLA+ leaves the
-  number open.
+- The result differs. IC3Syn gives an invariant. Agents then prove it with TLAPS, mostly without human help. **formal** gives a
+  proof that Lean checks.
+- Some models are smaller than the TLA+ files. The next section lists each difference.
+
+## How the models differ from the TLA+ files
+
+TLA+ leaves the sets of nodes, keys and values open, and a set can be infinite in Lean. These are the differences:
+
+- **3 nodes.** The models with a quorum fix 3 nodes, because a quorum is a list of distinct nodes with more than half of
+  them. `MongoLoglessDynamicRaft` is the exception, because each configuration there is a list of its own. `TransactionCommit`,
+  `TwoPhase`, `Simple` and `SimpleRegular` fix 3 nodes too.
+- **Any finite number of nodes.** In `TwoPhaseCommit` nodes join before the protocol starts. With all numbers as nodes, the vote
+  never ends, so no node ever commits.
+- **A setup before the start.** TLA+ starts from any value of some variables. `Firewall`, `ClientServer`, `ClientServerDb` and
+  `LearningSwitchFlood` choose these values one by one, before an action `start`.
+- **One fixed start.** `ConsensusWithoutDecide` and `ConsensusForall` start with the quorum `[0, 1]`, not with any quorum.
+  `MongoLoglessDynamicRaft` starts with the configuration `[0, 1, 2]`. In `ShardedKv` and `ShardedKvNoLostKeys`, node `k` owns key
+  `k` at the start. In `DecentralizedLockToken`, node 0 holds the lock.
+- **Fixed links.** In `LearningSwitchFlood`, node 0 links to node 1, node 2 to node 3, and so on.
+- **A repaired Paxos.** `PaxosEpr` differs from `paxos_epr.tla` in four places, and follows *Paxos Made EPR* in the first
+  three. The file never records that a node leaves a round. Its `Next` calls `Decide` with the round and the value swapped, so
+  no node decides anything. Its `Propose` compares the wrong round when it looks for the latest vote. The model also leaves out
+  `one_b_max_vote`, which the file writes and never reads. The authors of IC3Syn take this protocol from the IC3PO repository instead.
 
 ## The seven that stay open
 
@@ -68,10 +86,6 @@ An agent can still write these proofs. Nobody tried that here.
 
 We wrote each model from the TLA+ file of the protocol in the benchmarks of
 [Endive](https://github.com/will62794/endive), at commit `8b6f2ab`. That repository states no licence, so we copied no text from it.
-
-`PaxosEpr` differs from the file `paxos_epr.tla` there in two places. The file never records that a node leaves a round.
-Its `Next` also calls `Decide` with the round and the value swapped, so no node decides anything. Our model does
-both as *Paxos Made EPR* describes. The authors of IC3Syn take this protocol from the IC3PO repository instead.
 
 ## Sources
 

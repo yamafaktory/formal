@@ -75,7 +75,9 @@ What differs from Veil and Endive:
 - `BuggyCircularBuffer` puts any `Nat`, where Veil picks from {0, 1}, into a buffer
   `Nat → Nat`. `in_range` is formal's own.
 - `DieHard` states Veil's `not_solved` as the reachability property `solved`.
-- `TwoPhaseCommit` splits Veil's safety clause into three invariants.
+- `TwoPhaseCommit` splits Veil's safety clause into three invariants. Each number is a node there and in
+  `TwoPhaseCommitSafety`, so a finite run never gets all the votes and no node commits.
+  `bench/ic3syn/TwoPhaseCommit.lean` has any finite number of nodes, and a node can commit in it.
 - `QuorumLeaderElection`, `ConsensusEpr`, `SimpleElection` and `ConsensusForall` fix 3 nodes, and a quorum is a list of distinct
   nodes that holds more than half of them. In Endive the nodes and, for `consensus_epr`, the
   quorums are constants of the model's configuration.

@@ -240,28 +240,49 @@ fn a_false_invariant_of_a_machine_comes_back_with_the_trace_that_breaks_it() {
     );
 }
 
-#[test]
-fn the_history_of_a_machine_names_what_held_when_a_step_wrote_a_field() {
-    let Some(runner) = runner() else {
-        return;
-    };
+fn history(name: &str, text: &str) -> Option<Vec<String>> {
+    let runner = runner()?;
     let dir = tempfile::TempDir::new().expect("a temporary directory");
-    let path = dir.path().join("Grab.lean");
-    std::fs::write(&path, "namespace Grab\n\nstructure State where\n  owner : Nat → Option Nat\n  taken : Nat → Bool\n  count : Nat\n\ninductive Action where\n  | grab (i j : Nat)\n\ndef init : State := ⟨fun _ => none, fun _ => false, 0⟩\n\ndef step (s : State) : Action → State\n  | .grab i j => if s.taken i = false then\n      { s with owner := fun k => if k = i then some j else s.owner k,\n               taken := fun k => if k = i then true else s.taken k,\n               count := s.count + 1 } else s\n\ndef owned (s : State) : Prop := ∀ k j, s.owner k = some j → s.taken k = true\n\nend Grab\n").expect("written");
+    let path = dir.path().join(format!("{name}.lean"));
+    std::fs::write(&path, text).expect("written");
     let spec = LeanSpec::load(&path.to_string_lossy()).expect("the spec loads");
     let result = runner.verify(
         &spec.history().expect("a machine"),
         Some(Duration::from_mins(5)),
     );
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
     let printed = result.printed();
     let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    Some(read_learned(&printed))
+}
+
+#[test]
+fn the_history_of_a_machine_names_what_held_when_a_step_wrote_a_field() {
+    let text = "namespace Grab\n\nstructure State where\n  owner : Nat → Option Nat\n  taken : Nat → Bool\n  count : Nat\n\ninductive Action where\n  | grab (i j : Nat)\n\ndef init : State := ⟨fun _ => none, fun _ => false, 0⟩\n\ndef step (s : State) : Action → State\n  | .grab i j => if s.taken i = false then\n      { s with owner := fun k => if k = i then some j else s.owner k,\n               taken := fun k => if k = i then true else s.taken k,\n               count := s.count + 1 } else s\n\ndef owned (s : State) : Prop := ∀ k j, s.owner k = some j → s.taken k = true\n\nend Grab\n";
+    let Some(learned) = history("Grab", text) else {
+        return;
+    };
     assert_eq!(
-        read_learned(&printed),
+        learned,
         [
             "∀ (k0 j : Nat), s.owner k0 = Option.some j → s.taken k0 = Bool.true",
             "∀ (k0 : Nat), s.taken k0 = Bool.true → ∃ (j : Nat), s.owner k0 = Option.some j",
-        ],
-        "{:?}",
-        result.errors
+        ]
+    );
+}
+
+#[test]
+fn a_guard_that_finds_no_entry_means_that_the_history_holds_one_write() {
+    let text = "namespace Vote\n\nstructure State where\n  voted : Nat → Nat → Bool\n  asked : Nat → Bool\n  won : Nat → Bool\n\ninductive Action where\n  | ask (c : Nat)\n  | vote (n c : Nat)\n  | win (c n : Nat)\n\ndef init : State := ⟨fun _ _ => false, fun _ => false, fun _ => false⟩\n\nopen Classical in\nnoncomputable def step (s : State) : Action → State\n  | .ask c => { s with asked := fun x => if x = c then true else s.asked x }\n  | .vote n c => if ∀ w, s.voted n w = false then\n      { s with voted := fun x y => if x = n ∧ y = c then true else s.voted x y } else s\n  | .win c n => if s.asked c = true ∧ s.voted n c = true then\n      { s with won := fun x => if x = c then true else s.won x } else s\n\ndef once (s : State) : Prop := ∀ n a b, s.voted n a = true → s.voted n b = true → a = b\n\nend Vote\n";
+    let Some(learned) = history("Vote", text) else {
+        return;
+    };
+    assert_eq!(
+        learned,
+        [
+            "∀ (k0 a0 b0 : Nat), s.voted k0 a0 = Bool.true → s.voted k0 b0 = Bool.true → a0 = b0",
+            "∀ (k0 : Nat), s.won k0 = Bool.true → ∃ (n : Nat), s.asked k0 = Bool.true ∧ s.voted n k0 = Bool.true",
+            "∀ (k0 : Nat), s.won k0 = Bool.true → s.asked k0 = Bool.true",
+        ]
     );
 }
