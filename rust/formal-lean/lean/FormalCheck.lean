@@ -155,42 +155,74 @@ def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order 
     unless foreign.isEmpty do found := found.push s!"`{name}` rests on {foreign.toList}"
   return (found, some (checked, vouched))
 
-def usualInstances (type : Expr) : MetaM Bool := do
-  let odd ← IO.mkRef false
-  Meta.forEachExpr' type fun e => do
-    if ← odd.get then return false
-    let type ← Meta.inferType e
-    let some name ← Meta.isClass? type | return true
-    if name == ``Decidable || (← Meta.isProp type) then return false
-    unless ← match ← Meta.synthInstance? type with
-      | some usual => Meta.isDefEq usual e
-      | none => pure false do odd.set true
-    return false
-  return !(← odd.get)
+partial def escapes : Name → Bool
+  | .str parent text => text.contains '»' || escapes parent
+  | .num parent _ => escapes parent
+  | .anonymous => false
 
-def hidesLevel (env : Environment) (type : Expr) : Bool :=
-  (type.find? fun
-    | .const name levels@(_ :: _) =>
-      (env.find? name).any fun info =>
-        let shown := (collectLevelParams {} info.type).params
-        (info.levelParams.zip levels).any fun (u, _) => !shown.contains u
-    | _ => false).isSome
+def readable (levels : List Name) (type : Expr) : Bool :=
+  !levels.any escapes && (type.find? fun
+    | .const name _ | .lam name .. | .forallE name .. | .letE name .. | .proj name .. =>
+      escapes name
+    | _ => false).isNone
 
-def onlyNaturals (type : Expr) : Bool :=
-  (type.find? fun e => e.isAppOf ``OfNat.ofNat && e.getAppNumArgs == 3 &&
-    !(e.getArg! 0).isConstOf ``Nat).isNone
+def settled (read : Expr) : MetaM Bool := do
+  if read.hasLevelMVar || read.hasSyntheticSorry then return false
+  (← Meta.getMVars read).allM fun hole => do
+    let type ← instantiateMVars (← hole.getType)
+    return !type.hasExprMVar && (← Meta.isProp type)
 
-def statement (type : Expr) : MetaM String := do
-  let usual ← tryCatchRuntimeEx (usualInstances type) fun _ => return false
-  let levels := hidesLevel (← getEnv) type
-  let options := (← getOptions).set `pp.maxSteps (100000 : Nat) |>.setBool `pp.deepTerms true
-  let options := if usual then
-      options.setBool `pp.analyze true
-        |>.setBool `pp.funBinderTypes true
-        |>.setBool `pp.analyze.trustOfNat (onlyNaturals type)
-        |>.setBool `pp.universes levels
-    else options.setBool `pp.explicit true |>.setBool `pp.universes true
-  return toString (← withOptions (fun _ => options) (Meta.ppExpr type))
+def readsBack (levels : List Name) (type : Expr) (text : String) : MetaM Bool := do
+  let .ok term := Parser.runParserCategory (← getEnv) `term text | return false
+  let before ← Core.getAndEmptyMessageLog
+  let same ← Term.TermElabM.run' <| Term.withLevelNames levels <| Term.withoutErrToSorry <|
+    withEnableInfoTree false do
+      let read ← Term.elabType term
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let read ← instantiateMVars read
+      if ← settled read then Meta.withReducibleAndInstances <| Meta.isDefEq read type
+      else return false
+  let failed := (← Core.getAndEmptyMessageLog).hasErrors
+  Core.setMessageLog before
+  return same && !failed
+
+def within (heartbeats : Nat) (otherwise : α) (work : MetaM α) : MetaM α := do
+  let log ← Core.getMessageLog
+  tryCatchRuntimeEx
+    (withCurrHeartbeats <| withTheReader Core.Context
+      (fun context => { context with maxHeartbeats := heartbeats * 1000 }) work)
+    fun _ => do
+      Core.setMessageLog log
+      return otherwise
+
+def spelled (options : Options) (type : Expr) : MetaM (Option String) := do
+  let text := toString (← withOptions (fun _ => options) (Meta.ppExpr type))
+  return if text.startsWith "failed to pretty print" then none else some text
+
+def shortest (levels : List Name) (type : Expr) (options : List Options) :
+    MetaM (Option String) := do
+  unless readable levels type do return none
+  options.findSomeM? fun options => within 40000 none do
+    let some text ← spelled options type | return none
+    return if ← readsBack levels type text then some text else none
+
+def statement (hurry : Bool) (levels : List Name) (type : Expr) : MetaM String := do
+  let usual := (← getOptions).set `pp.maxSteps (20000 : Nat)
+  let deep := usual.setBool `pp.deepTerms true
+  let binders := deep.setBool `pp.funBinderTypes true
+  let numerals := binders.setBool `pp.numericTypes true
+  let analyzed := binders.setBool `pp.analyze true |>.setBool `pp.analyze.trustOfNat false
+    |>.setBool `pp.analyze.trustOfScientific false
+  let explicit := binders.setBool `pp.explicit true |>.setBool `pp.proofs true
+  let full := explicit.setBool `pp.universes true
+  unless hurry do
+    let levelled := analyzed.setBool `pp.universes true
+    let options := [deep, binders, numerals, analyzed, explicit, levelled]
+    if let some text ← shortest levels type options then return text
+    if let some text ← within 40000 none (spelled full type) then
+      unless text.contains '⋯' do return text
+  let text ← within 40000 none (spelled usual type)
+  return s!"{text.getD "…"} [formal could not print this statement in full]"
 
 def withDeclared (env : Environment) (fresh : Std.HashMap Name ConstantInfo) :
     Except Kernel.Exception Environment :=
@@ -204,12 +236,14 @@ def proved (env : Environment) (fresh : Std.HashMap Name ConstantInfo)
     (checked : Kernel.Environment) (vouched : List Name) : CommandElabM (Array Json) := do
   let plain (name : Name) := (privateToUserName? name).getD name
   let user (name : Name) := (plain name).toString
+  let start ← IO.monoMsNow
   liftCoreM <| withEnv env do
     let mut shown := #[]
     for name in vouched do
       if let some (.thmInfo v) := checked.find? name then
         unless (plain name).isInternalDetail do
-          let statement ← Meta.MetaM.run' (statement v.type)
+          let hurry := (← IO.monoMsNow) - start > 15000
+          let statement ← Meta.MetaM.run' (statement hurry v.levelParams v.type)
           let uses := v.type.getUsedConstants.filter fresh.contains
           shown := shown.push <| Json.mkObj [
             ("name", user name),

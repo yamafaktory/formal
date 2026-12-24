@@ -227,7 +227,7 @@ fn the_kernel_bugs_that_lean_fixed_prove_nothing() {
     }
 }
 
-const STATEMENTS: [(&str, &str); 16] = [
+const STATEMENTS: [(&str, &str); 20] = [
     ("2 + 2 = 4 := rfl", "2 + 2 = 4"),
     (
         "∀ (x : Int) (n : Nat), x + n = n + x := fun _ _ => Int.add_comm _ _",
@@ -265,7 +265,10 @@ const STATEMENTS: [(&str, &str); 16] = [
         "∀ t : Tree Nat, t = t := fun _ => rfl",
         "∀ (t : Tree Nat), t = t",
     ),
-    ("(1 : Fin 1) = 2 := rfl", "Eq (α := Fin 1) 1 2"),
+    (
+        "(1 : Fin 1) = 2 := rfl",
+        "(1 : Fin (1 : Nat)) = (2 : Fin (1 : Nat))",
+    ),
     (
         "¬ ∃ x y : Unit, x ≠ y := fun ⟨_, _, h⟩ => h rfl",
         "¬∃ (x : Unit), ∃ (y : Unit), x ≠ y",
@@ -277,18 +280,37 @@ const STATEMENTS: [(&str, &str); 16] = [
     ("Claim.{0} := ⟨Unit, trivial⟩", "Claim.{0}"),
     (
         "∀ a b : Nat, @LE.le Nat ⟨fun _ _ => True⟩ a b := fun _ _ => trivial",
-        "∀ (a b : Nat), @LE.le.{0} Nat (@LE.mk.{0} Nat fun x x_1 => True) a b",
+        "∀ (a b : Nat), @LE.le Nat (@LE.mk Nat fun (x x_1 : Nat) => True) a b",
     ),
     (
         "letI : Dvd Nat := ⟨fun _ _ => True⟩; ∀ a b : Nat, a ∣ b := fun _ _ => trivial",
-        "∀ (a b : Nat), @Dvd.dvd.{0} Nat (@Dvd.mk.{0} Nat fun x x_1 => True) a b",
+        "∀ (a b : Nat), @Dvd.dvd Nat (@Dvd.mk Nat fun (x x_1 : Nat) => True) a b",
+    ),
+    (
+        "∀ a b : Nat, @LE.le (Flipped Nat) _ b a → a ≤ b := fun _ _ h => h",
+        "∀ (a b : Nat), @LE.le (Flipped Nat) (@instLEFlipped Nat instLENat) b a → @LE.le Nat instLENat a b",
+    ),
+    (
+        "∀ a b : Nat, @Op.op Nat ⟨fun x _ => x⟩ a b = a := fun _ _ => rfl",
+        "∀ (a b : Nat), @Eq Nat (@Op.op Nat (@Op.mk Nat fun (x x_1 : Nat) => x) a b) a",
+    ),
+    (
+        "((2025 : Fin 1) : Nat) = 0 := rfl",
+        "↑(2025 : Fin (1 : Nat)) = (0 : Nat)",
+    ),
+    (
+        "∀ «Nat.zero» : Nat, «Nat.zero» = 5 → «Nat.zero» = Nat.zero + 5 := fun _ h => h",
+        "∀ («Nat.zero» : Nat), «Nat.zero» = 5 → «Nat.zero» = Nat.zero + 5",
     ),
 ];
 
 const DECLARED: &str = "structure Box (α : Type) where\n  v : α\n\n\
      inductive Tree (α : Type) where\n  | leaf\n  | node (l : Tree α) (x : α) (r : Tree α)\n\n\
      def Injective {α β : Type} (f : α → β) : Prop := ∀ x y, f x = f y → x = y\n\n\
-     def Claim.{u} : Prop := ∃ _ : Type u, True\n\n";
+     def Claim.{u} : Prop := ∃ _ : Type u, True\n\n\
+     def Flipped (α : Type) := α\n\n\
+     instance {α : Type} [LE α] : LE (Flipped α) := ⟨fun a b => @LE.le α _ b a⟩\n\n\
+     class Op (α : Type) where\n  op : α → α → α\n\n";
 
 #[test]
 fn a_statement_shows_what_the_short_text_would_hide() {
@@ -303,12 +325,42 @@ fn a_statement_shows_what_the_short_text_would_hide() {
         let rechecked = runner.recheck(checked, None, None);
         assert!(rechecked.success, "{name}: {rechecked:?}");
         let proved = rechecked.proved.expect("the theorems are reported");
-        for (at, (theorem, want)) in STATEMENTS.iter().enumerate() {
-            let found = proved
-                .iter()
-                .find(|one| one.name == format!("t{at}"))
-                .unwrap_or_else(|| panic!("{name}: no answer for {theorem}"));
-            assert_eq!(found.statement, *want, "{name}: {theorem}");
+        let found: Vec<(&str, &str)> = STATEMENTS
+            .iter()
+            .enumerate()
+            .map(|(at, (theorem, _))| {
+                let one = proved.iter().find(|one| one.name == format!("t{at}"));
+                (*theorem, one.map_or("no answer", |one| &*one.statement))
+            })
+            .collect();
+        assert_eq!(found, STATEMENTS, "{name}");
+    }
+}
+
+#[test]
+fn printing_a_statement_never_costs_the_check() {
+    for (name, runner) in runners() {
+        let deep = |n: usize| format!("{}n + {n}{}", "dup (".repeat(24), ")".repeat(24));
+        let theorems: Vec<String> = (0..20)
+            .map(|n| {
+                format!(
+                    "theorem t{n} : ∀ n : Nat, {0} = {0} := fun _ => rfl\n",
+                    deep(n)
+                )
+            })
+            .collect();
+        let proof = format!(
+            "def dup {{α : Type}} (x : α) : α × α := (x, x)\n\n{}",
+            theorems.join("\n")
+        );
+        let checked = runner.check(&proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorems are reported");
+        assert_eq!(proved.len(), 20, "{name}");
+        for one in proved {
+            assert!(one.statement.len() < 1_000, "{name}: {}", one.statement);
         }
     }
 }

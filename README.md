@@ -1532,10 +1532,10 @@ checked. **formal** closes both gaps:
   declares must be among them, or the check fails.
 
   The short text of a statement can hide its meaning: `2 + 2` prints the same whether `+` is Lean's
-  or one that the proof makes up. So the second Lean looks up each instance that a statement holds.
-  When Lean itself would choose another one, or none, the statement prints in full with every hidden
-  argument. That also happens to an instance that the proof defines. Otherwise the text stays short,
-  and it adds a type where the rest of the text does not settle it: `∃ (f : Empty → Nat), …`.
+  or one that the proof makes up. So the second Lean reads each text back before it shows it.
+  It keeps a short text only when Lean understands the same statement from it. Otherwise it adds
+  types, as in `(1 : Fin (1 : Nat)) = (2 : Fin (1 : Nat))`, and in the end every hidden argument.
+  When no text is complete, the answer says that **formal** could not print the statement in full.
 
   A statement can also name what the proof defines. So each entry lists those constants of the
   proof under `uses`. An empty `uses` means that the statement rests on Lean and the imported
