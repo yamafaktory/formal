@@ -2,6 +2,10 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.22.1
+
+Nothing changes for a user. `bench/protocols/` holds seven more small specifications of TLAPS-Bench, with what **formal** proves about each one alone.
+
 ## 3.22.0
 
 ### Added

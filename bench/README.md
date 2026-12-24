@@ -287,7 +287,7 @@ third time on about half of them, because the account reached its usage limit.
 
 ## Protocols of TLAPS-Bench
 
-`protocols.py` measures what formal proves about ten TLA+ specifications, about
+`protocols.py` measures what formal proves about ten TLA+ specifications, about seven more small ones, about
 the full Raft of etcd and of HashiCorp, about the TLB shootdown of Ivy and about the hash table of TLC, alone and with
 an agent.
 [`protocols/README.md`](protocols/README.md) holds the results and the commands. `protocols_raft_tlc.py`

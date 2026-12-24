@@ -748,7 +748,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   change there.
 - `bench/protocols/` holds the Lean models of ten specifications of TLAPS-Bench, and the proofs that
   agents wrote for them. `EtcdRaftFull.lean`, `HashicorpRaft.lean`, `IvyTlb.lean` and `OpenAddressing.lean` there are larger,
-  and only `kept` includes them without `--only`. `bench/protocols_raft_tlc.py` and `bench/protocols_hashicorp_tlc.py` compare the two
+  and only `kept` includes them without `--only`. Seven more small ones, in `ALONE` of `bench/protocols.py`, have no kept proofs and run only
+  with `--only`. `bench/protocols_raft_tlc.py` and `bench/protocols_hashicorp_tlc.py` compare the two
   Raft models with TLC. `bench/protocols_tlc.py` compares the others, through a `<Name>Small.lean` when there is one.
   `uv run bench/protocols.py kept` must prove all 45 properties after any change there.
 - `bench/ic3syn/` holds the models of the 29 protocols of IC3Syn that the tests do not check. Its README says which
