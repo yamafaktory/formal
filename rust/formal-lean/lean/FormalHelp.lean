@@ -9,6 +9,10 @@ structure Words (σ : Type) where
   numbers : List (String × (σ → Nat → Nat))
   atoms : List (String × (σ → Nat → Nat → Bool))
   own : List (String × (σ → Nat → Nat))
+  single : List (String × (σ → Nat))
+  functions : List String
+  labels : List String
+  starters : List String
 
 private inductive Kind where
   | number
@@ -33,13 +37,23 @@ private def kind (type : Expr) : MetaM (Option Kind) := do
   if ran.isConstOf ``Nat then return some .numbers
   return (← enumeration ran).map .labels
 
-elab "formal_words " state:ident : term => do
+private def starters (action : Name) : MetaM (List String) := do
+  let some (.inductInfo info) := (← getEnv).find? action | return []
+  info.ctors.filterMapM fun ctor => do
+    let .forallE _ dom ran _ ← inferType (mkConst ctor) | return none
+    return if !ran.isForall && (← whnf dom).isConstOf ``Nat then some ctor.toString else none
+
+elab "formal_words " state:ident action:ident : term => do
   let name ← realizeGlobalConstNoOverload state
+  let started ← starters (← realizeGlobalConstNoOverload action)
   let env ← getEnv
   unless isStructure env name do throwError "not a structure"
   let mut numbers ← `([("0", fun _ _ => 0)])
   let mut atoms ← `([("u = t", fun _ t u => t == u)])
   let mut own ← `([])
+  let mut single ← `([])
+  let mut functions : List String := []
+  let mut labels : List String := []
   let mut plain : List (String × Ident × Bool) := []
   for field in getStructureFields env name do
     let projection := mkIdent (`_root_ ++ name ++ field)
@@ -53,11 +67,15 @@ elab "formal_words " state:ident : term => do
     | .number =>
       plain := plain ++ [(text, projection, false)]
       numbers ← `(($(quote text), fun s _ => $projection s) :: $numbers)
+      single ← `(($(quote text), $projection) :: $single)
     | .numbers =>
+      functions := functions ++ [field.toString]
       plain := plain ++ [(s!"{text} t", projection, true)]
       numbers ← `(($(quote s!"{text} t"), fun s t => $projection s t) :: $numbers)
       own ← `(($(quote s!"{text} u"), fun s u => $projection s u) :: $own)
     | .labels names =>
+      functions := functions ++ [field.toString]
+      labels := labels ++ [field.toString]
       for label in names do
         let value := mkIdent (`_root_ ++ label)
         atoms ← `(($(quote s!"{text} u = {label}"),
@@ -75,11 +93,22 @@ elab "formal_words " state:ident : term => do
       let right ← if taken then `($other s t) else `($other s)
       atoms ← `(($(quote s!"s.{field} u = {text}"),
         fun s t u => $projection s u == $right) :: $atoms)
-  elabTerm (← `(({ numbers := $numbers, atoms := $atoms, own := $own } : Words $state))) none
+  elabTerm (← `((Words.mk $numbers $atoms $own $single $(quote functions) $(quote labels)
+    $(quote started) : Words $state))) none
 
 structure Found where
   helper : List String
   measure : List String
+  held : List String
+  deriving ToJson
+
+structure Answer where
+  found : List Found
+  fixed : List String
+  functions : List String
+  labels : List String
+  starters : List String
+  deriving ToJson
 
 private def lowers : List (Nat × Nat) → Bool
   | [] => false
@@ -89,11 +118,28 @@ private def raises : List (Nat × Nat) → Bool
   | [] => false
   | (b, a) :: rest => b < a || (a == b && raises rest)
 
+/-- For a helper `u` with `s.f u = s.a`: each number `b` of the state such that another thread like
+`u` stands at each number from `s.a` below `s.b`, in all `states`. -/
+private def heldFacts {σ : Type} (words : Words σ) (n : Nat) (states : List σ)
+    (helper : List String) : List String :=
+  let us := List.range n
+  words.own.flatMap fun (own, f) => words.single.flatMap fun (low, a) =>
+    let rest := helper.filter (· != s!"{own} = {low}")
+    let conditions := words.atoms.filter fun (text, _) => rest.contains text
+    let together := " ∧ ".intercalate rest
+    if rest.length == helper.length || rest.isEmpty then [] else
+    words.single.filterMap fun (high, b) =>
+      let stands := fun s k => us.any fun u => f s u == k && conditions.all fun (_, g) => g s 0 u
+      if high != low && states.any (fun s => a s < b s) && states.all fun s =>
+          (List.range (b s)).all fun k => k < a s || stands s k then
+        some s!"∀ k : Nat, {low} ≤ k → k < {high} → ∃ u, {together} ∧ {own} = k"
+      else none
+
 /-- The pairs of a helper and a measure that meet each condition of `Temporal.leadsTo_of_helper` on
 the states of a small instance with `n` threads, the shortest measures first. -/
 def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step : σ → α → σ)
     (actions : List α) (group : Nat → α → Bool) (p q : σ → Bool) (most : Nat) :
-    List Found := Id.run do
+    Answer := Id.run do
   let us := List.range n
   let actions := actions.flatMap fun a =>
     match us.filter (group · a) with
@@ -122,7 +168,11 @@ def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step
         all := all.push next
     at_ := at_ + 1
   let waiting := (List.range at_).filter fun i => (all[i]?).any fun s => p s && !q s
-  if waiting.isEmpty then return []
+  let reached := all.toList
+  let fixed := words.single.filterMap fun (text, f) =>
+    if reached.all fun s => f s == n then some text else none
+  let answer := fun found => ⟨found, fixed, words.functions, words.labels, words.starters⟩
+  if waiting.isEmpty then return answer []
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps := (moves.filter fun (_, _, next) => !q next).toList
   let states := waiting.filterMap fun i => all[i]?.map (i, ·)
@@ -169,13 +219,12 @@ def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step
         let ok := (steps.zip values).all fun ((i, thread, after), v) =>
           lowers v || (all[i]?).all fun s =>
             !f s t thread && us.all fun u => !f s t u || f after t u
-        if ok then out := out ++ [⟨helper, names⟩]
-    unless out.isEmpty do return out
+        if ok then out := out ++ [⟨helper, names, heldFacts words n reached helper⟩]
+    unless out.isEmpty do return answer out
     level := next
-  return out
+  return answer []
 
-def report (mark id : String) (found : List Found) : String :=
-  "\n".intercalate <| found.map fun f =>
-    s!"{mark} {id} {" ∧ ".intercalate f.helper}\x1f{"\x1f".intercalate f.measure}"
+def report (mark id : String) (answer : Answer) : String :=
+  s!"{mark} {id} {(toJson answer).compress}"
 
 end FormalHelp

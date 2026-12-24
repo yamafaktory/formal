@@ -2,6 +2,7 @@
 
 use super::{
     LeanSpec,
+    learn::LEARNED,
     syntax::{
         arguments,
         identifier_pattern,
@@ -9,11 +10,16 @@ use super::{
         parenthesized,
     },
 };
-use crate::pystr;
+use crate::{
+    lean_text::names_code,
+    pystr,
+};
 
 const HELP_MODULE: &str = "FormalHelp";
 
 const HELP_MARK: &str = "formal-helped";
+
+const HELPED: &str = include_str!("../../lean/Helped.lean");
 
 const THREADS: u32 = 3;
 
@@ -44,27 +50,75 @@ pub struct Served {
 /// A guess that the search in `FormalHelp` made: who brings a waiting thread closer to its goal, and
 /// the numbers that say how far away the goal is. Only a proof that Lean accepts makes it count.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct Helped {
-    /// The condition on the helper `u`, over the state `s` and the waiting thread `t`.
-    pub helper: String,
+pub struct Guess {
+    /// The conditions on the helper `u`, over the state `s` and the waiting thread `t`.
+    pub helper: Vec<String>,
     /// The numbers of the measure, the first one counting most.
     pub measure: Vec<String>,
+    /// Facts about each state that say that such a helper exists.
+    pub held: Vec<String>,
+}
+
+/// What the search found, and what a proof must know about the state and the actions.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Helped {
+    /// The guesses, the shortest measures first.
+    pub found: Vec<Guess>,
+    /// The numbers of the state that stay equal to the number of threads.
+    pub fixed: Vec<String>,
+    /// The fields that hold a value for each thread.
+    pub functions: Vec<String>,
+    /// Those of `functions` whose values are the constructors of an enumeration.
+    pub labels: Vec<String>,
+    /// The actions that take one number, one of which may start the machine.
+    pub starters: Vec<String>,
 }
 
 /// What the file of [`LeanSpec::helping`] printed for `id`.
 #[must_use]
-pub fn read_helped(id: &str, printed: &[&str]) -> Vec<Helped> {
+pub fn read_helped(id: &str, printed: &[&str]) -> Option<Helped> {
     let mark = format!("{HELP_MARK} {id} ");
-    printed
+    let helped: Helped = printed
         .iter()
         .flat_map(|text| text.lines())
-        .filter_map(|line| {
-            let mut parts = line.strip_prefix(&mark)?.trim_end().split('\u{1f}');
-            let helper = parts.next()?.to_string();
-            let measure: Vec<String> = parts.map(str::to_string).collect();
-            (!measure.is_empty()).then_some(Helped { helper, measure })
-        })
-        .collect()
+        .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())?;
+    let runs = helped
+        .found
+        .iter()
+        .flat_map(|guess| [&guess.helper, &guess.measure, &guess.held])
+        .chain([
+            &helped.fixed,
+            &helped.functions,
+            &helped.labels,
+            &helped.starters,
+        ])
+        .flatten()
+        .any(|text| names_code(text));
+    (!runs).then_some(helped)
+}
+
+fn nested(terms: &[String]) -> String {
+    match terms {
+        [] => "()".to_string(),
+        [one] => one.clone(),
+        [first, rest @ ..] => format!("({first}, {})", nested(rest)),
+    }
+}
+
+fn smaller(parts: usize) -> (String, String) {
+    if parts < 2 {
+        return ("(· < ·)".to_string(), "Nat.lt_wfRel.wf".to_string());
+    }
+    let (less, founded) = smaller(parts - 1);
+    (
+        format!("(Prod.Lex (· < ·) {less})"),
+        format!("(Prod.lex ⟨(· < ·), Nat.lt_wfRel.wf⟩ ⟨{less}, {founded}⟩).wf"),
+    )
+}
+
+fn head(term: &str) -> &str {
+    let inner = parenthesized(term).unwrap_or(term);
+    inner.split_whitespace().next().unwrap_or(inner)
 }
 
 impl LeanSpec {
@@ -102,7 +156,7 @@ impl LeanSpec {
             "open {namespace} in\n\
              #eval IO.println (FormalHelp.report \"{HELP_MARK}\" \"{id}\"\n  \
              (let {size} : Nat := {THREADS}\n  \
-             FormalHelp.search (formal_words {namespace}.{}) {THREADS} 0 [{start}] {namespace}.step\n    \
+             FormalHelp.search (formal_words {namespace}.{} {action}) {THREADS} 0 [{start}] {namespace}.step\n    \
              (formal_samples {action}) (fun {helper} formal_a => decide ({group} formal_a))\n    \
              {} {} {HELPED_STATES}))",
             machine.state,
@@ -110,6 +164,230 @@ impl LeanSpec {
             at(goal),
         ));
         Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// A proof of `id` from `guess`: `learned` and the facts of the guess hold by induction, and then
+    /// each step keeps the measure or lowers it, and the helper's step lowers it.
+    #[must_use]
+    pub fn helped_proof(
+        &self,
+        id: &str,
+        helped: &Helped,
+        guess: &Guess,
+        learned: &[String],
+    ) -> Option<String> {
+        let clauses: Vec<String> = learned
+            .iter()
+            .chain(guess.held.iter().filter(|fact| !learned.contains(fact)))
+            .cloned()
+            .collect();
+        let served = self.served_proof(id, helped, guess, &clauses)?;
+        let (extended, mut definitions) = self.with_learned(&clauses)?;
+        let every = extended.invariants();
+        let (own, added) = every.split_at(every.len() - clauses.len());
+        let names: Vec<&str> = added.iter().chain(own).copied().collect();
+        let namespace = &self.namespace;
+        for name in added {
+            definitions.push_str(&format!(
+                "\ndef _root_.{namespace}.{name}.always : Prop := ∀ actions, _root_.{namespace}.{name} (_root_.{namespace}.run actions)"
+            ));
+        }
+        let proof = extended.inductive_proof(&names, added.len()).lean_code;
+        Some(format!(
+            "{}\n{served}",
+            proof.replacen("\n\n", &format!("\n\n{definitions}\n\n"), 1)
+        ))
+    }
+
+    fn served_proof(
+        &self,
+        id: &str,
+        helped: &Helped,
+        guess: &Guess,
+        clauses: &[String],
+    ) -> Option<String> {
+        let Served {
+            size,
+            thread,
+            start,
+            helper: u,
+            group,
+            waits,
+            goal,
+            ..
+        } = self.served_of(id)?;
+        if guess.measure.iter().any(|part| part.starts_with("sum ")) {
+            return None;
+        }
+        let machine = self.machine.as_ref()?;
+        let (state, action) = (&machine.state, machine.action.as_ref()?);
+        let namespace = &self.namespace;
+        let (began, moved) = (head(start), head(group));
+        let parts: Vec<String> = guess
+            .measure
+            .iter()
+            .map(|part| format!("({part})"))
+            .collect();
+        let kind = vec!["Nat"; parts.len()].join(" × ");
+        let rank = nested(&parts);
+        let (less, founded) = smaller(parts.len());
+        let facts: Vec<String> = helped
+            .fixed
+            .iter()
+            .map(|field| format!("{field} = {size}"))
+            .chain(clauses.iter().map(|clause| format!("({clause})")))
+            .collect();
+        let names: Vec<String> = (0..facts.len()).map(|at| format!("h{at}")).collect();
+        let taken = format!("obtain ⟨{}⟩ := h", names.join(", "));
+        let proved: Vec<String> = (0..helped.fixed.len())
+            .map(|at| format!("formal_fixed_{at} hn _ hs"))
+            .chain((0..clauses.len()).map(|at| format!("{LEARNED}_{at}.always.holds actions")))
+            .collect();
+        let fixed: Vec<String> = helped
+            .fixed
+            .iter()
+            .enumerate()
+            .map(|(at, field)| {
+                format!(
+                    "theorem formal_fixed_{at} {{{size} : Nat}} (h0 : 0 < {size}) : ∀ s, Temporal.Reachable {start} step s → {field} = {size} :=\n  \
+                     Temporal.always_of_inductive (by first | rfl | simp [{began}])\n    \
+                     (fun s a h => by cases a <;> simp only [step] <;> (try split) <;> grind [{began}])"
+                )
+            })
+            .collect();
+        let starts: Vec<String> = helped
+            .starters
+            .iter()
+            .map(|name| format!(" | exact ⟨[{name} {size}], by simp [step, init, {began}]⟩"))
+            .collect();
+        let some: Vec<String> = helped
+            .starters
+            .iter()
+            .map(|name| format!(" | exact ⟨{name} 0⟩"))
+            .collect();
+        let kept: Vec<String> = helped
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(at, field)| {
+                format!(
+                    "  have g{at} : ∀ a, {group} a → (step s a).{field} {u} = s.{field} {u} := fun a h => by rw [all a h]"
+                )
+            })
+            .collect();
+        let at_kept: Vec<String> = (0..kept.len()).map(|at| format!("g{at}")).collect();
+        let split = |thread: &str| {
+            helped
+                .labels
+                .iter()
+                .enumerate()
+                .map(|(at, field)| format!("cases c{at} : s.{field} {thread} <;> "))
+                .collect::<String>()
+        };
+        let ranges: Vec<String> = guess
+            .held
+            .iter()
+            .filter_map(|fact| {
+                let at = clauses.iter().position(|clause| clause == fact)?;
+                let low = fact.split_once(", ")?.1.split_once(" ≤ ")?.0;
+                Some(format!(
+                    "\n    | (obtain ⟨w, hw⟩ := h{} ({low}) (by grind) (by grind)\n       \
+                     exact ⟨w, by {}grind, by grind⟩)",
+                    at + helped.fixed.len(),
+                    split("w")
+                ))
+            })
+            .collect();
+        let unfolded = "simp only [formal_rank, formal_helper, Temporal.lex_lt, Temporal.bit_lt, Temporal.bit_eq, Prod.mk.injEq] at *";
+        let given = format!(
+            "{{{size} {thread} : Nat}} (h0 : {thread} < {size}) (s : {state}) (a : {action})"
+        );
+        let holds = format!("(h : formal_facts {size} s) (hp : {waits} s)");
+        let lower = format!("{less} (formal_rank {thread} (step s a)) (formal_rank {thread} s)");
+        helped.starters.first()?;
+        Some(format!(
+            "{HELPED}
+namespace {namespace}
+set_option linter.all false
+
+def formal_facts ({size} : Nat) (s : {state}) : Prop :=
+  {facts}
+def formal_helper (t : Nat) (s : {state}) (u : Nat) : Prop := {helper}
+open Temporal Classical in
+noncomputable def formal_rank (t : Nat) (s : {state}) : {kind} := {rank}
+
+macro \"formal_obligation\" : tactic => `(tactic| first
+  | (simp only [step] at *; split <;> grind (branches := 20))
+  | (simp only [step] at *; grind (branches := 20))
+  | grind (branches := 20))
+{fixed}
+theorem formal_from {{{size} : Nat}} : Temporal.always {start} step (fun s => ∃ actions : List {action}, s = actions.foldl step init) :=
+  Temporal.always_of_inductive (by first | exact ⟨[], rfl⟩{starts})
+    (fun s a ⟨actions, h⟩ => ⟨actions ++ [a], by simp [h]⟩)
+theorem formal_all {{{size} : Nat}} (hn : 0 < {size}) : Temporal.always {start} step (formal_facts {size}) := by
+  intro s hs
+  obtain ⟨actions, rfl⟩ := formal_from s hs
+  exact ⟨{proved}⟩
+theorem formal_some {{{size} {thread} : Nat}} (h0 : {thread} < {size}) (s : {state}) {holds} :
+    ∃ {u}, {u} < {size} ∧ formal_helper {thread} s {u} := by
+  {taken}
+  simp only [formal_helper] at *
+  first{ranges}
+    | grind (branches := 20)
+theorem formal_kept {given} {holds} (hq : ¬ {goal} (step s a)) :
+    {waits} (step s a) ∧ ({lower} ∨ formal_rank {thread} (step s a) = formal_rank {thread} s) := by
+  {taken}
+  {unfolded}
+  cases a <;> formal_obligation
+theorem formal_same {given} ({u} : Nat) {holds}
+    (hu : formal_helper {thread} s {u}) (hq : ¬ {goal} (step s a)) :
+    {lower} ∨ formal_helper {thread} (step s a) {u} := by
+  {taken}
+  {unfolded}
+  cases a <;> formal_obligation
+theorem formal_ready {{{size} {thread} : Nat}} (s : {state}) ({u} : Nat) {holds} (hu : formal_helper {thread} s {u}) :
+    Temporal.enabled step {group} s := by
+  apply Classical.byContradiction
+  intro no
+  have all : ∀ a, {group} a → step s a = s := fun a h => Classical.byContradiction fun e => no ⟨a, h, e⟩
+{kept}
+  clear all no
+  {taken}
+  simp only [{moved}, forall_eq_or_imp, forall_eq, step, formal_helper] at {at_kept} hu
+  first
+    | grind (branches := 20)
+    | ({splits}grind (branches := 20))
+theorem formal_helps {given} ({u} : Nat) {holds}
+    (hu : formal_helper {thread} s {u}) (ha : {group} a) (hne : step s a ≠ s) (hq : ¬ {goal} (step s a)) :
+    {lower} := by
+  {taken}
+  {unfolded}
+  cases a <;> simp only [{moved}] at ha <;> formal_obligation
+theorem _root_.{id}.holds : _root_.{id} := by
+  intro {size} {thread} ht
+  exact Temporal.leadsTo_of_helper (inv := formal_facts {size}) {founded} (fun {u} => {group}) (· < {size})
+    (fun run hr => hr)
+    (by obtain ⟨run, h⟩ := @Temporal.strong_possible {state} {action} (by first{some}) {start} step (fun {u} => {group})
+        exact ⟨run, fun {u} _ => Temporal.weak_of_strong (h {u})⟩)
+    (formal_all (Nat.zero_lt_of_lt ht)) (formal_rank {thread}) (formal_helper {thread})
+    (fun s h hp _ => formal_some ht s h hp)
+    (fun s a h hp _ hq => formal_kept ht s a h hp hq)
+    (fun s a {u} h hp _ hu hq => formal_same ht s a {u} h hp hu hq)
+    (fun s {u} h hp _ hu => formal_ready s {u} h hp hu)
+    (fun s a {u} h hp _ hu ha hne hq => formal_helps ht s a {u} h hp hu ha hne hq)
+end {namespace}
+",
+            facts = facts.join(" ∧\n  "),
+            helper = guess.helper.join(" ∧ "),
+            fixed = fixed.join("\n"),
+            starts = starts.concat(),
+            some = some.concat(),
+            proved = proved.join(", "),
+            ranges = ranges.concat(),
+            kept = kept.join("\n"),
+            at_kept = at_kept.join(" "),
+            splits = split(u),
+        ))
     }
 }
 
@@ -201,21 +479,14 @@ mod tests {
     }
 
     #[test]
-    fn the_search_reads_a_guess_from_each_line() {
-        let printed = [
-            "noise\nformal-helped T.p s.m u = s.a\u{1f}s.m t - s.a\u{1f}sum s.c u | s.m u = s.a\n",
-            "formal-helped T.q u = t\u{1f}s.b\nformal-helped T.p u = t",
-        ];
-        assert_eq!(
-            read_helped("T.p", &printed),
-            [Helped {
-                helper: "s.m u = s.a".to_string(),
-                measure: vec![
-                    "s.m t - s.a".to_string(),
-                    "sum s.c u | s.m u = s.a".to_string()
-                ],
-            }]
-        );
+    fn the_search_reads_what_lean_printed_and_no_code() {
+        let line = r#"formal-helped T.p {"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"measure":["s.a"]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let found = read_helped("T.p", &["noise", line]).expect("a guess");
+        assert_eq!(found.found[0].measure, ["s.a"]);
+        assert_eq!(found.fixed, ["s.n"]);
+        assert_eq!(read_helped("T.q", &[line]), None);
+        let running = line.replace("s.a", "(by run_tac f)");
+        assert_eq!(read_helped("T.p", &[&running]), None);
     }
 
     #[test]

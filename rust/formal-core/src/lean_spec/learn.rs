@@ -44,7 +44,7 @@ def FormalFinite.size : Nat := ((FormalFinite.words.getD 1 \"\").toNat?).getD 2"
 
 pub(super) const LEARN_MARK: &str = "formal-learned";
 
-const LEARNED: &str = "formal_learned";
+pub(super) const LEARNED: &str = "formal_learned";
 
 pub(super) const FINITE_MARK: &str = "formal-finite";
 
