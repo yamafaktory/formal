@@ -298,6 +298,10 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 
 [`ic3syn/`](ic3syn/README.md) holds models of 29 distributed protocols, and says which ones **formal** proves alone.
 
+## formal on slean
+
+[`slean.md`](slean.md) compares **formal** on Lean with **formal** on slean, a Lean toolchain written in Rust.
+
 ## The script's own tests
 
 ```sh
