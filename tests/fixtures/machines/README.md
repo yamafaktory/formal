@@ -62,6 +62,8 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `SoleRefinement` | none. Its one invariant is a refinement that reaches `step` through a definition | formal's own |
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `RangedGoal` | one is false. Its properties range over the numbers between two bounds | formal's own |
+| `Peterson` | none. Its machine is deeper than the default depth, and neither induction nor a learned invariant proves its mutual exclusion. `second_enters` waits on `pc 0`, because `Wait(i)` of the original ignores `i` | after `Peterson.tla` of the [TLAPS examples](https://github.com/tlaplus/tlapm/tree/main/examples), under the BSD 2-Clause licence in `LICENSE-TLAPS` |
+| `RareFailure` | one is false, but only after 30 equal steps in a row, which no walk to depth 10 and no random run finds | formal's own |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
 
 What differs from Veil and Endive:

@@ -12,6 +12,7 @@ use formal_core::lean_spec::{
     Refutation,
     read_evaluation,
     read_learned,
+    read_ranking,
     read_search,
 };
 use formal_lean::run::Runner;
@@ -238,6 +239,55 @@ fn a_false_invariant_of_a_machine_comes_back_with_the_trace_that_breaks_it() {
         refutation.counterexample,
         ["actions := [Bounded.Action.inc, Bounded.Action.inc]"]
     );
+}
+
+#[test]
+fn the_list_of_all_states_proves_every_invariant_that_holds_in_them_and_no_other() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("Bounded.lean");
+    std::fs::write(&path, "namespace Bounded\n\ninductive Action where\n  | inc\n  | reset\n\nstructure State where\n  count : Nat\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨min (s.count + 1) 2⟩\n  | .reset => ⟨0⟩\n\ndef most (s : State) : Prop := s.count ≤ 2\n\ndef never_three (s : State) : Prop := s.count ≠ 3\n\ndef below_two (s : State) : Prop := s.count < 2\n\nend Bounded\n").expect("written");
+    let spec = LeanSpec::load(&path.to_string_lossy()).expect("the spec loads");
+    let result = runner.verify(
+        &spec
+            .closing(&["most", "never_three", "below_two"])
+            .expect("a machine"),
+        Some(Duration::from_mins(5)),
+    );
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let states = read_ranking("Bounded", &printed)
+        .unwrap_or_else(|| panic!("the states, not {:?}", result.errors));
+    assert_eq!(states.entries.len(), 3);
+    assert_eq!(
+        states.broken,
+        [(
+            "below_two".to_string(),
+            "[Bounded.Action.inc, Bounded.Action.inc]".to_string()
+        )]
+    );
+    let holds = |invariants: &[&str]| {
+        let proof = spec.closed_proof(invariants, &states).expect("a proof");
+        let ids: Vec<String> = invariants.iter().map(|name| spec.always(name)).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let composed = spec.compose_all(&ids, &proof.lean_code);
+        let result = runner.verify(&composed.lean_code, Some(Duration::from_mins(5)));
+        assert!(
+            result.success
+                || result
+                    .errors
+                    .iter()
+                    .all(|error| error.data.contains("decide")),
+            "{:?}",
+            result.errors
+        );
+        result.success
+    };
+    assert!(holds(&["most"]));
+    assert!(holds(&["most", "never_three"]));
+    assert!(!holds(&["most", "below_two"]));
 }
 
 fn history(name: &str, text: &str) -> Option<Vec<String>> {

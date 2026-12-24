@@ -138,6 +138,15 @@ const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
 
 const SEPARATION_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What a trace that breaks an invariant shows.
+const BROKEN: &str = "the invariant does not hold after these actions";
+
+/// How long the walk that lists the states of a small machine may take.
+const LISTING_LIMIT: Duration = Duration::from_mins(2);
+
+/// How long that walk may take past the depth of an earlier walk, when the machine may be infinite.
+const DEEPER_LIMIT: Duration = Duration::from_secs(10);
+
 /// How long the check of a ranked proof may take for each state it covers.
 const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(30);
 
@@ -740,8 +749,13 @@ impl Session {
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
+        let (closed, refuted) = self.by_states(checker, cache, spec, &open, &proved);
+        self.refuted.extend(refuted);
         self.unsearched
             .retain(|lost| !self.refuted.iter().any(|refuted| refuted.id == lost.id));
+        self.bounded
+            .retain(|bound| !self.refuted.iter().any(|refuted| refuted.id == bound.id));
+        proved.extend(closed);
         self.accept(checker, cache, &proved);
         proved
     }
@@ -758,24 +772,11 @@ impl Session {
             .iter()
             .find(|reached| reached.id == id)
             .and_then(|reached| spec.witness(id, &reached.trace));
-        let ranked = self
-            .bounded
-            .iter()
-            .find(|bound| bound.id == id && bound.states <= RANKED_STATES)
-            .and_then(|_| {
-                let file = spec.ranking(id)?;
-                let ranking: Ranking = remembered(
-                    cache,
-                    &versioned(spec, "ranking", &format!("{WALK_SOURCE}\n{file}")),
-                    || checker.ranking(&file, id),
-                )?;
-                let states = u32::try_from(ranking.entries.len()).unwrap_or(u32::MAX);
-                let timeout = RANKED_CHECK_PER_STATE
-                    .saturating_mul(states)
-                    .saturating_add(RANKED_CHECK_PER_PAIR.saturating_mul(ranking.pairs()))
-                    .clamp(AUTO_TACTIC_TIMEOUT, RANKED_CHECK_LIMIT);
-                Some((spec.ranked_proof(id, &ranking)?, timeout))
-            });
+        let ranked = self.listing_limit(spec, id).and_then(|limit| {
+            let file = spec.ranking(id)?;
+            let (ranking, timeout) = listed(checker, cache, spec, &file, id, limit)?;
+            Some((spec.ranked_proof(id, &ranking)?, timeout))
+        });
         let attempts = witness
             .map(|witness| (witness, AUTO_TACTIC_TIMEOUT))
             .into_iter()
@@ -800,6 +801,93 @@ impl Session {
             }
         }
         None
+    }
+
+    /// How long the walk that lists the states behind a proof of `id` may take. Only the walk of a
+    /// property that is no invariant says that it reached every state, so any other gives less time.
+    fn listing_limit(&self, spec: &LeanSpec, id: &str) -> Option<Duration> {
+        let missed = |stopped: &Stopped| stopped.id == id && stopped.stop == Stop::Unsettled;
+        if self.stopped.iter().any(missed) {
+            return Some(DEEPER_LIMIT);
+        }
+        self.bounded
+            .iter()
+            .find(|bound| bound.id == id && bound.states <= RANKED_STATES)
+            .map(|_| {
+                if spec.ranking(id).is_some() {
+                    LISTING_LIMIT
+                } else {
+                    DEEPER_LIMIT
+                }
+            })
+    }
+
+    /// Prove the invariants in `open` that held on a small machine from the list of its states,
+    /// but those that are in `proved` or refuted. The list also refutes those that fail in it.
+    fn by_states<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        open: &[&str],
+        proved: &[Outcome],
+    ) -> (Vec<Outcome>, Vec<Refutation>) {
+        let settled = |id: &str| {
+            proved.iter().any(|outcome| outcome.id == id)
+                || self.refuted.iter().any(|refuted| refuted.id == id)
+        };
+        let held: Vec<&str> = open
+            .iter()
+            .copied()
+            .filter(|name| {
+                let id = spec.always(name);
+                !settled(&id) && self.listing_limit(spec, &id).is_some()
+            })
+            .collect();
+        let states = spec
+            .closing(&held)
+            .filter(|_| !held.is_empty())
+            .and_then(|file| listed(checker, cache, spec, &file, &spec.namespace, DEEPER_LIMIT));
+        let Some((states, timeout)) = states else {
+            return (Vec::new(), Vec::new());
+        };
+        let refuted: Vec<Refutation> = states
+            .broken
+            .iter()
+            .map(|(name, trace)| Refutation {
+                id: spec.always(name),
+                counterexample: vec![format!("actions := {trace}")],
+                issue: BROKEN.to_string(),
+            })
+            .collect();
+        let names: Vec<&str> = held
+            .into_iter()
+            .filter(|name| states.broken.iter().all(|(broken, _)| broken != name))
+            .collect();
+        let proof = (!names.is_empty())
+            .then(|| spec.closed_proof(&names, &states))
+            .flatten();
+        let Some(proof) = proof else {
+            return (Vec::new(), refuted);
+        };
+        let key = versioned(spec, "closed", &proof.lean_code);
+        if fresh::<()>(cache, &key).is_some() {
+            return (Vec::new(), refuted);
+        }
+        let outcomes = checker.prove_together(&Together {
+            spec,
+            ids: names.iter().map(|name| spec.always(name)).collect(),
+            proof,
+            limit: Some(timeout),
+        });
+        if let Some(failed) = outcomes.iter().find(|outcome| !outcome.verified()) {
+            let by_lean = failed.line.is_some();
+            if by_lean || failed.error == TIMED_OUT {
+                kept(cache, &key, Settled { found: (), by_lean });
+            }
+        }
+        let proved = outcomes.into_iter().filter(Outcome::verified).collect();
+        (proved, refuted)
     }
 
     /// Each invariant in `waiting` whose drawn step starts at a state that Lean proves another of
@@ -1600,7 +1688,7 @@ fn record(walked: &mut Walked, id: String, explored: Explored, limit: u32) {
         })),
         Explored::Falsified(trace) => walked.refuted.push(Refutation {
             counterexample: vec![format!("actions := {trace}")],
-            issue: "the invariant does not hold after these actions".to_string(),
+            issue: BROKEN.to_string(),
             id,
         }),
         Explored::Lasso { prefix, cycle } => walked.refuted.push(Refutation {
@@ -2054,6 +2142,25 @@ fn kept<T: serde::Serialize>(cache: &ProofCache, key: &str, settled: Settled<T>)
 fn versioned(spec: &LeanSpec, what: &str, text: &str) -> String {
     let text = format!("{}\n{text}", env!("CARGO_PKG_VERSION"));
     spec.whole_key(what, &text)
+}
+
+/// The states that `file` lists under `name` within `limit`, and how long Lean may check them.
+fn listed<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    file: &str,
+    name: &str,
+    limit: Duration,
+) -> Option<(Ranking, Duration)> {
+    let key = versioned(spec, "ranking", &format!("{WALK_SOURCE}\n{file}"));
+    let ranking: Ranking = remembered(cache, &key, || checker.ranking(file, name, limit))?;
+    let states = u32::try_from(ranking.entries.len()).unwrap_or(u32::MAX);
+    let timeout = RANKED_CHECK_PER_STATE
+        .saturating_mul(states)
+        .saturating_add(RANKED_CHECK_PER_PAIR.saturating_mul(ranking.pairs()))
+        .clamp(AUTO_TACTIC_TIMEOUT, RANKED_CHECK_LIMIT);
+    Some((ranking, timeout))
 }
 
 fn by_induction<V: Verifier>(

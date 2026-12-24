@@ -89,8 +89,6 @@ const LEARN_TIMEOUT: Duration = Duration::from_mins(1);
 
 pub(crate) const FINITE_SIZES: [u32; 2] = [2, 4];
 
-const RANKING_TIMEOUT: Duration = Duration::from_mins(2);
-
 const FINITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const INVARIANT_TIMEOUT: Duration = Duration::from_secs(6);
@@ -872,12 +870,12 @@ impl<'a, V: Verifier> Checker<'a, V> {
         .auto_tactic_attempt(&format!("theorem {id}.holds : {id} := by\n  sorry\n"))
     }
 
-    /// The ranks the walk finds for the liveness property `id`, when its machine has at most
-    /// [`formal_core::lean_spec::RANKED_STATES`] states and no loop that avoids the goal meets each
-    /// fairness condition of the property.
+    /// The states that `file` lists under `id`, when the machine has at most
+    /// [`formal_core::lean_spec::RANKED_STATES`] of them. For a liveness property they carry ranks,
+    /// and there are none when a loop that avoids the goal meets each of its fairness conditions.
     #[must_use]
-    pub fn ranking(&self, file: &str, id: &str) -> Settled<Option<Ranking>> {
-        let result = self.verifier.verify(file, Some(RANKING_TIMEOUT));
+    pub fn ranking(&self, file: &str, id: &str, limit: Duration) -> Settled<Option<Ranking>> {
+        let result = self.verifier.verify(file, Some(limit));
         let printed = result.printed();
         let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
         Settled {

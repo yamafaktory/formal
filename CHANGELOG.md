@@ -2,6 +2,17 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.20.0
+
+### Added
+
+- **formal** proves an invariant of a small machine from the list of all its states. It tries this last, when the machine has at most 10,000 states and Lean can prove its list of actions complete. Lean then checks each state and each step. Peterson's algorithm needs this for mutual exclusion.
+- **formal** refutes an invariant that fails only deep in a small machine, and prints the actions that lead there. The same list of states shows it.
+
+### Changed
+
+- **formal** proves a liveness property of a small machine even when the machine goes deeper than the spec's `depth`. Before, it printed `not settled` and stopped there. On a machine with no end, this second walk adds up to 10 seconds for each such property, and up to 10 seconds more for all the open invariants together.
+
 ## 3.19.7
 
 Nothing changes for a user. A README of the tests now records that con-ron refuses three known exploits of the Lean kernel on its own.
