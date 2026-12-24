@@ -2,6 +2,10 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.21.2
+
+Nothing changes for a user. `bench/slean.md` compares **formal** on Lean with **formal** on slean, a Lean toolchain written in Rust. slean is slower in more cases than it is faster, and needs many times the memory, so **formal** does not use it.
+
 ## 3.21.0
 
 ### Added
