@@ -1655,6 +1655,31 @@ mod tests {
     }
 
     #[test]
+    fn a_true_proof_fails_in_a_toolchain_without_con_ron() {
+        let runner = Runner::from_env().with_warm(0);
+        let project = &runner.paths().lean_project_dir;
+        if !project.join("lakefile.toml").is_file() || !project.join(".lake").is_dir() {
+            return;
+        }
+        let empty = TempDir::new().expect("a temporary directory");
+        runner
+            .prefix
+            .set(empty.path().to_path_buf())
+            .expect("nothing asked for the toolchain yet");
+        let checked = runner.check("theorem t : 1 + 1 = 2 := rfl\n", None);
+        assert!(checked.success, "{checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(!rechecked.success, "{rechecked:?}");
+        assert!(
+            rechecked
+                .errors
+                .iter()
+                .any(|error| error.data.contains(NO_KERNEL)),
+            "{rechecked:?}"
+        );
+    }
+
+    #[test]
     fn the_second_check_passes_a_scope_only_on_its_own_empty_verdict() {
         let scopes = ["Batch0".to_string(), "Batch1".to_string()];
         let verdicts = |lines: &[String]| recheck_verdicts(&lines.join("\n"), "n0nce", &scopes);

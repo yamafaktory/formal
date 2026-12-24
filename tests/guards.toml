@@ -1,0 +1,215 @@
+[[guard]]
+name = "the screen refuses a proof that can run code"
+file = "rust/formal-lean/src/verifier.rs"
+old = "= screened(lean_code) {"
+new = "= screened(lean_code).filter(|_| false) {"
+target = "-p formal-lean --lib"
+test = "verifier::tests::syntax_check::a_proof_that_can_run_code_is_refused_by_what_it_contains"
+
+[[guard]]
+name = "the screen refuses a command that states and proves nothing"
+file = "rust/formal-lean/src/verifier.rs"
+old = "= states_only(lean_code) {"
+new = "= states_only(lean_code).filter(|_| false) {"
+target = "-p formal-lean --lib"
+test = "verifier::tests::a_proof_that_only_states_something_is_refused_with_the_reason"
+
+[[guard]]
+name = "the audit names an axiom that is not standard"
+file = "rust/formal-lean/lean/FormalAudit.lean"
+old = "unless standardAxioms.contains used do"
+new = "if used.isAnonymous then"
+target = "-p formal-lean --test audit"
+test = "a_theorem_resting_on_a_new_axiom_is_refused_where_it_is_stated"
+
+[[guard]]
+name = "the audit gives each declaration to the kernel again"
+file = "rust/formal-lean/lean/FormalAudit.lean"
+old = "| .error ex => return some (← (ex.toMessageData {}).toString)"
+new = "| .error _ => return none"
+target = "-p formal-lean --test audit"
+test = "a_declaration_added_without_the_kernel_is_refused_however_the_option_is_spelled"
+
+[[guard]]
+name = "the audit reads the declarations that Lean discards"
+file = "rust/formal-lean/src/audit.rs"
+old = "findings.extend(discarded);"
+new = "drop(discarded);"
+target = "-p formal-lean --lib"
+test = "audit::tests::a_declaration_lean_discarded_fails_at_the_line_that_reported_it"
+
+[[guard]]
+name = "a file without a report of the audit fails"
+file = "rust/formal-lean/src/audit.rs"
+old = "let Some(mut findings) = findings else {"
+new = "let Some(mut findings) = findings.or(Some(Vec::new())) else {"
+target = "-p formal-lean --test audit"
+test = "a_file_that_stops_early_is_not_a_pass"
+
+[[guard]]
+name = "the first Lean compares the theorem with the property"
+file = "rust/formal-lean/lean/FormalAudit.lean"
+old = "unless info.levelParams.length == stated.levelParams.length &&"
+new = "unless true || info.levelParams.length == stated.levelParams.length &&"
+target = "-p formal-lean --test audit"
+test = "the_first_check_refuses_a_theorem_that_does_not_state_its_property"
+
+[[guard]]
+name = "the second Lean gives each declaration to the kernel"
+file = "rust/formal-lean/lean/FormalCheck.lean"
+old = "| .error e => return (#[s!\"the kernel refuses it: {e}\"], none)"
+new = "| .error _ => return (#[], none)"
+target = "-p formal-lean --test audit"
+test = "a_proof_that_forges_the_audit_fails_the_second_check"
+
+[[guard]]
+name = "the second Lean compares the theorem with the property"
+file = "rust/formal-lean/lean/FormalCheck.lean"
+old = "unless v.levelParams.length == stated.levelParams.length &&"
+new = "unless true || v.levelParams.length == stated.levelParams.length &&"
+target = "-p formal-lean --test audit"
+test = "the_second_check_refuses_a_theorem_that_does_not_state_its_property"
+
+[[guard]]
+name = "the second Lean requires the theorem of each property"
+file = "rust/formal-lean/lean/FormalCheck.lean"
+old = "| _, _ => found := found.push s!\"there is no theorem `{holds}`\""
+new = "| _, _ => pure ()"
+target = "-p formal-lean --test audit"
+test = "the_second_check_refuses_a_proof_without_the_theorem_of_its_property"
+
+[[guard]]
+name = "the second Lean names an axiom that is not standard"
+file = "rust/formal-lean/lean/FormalCheck.lean"
+old = "unless foreign.isEmpty do found := found.push s!\"`{name}` rests on {foreign.toList}\""
+new = "unless foreign.isEmpty do pure ()"
+target = "-p formal-lean --test audit"
+test = "the_second_check_refuses_an_axiom_that_a_forged_audit_hides"
+
+[[guard]]
+name = "a proof without an export fails the second check"
+file = "rust/formal-lean/src/run.rs"
+old = "return refused(result, vec![UNEXPORTED.to_string()]);"
+new = "return refused(result, Vec::new());"
+target = "-p formal-lean --test audit"
+test = "a_pass_that_reports_no_declarations_fails_the_second_check"
+
+[[guard]]
+name = "an error in the second Lean fails each proof"
+file = "rust/formal-lean/src/run.rs"
+old = "_ if !errors.is_empty() => Verdict::failed(errors.clone()),"
+new = "_ if false => Verdict::failed(errors.clone()),"
+target = "-p formal-lean --lib"
+test = "run::tests::the_second_check_passes_a_scope_only_on_its_own_empty_verdict"
+
+[[guard]]
+name = "a second Lean that says nothing fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = "let silent = || Verdict::failed(vec![\"the second check gave no verdict\".to_string()]);"
+new = "let silent = Verdict::default;"
+target = "-p formal-lean --lib"
+test = "run::tests::the_second_check_passes_a_scope_only_on_its_own_empty_verdict"
+
+[[guard]]
+name = "a proof that con-ron refuses fails"
+file = "rust/formal-lean/src/run.rs"
+old = "Some(1) => Some(format!(\"{KERNEL_REFUSED}{reason}\")),"
+new = "Some(1) => None,"
+target = "-p formal-lean --lib"
+test = "run::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
+
+[[guard]]
+name = "a proof that con-ron cannot read fails"
+file = "rust/formal-lean/src/run.rs"
+old = "_ => Some(format!(\"{KERNEL_UNREAD}{reason}\")),"
+new = "_ => None,"
+target = "-p formal-lean --lib"
+test = "run::tests::con_ron_s_exit_code_says_whether_it_refused_or_could_not_read"
+
+[[guard]]
+name = "a toolchain without con-ron fails the proof"
+file = "rust/formal-lean/src/run.rs"
+old = "return Ok(Some(NO_KERNEL.to_string()));"
+new = "return Ok(None);"
+target = "-p formal-lean --lib"
+test = "run::tests::a_true_proof_fails_in_a_toolchain_without_con_ron"
+
+[[guard]]
+name = "con-ron replays what the second Lean confirms"
+file = "rust/formal-lean/src/run.rs"
+old = "            self.independent(export, timeout)\n"
+new = "            Some(export).filter(|_| timeout.is_zero()).map(str::to_string)\n"
+target = "-p formal-lean --lib"
+test = "run::tests::a_true_proof_fails_in_a_toolchain_without_con_ron"
+
+[[guard]]
+name = "a proof without the export for con-ron fails"
+file = "rust/formal-lean/src/run.rs"
+old = ".map_or_else(|| Some(UNREPLAYED.to_string()), &replay)"
+new = ".and_then(&replay)"
+target = "-p formal-lean --lib"
+test = "run::tests::each_replay_lands_on_its_own_verdict"
+
+[[guard]]
+name = "a proof sent alone goes to the second Lean"
+file = "rust/formal-service/src/checker.rs"
+old = "self.verifier.recheck(result, lean_code, None, timeout)"
+new = "result"
+target = "-p formal-service --test checker"
+test = "recheck::a_proof_without_a_spec_is_checked_again_on_its_own"
+
+[[guard]]
+name = "a batch goes to the second Lean"
+file = "rust/formal-service/src/checker.rs"
+old = ".map(|results| self.verifier.recheck_batch(results, timeout));"
+new = ";"
+target = "-p formal-service --test checker"
+test = "recheck::each_proof_of_a_batch_is_checked_again"
+
+[[guard]]
+name = "a proof that formal repairs goes to the second Lean"
+file = "rust/formal-service/src/checker.rs"
+old = "            if again.success {\n                (lean_code"
+new = "            if again.success || !again.success {\n                (lean_code"
+target = "-p formal-service --test checker"
+test = "recovery::a_recovery_the_second_check_refuses_leaves_the_error_of_the_proof"
+
+[[guard]]
+name = "a proof of a spec goes to the second Lean"
+file = "rust/formal-service/src/checker.rs"
+old = "            .recheck(result, lean_code, Some((&trusted, &self.ids)), timeout)\n"
+new = "            .recheck(result.clone(), lean_code, Some((&trusted, &self.ids)), timeout);\n        result\n"
+target = "-p formal-service --test checker"
+test = "recheck::a_spec_proof_that_the_second_check_refuses_is_not_proved"
+
+[[guard]]
+name = "a cached proof goes through the screen again"
+file = "rust/formal-service/src/session.rs"
+old = "cached.verified && check_syntax(&cached.lean_code).0"
+new = "cached.verified && (true || check_syntax(&cached.lean_code).0)"
+target = "-p formal-service --test session"
+test = "cache_round_trip::a_cached_proof_that_formal_refuses_now_is_work_again"
+
+[[guard]]
+name = "a proof cached without the second check is checked again"
+file = "rust/formal-service/src/cache.rs"
+old = "if trusted && stamp"
+new = "if false && trusted && stamp"
+target = "-p formal-service --lib"
+test = "cache::tests::only_a_proof_saved_as_trusted_comes_back_as_trusted"
+
+[[guard]]
+name = "the screen refuses a spec that can run code"
+file = "rust/formal-core/src/lean_spec.rs"
+old = "= screened(text) {"
+new = "= screened(text).filter(|_| false) {"
+target = "-p formal-core --lib"
+test = "lean_spec::tests::a_spec_that_runs_code_is_refused"
+
+[[guard]]
+name = "the screen refuses an imported spec that can run code"
+file = "rust/formal-core/src/lean_spec.rs"
+old = "= screened(&imported_text) {"
+new = "= screened(&imported_text).filter(|_| false) {"
+target = "-p formal-core --lib"
+test = "lean_spec::tests::a_missing_import_a_cycle_and_an_import_that_runs_code_are_refused"

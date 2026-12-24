@@ -1319,6 +1319,8 @@ mod recheck {
     #[derive(Default)]
     struct Recording {
         asked: Shared<Vec<Asked>>,
+        batches: bool,
+        refuses: bool,
     }
 
     impl Verifier for Recording {
@@ -1335,10 +1337,15 @@ mod recheck {
 
         fn verify_batch(
             &self,
-            _entries: &mut [BatchEntry],
-            _timeout: Option<Duration>,
+            entries: &mut [BatchEntry],
+            timeout: Option<Duration>,
         ) -> Option<Vec<(String, LeanResult)>> {
-            None
+            self.batches.then(|| {
+                entries
+                    .iter()
+                    .map(|entry| (entry.key.clone(), self.check("", timeout)))
+                    .collect()
+            })
         }
 
         fn recheck(
@@ -1357,6 +1364,9 @@ mod recheck {
                     )
                 }),
             ));
+            if self.refuses {
+                return fail(RECHECK_FAILED, 1, 0, "");
+            }
             result
         }
 
@@ -1365,6 +1375,8 @@ mod recheck {
             results: Vec<(String, LeanResult)>,
             _timeout: Option<Duration>,
         ) -> Vec<(String, LeanResult)> {
+            let asked = results.iter().map(|(key, _)| (key.clone(), None));
+            self.asked.lock().extend(asked);
             results
         }
     }
@@ -1395,12 +1407,47 @@ mod recheck {
     }
 
     #[test]
+    fn a_spec_proof_that_the_second_check_refuses_is_not_proved() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("S.lean");
+        std::fs::write(&path, "namespace S\n\ndef p : Prop := True\n\nend S\n").expect("writable");
+        let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let fake = Recording {
+            refuses: true,
+            ..Recording::default()
+        };
+        let outcomes = Checker::new(&fake, table()).check_all_against(
+            &spec,
+            &[Submission::new("S.p", PROOF)],
+            None,
+        );
+        assert!(!outcomes[0].verified(), "{outcomes:?}");
+    }
+
+    #[test]
     fn a_proof_without_a_spec_is_checked_again_on_its_own() {
         let fake = Recording::default();
         let outcomes =
             Checker::new(&fake, table()).check_batch(&[Submission::new("t", PROOF)], None);
         assert!(outcomes[0].verified(), "{outcomes:?}");
         assert_eq!(*fake.asked.lock(), [(PROOF.to_string(), None)]);
+    }
+
+    #[test]
+    fn each_proof_of_a_batch_is_checked_again() {
+        let fake = Recording {
+            batches: true,
+            ..Recording::default()
+        };
+        let outcomes = Checker::new(&fake, table()).check_batch(
+            &[Submission::new("t", PROOF), Submission::new("u", PROOF)],
+            None,
+        );
+        assert!(outcomes.iter().all(Outcome::verified), "{outcomes:?}");
+        assert_eq!(
+            *fake.asked.lock(),
+            [("t".to_string(), None), ("u".to_string(), None)]
+        );
     }
 }
 
