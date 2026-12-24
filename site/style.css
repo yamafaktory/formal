@@ -405,7 +405,6 @@ h3 {
 
 .more + .more {
   border-top: 0;
-  margin-top: 0;
 }
 
 .text .more {
@@ -702,12 +701,6 @@ main > .chapter:last-child {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .menu svg {
-    transition: none !important;
-  }
-}
-
 @media (max-width: 860px) {
   .bar {
     flex-wrap: wrap;
@@ -748,7 +741,7 @@ main > .chapter:last-child {
 
   .bar nav {
     display: none;
-    flex-basis: 100%;
+    flex: 0 0 100%;
     flex-direction: column;
     gap: 0;
     padding-bottom: 0.6rem;
@@ -756,6 +749,8 @@ main > .chapter:last-child {
 
   .bar nav.open {
     display: flex;
+    max-height: calc(100dvh - 4rem);
+    overflow-y: auto;
   }
 
   .bar nav a {
@@ -766,11 +761,6 @@ main > .chapter:last-child {
     text-transform: none;
   }
 
-  .hero {
-    padding-top: 1rem;
-    gap: 1.5rem;
-  }
-
   .hero,
   .closing {
     grid-template-columns: minmax(0, 1fr);
@@ -778,6 +768,8 @@ main > .chapter:last-child {
 
   .hero {
     min-height: auto;
+    padding-top: 1rem;
+    gap: 1.5rem;
   }
 
   .hero-art {
@@ -868,10 +860,6 @@ main > .chapter:last-child {
     display: block;
     font-weight: 700;
   }
-
-  .results td:first-child::before {
-    content: none;
-  }
 }
 
 .sources {
@@ -879,4 +867,10 @@ main > .chapter:last-child {
   display: grid;
   gap: 0.4rem;
   font-size: 0.8rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu svg {
+    transition: none;
+  }
 }

@@ -1293,16 +1293,6 @@ commands.
 - Qian Cheng et al., "TLAPS-Bench: Formally Proving Correctness of Real-World System Specifications
   with TLA+ Proof System", https://arxiv.org/abs/2611.02849.
 
-### The 29 protocols of IC3Syn
-
-[IC3Syn](https://arxiv.org/abs/2605.24619) finds the inductive invariants of a protocol with a language
-model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean models of them, and **formal** proves
-**25 of the 29** alone, without an agent. `LearningSwitch`, `LearningSwitchFlood`, `PaxosEpr` and
-`MongoLoglessDynamicRaft` stay open. [The table](bench/ic3syn/README.md) gives the time for each protocol.
-
-- Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, "Synthesizing Inductive
-  Invariants for Distributed Protocols via IC3 and Large Language Models", https://arxiv.org/abs/2605.24619.
-
 ### Protocols from other tools
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
@@ -1358,11 +1348,11 @@ same thing:
   states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction
   tests run before any proof. A second run reuses each cached answer.
 - **Ring is a larger model.** In **formal**'s Ring, nodes join a ring that starts empty, and
-  the spec adds five properties of its own. The 13 s and the 0.67 s therefore measure
+  the spec adds five properties of its own. The 25 s and the 0.67 s therefore measure
   different models.
 - **Where every tool infers invariants, the results are mixed.** Endive, IC3PO, SWISS,
   DistAI and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes
-  4 s, and the others take 26 to 207 s or fail. On Lockserv, ShardedKv and QuorumLeaderElection,
+  5 s, and the others take 26 to 207 s or fail. On Lockserv, ShardedKv and QuorumLeaderElection,
   it is faster than Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and
   QuorumLeaderElection. It calls no language model, and IC3Syn does. **formal** fixes 3 nodes
   in ConsensusEpr and QuorumLeaderElection.

@@ -4,7 +4,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ## 3.23.2
 
-Nothing changes in **formal** itself. The website shows the results in a section of their own, has a menu on phones and fits small screens. The README now says that **formal** proves 25 of the 29 protocols of IC3Syn alone.
+Nothing changes in **formal** itself. The website shows the results in a section of their own, has a menu on phones and fits small screens. It also names a new result: **formal** proves 25 of the 29 protocols of IC3Syn alone.
 
 ## 3.23.1
 
