@@ -679,6 +679,21 @@ fn the_learner_names_a_constant_of_the_spec_and_two_unknowns() {
 }
 
 #[test]
+fn a_stage_without_a_clause_to_try_prints_no_list() {
+    let Some(runner) = runner() else { return };
+    let spec = load(&repository().join("bench/ic3syn/LearningSwitch.lean"));
+    let program = spec
+        .program(&["antisymmetric"], Clauses::Constant)
+        .expect("a machine");
+    let ran = runner
+        .compute(&program, "candidates 3\n", Duration::from_mins(1), &|| {
+            false
+        })
+        .expect("a native program");
+    assert_eq!((ran.code, ran.stdout.trim()), (Some(0), ""), "{ran:?}");
+}
+
+#[test]
 fn the_layered_bound_reaches_every_list_of_ten_actions() {
     let Some(runner) = runner() else { return };
     let machine = repository().join("tests/fixtures/machines/RicartAgrawalaSafety.lean");

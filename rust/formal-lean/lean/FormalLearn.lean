@@ -860,6 +860,7 @@ structure Limits where
   let target := fun s => invariants.all (·.2 s)
   let kept := invariants.filter (!conditions.contains ·.1)
   let cs := readClauses clauses
+  if stage == "candidates" && lang.atoms.isEmpty then return
   if stage == "candidates" then
     let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
     let found ← IO.lazyPure fun _ => FormalLearn.clauses lang reached limits.literals

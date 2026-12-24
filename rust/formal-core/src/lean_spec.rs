@@ -5571,6 +5571,7 @@ impl LeanSpec {
             &format!(
                 "#eval do\n  \
                  let lang := FormalLearn.lang\n  \
+                 if lang.atoms.isEmpty then return\n  \
                  let reached := FormalLearn.reach {namespace}.init {namespace}.step FormalLearn.actions {LEARN_STATES}\n  \
                  let cs := FormalLearn.clauses lang reached {LEARN_LITERALS}\n  \
                  IO.println s!\"{LEARN_MARK} {{repr {blocking}.toList}}\""

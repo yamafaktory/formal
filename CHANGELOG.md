@@ -9,6 +9,10 @@ What each version of **formal** changes for the people who use it. Versions befo
 - **formal** learns facts that name a constant of the spec, such as `s.x v0 = 1`. It also learns facts with two unknowns, such as "some node sent this key with some value".
 - **formal** proves a step that keeps a fact of the form "there is", when the old fact only says that some value exists.
 
+### Changed
+
+- A kind of learned fact that has nothing to try for a spec now costs no walk of the machine. `LearningSwitch`, which stays open, takes 177 s instead of 220 s.
+
 ## 3.22.2
 
 Nothing changes for a user. The tests hold **formal** to one more exploit of the Lean kernel, and con-ron refuses it on its own too.
