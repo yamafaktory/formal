@@ -1,0 +1,432 @@
+//! The proofs that formal's own tactics find.
+
+use std::{
+    thread,
+    time::Duration,
+};
+
+use formal_core::lean_spec::{
+    LeanSpec,
+    RANKED_STATES,
+    Ranking,
+    Refutation,
+    WALK_SOURCE,
+};
+use formal_lean::{
+    lanes::in_parallel,
+    run::TIMED_OUT,
+};
+
+use super::{
+    Session,
+    induct::by_induction,
+    memory::{
+        fresh,
+        keep_memory,
+        kept,
+        recall_memory,
+        remembered,
+        versioned,
+    },
+    walk::{
+        BROKEN,
+        Stop,
+        Stopped,
+    },
+};
+use crate::{
+    cache::ProofCache,
+    checker::{
+        AUTO_TACTIC_TIMEOUT,
+        Checker,
+        Outcome,
+        Settled,
+        Together,
+        Verifier,
+    },
+};
+
+const CONDITION_LIMIT: Duration = Duration::from_secs(8);
+
+/// How long the walk that lists the states of a small machine may take.
+const LISTING_LIMIT: Duration = Duration::from_mins(2);
+
+/// How long that walk may take past the depth of an earlier walk, when the machine may be infinite.
+const DEEPER_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long the check of a ranked proof may take for each state it covers.
+const RANKED_CHECK_PER_STATE: Duration = Duration::from_millis(30);
+
+/// How long the check of a ranked proof may take for each state and action it covers.
+const RANKED_CHECK_PER_PAIR: Duration = Duration::from_millis(10);
+
+/// The longest check of a ranked proof.
+const RANKED_CHECK_LIMIT: Duration = Duration::from_mins(5);
+
+type Attempt = (String, Duration);
+
+enum Tried {
+    Proved(Box<Outcome>),
+    Open,
+    Unanswered,
+}
+
+/// Try `attempts` in order. An attempt that ran out of time or died beside others can still pass
+/// `alone`, so the cache keeps a timeout only then.
+fn by_attempts<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    id: &str,
+    attempts: &[Attempt],
+    alone: bool,
+) -> Tried {
+    let mut left = Tried::Open;
+    for (attempt, timeout) in attempts {
+        let key = spec.attempt_key(id, attempt);
+        if fresh::<()>(cache, &key).is_some() {
+            continue;
+        }
+        let outcome = checker.prove_against(spec, id, attempt, *timeout);
+        if outcome.verified() {
+            return Tried::Proved(Box::new(outcome));
+        }
+        let by_lean = outcome.line.is_some();
+        let late = outcome.error == TIMED_OUT;
+        if !alone && (late || !by_lean) {
+            left = Tried::Unanswered;
+        } else if by_lean || late {
+            kept(cache, &key, Settled { found: (), by_lean });
+        }
+    }
+    left
+}
+
+/// The states that `file` lists under `name` within `limit`, and how long Lean may check them.
+fn listed<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    file: &str,
+    name: &str,
+    limit: Duration,
+) -> Option<(Ranking, Duration)> {
+    let key = versioned(spec, "ranking", &format!("{WALK_SOURCE}\n{file}"));
+    let ranking: Ranking = remembered(cache, &key, || checker.ranking(file, name, limit))?;
+    let states = u32::try_from(ranking.entries.len()).unwrap_or(u32::MAX);
+    let timeout = RANKED_CHECK_PER_STATE
+        .saturating_mul(states)
+        .saturating_add(RANKED_CHECK_PER_PAIR.saturating_mul(ranking.pairs()))
+        .clamp(AUTO_TACTIC_TIMEOUT, RANKED_CHECK_LIMIT);
+    Some((ranking, timeout))
+}
+
+impl Session {
+    /// Prove each property in `ids` that has no accepted proof with formal's own
+    /// tactics, and keep what they prove.
+    pub fn prove<V: Verifier>(
+        &mut self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        ids: &[String],
+    ) -> Vec<Outcome> {
+        let Some(spec) = &self.lean_spec else {
+            return Vec::new();
+        };
+        recall_memory(checker, cache, spec);
+        let candidates: Vec<&str> = spec
+            .invariants()
+            .into_iter()
+            .filter(|name| {
+                let id = spec.always(name);
+                self.refuted.iter().all(|refuted| refuted.id != id)
+            })
+            .collect();
+        let mut proved = Vec::new();
+        let mut left = spec.conditions();
+        if candidates
+            .iter()
+            .any(|name| ids.contains(&spec.always(name)))
+        {
+            let induction = |conditions: &[&str], limit| {
+                by_induction(
+                    checker,
+                    cache,
+                    &spec.with_conditions(conditions),
+                    &candidates,
+                    limit,
+                )
+            };
+            let asked = left.iter().any(|name| candidates.contains(name));
+            let (mut inductive, following) = thread::scope(|scope| {
+                let following = asked.then(|| scope.spawn(|| induction(&left, None)));
+                let inductive = induction(&[], asked.then_some(CONDITION_LIMIT));
+                let following = following.map(|run| run.join().unwrap_or_default());
+                (inductive, following)
+            });
+            let all = left.len();
+            left.retain(|name| {
+                let id = spec.always(name);
+                inductive.iter().all(|outcome| outcome.id != id)
+            });
+            if let Some(following) = following
+                && left.iter().any(|name| candidates.contains(name))
+            {
+                let again = (left.len() < all).then(|| induction(&left, None));
+                for outcome in following.into_iter().chain(again.into_iter().flatten()) {
+                    if inductive.iter().all(|other| other.id != outcome.id) {
+                        inductive.push(outcome);
+                    }
+                }
+            }
+            proved.extend(
+                inductive
+                    .into_iter()
+                    .filter(|outcome| ids.contains(&outcome.id)),
+            );
+        }
+        let spec = &spec.with_conditions(&left);
+        let waiting: Vec<&String> = ids
+            .iter()
+            .filter(|id| proved.iter().all(|outcome: &Outcome| outcome.id != **id))
+            .collect();
+        proved.extend(self.by_tactics(checker, cache, spec, &waiting));
+        let open: Vec<&str> = candidates
+            .iter()
+            .copied()
+            .filter(|name| {
+                let id = spec.always(name);
+                ids.contains(&id) && proved.iter().all(|outcome| outcome.id != id)
+            })
+            .collect();
+        let settled = self.settle(checker, cache, spec, &candidates, &open);
+        keep_memory(checker, cache, spec);
+        proved.extend(
+            settled
+                .proved
+                .into_iter()
+                .filter(|outcome| ids.contains(&outcome.id)),
+        );
+        let broken = |id: &String| settled.refuted.iter().any(|refuted| refuted.id == *id);
+        if self.inductive_together.iter().any(broken) {
+            self.inductive_together.clear();
+        }
+        self.not_inductive.retain(|old| {
+            !settled.ruled_out.contains(&old.id)
+                && !broken(&old.id)
+                && settled.breaking.iter().all(|step| step.id != old.id)
+        });
+        self.not_inductive.extend(settled.breaking);
+        self.learned = settled.learned;
+        self.symbolic = settled.symbolic;
+        self.refuted.extend(settled.refuted);
+        let (closed, refuted) = self.by_states(checker, cache, spec, &open, &proved);
+        self.refuted.extend(refuted);
+        self.unsearched
+            .retain(|lost| !self.refuted.iter().any(|refuted| refuted.id == lost.id));
+        self.bounded
+            .retain(|bound| !self.refuted.iter().any(|refuted| refuted.id == bound.id));
+        proved.extend(closed);
+        self.accept(checker, cache, &proved);
+        proved
+    }
+
+    /// Prove each of `ids` with the proofs formal writes for it, on the lanes. One that got no
+    /// answer beside the others gets a run alone.
+    fn by_tactics<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        ids: &[&String],
+    ) -> Vec<Outcome> {
+        let waiting: Vec<(&str, Vec<Attempt>)> = ids
+            .iter()
+            .map(|id| (id.as_str(), self.attempts(checker, cache, spec, id)))
+            .collect();
+        let lanes = checker.verifier().lanes().min(waiting.len());
+        let beside = in_parallel(&waiting, lanes, |(id, attempts)| {
+            by_attempts(checker, cache, spec, id, attempts, lanes < 2)
+        });
+        waiting
+            .iter()
+            .zip(beside)
+            .filter_map(|((id, attempts), tried)| {
+                let tried = match tried {
+                    Tried::Unanswered => by_attempts(checker, cache, spec, id, attempts, true),
+                    answered => answered,
+                };
+                match tried {
+                    Tried::Proved(outcome) => Some(*outcome),
+                    Tried::Open | Tried::Unanswered => None,
+                }
+            })
+            .collect()
+    }
+
+    /// The proofs formal writes for `id`, with the time that Lean may take for each.
+    pub(super) fn attempts<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        id: &str,
+    ) -> Vec<Attempt> {
+        let witness = self
+            .reached
+            .iter()
+            .find(|reached| reached.id == id)
+            .and_then(|reached| spec.witness(id, &reached.trace));
+        let ranked = self.listing_limit(spec, id).and_then(|limit| {
+            let file = spec.ranking(id)?;
+            let (ranking, timeout) = listed(checker, cache, spec, &file, id, limit)?;
+            Some((spec.ranked_proof(id, &ranking)?, timeout))
+        });
+        witness
+            .map(|witness| (witness, AUTO_TACTIC_TIMEOUT))
+            .into_iter()
+            .chain(ranked)
+            .chain(
+                checker
+                    .attempt(spec, id)
+                    .map(|attempt| (attempt, AUTO_TACTIC_TIMEOUT)),
+            )
+            .collect()
+    }
+
+    /// How long the walk that lists the states behind a proof of `id` may take. Only the walk of a
+    /// property that is no invariant says that it reached every state, so any other gives less time.
+    fn listing_limit(&self, spec: &LeanSpec, id: &str) -> Option<Duration> {
+        let missed = |stopped: &Stopped| stopped.id == id && stopped.stop == Stop::Unsettled;
+        if self.stopped.iter().any(missed) {
+            return Some(DEEPER_LIMIT);
+        }
+        self.bounded
+            .iter()
+            .find(|bound| bound.id == id && bound.states <= RANKED_STATES)
+            .map(|_| {
+                if spec.ranking(id).is_some() {
+                    LISTING_LIMIT
+                } else {
+                    DEEPER_LIMIT
+                }
+            })
+    }
+
+    /// Prove the invariants in `open` that held on a small machine from the list of its states,
+    /// but those that are in `proved` or refuted. The list also refutes those that fail in it.
+    fn by_states<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
+        open: &[&str],
+        proved: &[Outcome],
+    ) -> (Vec<Outcome>, Vec<Refutation>) {
+        let settled = |id: &str| {
+            proved.iter().any(|outcome| outcome.id == id)
+                || self.refuted.iter().any(|refuted| refuted.id == id)
+        };
+        let held: Vec<&str> = open
+            .iter()
+            .copied()
+            .filter(|name| {
+                let id = spec.always(name);
+                !settled(&id) && self.listing_limit(spec, &id).is_some()
+            })
+            .collect();
+        let states = spec
+            .closing(&held)
+            .filter(|_| !held.is_empty())
+            .and_then(|file| listed(checker, cache, spec, &file, &spec.namespace, DEEPER_LIMIT));
+        let Some((states, timeout)) = states else {
+            return (Vec::new(), Vec::new());
+        };
+        let refuted: Vec<Refutation> = states
+            .broken
+            .iter()
+            .map(|(name, trace)| Refutation {
+                id: spec.always(name),
+                counterexample: vec![format!("actions := {trace}")],
+                issue: BROKEN.to_string(),
+            })
+            .collect();
+        let names: Vec<&str> = held
+            .into_iter()
+            .filter(|name| states.broken.iter().all(|(broken, _)| broken != name))
+            .collect();
+        let proof = (!names.is_empty())
+            .then(|| spec.closed_proof(&names, &states))
+            .flatten();
+        let Some(proof) = proof else {
+            return (Vec::new(), refuted);
+        };
+        let key = versioned(spec, "closed", &proof.lean_code);
+        if fresh::<()>(cache, &key).is_some() {
+            return (Vec::new(), refuted);
+        }
+        let outcomes = checker.prove_together(&Together {
+            spec,
+            ids: names.iter().map(|name| spec.always(name)).collect(),
+            proof,
+            limit: Some(timeout),
+        });
+        if let Some(failed) = outcomes.iter().find(|outcome| !outcome.verified()) {
+            let by_lean = failed.line.is_some();
+            if by_lean || failed.error == TIMED_OUT {
+                kept(cache, &key, Settled { found: (), by_lean });
+            }
+        }
+        let proved = outcomes.into_iter().filter(Outcome::verified).collect();
+        (proved, refuted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::{
+        super::{
+            registry::Sessions,
+            testing::{
+                Failing,
+                table,
+            },
+        },
+        *,
+    };
+
+    #[test]
+    fn an_attempt_out_of_time_beside_another_gets_a_run_alone() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("T.lean");
+        std::fs::write(
+            &path,
+            "namespace T\n\ndef p : Prop := 1 = 1\n\ndef q : Prop := 2 = 2\n\nend T\n",
+        )
+        .expect("writable");
+        let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+            Some("Lean".to_string())
+        });
+        let ids = spec.properties.clone();
+        let session = Sessions::default()
+            .open_spec(&Failing::default(), &cache, spec)
+            .expect("the spec compares nothing");
+        let verifier = Failing {
+            proves_alone: true,
+            ..Failing::default()
+        };
+        let proved = session.lock().expect("a fresh session").prove(
+            &Checker::new(&verifier, table()),
+            &cache,
+            &ids,
+        );
+        assert_eq!(verifier.asked.into_inner(), 4);
+        assert!(
+            proved.iter().map(|outcome| &outcome.id).eq(&ids),
+            "{proved:?}"
+        );
+    }
+}
