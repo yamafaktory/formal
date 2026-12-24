@@ -68,6 +68,7 @@ elab "formal_words " state:ident action:ident : term => do
       plain := plain ++ [(text, projection, false)]
       numbers ← `(($(quote text), fun s _ => $projection s) :: $numbers)
       single ← `(($(quote text), $projection) :: $single)
+      atoms ← `(($(quote s!"u = {text}"), fun s _ u => $projection s == u) :: $atoms)
     | .numbers =>
       functions := functions ++ [field.toString]
       plain := plain ++ [(s!"{text} t", projection, true)]
@@ -123,7 +124,11 @@ private def raises : List (Nat × Nat) → Bool
 private def heldFacts {σ : Type} (words : Words σ) (n : Nat) (states : List σ)
     (helper : List String) : List String :=
   let us := List.range n
-  words.own.flatMap fun (own, f) => words.single.flatMap fun (low, a) =>
+  let inside := words.single.flatMap fun (low, a) => words.single.filterMap fun (high, b) =>
+    if helper.contains s!"u = {low}" && states.all fun s => b s == n && a s < b s then
+      some s!"{high} = 0 ∨ {low} < {high}"
+    else none
+  inside ++ words.own.flatMap fun (own, f) => words.single.flatMap fun (low, a) =>
     let rest := helper.filter (· != s!"{own} = {low}")
     let conditions := words.atoms.filter fun (text, _) => rest.contains text
     let together := " ∧ ".intercalate rest
@@ -187,6 +192,11 @@ def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step
     if states.any fun (i, s) => us.any fun u => f s t u && !can.contains (i, u) then continue
     tables := tables.insert table
     helpers := helpers ++ [(text, f)]
+  let sizes := words.single.filter fun ((text, _) : String × (σ → Nat)) => fixed.contains text
+  let around := (sizes.take 1).flatMap fun (size, g) => words.single.filterMap fun (x, f) =>
+    if fixed.contains x || reached.any (fun s => g s ≤ f s) then none
+    else some (s!"if {x} ≤ t then t - {x} else t + {size} - {x}",
+      fun (s : σ) => if f s ≤ t then t - f s else t + g s - f s)
   let differences := words.numbers.flatMap fun (x, f) => words.numbers.filterMap fun (y, g) =>
     if x == y || x == "0" then none
     else some (if y == "0" then x else s!"{x} - {y}", fun (s : σ) => f s t - g s t)
@@ -197,7 +207,7 @@ def search {σ α : Type} (words : Words σ) (n t : Nat) (inits : List σ) (step
       (s!"bit (∃ u, {text})", fun (s : σ) => if us.any (f s t) then 1 else 0)]
   let part (one : String × (σ → Nat)) : String × List (Nat × Nat) :=
     (one.1, steps.map fun ((i, _, next) : Nat × Nat × σ) => ((all[i]?).elim 0 one.2, one.2 next))
-  let plain := (differences ++ bits).foldl (fun parts one =>
+  let plain := (differences ++ around ++ bits).foldl (fun parts one =>
     let (text, values) := part one
     if values.all (fun (b, a) => b == a) || parts.any (·.2 == values) then parts
     else parts ++ [(text, values)]) ([] : List (String × List (Nat × Nat)))

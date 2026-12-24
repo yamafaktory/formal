@@ -152,6 +152,7 @@ theorem formal_all {{{size} : Nat}} (hn : 0 < {size}) : Temporal.always {start} 
             .guess
             .held
             .iter()
+            .filter(|fact| fact.starts_with('∀'))
             .filter_map(|fact| self.name_of(fact))
             .collect();
         if ranges.is_empty() {
@@ -209,6 +210,10 @@ theorem formal_all {{{size} : Nat}} (hn : 0 < {size}) : Temporal.always {start} 
                     self.split("w")
                 ))
             })
+            .chain(self.guess.helper.iter().filter_map(|condition| {
+                let node = condition.strip_prefix("u = ")?;
+                Some(format!("\n    | exact ⟨{node}, by grind, by grind⟩"))
+            }))
             .collect();
         format!(
             "theorem formal_some {{{size} {thread} : Nat}} (h0 : {thread} < {size}) (s : {}) {} :
@@ -350,7 +355,7 @@ theorem formal_all {{{size} : Nat}} (hn : 0 < {size}) : Temporal.always {start} 
             )
         });
         format!(
-            "theorem formal_ready {{{size} {thread} : Nat}} (s : {}) ({u} : Nat) {} (hu : formal_helper {thread} s {u}) :
+            "theorem formal_ready {{{size} {thread} : Nat}} (h0 : {thread} < {size}) (s : {}) ({u} : Nat) {} (hu : formal_helper {thread} s {u}) :
     Temporal.enabled step {group} s := by
   apply Classical.byContradiction
   intro no
@@ -420,7 +425,7 @@ theorem formal_all {{{size} : Nat}} (hn : 0 < {size}) : Temporal.always {start} 
     (fun s h hp _ => formal_some ht s h hp)
     (fun s a h hp _ hq => formal_kept ht s a h hp hq)
     (fun s a {u} h hp _ hu hq => formal_same ht s a {u} h hp hu hq)
-    (fun s {u} h hp _ hu => formal_ready s {u} h hp hu)
+    (fun s {u} h hp _ hu => formal_ready ht s {u} h hp hu)
     (fun s a {u} h hp _ hu ha hne hq => formal_helps ht s a {u} h hp hu ha hne hq)",
             self.founded,
             self.state,
