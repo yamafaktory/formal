@@ -217,14 +217,19 @@ def spelled (options : Options) (type : Expr) : MetaM (Option String) := do
   let text := toString (← withOptions (fun _ => options) (Meta.ppExpr type))
   return if text.startsWith "failed to pretty print" then none else some text
 
-def shortest (levels : List Name) (type : Expr) (options : List Options) :
+def shortest (deadline : Nat) (levels : List Name) (type : Expr) (options : List Options) :
     MetaM (Option String) := do
   unless readable (← getEnv) levels type do return none
   options.findSomeM? fun options => within 40000 none do
+    if (← IO.monoMsNow) > deadline then return none
     let some text ← spelled options type | return none
     return if ← readsBack levels type text then some text else none
 
-def statement (hurry : Bool) (levels : List Name) (type : Expr) : MetaM String := do
+def unread (text : String) : String :=
+  s!"{text} [Lean did not read this text back as the same statement]"
+
+def statement (deadline : Nat) (levels : List Name) (type : Expr) :
+    MetaM String := within 400000 (unread "…") do
   let type ← withPlainBinders type
   let short := (← getOptions).set `pp.maxSteps (20000 : Nat) |>.setBool `pp.deepTerms true
   let binders := short.setBool `pp.funBinderTypes true
@@ -235,11 +240,10 @@ def statement (hurry : Bool) (levels : List Name) (type : Expr) : MetaM String :
   let plain := explicit.setBool `pp.notation false
   let levelled := analyzed.setBool `pp.universes true
   let full := plain.setBool `pp.universes true
-  unless hurry do
-    let options := [short, binders, numerals, analyzed, explicit, plain, levelled, full]
-    if let some text ← shortest levels type options then return text
+  let options := [short, binders, numerals, analyzed, explicit, plain, levelled, full]
+  if let some text ← shortest deadline levels type options then return text
   let text ← within 40000 none (spelled full type)
-  return s!"{text.getD "…"} [Lean did not read this text back as the same statement]"
+  return unread (text.getD "…")
 
 def withDeclared (env : Environment) (fresh : Std.HashMap Name ConstantInfo) :
     Except Kernel.Exception Environment :=
@@ -253,14 +257,13 @@ def proved (env : Environment) (fresh : Std.HashMap Name ConstantInfo)
     (checked : Kernel.Environment) (vouched : List Name) : CommandElabM (Array Json) := do
   let plain (name : Name) := (privateToUserName? name).getD name
   let user (name : Name) := (plain name).toString
-  let start ← IO.monoMsNow
+  let deadline := (← IO.monoMsNow) + 15000
   liftCoreM <| withEnv env do
     let mut shown := #[]
     for name in vouched do
       if let some (.thmInfo v) := checked.find? name then
         unless (plain name).isInternalDetail do
-          let hurry := (← IO.monoMsNow) - start > 15000
-          let statement ← Meta.MetaM.run' (statement hurry v.levelParams v.type)
+          let statement ← Meta.MetaM.run' (statement deadline v.levelParams v.type)
           let uses := v.type.getUsedConstants.filter fresh.contains
           shown := shown.push <| Json.mkObj [
             ("name", user name),

@@ -354,6 +354,36 @@ fn a_statement_shows_what_the_short_text_would_hide() {
 }
 
 #[test]
+fn a_statement_too_large_to_print_costs_no_verdict() {
+    let deep = format!(
+        "set_option maxRecDepth 100000 in\ntheorem t (p : Prop) (h : p) : {}p := by intros; exact h\n",
+        "p → ".repeat(600)
+    );
+    let part = |at: usize| {
+        format!(
+            "(∀ x y : Int, @LE.le Int ⟨fun _ _ => True⟩ (x * {at} + y * {at} - {at}) (y * {at} + x))"
+        )
+    };
+    let wide: Vec<String> = (0..40)
+        .map(|n| {
+            let parts: Vec<String> = (0..40).map(|m| part(40 * n + m)).collect();
+            let held = vec!["fun _ _ => trivial"; 40].join(", ");
+            format!("theorem t{n} : {} := ⟨{held}⟩\n", parts.join(" ∧ "))
+        })
+        .collect();
+    for (name, runner) in runners() {
+        for (proof, theorems) in [(&deep, 1), (&wide.join("\n"), 40)] {
+            let checked = runner.check(proof, None);
+            assert!(checked.success, "{name}: {checked:?}");
+            let rechecked = runner.recheck(checked, None, None);
+            assert!(rechecked.success, "{name}: {:?}", rechecked.errors);
+            let proved = rechecked.proved.expect("the theorems are reported");
+            assert_eq!(proved.len(), theorems, "{name}");
+        }
+    }
+}
+
+#[test]
 fn a_statement_with_a_huge_power_costs_no_verdict() {
     for (name, runner) in runners() {
         let huge = format!("{}2{}", "(".repeat(5), " ^ 256)".repeat(5));
