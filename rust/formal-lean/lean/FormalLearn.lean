@@ -68,6 +68,7 @@ partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String))
       unless n == ``Eq || n == ``Ne do
         for side in [a, b] do if let some side := side then order.modify (·.push side)
       return none
+    if n == ``List.length then return ← infer st r order numerals args[1]!
     if n == ``ite then
       discard <| infer st r order numerals args[1]!
       let a ← infer st r order numerals args[args.size-2]!
@@ -203,12 +204,15 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     let ty ← inferType (mkConst (n ++ f))
     let (ok, arity, res) ← forallTelescope ty fun xs b => do
       let ds ← (xs.extract 1 xs.size).mapM fun x => do isNat (← inferType x)
-      return (ds.all id, xs.size - 1, ((← whnf b).constName?).getD .anonymous)
+      let b ← whnf b
+      let res := if equal && b.isAppOf ``List then some ``List else b.constName?
+      return (ds.all id, xs.size - 1, res.getD .anonymous)
     unless ok do continue
     let ps := (List.range arity).toArray.map fun i => root sorts s!"{f}.{i}"
     let rs := root sorts s!"{f}.r"
     for p in ps do unless names.contains p do names := names.push p
-    if res == ``Nat then unless names.contains rs do names := names.push rs
+    if res == ``Nat || (res == ``List && compared.contains rs) then
+      unless names.contains rs do names := names.push rs
     fields := fields.push (f, ps, res, rs)
   let preds := preds.filter fun (_, ps, _) => ps.all names.contains
   let widest (p : String) :=
@@ -216,7 +220,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
   let all := shapes (names.map widest) (names.map compared.contains) together
   let mut out : Array (TSyntax `term) := #[]
   let numerals ← numerals.get
-  let numbered := if holes.getNat == 3 then numerals.toList.zipIdx 1 else []
+  let numbered := if holes.getNat ≥ 3 then numerals.toList.zipIdx 1 else []
   let constants (p : String) : List Nat :=
     let same := numbered.filter fun (value, at_) => root sorts s!"#{value} {at_}" == p
     (same.map (·.1)).eraseDups.take 4
@@ -230,8 +234,12 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     let choices (ps : Array String) : List (Array Nat) :=
       ps.foldl (fun acc p => acc.flatMap fun t => (places p).map fun i => t.push i) [#[]]
     let nth (i : Nat) : TermElabM (TSyntax `term) := `(v[$(quote i)]!)
-    let value (f : Name) (vs : Array Nat) : String :=
-      " ".intercalate (s!"s.{f}" :: vs.toList.map fun i => s!"v{i}")
+    let value (f res : Name) (vs : Array Nat) : String :=
+      let base := " ".intercalate (s!"s.{f}" :: vs.toList.map fun i => s!"v{i}")
+      if res == ``List then s!"({base}).length" else base
+    let number (f res : Name) (args : Array (TSyntax `term)) : TermElabM (TSyntax `term) :=
+      let id := mkIdent (n ++ f)
+      if res == ``List then `(List.length ($id s $args*)) else `($id s $args*)
     for p in names do
       for i in places p do
         for c in constants p do
@@ -243,44 +251,45 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
       let pid := mkIdent (n ++ f)
       for vs in choices ps do
         let args ← vs.mapM nth
-        let base := value f vs
+        let base := value f res vs
         if res == ``Bool then
           out := out.push (← `(Atom.mk $(quote s!"{base} = true") (fun s v => $pid s $args*)
             $(quote s!"{f}") $(quote vs) $id))
-        else if res == ``Nat then
+        else if res == ``Nat || res == ``List then
+          let here ← number f res args
           for w in places rs do
             if equal && !compared.contains rs then
               comparing := true
               out := out.push (← `(Atom.mk $(quote s!"{base} = v{w}")
-                (fun s v => $pid s $args* == v[$(quote w)]!) $(quote s!"{f}=")
+                (fun s v => $here == v[$(quote w)]!) $(quote s!"{f}=")
                 $(quote (vs.push w)) $id))
               continue
             out := out.push (← `(Atom.mk $(quote s!"{base} < v{w}")
-              (fun s v => decide ($pid s $args* < v[$(quote w)]!)) $(quote s!"{f}<")
+              (fun s v => decide ($here < v[$(quote w)]!)) $(quote s!"{f}<")
               $(quote (vs.push w)) $id))
             if holes.getNat != 0 && compared.contains rs then
               out := out.push (← `(Atom.mk $(quote s!"v{w} < {base}")
-                (fun s v => decide (v[$(quote w)]! < $pid s $args*)) $(quote s!"<{f}")
+                (fun s v => decide (v[$(quote w)]! < $here)) $(quote s!"<{f}")
                 $(quote (vs.push w)) $id))
-          for c in constants rs do
+          let numerals := if res == ``List then (0 :: constants rs).eraseDups else constants rs
+          for c in numerals do
             comparing := true
             out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
-              (fun s v => $pid s $args* == $(quote c)) $(quote s!"{f}#{c}") $(quote vs) $id))
-          if holes.getNat == 2 && compared.contains rs then
+              (fun s v => $here == $(quote c)) $(quote s!"{f}#{c}") $(quote vs) $id))
+          if (holes.getNat == 2 || equal) && compared.contains rs then
             for (g, gs, gres, grs) in fields do
-              unless gres == ``Nat && grs == rs do continue
-              let other := mkIdent (n ++ g)
+              unless (gres == ``Nat || gres == ``List) && grs == rs do continue
               for ws in choices gs do
                 if f == g && vs == ws then continue
-                let rest ← ws.mapM nth
-                let right := value g ws
+                let other ← number g gres (← ws.mapM nth)
+                let right := value g gres ws
                 comparing := true
                 out := out.push (← `(Atom.mk $(quote s!"{base} < {right}")
-                  (fun s v => decide ($pid s $args* < $other s $rest*)) $(quote s!"{f}<{g}")
+                  (fun s v => decide ($here < $other)) $(quote s!"{f}<{g}")
                   $(quote (vs ++ ws)) $id))
                 if s!"{f} {vs}" < s!"{g} {ws}" then
                   out := out.push (← `(Atom.mk $(quote s!"{base} = {right}")
-                    (fun s v => decide ($pid s $args* = $other s $rest*))
+                    (fun s v => decide ($here = $other))
                     $(quote (if f == g then s!"={f}" else s!"{f}={g}"))
                     $(quote (vs ++ ws)) $id))
         else if let some (.inductInfo info) := env.find? res then
@@ -291,21 +300,29 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
             out := out.push (← `(Atom.mk $(quote s!"{base} = {c}")
               (fun s v => match ($pid s $args*) with | $m => true | _ => false)
               $(quote s!"{f}={c}") $(quote vs) $id))
-      if res == ``Bool && holes.getNat != 0 && !equal then
+      if res == ``Bool && holes.getNat != 0 then
         for hole in List.range ps.size do
           for vs in choices (ps.eraseIdxIfInBounds hole) do
             let rest ← vs.mapM nth
             let args := (rest.extract 0 hole).push (← `(w)) ++ rest.extract hole rest.size
             let shown := vs.toList.map (fun i => s!"v{i}")
             let shown := shown.take hole ++ ["w"] ++ shown.drop hole
-            out := out.push (← `(Atom.mk
-              $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
-              (fun s v => (List.range bound).any fun w => $pid s $args*)
-              $(quote s!"∃{f}{hole}") $(quote vs) $id))
+            unless equal do
+              out := out.push (← `(Atom.mk
+                $(quote s!"(∃ w, s.{f} {String.intercalate " " shown} = true)")
+                (fun s v => (List.range bound).any fun w => $pid s $args*)
+                $(quote s!"∃{f}{hole}") $(quote vs) $id))
             for (g, gs, gres, grs) in fields do
               unless gs.isEmpty && gres == ``Nat && compared.contains grs do continue
               unless ps[hole]? == some grs do continue
               let most := mkIdent (n ++ g)
+              if equal then
+                comparing := true
+                out := out.push (← `(Atom.mk
+                  $(quote s!"(∃ w, w < s.{g} ∧ s.{f} {String.intercalate " " shown} = false)")
+                  (fun s v => (List.range (min bound ($most s))).any fun w => !($pid s $args*))
+                  $(quote s!"∃{f}{hole}<{g}") $(quote vs) $id))
+                continue
               out := out.push (← `(Atom.mk
                 $(quote s!"(∃ w, w ≤ s.{g} ∧ s.{f} {String.intercalate " " shown} = true)")
                 (fun s v => (List.range (min bound ($most s + 1))).any fun w => $pid s $args*)
@@ -385,6 +402,21 @@ instance [Bound] {β : Type} [Draw β] : Draw (Nat → β) :=
     if n < bound then Draw.nth (i / Draw.count β ^ n % Draw.count β) else Draw.nth 0,
     fun i f n => if n == i % bound then Draw.vary (i / bound) (f n) else f n,
     fun f => (looked ((Array.range bound).map fun n => Draw.tables (f n)) f, ())⟩
+
+def listAt {β : Type} [Draw β] : Nat → Nat → List β
+  | 0, _ => []
+  | most + 1, i =>
+    if i == 0 then [] else
+    let n := Draw.count β
+    Draw.nth ((i - 1) % n) :: listAt most ((i - 1) / n)
+
+instance [Bound] {β : Type} [Draw β] : Draw (List β) :=
+  ⟨(List.range (bound + 1)).foldl (fun total _ => total * Draw.count β + 1) 0, listAt bound,
+    fun i l => match i % 3 with
+      | 0 => l.drop 1
+      | 1 => l ++ [Draw.nth (i / 3 % Draw.count β)]
+      | _ => l.modify (i / 3 % l.length) (Draw.vary (i / 3 / l.length)),
+    fun l => (l.map fun a => (Draw.tables a).1, ())⟩
 
 elab "formal_draw " t:ident : term => do
   let n ← realizeGlobalConstNoOverload t
@@ -846,25 +878,38 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
           left := left &&& held.getD i full
   return (chosen, quiet == parts.size)
 
-def Atom.field {σ : Type} (a : Atom σ) : String :=
-  String.ofList ((a.key.toList.dropWhile (· == '<')).takeWhile fun c => !['=', '<', '#'].contains c)
+/-- The fields of the state that the atom names, such as `m` and `c` in `s.m v0 < s.c v0`, and its
+helper predicate when it is one. -/
+def Atom.fields {σ : Type} (a : Atom σ) : List String :=
+  (a.text.splitToList fun c => " ()".contains c).filterMap fun name =>
+    if name.startsWith "s." then
+      some (String.ofList (name.toList.drop 2))
+    else if name.startsWith "_root_." then some name else none
+
+/-- After how many milliseconds `fewest` starts no new attempt. The stage prints only at its end, so
+an attempt too many would lose the clauses it has. -/
+def mostTrying : Nat := 35000
 
 /-- The clauses that `widen` chooses, from as few fields of the state as it can. A fact about a
 field that the property does not need costs Lean time, and may need more such facts. -/
 def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : σ → α → σ)
-    (actions : List α) (target : σ → Bool) (lang : Lang σ) (cs : Array Clause) (most visits : Nat) :
-    Array Clause × List Nat := Id.run do
-  let atoms := lang.atoms.toArray
-  let parts := (Array.range ((pool.size + most - 1) / most)).map fun i =>
-    let states := pool.extract (i * most) (i * most + most)
-    (states, spread states fun states => states.filter fun s =>
-      !target s || (steps step actions s).any fun (_, t) => !target t)
-  let mut best := (cs, widen parts step actions lang cs visits)
-  for field in (lang.atoms.map (·.field)).eraseDups do
-    let names := fun (c : Clause) => c.any fun (i, _) => atoms[i]!.field == field
-    unless best.2.2 && best.2.1.any (fun i => names (best.1.getD i [])) do continue
+    (actions : List α) (target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
+    (most visits : Nat) : IO (Array Clause × List Nat) := do
+  let started ← IO.monoMsNow
+  let named := lang.atoms.toArray.map (·.fields)
+  let parts ← IO.lazyPure fun _ =>
+    (Array.range ((pool.size + most - 1) / most)).map fun i =>
+      let states := pool.extract (i * most) (i * most + most)
+      (states, spread states fun states => states.filter fun s =>
+        !target s || (steps step actions s).any fun (_, t) => !target t)
+  let mut best := (cs, ← IO.lazyPure fun _ => widen parts step actions lang cs visits)
+  for field in (lang.atoms.flatMap (·.fields)).eraseDups do
+    if (← IO.monoMsNow) - started > mostTrying then break
+    let names := fun (c : Clause) => c.any fun (i, _) => named[i]!.contains field
     let fewer := best.1.filter (!names ·)
-    let less := widen parts step actions lang fewer visits
+    if fewer.size == best.1.size then continue
+    if best.2.2 && !best.2.1.any (fun i => names (best.1.getD i [])) then continue
+    let less ← IO.lazyPure fun _ => widen parts step actions lang fewer visits
     if less.2 then best := (fewer, less)
   return (best.1, best.2.1)
 
@@ -1012,6 +1057,9 @@ structure Limits where
   most : Nat
   rounds : Nat
 
+/-- How many steps the learner looks at while it chooses the clauses with the fewest fields. -/
+def mostSteps : Nat := 5000000
+
 @[nospecialize] def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
     (limits : Limits) (kind : α → Nat) (init : σ) (step : σ → α → σ) (actions : List α)
     (judged : List (String × (σ → Option (List String)))) (conditions : List String)
@@ -1043,13 +1091,15 @@ structure Limits where
     let cs := cs.toArray
     let reached ← IO.lazyPure fun _ => reach limits.learn
     let all ← IO.lazyPure fun _ => near reached limits.near ++ draw σ limits.drawn
-    let (cs, chosen) ← IO.lazyPure fun _ =>
-      let holds := fun s => kept.all (·.2 s)
-      if deep then
-        let pool := all.filter holds
-        let further := drift (sample pool 6000) step (alike kind actions) holds 6
-        fewest (sample (pool ++ further) 12000) step actions target lang cs limits.most 200
-      else (cs, choose all step actions holds target lang cs limits.most limits.rounds)
+    let holds := fun s => kept.all (·.2 s)
+    let (cs, chosen) ← if deep then do
+        let pool ← IO.lazyPure fun _ =>
+          let pool := all.filter holds
+          sample (pool ++ drift (sample pool 6000) step (alike kind actions) holds 6)
+            (max 12000 (mostSteps / (actions.length + 1)))
+        fewest pool step actions target lang cs limits.most 400
+      else IO.lazyPure fun _ =>
+        (cs, choose all step actions holds target lang cs limits.most limits.rounds)
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
   else if stage == "breaking" then

@@ -208,6 +208,42 @@ theorem chosen (s : S) (a b i k : Nat) (kept : ∀ j, s.f j = 0 ∨ ∃ w, s.own
 }
 
 #[test]
+fn formal_witness_tries_the_first_number_of_a_range() {
+    let Some(runner) = runner() else { return };
+    let proof = "\
+import FormalGround
+theorem first (n : Nat) (f : Nat → Bool) (some_ : n ≠ 0) (all : ∀ c, c < n → f c = false) :
+    ∃ w, w < n ∧ f w = false := by
+  formal_witness <;> grind
+theorem known (n k : Nat) (h : k < n) : ∃ w, w < n ∧ k ≤ w := by
+  formal_witness <;> grind
+";
+    let result = runner.verify(proof, None);
+    assert!(result.success, "{:?}", result.errors);
+}
+
+#[test]
+fn the_learner_draws_each_short_list_once() {
+    let Some(runner) = runner() else { return };
+    let proof = "\
+import FormalLearn
+open FormalFinite FormalLearn
+local instance : Bound := ⟨3⟩
+#eval
+  let n := Draw.count (List Nat)
+  let all := (List.range n).map (Draw.nth (α := List Nat))
+  (n, all.eraseDups.length, all.all (·.length ≤ 3), all.all (·.all (· < 3)))
+";
+    let result = runner.verify(proof, None);
+    assert!(result.success, "{:?}", result.errors);
+    assert!(
+        result.output.contains("(40, 40, true, true)"),
+        "{}",
+        result.output
+    );
+}
+
+#[test]
 fn formal_witness_gives_up_when_the_hypotheses_make_too_many_cases() {
     let Some(runner) = runner() else {
         return;
@@ -3351,14 +3387,15 @@ fn the_learner_lists_the_shapes_of_a_wide_state() {
 }
 
 #[test]
-fn each_atom_of_the_learner_says_which_field_it_reads() {
+fn each_atom_of_the_learner_says_which_fields_it_reads() {
     let Some(runner) = runner() else { return };
     let code = "import FormalLearn\nopen FormalLearn\n\
-        def atom (key : String) := (⟨\"\", fun _ _ => true, key, #[], 0⟩ : Atom Nat).field\n\
-        #eval [\"term\", \"<term\", \"term<\", \"term=\", \"term#1\"].map atom\n";
+        def fields (text : String) := (⟨text, fun _ _ => true, \"\", #[], 0⟩ : Atom Nat).fields\n\
+        #eval [\"s.on v0 = true\", \"v0 < s.term\", \"s.m v0 < s.c v1\", \"v0 = 1\",\n  \
+        \"(∃ w, w ≤ s.top ∧ s.on w v0 = true)\", \"_root_.M.near s v0\"].map fields\n";
     let result = runner.verify(code, Some(Duration::from_secs(30)));
     assert!(result.success, "{:?}", result.errors);
-    let expected = [r#"["term", "term", "term", "term", "term"]"#];
+    let expected = [r#"[["on"], ["term"], ["m", "c"], [], ["top", "on"], ["_root_.M.near"]]"#];
     assert_eq!(result.printed(), expected);
 }
 

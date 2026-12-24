@@ -4,29 +4,29 @@
 and systems, with the theorems they must satisfy. This folder holds Lean models of ten smaller ones and
 of four larger ones: [etcd's full Raft](#the-full-raft-of-etcd), [HashiCorp's](#hashicorps-raft),
 [Ivy's TLB shootdown](#ivys-tlb-shootdown) and [the hash table of TLC](#the-hash-table-of-tlc). It also holds what **formal** proves about each one, alone and with
-an agent. [Seven more small ones](#seven-more-small-ones) have a result for **formal** alone.
+an agent. [Seven more small ones](#seven-more-small-ones) come after them.
 
 ## Results of the ten
 
 | Specification | What it is | Alone | Time | With an agent | Agent time | Cost |
 |---|---|---|---|---|---|---|
-| TwoThreadMutex | liveness of a lock | 1 of 1 | 7 s | not needed | |  |
+| TwoThreadMutex | liveness of a lock | 1 of 1 | 6 s | not needed | |  |
 | ReadersWriters | readers and writers | 2 of 2 | 3 s | not needed | |  |
 | SimpleAllocator | resource allocator | 1 of 1 | 2 s | not needed | |  |
-| Ewd840 | termination detection on a ring | 1 of 1 | 11 s | not needed | |  |
-| CigaretteSmokers | cigarette smokers | 2 of 2 | 7 s | not needed | |  |
-| LamportMutex | Lamport's distributed lock | 0 of 2 | 240 s | 2 of 2 | 410 s | $0.62 |
-| TwoPhase | two-phase commit | 1 of 1 | 17 s | not needed | |  |
-| GermanData | cache coherence | 1 of 5 | 276 s | 5 of 5 | 337 s | $0.38 |
-| Bosco | Byzantine consensus in one step | 0 of 3 | 148 s | 3 of 3 | 158 s | $0.29 |
-| Sailfish | Byzantine consensus on a graph of blocks | 0 of 3 | 101 s | 3 of 3 | 297 s | $0.90 |
-| TwoPhaseRefines | two-phase commit refines transaction commit | 1 of 1 | 30 s | not needed | |  |
+| Ewd840 | termination detection on a ring | 1 of 1 | 14 s | not needed | |  |
+| CigaretteSmokers | cigarette smokers | 2 of 2 | 8 s | not needed | |  |
+| LamportMutex | Lamport's distributed lock | 0 of 2 | 725 s | 2 of 2 | 410 s | $0.62 |
+| TwoPhase | two-phase commit | 1 of 1 | 18 s | not needed | |  |
+| GermanData | cache coherence | 1 of 5 | 223 s | 5 of 5 | 337 s | $0.38 |
+| Bosco | Byzantine consensus in one step | 0 of 3 | 70 s | 3 of 3 | 158 s | $0.29 |
+| Sailfish | Byzantine consensus on a graph of blocks | 0 of 3 | 58 s | 3 of 3 | 297 s | $0.90 |
+| TwoPhaseRefines | two-phase commit refines transaction commit | 1 of 1 | 27 s | not needed | |  |
 | Ewd840Refines | the ring refines termination detection | 1 of 1 | 54 s | not needed | |  |
-| GermanRefines | the cache with data refines the one without | 0 of 1 | 132 s | 1 of 1 | 442 s | $0.21 |
+| GermanRefines | the cache with data refines the one without | 0 of 1 | 149 s | 1 of 1 | 442 s | $0.21 |
 | **All** | | **11 of 24** | | **24 of 24** | 27 min 24 s | $2.41 |
 
-- **Alone** is one `formal check` with an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.
-  Two checks ran at the same time.
+- **Alone** is one `formal check` with an empty cache, on an Intel i9-13900H laptop with **formal** 3.25.0 and
+  Lean 4.37.0. Two checks ran at the same time.
 - **With an agent** is one run of Claude Code with `claude-opus-5-6`, for each specification that
   **formal** left open. The agent got the model and **formal**, and had 40 minutes. It never got the TLA+
   files or the proofs that exist for some of them.
@@ -78,25 +78,29 @@ These need richer clauses, or an agent.
 
 ## Seven more small ones
 
-These follow seven small state machines that the ten leave out. No agent tried them yet, so the table holds only what **formal**
-3.21.0 proves alone. The time is one `formal check` with an empty cache, on the same laptop.
+These follow seven small state machines that the ten leave out. The main safety property of each one has a proof. **formal** 3.25.0
+finds five of the seven alone, and an agent wrote the two others. The time is one `formal check` with an empty cache, on the same laptop. It counts
+no proof of an agent.
 
-| Specification | What it is | Alone | Time | What stays open |
-|---|---|---|---|---|
-| Peterson | Peterson's lock for two processes | 3 of 3 | 28 s | |
-| SimpleMutex | the first half of that lock, without the turn | 2 of 3 | 5 s | `preserved`: a step keeps the invariant from any state, not only from a reached one |
-| Ticket | a lock that hands out tickets | 1 of 2 | 246 s | each waiting thread enters |
-| TicketNested | the same, with work inside the critical section | 0 of 2 | 305 s | both |
-| AlternatingBit | the alternating bit protocol | 0 of 2 | 34 s | both |
-| BlockingQueue | a bounded queue between producers and consumers | 0 of 1 | 14 s | no deadlock |
-| AtomicBakery | Lamport's bakery with atomic reads | 0 of 1 | 115 s | mutual exclusion |
-| **All** | | **6 of 14** | | |
+| Specification | What it is | Alone | Time | With an agent | What stays open |
+|---|---|---|---|---|---|
+| Peterson | Peterson's lock for two processes | 3 of 3 | 28 s | not needed | |
+| SimpleMutex | the first half of that lock, without the turn | 2 of 3 | 5 s | | `preserved`: a step keeps the invariant from any state, not only from a reached one |
+| Ticket | a lock that hands out tickets | 1 of 2 | 27 s | | each waiting thread enters |
+| TicketNested | the same, with work inside the critical section | 1 of 2 | 51 s | | each waiting thread enters |
+| AlternatingBit | the alternating bit protocol | 0 of 2 | 52 s | 1 of 2, [the proof](proofs/AlternatingBit/values_from_sender.always.lean) | each value arrives |
+| BlockingQueue | a bounded queue between producers and consumers | 1 of 1 | 23 s | not needed | |
+| AtomicBakery | Lamport's bakery with atomic reads | 0 of 1 | 195 s | 1 of 1, [the proof](proofs/AtomicBakery/mutual_exclusion.always.lean) | |
+| **All** | | **8 of 14** | | **10 of 14** | |
 
-- **formal** changed on two of these models. Version 3.19.6 proved 2 of the 14, both in `SimpleMutex`. `Peterson` led to the proof from
-  a list of all states in 3.20.0, and `Ticket` to the comparisons of two numbers in 3.21.0. So these rows say less about models that
-  **formal** has not met.
+- **formal** changed on four of these models. Version 3.19.6 proved 2 of the 14, both in `SimpleMutex`. `Peterson` led to the proof from
+  a list of all states in 3.20.0, and `Ticket` to the comparisons of two numbers in 3.21.0. `TicketNested` and `BlockingQueue` led to
+  the changes in 3.25.0. So these rows say less about models that **formal** has not met.
+- The two agent proofs come from Claude, in the session that also changed **formal**. So they have no time and no cost here.
+- `AtomicBakery` needs 18 facts, and the longest ones join six conditions. `AlternatingBit` needs facts about the order of the messages.
+  The learner reaches neither.
 - The 14 properties stand for 12 theorems. `Peterson` splits its liveness theorem in two. **formal** adds a property to `SimpleMutex`,
-  that its invariant holds in each reached state. Counted by theorem, **formal** proves 4 of 12 alone, and 3.19.6 proved 1.
+  that its invariant holds in each reached state. Counted by theorem, **formal** proves 6 of 12 alone, and 3.19.6 proved 1.
 - `Ticket`, `TicketNested`, `BlockingQueue` and `AtomicBakery` hold for any number of threads. `SimpleMutex` and `Peterson` have two
   processes, as in the originals.
 - In `Peterson`, `second_enters` waits on the state of the first process. The original writes `pc[0]` in `Wait(i)`, so its second

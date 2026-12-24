@@ -548,7 +548,8 @@ in the same argument position. `formal_negate` turns a goal with `∃` into a hy
 proves only through a value it says exists. `formal_guard` splits an `if` below a binder when `simp` rewrote its condition, such as `i < size` to `i < 3`. `split` fails there.
 `formal_witness` names the values that the hypotheses say exist, and instantiates the goal with them. It reads the
 terms inside a quantified hypothesis too. It leaves out the decision procedures of each `if` (`visit`), because these
-hold a term of every sort, and would put each number in each place. It gives up past `mostCases` cases. `dsimp only` tidies each goal once before the chain. So the branch that unfolds
+hold a term of every sort, and would put each number in each place. For a variable below a bound it also tries 0, the first number of a
+range that is not empty, but not in a hypothesis with `∃`, because each such instance multiplies the cases. It gives up past `mostCases` cases. `dsimp only` tidies each goal once before the chain. So the branch that unfolds
 every definition fails at once when none is left. It then splits no `if` that `dsimp only` uncovered: the 31 step theorems
 of a review gave the same results without that split, and a split right after `dsimp only` lost three of them. Keep
 `formal_guard` out of the splits before the chain: there it makes more goals, and `CommitRefines` then takes minutes. The closing chain tries its branches
@@ -613,8 +614,12 @@ only after the plain clauses fail for every group. `Clauses::Comparing` adds com
 after them. It adds the first 4 numerals that the spec compares or stores with a sort, such as `s.x v0 = 1`, and two unknowns in one
 relation, such as `∃ w u, s.transfer_msg w v0 u = true`. It adds the two unknowns only when an invariant says `∃`, because
 machines that stay open would otherwise pay a minute for them. `Clauses::Equal` runs last, in the native program alone. It adds
-`s.src v0 = v1` for a sort that the spec never orders. It also takes longer runs, chooses on 4 nodes too, and leaves out each field of the
-state that the choice does not need (`fewest`), because Lean runs out of time on the facts about such a field. `Draw.keep` puts each
+`s.src v0 = v1` for a sort that the spec never orders, the constants and the comparisons of two numbers. It reads the length of a list as a
+number, when the spec compares it with one, and adds `∃ w, w < s.n ∧ s.f w = false`. It also takes longer runs, chooses on 4 nodes too, and
+leaves out each field of the state that the choice does not need (`fewest`), because Lean runs out of time on the facts about such a field.
+`fewest` tries that also when the choice from all facts fails, and starts no new attempt after 35 seconds, because the stage prints only at its end.
+Every file of the learner holds a copy of the spec where each `def` is an `abbrev` (`softened`). The text of formal's own library stays as it
+is there, because its proofs fail with `abbrev`, and the native program then does not compile. `Draw.keep` puts each
 function of a state behind a table. Without it, a lookup runs every step that led to the state. Keep the pairs in `Draw.tables`: Lean
 otherwise compiles it to a function that builds the table again at each lookup. An action can hold a function: `tables` lists the
 functions of a type, at most 256 of them. `formal_listed` asks Lean whether a type holds a function,
@@ -767,8 +772,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   change there.
 - `bench/protocols/` holds the Lean models of ten specifications of TLAPS-Bench, and the proofs that
   agents wrote for them. `EtcdRaftFull.lean`, `HashicorpRaft.lean`, `IvyTlb.lean` and `OpenAddressing.lean` there are larger,
-  and only `kept` includes them without `--only`. Seven more small ones, in `ALONE` of `bench/protocols.py`, have no kept proofs and run only
-  with `--only`. `bench/protocols_raft_tlc.py` and `bench/protocols_hashicorp_tlc.py` compare the two
+  and only `kept` includes them without `--only`. Seven more small ones, in `ALONE` of `bench/protocols.py`, run only
+  with `--only`. An agent wrote the proofs of the safety of `AtomicBakery` and `AlternatingBit` there, and `spec_sessions` checks them. `bench/protocols_raft_tlc.py` and `bench/protocols_hashicorp_tlc.py` compare the two
   Raft models with TLC. `bench/protocols_tlc.py` compares the others, through a `<Name>Small.lean` when there is one.
   `uv run bench/protocols.py kept` must prove all 45 properties after any change there.
 - `bench/ic3syn/` holds the models of the 29 protocols of IC3Syn that the tests do not check. Its README says which

@@ -749,23 +749,75 @@ fn a_long_run_of_a_machine_costs_no_lookup_through_its_steps() {
 }
 
 #[test]
-fn the_proofs_an_agent_wrote_for_two_protocols_hold() {
+fn the_proofs_an_agent_wrote_for_four_protocols_hold() {
     let Some(runner) = runner() else { return };
     let dir = TempDir::new().expect("a temporary directory");
-    let folder = repository().join("bench/ic3syn");
-    for machine in ["PaxosEpr", "MongoLoglessDynamicRaft"] {
-        let lean = fs::read_to_string(folder.join(format!("proofs/{machine}/safety.always.lean")))
+    for (folder, property) in [
+        ("ic3syn", "PaxosEpr.safety.always"),
+        ("ic3syn", "MongoLoglessDynamicRaft.safety.always"),
+        ("protocols", "AtomicBakery.mutual_exclusion.always"),
+        ("protocols", "AlternatingBit.values_from_sender.always"),
+    ] {
+        let folder = repository().join("bench").join(folder);
+        let (machine, name) = property.split_once('.').expect("a namespace");
+        let lean = fs::read_to_string(folder.join(format!("proofs/{machine}/{name}.lean")))
             .expect("a proof");
         let checked = check(
             &runner,
             &dir,
             load(&folder.join(format!("{machine}.lean"))),
-            &proof(&format!("{machine}.safety.always"), &lean),
+            &proof(property, &lean),
         );
         let [outcome] = checked.outcomes.as_slice() else {
             panic!("one outcome, got {}", checked.outcomes.len());
         };
         assert!(outcome.verified(), "{machine}: {}", outcome.error);
+    }
+}
+
+#[test]
+fn a_spec_that_imports_the_temporal_library_gets_a_native_learner() {
+    let Some(runner) = runner() else { return };
+    let spec = load(&repository().join("bench/protocols/Ticket.lean"));
+    let program = spec
+        .program(&["mutual_exclusion"], Clauses::Plain)
+        .expect("a machine");
+    let ran = runner
+        .compute(&program, "candidates 2\n", Duration::from_mins(1), &|| {
+            false
+        })
+        .expect("a native program");
+    assert_eq!((ran.code, ran.timed_out), (Some(0), false), "{ran:?}");
+}
+
+#[test]
+fn a_field_that_the_property_does_not_need_hides_no_proof() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let spec = load(&repository().join("bench/protocols/TicketNested.lean"));
+    let learned =
+        Checker::new(&runner, table).learned(&spec, &["mutual_exclusion"], Clauses::Equal);
+    assert_ne!(learned.found, Vec::<String>::new());
+    assert!(
+        learned.found.iter().all(|fact| !fact.contains("s.c ")),
+        "{:?}",
+        learned.found
+    );
+}
+
+#[test]
+fn the_learner_reads_the_length_of_a_list() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let spec = load(&repository().join("bench/protocols/BlockingQueue.lean"));
+    let learned =
+        Checker::new(&runner, table).learned(&spec, &["deadlock_freedom"], Clauses::Equal);
+    for part in ["(s.buffer).length < s.capacity", "(∃ w, w < s.consumers"] {
+        assert!(
+            learned.found.iter().any(|fact| fact.contains(part)),
+            "{:?}",
+            learned.found
+        );
     }
 }
 
