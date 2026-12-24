@@ -1805,6 +1805,10 @@ input written by a model. So **formal** also runs Lean inside
 - **A read only root,** with the Lean toolchain mounted read only.
 - **No writable directory.** The project and the modules that Lean trusts stay read only.
   While **formal** compiles a native program, the build writes only in a fresh folder.
+- **Fewer system calls.** The kernel refuses `io_uring`, `bpf`, `userfaultfd`, kernel modules, the
+  key store, mounts and new namespaces. A program can open Unix, IP and netlink sockets only.
+  The command of `--run` gets the same limits, so a container or a browser with its own sandbox
+  cannot start there. The filter works on x86-64 and on ARM64.
 
 Install bubblewrap (`pacman -S bubblewrap`, `apt install bubblewrap`) to turn it on.
 Without it, Lean runs outside a sandbox and **formal** warns once per run.
