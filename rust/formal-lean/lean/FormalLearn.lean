@@ -870,7 +870,7 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
     let own := chosen.map (cs.getD · [])
     let doomed := lang.where_ own true id doomed
     let hopeless := !doomed.isEmpty
-    let bad := if !doomed.isEmpty then doomed else spread states fun states =>
+    let bad := if hopeless then doomed else spread states fun states =>
       let moved := (lang.where_ own true id states).flatMap (steps step actions)
       (lang.where_ own false (·.2) moved).map (·.1)
     quiet := if bad.isEmpty then quiet + 1 else 0
@@ -890,14 +890,14 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
       if best.2 == 0 then
         if hopeless then return ([], false)
         let from_ := ((Array.range bad.size).zip bad).filter fun (i, _) => left.testBit i
-        let after := from_.flatMap fun (_, s) => (steps step actions s).map (·.2)
+        let after := (from_.extract 0 20).flatMap fun (_, s) => (steps step actions s).map (·.2)
         let all := 2 ^ after.size - 1
         let post := table lang after
         lost := lost.mapIdx fun i gone => gone || truth all post (cs.getD i []) != all
         chosen := chosen.filter (!lost[·]!)
         break
       for i in best.1 :: lang.merged names atoms cs best.1 do
-        unless chosen.contains i do
+        unless lost[i]! || chosen.contains i do
           chosen := chosen ++ [i]
           left := left &&& held.getD i full
   return (chosen, quiet == parts.size)
@@ -927,13 +927,13 @@ def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : �
       (states, spread states fun states => states.filter fun s =>
         !target s || (steps step actions s).any fun (_, t) => !target t)
   let mut best := (cs, ← IO.lazyPure fun _ => widen parts step actions lang cs visits)
-  unless best.2.2 do return (best.1, best.2.1)
+  if !best.2.2 && best.2.1.isEmpty then return (cs, [])
   for field in (lang.atoms.flatMap (·.fields)).eraseDups do
     if (← IO.monoMsNow) - started > mostTrying then break
     let names := fun (c : Clause) => c.any fun (i, _) => named[i]!.contains field
     let fewer := best.1.filter (!names ·)
     if fewer.size == best.1.size then continue
-    if !best.2.1.any (fun i => names (best.1.getD i [])) then continue
+    if best.2.2 && !best.2.1.any (fun i => names (best.1.getD i [])) then continue
     let less ← IO.lazyPure fun _ => widen parts step actions lang fewer visits
     if less.2 then best := (fewer, less)
   return (best.1, best.2.1)
@@ -944,9 +944,10 @@ def choose [Bound] {σ α : Type} [BEq σ] [Draw σ] (all : Array σ) (step : σ
     (actions : List α) (assumed target : σ → Bool) (lang : Lang σ) (cs : Array Clause)
     (most rounds : Nat) :
     List Nat := Id.run do
+  let reached := all.filter assumed
   let mut chosen : List Nat := []
   let mut lost := Array.replicate cs.size false
-  let mut pool := all.filter assumed
+  let mut pool := reached
   for pass in [0:3] do
     let taken := sample pool most
     let still := (taken.filter (!target ·)).map fun s => (s, s)
@@ -958,42 +959,35 @@ def choose [Bound] {σ α : Type} [BEq σ] [Draw σ] (all : Array σ) (step : σ
     let post := table lang after
     let pre := before.get
     let preC := cs.map (truth full pre)
-    if preC.foldl (· &&& ·) full &&& (full ^^^ pack after target) != 0 then return []
-    let mut okPre := chosen.foldl (fun b i => b &&& preC.getD i full) full
-    let mut okPost :=
-      chosen.foldl (fun b i => b &&& truth full post (cs.getD i [])) (pack after target)
-    let mut left := rounds
-    while left > 0 do
-      left := left - 1
+    let postC := cs.map (truth full post)
+    let kept := pack after target
+    let mut dropped := true
+    while dropped do
+      dropped := false
+      let standing := (List.range cs.size).foldl
+        (fun b i => if lost[i]! then b else b &&& preC[i]!) full
+      if standing &&& (full ^^^ kept) != 0 then return []
+      for i in [0:cs.size] do
+        if !lost[i]! && standing &&& (full ^^^ postC[i]!) != 0 then
+          lost := lost.set! i true
+          dropped := true
+    chosen := chosen.filter (!lost[·]!)
+    let mut okPre := chosen.foldl (fun b i => b &&& preC[i]!) full
+    let mut okPost := chosen.foldl (fun b i => b &&& postC[i]!) kept
+    for _ in [0:rounds] do
       let bad := okPre &&& (full ^^^ okPost)
       if bad == 0 then break
       let mut best := (0, 0)
       for i in [0:cs.size] do
         if lost[i]! then continue
-        let hit := count (bad &&& (full ^^^ preC.getD i full)) n
+        let hit := count (bad &&& (full ^^^ preC[i]!)) n
         if hit > best.2 then best := (i, hit)
-      if best.2 == 0 then
-        let mut dropped := true
-        while dropped do
-          dropped := false
-          let standing := (List.range cs.size).foldl
-            (fun b i => if lost[i]! then b else b &&& preC.getD i full) full
-          if standing &&& (full ^^^ pack after target) != 0 then return []
-          for i in [0:cs.size] do
-            if !lost[i]! && standing &&& (full ^^^ truth full post (cs.getD i [])) != 0 then
-              lost := lost.set! i true
-              dropped := true
-        chosen := chosen.filter (!lost[·]!)
-        okPre := chosen.foldl (fun b i => b &&& preC.getD i full) full
-        okPost :=
-          chosen.foldl (fun b i => b &&& truth full post (cs.getD i [])) (pack after target)
-        left := rounds
-        continue
+      if best.2 == 0 then break
       chosen := chosen ++ [best.1]
-      okPre := okPre &&& preC.getD best.1 full
-      okPost := okPost &&& truth full post (cs.getD best.1 [])
-    if pass == 2 || pool.size ≤ most then break
-    pool := lang.where_ (chosen.map (cs.getD · [])) true id pool
+      okPre := okPre &&& preC[best.1]!
+      okPost := okPost &&& postC[best.1]!
+    if pass == 2 || reached.size ≤ most then break
+    pool := lang.where_ (chosen.map (cs.getD · [])) true id reached
   return chosen
 
 def levels {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (init : σ) (step : σ → α → σ)

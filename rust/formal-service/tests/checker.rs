@@ -942,7 +942,7 @@ mod induction {
     }
 
     #[test]
-    fn only_the_first_pass_repeats_the_history_invariants_that_timed_out() {
+    fn the_history_invariants_that_timed_out_get_one_more_try() {
         let histories = Shared::from(0);
         let fake = scripted(|code| {
             if code.contains("#formal_history") {
@@ -956,9 +956,9 @@ mod induction {
         });
         let checker = Checker::new(&fake, table());
         for (kind, asked) in [
-            (Clauses::Plain, 1),
-            (Clauses::Plain, 2),
+            (Clauses::Existential, 1),
             (Clauses::Existential, 2),
+            (Clauses::Comparing, 2),
         ] {
             let settled = checker.learned(&spec(), &["b"], kind);
             assert_eq!((settled.found, settled.by_lean), (Vec::new(), false));

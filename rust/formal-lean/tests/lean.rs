@@ -284,18 +284,27 @@ def move (s : Nat) (a : Bool) : Nat :=
   if s == 1 || s == 2 then 3 else if s == 0 && a then 5 else s
 def target (s : Nat) : Bool := s != 3
 def pool : Array Nat := #[0, 1, 2, 4, 5]
+def many : Array Nat := (Array.replicate 24 4).set! 12 2 |>.set! 13 1 |>.set! 14 0
 def known : Array Clause := #[[(0, false)], [(1, false)], [(2, false)]]
 #eval choose pool move [true, false] target target lang known 100 14
+#eval choose many move [true, false] target target lang known 6 14
 #eval choose pool move [true, false] target target lang #[[(0, false)]] 100 14
 #eval widen #[(pool, #[1, 2])] move [true, false] lang known 20
 #eval widen #[(pool, #[1, 2])] move [true, false] lang #[[(0, false)]] 20
 ";
     let result = runner.verify(proof, None);
     assert!(result.success, "{:?}", result.errors);
-    for answer in ["[1, 2]", "[]", "([1, 2], true)", "([], false)"] {
-        assert!(result.output.contains(answer), "{}", result.output);
-    }
-    assert!(!result.output.contains("[0]"), "{}", result.output);
+    let answers: Vec<String> = result
+        .output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["severity"] == "information")
+        .filter_map(|message| Some(message["data"].as_str()?.trim().to_string()))
+        .collect();
+    assert_eq!(
+        answers,
+        ["[1, 2]", "[1, 2]", "[]", "([1, 2], true)", "([], false)"]
+    );
 }
 
 #[test]
