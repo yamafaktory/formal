@@ -715,11 +715,11 @@ impl Session {
             );
         }
         let spec = &spec.with_conditions(&left);
-        for id in ids {
-            if proved.iter().all(|outcome: &Outcome| outcome.id != *id) {
-                proved.extend(self.by_tactics(checker, cache, spec, id));
-            }
-        }
+        let waiting: Vec<&String> = ids
+            .iter()
+            .filter(|id| proved.iter().all(|outcome: &Outcome| outcome.id != **id))
+            .collect();
+        proved.extend(self.by_tactics(checker, cache, spec, &waiting));
         let open: Vec<&str> = candidates
             .iter()
             .copied()
@@ -760,13 +760,47 @@ impl Session {
         proved
     }
 
+    /// Prove each of `ids` with the proofs formal writes for it, on the lanes. One that got no
+    /// answer beside the others gets a run alone.
     fn by_tactics<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
         spec: &LeanSpec,
+        ids: &[&String],
+    ) -> Vec<Outcome> {
+        let waiting: Vec<(&str, Vec<Attempt>)> = ids
+            .iter()
+            .map(|id| (id.as_str(), self.attempts(checker, cache, spec, id)))
+            .collect();
+        let lanes = checker.verifier().lanes().min(waiting.len());
+        let beside = in_parallel(&waiting, lanes, |(id, attempts)| {
+            by_attempts(checker, cache, spec, id, attempts, lanes < 2)
+        });
+        waiting
+            .iter()
+            .zip(beside)
+            .filter_map(|((id, attempts), tried)| {
+                let tried = match tried {
+                    Tried::Unanswered => by_attempts(checker, cache, spec, id, attempts, true),
+                    answered => answered,
+                };
+                match tried {
+                    Tried::Proved(outcome) => Some(*outcome),
+                    Tried::Open | Tried::Unanswered => None,
+                }
+            })
+            .collect()
+    }
+
+    /// The proofs formal writes for `id`, with the time that Lean may take for each.
+    fn attempts<V: Verifier>(
+        &self,
+        checker: &Checker<'_, V>,
+        cache: &ProofCache,
+        spec: &LeanSpec,
         id: &str,
-    ) -> Option<Outcome> {
+    ) -> Vec<Attempt> {
         let witness = self
             .reached
             .iter()
@@ -777,7 +811,7 @@ impl Session {
             let (ranking, timeout) = listed(checker, cache, spec, &file, id, limit)?;
             Some((spec.ranked_proof(id, &ranking)?, timeout))
         });
-        let attempts = witness
+        witness
             .map(|witness| (witness, AUTO_TACTIC_TIMEOUT))
             .into_iter()
             .chain(ranked)
@@ -785,22 +819,8 @@ impl Session {
                 checker
                     .attempt(spec, id)
                     .map(|attempt| (attempt, AUTO_TACTIC_TIMEOUT)),
-            );
-        for (attempt, timeout) in attempts {
-            let key = spec.attempt_key(id, &attempt);
-            if fresh::<()>(cache, &key).is_some() {
-                continue;
-            }
-            let outcome = checker.prove_against(spec, id, &attempt, timeout);
-            if outcome.verified() {
-                return Some(outcome);
-            }
-            let by_lean = outcome.line.is_some();
-            if by_lean || outcome.error == TIMED_OUT {
-                kept(cache, &key, Settled { found: (), by_lean });
-            }
-        }
-        None
+            )
+            .collect()
     }
 
     /// How long the walk that lists the states behind a proof of `id` may take. Only the walk of a
@@ -2136,6 +2156,45 @@ fn keep_memory<V: Verifier>(checker: &Checker<'_, V>, cache: &ProofCache, spec: 
     cache.save(&memory_key(spec), &memory);
 }
 
+type Attempt = (String, Duration);
+
+enum Tried {
+    Proved(Box<Outcome>),
+    Open,
+    Unanswered,
+}
+
+/// Try `attempts` in order. An attempt that ran out of time or died beside others can still pass
+/// `alone`, so the cache keeps a timeout only then.
+fn by_attempts<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    id: &str,
+    attempts: &[Attempt],
+    alone: bool,
+) -> Tried {
+    let mut left = Tried::Open;
+    for (attempt, timeout) in attempts {
+        let key = spec.attempt_key(id, attempt);
+        if fresh::<()>(cache, &key).is_some() {
+            continue;
+        }
+        let outcome = checker.prove_against(spec, id, attempt, *timeout);
+        if outcome.verified() {
+            return Tried::Proved(Box::new(outcome));
+        }
+        let by_lean = outcome.line.is_some();
+        let late = outcome.error == TIMED_OUT;
+        if !alone && (late || !by_lean) {
+            left = Tried::Unanswered;
+        } else if by_lean || late {
+            kept(cache, &key, Settled { found: (), by_lean });
+        }
+    }
+    left
+}
+
 fn kept<T: serde::Serialize>(cache: &ProofCache, key: &str, settled: Settled<T>) -> T {
     let entry = Remembered {
         found: settled.found,
@@ -3428,13 +3487,43 @@ mod tests {
     #[derive(Default)]
     struct Failing {
         asked: std::sync::atomic::AtomicUsize,
+        proves_alone: bool,
     }
 
     impl Verifier for Failing {
         fn verify(&self, _lean_code: &str, _timeout: Option<Duration>) -> LeanResult {
-            self.asked
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            LeanResult::default()
+            use std::sync::atomic::Ordering::SeqCst;
+            let before = self.asked.fetch_add(1, SeqCst);
+            if !self.proves_alone {
+                return LeanResult::default();
+            }
+            if before < 2 {
+                let started = Instant::now();
+                while self.asked.load(SeqCst) < 2 {
+                    if started.elapsed() > Duration::from_secs(10) {
+                        return LeanResult::default();
+                    }
+                    thread::yield_now();
+                }
+                return LeanResult {
+                    errors: vec![formal_lean::verifier::LeanError {
+                        severity: "error".to_string(),
+                        data: TIMED_OUT.to_string(),
+                        line: None,
+                        col: None,
+                        pos: None,
+                    }],
+                    ..LeanResult::default()
+                };
+            }
+            LeanResult {
+                success: true,
+                ..LeanResult::default()
+            }
+        }
+
+        fn lanes(&self) -> usize {
+            2
         }
 
         fn verify_batch(
@@ -3647,6 +3736,39 @@ mod tests {
                 vec!["inputs too few: change 1 gives the same answers".to_string()],
                 vec![0]
             )
+        );
+    }
+
+    #[test]
+    fn an_attempt_out_of_time_beside_another_gets_a_run_alone() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let path = dir.path().join("T.lean");
+        std::fs::write(
+            &path,
+            "namespace T\n\ndef p : Prop := 1 = 1\n\ndef q : Prop := 2 = 2\n\nend T\n",
+        )
+        .expect("writable");
+        let spec = LeanSpec::load(&path.to_string_lossy()).expect("it loads");
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+            Some("Lean".to_string())
+        });
+        let ids = spec.properties.clone();
+        let session = Sessions::default()
+            .open_spec(&Failing::default(), &cache, spec)
+            .expect("the spec compares nothing");
+        let verifier = Failing {
+            proves_alone: true,
+            ..Failing::default()
+        };
+        let proved = session.lock().expect("a fresh session").prove(
+            &Checker::new(&verifier, table()),
+            &cache,
+            &ids,
+        );
+        assert_eq!(verifier.asked.into_inner(), 4);
+        assert!(
+            proved.iter().map(|outcome| &outcome.id).eq(&ids),
+            "{proved:?}"
         );
     }
 

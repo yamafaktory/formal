@@ -907,7 +907,7 @@ const START_FIRST: &str = "(simp; done) | (decide; done) | ";
 
 const CHEAP: &str = "assumption | (grind; done) | (omega; done)";
 
-const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (intros; grind [FormalGround.majorities_meet, FormalGround.majorities_meet_in]; done) | (formal_exists; (repeat' formal_guard) <;> intros <;> formal_witness <;> (grind; done))";
+const HEAVY: &str = "(intros; formal_ground; grind; done) | (intros; formal_negate; formal_ground; grind; done) | (formal_majority; intros; grind [FormalGround.majorities_meet, FormalGround.majorities_meet_in]; done) | (formal_exists; (repeat' formal_guard) <;> intros <;> formal_witness <;> (grind; done))";
 
 const BOUNDS: &str = include_str!("../lean/Bounds.lean");
 
@@ -5094,7 +5094,7 @@ impl LeanSpec {
         let own = Self::opened(own);
         let every = Self::opened(self.definitions.iter().cloned());
         format!(
-            "(try {own}) <;> (repeat' split) <;> formal_first [{first}{CHEAP} | ({every} <;> (repeat' split) <;> formal_first [{first}{CHEAP} | {HEAVY}]) | {HEAVY}]"
+            "(try {own}) <;> (repeat' split) <;> (try dsimp only at *) <;> formal_first [{first}{CHEAP} | ({every} <;> (repeat' split) <;> formal_first [{first}{CHEAP} | {HEAVY}]) | {HEAVY}]"
         )
     }
 

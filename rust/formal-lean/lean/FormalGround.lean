@@ -236,6 +236,17 @@ theorem majorities_meet {n : Nat} {a b : List Nat} (da : a.Nodup) (db : b.Nodup)
   majorities_meet_in (m := List.range n) da db (fun x h => List.mem_range.mpr (ha x h))
     (fun x h => List.mem_range.mpr (hb x h)) (by simpa using la) (by simpa using lb)
 
+/-- Fails unless the goal or a hypothesis names a list without duplicates, which both lemmas on
+majorities need. -/
+elab "formal_majority" : tactic => withMainContext do
+  let named (e : Expr) : MetaM Bool := do
+    let e ← Sym.unfoldReducible (← instantiateMVars e)
+    return (e.find? (·.isConstOf ``List.Nodup)).isSome
+  if ← named (← getMainTarget) then return
+  for d in ← getLCtx do
+    if !d.isImplementationDetail && (← named d.type) then return
+  throwError "no list without duplicates"
+
 def disjunction : List Expr → Expr
   | [] => mkConst ``False
   | [e] => e

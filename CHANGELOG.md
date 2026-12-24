@@ -2,6 +2,13 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.23.1
+
+### Changed
+
+- **formal** proves properties that do not depend on each other side by side, such as two liveness properties. One machine of the tests takes 26 s instead of 38 s, and its memory peaks at 4.4 GB instead of 3.2 GB.
+- **formal** makes fewer attempts that cannot succeed. On a computer with 4 cores, two slow machines of the tests take about 10% less time.
+
 ## 3.23.0
 
 ### Added

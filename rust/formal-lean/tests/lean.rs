@@ -135,6 +135,29 @@ theorem t (s : S) (k : Nat) : ∀ i, (if k < size then { s with f := fun _ => 0 
 }
 
 #[test]
+fn formal_majority_finds_a_list_without_duplicates_behind_an_abbreviation() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let proof = |hypothesis: &str| {
+        format!(
+            "import FormalGround\n\nabbrev Distinct (l : List Nat) : Prop := l.Nodup\n\n\
+             theorem t (l : List Nat) (h : {hypothesis}) : True := by\n  formal_majority\n  trivial\n"
+        )
+    };
+    for named in ["l.Nodup", "Distinct l", "∀ n, Distinct (l.drop n)"] {
+        let found = runner.verify(&proof(named), None);
+        assert!(found.success, "{named}: {}", found.output);
+    }
+    let none = runner.verify(&proof("l.length = 3"), None);
+    assert!(
+        none.output.contains("no list without duplicates"),
+        "{}",
+        none.output
+    );
+}
+
+#[test]
 fn formal_witness_instantiates_the_goal_with_what_a_hypothesis_says_exists() {
     let Some(runner) = runner() else {
         return;
