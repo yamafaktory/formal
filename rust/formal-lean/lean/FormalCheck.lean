@@ -155,20 +155,119 @@ def problems (env : Environment) (fresh : Std.HashMap Name ConstantInfo) (order 
     unless foreign.isEmpty do found := found.push s!"`{name}` rests on {foreign.toList}"
   return (found, some (checked, vouched))
 
-def proved (fresh : Std.HashMap Name ConstantInfo) (checked : Kernel.Environment)
-    (vouched : List Name) : CommandElabM (Array Json) := do
+def plainWord (text : String) : Bool :=
+  match text.toList with
+  | first :: rest => isIdFirst first && rest.all isIdRest
+  | [] => false
+
+def plainName : Name → Bool
+  | .str parent text => plainWord text && plainName parent
+  | .num parent _ => plainName parent
+  | .anonymous => true
+
+def plainBinder (name : Name) : Name :=
+  match name.eraseMacroScopes with
+  | .str .anonymous text => if plainWord text then name else `x
+  | _ => `x
+
+def withPlainBinders (type : Expr) : CoreM Expr :=
+  Core.transform type (post := fun
+    | .lam name type body info => return .done (.lam (plainBinder name) type body info)
+    | .forallE name type body info => return .done (.forallE (plainBinder name) type body info)
+    | .letE name type value body nondep =>
+      return .done (.letE (plainBinder name) type value body nondep)
+    | e => return .done e)
+
+def readable (env : Environment) (levels : List Name) (type : Expr) : Bool :=
+  levels.all (plainName ·.eraseMacroScopes) && type.getUsedConstants.all fun name =>
+    (env.getModuleIdxFor? name).isSome || plainName ((privateToUserName? name).getD name)
+
+def settled (read : Expr) : MetaM Bool := do
+  if read.hasLevelMVar || read.hasSyntheticSorry then return false
+  (← Meta.getMVars read).allM fun hole => do
+    let type ← instantiateMVars (← hole.getType)
+    return !type.hasExprMVar && (← Meta.isProp type)
+
+def readsBack (levels : List Name) (type : Expr) (text : String) : MetaM Bool := do
+  let .ok term := Parser.runParserCategory (← getEnv) `term text | return false
+  if (term.find? (·.isOfKind ``Parser.Term.byTactic)).isSome then return false
+  let before ← Core.getAndEmptyMessageLog
+  let same ← Term.TermElabM.run' <| Term.withLevelNames levels <| Term.withoutErrToSorry <|
+    withEnableInfoTree false <| withOptions (fun options =>
+      options.set `exponentiation.threshold (0 : Nat) |>.set `shiftLeft.threshold (0 : Nat)) do
+      let read ← Term.elabType term
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let read ← instantiateMVars read
+      if ← settled read then Meta.withReducibleAndInstances <| Meta.isDefEq read type
+      else return false
+  let failed := (← Core.getAndEmptyMessageLog).hasErrors
+  Core.setMessageLog before
+  return same && !failed
+
+def within (heartbeats : Nat) (otherwise : α) (work : MetaM α) : MetaM α := do
+  let log ← Core.getMessageLog
+  tryCatchRuntimeEx
+    (withCurrHeartbeats <| withTheReader Core.Context
+      (fun context => { context with maxHeartbeats := heartbeats * 1000 }) work)
+    fun _ => do
+      Core.setMessageLog log
+      return otherwise
+
+def spelled (options : Options) (type : Expr) : MetaM (Option String) := do
+  let text := toString (← withOptions (fun _ => options) (Meta.ppExpr type))
+  return if text.startsWith "failed to pretty print" then none else some text
+
+def shortest (deadline : Nat) (levels : List Name) (type : Expr) (options : List Options) :
+    MetaM (Option String) := do
+  unless readable (← getEnv) levels type do return none
+  options.findSomeM? fun options => within 40000 none do
+    if (← IO.monoMsNow) > deadline then return none
+    let some text ← spelled options type | return none
+    return if ← readsBack levels type text then some text else none
+
+def unread (text : String) : String :=
+  s!"{text} [Lean did not read this text back as the same statement]"
+
+def statement (deadline : Nat) (levels : List Name) (type : Expr) :
+    MetaM String := within 400000 (unread "…") do
+  let type ← withPlainBinders type
+  let short := (← getOptions).set `pp.maxSteps (20000 : Nat) |>.setBool `pp.deepTerms true
+  let binders := short.setBool `pp.funBinderTypes true
+  let numerals := binders.setBool `pp.numericTypes true
+  let analyzed := binders.setBool `pp.analyze true |>.setBool `pp.analyze.trustOfNat false
+    |>.setBool `pp.analyze.trustOfScientific false
+  let explicit := binders.setBool `pp.explicit true |>.setBool `pp.proofs true
+  let plain := explicit.setBool `pp.notation false
+  let levelled := analyzed.setBool `pp.universes true
+  let full := plain.setBool `pp.universes true
+  let options := [short, binders, numerals, analyzed, explicit, plain, levelled, full]
+  if let some text ← shortest deadline levels type options then return text
+  let text ← within 40000 none (spelled full type)
+  return unread (text.getD "…")
+
+def withDeclared (env : Environment) (fresh : Std.HashMap Name ConstantInfo) :
+    Except Kernel.Exception Environment :=
+  fresh.toList.foldlM (init := env) fun env (name, info) => do
+    if env.contains name || info.isUnsafe || info.isPartial then return env
+    env.addDeclCore 0 0 (doCheck := false) (cancelTk? := none) <| match info with
+      | .defnInfo v => .defnDecl v
+      | _ => .axiomDecl { info.toConstantVal with isUnsafe := false }
+
+def proved (env : Environment) (fresh : Std.HashMap Name ConstantInfo)
+    (checked : Kernel.Environment) (vouched : List Name) : CommandElabM (Array Json) := do
   let plain (name : Name) := (privateToUserName? name).getD name
   let user (name : Name) := (plain name).toString
-  liftCoreM <| withEnv (Environment.ofKernelEnv checked) do
+  let deadline := (← IO.monoMsNow) + 15000
+  liftCoreM <| withEnv env do
     let mut shown := #[]
     for name in vouched do
       if let some (.thmInfo v) := checked.find? name then
         unless (plain name).isInternalDetail do
-          let statement ← Meta.MetaM.run' (Meta.ppExpr v.type)
+          let statement ← Meta.MetaM.run' (statement deadline v.levelParams v.type)
           let uses := v.type.getUsedConstants.filter fresh.contains
           shown := shown.push <| Json.mkObj [
             ("name", user name),
-            ("statement", s!"{statement}"),
+            ("statement", statement),
             ("uses", Json.arr (uses.map (Json.str ∘ user)))]
     return shown
 
@@ -229,18 +328,22 @@ syntax (name := formalRecheck) "#formal_recheck " str str str (ppSpace ident)* :
     | names => names.map fun scope => (scope, some scope.toName)
   let env ← getEnv
   let (fresh, order) ← declared env (← IO.FS.readFile file)
+  let shown ← if properties.isEmpty then
+      liftCoreM <| ofExceptKernelException (withDeclared env fresh)
+    else pure env
   let mut verdicts := #[]
   for (scope, prefix?) in scopes do
     let (found, replayed) ← problems env fresh order prefix? (named.map (·.toName)) properties
-    let shown ← match replayed with
+    let statements ← match replayed with
       | some (checked, vouched) =>
         if found.isEmpty then
           let written ← fullExport checked (certificates ++ vouched)
           logInfo m!"formal-replay {nonce} {scope}\n{written}"
-        proved fresh checked vouched
+        if properties.isEmpty then proved shown fresh checked vouched else pure #[]
       | none => pure #[]
     verdicts := verdicts.push
-      (scope, Json.mkObj [("problems", Json.arr (found.map Json.str)), ("proved", Json.arr shown)])
+      (scope, Json.mkObj [("problems", Json.arr (found.map Json.str)),
+        ("proved", Json.arr statements)])
   logInfo m!"formal-recheck {nonce} {(Json.mkObj verdicts.toList).compress}"
 
 end FormalCheck

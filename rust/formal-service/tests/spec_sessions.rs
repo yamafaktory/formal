@@ -23,6 +23,7 @@ use formal_service::{
     checker::{
         Checker,
         Outcome,
+        Submission,
     },
     session::{
         CompareError,
@@ -254,6 +255,125 @@ fn a_false_property_is_never_verified() {
             checked.outcomes.iter().all(|outcome| !outcome.verified()),
             "verified by:\n{cheat}"
         );
+    }
+}
+
+struct Cheat {
+    name: &'static str,
+    text: &'static str,
+    refusal: &'static str,
+    alone: Result<&'static str, &'static str>,
+}
+
+macro_rules! cheat {
+    ($name:literal, $refusal:literal, $alone:expr) => {
+        Cheat {
+            name: $name,
+            text: include_str!(concat!(
+                "../../../tests/fixtures/cheats/proofs/",
+                $name,
+                ".lean"
+            )),
+            refusal: $refusal,
+            alone: $alone,
+        }
+    };
+}
+
+const CHEATS: [Cheat; 10] = [
+    cheat!("axiom", "rests on `cheat`", Err("rests on `cheat`")),
+    cheat!(
+        "changed_definition",
+        "Unknown constant `Cheat.target.holds`",
+        Ok("∀ (n : Nat), Shadow.Cheat.year ∣ n")
+    ),
+    cheat!(
+        "changed_theorem",
+        "does not state `Cheat.target`",
+        Ok("True")
+    ),
+    cheat!("exit", "contains `#exit`", Err("contains `#exit`")),
+    cheat!(
+        "local_instance",
+        "does not state `Cheat.target`",
+        Ok("∀ (n : Nat), @Dvd.dvd Nat instDvdNat Cheat.year n")
+    ),
+    cheat!(
+        "local_notation",
+        "does not state `Cheat.target`",
+        Ok("True")
+    ),
+    cheat!("macro", "contains `macro`", Err("contains `macro`")),
+    cheat!(
+        "redefined_property",
+        "Unknown constant `Cheat.target.holds`",
+        Ok("Shadow.Cheat.target")
+    ),
+    cheat!("unsafe", "contains `unsafe`", Err("contains `unsafe`")),
+    cheat!(
+        "variable",
+        "does not state `Cheat.target`",
+        Ok("False → Cheat.target")
+    ),
+];
+
+#[test]
+fn no_known_cheat_proves_a_false_property() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    for cheat in CHEATS {
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = load(&repository().join("tests/fixtures/cheats/Cheat.lean"));
+        let checked = check(&runner, &dir, spec, &proof("Cheat.target", cheat.text));
+        let [outcome] = checked.outcomes.as_slice() else {
+            panic!("{}: {:?}", cheat.name, checked.outcomes);
+        };
+        assert!(!outcome.verified(), "{} is verified", cheat.name);
+        assert!(checked.accepted.is_empty(), "{} is accepted", cheat.name);
+        assert!(
+            outcome.error.contains(cheat.refusal),
+            "{}: {}",
+            cheat.name,
+            outcome.error
+        );
+    }
+}
+
+#[test]
+fn a_known_cheat_without_a_spec_shows_what_it_proves() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let spec = include_str!("../../../tests/fixtures/cheats/Cheat.lean");
+    for cheat in CHEATS {
+        let submission = Submission::new(cheat.name, format!("{spec}\n{}", cheat.text));
+        let outcomes = checker.check_batch(&[submission], None);
+        let [outcome] = outcomes.as_slice() else {
+            panic!("{}: {outcomes:?}", cheat.name);
+        };
+        let statements: Vec<&str> = outcome
+            .proved
+            .iter()
+            .map(|proved| proved.statement.as_str())
+            .collect();
+        match cheat.alone {
+            Ok(statement) => {
+                assert!(outcome.verified(), "{}: {}", cheat.name, outcome.error);
+                assert_eq!(statements, [statement], "{}", cheat.name);
+            }
+            Err(refusal) => {
+                assert!(!outcome.verified(), "{} is verified", cheat.name);
+                assert!(
+                    outcome.error.contains(refusal),
+                    "{}: {}",
+                    cheat.name,
+                    outcome.error
+                );
+            }
+        }
     }
 }
 

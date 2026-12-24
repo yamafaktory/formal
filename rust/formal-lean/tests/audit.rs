@@ -205,6 +205,270 @@ fn an_axiom_free_proof_of_false_through_a_kernel_bug_is_refused() {
 }
 
 #[test]
+fn the_kernel_bugs_that_lean_fixed_prove_nothing() {
+    for (name, runner) in runners() {
+        for (exploit, declaration, reason) in [
+            (
+                include_str!("../../../tests/fixtures/kernel/Pull14806First.lean"),
+                "Native64TwoHashOwner",
+                "contains a non valid occurrence",
+            ),
+            (
+                include_str!("../../../tests/fixtures/kernel/Pull14806Second.lean"),
+                "Native64ResultSortOwner",
+                "type expected",
+            ),
+        ] {
+            let result = runner.verify(exploit, None);
+            let needle = format!("the kernel refuses [{declaration}]: (kernel) ");
+            assert!(refused(&result, &needle), "{name}: {result:?}");
+            assert!(refused(&result, reason), "{name}: {result:?}");
+        }
+    }
+}
+
+const STATEMENTS: [(&str, &str); 24] = [
+    ("2 + 2 = 4 := rfl", "2 + 2 = 4"),
+    (
+        "∀ (x : Int) (n : Nat), x + n = n + x := fun _ _ => Int.add_comm _ _",
+        "∀ (x : Int) (n : Nat), x + ↑n = ↑n + x",
+    ),
+    (
+        "∀ (p : Prop) [Decidable p], (if p then 1 else 2) ≤ 2 := by intro p _; split <;> decide",
+        "∀ (p : Prop) [inst : Decidable p], (if p then 1 else 2) ≤ 2",
+    ),
+    (
+        "∀ (α : Type) [DecidableEq α] (l : List α), l ++ [] = l := by simp",
+        "∀ (α : Type) [DecidableEq α] (l : List α), l ++ [] = l",
+    ),
+    (
+        "∃ l : List Nat, l.length = 3 := ⟨[0, 0, 0], rfl⟩",
+        "∃ (l : List Nat), l.length = 3",
+    ),
+    (
+        "∃ f : Empty → Nat, ∀ x y, f x = f y → x = y := ⟨nofun, nofun⟩",
+        "∃ (f : Empty → Nat), ∀ (x y : Empty), f x = f y → x = y",
+    ),
+    (
+        "∃ f : Empty → Nat, Injective f := ⟨nofun, nofun⟩",
+        "∃ (f : Empty → Nat), Injective f",
+    ),
+    (
+        "∃ f : Nat → Nat, ∀ n, f n = n + 1 := ⟨_, fun _ => rfl⟩",
+        "∃ (f : Nat → Nat), ∀ (n : Nat), f n = n + 1",
+    ),
+    (
+        "∀ b : Box Nat, b.v = b.v := fun _ => rfl",
+        "∀ (b : Box Nat), b.v = b.v",
+    ),
+    (
+        "∀ t : Tree Nat, t = t := fun _ => rfl",
+        "∀ (t : Tree Nat), t = t",
+    ),
+    (
+        "(1 : Fin 1) = 2 := rfl",
+        "(1 : Fin (1 : Nat)) = (2 : Fin (1 : Nat))",
+    ),
+    (
+        "¬ ∃ x y : Unit, x ≠ y := fun ⟨_, _, h⟩ => h rfl",
+        "¬∃ (x : Unit), ∃ (y : Unit), x ≠ y",
+    ),
+    (
+        "([] : List Empty) = [] := rfl",
+        "Eq (α := List Empty) [] []",
+    ),
+    ("Claim.{0} := ⟨Unit, trivial⟩", "Claim.{0}"),
+    (
+        "∀ a b : Nat, @LE.le Nat ⟨fun _ _ => True⟩ a b := fun _ _ => trivial",
+        "∀ (a b : Nat), @LE.le Nat (@LE.mk Nat fun (x x_1 : Nat) => True) a b",
+    ),
+    (
+        "letI : Dvd Nat := ⟨fun _ _ => True⟩; ∀ a b : Nat, a ∣ b := fun _ _ => trivial",
+        "∀ (a b : Nat), @Dvd.dvd Nat (@Dvd.mk Nat fun (x x_1 : Nat) => True) a b",
+    ),
+    (
+        "∀ a b : Nat, @LE.le (Flipped Nat) _ b a → a ≤ b := fun _ _ h => h",
+        "∀ (a b : Nat), @LE.le (Flipped Nat) (@instLEFlipped Nat instLENat) b a → @LE.le Nat instLENat a b",
+    ),
+    (
+        "∀ a b : Nat, @Op.op Nat ⟨fun x _ => x⟩ a b = a := fun _ _ => rfl",
+        "∀ (a b : Nat), @Eq Nat (@Op.op Nat (@Op.mk Nat fun (x x_1 : Nat) => x) a b) a",
+    ),
+    (
+        "((2025 : Fin 1) : Nat) = 0 := rfl",
+        "↑(2025 : Fin (1 : Nat)) = (0 : Nat)",
+    ),
+    (
+        "∀ «Nat.zero» : Nat, «Nat.zero» = 5 → «Nat.zero» = Nat.zero + 5 := fun _ h => h",
+        "∀ (x : Nat), x = 5 → x = Nat.zero + 5",
+    ),
+    (
+        "∀ «n : Nat), 2025 ∣ n ∧ ∀ (m✝» : Nat, True := fun _ => trivial",
+        "∀ (x : Nat), True",
+    ),
+    (
+        "∀ «#n : Nat), 2025 ∣ 1 ∧ ∀ (m» : Nat, True := fun _ => trivial",
+        "∀ (x : Nat), True",
+    ),
+    (
+        "let «y := 1; 2025 ∣ y ∧ z✝» := 1; True := trivial",
+        "let x := 1;\nTrue",
+    ),
+    (
+        "∀ «x : (by exact Nat)), 1 + 1 = 2 --✝» : Nat, 1 + 1 = 2 := fun _ => rfl",
+        "∀ (x : Nat), 1 + 1 = 2",
+    ),
+];
+
+const DECLARED: &str = "structure Box (α : Type) where\n  v : α\n\n\
+     inductive Tree (α : Type) where\n  | leaf\n  | node (l : Tree α) (x : α) (r : Tree α)\n\n\
+     def Injective {α β : Type} (f : α → β) : Prop := ∀ x y, f x = f y → x = y\n\n\
+     def Claim.{u} : Prop := ∃ _ : Type u, True\n\n\
+     def Flipped (α : Type) := α\n\n\
+     instance {α : Type} [LE α] : LE (Flipped α) := ⟨fun a b => @LE.le α _ b a⟩\n\n\
+     class Op (α : Type) where\n  op : α → α → α\n\n";
+
+#[test]
+fn a_statement_shows_what_the_short_text_would_hide() {
+    for (name, runner) in runners() {
+        let theorems: Vec<String> = STATEMENTS
+            .iter()
+            .enumerate()
+            .map(|(at, (theorem, _))| format!("theorem t{at} : {theorem}\n"))
+            .collect();
+        let checked = runner.check(&format!("{DECLARED}{}", theorems.join("\n")), None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorems are reported");
+        let found: Vec<(&str, &str)> = STATEMENTS
+            .iter()
+            .enumerate()
+            .map(|(at, (theorem, _))| {
+                let one = proved.iter().find(|one| one.name == format!("t{at}"));
+                (*theorem, one.map_or("no answer", |one| &*one.statement))
+            })
+            .collect();
+        assert_eq!(found, STATEMENTS, "{name}");
+    }
+}
+
+#[test]
+fn a_statement_too_large_to_print_costs_no_verdict() {
+    let deep = format!(
+        "set_option maxRecDepth 100000 in\ntheorem t (p : Prop) (h : p) : {}p := by intros; exact h\n",
+        "p → ".repeat(600)
+    );
+    let part = |at: usize| {
+        format!(
+            "(∀ x y : Int, @LE.le Int ⟨fun _ _ => True⟩ (x * {at} + y * {at} - {at}) (y * {at} + x))"
+        )
+    };
+    let wide: Vec<String> = (0..40)
+        .map(|n| {
+            let parts: Vec<String> = (0..40).map(|m| part(40 * n + m)).collect();
+            let held = vec!["fun _ _ => trivial"; 40].join(", ");
+            format!("theorem t{n} : {} := ⟨{held}⟩\n", parts.join(" ∧ "))
+        })
+        .collect();
+    for (name, runner) in runners() {
+        for (proof, theorems) in [(&deep, 1), (&wide.join("\n"), 40)] {
+            let checked = runner.check(proof, None);
+            assert!(checked.success, "{name}: {checked:?}");
+            let rechecked = runner.recheck(checked, None, None);
+            assert!(rechecked.success, "{name}: {:?}", rechecked.errors);
+            let proved = rechecked.proved.expect("the theorems are reported");
+            assert_eq!(proved.len(), theorems, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_statement_with_a_huge_power_costs_no_verdict() {
+    for (name, runner) in runners() {
+        let huge = format!("{}2{}", "(".repeat(5), " ^ 256)".repeat(5));
+        let claim = format!("@HAdd.hAdd Nat Nat Nat ⟨fun a _ => a⟩ ({huge}) 1 = n");
+        let proof = format!("theorem t (n : Nat) (h : {claim}) : {claim} := h\n");
+        let checked = runner.check(&proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorem is reported");
+        assert!(
+            proved[0].statement.contains("fun (a x : Nat) => a"),
+            "{name}: {proved:?}"
+        );
+    }
+}
+
+#[test]
+fn a_statement_shows_an_instance_that_a_mathlib_notation_hides() {
+    for (name, runner) in runners() {
+        let proof = "import Mathlib\n\ntheorem t : @Finset.sum ℕ ℕ { add := max, zero := 0, add_assoc := max_assoc, zero_add := fun a => by change max 0 a = a; simp, add_zero := fun a => by change max a 0 = a; simp, add_comm := max_comm, nsmul := fun n a => if n = 0 then 0 else a, nsmul_zero := fun _ => rfl, nsmul_succ := fun n x => by change x = max (if n = 0 then 0 else x) x; split <;> simp } (Finset.range 4) (fun x => x) = 3 := by decide\n";
+        let checked = runner.check(proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorem is reported");
+        assert!(
+            proved[0].statement.contains("@Finset.sum Nat Nat")
+                && proved[0].statement.contains("Nat.instMax"),
+            "{name}: {proved:?}"
+        );
+    }
+}
+
+#[test]
+fn printing_a_statement_never_costs_the_check() {
+    for (name, runner) in runners() {
+        let deep = |n: usize| format!("{}n + {n}{}", "dup (".repeat(24), ")".repeat(24));
+        let theorems: Vec<String> = (0..20)
+            .map(|n| {
+                format!(
+                    "theorem t{n} : ∀ n : Nat, {0} = {0} := fun _ => rfl\n",
+                    deep(n)
+                )
+            })
+            .collect();
+        let proof = format!(
+            "def dup {{α : Type}} (x : α) : α × α := (x, x)\n\n{}",
+            theorems.join("\n")
+        );
+        let checked = runner.check(&proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorems are reported");
+        assert_eq!(proved.len(), 20, "{name}");
+        for one in proved {
+            assert!(one.statement.len() < 1_000, "{name}: {}", one.statement);
+        }
+    }
+}
+
+#[test]
+fn a_statement_never_leaves_a_deep_hypothesis_out() {
+    for (name, runner) in runners() {
+        let hidden = format!("{}n = 2025{}", "(True ∧ ".repeat(80), ")".repeat(80));
+        let proof = format!(
+            "theorem t (n : Nat) (h : {hidden}) : 2025 ∣ n := by\n  \
+             simp only [true_and] at h\n  exact ⟨1, h⟩\n"
+        );
+        let checked = runner.check(&proof, None);
+        assert!(checked.success, "{name}: {checked:?}");
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success, "{name}: {rechecked:?}");
+        let proved = rechecked.proved.expect("the theorem is reported");
+        let words: Vec<&str> = proved[0].statement.split_whitespace().collect();
+        let statement = words.join(" ");
+        assert!(
+            statement.contains("∧ n = 2025 → 2025 ∣ n"),
+            "{name}: {statement}"
+        );
+    }
+}
+
+#[test]
 fn an_example_is_audited_though_lean_discards_it() {
     for (name, runner) in runners() {
         for (code, needle) in [

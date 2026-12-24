@@ -199,7 +199,15 @@ standard axioms. It never runs proof code, so its warm pool is apart from the on
 proofs. `formal check` starts it for the header `""` with the warm Leans of a spec in core Lean.
 Without a spec it replays, reads axioms and prints each confirmed theorem's statement with the
 proof's own constants it names (`uses`), which `Outcome::proved` and the `proved` field
-of the check answer carry. A printed statement pins nothing when `uses` is not empty. `check_batch` fails a
+of the check answer carry. A printed statement pins nothing when `uses` is not empty. `statement` tries
+short texts first and longer ones after them, and keeps the first one that Lean reads back as the same
+statement (`readsBack`). A hole in that text counts only when it is the proof of a proposition that the
+text shows. Each step gets its own budget, so a text never costs the check its time. When no text
+reads back, `statement` adds a marker to the longest one. Never show a text without that marker when
+Lean did not read it back. `withPlainBinders` first renames each variable whose name is no plain word,
+because such a name could forge a part of the statement or hold a tactic that Lean then runs. `withDeclared` adds the
+declarations of a proof without compiling them, and with no instance and no notation of the proof.
+Keep it so, because Lean could otherwise run a tactic of the proof while it reads the text. `check_batch` fails a
 proof that declares a theorem the second Lean did not confirm. In a batch it answers once for each
 `Batch<n>`, with a replay of its own. When the second Lean confirms a scope, it prints the full
 export of what it confirmed, down to the prelude (`fullExport`). `Runner::independent` replays
@@ -650,6 +658,7 @@ text the screen flags is not searched.
 
 `formal-service/tests/spec_sessions.rs` checks every proof of every spec in `spec/`
 through a session, and holds the check to proofs that try to cheat.
+`tests/fixtures/cheats/` holds ten cheats from papers, each a false proof that plain Lean accepts.
 `formal-lean/tests/spec.rs` runs that evaluation on each spec and compares the Rust with
 each answer. A new `code:` line needs a row in the `answer` table of
 `formal-lean/tests/support/answer.rs`. The specs use core Lean only.

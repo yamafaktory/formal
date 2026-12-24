@@ -2,6 +2,20 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.19.4
+
+### Fixed
+
+- A proof without a spec could hide what it proves. A theorem could give `∣` or `+` a meaning of its own inside the statement, and **formal** printed it as `2025 ∣ n` with an empty `uses`. Lean now reads each printed statement back, and **formal** shows a short text only when it means the same. Otherwise the text shows the hidden types and arguments. When Lean reads no text back, the text says so. A proof of a spec was never affected.
+
+### Changed
+
+- **formal** checks each cached proof again once, because the check behind the cache changed.
+
+### Added
+
+- The tests hold **formal** to ten known ways to cheat in Lean, and to two more exploits of the Lean kernel.
+
 ## 3.19.3
 
 ### Fixed
