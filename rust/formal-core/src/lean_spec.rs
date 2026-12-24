@@ -5495,13 +5495,7 @@ impl LeanSpec {
              open {namespace} in\n\
              def FormalLearn.actions := ({sampler} {action})\n\
              {body}",
-            match clauses {
-                Clauses::Plain => 0,
-                Clauses::Existential => 1,
-                Clauses::Comparing => 2,
-                Clauses::Constant => 3,
-                Clauses::Equal => 4,
-            },
+            clauses as u8,
             sources.join(" ")
         ));
         Some(format!("{}\n", lines.join("\n")))
@@ -5540,17 +5534,16 @@ impl LeanSpec {
                 )
             })
             .collect();
-        let wide = !matches!(kind, Clauses::Plain | Clauses::Equal);
-        let deep = kind == Clauses::Equal;
         let action = self.action()?;
         let body = format!(
             "open {namespace} in\n\
              def main : IO Unit :=\n  \
              FormalLearn.serve ⟨\"{LEARN_MARK}\", {LEARN_STATES}, {CHECK_STATES}, {LEARN_LITERALS}, {NEAR_STATES}, {DRAWN_STATES}, {BLOCK_STATES}, {CHOOSE_STATES}, {LEARN_ROUNDS}⟩ {action}.ctorIdx\n    \
-             {namespace}.init {namespace}.step FormalLearn.actions [{}] [{}] FormalLearn.lang {wide} {deep}\n    \
+             {namespace}.init {namespace}.step FormalLearn.actions [{}] [{}] FormalLearn.lang {}\n    \
              (FormalFinite.words.headD \"\") (\"\\n\".intercalate (FormalFinite.lines.drop 1))",
             held.join(", "),
-            conditions.join(", ")
+            conditions.join(", "),
+            kind as u8
         );
         self.learner(invariants, None, kind, wider, &body)
     }

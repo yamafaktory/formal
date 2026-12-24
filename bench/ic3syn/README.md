@@ -1,11 +1,12 @@
 # The 29 protocols of IC3Syn
 
 [IC3Syn](https://arxiv.org/abs/2605.24619) finds the inductive invariants of a protocol with a language
-model. Its Table 1 covers 29 distributed protocols. This folder holds Lean models of them, and their proofs. Six of the models are in [`tests/fixtures/machines`](../../tests/fixtures/machines), because the
+model. Its Table 1 covers 29 distributed protocols. This folder holds Lean models of them, and the two
+proofs that an agent wrote. Six of the models are in [`tests/fixtures/machines`](../../tests/fixtures/machines), because the
 tests check them.
 
 **All 29 are proved.** **formal** proves **27 of the 29** alone. An agent wrote the proofs of the two others, and **formal** checks
-them. `LearningSwitchFlood` takes 206 s, `SimpleRegular` 88 s, `LearningSwitch` 65 s, `TwoPhaseCommit` 79 s and
+them. `LearningSwitchFlood` takes 206 s, `SimpleRegular` 88 s, `TwoPhaseCommit` 79 s, `LearningSwitch` 65 s and
 `ShardedKvNoLostKeys` 43 s. Each of the others takes less than 17 s.
 
 | | Name in the paper | Model | Proved alone | Time |
@@ -68,7 +69,8 @@ TLA+ leaves the sets of nodes, keys and values open, and a set can be infinite i
   never ends, so no node ever commits.
 - **A setup before the start.** TLA+ starts from any value of some variables. `Firewall`, `ClientServer`, `ClientServerDb` and
   `LearningSwitchFlood` choose these values one by one, before an action `start`. In `LearningSwitchFlood` this includes the
-  links. The TLA+ file links the nodes in pairs. The model allows any links, so its proof covers more networks.
+  links. The TLA+ file links the nodes in pairs. In the model, each node links to any one node, so the
+  proof covers more networks.
 - **One fixed start.** `ConsensusWithoutDecide` and `ConsensusForall` start with the quorum `[0, 1]`, not with any quorum.
   `MongoLoglessDynamicRaft` starts with the configuration `[0, 1, 2]`. In `ShardedKv` and `ShardedKvNoLostKeys`, node `k` owns key
   `k` at the start. In `DecentralizedLockToken`, node 0 holds the lock.
@@ -89,6 +91,7 @@ Both need a fact about each quorum, and **formal** does not learn such a fact ye
   learner names constants of the spec and two unknowns.
 - `LearningSwitch` and `LearningSwitchFlood` state that each routing table of a network is an order. **formal** proves them since
   3.24.0. Its learner reads the states of long runs faster, and learns which node a number of the state names.
+  The model of `LearningSwitchFlood` changed in 3.24.0 too. Before, its links were fixed.
 
 ## Where the models come from
 

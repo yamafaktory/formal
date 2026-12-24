@@ -745,6 +745,7 @@ fn a_long_run_of_a_machine_costs_no_lookup_through_its_steps() {
         })
         .expect("a native program");
     assert_eq!((ran.code, ran.timed_out), (Some(0), false), "{ran:?}");
+    assert_eq!(read_learned(&[&ran.stdout]).len(), 1, "{ran:?}");
 }
 
 #[test]

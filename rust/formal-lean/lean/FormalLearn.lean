@@ -428,9 +428,7 @@ abbrev small {n : Nat} : Draw (Fin (n + 1)) := drawn 0 ((List.finRange (n + 1)).
 
 @[noinline] def found {α β : Type} [BEq α] (keys : List α) (row : Array (β × Unit)) (f : α → β)
     (a : α) : β :=
-  match keys.findIdx? (· == a) with
-  | some n => looked row (fun _ => f a) n
-  | none => f a
+  looked row (fun _ => f a) (keys.idxOf a)
 
 abbrev keyed {α β : Type} [Samples α] [BEq α] [Draw β] : Draw (α → β) :=
   let keys : List α := Samples.all
@@ -701,8 +699,11 @@ def Lang.merged {σ : Type} (lang : Lang σ) (names : Names) (atoms : Array (Ato
         guard (!moved.any fun (a, p) => moved.contains (a, !p))
         cs.findIdx? fun d => !d.isEmpty && d.all moved.contains
 
+/-- How many pairs of a partial clause and a literal the learner tries for one length. -/
+def pairs : Nat := 300000
+
 def clauses [Bound] {σ : Type} (lang : Lang σ) (reached : Array σ) (longest : Nat)
-    (most : Nat := 300000) : Array Clause := Id.run do
+    (most : Nat := pairs) : Array Clause := Id.run do
   let atoms := lang.atoms.toArray
   let tab := table lang reached
   let wide := reached.size
@@ -728,7 +729,7 @@ def clauses [Bound] {σ : Type} (lang : Lang σ) (reached : Array σ) (longest :
           if u == b then continue
           let c' := c ++ [(i, p)]
           if u != full then
-            next := next.push (c', x + 1, u)
+            if next.size * lits.size ≤ most then next := next.push (c', x + 1, u)
           else
             let used := (c'.flatMap fun (i, _) => atoms[i]!.args.toList).eraseDups
             if used.length == h.vars && !known[at_]!.any (fun d => d.all c'.contains) then
@@ -846,7 +847,7 @@ def widen [Bound] {σ α : Type} [BEq σ] [Draw σ] (parts : Array (Array σ × 
   return (chosen, quiet == parts.size)
 
 def Atom.field {σ : Type} (a : Atom σ) : String :=
-  String.ofList (a.key.toList.takeWhile fun c => !['=', '<', '#'].contains c)
+  String.ofList ((a.key.toList.dropWhile (· == '<')).takeWhile fun c => !['=', '<', '#'].contains c)
 
 /-- The clauses that `widen` chooses, from as few fields of the state as it can. A fact about a
 field that the property does not need costs Lean time, and may need more such facts. -/
@@ -858,15 +859,14 @@ def fewest [Bound] {σ α : Type} [BEq σ] [Draw σ] (pool : Array σ) (step : �
     let states := pool.extract (i * most) (i * most + most)
     (states, spread states fun states => states.filter fun s =>
       !target s || (steps step actions s).any fun (_, t) => !target t)
-  let mut cs := cs
-  let mut chosen := none
+  let mut best := (cs, widen parts step actions lang cs visits)
   for field in (lang.atoms.map (·.field)).eraseDups do
-    let fewer := cs.filter fun c => !c.any fun (i, _) => atoms[i]!.field == field
-    let (less, done) := widen parts step actions lang fewer visits
-    if done then
-      cs := fewer
-      chosen := some less
-  return (cs, chosen.getD (widen parts step actions lang cs visits).1)
+    let names := fun (c : Clause) => c.any fun (i, _) => atoms[i]!.field == field
+    unless best.2.2 && best.2.1.any (fun i => names (best.1.getD i [])) do continue
+    let fewer := best.1.filter (!names ·)
+    let less := widen parts step actions lang fewer visits
+    if less.2 then best := (fewer, less)
+  return (best.1, best.2.1)
 
 /-- The clauses that keep a step from breaking `target`, from a state where `assumed` holds. When
 `assumed` leaves out a condition of `target`, they also exclude each state where it fails. -/
@@ -926,8 +926,8 @@ def levels {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (init : σ) (step : �
     out := out.push all
   return out
 
-def runs {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (init : σ) (actions : Array (Array α))
-    (step : σ → α → σ) (known : Array σ) (count length : Nat) : Array σ := Id.run do
+def runs {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (init : σ) (step : σ → α → σ)
+    (actions : Array (Array α)) (known : Array σ) (count length : Nat) : Array σ := Id.run do
   let mut seen : Std.HashSet σ := known.foldl (·.insert ·) ∅
   let mut out := known
   for run in [0:count] do
@@ -948,7 +948,7 @@ def runs {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (init : σ) (actions : 
 def reach {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] (init : σ) (step : σ → α → σ)
     (actions : List α) (budget : Nat) : Array σ :=
   let all := (levels init step actions budget budget).back!
-  if all.size ≤ budget then all else runs init #[actions.toArray] step all 100 30
+  if all.size ≤ budget then all else runs init step #[actions.toArray] all 100 30
 
 def layersOf (n : Nat) (pre post : Array (Array Nat)) (targetPre targetPost : Nat)
     (cands : Array (Array Clause)) (depth rounds : Nat) : Option (List (List Clause)) := Id.run do
@@ -1015,31 +1015,33 @@ structure Limits where
 @[nospecialize] def serve [Bound] {σ α : Type} [BEq σ] [Hashable σ] [Draw σ] [Shown σ] [Shown α]
     (limits : Limits) (kind : α → Nat) (init : σ) (step : σ → α → σ) (actions : List α)
     (judged : List (String × (σ → Option (List String)))) (conditions : List String)
-    (lang : Lang σ) (wide deep : Bool) (stage clauses : String) : IO Unit := do
+    (lang : Lang σ) (holes : Nat) (stage clauses : String) : IO Unit := do
   let invariants := judged.map fun (name, judge) => (name, fun s => (judge s).isNone)
   let target := fun s => invariants.all (·.2 s)
   let kept := invariants.filter (!conditions.contains ·.1)
   let cs := readClauses clauses
-  let reach := fun (init : σ) (step : σ → α → σ) (actions : List α) budget =>
+  let deep := holes == 4
+  let wide := holes != 0 && !deep
+  let reach := fun budget =>
     let known := reach init step actions budget
     if !deep || known.size ≤ budget then known
-    else runs init (alike kind actions) step known 300 40
+    else runs init step (alike kind actions) known 300 40
   if stage == "candidates" && lang.atoms.isEmpty then return
   if stage == "candidates" then
-    let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
+    let reached ← IO.lazyPure fun _ => reach limits.learn
     let found ← IO.lazyPure fun _ => FormalLearn.clauses lang reached limits.literals
-      (if deep then 6000000 else 300000)
+      (if deep then 5 * pairs else pairs)
     let found ← IO.lazyPure fun _ =>
       if wide then blocking lang (draw σ limits.block) found else found
     IO.println s!"{limits.mark} {repr found.toList}"
   else if stage == "surviving" then
-    let reached ← IO.lazyPure fun _ => reach init step actions limits.check
+    let reached ← IO.lazyPure fun _ => reach limits.check
     let tab ← IO.lazyPure fun _ => table lang reached
     let full := 2 ^ reached.size - 1
     IO.println s!"{limits.mark} {repr (cs.filter fun c => truth full tab c == full)}"
   else if stage == "choosing" then
     let cs := cs.toArray
-    let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
+    let reached ← IO.lazyPure fun _ => reach limits.learn
     let all ← IO.lazyPure fun _ => near reached limits.near ++ draw σ limits.drawn
     let (cs, chosen) ← IO.lazyPure fun _ =>
       let holds := fun s => kept.all (·.2 s)
@@ -1051,7 +1053,7 @@ structure Limits where
     for i in lang.mirrors cs chosen do
       IO.println s!"{limits.mark} {text lang (cs.getD i [])}"
   else if stage == "breaking" then
-    let reached ← IO.lazyPure fun _ => reach init step actions limits.learn
+    let reached ← IO.lazyPure fun _ => reach limits.learn
     let print (parts : List String) := IO.println s!"{limits.mark} {"\x1f".intercalate parts}"
     let asked := clauses.splitOn "\n"
     for (name, judge) in judged do
