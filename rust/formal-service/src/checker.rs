@@ -582,7 +582,7 @@ impl Verifier for formal_lean::run::Runner {
 pub struct Checker<'a, V: Verifier> {
     verifier: &'a V,
     table: &'a Table,
-    assumed: Mutex<HashMap<String, Vec<String>>>,
+    assumed: Mutex<HashMap<String, Settled<Vec<String>>>>,
     stopped: AtomicBool,
     widened: AtomicBool,
     kept_runs: Mutex<HashMap<String, LeanResult>>,
@@ -1210,6 +1210,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&key)
+            .filter(|known| known.by_lean || kind != Clauses::Plain)
             .cloned();
         if self.learning_stopped() {
             return Settled {
@@ -1260,7 +1261,7 @@ impl<'a, V: Verifier> Checker<'a, V> {
         spec: &LeanSpec,
         invariants: &[&str],
         kind: Clauses,
-        known: Option<Vec<String>>,
+        known: Option<Settled<Vec<String>>>,
         key: String,
         chosen: &dyn Fn(Option<&str>, Option<String>),
     ) -> Settled<Vec<String>> {
@@ -1270,18 +1271,25 @@ impl<'a, V: Verifier> Checker<'a, V> {
         };
         let mut by_lean = true;
         let assumed = if let Some(assumed) = known {
-            assumed
+            by_lean &= assumed.by_lean;
+            assumed.found
         } else {
             let history = self.ask(spec.history());
             by_lean &= history.by_lean;
             match self.held(spec, invariants, &history.found, &mut by_lean) {
                 Ok(proved) => return proved,
                 Err(assumed) => {
-                    if by_lean {
+                    if !self.learning_stopped() {
                         self.assumed
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
-                            .insert(key, assumed.clone());
+                            .insert(
+                                key,
+                                Settled {
+                                    found: assumed.clone(),
+                                    by_lean,
+                                },
+                            );
                     }
                     assumed
                 }

@@ -244,6 +244,61 @@ local instance : Bound := ⟨3⟩
 }
 
 #[test]
+fn the_learner_draws_a_type_with_several_constructors() {
+    let Some(runner) = runner() else { return };
+    let proof = "\
+import FormalLearn
+open FormalFinite FormalLearn
+local instance : Bound := ⟨3⟩
+inductive Kind where
+  | plain
+  | one (n : Nat)
+  | two (n : Nat) (b : Bool)
+deriving DecidableEq, Repr
+instance : Draw Kind := formal_draw Kind
+#eval
+  let n := Draw.count Kind
+  let all := (List.range n).map (Draw.nth (α := Kind))
+  let varied := (List.range 40).map fun i => Draw.vary i (Kind.one 1)
+  (n, all.eraseDups.length, varied.eraseDups.length, all.all fun k => (Draw.tables k).1 == k)
+";
+    let result = runner.verify(proof, None);
+    assert!(result.success, "{:?}", result.errors);
+    assert!(
+        result.output.contains("(10, 10, 10, true)"),
+        "{}",
+        result.output
+    );
+}
+
+#[test]
+fn the_learner_drops_a_clause_that_no_proof_can_keep() {
+    let Some(runner) = runner() else { return };
+    let proof = "\
+import FormalLearn
+open FormalFinite FormalLearn
+local instance : Bound := ⟨6⟩
+def among (l : List Nat) : Atom Nat := ⟨toString l, fun s _ => l.contains s, toString l, #[], 0⟩
+def lang : Lang Nat := ⟨#[⟨#[], #[]⟩], [among [1, 2, 5], among [1], among [2]]⟩
+def move (s : Nat) (a : Bool) : Nat :=
+  if s == 1 || s == 2 then 3 else if s == 0 && a then 5 else s
+def target (s : Nat) : Bool := s != 3
+def pool : Array Nat := #[0, 1, 2, 4, 5]
+def known : Array Clause := #[[(0, false)], [(1, false)], [(2, false)]]
+#eval choose pool move [true, false] target target lang known 100 14
+#eval choose pool move [true, false] target target lang #[[(0, false)]] 100 14
+#eval widen #[(pool, #[1, 2])] move [true, false] lang known 20
+#eval widen #[(pool, #[1, 2])] move [true, false] lang #[[(0, false)]] 20
+";
+    let result = runner.verify(proof, None);
+    assert!(result.success, "{:?}", result.errors);
+    for answer in ["[1, 2]", "[]", "([1, 2], true)", "([], false)"] {
+        assert!(result.output.contains(answer), "{}", result.output);
+    }
+    assert!(!result.output.contains("[0]"), "{}", result.output);
+}
+
+#[test]
 fn formal_witness_gives_up_when_the_hypotheses_make_too_many_cases() {
     let Some(runner) = runner() else {
         return;
