@@ -5495,7 +5495,11 @@ impl LeanSpec {
              open {namespace} in\n\
              def FormalLearn.actions := ({sampler} {action})\n\
              {body}",
-            u32::from(clauses == Clauses::Existential),
+            match clauses {
+                Clauses::Plain => 0,
+                Clauses::Existential => 1,
+                Clauses::Comparing => 2,
+            },
             sources.join(" ")
         ));
         Some(format!("{}\n", lines.join("\n")))
@@ -5534,7 +5538,7 @@ impl LeanSpec {
                 )
             })
             .collect();
-        let wide = kind == Clauses::Existential;
+        let wide = kind != Clauses::Plain;
         let body = format!(
             "open {namespace} in\n\
              def main : IO Unit :=\n  \
@@ -5554,7 +5558,7 @@ impl LeanSpec {
         let state = self.state()?;
         let blocking = match kind {
             Clauses::Plain => "cs".to_string(),
-            Clauses::Existential => format!(
+            Clauses::Existential | Clauses::Comparing => format!(
                 "(FormalLearn.blocking lang (FormalLearn.draw {namespace}.{state} {BLOCK_STATES}) cs)"
             ),
         };
@@ -5967,6 +5971,8 @@ pub enum Clauses {
     Plain,
     /// Those that may also say that some value satisfies a relation.
     Existential,
+    /// Those that may also compare two numbers of the state.
+    Comparing,
 }
 
 /// A trace after which an invariant may not hold.
@@ -9213,6 +9219,7 @@ mod tests {
         let lang = "formal_lang Counter.State 2";
         assert!(asked(Clauses::Plain).contains(&format!("{lang} 0 from")));
         assert!(asked(Clauses::Existential).contains(&format!("{lang} 1 from")));
+        assert!(asked(Clauses::Comparing).contains(&format!("{lang} 2 from")));
     }
 
     #[test]

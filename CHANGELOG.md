@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.21.0
+
+### Added
+
+- **formal** learns invariants that compare two numbers of the state, such as `s.m t < s.nextTicket`. It proves the mutual exclusion of a ticket lock this way, without help and for any number of threads.
+
 ## 3.20.0
 
 ### Added
