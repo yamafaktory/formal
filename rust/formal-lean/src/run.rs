@@ -79,7 +79,7 @@ use crate::{
     },
     paths::Paths,
     sandbox::{
-        NotInstalled,
+        NotConfined,
         Sandbox,
     },
     toolchain::Toolchain,
@@ -306,6 +306,9 @@ pub enum CodeError {
     /// No sandbox can run here, and nobody turned it off.
     #[error("no sandbox can run here. Install bubblewrap, or add --run-unconfined")]
     NoSandbox,
+    /// The sandbox cannot confine the command.
+    #[error(transparent)]
+    Unconfined(NotConfined),
     /// The directory of the command holds one that the sandbox hides.
     #[error(
         "the sandbox hides {}, and the current directory {} holds it. Run formal from the \
@@ -599,7 +602,7 @@ pub enum RunError {
     /// Running anyway would elaborate caller-authored Lean unconfined, which is
     /// the one thing the mode exists to refuse.
     #[error(transparent)]
-    Unconfined(#[from] NotInstalled),
+    Unconfined(#[from] NotConfined),
 
     /// Lean itself could not be started.
     #[error("Could not run Lean: {0}")]

@@ -38,13 +38,20 @@ const BWRAP_HIDDEN: [&str; 4] = ["/tmp", "/run", "/proc", "/dev"];
 
 const SEATBELT_HIDDEN: [&str; 2] = ["/private/tmp", "/private/var/folders"];
 
-/// Sandboxing was asked for by name and cannot be provided.
+/// The sandbox cannot confine a command.
 #[derive(Clone, Debug, Error)]
-#[error(
-    "FORMAL_SANDBOX requires a sandbox, but bubblewrap is not installed and sandbox-exec cannot \
-     run here"
-)]
-pub struct NotInstalled;
+pub enum NotConfined {
+    /// Sandboxing was asked for by name and cannot be provided.
+    #[error(
+        "FORMAL_SANDBOX requires a sandbox, but bubblewrap is not installed and sandbox-exec cannot \
+         run here"
+    )]
+    NotInstalled,
+
+    /// The filter of system calls could not be written.
+    #[error("formal could not prepare the filter of system calls for its sandbox: {0}")]
+    NoFilter(String),
+}
 
 /// The program that confines Lean.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -194,9 +201,9 @@ impl Sandbox {
     ///
     /// # Errors
     ///
-    /// [`NotInstalled`] when the mode requires a confiner and there is none. Auto
-    /// mode runs anyway, and [`Sandbox::unconfined`] says why.
-    pub fn wrap<S: AsRef<std::ffi::OsStr>>(&self, cmd: &[S]) -> Result<Wrapped, NotInstalled> {
+    /// [`NotConfined`] when the mode requires a confiner and there is none, or when the filter
+    /// cannot be written. Auto mode runs without a confiner, and [`Sandbox::unconfined`] says why.
+    pub fn wrap<S: AsRef<std::ffi::OsStr>>(&self, cmd: &[S]) -> Result<Wrapped, NotConfined> {
         let project = &self.lean_project_dir;
         self.confine(cmd, &[(Access::Read, project)])
     }
@@ -206,7 +213,7 @@ impl Sandbox {
         cmd: &[S],
         modules: &Path,
         dir: &Path,
-    ) -> Result<Wrapped, NotInstalled> {
+    ) -> Result<Wrapped, NotConfined> {
         self.confine(cmd, &[(Access::Read, modules), (Access::Write, dir)])
     }
 
@@ -214,7 +221,7 @@ impl Sandbox {
         &self,
         cmd: &[S],
         dir: &Path,
-    ) -> Result<Wrapped, NotInstalled> {
+    ) -> Result<Wrapped, NotConfined> {
         self.confine(cmd, &[(Access::Read, dir)])
     }
 
@@ -236,7 +243,7 @@ impl Sandbox {
             }
         }
         self.confine(cmd, &[(Access::Read, inputs), (Access::Read, dir)])
-            .map_err(|_| CodeError::NoSandbox)
+            .map_err(CodeError::Unconfined)
     }
 
     fn hidden_in(&self, dir: &Path) -> Option<PathBuf> {
@@ -254,7 +261,7 @@ impl Sandbox {
         &self,
         cmd: &[S],
         binds: &[(Access, &Path)],
-    ) -> Result<Wrapped, NotInstalled> {
+    ) -> Result<Wrapped, NotConfined> {
         let argv: Vec<OsString> = cmd
             .iter()
             .map(|part| part.as_ref().to_os_string())
@@ -263,9 +270,9 @@ impl Sandbox {
             return Ok(Wrapped { argv });
         }
         let wrapped = match &self.confiner {
-            Some(Confiner::Bwrap(bwrap)) => self.bwrap(bwrap, binds),
+            Some(Confiner::Bwrap(bwrap)) => self.bwrap(bwrap, binds)?,
             Some(Confiner::Seatbelt) => self.seatbelt(binds),
-            None if self.mode == Mode::Required => return Err(NotInstalled),
+            None if self.mode == Mode::Required => return Err(NotConfined::NotInstalled),
             None => return Ok(Wrapped { argv }),
         };
         Ok(Wrapped {
@@ -273,8 +280,8 @@ impl Sandbox {
         })
     }
 
-    fn bwrap(&self, bwrap: &Path, binds: &[(Access, &Path)]) -> Vec<OsString> {
-        let mut wrapped: Vec<OsString> = vec![bwrap.into()];
+    fn bwrap(&self, bwrap: &Path, binds: &[(Access, &Path)]) -> Result<Vec<OsString>, NotConfined> {
+        let mut wrapped = filtered(bwrap)?;
         let mut push = |args: &[&dyn AsRef<Path>]| {
             wrapped.extend(args.iter().map(|a| a.as_ref().as_os_str().into()));
         };
@@ -305,11 +312,13 @@ impl Sandbox {
             "--unshare-uts",
             "--new-session",
             "--die-with-parent",
+            "--cap-drop",
+            "ALL",
             "--",
         ] {
             wrapped.push(flag.into());
         }
-        wrapped
+        Ok(wrapped)
     }
 
     fn seatbelt(&self, binds: &[(Access, &Path)]) -> Vec<OsString> {
@@ -374,6 +383,31 @@ impl Sandbox {
         }
         wrapped
     }
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn filtered(bwrap: &Path) -> Result<Vec<OsString>, NotConfined> {
+    let filter = crate::filter::path().map_err(|error| NotConfined::NoFilter(error.to_string()))?;
+    Ok(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "exec 3<\"$0\"; exec \"$@\"".into(),
+        filter.into(),
+        bwrap.into(),
+        "--seccomp".into(),
+        "3".into(),
+    ])
+}
+
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+fn filtered(bwrap: &Path) -> Result<Vec<OsString>, NotConfined> {
+    Ok(vec![bwrap.into()])
 }
 
 fn seatbelt_runs() -> bool {

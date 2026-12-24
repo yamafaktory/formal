@@ -238,7 +238,13 @@ formal runs it when the session opens and caches the answers per spec text. The 
 runs its code and sends the answers to `POST /session/{id}/compare`. `formal check --run` runs a
 shell command for them instead (`Runner::run_code`), in the sandbox. It refuses to run without one
 unless `--run-unconfined` or `FORMAL_SANDBOX=off` says so, and it refuses a current directory that
-holds one the sandbox hides, such as `/` or the home directory. The evaluation
+holds one the sandbox hides, such as `/` or the home directory. On Linux, bubblewrap installs the
+filter of `formal-lean/src/filter.rs` last. It answers `ENOSYS` where a library then uses another
+call (`UNKNOWN`), such as libuv in Lean for `io_uring`, and `EPERM` elsewhere. A shell opens the
+filter on descriptor 3 and becomes bubblewrap. So each start reads the filter at its own offset,
+which an inherited descriptor would share. When formal cannot write the filter, nothing runs. `libc`
+lacks some numbers on some targets, so `filter.rs` writes those itself, and the `musl` job builds
+both architectures. The evaluation
 prints JSON through `Lean.ToJson`, with a `List Char` as a string.
 
 `LeanSpec::load` reads the code each `code:` line names, from the directory of the spec upward

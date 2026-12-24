@@ -197,15 +197,24 @@ jobs:
       - run: cargo +1.95 check --workspace --all-targets --locked
 
   musl:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     env:
       CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get install -y musl-tools
-      - run: rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-      - run: cargo +stable build --release --locked -p formal-cli --target x86_64-unknown-linux-musl
-      - run: target/x86_64-unknown-linux-musl/release/formal --version
+      - run: cargo +stable build --release --locked -p formal-cli --target ${{ matrix.target }}
+      - run: target/${{ matrix.target }}/release/formal --version
