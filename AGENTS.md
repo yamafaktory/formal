@@ -592,7 +592,8 @@ compares the sort with `<`. A helper predicate without a quantifier is an atom t
 and `LeanSpec::candidates`, `surviving` and `choosing` build the three files that learn clauses,
 check them on a larger instance and pick those that block bad steps. `Clauses::Existential` adds
 facts such as `∃ w, s.no w = true`, `∃ w, w ≤ s.tpos ∧ s.black w = true` and `v0 < s.n`, and runs
-only after the plain clauses fail for every group. An action can hold a function: `tables` lists the
+only after the plain clauses fail for every group. `Clauses::Comparing` adds comparisons of two numbers of the state, such as
+`s.m v0 = s.m v1`, and runs last. Keep it apart, because its many atoms make `clauses` stop at shorter clauses. An action can hold a function: `tables` lists the
 functions of a type, at most 256 of them. `formal_listed` asks Lean whether a type holds a function,
 also behind an abbreviation or a structure, and then takes a sample of its values with
 `formal_some`. When nothing proves a condition within the first minute, the learner tries once more

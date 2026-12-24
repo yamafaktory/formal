@@ -1899,18 +1899,20 @@ fn learning<'a, V: Verifier>(
     let mut proved: Vec<Outcome> = Vec::new();
     let mut learned = Vec::new();
     let mut skipped = Vec::new();
+    let stage = |kind| {
+        let until = Instant::now() + budget;
+        groups.iter().map(move |group| (spec, kind, group, until))
+    };
     let tries = [Clauses::Plain, Clauses::Existential]
         .into_iter()
-        .flat_map(|kind| {
-            let until = Instant::now() + budget;
-            groups.iter().map(move |group| (spec, kind, group, until))
-        })
+        .flat_map(stage)
         .chain(
             groups
                 .iter()
                 .filter(|_| !spec.conditions().is_empty())
                 .map(|group| (&plain, Clauses::Plain, group, until)),
-        );
+        )
+        .chain([Clauses::Comparing].into_iter().flat_map(stage));
     for (spec, kind, group, until) in tries {
         if checker.learning_stopped() {
             break;
@@ -3580,7 +3582,7 @@ mod tests {
         let checker = Checker::new(&failing, table());
         let names = ["a", "b"];
         let learned = learning(&checker, &cache, &spec, &names, &names, &[], Duration::ZERO);
-        assert_eq!(learned.skipped.len(), 6, "{:?}", learned.skipped);
+        assert_eq!(learned.skipped.len(), 9, "{:?}", learned.skipped);
         for key in &learned.skipped {
             assert!(
                 cache.load::<Remembered<Vec<String>>>(key).is_none(),

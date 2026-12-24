@@ -989,10 +989,11 @@ state a small instance reaches, and picks those that block the bad steps. When t
 suffice, it also learns clauses that say that some value satisfies a relation. That value can lie at
 or below a field. For termination detection on a ring, **formal** learns the invariant of Dijkstra,
 Feijen and van Gasteren this way: each node above the token is passive, or some node at or below it
-is black, or the token itself is black. Lean then proves the
+is black, or the token itself is black. When that does not suffice either, it learns clauses that compare two
+numbers of the state. For a ticket lock, it learns that two waiting threads never hold the same ticket. Lean then proves the
 clauses together with the invariant. A wrong guess therefore costs time, never a wrong `✓`. The
 learned invariants are part of the proof, and **formal** prints them on the run that learns them.
-A check starts no new learning after one minute. An unsettled search is tried again after an
+For each kind of clause, a check starts no new learning after one minute. An unsettled search is tried again after an
 hour.
 
 The learner runs as a native program. **formal** compiles the spec and the learner with the C

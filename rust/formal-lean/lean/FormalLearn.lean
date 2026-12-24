@@ -13,7 +13,10 @@ structure Atom (σ : Type) where
 instance {σ : Type} : Inhabited (Atom σ) := ⟨⟨"", fun _ _ => false, "", #[], 0⟩⟩
 
 def Atom.ground {σ : Type} (a : Atom σ) (t : Array Nat) : String :=
-  s!"{a.key} {a.args.map (t[·]!)}"
+  let args := a.args.map (t[·]!)
+  let (left, right) := (args.extract 0 (args.size / 2), args.extract (args.size / 2) args.size)
+  if a.key.startsWith "=" && toString right < toString left then s!"{a.key} {right ++ left}"
+  else s!"{a.key} {args}"
 
 def tuples (n k : Nat) : List (Array Nat) :=
   (List.range k).foldl
@@ -204,6 +207,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     (fields.map (·.2.1) ++ preds.map (·.2.1)).foldl (fun m ps => max m (ps.filter (· == p)).size) k
   let all := shapes (names.map widest) (names.map compared.contains) together
   let mut out : Array (TSyntax `term) := #[]
+  let mut comparing := holes.getNat != 2
   for (h, at_) in all.toList.zipIdx do
     let id := quote at_
     let blocks := h.blocks.toArray
@@ -213,12 +217,13 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
     let choices (ps : Array String) : List (Array Nat) :=
       ps.foldl (fun acc p => acc.flatMap fun t => (places p).map fun i => t.push i) [#[]]
     let nth (i : Nat) : TermElabM (TSyntax `term) := `(v[$(quote i)]!)
+    let value (f : Name) (vs : Array Nat) : String :=
+      " ".intercalate (s!"s.{f}" :: vs.toList.map fun i => s!"v{i}")
     for (f, ps, res, rs) in fields do
       let pid := mkIdent (n ++ f)
       for vs in choices ps do
         let args ← vs.mapM nth
-        let base := if vs.isEmpty then s!"s.{f}"
-          else s!"s.{f} {String.intercalate " " (vs.toList.map fun i => s!"v{i}")}"
+        let base := value f vs
         if res == ``Bool then
           out := out.push (← `(Atom.mk $(quote s!"{base} = true") (fun s v => $pid s $args*)
             $(quote s!"{f}") $(quote vs) $id))
@@ -231,6 +236,23 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
               out := out.push (← `(Atom.mk $(quote s!"v{w} < {base}")
                 (fun s v => decide (v[$(quote w)]! < $pid s $args*)) $(quote s!"<{f}")
                 $(quote (vs.push w)) $id))
+          if holes.getNat == 2 && compared.contains rs then
+            for (g, gs, gres, grs) in fields do
+              unless gres == ``Nat && grs == rs do continue
+              let other := mkIdent (n ++ g)
+              for ws in choices gs do
+                if f == g && vs == ws then continue
+                let rest ← ws.mapM nth
+                let right := value g ws
+                comparing := true
+                out := out.push (← `(Atom.mk $(quote s!"{base} < {right}")
+                  (fun s v => decide ($pid s $args* < $other s $rest*)) $(quote s!"{f}<{g}")
+                  $(quote (vs ++ ws)) $id))
+                if s!"{f} {vs}" < s!"{g} {ws}" then
+                  out := out.push (← `(Atom.mk $(quote s!"{base} = {right}")
+                    (fun s v => decide ($pid s $args* = $other s $rest*))
+                    $(quote (if f == g then s!"={f}" else s!"{f}={g}"))
+                    $(quote (vs ++ ws)) $id))
         else if let some (.inductInfo info) := env.find? res then
           for c in info.ctors do
             let .ctorInfo made ← getConstInfo c | continue
@@ -265,6 +287,7 @@ elab "formal_lang " t:ident k:num holes:num " from " cs:ident* : term => do
         let shown := if bool then s!"{base} = true" else base
         out := out.push (← `(Atom.mk $(quote shown) (fun s v => decide ($(mkIdent c) s $args*))
           $(quote s!"{c}") $(quote vs) $id))
+  unless comparing do out := #[]
   let mut shown : Array (TSyntax `term) := #[]
   for h in all do shown := shown.push (← `(Shape.mk $(quote h.counts) $(quote h.ordered)))
   let mut listed ← `([])
