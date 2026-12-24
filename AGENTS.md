@@ -606,7 +606,7 @@ proof and never into the spec.
 states that two majorities of the nodes below `n` meet, and `majorities_meet_in` states it for the
 nodes of any list. The closing chain hands both to `grind`, but only when
 `formal_majority` finds a list without duplicates in the goal or a hypothesis. Without one, the branch only repeats `grind`. `tests/fixtures/etcd_raft/` needs the
-second one, and `spec_sessions.rs` holds its two models to the traces of a real system.
+second one, and `spec_sessions/traces.rs` holds its two models to the traces of a real system.
 `FormalLearn` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
@@ -715,7 +715,7 @@ so a name the proof defines makes the line fail rather than become a variable. A
 `DeadEnd` on `Session::dead_ends`, and `formal check` prints it in place of the hint. A goal whose
 text the screen flags is not searched.
 
-`formal-service/tests/spec_sessions.rs` checks every proof of every spec in `spec/`
+`formal-service/tests/spec_sessions/` checks every proof of every spec in `spec/`
 through a session, and holds the check to proofs that try to cheat.
 `tests/fixtures/cheats/` holds ten cheats from papers, each a false proof that plain Lean accepts.
 `formal-lean/tests/spec.rs` runs that evaluation on each spec and compares the Rust with

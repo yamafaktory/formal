@@ -1434,7 +1434,7 @@ becomes stale, and its `function_code` needs the new indentation. A property wit
   proofs batched into one file with each error traced back to its proof, the pre-check, and
   the rewrites that try an automatic tactic.
 
-Their proofs are in `proofs/<Namespace>/`. The test `formal-service/tests/spec_sessions.rs`
+Their proofs are in `proofs/<Namespace>/`. The test `formal-service/tests/spec_sessions/`
 checks every proof of every spec, and `formal-lean/tests/spec.rs` compares the code in
 Rust with each spec that names its code in a `code:` line.
 
