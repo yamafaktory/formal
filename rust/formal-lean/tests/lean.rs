@@ -581,6 +581,73 @@ fn a_native_walk_answers_every_kind_of_property() {
     assert_eq!(last, read[..1], "{}", ran.stderr);
 }
 
+const COVER: &str = r"namespace Cover
+
+structure State where
+  last : Nat
+  low : Int
+  place : Nat
+
+inductive Action where
+  | grow
+  | sink
+  | move
+
+def init : State := ⟨1, 0, 1⟩
+
+def step (s : State) : Action → State
+  | .grow => if s.last < 6 then { s with last := s.last + 1 } else s
+  | .sink => if s.low > -3 then { s with low := s.low - 1 } else s
+  | .move => { s with place := (s.place + 1) % 5 }
+
+def covered (s : State) : Prop := ∃ l, 1 ≤ l ∧ l ≤ s.last ∧ l = s.place
+
+def above (s : State) : Prop := ∀ i : Int, s.low ≤ i → i < 0 → i ≠ -3
+
+def ordered (s : State) : Prop := ∃ l, l ≤ s.last ∧ ∀ j, l ≤ j → j < s.last → j < 6
+
+def depth : Nat := 20
+
+end Cover
+";
+
+#[test]
+fn a_walk_decides_an_invariant_over_a_range() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Cover.lean");
+    fs::write(&path, COVER).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    let ids = spec.explorable();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let program = spec.exploration_program(&ids).expect("a program");
+    let ran = runner
+        .compute(&program.lean_code, "", Duration::from_mins(2), &|| false)
+        .expect("the program builds");
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let records: Vec<&str> = ran.stdout.split('\u{1e}').collect();
+    let read = read_exploration(&program, &records);
+    let [(_, covered), (_, above), (_, ordered)] = read.as_slice() else {
+        panic!("three answers: {}", ran.stdout);
+    };
+    assert_eq!(
+        *covered,
+        Explored::Falsified("[Cover.Action.move]".to_string())
+    );
+    assert_eq!(
+        *above,
+        Explored::Falsified(
+            "[Cover.Action.sink, Cover.Action.sink, Cover.Action.sink]".to_string()
+        )
+    );
+    assert!(
+        matches!(ordered, Explored::Bounded { states: 120, .. }),
+        "{ordered:?}"
+    );
+}
+
 const DEEP: &str = "namespace Deep\n\nstructure State where\n  count : Nat\n\ninductive Action where\n  | inc\n  | stay\n\ndef init : State := ⟨0⟩\n\ndef step (s : State) : Action → State\n  | .inc => ⟨s.count + 1⟩\n  | .stay => s\n\ndef below_forty (s : State) : Prop := s.count < 40\n\ndef below_a_million (s : State) : Prop := s.count < 1000000\n\nend Deep\n";
 
 #[test]
