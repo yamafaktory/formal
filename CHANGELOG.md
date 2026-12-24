@@ -2,6 +2,13 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.23.0
+
+### Added
+
+- **formal** learns facts that name a constant of the spec, such as `s.x v0 = 1`. It also learns facts with two unknowns, such as "some node sent this key with some value".
+- **formal** proves a step that keeps a fact of the form "there is", when the old fact only says that some value exists.
+
 ## 3.22.2
 
 Nothing changes for a user. The tests hold **formal** to one more exploit of the Lean kernel, and con-ron refuses it on its own too.
