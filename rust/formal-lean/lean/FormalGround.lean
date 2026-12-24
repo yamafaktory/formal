@@ -105,11 +105,7 @@ partial def splitAll (g : MVarId) : MetaM MVarId := g.withContext do
       return ← splitAll made.mvarId
   return g
 
-elab "formal_ground" : tactic => do
-  liftMetaTactic fun g => do
-    let goal ← instantiateMVars (← g.getType)
-    let g ← if goal.isAppOfArity ``Not 1 then (·.2) <$> g.intro `formal_goal else pure g
-    let g ← splitAll g
+def grounded (g : MVarId) (deep : Bool) (picked : Expr → Bool) : MetaM MVarId := do
     g.withContext do
     let mut quantified : Array Expr := #[]
     let mut ground : Array Expr := #[← instantiateMVars (← g.getType)]
@@ -122,7 +118,9 @@ elab "formal_ground" : tactic => do
           | _ => none
         match first with
         | some dom =>
-          if ← isProp dom then ground := ground.push ty else quantified := quantified.push d.toExpr
+          let fact ← isProp dom
+          if fact || deep then ground := ground.push ty
+          if !fact && picked ty then quantified := quantified.push d.toExpr
         | none => ground := ground.push ty
     let found ← slots ground
     let links ← quantified.foldlM linked ({} : Links)
@@ -134,7 +132,40 @@ elab "formal_ground" : tactic => do
         goal := next
     for h in quantified do
       unless (← h.fvarId!.getUserName) == `formal_goal do goal ← goal.tryClear h.fvarId!
-    return [goal]
+    return goal
+
+def refuting (g : MVarId) : MetaM MVarId := do
+  let goal ← instantiateMVars (← g.getType)
+  splitAll (← if goal.isAppOfArity ``Not 1 then (·.2) <$> g.intro `formal_goal else pure g)
+
+elab "formal_ground" : tactic => liftMetaTactic fun g => do
+  return [← grounded (← refuting g) false fun _ => true]
+
+def existential (e : Expr) : Bool := (e.find? (·.isConstOf ``Exists)).isSome
+
+partial def witnesses (g : MVarId) : MetaM (List MVarId) := g.withContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let type ← instantiateMVars d.type
+    if type.isAppOfArity ``And 2 || type.isAppOfArity ``Exists 2 ||
+        (type.isAppOfArity ``Or 2 && existential type) then
+      return (← (← g.cases d.fvarId).toList.mapM fun made => witnesses made.mvarId).flatten
+  return [g]
+
+/-- `formal_ground`, which first takes the witnesses out of the hypotheses, and also reads the
+terms inside a quantified one. -/
+elab "formal_witness" : tactic => liftMetaTactic fun g => do
+  let g ← grounded (← refuting g) true existential
+  (← witnesses g).mapM fun g => do grounded (← splitAll g) true fun _ => true
+
+/-- Splits the goal on the condition of an `if` that sits below a binder of the goal. -/
+elab "formal_guard" : tactic => do
+  let target ← instantiateMVars (← getMainTarget)
+  let some found := target.find? fun e => e.isAppOfArity ``ite 5 && !e.hasLooseBVars
+    | throwError "no condition to split on"
+  let guard ← Term.exprToSyntax (found.getArg! 1)
+  evalTactic (← `(tactic| (by_cases formal_guard : $guard <;>
+    simp only [formal_guard, ↓reduceIte])))
 
 elab "formal_exists" : tactic => do
   let target ← instantiateMVars (← getMainTarget)

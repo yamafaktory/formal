@@ -1912,7 +1912,11 @@ fn learning<'a, V: Verifier>(
                 .filter(|_| !spec.conditions().is_empty())
                 .map(|group| (&plain, Clauses::Plain, group, until)),
         )
-        .chain([Clauses::Comparing].into_iter().flat_map(stage));
+        .chain(
+            [Clauses::Comparing, Clauses::Constant]
+                .into_iter()
+                .flat_map(stage),
+        );
     for (spec, kind, group, until) in tries {
         if checker.learning_stopped() {
             break;
