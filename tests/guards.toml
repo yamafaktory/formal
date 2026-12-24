@@ -200,7 +200,7 @@ test = "cache::tests::only_a_proof_saved_as_trusted_comes_back_as_trusted"
 
 [[guard]]
 name = "the screen refuses a spec that can run code"
-file = "rust/formal-core/src/lean_spec.rs"
+file = "rust/formal-core/src/lean_spec/mod.rs"
 old = "= screened(text) {"
 new = "= screened(text).filter(|_| false) {"
 target = "-p formal-core --lib"
@@ -208,11 +208,11 @@ test = "lean_spec::tests::a_spec_that_runs_code_is_refused"
 
 [[guard]]
 name = "the screen refuses an imported spec that can run code"
-file = "rust/formal-core/src/lean_spec.rs"
+file = "rust/formal-core/src/lean_spec/imports.rs"
 old = "= screened(&imported_text) {"
 new = "= screened(&imported_text).filter(|_| false) {"
 target = "-p formal-core --lib"
-test = "lean_spec::tests::a_missing_import_a_cycle_and_an_import_that_runs_code_are_refused"
+test = "lean_spec::imports::tests::a_missing_import_a_cycle_and_an_import_that_runs_code_are_refused"
 
 [[guard]]
 name = "a file that takes formal's next command is refused"
