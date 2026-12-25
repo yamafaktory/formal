@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.30.1
+
+### Added
+
+- `bench/held_out` holds a hand proof that each waiting thread of Anderson's array lock enters, for any number of threads. **formal** checks it, and does not find it alone. Nothing changes in the program.
+
 ## 3.30.0
 
 ### Added
