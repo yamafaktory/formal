@@ -288,12 +288,14 @@ private instance {σ : Type} : Hashable (Keyed σ) := ⟨fun a => hash (a.key, a
 /-- The phases that a waiting thread passes through before its goal, when it leaves the first ones:
 their text over `s` and `t`, and whether a thread is in one of them. They are the values of one
 field, the one whose values hold in the fewest states. -/
-private def widened {σ α : Type} (words : Words σ) (n : Nat) (g : FormalLasso.Graph (Keyed σ) α)
-    (p q : Nat → σ → Bool) : Option (String × (Nat → σ → Bool)) :=
+private def widened {σ α : Type} (words : Words σ) (n : Nat)
+    (graphs : List (FormalLasso.Graph (Keyed σ) α)) (p q : Nat → σ → Bool) :
+    Option (String × (Nat → σ → Bool)) :=
   let us := List.range n
-  let waits : List (σ × σ × Nat) := (g.states.toList.zipIdx).flatMap fun (s, i) =>
-    (g.edges[i]?.getD #[]).toList.flatMap fun (_, j) => (g.states[j]?).elim [] fun after =>
-      (us.filter fun t => !q t s.state && !q t after.state).map (s.state, after.state, ·)
+  let waits : List (σ × σ × Nat) := graphs.flatMap fun g =>
+    (g.states.toList.zipIdx).flatMap fun (s, i) =>
+      (g.edges[i]?.getD #[]).toList.flatMap fun (_, j) => (g.states[j]?).elim [] fun after =>
+        (us.filter fun t => !q t s.state && !q t after.state).map (s.state, after.state, ·)
   if !waits.any fun (s, after, t) => p t s && !p t after then none else
   let found := words.phases.filterMap fun phases =>
     let first := phases.map fun (_, f) => waits.any fun (s, _, t) => p t s && f s t
@@ -307,7 +309,7 @@ private def widened {σ α : Type} (words : Words σ) (n : Nat) (g : FormalLasso
     if seen.all (·) then none else
       let names := (phases.zip seen).filterMap fun ((text, _), known) =>
         if known then some text else none
-      let size := g.states.foldl (init := 0) fun size s =>
+      let size := (graphs.flatMap (·.states.toList)).foldl (init := 0) fun size s =>
         size + (us.filter fun t => !q t s.state && within seen s.state t).length
       some (size, " ∨ ".intercalate names, fun t s => within seen s t)
   (found.foldl (init := none) fun (best : Option (Nat × String × (Nat → σ → Bool))) one =>
@@ -389,7 +391,7 @@ def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (star
   let g := (full.filter (·.complete)).getD merged
   let graphs := if full.any (!·.complete) then full.toList ++ [merged] else [g]
   let reached := g.states.toList.map (·.state)
-  let wide := widened words n g p q
+  let wide := widened words n graphs p q
   let caught := graphs.findSome? (stuck n group p q)
   let p := (wide.map (·.2)).getD p
   let waits := fun s => us.filter fun t => p t s && !q t s
@@ -409,7 +411,9 @@ def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (star
       words.functions, words.labels, words.actions, words.single.map (·.1),
       words.phases.reverse.map (·.reverse.map (·.1)), stated.map (·.terms),
       (full.getD merged).complete⟩
-  if states.isEmpty then return answer []
+  let waiting := fun (g : FormalLasso.Graph (Keyed σ) α) =>
+    g.states.any fun s => !(waits s.state).isEmpty
+  if !graphs.any waiting then return answer []
   if let some stated := stated then
     if let some breaks := graphs.findSome? (breaking step n group p q stated) then
       return { answer [] with stuck := caught, breaks := some breaks }
@@ -421,6 +425,7 @@ def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (star
     return { answer [found] with stuck := caught }
   if let some found := caught then
     return { answer [] with stuck := some found }
+  if states.isEmpty then return answer []
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps : List (σ × Nat × Nat × σ) := moves.flatMap fun (i, u, after) =>
     (reached[i]?).elim [] fun s => ((waits s).filter (!q · after)).map (s, ·, u, after)

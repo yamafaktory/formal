@@ -99,8 +99,8 @@ that breaks one (`Breaks`). `Session::measures` keeps it, or another reason why 
 (`MeasureStop`). A stated measure that breaks gets no proof attempt. The search merges states that agree on the fields it knows. A stated
 measure can read any field, so the search then uses a graph whose states differ when they print differently. When that graph has more than
 `HELPED_STATES` states, `stuck` and `breaking` also look at the merged one, which reaches further. `Helped::whole` says whether the search saw each
-state, and the reason names the limit when it did not. A run on a graph that is not whole can be wrong. So when Lean rejects the run, the
-measure still gets its proof attempt. When a file with the measure gives no answer, the search runs again without it (`helping_unstated`), so
+state that the tried arguments lead to, and the reason says so when it did not. A number that `formal_samples` does not try can still break the
+measure. A run on a graph that is not whole can be wrong. So when Lean rejects the run, the measure still gets its proof attempt. When a file with the measure gives no answer, the search runs again without it (`helping_unstated`), so
 that a malformed measure hides no refutation.
 
 With a stated helper, the proof is the one described above. Without one, each step that changes the state must lower the measure, so the
@@ -111,7 +111,8 @@ helper is each thread that can act. `lean_spec/helped/falling.rs` writes that pr
   the rest fails, because it doubles the time. `formal_terms` reads these sums from the text of the measure.
 - `formal_some` says that some thread can move. It assumes that none can, and rules out each phase from the lowest thread in it
   (`Temporal.least_or_none`), in `ROUNDS` rounds. There each step is taken with any
-  arguments, and once with defaults: `[default]` for a list. So a guard that needs a longer list can leave the property open.
+  arguments, and once with defaults: `[default]` for a list. So a guard that needs a longer list, or that
+  compares an argument with the state, can leave the property open.
 
 The functions that the measure uses stay folded in this proof (`Proof::folded`). Lean otherwise splits the cases of each of them in every
 hypothesis, and Szymanski's lock then runs out of time. A `grind` in a `try` must not sit in a `by` with braces, because Lean then

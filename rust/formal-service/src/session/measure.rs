@@ -2,7 +2,6 @@
 
 use formal_core::lean_spec::{
     Breaks,
-    HELPED_STATES,
     THREADS,
 };
 
@@ -22,8 +21,8 @@ pub enum MeasureStop {
     Breaks(Breaks),
     /// The search on the small instance gave no answer.
     Unanswered,
-    /// The search found a run on which a thread waits for good, and Lean did not accept it.
-    Rejected,
+    /// No thread waits in the states that the search saw.
+    Unused,
     /// Lean did not finish the search on the small instance.
     Unfinished,
     /// It holds on what the search saw, and formal cannot write a proof for this machine.
@@ -35,9 +34,9 @@ pub enum MeasureStop {
 /// How much of the small instance the search saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
-    /// Each state.
+    /// Each state that the tried arguments lead to.
     Whole,
-    /// The first states only.
+    /// Some of them.
     Part,
 }
 
@@ -50,11 +49,13 @@ impl Seen {
 impl std::fmt::Display for Seen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Whole => write!(f, "it holds for {THREADS} threads"),
+            Self::Whole => write!(
+                f,
+                "it holds for {THREADS} threads and the arguments that formal tried"
+            ),
             Self::Part => write!(
                 f,
-                "it holds in the first {HELPED_STATES} states of {THREADS} threads (formal did not \
-                 check the rest)"
+                "it holds in the states of {THREADS} threads that formal checked, which are not all"
             ),
         }
     }
@@ -76,9 +77,9 @@ impl std::fmt::Display for MeasureStop {
                 "the search gave no answer: the measure must be a `Nat` or a tuple of them, and \
                  Lean must be able to compute it"
             ),
-            Self::Rejected => write!(
+            Self::Unused => write!(
                 f,
-                "the search found a run on which a thread waits for good, but Lean did not accept it"
+                "no thread waits in the states that formal saw, so the measure was not checked"
             ),
             Self::Unfinished => write!(
                 f,

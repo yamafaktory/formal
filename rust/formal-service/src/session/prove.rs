@@ -184,13 +184,13 @@ fn searched<V: Verifier>(
     id: &str,
     file: &str,
 ) -> (Option<Helped>, bool) {
-    let mut finished = true;
-    let found = remembered(cache, &versioned(spec, "helped", file), || {
-        let settled = checker.helped(file, id, HELPED_LIMIT);
-        finished = settled.by_lean;
-        settled
-    });
-    (found, finished)
+    remembered(cache, &versioned(spec, "helped", file), || {
+        let Settled { found, by_lean } = checker.helped(file, id, HELPED_LIMIT);
+        Settled {
+            found: (found, by_lean),
+            by_lean,
+        }
+    })
 }
 
 /// The states that `file` lists under `name` within `limit`, and how long Lean may check them.
@@ -374,10 +374,8 @@ impl Session {
                 stops(id, MeasureStop::Breaks(breaks));
             } else if !helped.found.is_empty() {
                 guessed.push((id, helped));
-            } else if helped.stuck.is_some() {
-                stops(id, MeasureStop::Rejected);
             } else {
-                stops(id, MeasureStop::Unanswered);
+                stops(id, MeasureStop::Unused);
             }
         }
         if guessed.is_empty() {

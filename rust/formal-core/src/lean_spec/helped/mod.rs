@@ -36,7 +36,7 @@ const HELP_MARK: &str = "formal-helped";
 pub const THREADS: u32 = 3;
 
 /// How many states the search for a measure looks at.
-pub const HELPED_STATES: u32 = 1_000;
+const HELPED_STATES: u32 = 1_000;
 
 /// The variable for the number of threads in each term of a [`Served`].
 const SIZE: &str = "formal_n";
@@ -171,7 +171,7 @@ pub struct Helped {
     pub phases: Vec<Vec<String>>,
     /// What a proof must know about the measure that the spec states, when it states one.
     pub terms: Option<Terms>,
-    /// Whether the search saw each state of the small instance.
+    /// Whether the search saw each state of the small instance that the tried arguments lead to.
     pub whole: bool,
 }
 

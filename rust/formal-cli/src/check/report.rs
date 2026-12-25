@@ -444,7 +444,7 @@ mod tests {
         assert!(unproved.contains("an invariant may be missing"));
         let part = said(MeasureStop::Unwritten(Seen::Part));
         assert!(
-            part.contains("in the first 1000 states of 3 threads"),
+            part.contains("in the states of 3 threads that formal checked"),
             "{part}"
         );
         assert!(part.contains("a phase from an enumeration"));

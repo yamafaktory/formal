@@ -73,12 +73,19 @@ fn prove(stated: LeanResult, unstated: Option<&str>, accepts: bool) -> (MeasureS
     let checker = Checker::new(&fake, table());
     let ids = std::slice::from_ref(&id);
     assert_eq!(session.prove(&checker, &cache, ids), []);
-    let [measure] = session.measures.as_slice() else {
-        panic!("one measure: {:?}", session.measures)
+    let first = session.measures.clone();
+    let refuted: Vec<String> = session
+        .refuted
+        .iter()
+        .map(|found| found.id.clone())
+        .collect();
+    session.prove(&checker, &cache, ids);
+    assert_eq!(session.measures, first, "the cache keeps the reason");
+    let [measure] = first.as_slice() else {
+        panic!("one measure: {first:?}")
     };
     assert_eq!(measure.id, id);
-    let refuted = session.refuted.iter().map(|found| found.id.clone());
-    (measure.stop.clone(), refuted.collect())
+    (measure.stop.clone(), refuted)
 }
 
 fn stop(answer: &str) -> MeasureStop {
@@ -98,8 +105,8 @@ fn each_reason_why_a_stated_measure_proves_nothing_is_kept() {
     assert_eq!(stop(&flat), MeasureStop::Unwritten(Seen::Whole));
     let waits = FOUND.replace(r#""stuck":null"#, RUN);
     assert_eq!(stop(&waits), MeasureStop::Unproved(Seen::Whole));
-    let nothing = waits.replace(r#""found":[{"#, r#""found":[],"unused":[{"#);
-    assert_eq!(stop(&nothing), MeasureStop::Rejected);
+    let nothing = FOUND.replace(r#""found":[{"#, r#""found":[],"unused":[{"#);
+    assert_eq!(stop(&nothing), MeasureStop::Unused);
     let step = r#""breaks":{"condition":"the measure stays","thread":0,"state":"s","action":"a","next":"t","before":[1],"after":[1]}"#;
     let broken = FOUND.replace(r#""breaks":null"#, step);
     let MeasureStop::Breaks(breaks) = stop(&broken) else {

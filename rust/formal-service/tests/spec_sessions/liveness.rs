@@ -464,3 +464,47 @@ fn a_step_past_the_limit_of_the_search_still_breaks_a_measure() {
     assert_eq!(breaks.condition, "the measure rises");
     assert!(!helped.whole);
 }
+
+#[test]
+fn a_phase_that_only_a_longer_list_opens_belongs_to_the_wait() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/WorkQueue.lean");
+    let mut machine = fs::read_to_string(machine).expect("the spec");
+    let begin = "  | .begin i =>
+    if i < s.n ∧ s.pc i = .ready ∧ s.queue.length = 4 then
+      { s with pc := fun u => if u = i then .working else s.pc u }
+    else s
+  | .finish i =>";
+    for (from, to) in [
+        ("  | ready\n", "  | ready\n  | working\n"),
+        (
+            "  | finish (i : Nat)",
+            "  | begin (i : Nat)\n  | finish (i : Nat)",
+        ),
+        ("[7, 8]⟩", "[]⟩"),
+        (".take i _ tools", ".take i k _"),
+        ("s.queue ≠ [] ∧ tools ≠ []", "s.queue.length < 4 ∧ k < 3"),
+        ("s.queue.tail", "k :: s.queue"),
+        ("s.pc i = .ready ∧ s.queue = []", "s.pc i = .working"),
+        ("  | .finish i =>", begin),
+        ("∨ a = .finish i", "∨ a = .begin i ∨ a = .finish i"),
+        ("  | .ready => 1", "  | .ready => 2\n  | .working => 1"),
+        ("+ s.queue.length", "+ (4 - s.queue.length)"),
+    ] {
+        assert!(machine.contains(from), "{from}");
+        machine = machine.replace(from, to);
+    }
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("WorkQueue.lean");
+    fs::write(&path, machine).expect("written");
+    let id = "WorkQueue.finishes";
+    let file = load(&path).helping(id).expect("a file for the search");
+    let answer = checker.helped(&file, id, Duration::from_mins(1));
+    let helped = answer.found.expect("an answer");
+    assert_eq!(helped.breaks, None);
+    assert_eq!(helped.found.len(), 1);
+    let waits = helped.waits.expect("a wider wait");
+    assert!(waits.contains("working"), "{waits}");
+}
