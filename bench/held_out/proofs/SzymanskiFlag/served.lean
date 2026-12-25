@@ -290,7 +290,7 @@ theorem falls (t : Nat) (s s' : State) (a : Action) (h : inv s) (hw : waits t s)
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
   have ht := h2 t hw.1
   cases a with
-  | start n => 
+  | start n =>
     have : s.n ≠ 0 := fun e => by rw [e] at ht; exact Nat.not_lt_zero _ ht
     exact absurd (by simp [step, this]) ne
   | _ i =>
