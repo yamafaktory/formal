@@ -69,6 +69,8 @@ Each line of the answer is one thing to do:
 - `✗ trace … departs at step` means that the real system took a step the model does not allow. Correct the model, or report the bug in the code. Never edit the recorded trace.
 - `one explanation` under a trace names the actions formal chose for steps that log none. Another choice can be the real one.
 - `not compared` under a trace names what the log left out, so the trace says nothing about it. Log those fields when the property depends on them.
+- `the inputs hold a list of <type>` means that drawn lists can miss a fault that needs one order of steps. When the list holds plain data, leave it. When it holds steps, write a state machine too, with a `code:` line on `step`, and keep the comparison on lists.
+- `one run for each of <n> states` says how far the comparison of a machine with its code went. Two orders that reach the same state get one run. So keep in the state what the code keeps, such as the log of the steps. Name the numbers when you report the match.
 - `answers apart` comes from `--second` and names an input where the two models disagree. formal adds the input to the ones the code answers, and the code's answer says which model is wrong. Correct this spec when it is the wrong one.
 - `answers the same on every input: Lean proves it` means that the two models agree. They can still share a mistake, so the comparison with the code still counts.
 - `not inductive: from … leads to …` names a state where every invariant holds and a step from it that breaks this one. formal does not know whether a run reaches that state. If one does, the property is false. If none does, add an invariant that rules the state out, and check again.

@@ -126,7 +126,9 @@ one more file, which imports `FormalMutate` (`formal-core/lean/FormalMutate.lean
 a time, defines each change as `<f>.formal_mutant_<k>`, and prints whether it gives the function's
 answers on the drawn inputs, up to the first input that differs. It
 also prints the lints: `/` or `%` on `Nat` or `Int` with an unguarded divisor, and Nat
-subtraction. A divisor known to be positive gets no floor mutant, because floor and Euclidean
+subtraction. One more lint names a type of the spec with several constructors
+that the inputs hold in a list (`STEPS_HELPER`), because a fault that needs one order of steps escapes
+the drawn lists. It looks into the structures of the spec too. A divisor known to be positive gets no floor mutant, because floor and Euclidean
 division agree on it. After the evaluation, `LeanSpec::separation` builds one more file, which
 defines the same mutants through `#formal_separate`. For each mutant with the function's answers
 on the drawn inputs, it adds the first input of a larger pool that tells the two apart, and names

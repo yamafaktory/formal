@@ -32,7 +32,9 @@ prints it under the property.
 `LeanSpec::native_budget` is the limit, and the exploration key holds it. Lean proves a list of
 constructors complete before the walk uses it. A `code:` line on `step` makes `<Namespace>.run` a
 compared function: its inputs are one trace per reached state, from the same walk, and
-the evaluation derives `Lean.ToJson` for the spec's types.
+the evaluation derives `Lean.ToJson` for the spec's types. That walk runs in the interpreter, so it
+stops after 100,000 states even when the native walk goes on. `LeanSpec::code_advice` prints the
+number of runs and the length of the longest, and says when the walk stopped at that limit.
 
 `LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and
 runs it, and the session runs the interpreter file only when there is no program or the program
