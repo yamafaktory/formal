@@ -40,6 +40,9 @@ chosen and written before the search ran on any of them.
   with no proof file. That spec, with one more action, is `KStateRing` in `tests/fixtures/machines/`.
 - Version 3.30.0 proves `KState` as written, in 30 s with no hint. It finds the two facts itself. `KState` shaped that change, so this is no test
   on an unknown model.
+- **formal** does not prove `Anderson` alone. Claude wrote [the proof](proofs/Anderson/served.lean), for any number of threads, and **formal**
+  checks it. It needs the front place, the number of places taken from there on, and a counting rule (`all_of_filled`): when threads below
+  `n` fill all `n` places, no thread below `n` is idle.
 - All ten properties hold with 3 threads. A program that shares no code with **formal** checked that. It cut `Bakery` at 20,000 states.
 - Each result is one `formal check` with an empty cache, on the same laptop. Two runs went side by side.
 - Claude wrote the models. `KState` follows the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham. `Arbiter` has no
