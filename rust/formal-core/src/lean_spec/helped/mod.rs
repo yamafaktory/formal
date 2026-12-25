@@ -460,6 +460,46 @@ mod tests {
     }
 
     #[test]
+    fn a_predicate_of_the_spec_as_helper_holds_below_the_number_of_threads() {
+        let spec = parse(TICKET).expect("it parses");
+        let text = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let written = |helper: &str, fixed: &[&str]| {
+            let guess = Guess {
+                helper: text(&[helper]),
+                node: None,
+                measure: vec![Part {
+                    text: "if u ≤ t then t - u else t + s.n - u".to_string(),
+                    own: true,
+                }],
+                held: vec![Held {
+                    fact: "∃ u, s.m u = 0".to_string(),
+                    low: Some("0".to_string()),
+                }],
+            };
+            let helped = Helped {
+                found: vec![guess.clone()],
+                stuck: None,
+                fixed: text(fixed),
+                functions: text(&["pc", "m"]),
+                labels: text(&["pc"]),
+                starters: text(&["Ticket.Action.start"]),
+            };
+            let learned = text(&["∃ u, s.m u = 0"]);
+            spec.helped_proof("Ticket.non_starvation", &helped, &guess, &[], &learned)
+                .expect("a proof")
+        };
+        let named = written("Ticket.holds s u", &["s.n"]);
+        assert!(named.contains("(u : Nat) : Prop := u < s.n ∧ Ticket.holds s u\n"));
+        let unsized_ = written("Ticket.holds s u", &[]);
+        assert!(unsized_.contains("(u : Nat) : Prop := Ticket.holds s u\n"));
+        let field = written("s.m u = 0", &["s.n"]);
+        assert!(field.contains("(u : Nat) : Prop := s.m u = 0\n"));
+        assert!(named.contains("obtain ⟨k0, k1⟩ := h'\n       clear k1\n"));
+        assert!(named.contains("\n    obtain ⟨h0, h1⟩ := h\n    clear h1\n"));
+        assert!(named.contains("if u ≤ t then t - u else t + s.n - u) formal_t (step s a))"));
+    }
+
+    #[test]
     fn a_machine_without_a_start_gets_no_search() {
         let spec = TICKET.replace(
             "def init : State := begun 0",

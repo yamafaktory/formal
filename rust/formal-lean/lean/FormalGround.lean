@@ -225,6 +225,33 @@ macro "formal_witness" : tactic =>
              (try simp only [Classical.not_forall, not_exists] at *)
              formal_witnesses))
 
+/-- Gives each hypothesis that starts with a number, also one inside a conjunction, the numbers `0`
+and `i + 1` for each number `i` in scope: the next place on a ring, which no term names. -/
+elab "formal_after" : tactic => liftMetaTactic fun g => g.withContext do
+  let mut places := #[mkNatLit 0]
+  let mut open_ := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    if (← whnfR d.type).isConstOf ``Nat then
+      places := places.push (mkNatAdd d.toExpr (mkNatLit 1))
+    unless ← isProp d.type do continue
+    let mut todo := [(d.toExpr, ← instantiateMVars d.type)]
+    repeat
+      let (h, t) :: rest := todo | break
+      todo := rest
+      match t.consumeMData with
+      | .app (.app (.const ``And _) a) b =>
+        todo := (← mkAppM ``And.left #[h], a) :: (← mkAppM ``And.right #[h], b) :: todo
+      | .forallE _ dom _ _ => if (← whnfR dom).isConstOf ``Nat then open_ := open_.push h
+      | _ => pure ()
+  if open_.size * places.size > 4 * mostCases then throwError "too many cases"
+  let mut goal := g
+  for h in open_ do
+    for place in places do
+      let one := mkApp h place
+      goal := (← (← goal.assert `formal_at (← inferType one) one).intro1P).2
+  return [goal]
+
 theorem majorities_meet_in {m a b : List Nat} (da : a.Nodup) (db : b.Nodup)
     (ha : ∀ x ∈ a, x ∈ m) (hb : ∀ x ∈ b, x ∈ m) (la : 2 * a.length > m.length)
     (lb : 2 * b.length > m.length) : ∃ x, x ∈ a ∧ x ∈ b := by

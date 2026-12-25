@@ -196,6 +196,28 @@ fn formal_witness_gives_up_when_the_hypotheses_make_too_many_cases() {
 }
 
 #[test]
+fn formal_after_tries_the_next_place_on_a_ring() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let proof = |tactic: &str| {
+        format!(
+            "import FormalGround\n\n\
+             def moved (x : Nat → Nat) (i j : Nat) : Nat := if j = i then x (i - 1) else x j\n\n\
+             theorem t (n i : Nat) (x : Nat → Nat) (h : i < n) (z : i ≠ 0) (p : x i ≠ x (i - 1))\n    \
+             (low : ∀ v, v < i → x v = x 0) (same : ∀ u, i < u → u < n → x u = x (u - 1)) :\n    \
+             ∃ u, u < n ∧ if u = 0 then moved x i 0 = moved x i (n - 1)\n      \
+             else moved x i u ≠ moved x i (u - 1) := by\n  \
+             formal_negate\n  simp only [moved] at *\n  {tactic}\n  grind (branches := 40)\n"
+        )
+    };
+    let next = runner.verify(&proof("formal_after"), None);
+    assert!(next.success, "{}", next.output);
+    let without = runner.verify(&proof("skip"), None);
+    assert!(!without.success, "{}", without.output);
+}
+
+#[test]
 fn a_race_of_branches_ends_whichever_of_them_close_the_goal() {
     let Some(runner) = runner() else {
         return;
