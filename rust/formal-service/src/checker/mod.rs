@@ -27,6 +27,10 @@ use formal_core::hints::Table;
 use formal_lean::verifier::LeanResult;
 use learn::Assumed;
 pub use learn::learned_together;
+pub(crate) use learn::{
+    learned_names,
+    still_held,
+};
 pub(crate) use machine::FINITE_SIZES;
 pub use machine::{
     MEMORY_GOALS,

@@ -71,12 +71,17 @@ proof adds `u < size` to such a helper, because the predicate can also hold past
 
 Then `LeanSpec::helped_proof` writes a proof from one guess, from the invariants of the spec that hold, and from the facts that the learner
 found. An invariant that is false or open stays out, because it would fail the whole proof. So does one
-with a proof file that induction alone does not prove (`inductive`). The variables of the proof have names of
+with a proof file that induction alone does not prove (`closed`). The variables of the proof have names of
 their own (`formal_n`, `formal_t`, `formal_u`), so no name of the spec meets them. It proves the facts of the
 guess by induction, and uses `Temporal.leadsTo_of_helper` from `Helped.lean`. That file goes only into these proofs. A guess on a small
 instance says nothing about a larger one, so only Lean's verdict on the proof counts. The proof gets the same screen and
-checks as any other, so it can hold no `macro`. A fact that says that a thread exists stays out of the other lemmas
-(`known`), because `grind` applies it again to each thread that it names.
+checks as any other, so it can hold no `macro`. A fact that names a thread for each number from some point on (`low`) stays out of the
+other lemmas (`known`), because `grind` applies it again to each thread that it names.
+
+The search also proposes facts about a spec predicate that can name the helper (`placed`): some thread satisfies it, and the places below or
+above that thread hold equal values. They hold in the states of the small instance only. So `closed` in `session/prove.rs` asks Lean which
+invariants and facts hold by induction together, and only those go into the proof. When an invariant that **formal** proved is not among
+them, for example because Lean ran out of time, the proof gets no proposed fact and no invariant with a proof file.
 
 A step can take the help away from a thread. When the measure counts something of the helper, `formal_passes` compares the old helper with
 the next one. The facts hold in the next state too, so they name that helper. `formal_one` says that there is only one.

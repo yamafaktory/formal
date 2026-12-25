@@ -125,6 +125,8 @@ pub fn listed<'a>(actions: impl IntoIterator<Item = &'a String>) -> String {
 pub struct Helped {
     /// The guesses, the shortest measures first.
     pub found: Vec<Guess>,
+    /// Facts that hold in each state of the small instance, for a proof by induction.
+    pub facts: Vec<String>,
     /// A run on which a thread waits for good, when there is one. Then `found` is empty.
     pub stuck: Option<Stuck>,
     /// The numbers of the state that stay equal to the number of threads.
@@ -367,7 +369,7 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"stuck":null,"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
@@ -382,6 +384,10 @@ mod tests {
                 .map(|stuck| stuck.around),
             Some(vec!["T.Action.go".to_string()])
         );
+        let fact = |text: &str| line.replace("\"facts\":[]", &format!("\"facts\":[\"{text}\"]"));
+        let found = read_helped("T.p", &[&fact("s.n = 0")]).expect("a guess");
+        assert_eq!(found.facts, ["s.n = 0"]);
+        assert_eq!(read_helped("T.p", &[&fact("(by\\nrun_tac f)")]), None);
         let hidden = waiting.replace("CODE", "(by\\nrun_tac f)");
         assert_eq!(read_helped("T.p", &[&hidden]), None);
         for code in ["(by run_tac f)", "(by\\nrun_tac f)"] {
@@ -413,6 +419,7 @@ mod tests {
         };
         let helped = Helped {
             found: vec![guess.clone()],
+            facts: Vec::new(),
             stuck: None,
             fixed: text(&["s.n"]),
             functions: text(&["pc", "m"]),
@@ -478,6 +485,7 @@ mod tests {
             };
             let helped = Helped {
                 found: vec![guess.clone()],
+                facts: Vec::new(),
                 stuck: None,
                 fixed: text(fixed),
                 functions: text(&["pc", "m"]),

@@ -23,10 +23,7 @@ use formal_lean::{
 
 use super::{
     Session,
-    induct::{
-        by_induction,
-        inductive,
-    },
+    induct::by_induction,
     memory::{
         fresh,
         keep_memory,
@@ -51,6 +48,8 @@ use crate::{
         Settled,
         Together,
         Verifier,
+        learned_names,
+        still_held,
     },
 };
 
@@ -347,18 +346,21 @@ impl Session {
         } else {
             self.learned.clone()
         };
-        let invariants = if accepted.is_empty() {
-            known
+        let mut facts = learned.clone();
+        for fact in guessed.iter().flat_map(|(_, helped)| &helped.facts) {
+            if !facts.contains(fact) {
+                facts.push(fact.clone());
+            }
+        }
+        let (invariants, learned) = if accepted.is_empty() && facts == learned {
+            (known, learned)
         } else {
-            let extended = spec.with_learned(&learned).map(|(extended, _)| extended);
-            let extended = extended.as_ref().unwrap_or(spec);
-            let clauses = &extended.invariants()[spec.invariants().len()..];
-            let candidates: Vec<&str> = known.iter().chain(clauses).copied().collect();
-            let kept = inductive(checker, cache, extended, &candidates, None);
-            known
-                .into_iter()
-                .filter(|name| kept.iter().any(|known| known == name))
-                .collect()
+            let own: Vec<&str> = known
+                .iter()
+                .copied()
+                .filter(|name| !accepted.contains(name))
+                .collect();
+            closed(checker, cache, spec, &known, &facts, (own, learned))
         };
         let waiting: Vec<(&str, Vec<Attempt>)> = guessed
             .iter()
@@ -507,6 +509,32 @@ impl Session {
     }
 }
 
+/// Those of `invariants` and of `facts` that hold by induction together. When one of the invariants
+/// that `proved` holds is not among them, `proved`: what formal proved itself. The proof that uses
+/// them checks them again.
+fn closed<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    invariants: &[&'a str],
+    facts: &[String],
+    proved: (Vec<&'a str>, Vec<String>),
+) -> (Vec<&'a str>, Vec<String>) {
+    let extended = spec.with_learned(facts).map(|(extended, _)| extended);
+    let extended = extended.as_ref().unwrap_or(spec);
+    let candidates = learned_names(extended, invariants, facts);
+    let key = versioned(spec, "closed facts", &extended.steps(&candidates).lean_code);
+    let kept: Vec<String> = remembered(cache, &key, || {
+        checker.kept(extended, &candidates, &|_| None)
+    });
+    let holds = |name: &&str| kept.iter().any(|known| known == name);
+    if kept.is_empty() || !proved.0.iter().all(holds) {
+        return proved;
+    }
+    let facts = still_held(&candidates[invariants.len()..], facts, &kept);
+    (invariants.iter().copied().filter(holds).collect(), facts)
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
@@ -516,6 +544,7 @@ mod tests {
             registry::Sessions,
             testing::{
                 Failing,
+                machine,
                 table,
             },
         },
@@ -566,5 +595,18 @@ mod tests {
         let answer = checker.unserved("", HELPED_LIMIT);
         assert!(answer.found);
         assert!(answer.by_lean);
+    }
+
+    #[test]
+    fn a_hand_proof_that_induction_does_not_confirm_stays_out() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let (spec, cache) = machine(&dir);
+        let silent = Failing::default();
+        let checker = Checker::new(&silent, table());
+        let learned = vec!["s.n = s.n".to_string()];
+        let facts = vec![learned[0].clone(), "s.n < 9".to_string()];
+        let proved = (vec!["a"], learned);
+        let found = closed(&checker, &cache, &spec, &["a", "b"], &facts, proved.clone());
+        assert_eq!(found, proved);
     }
 }

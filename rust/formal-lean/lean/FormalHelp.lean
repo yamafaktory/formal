@@ -142,6 +142,7 @@ structure Stuck where
 
 structure Answer where
   found : List Found
+  facts : List String
   stuck : Option Stuck
   fixed : List String
   functions : List String
@@ -177,6 +178,23 @@ private def heldFacts {σ : Type} (words : Words σ) (n : Nat) (sizes : List (St
           (List.range (b s)).all fun k => k < a s || stands s k then
         some ⟨s!"∀ k : Nat, {low} ≤ k → k < {high} → ∃ u, {together} ∧ {own} = k", some low⟩
       else none
+
+/-- What holds in each of `states` about the threads that a predicate of the spec names: some thread
+is one of them, and the places below it, or above it, all hold the same value. -/
+private def placed {σ : Type} (words : Words σ) (n : Nat) (sizes : List (String × (σ → Nat)))
+    (states : List σ) : List String :=
+  let us := List.range n
+  (sizes.take 1).flatMap fun (size, _) => words.named.flatMap fun (text, holds) =>
+    let equal := fun (side : String) (value : String) (x : String)
+        (same : σ → Nat → Nat → Bool) =>
+      if states.all fun s => us.all fun u => !holds s u || us.all (same s u) then
+        some s!"∀ u v : Nat, {side} → u < {size} → {text} → {x} v = {x} {value}"
+      else none
+    let some_ := s!"{size} = 0 ∨ ∃ u, u < {size} ∧ {text}"
+    if states.any fun s => !us.any (holds s) then [] else
+    some_ :: words.fields.flatMap fun (x, f) =>
+      [equal "v < u" "0" x fun s u v => u ≤ v || f s v == f s 0,
+        equal s!"u < v → v < {size}" "u" x fun s u v => v ≤ u || f s v == f s u].filterMap id
 
 private structure Keyed (σ : Type) where
   key : List (List Nat)
@@ -232,7 +250,8 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let sizes := words.single.filter fun ((_, f) : String × (σ → Nat)) =>
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
-    ⟨found, none, sizes.map (·.1), words.functions, words.labels, words.starters⟩
+    ⟨found, placed words n sizes reached, none, sizes.map (·.1), words.functions, words.labels,
+      words.starters⟩
   if states.isEmpty then return answer []
   if let some found := stuck g n group p q then
     return { answer [] with stuck := some found }

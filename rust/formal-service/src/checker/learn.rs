@@ -72,7 +72,8 @@ pub fn learned_together<'a>(
     })
 }
 
-fn learned_names<'a>(
+/// `invariants` and the names that `extended` gives each of `learned`.
+pub(crate) fn learned_names<'a>(
     extended: &'a LeanSpec,
     invariants: &[&'a str],
     learned: &[String],
@@ -83,6 +84,16 @@ fn learned_names<'a>(
         .iter()
         .copied()
         .chain(every.into_iter().skip(from))
+        .collect()
+}
+
+/// Those of `texts` whose name, in the same place of `names`, is one of `kept`.
+pub(crate) fn still_held(names: &[&str], texts: &[String], kept: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .zip(texts)
+        .filter(|(name, _)| kept.iter().any(|known| known == *name))
+        .map(|(_, text)| text.clone())
         .collect()
 }
 
@@ -228,13 +239,7 @@ impl<V: Verifier> Checker<'_, V> {
         let kept = self.kept(&extended, &names, &together);
         *by_lean &= kept.by_lean;
         let holds = |name: &&str| kept.found.iter().any(|known| known == name);
-        let found = names
-            .iter()
-            .skip(invariants.len())
-            .zip(chosen)
-            .filter(|(name, _)| holds(name))
-            .map(|(_, clause)| clause.clone())
-            .collect();
+        let found = still_held(&names[invariants.len()..], chosen, &kept.found);
         if invariants.iter().all(holds) {
             Ok(Settled {
                 found,
