@@ -116,8 +116,8 @@ pub(crate) const MODULES: [(&str, &str); 17] = [
         include_str!("../lean/FormalLearnHistory.lean"),
     ),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
-    ("FormalHelp", include_str!("../lean/FormalHelp.lean")),
     ("FormalWalk", formal_core::lean_spec::WALK_SOURCE),
+    ("FormalHelp", include_str!("../lean/FormalHelp.lean")),
     ("FormalTrace", formal_core::lean_spec::TRACE_SOURCE),
     ("FormalSearch", formal_core::lean_spec::AID_SOURCE),
 ];

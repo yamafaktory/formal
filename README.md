@@ -1089,7 +1089,10 @@ Here `begun n` is the start with `n` threads, and `moves u` holds the actions of
 `begun n`, such as `start n`. **formal** looks for a
 number that says how far the waiting thread is from its goal, and for the thread that brings it closer. It guesses both on an instance with
 3 threads. Lean then proves that they work for each number of threads, or the property stays open. The search knows few kinds of
-numbers, so many properties of this form stay open. **formal** does not refute a property of this form.
+numbers, so many properties of this form stay open.
+
+The same instance can also refute such a property. **formal** looks for a run on which each thread acts when it can, but one thread waits
+forever. It prints the run only when Lean proves that the run refutes the property.
 
 An invariant can get a proof from a table of states too. **formal** tries it last, on an invariant that neither induction nor the
 learned invariants prove. The machine needs at most 10,000 states and a list of actions that Lean proves complete. **formal** writes each

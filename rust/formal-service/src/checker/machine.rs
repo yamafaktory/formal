@@ -163,6 +163,16 @@ impl<V: Verifier> Checker<'_, V> {
         }
     }
 
+    /// Whether Lean proves within `limit` that the property in `file` does not hold.
+    #[must_use]
+    pub fn unserved(&self, file: &str, limit: Duration) -> Settled<bool> {
+        let result = self.verifier.verify(file, Some(limit));
+        Settled {
+            by_lean: answered(&result),
+            found: result.success,
+        }
+    }
+
     /// How many actions, whatever their arguments, the invariant `name` provably survives.
     #[must_use]
     pub fn symbolic(&self, spec: &LeanSpec, name: &str) -> Settled<u32> {

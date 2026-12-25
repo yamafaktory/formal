@@ -1,6 +1,7 @@
 //! The liveness properties of each thread, for any number of threads.
 
 mod proof;
+mod refute;
 
 use std::sync::OnceLock;
 
@@ -29,7 +30,8 @@ const HELP_MODULE: &str = "FormalHelp";
 
 const HELP_MARK: &str = "formal-helped";
 
-const THREADS: u32 = 3;
+/// How many threads the small instance has.
+pub const THREADS: u32 = 3;
 
 const HELPED_STATES: u32 = 1_000;
 
@@ -93,11 +95,42 @@ pub struct Held {
     pub low: Option<String>,
 }
 
+/// A fair run of the small instance on which a thread waits for good. Only a proof that Lean accepts
+/// makes it count.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Stuck {
+    /// The thread that waits.
+    pub thread: u32,
+    /// The actions to the loop, as Lean prints them.
+    pub before: String,
+    /// The first action of the loop.
+    pub first: String,
+    /// The actions of the loop after the first one.
+    pub rest: String,
+    /// How many actions the loop has.
+    pub length: usize,
+    /// For each thread, a place of the loop where it acts, or where it cannot act (`true`).
+    pub turns: Vec<(u32, bool)>,
+}
+
+impl Stuck {
+    /// The actions that the run repeats, as one list.
+    #[must_use]
+    pub fn forever(&self) -> String {
+        match self.rest.strip_prefix('[') {
+            Some(rest) if self.length > 1 => format!("[{}, {rest}", self.first),
+            _ => format!("[{}]", self.first),
+        }
+    }
+}
+
 /// What the search found, and what a proof must know about the state and the actions.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Helped {
     /// The guesses, the shortest measures first.
     pub found: Vec<Guess>,
+    /// A run on which a thread waits for good, when there is one. Then `found` is empty.
+    pub stuck: Option<Stuck>,
     /// The numbers of the state that stay equal to the number of threads.
     pub fixed: Vec<String>,
     /// The fields that hold a value for each thread.
@@ -327,7 +360,7 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
@@ -358,6 +391,7 @@ mod tests {
         };
         let helped = Helped {
             found: vec![guess.clone()],
+            stuck: None,
             fixed: text(&["s.n"]),
             functions: text(&["pc", "m"]),
             labels: text(&["pc"]),

@@ -1,4 +1,5 @@
 import FormalLearn
+import FormalWalk
 
 namespace FormalHelp
 open Lean Meta Elab Term
@@ -113,8 +114,20 @@ structure Found where
   held : List Held
   deriving ToJson
 
+/-- A fair run on which `thread` waits for good: the actions before the loop, and the loop. For each
+thread, `turns` names a place of the loop where it acts, or where it cannot act (`true`). -/
+structure Stuck where
+  thread : Nat
+  before : String
+  first : String
+  rest : String
+  length : Nat
+  turns : List (Nat × Bool)
+  deriving ToJson
+
 structure Answer where
   found : List Found
+  stuck : Option Stuck
   fixed : List String
   functions : List String
   labels : List String
@@ -150,12 +163,39 @@ private def heldFacts {σ : Type} (words : Words σ) (n : Nat) (sizes : List (St
         some ⟨s!"∀ k : Nat, {low} ≤ k → k < {high} → ∃ u, {together} ∧ {own} = k", some low⟩
       else none
 
+private structure Keyed (σ : Type) where
+  key : List (List Nat)
+  state : σ
+
+private instance {σ : Type} : BEq (Keyed σ) := ⟨fun a b => a.key == b.key⟩
+
+private instance {σ : Type} : Hashable (Keyed σ) := ⟨fun a => hash a.key⟩
+
+private def stuck {σ α : Type} [Repr α] (key : σ → List (List Nat)) (n : Nat) (start : σ)
+    (step : σ → α → σ) (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool)
+    (most : Nat) : Option Stuck :=
+  let us := List.range n
+  let keep := fun s => (⟨key s, s⟩ : Keyed σ)
+  let next := fun (s : Keyed σ) a => keep (step s.state a)
+  us.findSome? fun t => do
+    let (before, loop) ← (FormalLasso.searchFair (keep start) next actions true
+      (us.map fun u => .weak (group u)) (some fun s => p t s.state)
+      (fun s => q t s.state || !p t s.state) most most).1
+    let first :: rest := loop | none
+    let (places, _) := loop.foldl (fun ((places, s) : List (Keyed σ × α) × Keyed σ) a =>
+      (places ++ [(s, a)], next s a)) ([], before.foldl next (keep start))
+    let turns ← us.mapM fun u => places.zipIdx.findSome? fun ((s, a), k) =>
+      if actions.all fun b => !group u b || next s b == s then some (k, true)
+      else if group u a && next s a != s then some (k, false) else none
+    return ⟨t, reprStr before, reprStr first, reprStr rest, loop.length, turns⟩
+
 /-- The pairs of a helper and a measure that meet each condition of `Temporal.leadsTo_of_helper` on
 at most `most` states of an instance with `n` threads, the shortest measures first. -/
-def search {σ α : Type} (words : Words σ) (n : Nat) (start : Nat → σ) (step : σ → α → σ)
+def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat → σ) (step : σ → α → σ)
     (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool) (most : Nat) :
     Answer := Id.run do
   let us := List.range n
+  let listed := actions
   let actions := actions.flatMap fun a =>
     match us.filter (group · a) with
     | [] => [(n, a)]
@@ -183,10 +223,12 @@ def search {σ α : Type} (words : Words σ) (n : Nat) (start : Nat → σ) (ste
   let sizes := words.single.filter fun ((_, f) : String × (σ → Nat)) =>
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
-    ⟨found, sizes.map (·.1), words.functions, words.labels, words.starters⟩
+    ⟨found, none, sizes.map (·.1), words.functions, words.labels, words.starters⟩
   let states : List (Nat × σ × Nat) := (List.range at_).flatMap fun i =>
     (all[i]?).elim [] fun s => (us.filter fun t => p t s && !q t s).map (i, s, ·)
   if states.isEmpty then return answer []
+  if let some found := stuck key n (start n) step listed group p q most then
+    return { answer [] with stuck := some found }
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps : List (σ × Nat × Nat × σ) := moves.toList.flatMap fun (i, u, next) =>
     (all[i]?).elim [] fun s =>

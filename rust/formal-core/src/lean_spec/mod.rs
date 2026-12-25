@@ -70,6 +70,8 @@ pub use helped::{
     Helped,
     Part,
     Served,
+    Stuck,
+    THREADS,
     read_helped,
 };
 use imports::{
