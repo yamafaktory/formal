@@ -191,16 +191,21 @@ impl Machine {
         !self.invariants.is_empty()
     }
 
-    /// What formal adds after the spec: `run`, and one property per invariant.
-    pub(super) fn definitions(&self, namespace: &str) -> String {
+    /// The state after a list of actions.
+    pub(super) fn run(&self, namespace: &str) -> String {
         let noncomputable = if self.computable {
             ""
         } else {
             "noncomputable "
         };
-        let mut lines = vec![format!(
+        format!(
             "{noncomputable}def _root_.{namespace}.run := List.foldl _root_.{namespace}.step _root_.{namespace}.init"
-        )];
+        )
+    }
+
+    /// What formal adds after the spec: `run`, and one property per invariant.
+    pub(super) fn definitions(&self, namespace: &str) -> String {
+        let mut lines = vec![self.run(namespace)];
         lines.extend(self.invariants.iter().map(|invariant| {
             format!(
                 "def _root_.{namespace}.{invariant}.{ALWAYS} : Prop := \
@@ -513,7 +518,8 @@ pub(super) fn machine(
         .iter()
         .filter_map(|(name, end)| stable(name, declaration(code, *end), namespace))
         .collect();
-    if invariants.is_empty() && liveness.is_empty() && reachable.is_empty() && stable.is_empty() {
+    let temporal = liveness.len() + served.len() + reachable.len() + stable.len();
+    if invariants.is_empty() && temporal == 0 {
         return None;
     }
     let types = captured_in_block(declared_type_pattern(), masked, blocks);

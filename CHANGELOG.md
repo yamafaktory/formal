@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.31.0
+
+### Added
+
+- `formal check` can prove that each waiting thread gets its turn when the thread passes through several phases before that. It reads the phases from the states of a small instance. The spec needs no invariant for this search. So it proves alone that the memory of the TLA+ examples answers each request. The locks in `bench/held_out` that stay open need more than this.
+
 ## 3.30.3
 
 ### Fixed
