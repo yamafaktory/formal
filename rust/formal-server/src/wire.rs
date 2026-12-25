@@ -129,9 +129,6 @@ pub struct SessionResponse {
     pub bounded: Vec<BoundOut>,
     /// The invariants a step can break from a state where they hold, so their proofs need stronger ones.
     pub not_inductive: Vec<NotInductiveOut>,
-    /// The properties whose stated measure proved nothing, and why.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub measures: Vec<MeasureOut>,
     /// Invariants that are not inductive one by one, and are kept by every step together.
     pub inductive_together: Vec<String>,
     /// The actions of the machine that change no state the walk reached.
@@ -182,24 +179,6 @@ pub struct NotInductiveOut {
     pub action: String,
     /// The state after the action, where the invariant does not hold.
     pub next: String,
-}
-
-/// A property whose stated measure proved nothing.
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct MeasureOut {
-    /// The property, as `<Namespace>.<name>`.
-    pub id: String,
-    /// Why the measure proved nothing.
-    pub why: String,
-    /// The state of the small instance where it fails, as Lean prints it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    /// The action of the step where it fails, as Lean prints it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<String>,
-    /// The state after the action.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<String>,
 }
 
 /// A property that held on the states the bounded check reached.

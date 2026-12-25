@@ -121,7 +121,7 @@ fn measured(session: &Session, id: &str) -> Option<String> {
             ),
             _ => format!(": at {}", breaks.state),
         },
-        MeasureStop::Unanswered | MeasureStop::Unproved => String::new(),
+        _ => String::new(),
     };
     Some(format!("  stated measure: {stop}{place}"))
 }

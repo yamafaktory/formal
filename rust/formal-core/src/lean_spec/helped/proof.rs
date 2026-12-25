@@ -18,7 +18,7 @@ pub(super) const HELPED: &str = include_str!("../../../lean/Helped.lean");
 
 const ORDERED: &str = "Temporal.lex_lt, Temporal.bit_lt, Temporal.bit_eq, Prod.mk.injEq] at *";
 
-pub(super) fn nested(terms: &[String]) -> String {
+fn nested(terms: &[String]) -> String {
     match terms {
         [] => "()".to_string(),
         [one] => one.clone(),
@@ -93,21 +93,24 @@ impl Proof<'_> {
     /// `grind`.
     fn obligation(&self) -> String {
         let step = format!("simp only [step, {}] at *", self.defined);
-        let split = if self.stated {
+        let guarded = |between: &str| {
             format!(
-                "
-    | ({step} <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> (repeat' split) <;> grind (branches := 40) (instances := 4000))"
+                "({step} <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> {between}grind (branches := 40) (instances := 4000))"
             )
+        };
+        let split = if self.stated {
+            format!("\n    | {}", guarded("(repeat' split) <;> "))
         } else {
             String::new()
         };
         format!(
             "first{split}
-    | ({step} <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> grind (branches := 40) (instances := 4000))
+    | {guarded}
     | ({step}; split at hq <;> grind (branches := 20))
     | ({step}; split <;> grind (branches := 20))
     | ({step}; grind (branches := 20))
-    | grind (branches := 20)"
+    | grind (branches := 20)",
+            guarded = guarded("")
         )
     }
 
@@ -307,14 +310,14 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
         format!("(h : formal_facts {N} s) (hp : {} s)", self.waits)
     }
 
-    fn given(&self) -> String {
+    pub(super) fn given(&self) -> String {
         format!(
             "{{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {}) (a : {})",
             self.state, self.action
         )
     }
 
-    fn lower(&self) -> String {
+    pub(super) fn lower(&self) -> String {
         format!(
             "{} (formal_rank {T} (step s a)) (formal_rank {T} s)",
             self.less

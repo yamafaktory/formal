@@ -163,6 +163,8 @@ pub struct Helped {
     pub labels: Vec<String>,
     /// The actions that take one number, one of which may start the machine.
     pub starters: Vec<String>,
+    /// Each action with the types of its arguments.
+    pub actions: Vec<(String, Vec<String>)>,
     /// The fields that hold one number, over the state `s`.
     pub numbers: Vec<String>,
     /// For each of `labels`, the conditions `s.f t = c` for its constructors.
@@ -237,19 +239,12 @@ impl LeanSpec {
         let Some(measure) = self.measure_of(served) else {
             return String::new();
         };
-        let (helps, helper) = self.part_of(served, "helper").map_or_else(
-            || {
-                let group = renamed(&served.group, &[(HELPER, "u")]);
-                let helps = format!("Temporal.enabled {namespace}.step {group} s");
-                (helps, "none".to_string())
-            },
-            |name| {
-                let helper = format!("(some fun t s u => decide ({name} t s u))");
-                (format!("{name} t s u"), helper)
-            },
+        let helper = self.part_of(served, "helper").map_or_else(
+            || "none".to_string(),
+            |name| format!("(some (\"{name} t s u\", fun t s u => decide ({name} t s u)))"),
         );
         format!(
-            "\n    (some ⟨\"{measure} t s\", formal_terms {measure} {namespace}, fun t s => FormalHelp.Measured.numbers ({measure} t s), \"{helps}\", {helper}⟩)"
+            "\n    (some ⟨\"{measure} t s\", formal_terms {measure} {namespace}, fun t s => FormalHelp.Measured.numbers ({measure} t s), {helper}⟩)"
         )
     }
 
@@ -257,6 +252,16 @@ impl LeanSpec {
     #[must_use]
     pub fn helping(&self, id: &str) -> Option<String> {
         let served = self.served_of(id)?;
+        self.searched(id, served, &self.stated(served))
+    }
+
+    /// The same file without the measure that the spec states.
+    #[must_use]
+    pub fn helping_unstated(&self, id: &str) -> Option<String> {
+        self.searched(id, self.served_of(id)?, "")
+    }
+
+    fn searched(&self, id: &str, served: &Served, stated: &str) -> Option<String> {
         let machine = self.machine.as_ref().filter(|machine| machine.init)?;
         let namespace = &self.namespace;
         let (mut lines, action) = self.instance(Some(THREADS), HELP_MODULE)?;
@@ -272,7 +277,8 @@ impl LeanSpec {
             format!("(fun ({THREAD} : Nat) formal_s => decide ({predicate} formal_s))")
         };
         lines.push(format!(
-            "open {namespace} in\n\
+            "attribute [local instance] FormalFinite.lists\n\
+             open {namespace} in\n\
              #eval IO.println (FormalHelp.report \"{HELP_MARK}\" \"{id}\"\n  \
              (FormalHelp.search (formal_words {namespace}.{} {action}) {THREADS} (fun ({SIZE} : Nat) => {start}) {namespace}.step\n    \
              (formal_samples {action}) (fun ({HELPER} : Nat) formal_a => decide ({group} formal_a))\n    \
@@ -280,7 +286,7 @@ impl LeanSpec {
             machine.state,
             at(waits),
             at(goal),
-            self.stated(served),
+            stated,
         ));
         Some(format!("{}\n", lines.join("\n")))
     }
@@ -458,7 +464,7 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"],"numbers":["s.n"],"phases":[["s.pc t = T.go"]],"terms":null}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"actions":[],"starters":["T.Action.go"],"numbers":["s.n"],"phases":[["s.pc t = T.go"]],"terms":null}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
@@ -484,6 +490,82 @@ mod tests {
             assert_ne!(running, line);
             assert_eq!(read_helped("T.p", &[&running]), None, "{code}");
         }
+    }
+
+    #[test]
+    fn a_step_that_breaks_a_measure_and_its_sums_are_read_without_code() {
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":[],"found":[],"functions":[],"labels":[],"actions":[],"starters":[],"numbers":[],"phases":[],"breaks":{"condition":"the measure stays","thread":1,"state":"STATE","action":null,"next":null,"before":[2,1],"after":[]},"terms":{"sums":[["SUM","s.n"]],"uses":["T.left"]}}"#;
+        let written = |state: &str, sum: &str| line.replace("STATE", state).replace("SUM", sum);
+        let found = read_helped("T.p", &[&written("{ n := 3 }", "fun u => T.left u")]);
+        let found = found.expect("an answer");
+        let breaks = found.breaks.expect("a step");
+        assert_eq!((breaks.thread, breaks.before), (1, vec![2, 1]));
+        assert_eq!(found.terms.expect("the sums").uses, ["T.left"]);
+        let code = "(by run_tac f)";
+        assert_eq!(read_helped("T.p", &[&written(code, "s.n")]), None);
+        assert_eq!(read_helped("T.p", &[&written("{ n := 3 }", code)]), None);
+    }
+
+    #[test]
+    fn a_proof_from_a_stated_measure_covers_each_action() {
+        let spec = parse(include_str!(
+            "../../../../../tests/fixtures/machines/WorkLog.lean"
+        ))
+        .expect("it parses");
+        let text = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let action = |name: &str, types: &[&str]| (format!("WorkLog.Action.{name}"), text(types));
+        let part = Part {
+            text: "(WorkLog.finishes.measure t s)".to_string(),
+            own: false,
+        };
+        let guess = Guess {
+            helper: Vec::new(),
+            node: None,
+            measure: vec![part],
+            held: Vec::new(),
+        };
+        let helped = Helped {
+            found: vec![guess.clone()],
+            facts: Vec::new(),
+            stuck: None,
+            breaks: None,
+            waits: None,
+            fixed: text(&["s.n"]),
+            functions: text(&["pc"]),
+            labels: text(&["pc"]),
+            starters: text(&["WorkLog.Action.start"]),
+            actions: vec![
+                action("start", &["Nat"]),
+                action("rush", &["Nat", "Nat"]),
+                action("rest", &[]),
+            ],
+            numbers: text(&["s.n"]),
+            phases: vec![text(&["s.pc t = WorkLog.Phase.ready"])],
+            terms: Some(Terms {
+                sums: vec![(
+                    "fun u => WorkLog.left (s.pc u)".to_string(),
+                    "s.n".to_string(),
+                )],
+                uses: text(&["WorkLog.left", "WorkLog.State.pc", "WorkLog.State.log"]),
+            }),
+        };
+        let written =
+            |helped: &Helped| spec.helped_proof("WorkLog.finishes", helped, &guess, &[], &[]);
+        let proof = written(&helped).expect("a proof");
+        assert_eq!(screened(&proof), None);
+        assert_eq!(proof.matches("theorem formal_falls_").count(), 3);
+        for text in [
+            "(step s (WorkLog.Action.rush i b0))",
+            "(step s (WorkLog.Action.rest))",
+            "congrArg State.log hs",
+        ] {
+            assert!(proof.contains(text), "{text}\n{proof}");
+        }
+        let flat = Helped {
+            phases: Vec::new(),
+            ..helped
+        };
+        assert_eq!(written(&flat), None);
     }
 
     #[test]
@@ -516,6 +598,7 @@ mod tests {
             functions: text(&["pc", "m"]),
             labels: text(&["pc"]),
             starters: text(&["Ticket.Action.start"]),
+            actions: Vec::new(),
             numbers: Vec::new(),
             phases: Vec::new(),
             terms: None,
@@ -607,6 +690,7 @@ mod tests {
             functions: Vec::new(),
             labels: Vec::new(),
             starters: vec!["Ticket.Action.start".to_string()],
+            actions: Vec::new(),
             numbers: Vec::new(),
             phases: Vec::new(),
             terms: None,
@@ -644,6 +728,7 @@ mod tests {
                 functions: text(&["pc", "m"]),
                 labels: text(&["pc"]),
                 starters: text(&["Ticket.Action.start"]),
+                actions: Vec::new(),
                 numbers: Vec::new(),
                 phases: Vec::new(),
                 terms: None,

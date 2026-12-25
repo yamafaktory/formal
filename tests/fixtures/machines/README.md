@@ -73,6 +73,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `WantPhases` | none. A thread waits on a flag that it clears on the way. The invariant links the flag to the phase, and a second flag never changes | formal's own |
 | `TicketMeasure` | none. It is `Ticket` with a stated measure, a stated helper and the fact that the proof needs | formal's own, from the stated measure |
 | `WorkOnce` | none. Each thread works once. The stated measure is a sum over all threads and holds no `if` | formal's own, from the stated measure |
+| `WorkLog` | none. It is `WorkOnce` with a log that the measure counts, an action with two arguments, one without any, and a guard that uses a function of the measure | formal's own, from the stated measure |
 | `KState` | none. Dijkstra's ring from a start with one privilege, and each node gets the privilege | after the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham below. The same file is in `bench/held_out/` |
 | `KStateRing` | none. The same ring. Two of its invariants are the facts that the proof needs, and one action has no condition | `KState` in `bench/held_out/`, with formal's own two invariants, one more field and one more action |
 | `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |
@@ -141,6 +142,10 @@ Papers:
 - Raz Lotan, Neta Elad, Oded Padon and Sharon Shoham, "Verifying First-Order Temporal
   Properties of Infinite-State Systems via Timers and Rankings",
   https://arxiv.org/abs/2601.13325. `MutexRing` follows its Appendix C.
+- Jingyu Ke, Boxuan Liang, Jingyang Li and Guoqiang Li, "Vigil: Scalable Deductive Liveness Verification for RTL",
+  https://arxiv.org/abs/2612.16181. As there, a stated measure that fails comes back with the step that breaks it.
+- Lara Bargmann and Heike Wehrheim, "Towards Proving Liveness on Weak Memory", https://arxiv.org/abs/2602.19609. Its
+  rule for any number of threads also takes a stated ranking. `TicketMeasure` states one for the same lock.
 - Pascal Berrang, Mirco Giacobbe, Jacob Swales and Xiao Yang, "Zero-Knowledge Model
   Checking", https://arxiv.org/abs/2605.00487, and Jianan Yao, Runzhou Tao, Ronghui Gu and
   Jason Nieh, "Mostly Automated Verification of Liveness Properties for Distributed Protocols

@@ -393,3 +393,34 @@ fn a_session_says_why_a_stated_measure_proves_nothing() {
     assert_eq!(breaks.condition, "the measure stays");
     assert_eq!(breaks.action.as_deref(), Some("WorkOnce.Action.begin 0"));
 }
+
+#[test]
+fn a_measure_that_no_search_can_read_hides_no_refutation() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/MutexRingStuck.lean");
+    let machine = fs::read_to_string(machine).expect("the spec");
+    let end = "end MutexRingStuck";
+    let stated = "def served.measure (_ : Nat) (s : State) : Int := s.n\n\n";
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("MutexRingStuck.lean");
+    fs::write(&path, machine.replace(end, &format!("{stated}{end}"))).expect("written");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let session = Sessions::default()
+        .open_spec(&runner, &cache, load(&path))
+        .expect("Lean accepts the spec");
+    let mut session = session.lock().expect("a fresh session");
+    let id = "MutexRingStuck.served".to_string();
+    session.prove(&checker, &cache, std::slice::from_ref(&id));
+    let refuted: Vec<&String> = session.refuted.iter().map(|found| &found.id).collect();
+    assert_eq!(refuted, [&id]);
+    let stops: Vec<_> = session
+        .measures
+        .iter()
+        .map(|measure| &measure.stop)
+        .collect();
+    assert_eq!(stops, [&MeasureStop::Unanswered]);
+}

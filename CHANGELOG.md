@@ -6,8 +6,8 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- A spec can state the measure of a property that says that each thread is served, as `<property>.measure`, and the thread that lowers it as `<property>.helper`. **formal** then writes the proof for any number of threads, and Lean checks it. The README shows an example. With such a measure and nine invariants, **formal** proves that Szymanski's lock serves each waiting thread.
-- `formal check` prints `stated measure:` when a stated measure proves nothing. It names the step that breaks the measure on 3 threads, or says that Lean accepted no proof. The HTTP server returns the same under `measures`, and leaves the field out when it is empty.
+- A spec can state the measure of a property that says that each thread is served, as `<property>.measure`, and the thread that lowers it as `<property>.helper`. **formal** then writes the proof for any number of threads, and Lean checks it. The README shows an example. With such a measure and ten invariants, **formal** proves that Szymanski's lock serves each waiting thread. With a measure alone, it proves that each transaction of the TLA+ example `Snapshot` ends.
+- `formal check` prints `stated measure:` when a stated measure proves nothing. It names the step that breaks the measure on 3 threads, or says why no proof came out.
 
 ### Fixed
 

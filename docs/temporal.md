@@ -95,13 +95,16 @@ Each spec predicate stays folded in `formal_one` and `formal_some` first, becaus
 
 A spec can state the measure as `<property>.measure`, and the helper as `<property>.helper` (`LeanSpec::stated`). The search then guesses
 nothing. `breaking` in `FormalHelp.lean` checks the three conditions above on the small instance and returns the first state or step
-that breaks one (`Breaks`). `Session::measures` keeps it, or says that the search gave no answer or that Lean accepted no proof
-(`MeasureStop`). A stated measure that breaks gets no proof attempt.
+that breaks one (`Breaks`). `Session::measures` keeps it, or another reason why no proof came out
+(`MeasureStop`). A stated measure that breaks gets no proof attempt. The search merges states that agree on the fields it knows. A stated
+measure can read any field, so `breaking` runs on a graph of its own, whose states differ when they print differently. When a file with the measure
+gives no answer, the search runs again without it (`helping_unstated`), so that a malformed measure hides no refutation.
 
 With a stated helper, the proof is the one described above. Without one, each step that changes the state must lower the measure, so the
 helper is each thread that can act. `lean_spec/helped/falling.rs` writes that proof:
-- `formal_falls_k` says that the action `k` lowers the measure. For each sum over the threads (`Temporal.total`), `Temporal.total_change` compares
-  the sums before and after, because only the acting thread changes. `formal_terms` reads these sums from the text of the measure.
+- `formal_falls_k` says that the action `k` lowers the measure, whatever arguments it takes. For each sum over the threads (`Temporal.total`),
+  `Temporal.total_change` says that it gets smaller with the number of the acting thread. `Temporal.total_balance` gives the exact change, and
+  `grind` gets it only when the rest fails, because it doubles the time. `formal_terms` reads these sums from the text of the measure.
 - `formal_some` says that some thread can move. It assumes that none can, and rules out each phase from the lowest thread in it
   (`Temporal.least_or_none`), in `ROUNDS` rounds.
 

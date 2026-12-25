@@ -83,13 +83,33 @@ theorem atHelper_eq {c : Nat → Prop} {f : Nat → Nat} {u : Nat} (h : c u)
   unfold atHelper
   rw [dif_pos some, one _ (Classical.choose_spec some)]
 
+theorem total_balance {f g : Nat → Nat} {i m n : Nat} (size : m = n) (hi : i ≤ n)
+    (same : ∀ u, u ≠ i → g u = f u) : total g m + f i = total f n + g i := by
+  subst size
+  induction m with
+  | zero =>
+    have e : i = 0 := by omega
+    subst e
+    exact Nat.add_comm _ _
+  | succ m ih =>
+    simp only [total]
+    by_cases e : i = m + 1
+    · subst e
+      have low : ∀ k, k ≤ m → total g k = total f k := by
+        intro k
+        induction k with
+        | zero => intro _; exact same 0 (by omega)
+        | succ k ih => intro le; simp only [total]; rw [ih (by omega), same (k + 1) (by omega)]
+      rw [low m (Nat.le_refl m)]
+      omega
+    · have rest := ih (by omega)
+      rw [same (m + 1) (fun h => e h.symm)]
+      omega
+
 theorem total_change {f g : Nat → Nat} {i m n : Nat} (size : m = n) (hi : i ≤ n)
     (same : ∀ u, u ≠ i → g u = f u) (less : g i < f i) : total g m < total f n := by
-  subst size
-  refine total_lt (i := i) (fun u => ?_) less hi
-  by_cases e : u = i
-  · subst e; exact Nat.le_of_lt less
-  · exact Nat.le_of_eq (same u e)
+  have balance := total_balance size hi same
+  omega
 
 theorem least_or_none (c : Nat → Prop) :
     (∀ u, ¬ c u) ∨ ∃ i, c i ∧ ∀ j, j < i → ¬ c j :=

@@ -333,14 +333,25 @@ impl Session {
                 continue;
             };
             let key = versioned(spec, "helped", &file);
-            let helped: Option<Helped> =
-                remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT));
-            let Some(helped) = helped else {
+            let search = |key: &str, file: &str| -> Option<Helped> {
+                remembered(cache, key, || checker.helped(file, id, HELPED_LIMIT))
+            };
+            let Some(helped) = search(&key, &file) else {
                 stops(id, MeasureStop::Unanswered);
+                if spec.states_measure(id)
+                    && let Some(file) = spec.helping_unstated(id)
+                    && let Some(helped) = search(&versioned(spec, "helped", &file), &file)
+                    && let Some(stuck) = &helped.stuck
+                {
+                    refuted.extend(unserved(checker, cache, spec, id, stuck));
+                }
                 continue;
             };
             if let Some(stuck) = &helped.stuck {
-                refuted.extend(unserved(checker, cache, spec, id, stuck));
+                match unserved(checker, cache, spec, id, stuck) {
+                    Some(run) => refuted.push(run),
+                    None => stops(id, MeasureStop::Rejected),
+                }
             } else if let Some(breaks) = helped.breaks {
                 stops(id, MeasureStop::Breaks(breaks));
             } else if helped.found.is_empty() {
@@ -392,8 +403,10 @@ impl Session {
             })
             .collect();
         let proved = on_lanes(checker, cache, spec, &waiting);
-        for (id, _) in &waiting {
-            if proved.iter().all(|outcome| outcome.id != *id) {
+        for (id, attempts) in &waiting {
+            if attempts.is_empty() {
+                stops(id, MeasureStop::Unwritten);
+            } else if proved.iter().all(|outcome| outcome.id != *id) {
                 stops(id, MeasureStop::Unproved);
             }
         }

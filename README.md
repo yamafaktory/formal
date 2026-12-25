@@ -1111,12 +1111,14 @@ def finishes.measure (_ : Thread) (s : State) : Nat :=
 A measure takes the waiting thread and the state. It is a `Nat` or a tuple of them, and in a tuple the first number counts most. Each step
 that changes the state must lower it while the thread waits. When some steps leave it equal, also state the thread that lowers it, as
 `<property>.helper (t : Thread) (s : State) (u : Thread) : Prop`. Facts that the proof needs are normal invariants of the spec.
+Without a helper, a field of the state must give each thread a phase from an enumeration.
 
 **formal** first tries the measure on the instance with 3 threads. When a step breaks it, `formal check` prints that step, with the
 state and the numbers before and after. Otherwise it writes the proof for any number of threads, and Lean checks it. When Lean
 accepts no proof, the property stays open and `formal check` says so. The measure itself proves nothing and needs no trust.
-From such a measure and nine invariants, **formal** proves that
-[Szymanski's lock](bench/held_out/stated/SzymanskiFlag.lean) serves each waiting thread, in about two minutes.
+From such a measure and ten invariants, **formal** proves that
+[Szymanski's lock](bench/held_out/stated/SzymanskiFlag.lean) serves each waiting thread, in about two minutes. For the
+[transactions of a TLA+ example](bench/held_out/stated/Snapshot.lean) it needs the measure only.
 
 The same instance can also refute such a property. **formal** looks for a run on which each thread acts when it can, but one thread waits
 forever. It prints the run only when Lean proves that the run refutes the property.

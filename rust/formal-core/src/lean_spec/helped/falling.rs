@@ -17,22 +17,56 @@ use super::{
 /// How often the proof goes through the phases to rule out those in which some thread can move.
 const ROUNDS: usize = 3;
 
-fn after(action: &str) -> String {
-    format!("(step s ({action} i))")
+/// Whether a thread acts: an action then takes its number first.
+fn acts(types: &[String]) -> bool {
+    types.first().is_some_and(|kind| kind == "Nat")
 }
 
-/// Each sum of the measure gets smaller when the number of the thread that acts does.
+/// The arguments of an action, without the thread that acts, each as a name and its type.
+fn others(types: &[String]) -> Vec<(String, &String)> {
+    let named = |(at, kind)| (format!("b{at}"), kind);
+    let skipped = usize::from(acts(types));
+    types.iter().skip(skipped).enumerate().map(named).collect()
+}
+
+/// `action` of the thread `thread`, when one acts, with the names of its other arguments.
+fn taken(action: &str, types: &[String], thread: &str) -> String {
+    let thread = if acts(types) {
+        format!(" {thread}")
+    } else {
+        String::new()
+    };
+    let others = others(types);
+    let names = others.iter().map(|(name, _)| format!(" {name}"));
+    format!("({action}{thread}{})", names.collect::<Vec<_>>().concat())
+}
+
+fn bound(others: &[(String, &String)]) -> String {
+    let binders = others
+        .iter()
+        .map(|(name, kind)| format!(" ({name} : {kind})"));
+    binders.collect::<Vec<_>>().concat()
+}
+
+/// Each sum of the measure changes only by the number of the thread that acts: how it gets smaller
+/// (`p0`), and the exact change (`e0`), which costs `grind` more time.
 fn sums(terms: &Terms) -> String {
     each(&terms.sums, |at, (function, size)| {
         let next = |text: &str| renamed(text, &[("s", "formal_next"), ("t", T)]);
         let now = |text: &str| renamed(text, &[("t", T)]);
         let (before, after) = (now(function), next(function));
+        let (size, sized) = (now(size), next(size));
+        let old = format!("Temporal.total ({before}) ({size})");
+        let new = format!("Temporal.total ({after}) ({sized})");
+        let given = format!(
+            "(i := i) (f := {before}) (g := {after}) (by rw [hs]) (by grind) (fun u e => by rw [hs]; simp [e])"
+        );
         format!(
-            "\n       have p{at} : ({after}) i < ({before}) i →
-       Temporal.total ({after}) ({}) < Temporal.total ({before}) ({}) :=
-     Temporal.total_change (i := i) (f := {before}) (g := {after}) (by rw [hs]) (by grind) (fun u e => by rw [hs]; simp [e])",
-            next(size),
-            now(size),
+            "
+       have p{at} : ({after}) i < ({before}) i → {new} < {old} :=
+         Temporal.total_change {given}
+       have e{at} : {new} + ({before}) i = {old} + ({after}) i :=
+         Temporal.total_balance {given}"
         )
     })
     .concat()
@@ -64,8 +98,9 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
         )
     }
 
-    /// The fields of the state after the step, each as an equation.
-    fn fields(&self) -> String {
+    /// The fields of the state after the step, each as an equation: those that hold a number or a
+    /// value for each thread, and the others that the measure uses.
+    fn fields(&self, terms: &Terms) -> String {
         let functions = each(&self.helped.functions, |at, field| {
             format!(
                 "\n       have f{at} := fun u => congrFun (congrArg {}.{field} hs) u",
@@ -78,11 +113,27 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
                 self.state
             )
         });
-        functions.concat() + &numbers.concat()
+        let known = |field: &str| {
+            self.helped.functions.iter().any(|name| name == field)
+                || self.helped.numbers.contains(&format!("s.{field}"))
+        };
+        let state = format!("{}.{}.", self.namespace, self.state);
+        let used = terms.uses.iter().filter_map(|name| {
+            let field = name.strip_prefix(&state)?;
+            (!known(field)).then_some(field)
+        });
+        let used: Vec<String> = used
+            .enumerate()
+            .map(|(at, field)| format!("\n       have o{at} := congrArg {}.{field} hs", self.state))
+            .collect();
+        functions.concat() + &numbers.concat() + &used.concat()
     }
 
-    fn falls(&self, at: usize, action: &str, terms: &Terms) -> String {
-        let next = after(action);
+    fn falls(&self, at: usize, (action, types): &(String, Vec<String>), terms: &Terms) -> String {
+        let others = others(types);
+        let next = format!("(step s {})", taken(action, types, "i"));
+        let binders = bound(&others);
+        let acting = if acts(types) { " (i : Nat)" } else { "" };
         let goal = &self.served.goal;
         let left = usize::from(!self.helped.fixed.is_empty());
         let known: Vec<String> = (left..self.facts.len())
@@ -95,19 +146,31 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
             .collect::<Vec<_>>()
             .concat();
         let changes = numbered("f", functions, " ");
-        let summed = numbered("p", terms.sums.len(), " ");
-        let clear = if summed.is_empty() {
-            String::new()
-        } else {
-            format!("clear {summed}; ")
+        let summed = if acts(types) { terms.sums.len() } else { 0 };
+        let falling = numbered("p", summed, " ");
+        let exact = numbered("e", summed, " ");
+        let without = |names: &str| {
+            if summed == 0 {
+                String::new()
+            } else {
+                format!("clear {names}; ")
+            }
         };
-        let phase = self.helped.labels.first().map_or_else(String::new, |field| {
-            format!(
-                "\n         | (exfalso; {clear}cases c : s.{field} {T} <;> grind (splits := 20))"
-            )
-        });
+        let phase = self
+            .helped
+            .labels
+            .first()
+            .map_or_else(String::new, |field| {
+                format!(
+                    "\n         | (exfalso; {}cases c : s.{field} {T} <;> grind (splits := 20))",
+                    without(&format!("{falling} {exact}"))
+                )
+            });
+        let by = format!("grind (splits := 10) [{}]", self.folded);
+        let first = format!("({}{by})", without(&exact));
+        let last = format!("({}{by})", without(&falling));
         format!(
-            "theorem formal_falls_{at} {{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {}) (i : Nat) {}
+            "theorem formal_falls_{at} {{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {}){acting}{binders} {}
     (hq : ¬ {goal} {next}) (ne : {next} ≠ s) :
     {waits} {next} ∧ {} (formal_rank {T} {next}) (formal_rank {T} s) := by
   have formal_size := h0
@@ -115,24 +178,24 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
   obtain ⟨formal_next, hs⟩ : ∃ s', s' = {next} := ⟨_, rfl⟩
   rw [← hs] at hq ne ⊢
   simp only [step] at hs
-  split at hs <;> first
+  (try split at hs) <;> first
     | exact absurd hs ne
     | (exfalso; omega)
-    | (rename_i g{}{}
+    | ((try rename_i g){}{}
        (try dsimp only at *)
        clear hs ne
-       refine ⟨by {waiting}clear {known} {summed} {changes}; first | (clear g; grind) | grind, ?_⟩
+       refine ⟨by {waiting}clear {known} {falling} {exact} {changes}; first | (clear g; grind) | grind, ?_⟩
        simp only [formal_rank, {}] at *
        (repeat' split) <;> (try simp only [Temporal.lex_lt]) <;> first
-         | grind (splits := 10) [{}]{phase})",
+         | {first}{phase}
+         | {last})",
             self.state,
             self.holds(),
             self.less,
             self.opened(),
-            sums(terms),
-            self.fields(),
+            if acts(types) { sums(terms) } else { String::new() },
+            self.fields(terms),
             self.defined,
-            self.folded,
             waits = self.waits,
         )
     }
@@ -141,17 +204,38 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
     /// and rules out the phases of the threads one by one, from the lowest thread in each of them.
     fn moves(&self, field: &str, phases: &[String]) -> String {
         let group = renamed(&self.served.group, &[(U, "u")]);
-        let idle = each(&self.helped.starters, |at, action| {
+        let idle = each(&self.helped.actions, |at, (action, types)| {
+            let others = others(types);
+            let action = taken(action, types, "u");
+            let binders = bound(&others);
+            let every = if others.is_empty() {
+                String::new()
+            } else {
+                format!("∀{binders}, ")
+            };
+            let names = others.iter().map(|(name, _)| format!(" {name}"));
+            let names = names.collect::<Vec<_>>().concat();
+            let (open, given): (Vec<String>, Vec<String>) = others
+                .iter()
+                .map(|(name, kind)| {
+                    if kind.starts_with("List ") {
+                        (String::new(), " [default]".to_string())
+                    } else {
+                        (format!(" {name}"), format!(" {name}"))
+                    }
+                })
+                .unzip();
+            let (open, given) = (open.concat(), given.concat());
             format!(
                 "
   first
-    | (have q{at} : ∀ u, u < {N} → step s ({action} u) = s := by
-         intro u hu
-         refine idle u hu ({action} u) ?_
+    | (have q{at} : ∀ u, u < {N} → {every}step s {action} = s := by
+         intro u hu{names}
+         refine idle u hu {action} ?_
          simp [{defined}]
          done
        simp only [step, ite_eq_right_iff] at q{at}
-       replace q{at} := fun u hu g => congrFun (congrArg {}.{field} (q{at} u hu g)) u
+       replace q{at} := fun u hu{open} g => congrFun (congrArg {}.{field} (q{at} u hu{given} g)) u
        simp only [if_true] at q{at})
     | skip",
                 self.state,
@@ -160,9 +244,9 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
         });
         let any: Vec<String> = phases
             .iter()
-            .rev()
             .map(|phase| renamed(phase, &[("t", "u")]))
             .collect();
+        let folded = &self.folded;
         let round = any
             .iter()
             .map(|phase| {
@@ -174,7 +258,7 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
          · exact no
          · exfalso
            (try dsimp only at hi low)
-           grind (splits := 20)
+           grind (splits := 20) [{folded}]
        simp only [r, false_or, or_false] at every
        clear r)
     | skip"
@@ -199,7 +283,7 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
   revert hp{round}
   intro hp
   have formal_waiting := every {T}
-  grind (splits := 20)",
+  grind (splits := 20) [{folded}]",
             self.state,
             self.holds(),
             idle.concat(),
@@ -209,19 +293,24 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
     }
 
     /// Each step that changes the state lowers the measure, from the theorem of its action.
-    fn stepped(&self, actions: usize) -> String {
-        let Self { waits, less, .. } = self;
+    fn stepped(&self, actions: &[(String, Vec<String>)]) -> String {
+        let waits = &self.waits;
         let goal = &self.served.goal;
-        let each_action = (0..actions)
-            .map(|at| format!("\n    | exact formal_falls_{at} h0 s _ h hp hq ne"))
+        let each_action = actions
+            .iter()
+            .map(|(_, types)| types.len())
+            .enumerate()
+            .map(|(at, others)| {
+                format!(
+                    "\n    | exact formal_falls_{at} h0 s{} h hp hq ne",
+                    " _".repeat(others)
+                )
+            })
             .collect::<Vec<_>>()
             .concat();
-        let given = format!(
-            "{{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {}) (a : {})",
-            self.state, self.action
-        );
+        let given = self.given();
         let holds = self.holds();
-        let lower = format!("{less} (formal_rank {T} (step s a)) (formal_rank {T} s)");
+        let lower = self.lower();
         let next = format!("(h' : formal_facts {N} (step s a))");
         format!(
             "theorem formal_lowers {given} {holds} (hq : ¬ {goal} (step s a)) (ne : step s a ≠ s) :
@@ -249,12 +338,8 @@ theorem formal_helps {given} ({U} : Nat) {holds} {next} (_ : formal_helper {T} s
     pub(super) fn falling(&self, id: &str, measure: &str) -> Option<String> {
         let terms = self.helped.terms.as_ref()?;
         let field = self.helped.labels.first()?;
-        let phases = self.helped.phases.iter().find(|phases| {
-            phases
-                .iter()
-                .all(|phase| phase.starts_with(&format!("s.{field} t = ")))
-        })?;
-        let actions = &self.helped.starters;
+        let phases = self.helped.phases.first()?;
+        let actions = &self.helped.actions;
         let falls = each(actions, |at, action| self.falls(at, action, terms));
         let namespace = self.namespace;
         let parts = [
@@ -262,7 +347,7 @@ theorem formal_helps {given} ({U} : Nat) {holds} {next} (_ : formal_helper {T} s
             self.reached(),
             falls.join("\n"),
             self.moves(field, phases),
-            self.stepped(actions.len()),
+            self.stepped(actions),
             self.whole(id),
         ];
         Some(format!(

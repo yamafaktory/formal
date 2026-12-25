@@ -138,3 +138,15 @@ Sources:
 - `InternalMemory`, `Snapshot` and `Boulanger` come from
   [tlaplus/Examples](https://github.com/tlaplus/Examples/tree/59fd4c8af32d7e4d6787a5547a8955a0e0aa893e/specifications), under
   `SpecifyingSystems/Liveness`, `KeyValueStore` and `Bakery-Boulangerie`. [`LICENSE`](LICENSE) holds their license.
+
+## Two of them with a stated measure
+
+`stated/` holds two of these models with a measure for `served`, which Claude wrote. **formal** 3.32.0 then writes the proof for any number of
+threads. Each result is one `formal check` with an empty cache, on the same laptop.
+
+| Model | What the spec adds | `served` | Time |
+|---|---|---|---|
+| [`SzymanskiFlag`](stated/SzymanskiFlag.lean) | a measure and nine invariants | proved | 110 s |
+| [`Snapshot`](stated/Snapshot.lean) | a measure | proved | 39 s |
+
+No test runs them, because the first one takes too long. Run both again with `formal check` before you change this table or `lean_spec/helped/`.
