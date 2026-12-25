@@ -381,8 +381,9 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
             "{found}\n  by_cases hw' : formal_helper {T} (step s a) w\n  \
              · have one := fun v hv => formal_one h0 s v w h hv hw\n    \
              have one' := fun v hv => formal_one h0 (step s a) v w h' hv hw'\n    \
-             clear h'\n    {known}\n    {}\n    cases a <;> {obligation}\n  \
+             clear h'\n    {}\n    {}\n    cases a <;> {obligation}\n  \
              · have less := formal_passes h0 s a w h hp h' hw hw' hq\n    {passed}",
+            known.replace('\n', "\n  "),
             self.at_helper(),
         )
     }
