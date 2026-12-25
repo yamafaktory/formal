@@ -226,8 +226,11 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   ones **formal** proves alone. An agent wrote the two proofs in its `proofs/`, and `spec_sessions` checks them. Run each one again with
   `formal check` before you change that table.
 - `bench/held_out/` holds models that were chosen before any run, to see what a change to the learner or to the search for a measure does elsewhere. Run each one
-  again with `formal check` before you change its table. For a new test on unknown models, choose new ones. An agent wrote the two proofs in its `proofs/`, and
+  again with `formal check` before you change its table. For a new test on unknown models, choose new ones. An agent wrote the proofs in its `proofs/`, and
   `spec_sessions` checks them.
+- `docs/proofs.md` lists the proofs of the three folders above, from the record `bench/proofs.json`. After a change to a model, to a proof
+  file or to what **formal** proves alone, run `uv run bench/proofs.py --only <Model>`. It checks the model and writes both files.
+  `formal-cli/tests/proofs_page.rs` holds the page and the website to the record.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
 - `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py` tests the scripts.

@@ -110,6 +110,7 @@ What stops it, found after the test:
   of one number for each thread. For a thread at the door or one step past it, the bit says whether another thread is in one of the last four
   phases. For a thread in the waiting room, it says whether no thread has flag 4 yet. The phase and the bit together pick the table that
   gives the numbers. The proof needs seven facts about the lock.
+- [The next section](#the-seven-other-locks-proved-by-an-agent) proves the locks of this table that stay open, and two of the table before it.
 
 How the models were made:
 
@@ -138,6 +139,35 @@ Sources:
 - `InternalMemory`, `Snapshot` and `Boulanger` come from
   [tlaplus/Examples](https://github.com/tlaplus/Examples/tree/59fd4c8af32d7e4d6787a5547a8955a0e0aa893e/specifications), under
   `SpecifyingSystems/Liveness`, `KeyValueStore` and `Bakery-Boulangerie`. [`LICENSE`](LICENSE) holds their license.
+
+## The seven other locks, proved by an agent
+
+**formal** proves none of these seven locks alone. Claude wrote the proofs that each waiting thread enters, for any number of threads, and
+**formal** checks them. Each proof is about the model as it stood before. It names a measure that no step raises, and a helper: a thread that
+can move and lowers the measure when it does. The last column is one `formal check` of both properties with an empty cache, on the same
+laptop, and `bench/proofs.py` records it.
+
+| Model | What the measure counts | Time |
+|---|---|---|
+{rows}
+
+- Claude also wrote the proofs that one thread enters at a time for `Bakery`, `Clh` and `LamportThreeBit`. **formal** proves that alone for the
+  four others.
+- In `LamportThreeBit` the first thread of the paper is the lowest one that takes part and has the same bit as the highest one that takes
+  part. The whole measure rests on this. The proof shows it as `first_of_star` and `star_of_first`.
+- Each measure adds up one number for each thread. A step may change the numbers of several threads at once, as long as the sum falls.
+  `lean_spec/helped/falling.rs` does not search for such a step yet.
+- No paper was found that proves one of these seven with a proof assistant. The search covered arXiv on 2026-12-25. The nearest ones:
+  Colvin and others prove in Isabelle/HOL that the CLH lock of seL4 is correct, and leave
+  open that each thread enters. Van Glabbeek, Luttik and Spronck check locks
+  with a model checker, for a fixed number of threads.
+
+Sources:
+
+- Robert J. Colvin, Ian J. Hayes, Scott Heiner, Peter Höfner, Larissa Meinicke and Roger C. Su, "Practical Rely/Guarantee Verification of an
+  Efficient Lock for seL4 on Multicore Architectures", https://arxiv.org/abs/2407.20559
+- Rob van Glabbeek, Bas Luttik and Myrthe Spronck, "Just Verification of Mutual Exclusion Algorithms with (Non-)Blocking and (Non-)Atomic
+  Registers", https://arxiv.org/abs/2604.01269
 
 ## Two of them with a stated measure
 

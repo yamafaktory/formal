@@ -353,7 +353,22 @@ end Live</code></pre>
       <li><strong>8 of 8</strong> safety properties of etcd’s full Raft, proved by an agent with <b>formal</b>.</li>
       <li><strong>6 of 6</strong> safety properties of HashiCorp’s full Raft, proved by an agent with <b>formal</b>.</li>
       <li><strong>24 of 24</strong> properties of ten smaller <a href="https://github.com/yamafaktory/formal/blob/main/bench/protocols/README.md">specifications of TLAPS-Bench</a>: 11 alone, 13 by an agent.</li>
+      <li><strong>9 locks</strong> that serve each waiting thread, for any number of threads. Lamport’s bakery, Knuth’s lock and the CLH lock are among them. All nine are <a href="https://github.com/yamafaktory/formal/blob/main/bench/held_out/README.md">proved by an agent</a> with <b>formal</b>.</li>
     </ul>
+    <h3>All proofs</h3>
+    <div class="scroll">
+      <table class="results" role="table">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader">Models</th><th role="columnheader"><b>formal</b> alone</th><th role="columnheader">An agent with <b>formal</b></th></tr></thead>
+        <tbody role="rowgroup">
+          <!-- proofs -->
+          <tr role="row"><td role="cell">Locks and other models from outside</td><td role="cell" data-l="formal alone"><span>17</span></td><td role="cell" data-l="An agent with formal"><span>12</span></td></tr>
+          <tr role="row"><td role="cell">TLAPS-Bench</td><td role="cell" data-l="formal alone"><span>21</span></td><td role="cell" data-l="An agent with formal"><span>36</span></td></tr>
+          <tr role="row"><td role="cell">IC3Syn</td><td role="cell" data-l="formal alone"><span>35</span></td><td role="cell" data-l="An agent with formal"><span>2</span></td></tr>
+          <!-- end of proofs -->
+        </tbody>
+      </table>
+    </div>
+    <p class="note">The table counts properties. <a href="https://github.com/yamafaktory/formal/blob/main/docs/proofs.md">The page of all proofs</a> names each one, who wrote its proof and how long the check takes. <b>formal</b> trusts no solver: Lean’s kernel checks every proof, and a second kernel replays the ones your agent writes.</p>
     <h3>Large specifications, with an agent</h3>
     <div class="scroll">
       <table class="results" role="table">
