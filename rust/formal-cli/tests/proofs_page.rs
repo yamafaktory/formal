@@ -38,6 +38,24 @@ fn said(entry: &Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
+fn seconds<'a>(entry: &'a Value, said: &str) -> &'a Value {
+    match said {
+        "formal" => entry.get("alone").unwrap_or(&entry["seconds"]),
+        _ => &entry["seconds"],
+    }
+}
+
+fn proved_in(proof: &str, model: &str) -> Vec<String> {
+    proof
+        .lines()
+        .filter_map(|line| line.strip_prefix("theorem "))
+        .filter_map(|line| line.split_whitespace().next()?.strip_suffix(".holds"))
+        .map(|name| name.trim_start_matches("_root_."))
+        .map(|name| name.strip_prefix(&format!("{model}.")).unwrap_or(name))
+        .map(|name| format!("{model}.{name}"))
+        .collect()
+}
+
 fn rows(page: &str, model: &str) -> Vec<String> {
     let link = format!("(../{model})");
     page.lines()
@@ -70,7 +88,7 @@ fn the_page_lists_what_the_record_holds() {
                 rows.iter().any(|row| row.contains(&shown)
                     && row.contains(&marker)
                     && (!matches!(said, "formal" | "agent")
-                        || row.ends_with(&format!("| {} s |", entry["seconds"])))),
+                        || row.ends_with(&format!("| {} s |", seconds(&entry, said))))),
                 "{model}: no row says that {property} is {said}"
             );
         }
@@ -173,12 +191,19 @@ fn the_record_covers_each_model_and_each_proof_file() {
                 .find(|entry| text(entry, "model") == format!("{folder}/{model}.lean"))
                 .unwrap_or_else(|| panic!("{folder}/proofs/{model} has no model in the record"));
             for proof in names(&repository().join(folder).join("proofs").join(&model)) {
-                let property = format!("{model}.{}", proof.trim_end_matches(".lean"));
-                let said = said(entry).into_iter().find(|(name, _)| *name == property);
+                let properties =
+                    proved_in(&read(&format!("{folder}/proofs/{model}/{proof}")), &model);
                 assert!(
-                    said.is_none_or(|(_, said)| matches!(said, "formal" | "agent")),
-                    "{folder}/proofs/{model}/{proof} is there, and the record says {said:?}"
+                    !properties.is_empty(),
+                    "{folder}/proofs/{model}/{proof} proves nothing"
                 );
+                for property in properties {
+                    let state = said(entry).into_iter().find(|(name, _)| *name == property);
+                    assert!(
+                        state.is_some_and(|(_, said)| matches!(said, "formal" | "agent")),
+                        "{folder}/proofs/{model}/{proof} proves {property}, and the record says {state:?}"
+                    );
+                }
             }
         }
     }

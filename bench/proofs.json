@@ -1,7 +1,8 @@
 [
  {
   "model": "bench/held_out/Anderson.lean",
-  "seconds": 89,
+  "seconds": 72,
+  "alone": 63,
   "properties": {
    "Anderson.mutual_exclusion.always": "formal",
    "Anderson.served": "agent"
@@ -9,7 +10,8 @@
  },
  {
   "model": "bench/held_out/Aravind.lean",
-  "seconds": 82,
+  "seconds": 78,
+  "alone": 74,
   "properties": {
    "Aravind.mutual_exclusion.always": "formal",
    "Aravind.served": "agent"
@@ -17,7 +19,8 @@
  },
  {
   "model": "bench/held_out/AravindAlt.lean",
-  "seconds": 81,
+  "seconds": 77,
+  "alone": 78,
   "properties": {
    "AravindAlt.mutual_exclusion.always": "formal",
    "AravindAlt.served": "agent"
@@ -33,7 +36,8 @@
  },
  {
   "model": "bench/held_out/Bakery.lean",
-  "seconds": 11,
+  "seconds": 9,
+  "alone": 162,
   "properties": {
    "Bakery.mutual_exclusion.always": "agent",
    "Bakery.served": "agent"
@@ -66,7 +70,8 @@
  },
  {
   "model": "bench/held_out/Clh.lean",
-  "seconds": 15,
+  "seconds": 11,
+  "alone": 158,
   "properties": {
    "Clh.mutual_exclusion.always": "agent",
    "Clh.served": "agent"
@@ -104,7 +109,8 @@
  },
  {
   "model": "bench/held_out/Knuth.lean",
-  "seconds": 95,
+  "seconds": 92,
+  "alone": 83,
   "properties": {
    "Knuth.mutual_exclusion.always": "formal",
    "Knuth.served": "agent"
@@ -120,7 +126,8 @@
  },
  {
   "model": "bench/held_out/LamportOneBitFair.lean",
-  "seconds": 113,
+  "seconds": 114,
+  "alone": 126,
   "properties": {
    "LamportOneBitFair.mutual_exclusion.always": "formal",
    "LamportOneBitFair.served": "agent"
@@ -128,7 +135,8 @@
  },
  {
   "model": "bench/held_out/LamportThreeBit.lean",
-  "seconds": 18,
+  "seconds": 14,
+  "alone": 404,
   "properties": {
    "LamportThreeBit.mutual_exclusion.always": "agent",
    "LamportThreeBit.served": "agent"
@@ -151,7 +159,8 @@
  },
  {
   "model": "bench/held_out/SzymanskiFlag.lean",
-  "seconds": 222,
+  "seconds": 251,
+  "alone": 210,
   "properties": {
    "SzymanskiFlag.mutual_exclusion.always": "open",
    "SzymanskiFlag.served": "agent"
@@ -166,7 +175,7 @@
  },
  {
   "model": "bench/held_out/stated/SzymanskiFlag.lean",
-  "seconds": 115,
+  "seconds": 119,
   "properties": {
    "SzymanskiFlag.after.always": "formal",
    "SzymanskiFlag.below.always": "formal",
@@ -267,6 +276,7 @@
  {
   "model": "bench/ic3syn/MongoLoglessDynamicRaft.lean",
   "seconds": 7,
+  "alone": 66,
   "properties": {
    "MongoLoglessDynamicRaft.safety.always": "agent"
   }
@@ -281,6 +291,7 @@
  {
   "model": "bench/ic3syn/PaxosEpr.lean",
   "seconds": 7,
+  "alone": 79,
   "properties": {
    "PaxosEpr.safety.always": "agent"
   }
@@ -352,7 +363,8 @@
  },
  {
   "model": "bench/protocols/AlternatingBit.lean",
-  "seconds": 14,
+  "seconds": 11,
+  "alone": 49,
   "properties": {
    "AlternatingBit.data_delivery": "open",
    "AlternatingBit.values_from_sender.always": "agent"
@@ -361,6 +373,7 @@
  {
   "model": "bench/protocols/AtomicBakery.lean",
   "seconds": 15,
+  "alone": 180,
   "properties": {
    "AtomicBakery.mutual_exclusion.always": "agent"
   }
@@ -374,7 +387,8 @@
  },
  {
   "model": "bench/protocols/Bosco.lean",
-  "seconds": 7,
+  "seconds": 6,
+  "alone": 70,
   "properties": {
    "Bosco.lemma3.always": "agent",
    "Bosco.lemma4_0.always": "agent",
@@ -383,7 +397,8 @@
  },
  {
   "model": "bench/protocols/CigaretteSmokers.lean",
-  "seconds": 5,
+  "seconds": 9,
+  "alone": 11,
   "properties": {
    "CigaretteSmokers.dealer_offers.always": "formal",
    "CigaretteSmokers.one_smokes.always": "formal"
@@ -392,6 +407,7 @@
  {
   "model": "bench/protocols/EtcdRaftFull.lean",
   "seconds": 16,
+  "alone": 144,
   "properties": {
    "EtcdRaftFull.committed_is_durable.always": "agent",
    "EtcdRaftFull.election_safety.always": "agent",
@@ -405,21 +421,24 @@
  },
  {
   "model": "bench/protocols/Ewd840.lean",
-  "seconds": 6,
+  "seconds": 5,
+  "alone": 19,
   "properties": {
    "Ewd840.detection.always": "formal"
   }
  },
  {
   "model": "bench/protocols/Ewd840Refines.lean",
-  "seconds": 8,
+  "seconds": 6,
+  "alone": 78,
   "properties": {
    "Ewd840Refines.refines.always": "formal"
   }
  },
  {
   "model": "bench/protocols/GermanData.lean",
-  "seconds": 18,
+  "seconds": 17,
+  "alone": 222,
   "properties": {
    "GermanData.data_prop.always": "agent",
    "GermanData.directory_accurate.always": "agent",
@@ -430,14 +449,16 @@
  },
  {
   "model": "bench/protocols/GermanRefines.lean",
-  "seconds": 11,
+  "seconds": 6,
+  "alone": 207,
   "properties": {
    "GermanRefines.refines.always": "agent"
   }
  },
  {
   "model": "bench/protocols/HashicorpRaft.lean",
-  "seconds": 41,
+  "seconds": 32,
+  "alone": 165,
   "properties": {
    "HashicorpRaft.committed_entries_preserved.always": "agent",
    "HashicorpRaft.configuration_safety.always": "agent",
@@ -449,7 +470,8 @@
  },
  {
   "model": "bench/protocols/IvyTlb.lean",
-  "seconds": 53,
+  "seconds": 50,
+  "alone": 440,
   "properties": {
    "IvyTlb.no_error.always": "agent",
    "IvyTlb.non_starvation": "agent"
@@ -458,6 +480,7 @@
  {
   "model": "bench/protocols/LamportMutex.lean",
   "seconds": 12,
+  "alone": 417,
   "properties": {
    "LamportMutex.bounded_network.always": "agent",
    "LamportMutex.mutex.always": "agent"
@@ -465,7 +488,8 @@
  },
  {
   "model": "bench/protocols/OpenAddressing.lean",
-  "seconds": 24,
+  "seconds": 21,
+  "alone": 140,
   "properties": {
    "OpenAddressing.complete_as_safety.always": "agent",
    "OpenAddressing.consistent.always": "agent",
@@ -493,7 +517,8 @@
  },
  {
   "model": "bench/protocols/Sailfish.lean",
-  "seconds": 7,
+  "seconds": 8,
+  "alone": 62,
   "properties": {
    "Sailfish.agreement.always": "agent",
    "Sailfish.commits.always": "agent",
@@ -541,7 +566,8 @@
  },
  {
   "model": "bench/protocols/TwoPhaseRefines.lean",
-  "seconds": 7,
+  "seconds": 6,
+  "alone": 26,
   "properties": {
    "TwoPhaseRefines.refines.always": "formal"
   }

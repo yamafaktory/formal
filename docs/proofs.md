@@ -5,9 +5,10 @@ with no proof file and no language model. An agent wrote the proofs of the other
 
 **formal** trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your agent writes.
 
-- **Check** is the time of one `formal check` of the whole model, with its proof files and an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.
-  Up to three checks ran side by side.
+- **Check** is the time of one `formal check` of the whole model with an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.
+  For **formal** alone the check runs without any proof file. For an agent it runs with the proof files. Up to three checks ran side by side.
 - A property that ends in `.always` holds in every state the model can reach. The others say what must happen in the end.
+  `preserved` of `SimpleMutex` is the exception: it says that one step from any state keeps the invariant.
 - Each proof is about the model, not about the program that the model describes. Some models with a quorum fix 3 nodes.
 - `uv run bench/proofs.py` runs all checks again. It writes [the record](../bench/proofs.json) and this page.
 - Two folders are not on this page. [`proofs/`](../proofs) holds the proofs about the code of **formal** itself.
@@ -19,28 +20,28 @@ with no proof file and no language model. An agent wrote the proofs of the other
 
 | Model | What it is | Properties | Who wrote the proof | Check |
 |---|---|---|---|---|
-| [`Anderson`](../bench/held_out/Anderson.lean) | a lock where each thread waits at its own place of an array | `mutual_exclusion.always` | **formal** alone | 89 s |
-| [`Anderson`](../bench/held_out/Anderson.lean) | a lock where each thread waits at its own place of an array | `served` | [an agent](../bench/held_out/proofs/Anderson) | 89 s |
-| [`Aravind`](../bench/held_out/Aravind.lean) | a lock with a date for each thread | `mutual_exclusion.always` | **formal** alone | 82 s |
-| [`Aravind`](../bench/held_out/Aravind.lean) | a lock with a date for each thread | `served` | [an agent](../bench/held_out/proofs/Aravind) | 82 s |
-| [`AravindAlt`](../bench/held_out/AravindAlt.lean) | the same lock with the change of the paper | `mutual_exclusion.always` | **formal** alone | 81 s |
-| [`AravindAlt`](../bench/held_out/AravindAlt.lean) | the same lock with the change of the paper | `served` | [an agent](../bench/held_out/proofs/AravindAlt) | 81 s |
+| [`Anderson`](../bench/held_out/Anderson.lean) | a lock where each thread waits at its own place of an array | `mutual_exclusion.always` | **formal** alone | 63 s |
+| [`Anderson`](../bench/held_out/Anderson.lean) | a lock where each thread waits at its own place of an array | `served` | [an agent](../bench/held_out/proofs/Anderson) | 72 s |
+| [`Aravind`](../bench/held_out/Aravind.lean) | a lock with a date for each thread | `mutual_exclusion.always` | **formal** alone | 74 s |
+| [`Aravind`](../bench/held_out/Aravind.lean) | a lock with a date for each thread | `served` | [an agent](../bench/held_out/proofs/Aravind) | 78 s |
+| [`AravindAlt`](../bench/held_out/AravindAlt.lean) | the same lock with the change of the paper | `mutual_exclusion.always` | **formal** alone | 78 s |
+| [`AravindAlt`](../bench/held_out/AravindAlt.lean) | the same lock with the change of the paper | `served` | [an agent](../bench/held_out/proofs/AravindAlt) | 77 s |
 | [`Arbiter`](../bench/held_out/Arbiter.lean) | a turn that goes around, and that an idle thread passes on | `mutual_exclusion.always`, `served` | **formal** alone | 14 s |
-| [`Bakery`](../bench/held_out/Bakery.lean) | the bakery algorithm, where a thread takes its number in one step | `mutual_exclusion.always`, `served` | [an agent](../bench/held_out/proofs/Bakery) | 11 s |
+| [`Bakery`](../bench/held_out/Bakery.lean) | the bakery algorithm, where a thread takes its number in one step | `mutual_exclusion.always`, `served` | [an agent](../bench/held_out/proofs/Bakery) | 9 s |
 | [`Barriers`](../bench/held_out/Barriers.lean) | a barrier that threads use again and again | `one_holds_the_lock.always`, `the_lock_is_taken.always` | **formal** alone | 210 s |
 | [`BurnsLynch`](../bench/held_out/BurnsLynch.lean) | the lock of Burns and Lynch | `mutual_exclusion.always` | **formal** alone | 45 s |
-| [`Clh`](../bench/held_out/Clh.lean) | a lock where each thread waits for the one before it in a queue | `mutual_exclusion.always`, `served` | [an agent](../bench/held_out/proofs/Clh) | 15 s |
+| [`Clh`](../bench/held_out/Clh.lean) | a lock where each thread waits for the one before it in a queue | `mutual_exclusion.always`, `served` | [an agent](../bench/held_out/proofs/Clh) | 11 s |
 | [`Dijkstra`](../bench/held_out/Dijkstra.lean) | Dijkstra's lock | `mutual_exclusion.always` | **formal** alone | 73 s |
 | [`InternalMemory`](../bench/held_out/InternalMemory.lean) | a memory that answers each request | `served` | **formal** alone | 13 s |
 | [`KState`](../bench/held_out/KState.lean) | Dijkstra's ring of nodes with a value each, from a start with one privilege | `one_privilege.always`, `served` | **formal** alone | 53 s |
-| [`Knuth`](../bench/held_out/Knuth.lean) | Knuth's lock | `mutual_exclusion.always` | **formal** alone | 95 s |
-| [`Knuth`](../bench/held_out/Knuth.lean) | Knuth's lock | `served` | [an agent](../bench/held_out/proofs/Knuth) | 95 s |
+| [`Knuth`](../bench/held_out/Knuth.lean) | Knuth's lock | `mutual_exclusion.always` | **formal** alone | 83 s |
+| [`Knuth`](../bench/held_out/Knuth.lean) | Knuth's lock | `served` | [an agent](../bench/held_out/proofs/Knuth) | 92 s |
 | [`LamportOneBit`](../bench/held_out/LamportOneBit.lean) | Lamport's lock with one bit | `mutual_exclusion.always` | **formal** alone | 57 s |
-| [`LamportOneBitFair`](../bench/held_out/LamportOneBitFair.lean) | Lamport's lock with one bit, made fair | `mutual_exclusion.always` | **formal** alone | 113 s |
-| [`LamportOneBitFair`](../bench/held_out/LamportOneBitFair.lean) | Lamport's lock with one bit, made fair | `served` | [an agent](../bench/held_out/proofs/LamportOneBitFair) | 113 s |
-| [`LamportThreeBit`](../bench/held_out/LamportThreeBit.lean) | Lamport's lock with three bits | `mutual_exclusion.always`, `served` | [an agent](../bench/held_out/proofs/LamportThreeBit) | 18 s |
+| [`LamportOneBitFair`](../bench/held_out/LamportOneBitFair.lean) | Lamport's lock with one bit, made fair | `mutual_exclusion.always` | **formal** alone | 126 s |
+| [`LamportOneBitFair`](../bench/held_out/LamportOneBitFair.lean) | Lamport's lock with one bit, made fair | `served` | [an agent](../bench/held_out/proofs/LamportOneBitFair) | 114 s |
+| [`LamportThreeBit`](../bench/held_out/LamportThreeBit.lean) | Lamport's lock with three bits | `mutual_exclusion.always`, `served` | [an agent](../bench/held_out/proofs/LamportThreeBit) | 14 s |
 | [`SingleLaneBridge`](../bench/held_out/SingleLaneBridge.lean) | cars that cross a bridge with one lane | `one_car_in_each_place.always`, `one_direction.always` | **formal** alone | 52 s |
-| [`SzymanskiFlag`](../bench/held_out/SzymanskiFlag.lean) | Szymanski's lock with a waiting room | `served` | [an agent](../bench/held_out/proofs/SzymanskiFlag) | 222 s |
+| [`SzymanskiFlag`](../bench/held_out/SzymanskiFlag.lean) | Szymanski's lock with a waiting room | `served` | [an agent](../bench/held_out/proofs/SzymanskiFlag) | 251 s |
 
 ## TLAPS-Bench
 
@@ -48,30 +49,30 @@ with no proof file and no language model. An agent wrote the proofs of the other
 
 | Model | What it is | Properties | Who wrote the proof | Check |
 |---|---|---|---|---|
-| [`AlternatingBit`](../bench/protocols/AlternatingBit.lean) | the alternating bit protocol | `values_from_sender.always` | [an agent](../bench/protocols/proofs/AlternatingBit) | 14 s |
+| [`AlternatingBit`](../bench/protocols/AlternatingBit.lean) | the alternating bit protocol | `values_from_sender.always` | [an agent](../bench/protocols/proofs/AlternatingBit) | 11 s |
 | [`AtomicBakery`](../bench/protocols/AtomicBakery.lean) | Lamport's bakery with atomic reads | `mutual_exclusion.always` | [an agent](../bench/protocols/proofs/AtomicBakery) | 15 s |
 | [`BlockingQueue`](../bench/protocols/BlockingQueue.lean) | a bounded queue between producers and consumers | `deadlock_freedom.always` | **formal** alone | 31 s |
-| [`Bosco`](../bench/protocols/Bosco.lean) | Byzantine consensus in one step | `lemma3.always`, `lemma4_0.always`, `lemma4_1.always` | [an agent](../bench/protocols/proofs/Bosco) | 7 s |
-| [`CigaretteSmokers`](../bench/protocols/CigaretteSmokers.lean) | cigarette smokers | `dealer_offers.always`, `one_smokes.always` | **formal** alone | 5 s |
+| [`Bosco`](../bench/protocols/Bosco.lean) | Byzantine consensus in one step | `lemma3.always`, `lemma4_0.always`, `lemma4_1.always` | [an agent](../bench/protocols/proofs/Bosco) | 6 s |
+| [`CigaretteSmokers`](../bench/protocols/CigaretteSmokers.lean) | cigarette smokers | `dealer_offers.always`, `one_smokes.always` | **formal** alone | 11 s |
 | [`EtcdRaftFull`](../bench/protocols/EtcdRaftFull.lean) | the full Raft of etcd | `committed_is_durable.always`, `election_safety.always`, `leader_completeness.always`, `log_inv.always`, `log_matching.always`, `more_than_one_leader.always`, `more_up_to_date.always`, `quorum_log.always` | [an agent](../bench/protocols/proofs/EtcdRaftFull) | 16 s |
-| [`Ewd840`](../bench/protocols/Ewd840.lean) | termination detection on a ring | `detection.always` | **formal** alone | 6 s |
-| [`Ewd840Refines`](../bench/protocols/Ewd840Refines.lean) | the ring refines termination detection | `refines.always` | **formal** alone | 8 s |
-| [`GermanData`](../bench/protocols/GermanData.lean) | cache coherence | `transaction_consistency.always` | **formal** alone | 18 s |
-| [`GermanData`](../bench/protocols/GermanData.lean) | cache coherence | `data_prop.always`, `directory_accurate.always`, `exclusive_isolation.always`, `writeback_carries_latest.always` | [an agent](../bench/protocols/proofs/GermanData) | 18 s |
-| [`GermanRefines`](../bench/protocols/GermanRefines.lean) | the cache with data refines the one without | `refines.always` | [an agent](../bench/protocols/proofs/GermanRefines) | 11 s |
-| [`HashicorpRaft`](../bench/protocols/HashicorpRaft.lean) | HashiCorp's Raft | `committed_entries_preserved.always`, `configuration_safety.always`, `election_safety.always`, `leader_completeness.always`, `log_matching.always`, `state_machine_safety.always` | [an agent](../bench/protocols/proofs/HashicorpRaft) | 41 s |
-| [`IvyTlb`](../bench/protocols/IvyTlb.lean) | Ivy's TLB shootdown | `no_error.always`, `non_starvation` | [an agent](../bench/protocols/proofs/IvyTlb) | 53 s |
+| [`Ewd840`](../bench/protocols/Ewd840.lean) | termination detection on a ring | `detection.always` | **formal** alone | 19 s |
+| [`Ewd840Refines`](../bench/protocols/Ewd840Refines.lean) | the ring refines termination detection | `refines.always` | **formal** alone | 78 s |
+| [`GermanData`](../bench/protocols/GermanData.lean) | cache coherence | `transaction_consistency.always` | **formal** alone | 222 s |
+| [`GermanData`](../bench/protocols/GermanData.lean) | cache coherence | `data_prop.always`, `directory_accurate.always`, `exclusive_isolation.always`, `writeback_carries_latest.always` | [an agent](../bench/protocols/proofs/GermanData) | 17 s |
+| [`GermanRefines`](../bench/protocols/GermanRefines.lean) | the cache with data refines the one without | `refines.always` | [an agent](../bench/protocols/proofs/GermanRefines) | 6 s |
+| [`HashicorpRaft`](../bench/protocols/HashicorpRaft.lean) | HashiCorp's Raft | `committed_entries_preserved.always`, `configuration_safety.always`, `election_safety.always`, `leader_completeness.always`, `log_matching.always`, `state_machine_safety.always` | [an agent](../bench/protocols/proofs/HashicorpRaft) | 32 s |
+| [`IvyTlb`](../bench/protocols/IvyTlb.lean) | Ivy's TLB shootdown | `no_error.always`, `non_starvation` | [an agent](../bench/protocols/proofs/IvyTlb) | 50 s |
 | [`LamportMutex`](../bench/protocols/LamportMutex.lean) | Lamport's distributed lock | `bounded_network.always`, `mutex.always` | [an agent](../bench/protocols/proofs/LamportMutex) | 12 s |
-| [`OpenAddressing`](../bench/protocols/OpenAddressing.lean) | the hash table of TLC | `complete_as_safety.always`, `consistent.always`, `contains.always`, `duplicates.always`, `sorted.always` | [an agent](../bench/protocols/proofs/OpenAddressing) | 24 s |
+| [`OpenAddressing`](../bench/protocols/OpenAddressing.lean) | the hash table of TLC | `complete_as_safety.always`, `consistent.always`, `contains.always`, `duplicates.always`, `sorted.always` | [an agent](../bench/protocols/proofs/OpenAddressing) | 21 s |
 | [`Peterson`](../bench/protocols/Peterson.lean) | Peterson's lock for two processes | `first_enters`, `mutual_exclusion.always`, `second_enters` | **formal** alone | 28 s |
 | [`ReadersWriters`](../bench/protocols/ReadersWriters.lean) | readers and writers | `not_both.always`, `one_writer.always` | **formal** alone | 3 s |
-| [`Sailfish`](../bench/protocols/Sailfish.lean) | Byzantine consensus on a graph of blocks | `agreement.always`, `commits.always`, `edges_descend.always` | [an agent](../bench/protocols/proofs/Sailfish) | 7 s |
+| [`Sailfish`](../bench/protocols/Sailfish.lean) | Byzantine consensus on a graph of blocks | `agreement.always`, `commits.always`, `edges_descend.always` | [an agent](../bench/protocols/proofs/Sailfish) | 8 s |
 | [`SimpleAllocator`](../bench/protocols/SimpleAllocator.lean) | resource allocator | `mutex.always` | **formal** alone | 3 s |
 | [`SimpleMutex`](../bench/protocols/SimpleMutex.lean) | the first half of that lock, without the turn | `inductive_invariant.always`, `mutual_exclusion.always` | **formal** alone | 6 s |
 | [`Ticket`](../bench/protocols/Ticket.lean) | a lock that hands out tickets | `mutual_exclusion.always`, `non_starvation` | **formal** alone | 30 s |
 | [`TicketNested`](../bench/protocols/TicketNested.lean) | the same, with work inside the critical section | `mutual_exclusion.always`, `non_starvation` | **formal** alone | 76 s |
 | [`TwoPhase`](../bench/protocols/TwoPhase.lean) | two-phase commit | `consistent.always` | **formal** alone | 30 s |
-| [`TwoPhaseRefines`](../bench/protocols/TwoPhaseRefines.lean) | two-phase commit refines transaction commit | `refines.always` | **formal** alone | 7 s |
+| [`TwoPhaseRefines`](../bench/protocols/TwoPhaseRefines.lean) | two-phase commit refines transaction commit | `refines.always` | **formal** alone | 26 s |
 | [`TwoThreadMutex`](../bench/protocols/TwoThreadMutex.lean) | liveness of a lock | `termination` | **formal** alone | 6 s |
 
 ## IC3Syn
@@ -117,7 +118,7 @@ Two of the models above, with a measure that an agent wrote in the spec, and for
 | Model | What it is | Properties | Who wrote the proof | Check |
 |---|---|---|---|---|
 | [`Snapshot`](../bench/held_out/stated/Snapshot.lean) | transactions on a snapshot of a store | `served` | **formal**, from a stated measure | 25 s |
-| [`SzymanskiFlag`](../bench/held_out/stated/SzymanskiFlag.lean) | Szymanski's lock with a waiting room | `after.always`, `below.always`, `flags.always`, `follows.always`, `four.always`, `held.always`, `moving.always`, `mutual_exclusion.always`, `noStep.always`, `served`, `shut.always` | **formal**, from a stated measure | 115 s |
+| [`SzymanskiFlag`](../bench/held_out/stated/SzymanskiFlag.lean) | Szymanski's lock with a waiting room | `after.always`, `below.always`, `flags.always`, `follows.always`, `four.always`, `held.always`, `moving.always`, `mutual_exclusion.always`, `noStep.always`, `served`, `shut.always` | **formal**, from a stated measure | 119 s |
 
 ## What is not proved
 

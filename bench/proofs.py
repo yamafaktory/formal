@@ -30,9 +30,10 @@ with no proof file and no language model. An agent wrote the proofs of the other
 
 **formal** trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your agent writes.
 
-- **Check** is the time of one `formal check` of the whole model, with its proof files and an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.
-  Up to three checks ran side by side.
+- **Check** is the time of one `formal check` of the whole model with an empty cache, on an Intel i9-13900H laptop with Lean 4.37.0.
+  For **formal** alone the check runs without any proof file. For an agent it runs with the proof files. Up to three checks ran side by side.
 - A property that ends in `.always` holds in every state the model can reach. The others say what must happen in the end.
+  `preserved` of `SimpleMutex` is the exception: it says that one step from any state keeps the invariant.
 - Each proof is about the model, not about the program that the model describes. Some models with a quorum fix 3 nodes.
 - `uv run bench/proofs.py` runs all checks again. It writes [the record](../bench/proofs.json) and this page.
 - Two folders are not on this page. [`proofs/`](../proofs) holds the proofs about the code of **formal** itself.
@@ -121,12 +122,14 @@ def checked(path: Path) -> tuple[dict[str, str], int]:
 def recorded(model: str) -> dict:
     path = bench.ROOT / model
     properties, seconds = checked(path)
+    entry = {"model": model, "seconds": seconds}
     if "agent" in properties.values():
         with tempfile.TemporaryDirectory(prefix="formal-proofs-") as bare:
-            alone, _ = checked(Path(shutil.copy2(path, bare)))
+            alone, entry["alone"] = checked(Path(shutil.copy2(path, bare)))
         properties |= {name: said for name, said in alone.items() if said == "formal"}
-    print(f"{model}: {seconds} s, {properties}", flush=True)
-    return {"model": model, "seconds": seconds, "properties": properties}
+    entry["properties"] = properties
+    print(entry, flush=True)
+    return entry
 
 
 def record(arguments: argparse.Namespace) -> None:
@@ -165,13 +168,14 @@ def rows(entries: list[dict], what: dict[tuple[str, str], str]) -> list[str]:
             names = [name for name, said in entry["properties"].items() if said == writer]
             if not names:
                 continue
-            by = "**formal** alone"
+            by, seconds = "**formal** alone", entry.get("alone", entry["seconds"])
             if writer == "agent":
+                seconds = entry["seconds"]
                 by = f"[an agent](../{path.parent}/proofs/{path.stem})"
             elif path.parent.name == "stated":
                 by = "**formal**, from a stated measure"
             shown = ", ".join(f"`{name.removeprefix(path.stem + '.')}`" for name in names)
-            lines.append(f"| [`{path.stem}`](../{path}) | {what[described_in(path), path.stem]} | {shown} | {by} | {entry['seconds']} s |")
+            lines.append(f"| [`{path.stem}`](../{path}) | {what[described_in(path), path.stem]} | {shown} | {by} | {seconds} s |")
     return lines
 
 
