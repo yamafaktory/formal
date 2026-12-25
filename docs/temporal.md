@@ -59,8 +59,8 @@ things must hold in each state that waits:
 - A step that keeps the measure is no step of a helper, and each helper stays one.
 
 `formal_words` reads the parts from the fields of the state: numbers, a number for each thread, and an enumeration for each thread. A
-measure takes differences of two numbers, the distance on a ring, whether some thread meets a condition, and a number of the
-helper itself (`at`). A new kind of part belongs there. The search also writes facts that say why a helper exists (`heldFacts`).
+measure takes differences of two numbers, the distance on a ring, whether some thread meets a condition, a number of the
+helper itself and its phase (`own`). A new kind of part belongs there. The search also writes facts that say why a helper exists (`heldFacts`).
 
 Then `LeanSpec::helped_proof` writes a proof from one guess, from the invariants of the spec that hold, and from the facts that the learner
 found. An invariant that is false or open stays out, because it would fail the whole proof. So does one

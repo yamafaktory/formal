@@ -79,6 +79,8 @@ elab "formal_words " state:ident action:ident : term => do
       labels := labels ++ [field.toString]
       for label in names do
         let value := mkIdent (`_root_ ++ label)
+        own ← `(($(quote s!"Temporal.bit ({text} u = {label})"),
+          fun s u => match ($projection s u) with | $value => 1 | _ => 0) :: $own)
         atoms ← `(($(quote s!"{text} u = {label}"),
           fun s _ u => match ($projection s u) with | $value => true | _ => false) :: $atoms)
         if names.length > 2 then

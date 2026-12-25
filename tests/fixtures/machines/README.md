@@ -64,6 +64,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `RangedGoal` | one is false. Its properties range over the numbers between two bounds | formal's own |
 | `Ticket` | none. Its proof needs invariants that compare two numbers of the state. The number of threads and the action that sets it are formal's own | after `ticket.ivy` of Ivy's liveness examples, through the TLA+ text of TLAPS-Bench. Copyright (c) Microsoft Corporation, under the MIT licence |
 | `TicketNested` | none. A thread does some work inside the critical section, and its measure counts that work | the same, in its nested form |
+| `Arbiter` | none. A turn goes around, an idle thread passes it on, and each waiting thread gets it | written for formal. The same file is in `bench/held_out/` |
 | `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |
 | `MutexRingFree` | "at most one node is critical", because no node waits for the token. Each waiting node still gets in | formal's own change to `MutexRing` |
 | `MutexRingNamed` | "no node is ever critical", which is false on purpose. The other properties hold, in a spec that names its parts in another way | formal's own change to `MutexRing` |
