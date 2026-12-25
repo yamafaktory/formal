@@ -384,6 +384,10 @@ mod tests {
                 .map(|stuck| stuck.around),
             Some(vec!["T.Action.go".to_string()])
         );
+        let fact = |text: &str| line.replace("\"facts\":[]", &format!("\"facts\":[\"{text}\"]"));
+        let found = read_helped("T.p", &[&fact("s.n = 0")]).expect("a guess");
+        assert_eq!(found.facts, ["s.n = 0"]);
+        assert_eq!(read_helped("T.p", &[&fact("(by\\nrun_tac f)")]), None);
         let hidden = waiting.replace("CODE", "(by\\nrun_tac f)");
         assert_eq!(read_helped("T.p", &[&hidden]), None);
         for code in ["(by run_tac f)", "(by\\nrun_tac f)"] {

@@ -113,7 +113,7 @@ pub fn induct<V: Verifier>(
 }
 
 /// The `candidates` that hold by induction together, in the cache under one key.
-pub(super) fn inductive<V: Verifier>(
+fn inductive<V: Verifier>(
     checker: &Checker<'_, V>,
     cache: &ProofCache,
     spec: &LeanSpec,
