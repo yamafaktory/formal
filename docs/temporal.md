@@ -78,6 +78,10 @@ instance says nothing about a larger one, so only Lean's verdict on the proof co
 checks as any other, so it can hold no `macro`. A fact that says that a thread exists stays out of the other lemmas
 (`known`), because `grind` applies it again to each thread that it names.
 
+The search also proposes facts about a spec predicate that can name the helper (`placed`): some thread satisfies it, and the places below or
+above that thread hold equal values. They hold in the states of the small instance only. So `closed` in `session/prove.rs` asks Lean which
+invariants and facts hold by induction together, and only those go into the proof.
+
 A step can take the help away from a thread. When the measure counts something of the helper, `formal_passes` compares the old helper with
 the next one. The facts hold in the next state too, so they name that helper. `formal_one` says that there is only one.
 Each spec predicate stays folded in `formal_one` and `formal_some` first, because `grind` otherwise splits the cases of each use.

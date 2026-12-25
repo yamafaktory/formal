@@ -2,6 +2,16 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.30.0
+
+### Added
+
+- `formal check` finds more facts on its own for the proof that each waiting thread gets its turn. When a definition of the spec names the thread that helps, it proposes that some thread always satisfies it, and that the places before or after that thread hold equal values. Lean keeps those that hold by induction. So Dijkstra's ring needs no stated fact any more.
+
+### Fixed
+
+- With an invariant that you prove by hand and facts that **formal** learns, the proof that each waiting thread gets its turn lost all invariants. It now keeps those that hold by induction.
+
 ## 3.29.0
 
 ### Added
