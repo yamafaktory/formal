@@ -152,7 +152,7 @@ test = "run::second::tests::each_replay_lands_on_its_own_verdict"
 
 [[guard]]
 name = "a proof sent alone goes to the second Lean"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/batch.rs"
 old = "self.verifier.recheck(result, lean_code, None, timeout)"
 new = "result"
 target = "-p formal-service --test checker"
@@ -160,7 +160,7 @@ test = "recheck::a_proof_without_a_spec_is_checked_again_on_its_own"
 
 [[guard]]
 name = "a batch goes to the second Lean"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/batch.rs"
 old = ".map(|results| self.verifier.recheck_batch(results, timeout));"
 new = ";"
 target = "-p formal-service --test checker"
@@ -168,7 +168,7 @@ test = "recheck::each_proof_of_a_batch_is_checked_again"
 
 [[guard]]
 name = "a proof that formal repairs goes to the second Lean"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/batch.rs"
 old = "            if again.success {\n                (lean_code"
 new = "            if again.success || !again.success {\n                (lean_code"
 target = "-p formal-service --test checker"
@@ -176,7 +176,7 @@ test = "recovery::a_recovery_the_second_check_refuses_leaves_the_error_of_the_pr
 
 [[guard]]
 name = "a proof of a spec goes to the second Lean"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/compose.rs"
 old = "            .recheck(result, lean_code, Some((&trusted, &self.ids)), timeout)\n"
 new = "            .recheck(result.clone(), lean_code, Some((&trusted, &self.ids)), timeout);\n        result\n"
 target = "-p formal-service --test checker"
@@ -224,7 +224,7 @@ test = "a_trailing_option_that_breaks_the_audit_is_not_a_pass"
 
 [[guard]]
 name = "a proof of a spec that takes formal's next command is refused"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/compose.rs"
 old = "if audit::leaves_an_in_open(lean_code) {"
 new = "if audit::leaves_an_in_open(lean_code) && lean_code.is_empty() {"
 target = "-p formal-service --test checker"
@@ -288,7 +288,7 @@ test = "run::second::tests::con_ron_s_exit_code_says_whether_it_refused_or_could
 
 [[guard]]
 name = "the second Lean must confirm each theorem that a proof declares"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/batch.rs"
 old = "let result = confirmed(result, &lean_code);"
 new = "let _ = confirmed(result.clone(), &lean_code);"
 target = "-p formal-service --test checker"
@@ -304,7 +304,7 @@ test = "cache::tests::an_entry_an_older_audit_accepted_is_nothing"
 
 [[guard]]
 name = "a failed proof is not cached"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/outcome.rs"
 old = "    outcome.verified()\n        && outcome.checked"
 new = "    outcome.checked"
 target = "-p formal-service --test checker"
@@ -312,7 +312,7 @@ test = "caching::a_failure_can_never_be_cached"
 
 [[guard]]
 name = "a proof that Lean never checked is not cached"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/outcome.rs"
 old = "        && outcome.checked\n"
 new = ""
 target = "-p formal-service --test checker"
@@ -320,7 +320,7 @@ test = "caching::an_unchecked_verdict_can_never_be_cached"
 
 [[guard]]
 name = "a proof with a hole is not cached"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/outcome.rs"
 old = "!mentions_sorry(&outcome.lean_code)"
 new = "(true || mentions_sorry(&outcome.lean_code))"
 target = "-p formal-service --test checker"
@@ -328,7 +328,7 @@ test = "caching::a_proof_containing_sorry_can_never_be_cached"
 
 [[guard]]
 name = "a proof that the screen refuses is not cached"
-file = "rust/formal-service/src/checker.rs"
+file = "rust/formal-service/src/checker/outcome.rs"
 old = "&& check_syntax(&outcome.lean_code).0"
 new = "&& (true || check_syntax(&outcome.lean_code).0)"
 target = "-p formal-service --test checker"
