@@ -145,11 +145,17 @@ Sources:
 **formal** proves none of these seven locks alone. Claude wrote the proofs that each waiting thread enters, for any number of threads, and
 **formal** checks them. Each proof is about the model as it stood before. It names a measure that no step raises, and a helper: a thread that
 can move and lowers the measure when it does. The last column is one `formal check` of both properties with an empty cache, on the same
-laptop, and `bench/proofs.py` records it.
+laptop, next to two other checks. `bench/proofs.py` records it.
 
 | Model | What the measure counts | Time |
 |---|---|---|
-{rows}
+| [`Bakery`](proofs/Bakery/served.lean) | the threads with a smaller number, then the idle threads | 11 s |
+| [`Clh`](proofs/Clh/served.lean) | the threads before the waiting one in the queue | 15 s |
+| [`Aravind`](proofs/Aravind/served.lean) | whether the dates are about to restart, then the threads that can still enter first, then the steps that are left | 82 s |
+| [`AravindAlt`](proofs/AravindAlt/served.lean) | the same | 81 s |
+| [`Knuth`](proofs/Knuth/served.lean) | the threads that can still enter first, as digits in the order in which the turn reaches them, then the steps that are left | 95 s |
+| [`LamportOneBitFair`](proofs/LamportOneBitFair/served.lean) | how far the turn is from the waiting thread, then one digit for each thread, the lowest thread first | 113 s |
+| [`LamportThreeBit`](proofs/LamportThreeBit/served.lean) | one digit for each thread above the waiting one, then the place of the highest thread that takes part, then one digit for each thread below, then the steps that are left | 18 s |
 
 - Claude also wrote the proofs that one thread enters at a time for `Bakery`, `Clh` and `LamportThreeBit`. **formal** proves that alone for the
   four others.
