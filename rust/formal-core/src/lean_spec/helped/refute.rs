@@ -22,7 +22,10 @@ fn cases(count: usize, case: impl Fn(usize) -> String) -> String {
     let cases: Vec<String> = (0..count)
         .map(|at| format!("\n    | {at}, _ => {}", case(at)))
         .collect();
-    cases.concat()
+    format!(
+        "{}\n    | k + {count}, h => exact absurd h (Nat.not_lt.mpr (Nat.le_add_left {count} k))",
+        cases.concat()
+    )
 }
 
 impl LeanSpec {
@@ -43,9 +46,11 @@ impl LeanSpec {
             .map(String::as_str)
             .collect();
         let defined = format!("Temporal.enabled, Temporal.taken, {}", defined.join(", "));
-        let closed = format!("first | (simp [{defined}]; done) | (simp [{defined}] <;> grind)");
+        let closed = format!(
+            "first | (simp (decide := true) [{defined}]; done) | (simp (decide := true) [{defined}] <;> grind)"
+        );
         let differ = format!(
-            "intro h; first | (simp [{defined}] at h; done) | (simp [funext_iff, {defined}] at h <;> formal_points <;> grind)"
+            "intro h; first | (simp (decide := true) [{defined}] at h; done) | (simp (decide := true) [funext_iff, {defined}] at h <;> formal_points <;> grind)"
         );
         let turn = |at: u32, idle: bool| {
             if idle {
@@ -68,7 +73,7 @@ theorem _root_.{refuted}.holds : _root_.{refuted} := by
   intro h
   refine Temporal.not_leadsTo_of_loop _ (fun ({HELPER} : Nat) => {}) (· < {size}) {} {} ({}) {}
     (fun _ h => h) rfl ?_ ?_ ?_ ?_ ?_ (h {size} {thread} (by decide))
-  · first | rfl | (simp [{defined}]; done) | (simp [{defined}] <;> (repeat constructor) <;> funext j <;> grind)
+  · first | rfl | (simp (decide := true) [{defined}]; done) | (simp (decide := true) [{defined}] <;> (repeat constructor) <;> funext j <;> grind)
   · {closed}
   · intro k hk
     {}

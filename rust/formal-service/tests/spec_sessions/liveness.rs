@@ -269,3 +269,20 @@ fn a_lasso_is_reached_through_other_states_and_takes_every_fair_action_beside_an
     );
     assert_eq!(bounded, ["Mix.at_most_five.always"]);
 }
+
+#[test]
+fn a_long_run_on_which_a_thread_waits_for_good_has_a_proof() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let limit = Duration::from_mins(1);
+    for machine in ["BurnsLynch", "Dijkstra", "LamportOneBit"] {
+        let spec = load(&repository().join(format!("bench/held_out/{machine}.lean")));
+        let id = format!("{machine}.served");
+        let file = spec.helping(&id).expect("a file for the search");
+        let helped = checker.helped(&file, &id, limit).found.expect("an answer");
+        let stuck = helped.stuck.expect("a run");
+        let file = spec.unserved(&id, &stuck).expect("a file for the proof");
+        assert!(checker.unserved(&file, limit).found, "{machine}: {file}");
+    }
+}
