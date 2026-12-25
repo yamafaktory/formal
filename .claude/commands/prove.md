@@ -56,7 +56,7 @@ Pure, total, no I/O. Every module below has a spec, so a new property goes into 
 - `rust/formal-core/src/hints.rs` — `spec/Hints.lean`
 - `rust/formal-core/src/specs.rs` — `spec/Specs.lean`
 - `rust/formal-lean/src/run/verdict.rs` — `spec/Run.lean`
-- `rust/formal-lean/src/verifier.rs` — `spec/Verifier.lean`
+- `rust/formal-lean/src/verifier/` — `spec/Verifier.lean`
 
 A pure function in a module without a spec gets a new spec, `spec/<Module>.lean`.
 
