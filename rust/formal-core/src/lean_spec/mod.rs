@@ -67,6 +67,7 @@ pub use explore::{
 pub use helped::{
     Breaks,
     Guess,
+    HELPED_STATES,
     Held,
     Helped,
     Part,

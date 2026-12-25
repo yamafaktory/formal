@@ -72,6 +72,7 @@ pub use induct::{
 pub use learn::Symbolic;
 pub use measure::{
     MeasureStop,
+    Seen,
     StatedMeasure,
 };
 pub use mutants::sort_mutants;

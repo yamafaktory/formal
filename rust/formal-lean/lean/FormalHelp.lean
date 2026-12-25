@@ -16,7 +16,6 @@ structure Words (σ : Type) where
   single : List (String × (σ → Nat))
   functions : List String
   labels : List String
-  starters : List String
   actions : List (String × List String)
 
 private inductive Kind where
@@ -42,12 +41,6 @@ private def kind (type : Expr) : MetaM (Option Kind) := do
   if ran.isConstOf ``Nat then return some .numbers
   return (← enumeration ran).map .labels
 
-private def starters (action : Name) : MetaM (List String) := do
-  let some (.inductInfo info) := (← getEnv).find? action | return []
-  info.ctors.filterMapM fun ctor => do
-    let .forallE _ dom ran _ ← inferType (mkConst ctor) | return none
-    return if !ran.isForall && (← whnf dom).isConstOf ``Nat then some ctor.toString else none
-
 private def arguments (action : Name) : MetaM (List (String × List String)) := do
   let some (.inductInfo info) := (← getEnv).find? action | return []
   info.ctors.mapM fun ctor => do
@@ -59,7 +52,6 @@ private def arguments (action : Name) : MetaM (List (String × List String)) := 
 elab "formal_words " state:ident action:ident : term => do
   let name ← realizeGlobalConstNoOverload state
   let acting ← realizeGlobalConstNoOverload action
-  let started ← starters acting
   let taken ← arguments acting
   let env ← getEnv
   unless isStructure env name do throwError "not a structure"
@@ -126,7 +118,7 @@ elab "formal_words " state:ident action:ident : term => do
     named ← `(($(quote s!"{predicate} s u"), fun s u => decide ($holds s u)) :: $named)
   atoms ← `(("u = t", fun _ t u => t == u) :: $atoms)
   elabTerm (← `((Words.mk $numbers $atoms $own $phases $fields $named $single $(quote functions)
-    $(quote labels) $(quote started) $(quote taken) : Words $state))) none
+    $(quote labels) $(quote taken) : Words $state))) none
 
 /-- A number of a measure, and whether it belongs to the helper. -/
 structure Part where
@@ -231,11 +223,11 @@ structure Answer where
   fixed : List String
   functions : List String
   labels : List String
-  starters : List String
   actions : List (String × List String)
   numbers : List String
   phases : List (List String)
   terms : Option Terms
+  whole : Bool
   deriving ToJson
 
 private def lowers : List (Nat × Nat) → Bool
@@ -321,8 +313,8 @@ private def widened {σ α : Type} (words : Words σ) (n : Nat) (g : FormalLasso
   (found.foldl (init := none) fun (best : Option (Nat × String × (Nat → σ → Bool))) one =>
     if best.any (·.1 ≤ one.1) then best else some one).map (·.2)
 
-private def stuck {σ α : Type} [Repr α] (g : FormalLasso.Graph (Keyed σ) α) (n : Nat)
-    (group : Nat → α → Bool) (p q : Nat → σ → Bool) : Option Stuck :=
+private def stuck {σ α : Type} [Repr α] (n : Nat) (group : Nat → α → Bool)
+    (p q : Nat → σ → Bool) (g : FormalLasso.Graph (Keyed σ) α) : Option Stuck :=
   let us := List.range n
   let needs := us.map fun u => FormalLasso.Fairness.weak (group u)
   us.findSome? fun t => do
@@ -341,35 +333,39 @@ private def stuck {σ α : Type} [Repr α] (g : FormalLasso.Graph (Keyed σ) α)
 
 private def shown {α : Type} [Repr α] (a : α) : String := (repr a).pretty 1000000000
 
-/-- The first state of `g` where `stated` does not prove that each of the `n` threads is served. -/
-private def breaking {σ α : Type} [Repr σ] [Repr α] (g : FormalLasso.Graph (Keyed σ) α) (n : Nat)
-    (group : Nat → α → Bool) (p q : Nat → σ → Bool) (stated : Stated σ) : Option Breaks := Id.run do
+/-- The first state of `g` where `stated` does not prove that each of the `n` threads is served. A
+state of `g` can stand for others, so each step is taken again from the state itself. -/
+private def breaking {σ α : Type} [Repr σ] [Repr α] (step : σ → α → σ) (n : Nat)
+    (group : Nat → α → Bool) (p q : Nat → σ → Bool) (stated : Stated σ)
+    (g : FormalLasso.Graph (Keyed σ) α) : Option Breaks := Id.run do
   let us := List.range n
   for (s, i) in g.states.toList.zipIdx do
     let edges := (g.edges[i]?.getD #[]).toList
     if edges.isEmpty then continue
-    let moves := edges.filter (·.2 != i)
+    let text := shown s.state
+    let moves := edges.filterMap fun (a, _) =>
+      let next := step s.state a
+      if shown next == text then none else some (a, next)
     let able := fun u => moves.any fun (a, _) => group u a
     for t in us do
       if !p t s.state || q t s.state then continue
       let before := stated.numbers t s.state
       let breaks := fun (condition : String) =>
-        (⟨condition, t, shown s.state, none, none, before, []⟩ : Breaks)
+        (⟨condition, t, text, none, none, before, []⟩ : Breaks)
       let helps := us.filter fun u => (stated.helper.map (·.2 t s.state u)).getD (able u)
       if helps.isEmpty then return some (breaks "no thread helps")
       if helps.any (!able ·) then return some (breaks "a helper cannot move")
-      for (a, j) in moves do
-        let some next := g.states[j]? | continue
-        if q t next.state then continue
-        let after := stated.numbers t next.state
+      for (a, next) in moves do
+        if q t next then continue
+        let after := stated.numbers t next
         let on := fun (condition : String) => some { breaks condition with
-          action := some (shown a), next := some (shown next.state), after }
-        if !p t next.state then return on "the wait ends before the goal"
+          action := some (shown a), next := some (shown next), after }
+        if !p t next then return on "the wait ends before the goal"
         let values := before.zip after
         if lowers values then continue
         if raises values then return on "the measure rises"
         if stated.helper.isNone || helps.any (group · a) then return on "the measure stays"
-        let still := (stated.helper.map (·.2 t next.state)).getD fun _ => true
+        let still := (stated.helper.map (·.2 t next)).getD fun _ => true
         if !helps.all still then return on "a helper changes"
   return none
 
@@ -388,10 +384,13 @@ def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (star
     let g := FormalLasso.build [keep (start n)] next actions most most
     let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
     { g with edges := g.edges.map whole }
-  let g := graph fun _ => ""
+  let merged := graph fun _ => ""
+  let full := stated.map fun _ => graph shown
+  let g := (full.filter (·.complete)).getD merged
+  let graphs := if full.any (!·.complete) then full.toList ++ [merged] else [g]
   let reached := g.states.toList.map (·.state)
   let wide := widened words n g p q
-  let caught := stuck g n group p q
+  let caught := graphs.findSome? (stuck n group p q)
   let p := (wide.map (·.2)).getD p
   let waits := fun s => us.filter fun t => p t s && !q t s
   let states : List (Nat × σ × Nat) := (reached.zipIdx).flatMap fun (s, i) =>
@@ -407,19 +406,21 @@ def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (star
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
     ⟨found, placed words n sizes reached, none, none, wide.map (·.1), sizes.map (·.1),
-      words.functions, words.labels, words.starters, words.actions, words.single.map (·.1),
-      words.phases.reverse.map (·.reverse.map (·.1)), stated.map (·.terms)⟩
+      words.functions, words.labels, words.actions, words.single.map (·.1),
+      words.phases.reverse.map (·.reverse.map (·.1)), stated.map (·.terms),
+      (full.getD merged).complete⟩
   if states.isEmpty then return answer []
-  if let some found := caught then
-    return { answer [] with stuck := some found }
   if let some stated := stated then
-    if let some breaks := breaking (graph shown) n group p q stated then
-      return { answer [] with breaks := some breaks }
+    if let some breaks := graphs.findSome? (breaking step n group p q stated) then
+      return { answer [] with stuck := caught, breaks := some breaks }
     let count := (stated.numbers 0 (start n)).length
     let parts := (List.range count).map fun at_ =>
       let rest := "".intercalate (List.replicate at_ ".2")
       ⟨s!"({stated.text}){rest}{if at_ + 1 == count then "" else ".1"}", false⟩
-    return answer [⟨(stated.helper.map (·.1)).toList, none, parts, []⟩]
+    let found := ⟨(stated.helper.map (·.1)).toList, none, parts, []⟩
+    return { answer [found] with stuck := caught }
+  if let some found := caught then
+    return { answer [] with stuck := some found }
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps : List (σ × Nat × Nat × σ) := moves.flatMap fun (i, u, after) =>
     (reached[i]?).elim [] fun s => ((waits s).filter (!q · after)).map (s, ·, u, after)

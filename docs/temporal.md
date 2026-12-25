@@ -97,16 +97,21 @@ A spec can state the measure as `<property>.measure`, and the helper as `<proper
 nothing. `breaking` in `FormalHelp.lean` checks the three conditions above on the small instance and returns the first state or step
 that breaks one (`Breaks`). `Session::measures` keeps it, or another reason why no proof came out
 (`MeasureStop`). A stated measure that breaks gets no proof attempt. The search merges states that agree on the fields it knows. A stated
-measure can read any field, so `breaking` runs on a graph of its own, whose states differ when they print differently. When a file with the measure
-gives no answer, the search runs again without it (`helping_unstated`), so that a malformed measure hides no refutation.
+measure can read any field, so the search then uses a graph whose states differ when they print differently. When that graph has more than
+`HELPED_STATES` states, `stuck` and `breaking` also look at the merged one, which reaches further. `Helped::whole` says whether the search saw each
+state, and the reason names the limit when it did not. A run on a graph that is not whole can be wrong. So when Lean rejects the run, the
+measure still gets its proof attempt. When a file with the measure gives no answer, the search runs again without it (`helping_unstated`), so
+that a malformed measure hides no refutation.
 
 With a stated helper, the proof is the one described above. Without one, each step that changes the state must lower the measure, so the
 helper is each thread that can act. `lean_spec/helped/falling.rs` writes that proof:
-- `formal_falls_k` says that the action `k` lowers the measure, whatever arguments it takes. For each sum over the threads (`Temporal.total`),
-  `Temporal.total_change` says that it gets smaller with the number of the acting thread. `Temporal.total_balance` gives the exact change, and
-  `grind` gets it only when the rest fails, because it doubles the time. `formal_terms` reads these sums from the text of the measure.
+- `formal_falls_k` says that the action `k` lowers the measure. For each sum over the threads (`Temporal.total`), the proof says that it stays
+  the same, or that it changes only by the number of the acting thread. Any number among the arguments can be that thread, so each one gets a
+  try. `Temporal.total_change` says how a sum gets smaller. `Temporal.total_balance` gives the exact change, and `grind` gets it only when
+  the rest fails, because it doubles the time. `formal_terms` reads these sums from the text of the measure.
 - `formal_some` says that some thread can move. It assumes that none can, and rules out each phase from the lowest thread in it
-  (`Temporal.least_or_none`), in `ROUNDS` rounds.
+  (`Temporal.least_or_none`), in `ROUNDS` rounds. There each step is taken with any
+  arguments, and once with defaults: `[default]` for a list. So a guard that needs a longer list can leave the property open.
 
 The functions that the measure uses stay folded in this proof (`Proof::folded`). Lean otherwise splits the cases of each of them in every
 hypothesis, and Szymanski's lock then runs out of time. A `grind` in a `try` must not sit in a `by` with braces, because Lean then

@@ -363,6 +363,7 @@ mod tests {
         Native,
         Reached,
         SecondModel,
+        Seen,
         StatedMeasure,
         Stopped,
         Unsearched,
@@ -438,7 +439,16 @@ mod tests {
             "  stated measure: thread 0 waits and no thread helps: at { n := 3, service := 1 }"
         );
         assert!(said(MeasureStop::Unanswered).contains("must be a `Nat` or a tuple of them"));
-        assert!(said(MeasureStop::Unproved).contains("an invariant may be missing"));
+        let unproved = said(MeasureStop::Unproved(Seen::Whole));
+        assert!(unproved.contains("it holds for 3 threads"), "{unproved}");
+        assert!(unproved.contains("an invariant may be missing"));
+        let part = said(MeasureStop::Unwritten(Seen::Part));
+        assert!(
+            part.contains("in the first 1000 states of 3 threads"),
+            "{part}"
+        );
+        assert!(part.contains("a phase from an enumeration"));
+        assert!(said(MeasureStop::Unfinished).contains("did not finish"));
     }
 
     #[test]

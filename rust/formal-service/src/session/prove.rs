@@ -26,6 +26,7 @@ use super::{
     induct::by_induction,
     measure::{
         MeasureStop,
+        Seen,
         StatedMeasure,
     },
     memory::{
@@ -173,6 +174,23 @@ fn unserved<V: Verifier>(
         ],
         issue: UNFAIR.to_string(),
     })
+}
+
+/// What the search of `file` answers for `id`, and whether Lean finished it.
+fn searched<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    id: &str,
+    file: &str,
+) -> (Option<Helped>, bool) {
+    let mut finished = true;
+    let found = remembered(cache, &versioned(spec, "helped", file), || {
+        let settled = checker.helped(file, id, HELPED_LIMIT);
+        finished = settled.by_lean;
+        settled
+    });
+    (found, finished)
 }
 
 /// The states that `file` lists under `name` within `limit`, and how long Lean may check them.
@@ -332,32 +350,34 @@ impl Session {
             let Some(file) = spec.helping(id) else {
                 continue;
             };
-            let key = versioned(spec, "helped", &file);
-            let search = |key: &str, file: &str| -> Option<Helped> {
-                remembered(cache, key, || checker.helped(file, id, HELPED_LIMIT))
-            };
-            let Some(helped) = search(&key, &file) else {
-                stops(id, MeasureStop::Unanswered);
+            let (helped, finished) = searched(checker, cache, spec, id, &file);
+            let Some(helped) = helped else {
+                let stop = if finished {
+                    MeasureStop::Unanswered
+                } else {
+                    MeasureStop::Unfinished
+                };
+                stops(id, stop);
                 if spec.states_measure(id)
                     && let Some(file) = spec.helping_unstated(id)
-                    && let Some(helped) = search(&versioned(spec, "helped", &file), &file)
+                    && let Some(helped) = searched(checker, cache, spec, id, &file).0
                     && let Some(stuck) = &helped.stuck
                 {
                     refuted.extend(unserved(checker, cache, spec, id, stuck));
                 }
                 continue;
             };
-            if let Some(stuck) = &helped.stuck {
-                match unserved(checker, cache, spec, id, stuck) {
-                    Some(run) => refuted.push(run),
-                    None => stops(id, MeasureStop::Rejected),
-                }
+            let stuck = helped.stuck.as_ref();
+            if let Some(run) = stuck.and_then(|stuck| unserved(checker, cache, spec, id, stuck)) {
+                refuted.push(run);
             } else if let Some(breaks) = helped.breaks {
                 stops(id, MeasureStop::Breaks(breaks));
-            } else if helped.found.is_empty() {
-                stops(id, MeasureStop::Unanswered);
-            } else {
+            } else if !helped.found.is_empty() {
                 guessed.push((id, helped));
+            } else if helped.stuck.is_some() {
+                stops(id, MeasureStop::Rejected);
+            } else {
+                stops(id, MeasureStop::Unanswered);
             }
         }
         if guessed.is_empty() {
@@ -403,11 +423,12 @@ impl Session {
             })
             .collect();
         let proved = on_lanes(checker, cache, spec, &waiting);
-        for (id, attempts) in &waiting {
+        for ((id, attempts), (_, helped)) in waiting.iter().zip(&guessed) {
+            let seen = Seen::of(helped.whole);
             if attempts.is_empty() {
-                stops(id, MeasureStop::Unwritten);
+                stops(id, MeasureStop::Unwritten(seen));
             } else if proved.iter().all(|outcome| outcome.id != *id) {
-                stops(id, MeasureStop::Unproved);
+                stops(id, MeasureStop::Unproved(seen));
             }
         }
         self.measures = measures;

@@ -165,8 +165,8 @@ impl Proof<'_> {
                  (fun s a h => by cases a <;> simp only [step, {defined}] at * <;> (try split) <;> grind)"
             )
         });
-        let starts = each(&self.helped.starters, |_, name| {
-            format!(" | exact ⟨[{name} {N}], by simp [step, {defined}]⟩")
+        let starts = each(&self.helped.starts(N), |_, action| {
+            format!(" | exact ⟨[{action}], by simp [step, {defined}]⟩")
         });
         let proved = each(&self.facts, |_, fact| fact.proof.clone());
         format!(
@@ -508,8 +508,8 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
                 self.unfolded(),
             )
         });
-        let some = each(&self.helped.starters, |_, name| {
-            format!(" | exact ⟨{name} 0⟩")
+        let some = each(&self.helped.starts("0"), |_, action| {
+            format!(" | exact ⟨{action}⟩")
         });
         format!(
             "theorem _root_.{id}.holds : _root_.{id} := by
@@ -580,7 +580,9 @@ impl LeanSpec {
         invariants: &[&str],
         clauses: &[String],
     ) -> Option<String> {
-        helped.starters.first()?;
+        if helped.starts(N).is_empty() {
+            return None;
+        }
         let machine = self.machine.as_ref()?;
         let namespace = &self.namespace;
         let step = format!("{namespace}.step");

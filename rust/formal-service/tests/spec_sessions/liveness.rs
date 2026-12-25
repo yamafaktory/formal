@@ -424,3 +424,43 @@ fn a_measure_that_no_search_can_read_hides_no_refutation() {
         .collect();
     assert_eq!(stops, [&MeasureStop::Unanswered]);
 }
+
+#[test]
+fn a_step_past_the_limit_of_the_search_still_breaks_a_measure() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/WorkQueue.lean");
+    let mut machine = fs::read_to_string(machine).expect("the spec");
+    for (from, to) in [
+        (
+            "  queue : List Nat\n",
+            "  queue : List Nat\n  count : Nat\n",
+        ),
+        ("[7, 8]⟩", "[], 0⟩"),
+        (
+            ".take i _ tools =>\n    if i < s.n ∧ s.queue ≠ []",
+            ".take i k tools =>\n    if i < s.n ∧ s.count < 6",
+        ),
+        (
+            "queue := s.queue.tail",
+            "queue := k :: s.queue, count := s.count + 1",
+        ),
+        ("s.queue = []", "s.count = 6"),
+        ("| .done => 0", "| .done => 2"),
+        ("+ s.queue.length", "+ (6 - s.count)"),
+    ] {
+        assert!(machine.contains(from), "{from}");
+        machine = machine.replace(from, to);
+    }
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("WorkQueue.lean");
+    fs::write(&path, machine).expect("written");
+    let id = "WorkQueue.finishes";
+    let file = load(&path).helping(id).expect("a file for the search");
+    let answer = checker.helped(&file, id, Duration::from_mins(1));
+    let helped = answer.found.expect("an answer");
+    let breaks = helped.breaks.expect("a step");
+    assert_eq!(breaks.condition, "the measure rises");
+    assert!(!helped.whole);
+}

@@ -2,6 +2,7 @@
 
 use formal_core::lean_spec::{
     Breaks,
+    HELPED_STATES,
     THREADS,
 };
 
@@ -23,10 +24,40 @@ pub enum MeasureStop {
     Unanswered,
     /// The search found a run on which a thread waits for good, and Lean did not accept it.
     Rejected,
-    /// It holds on the small instance, and formal cannot write a proof for this machine.
-    Unwritten,
-    /// It holds on the small instance, and Lean accepted no proof for any number of threads.
-    Unproved,
+    /// Lean did not finish the search on the small instance.
+    Unfinished,
+    /// It holds on what the search saw, and formal cannot write a proof for this machine.
+    Unwritten(Seen),
+    /// It holds on what the search saw, and Lean accepted no proof for any number of threads.
+    Unproved(Seen),
+}
+
+/// How much of the small instance the search saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// Each state.
+    Whole,
+    /// The first states only.
+    Part,
+}
+
+impl Seen {
+    pub(super) fn of(whole: bool) -> Self {
+        if whole { Self::Whole } else { Self::Part }
+    }
+}
+
+impl std::fmt::Display for Seen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Whole => write!(f, "it holds for {THREADS} threads"),
+            Self::Part => write!(
+                f,
+                "it holds in the first {HELPED_STATES} states of {THREADS} threads (formal did not \
+                 check the rest)"
+            ),
+        }
+    }
 }
 
 impl std::fmt::Display for MeasureStop {
@@ -49,15 +80,18 @@ impl std::fmt::Display for MeasureStop {
                 f,
                 "the search found a run on which a thread waits for good, but Lean did not accept it"
             ),
-            Self::Unwritten => write!(
+            Self::Unfinished => write!(
                 f,
-                "it holds for {THREADS} threads, but formal cannot write a proof: a field of the \
-                 state must give each thread a phase from an enumeration"
+                "Lean did not finish the search on {THREADS} threads, so formal checked nothing"
             ),
-            Self::Unproved => write!(
+            Self::Unwritten(seen) => write!(
                 f,
-                "it holds for {THREADS} threads, but Lean accepted no proof for any number of \
-                 them: an invariant may be missing, or the proof takes too long"
+                "{seen}, but formal cannot write a proof: a field of the state must give each \
+                 thread a phase from an enumeration, and an action must take the number of threads"
+            ),
+            Self::Unproved(seen) => write!(
+                f,
+                "{seen}, but Lean accepted no proof for any number of threads: an invariant may be missing, or the proof takes too long"
             ),
         }
     }

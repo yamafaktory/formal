@@ -35,7 +35,8 @@ const HELP_MARK: &str = "formal-helped";
 /// How many threads the small instance has.
 pub const THREADS: u32 = 3;
 
-const HELPED_STATES: u32 = 1_000;
+/// How many states the search for a measure looks at.
+pub const HELPED_STATES: u32 = 1_000;
 
 /// The variable for the number of threads in each term of a [`Served`].
 const SIZE: &str = "formal_n";
@@ -148,7 +149,8 @@ pub struct Helped {
     pub found: Vec<Guess>,
     /// Facts that hold in each state of the small instance, for a proof by induction.
     pub facts: Vec<String>,
-    /// A run on which a thread waits for good, when there is one. Then `found` is empty.
+    /// A run on which a thread waits for good, when there is one. Then `found` holds the measure that
+    /// the spec states or nothing.
     pub stuck: Option<Stuck>,
     /// Where the measure that the spec states fails, when it does. Then `found` is empty.
     pub breaks: Option<Breaks>,
@@ -161,8 +163,6 @@ pub struct Helped {
     pub functions: Vec<String>,
     /// Those of `functions` whose values are the constructors of an enumeration.
     pub labels: Vec<String>,
-    /// The actions that take one number, one of which may start the machine.
-    pub starters: Vec<String>,
     /// Each action with the types of its arguments.
     pub actions: Vec<(String, Vec<String>)>,
     /// The fields that hold one number, over the state `s`.
@@ -171,6 +171,28 @@ pub struct Helped {
     pub phases: Vec<Vec<String>>,
     /// What a proof must know about the measure that the spec states, when it states one.
     pub terms: Option<Terms>,
+    /// Whether the search saw each state of the small instance.
+    pub whole: bool,
+}
+
+impl Helped {
+    /// Each action that takes a number, once with `number` as each of them. One may start the machine.
+    fn starts(&self, number: &str) -> Vec<String> {
+        let with = |(name, types): &(String, Vec<String>)| -> Vec<String> {
+            let given = |at: usize| {
+                let one = |other: usize| if other == at { number } else { "default" };
+                let given: Vec<&str> = (0..types.len()).map(one).collect();
+                format!("({name} {})", given.join(" "))
+            };
+            numbers(types).into_iter().map(given).collect()
+        };
+        self.actions.iter().flat_map(with).collect()
+    }
+}
+
+/// The places of the numbers among the arguments of an action, one of which may name the thread.
+fn numbers(types: &[String]) -> Vec<usize> {
+    (0..types.len()).filter(|at| types[*at] == "Nat").collect()
 }
 
 /// The text of a measure that a spec states.
@@ -464,7 +486,7 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"actions":[],"starters":["T.Action.go"],"numbers":["s.n"],"phases":[["s.pc t = T.go"]],"terms":null}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"actions":[],"whole":true,"numbers":["s.n"],"phases":[["s.pc t = T.go"]],"terms":null}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
@@ -494,7 +516,7 @@ mod tests {
 
     #[test]
     fn a_step_that_breaks_a_measure_and_its_sums_are_read_without_code() {
-        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":[],"found":[],"functions":[],"labels":[],"actions":[],"starters":[],"numbers":[],"phases":[],"breaks":{"condition":"the measure stays","thread":1,"state":"STATE","action":null,"next":null,"before":[2,1],"after":[]},"terms":{"sums":[["SUM","s.n"]],"uses":["T.left"]}}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":[],"found":[],"functions":[],"labels":[],"actions":[],"whole":true,"numbers":[],"phases":[],"breaks":{"condition":"the measure stays","thread":1,"state":"STATE","action":null,"next":null,"before":[2,1],"after":[]},"terms":{"sums":[["SUM","s.n"]],"uses":["T.left"]}}"#;
         let written = |state: &str, sum: &str| line.replace("STATE", state).replace("SUM", sum);
         let found = read_helped("T.p", &[&written("{ n := 3 }", "fun u => T.left u")]);
         let found = found.expect("an answer");
@@ -533,11 +555,12 @@ mod tests {
             fixed: text(&["s.n"]),
             functions: text(&["pc"]),
             labels: text(&["pc"]),
-            starters: text(&["WorkLog.Action.start"]),
+            whole: true,
             actions: vec![
-                action("start", &["Nat"]),
+                action("start", &["Nat", "Nat"]),
                 action("rush", &["Nat", "Nat"]),
-                action("rest", &[]),
+                action("trim", &["Nat"]),
+                action("clear", &[]),
             ],
             numbers: text(&["s.n"]),
             phases: vec![text(&["s.pc t = WorkLog.Phase.ready"])],
@@ -553,11 +576,20 @@ mod tests {
             |helped: &Helped| spec.helped_proof("WorkLog.finishes", helped, &guess, &[], &[]);
         let proof = written(&helped).expect("a proof");
         assert_eq!(screened(&proof), None);
-        assert_eq!(proof.matches("theorem formal_falls_").count(), 3);
+        assert_eq!(proof.matches("theorem formal_falls_").count(), 4);
         for text in [
-            "(step s (WorkLog.Action.rush i b0))",
-            "(step s (WorkLog.Action.rest))",
+            "⟨[(WorkLog.Action.start formal_n default)]",
+            "⟨[(WorkLog.Action.start default formal_n)]",
+            "(step s (WorkLog.Action.rush b0 b1))",
+            "∀ (b0 : Nat), step s (WorkLog.Action.rush b0 u) = s",
+            "∀ (b1 : Nat), step s (WorkLog.Action.rush u b1) = s",
+            "have p0_0 ",
+            "(q1_1 u hu default g)",
+            "have p0_1 ",
+            "have z0 ",
+            "(step s (WorkLog.Action.clear))",
             "congrArg State.log hs",
+            "List.length_pos_iff",
         ] {
             assert!(proof.contains(text), "{text}\n{proof}");
         }
@@ -597,8 +629,8 @@ mod tests {
             fixed: text(&["s.n"]),
             functions: text(&["pc", "m"]),
             labels: text(&["pc"]),
-            starters: text(&["Ticket.Action.start"]),
-            actions: Vec::new(),
+            whole: true,
+            actions: vec![("Ticket.Action.start".to_string(), text(&["Nat"]))],
             numbers: Vec::new(),
             phases: Vec::new(),
             terms: None,
@@ -689,8 +721,8 @@ mod tests {
             fixed: Vec::new(),
             functions: Vec::new(),
             labels: Vec::new(),
-            starters: vec!["Ticket.Action.start".to_string()],
-            actions: Vec::new(),
+            whole: true,
+            actions: vec![("Ticket.Action.start".to_string(), vec!["Nat".to_string()])],
             numbers: Vec::new(),
             phases: Vec::new(),
             terms: None,
@@ -727,8 +759,8 @@ mod tests {
                 fixed: text(fixed),
                 functions: text(&["pc", "m"]),
                 labels: text(&["pc"]),
-                starters: text(&["Ticket.Action.start"]),
-                actions: Vec::new(),
+                whole: true,
+                actions: vec![("Ticket.Action.start".to_string(), text(&["Nat"]))],
                 numbers: Vec::new(),
                 phases: Vec::new(),
                 terms: None,

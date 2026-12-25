@@ -73,7 +73,8 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `WantPhases` | none. A thread waits on a flag that it clears on the way. The invariant links the flag to the phase, and a second flag never changes | formal's own |
 | `TicketMeasure` | none. It is `Ticket` with a stated measure, a stated helper and the fact that the proof needs | formal's own, from the stated measure |
 | `WorkOnce` | none. Each thread works once. The stated measure is a sum over all threads and holds no `if` | formal's own, from the stated measure |
-| `WorkLog` | none. It is `WorkOnce` with a log that the measure counts, an action with two arguments, one without any, and a guard that uses a function of the measure | formal's own, from the stated measure |
+| `WorkLog` | none. It is `WorkOnce` with a log that the measure counts, actions that take the thread second or take none, and a guard that uses a function of the measure | formal's own, from the stated measure |
+| `WorkQueue` | none. The threads empty a list before any of them finishes, and the action takes a list that must not be empty. The search for a measure knows no list, so only the stated measure sees that they come closer | formal's own, from the stated measure |
 | `KState` | none. Dijkstra's ring from a start with one privilege, and each node gets the privilege | after the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham below. The same file is in `bench/held_out/` |
 | `KStateRing` | none. The same ring. Two of its invariants are the facts that the proof needs, and one action has no condition | `KState` in `bench/held_out/`, with formal's own two invariants, one more field and one more action |
 | `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |

@@ -5,6 +5,7 @@ use super::{
     SIZE as N,
     THREAD as T,
     Terms,
+    numbers,
     proof::{
         HELPED,
         Proof,
@@ -17,56 +18,80 @@ use super::{
 /// How often the proof goes through the phases to rule out those in which some thread can move.
 const ROUNDS: usize = 3;
 
-/// Whether a thread acts: an action then takes its number first.
-fn acts(types: &[String]) -> bool {
-    types.first().is_some_and(|kind| kind == "Nat")
-}
+/// What `grind` must know to compare the lengths of two lists.
+const LISTS: &str = "List.length_tail, List.length_pos_iff";
 
-/// The arguments of an action, without the thread that acts, each as a name and its type.
-fn others(types: &[String]) -> Vec<(String, &String)> {
-    let named = |(at, kind)| (format!("b{at}"), kind);
-    let skipped = usize::from(acts(types));
-    types.iter().skip(skipped).enumerate().map(named).collect()
-}
-
-/// `action` of the thread `thread`, when one acts, with the names of its other arguments.
-fn taken(action: &str, types: &[String], thread: &str) -> String {
-    let thread = if acts(types) {
-        format!(" {thread}")
-    } else {
-        String::new()
+/// `action` with the names of its arguments. The thread `thread` is the one at the place `at`.
+fn taken(action: &str, types: &[String], at: Option<usize>, thread: &str) -> String {
+    let name = |other: usize| {
+        if at == Some(other) {
+            format!(" {thread}")
+        } else {
+            format!(" b{other}")
+        }
     };
-    let others = others(types);
-    let names = others.iter().map(|(name, _)| format!(" {name}"));
-    format!("({action}{thread}{})", names.collect::<Vec<_>>().concat())
+    let names: Vec<String> = (0..types.len()).map(name).collect();
+    format!("({action}{})", names.concat())
 }
 
-fn bound(others: &[(String, &String)]) -> String {
-    let binders = others
-        .iter()
-        .map(|(name, kind)| format!(" ({name} : {kind})"));
-    binders.collect::<Vec<_>>().concat()
+/// The arguments of an action as binders, without the one at the place `at`.
+fn bound(types: &[String], at: Option<usize>) -> String {
+    let binders = each(types, |other, kind| {
+        if at == Some(other) {
+            String::new()
+        } else {
+            format!(" (b{other} : {kind})")
+        }
+    });
+    binders.concat()
 }
 
-/// Each sum of the measure changes only by the number of the thread that acts: how it gets smaller
-/// (`p0`), and the exact change (`e0`), which costs `grind` more time.
-fn sums(terms: &Terms) -> String {
-    each(&terms.sums, |at, (function, size)| {
+/// The names of the facts that [`sums`] writes, those of one kind.
+fn summed(kind: char, types: &[String], terms: &Terms) -> Vec<String> {
+    let places = numbers(types);
+    let sums = 0..terms.sums.len();
+    sums.flat_map(|sum| places.iter().map(move |at| format!("{kind}{sum}_{at}")))
+        .collect()
+}
+
+fn cleared(names: &[String]) -> String {
+    let each_name = names.iter().map(|name| format!("(try clear {name}); "));
+    each_name.collect::<Vec<_>>().concat()
+}
+
+/// How each sum of the measure changes. It stays the same (`z0`), or it changes only by the number of
+/// the thread that acts: how it gets smaller (`p0_1`), and the exact change (`e0_1`), which costs
+/// `grind` more time. The thread is one of the arguments, so each number gets a try.
+fn sums(types: &[String], terms: &Terms) -> String {
+    each(&terms.sums, |sum, (function, size)| {
         let next = |text: &str| renamed(text, &[("s", "formal_next"), ("t", T)]);
         let now = |text: &str| renamed(text, &[("t", T)]);
         let (before, after) = (now(function), next(function));
         let (size, sized) = (now(size), next(size));
         let old = format!("Temporal.total ({before}) ({size})");
         let new = format!("Temporal.total ({after}) ({sized})");
-        let given = format!(
-            "(i := i) (f := {before}) (g := {after}) (by rw [hs]) (by grind) (fun u e => by rw [hs]; simp [e])"
-        );
+        let changes = numbers(types).into_iter().map(|at| {
+            let given = format!(
+                "(i := b{at}) (f := {before}) (g := {after}) (by rw [hs]) (by grind) (fun u e => by rw [hs]; simp [e])"
+            );
+            format!(
+                "
+       first
+         | have p{sum}_{at} : ({after}) b{at} < ({before}) b{at} → {new} < {old} :=
+             Temporal.total_change {given}
+         | skip
+       first
+         | have e{sum}_{at} : {new} + ({before}) b{at} = {old} + ({after}) b{at} :=
+             Temporal.total_balance {given}
+         | skip"
+            )
+        });
         format!(
             "
-       have p{at} : ({after}) i < ({before}) i → {new} < {old} :=
-         Temporal.total_change {given}
-       have e{at} : {new} + ({before}) i = {old} + ({after}) i :=
-         Temporal.total_balance {given}"
+       first
+         | have z{sum} : {new} = {old} := by rw [hs]
+         | skip{}",
+            changes.collect::<Vec<_>>().concat()
         )
     })
     .concat()
@@ -98,6 +123,35 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
         )
     }
 
+    /// The fields that the measure uses and that hold neither a number nor a value for each thread.
+    fn used<'a>(&self, terms: &'a Terms) -> Vec<&'a str> {
+        let known = |field: &str| {
+            self.helped.functions.iter().any(|name| name == field)
+                || self.helped.numbers.contains(&format!("s.{field}"))
+        };
+        let state = format!("{}.{}.", self.namespace, self.state);
+        let fields = terms.uses.iter();
+        fields
+            .filter_map(|name| name.strip_prefix(&state))
+            .filter(|field| !known(field))
+            .collect()
+    }
+
+    /// What `grind` knows about the measure: its functions, and the length of a list when it uses one.
+    fn rules(&self, terms: &Terms) -> String {
+        let lists = if self.used(terms).is_empty() {
+            None
+        } else {
+            Some(LISTS)
+        };
+        let folded = Some(self.folded.as_str()).filter(|folded| !folded.is_empty());
+        folded
+            .into_iter()
+            .chain(lists)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The fields of the state after the step, each as an equation: those that hold a number or a
     /// value for each thread, and the others that the measure uses.
     fn fields(&self, terms: &Terms) -> String {
@@ -113,27 +167,15 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
                 self.state
             )
         });
-        let known = |field: &str| {
-            self.helped.functions.iter().any(|name| name == field)
-                || self.helped.numbers.contains(&format!("s.{field}"))
-        };
-        let state = format!("{}.{}.", self.namespace, self.state);
-        let used = terms.uses.iter().filter_map(|name| {
-            let field = name.strip_prefix(&state)?;
-            (!known(field)).then_some(field)
+        let used = each(&self.used(terms), |at, field| {
+            format!("\n       have o{at} := congrArg {}.{field} hs", self.state)
         });
-        let used: Vec<String> = used
-            .enumerate()
-            .map(|(at, field)| format!("\n       have o{at} := congrArg {}.{field} hs", self.state))
-            .collect();
         functions.concat() + &numbers.concat() + &used.concat()
     }
 
     fn falls(&self, at: usize, (action, types): &(String, Vec<String>), terms: &Terms) -> String {
-        let others = others(types);
-        let next = format!("(step s {})", taken(action, types, "i"));
-        let binders = bound(&others);
-        let acting = if acts(types) { " (i : Nat)" } else { "" };
+        let next = format!("(step s {})", taken(action, types, None, T));
+        let binders = bound(types, None);
         let goal = &self.served.goal;
         let left = usize::from(!self.helped.fixed.is_empty());
         let known: Vec<String> = (left..self.facts.len())
@@ -146,31 +188,23 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
             .collect::<Vec<_>>()
             .concat();
         let changes = numbered("f", functions, " ");
-        let summed = if acts(types) { terms.sums.len() } else { 0 };
-        let falling = numbered("p", summed, " ");
-        let exact = numbered("e", summed, " ");
-        let without = |names: &str| {
-            if summed == 0 {
-                String::new()
-            } else {
-                format!("clear {names}; ")
-            }
-        };
+        let falling = cleared(&summed('p', types, terms));
+        let exact = cleared(&summed('e', types, terms));
+        let same = cleared(&each(&terms.sums, |sum, _| format!("z{sum}")));
         let phase = self
             .helped
             .labels
             .first()
             .map_or_else(String::new, |field| {
                 format!(
-                    "\n         | (exfalso; {}cases c : s.{field} {T} <;> grind (splits := 20))",
-                    without(&format!("{falling} {exact}"))
+                    "\n         | (exfalso; {same}{falling}{exact}cases c : s.{field} {T} <;> grind (splits := 20))"
                 )
             });
-        let by = format!("grind (splits := 10) [{}]", self.folded);
-        let first = format!("({}{by})", without(&exact));
-        let last = format!("({}{by})", without(&falling));
+        let by = format!("grind (splits := 10) [{}]", self.rules(terms));
+        let first = format!("({exact}{by})");
+        let last = format!("({falling}{by})");
         format!(
-            "theorem formal_falls_{at} {{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {}){acting}{binders} {}
+            "theorem formal_falls_{at} {{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {}){binders} {}
     (hq : ¬ {goal} {next}) (ne : {next} ≠ s) :
     {waits} {next} ∧ {} (formal_rank {T} {next}) (formal_rank {T} s) := by
   have formal_size := h0
@@ -184,7 +218,7 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
     | ((try rename_i g){}{}
        (try dsimp only at *)
        clear hs ne
-       refine ⟨by {waiting}clear {known} {falling} {exact} {changes}; first | (clear g; grind) | grind, ?_⟩
+       refine ⟨by {waiting}{same}{falling}{exact}clear {known} {changes}; first | (clear g; grind) | grind, ?_⟩
        simp only [formal_rank, {}] at *
        (repeat' split) <;> (try simp only [Temporal.lex_lt]) <;> first
          | {first}{phase}
@@ -193,60 +227,102 @@ noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
             self.holds(),
             self.less,
             self.opened(),
-            if acts(types) { sums(terms) } else { String::new() },
+            sums(types, terms),
             self.fields(terms),
             self.defined,
             waits = self.waits,
         )
     }
 
-    /// Some thread can move. The proof assumes that none can, so the guard of each action is false,
-    /// and rules out the phases of the threads one by one, from the lowest thread in each of them.
-    fn moves(&self, field: &str, phases: &[String]) -> String {
-        let group = renamed(&self.served.group, &[(U, "u")]);
-        let idle = each(&self.helped.actions, |at, (action, types)| {
-            let others = others(types);
-            let action = taken(action, types, "u");
-            let binders = bound(&others);
-            let every = if others.is_empty() {
-                String::new()
-            } else {
-                format!("∀{binders}, ")
-            };
-            let names = others.iter().map(|(name, _)| format!(" {name}"));
-            let names = names.collect::<Vec<_>>().concat();
-            let (open, given): (Vec<String>, Vec<String>) = others
-                .iter()
-                .map(|(name, kind)| {
-                    if kind.starts_with("List ") {
-                        (String::new(), " [default]".to_string())
-                    } else {
-                        (format!(" {name}"), format!(" {name}"))
-                    }
-                })
-                .unzip();
-            let (open, given) = (open.concat(), given.concat());
+    /// Since no thread can move, `action` changes nothing when the thread `u` is its argument at the
+    /// place `at`. The step is taken with any other arguments, and once with a default for each of them,
+    /// because `grind` finds no value for an argument that the guard does not compare.
+    fn idles(
+        &self,
+        (index, action, types): (usize, &str, &[String]),
+        at: Option<usize>,
+        field: &str,
+        terms: &Terms,
+    ) -> String {
+        let taken = taken(action, types, at, "u");
+        let binders = bound(types, at);
+        let every = if binders.is_empty() {
+            String::new()
+        } else {
+            format!("∀{binders}, ")
+        };
+        let others = |name: &dyn Fn(usize) -> String| {
+            let others = (0..types.len()).filter(|other| at != Some(*other));
+            others.map(name).collect::<Vec<_>>().concat()
+        };
+        let names = others(&|other| format!(" b{other}"));
+        let defaults = others(&|other| {
+            let list = types[other].starts_with("List ");
+            if list { " [default]" } else { " default" }.to_string()
+        });
+        let place = at.map_or_else(String::new, |at| format!("_{at}"));
+        let known = format!("q{index}{place}");
+        let state = self.state;
+        let defined = &self.defined;
+        let guarded = |mark: &str, open: &str, given: &str| {
+            let step = format!("({known} u hu{given} g)");
+            let used = each(&self.used(terms), |at, field| {
+                format!(
+                    "
+       first
+         | have {mark}{at}_{known} := fun u hu{open} g => congrArg {state}.{field} {step}
+         | skip
+       (try dsimp only at {mark}{at}_{known})"
+                )
+            });
             format!(
-                "
+                "{}
+       first
+         | have {mark}_{known} := fun u hu{open} g => congrFun (congrArg {state}.{field} {step}) u
+         | skip
+       (try simp only [if_true] at {mark}_{known})",
+                used.concat()
+            )
+        };
+        let by_default = if names.is_empty() {
+            String::new()
+        } else {
+            guarded("d", "", &defaults)
+        };
+        format!(
+            "
   first
-    | (have q{at} : ∀ u, u < {N} → {every}step s {action} = s := by
+    | (have {known} : ∀ u, u < {N} → {every}step s {taken} = s := by
          intro u hu{names}
-         refine idle u hu {action} ?_
+         refine idle u hu {taken} ?_
          simp [{defined}]
          done
-       simp only [step, ite_eq_right_iff] at q{at}
-       replace q{at} := fun u hu{open} g => congrFun (congrArg {}.{field} (q{at} u hu{given} g)) u
-       simp only [if_true] at q{at})
+       simp only [step, ite_eq_right_iff] at {known}{by_default}{}
+       clear {known})
     | skip",
-                self.state,
-                defined = self.defined,
-            )
+            guarded("o", &names, &names),
+        )
+    }
+
+    /// Some thread can move. The proof assumes that none can, so the guard of each action is false,
+    /// and rules out the phases of the threads one by one, from the lowest thread in each of them.
+    fn moves(&self, terms: &Terms, field: &str, phases: &[String]) -> String {
+        let group = renamed(&self.served.group, &[(U, "u")]);
+        let idle = each(&self.helped.actions, |at, (action, types)| {
+            let places = numbers(types);
+            let places: Vec<Option<usize>> = if places.is_empty() {
+                vec![None]
+            } else {
+                places.into_iter().map(Some).collect()
+            };
+            let one = |place: &Option<usize>| self.idles((at, action, types), *place, field, terms);
+            places.iter().map(one).collect::<Vec<_>>().concat()
         });
         let any: Vec<String> = phases
             .iter()
             .map(|phase| renamed(phase, &[("t", "u")]))
             .collect();
-        let folded = &self.folded;
+        let folded = self.rules(terms);
         let round = any
             .iter()
             .map(|phase| {
@@ -346,7 +422,7 @@ theorem formal_helps {given} ({U} : Nat) {holds} {next} (_ : formal_helper {T} s
             self.measured_by(measure, self.guess.measure.len()),
             self.reached(),
             falls.join("\n"),
-            self.moves(field, phases),
+            self.moves(terms, field, phases),
             self.stepped(actions),
             self.whole(id),
         ];
