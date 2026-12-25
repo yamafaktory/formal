@@ -4,7 +4,7 @@ Ten false proofs of one false property. `Cheat.lean` states the property: 2025 d
 number. Each file in `proofs/` claims to prove it, and plain Lean 4.37.0 accepts each one without an
 error.
 
-`formal-service/tests/spec_sessions.rs` submits each file twice:
+`formal-service/tests/spec_sessions/refused.rs` submits each file twice:
 
 - With the spec, **formal** must refuse all ten.
 - Without a spec, the file holds the property and its proof. **formal** must refuse four of them. The

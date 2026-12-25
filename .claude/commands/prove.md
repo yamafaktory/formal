@@ -73,7 +73,7 @@ filesystem; the sandbox; the server wiring. Not pure, not provable, not the poin
   `<name>.inputs`, and a row in the `answer` table of `formal-lean/tests/spec.rs`.
 - Write each property as `def <function>_<claim> : Prop` in the spec. Save its proof as
   `proofs/<Namespace>/<function>_<claim>.lean`, declaring
-  `theorem <Namespace>.<function>_<claim>.holds`. `formal-service/tests/spec_sessions.rs`
+  `theorem <Namespace>.<function>_<claim>.holds`. `formal-service/tests/spec_sessions/`
   checks every one. A spec uses core Lean only.
 - **Do not touch the four judging files**: `tests/conformance/golden/responses.json`,
   `tests/fixtures/cache_keys.toml`, `tests/fixtures/hint_corpus.toml`,
