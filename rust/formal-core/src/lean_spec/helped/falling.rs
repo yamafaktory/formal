@@ -56,7 +56,7 @@ impl Proof<'_> {
             "def formal_facts ({N} : Nat) (s : {state}) : Prop :=
   {}
 def formal_helper (_ : Nat) (s : {state}) ({U} : Nat) : Prop := Temporal.enabled step {} s
-def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
+noncomputable def formal_rank (t : Nat) (s : {state}) : {} := {measure} t s
 ",
             facts.join(" ∧\n  "),
             self.served.group,

@@ -38,7 +38,8 @@
   <div class="hero-text">
     <p class="label">Lean 4 <span>/</span> Temporal <span>/</span> State machines</p>
     <h1>Formal</h1>
-    <p class="lead">Lean&nbsp;4 specs for any code, written by your coding agent. <b>formal</b> finds counterexamples, walks state machines, checks and writes proofs, and replays each proof your agent sends in an independent kernel. No model, no API key.</p>
+    <p class="lead">Lean&nbsp;4 specs for any code, written by your coding agent. <b>formal</b> finds counterexamples, walks state machines, and checks and writes proofs. No model, no API key.</p>
+    <p>Our goal: to be the default way for coding agents to prove their code correct.</p>
     <div class="install">
       <div class="bar-tabs">
         <div class="tabs" role="tablist" aria-label="Install">
@@ -63,6 +64,7 @@ formal setup</code></pre>
 
 <section class="intro">
   <p>Your agent writes the specification and its proofs in Lean. <b>formal</b> does the rest, with no model and no API key. It searches for counterexamples, explores the reachable states, writes the proofs it can and has Lean check each one.</p>
+  <p><b>formal</b> trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your agent writes.</p>
 </section>
 
 <section class="demo" id="refuted">
@@ -231,6 +233,7 @@ end DieHard</code></pre>
 <summary>How it finds and proves liveness</summary>
 <p>On the states that the bounded walk reaches, a violation is a loop that meets the fairness conditions and never reaches <code>q</code>. The method for strong fairness is from E. Allen Emerson and Chin-Laung Lei, <a href="https://doi.org/10.1016/0167-6423(87)90036-0">“Modalities for Model Checking: Branching Time Logic Strikes Back”</a>.</p>
 <p>When the machine has at most 10,000 states, <b>formal</b> also writes the proof. It gives each state that waits for <code>q</code> a rank, and names one fairness condition that helps there. No action raises the rank before <code>q</code> holds, and a step of that condition lowers it or reaches <code>q</code>. A strong condition can need more ranks inside that one, for the states where its actions cannot act. Such ranks exist for each property that held, with any number of conditions. Lean's kernel checks the ranks on each state of the walk, up to 10,000 states. A ranking function as a certificate of liveness comes from <a href="https://arxiv.org/abs/2605.00487">zero-knowledge model checking</a> and <a href="https://par.nsf.gov/biblio/10477169">LVR</a>.</p>
+<p>A property can also say that each thread is served, for any number of threads. <b>formal</b> then looks for a number that gets smaller until the thread is served, and Lean checks the proof. A spec can state that number itself, as <code>&lt;property&gt;.measure</code>. When a step breaks it on 3 threads, <code>formal check</code> prints the step. <a href="https://arxiv.org/abs/2612.16181">Vigil</a> returns such a step to a model for hardware designs.</p>
 </details>
   </div>
   <div class="panels">
@@ -405,7 +408,7 @@ end Live</code></pre>
         <tbody role="rowgroup">
           <tr role="row"><td role="cell">A safety property for any number of nodes</td><td role="cell" data-l="formal"><span>proved by its own tactics, or by a proof your agent writes</span></td><td role="cell" data-l="Veil"><span>proved through an SMT solver, or by a Lean proof</span></td><td role="cell" data-l="Quint"><span>proved through Veil, or by a Lean proof</span></td></tr>
           <tr role="row"><td role="cell">Supporting invariants</td><td role="cell" data-l="formal"><span>found by its own learner, or written by you</span></td><td role="cell" data-l="Veil"><span>found by <code>#updr</code>, or written by you</span></td><td role="cell" data-l="Quint"><span>found by Veil with <code>--synthesize-invariant</code>, or written by you</span></td></tr>
-          <tr role="row"><td role="cell">Liveness</td><td role="cell" data-l="formal"><span>checked on every reachable state. Small machines are proved without help, others by your agent</span></td><td role="cell" data-l="Veil"><span>model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean</span></td><td role="cell" data-l="Quint"><span>model checked, or proved in Lean through Veil</span></td></tr>
+          <tr role="row"><td role="cell">Liveness</td><td role="cell" data-l="formal"><span>checked on every reachable state. Small machines are proved without help. For any number of threads, a proof comes from a measure that <b>formal</b> guesses or you state, or from your agent</span></td><td role="cell" data-l="Veil"><span>model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean</span></td><td role="cell" data-l="Quint"><span>model checked, or proved in Lean through Veil</span></td></tr>
           <tr role="row"><td role="cell">What a proof trusts</td><td role="cell" data-l="formal"><span>Lean’s kernel. A second kernel also replays each proof that your agent sends</span></td><td role="cell" data-l="Veil"><span>the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone</span></td><td role="cell" data-l="Quint"><span>the solver for an inductive invariant. A proof file may rest on Lean’s standard axioms alone, unless <code>--trust-smt</code> allows the solver. Quint’s parser and its translation are trusted too</span></td></tr>
           <tr role="row"><td role="cell">Published results</td><td role="cell" data-l="formal"><span>the machines above, the safety of two full Raft specifications, etcd’s and HashiCorp’s, the TLB shootdown of Ivy with its liveness, the hash table of TLC, and <a href="https://github.com/yamafaktory/formal/blob/main/bench/protocols/README.md">ten smaller specifications of TLAPS-Bench</a>, for any number of nodes. Alone, <b>formal</b> proves 11 of their 24 properties. An agent with <b>formal</b> proved the other 13, the 14 of the two Rafts, the 2 of the shootdown and the 5 of the hash table</span></td><td role="cell" data-l="Veil"><span>InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of both Raft specifications is among them</span></td><td role="cell" data-l="Quint"><span>two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled</span></td></tr>
           <tr role="row"><td role="cell">Real code against the model</td><td role="cell" data-l="formal"><span>a trace from any language, or the answers of a function</span></td><td role="cell" data-l="Veil"><span>not in the tool. The paper names verified implementations as the next step</span></td><td role="cell" data-l="Quint"><span>Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces</span></td></tr>
@@ -447,7 +450,7 @@ end Live</code></pre>
       <li><strong>It audits the axioms behind every declaration.</strong> A declared axiom, a <code>sorry</code> or <code>native_decide</code> fails the check at the line of that declaration.</li>
       <li><strong>The kernel checks every declaration again.</strong></li>
       <li><strong>A second Lean checks every passing proof again and runs none of its code.</strong> Code in the first Lean can print any verdict, but it cannot make the second Lean accept a false proof.</li>
-      <li><strong>A kernel written apart from Lean's checks every passing proof once more.</strong> <a href="#kernel">The text below</a> explains it.</li>
+      <li><strong>A kernel written apart from Lean's checks each passing proof that your agent sends once more.</strong> <a href="#kernel">The text below</a> explains it.</li>
     </ul>
   </div>
   <div class="part" id="kernel">

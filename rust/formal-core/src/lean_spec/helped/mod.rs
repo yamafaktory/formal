@@ -219,6 +219,13 @@ impl LeanSpec {
         self.definitions.contains(&name).then_some(name)
     }
 
+    /// Whether the spec states a measure for `id`.
+    #[must_use]
+    pub fn states_measure(&self, id: &str) -> bool {
+        self.served_of(id)
+            .is_some_and(|served| self.measure_of(served).is_some())
+    }
+
     /// The definition that states the measure of `served`.
     fn measure_of(&self, served: &Served) -> Option<String> {
         self.part_of(served, "measure")

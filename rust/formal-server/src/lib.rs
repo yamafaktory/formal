@@ -47,8 +47,10 @@ use formal_service::{
     checker::Checker,
     session::{
         CompareError,
+        MeasureStop,
         Session,
         Sessions,
+        StatedMeasure,
         Step,
         TraceError,
         check_traces,
@@ -75,6 +77,7 @@ pub use wire::{
     DifferenceOut,
     FailureOut,
     IdleOut,
+    MeasureOut,
     NotInductiveOut,
     ProofOut,
     PropertySpecIn,
@@ -340,6 +343,20 @@ fn bound_out(bound: &Bound) -> BoundOut {
     }
 }
 
+fn measure_out(measure: &StatedMeasure) -> MeasureOut {
+    let breaks = match &measure.stop {
+        MeasureStop::Breaks(breaks) => Some(breaks),
+        MeasureStop::Unanswered | MeasureStop::Unproved => None,
+    };
+    MeasureOut {
+        id: measure.id.clone(),
+        why: measure.stop.to_string(),
+        state: breaks.map(|breaks| breaks.state.clone()),
+        action: breaks.and_then(|breaks| breaks.action.clone()),
+        next: breaks.and_then(|breaks| breaks.next.clone()),
+    }
+}
+
 fn describe(session: &Session, cache: &ProofCache) -> SessionResponse {
     let kept = session.kept(cache);
     SessionResponse {
@@ -392,6 +409,7 @@ fn describe(session: &Session, cache: &ProofCache) -> SessionResponse {
                 next: found.next.clone(),
             })
             .collect(),
+        measures: session.measures.iter().map(measure_out).collect(),
         inductive_together: session.inductive_together.clone(),
         idle: session
             .idle

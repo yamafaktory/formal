@@ -34,6 +34,7 @@ use formal_service::{
         Outcome,
     },
     session::{
+        MeasureStop,
         Sessions,
         Step,
     },

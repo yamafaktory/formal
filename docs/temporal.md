@@ -93,6 +93,22 @@ A step can take the help away from a thread. When the measure counts something o
 the next one. The facts hold in the next state too, so they name that helper. `formal_one` says that there is only one.
 Each spec predicate stays folded in `formal_one` and `formal_some` first, because `grind` otherwise splits the cases of each use.
 
+A spec can state the measure as `<property>.measure`, and the helper as `<property>.helper` (`LeanSpec::stated`). The search then guesses
+nothing. `breaking` in `FormalHelp.lean` checks the three conditions above on the small instance and returns the first state or step
+that breaks one (`Breaks`). `Session::measures` keeps it, or says that the search gave no answer or that Lean accepted no proof
+(`MeasureStop`). A stated measure that breaks gets no proof attempt.
+
+With a stated helper, the proof is the one described above. Without one, each step that changes the state must lower the measure, so the
+helper is each thread that can act. `lean_spec/helped/falling.rs` writes that proof:
+- `formal_falls_k` says that the action `k` lowers the measure. For each sum over the threads (`Temporal.total`), `Temporal.total_change` compares
+  the sums before and after, because only the acting thread changes. `formal_terms` reads these sums from the text of the measure.
+- `formal_some` says that some thread can move. It assumes that none can, and rules out each phase from the lowest thread in it
+  (`Temporal.least_or_none`), in `ROUNDS` rounds.
+
+The functions that the measure uses stay folded in this proof (`Proof::folded`). Lean otherwise splits the cases of each of them in every
+hypothesis, and Szymanski's lock then runs out of time. A `grind` in a `try` must not sit in a `by` with braces, because Lean then
+recovers from the error with a `sorry`.
+
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
 the graph of the walk. A trace it finds becomes the first proof `formal check` tries for the

@@ -65,6 +65,7 @@ pub use explore::{
     read_exploration,
 };
 pub use helped::{
+    Breaks,
     Guess,
     Held,
     Helped,

@@ -24,6 +24,10 @@ use formal_lean::{
 use super::{
     Session,
     induct::by_induction,
+    measure::{
+        MeasureStop,
+        StatedMeasure,
+    },
     memory::{
         fresh,
         keep_memory,
@@ -303,9 +307,10 @@ impl Session {
 
     /// Prove each of `ids` that says of each thread that it is served and that is not in `proved`,
     /// from the guesses of a search on a small instance and what holds in the reachable states. The
-    /// search also refutes those where a thread of that instance waits for good.
+    /// search also refutes those where a thread of that instance waits for good, and keeps why
+    /// a stated measure proves nothing.
     fn by_help<V: Verifier>(
-        &self,
+        &mut self,
         checker: &Checker<'_, V>,
         cache: &ProofCache,
         spec: &LeanSpec,
@@ -316,6 +321,13 @@ impl Session {
         let open: Vec<&String> = ids.iter().copied().filter(|id| !holds(id)).collect();
         let mut guessed: Vec<(&String, Helped)> = Vec::new();
         let mut refuted: Vec<Refutation> = Vec::new();
+        let mut measures: Vec<StatedMeasure> = Vec::new();
+        let mut stops = |id: &str, stop: MeasureStop| {
+            if spec.states_measure(id) {
+                let id = id.to_string();
+                measures.push(StatedMeasure { id, stop });
+            }
+        };
         for id in open {
             let Some(file) = spec.helping(id) else {
                 continue;
@@ -324,15 +336,21 @@ impl Session {
             let helped: Option<Helped> =
                 remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT));
             let Some(helped) = helped else {
+                stops(id, MeasureStop::Unanswered);
                 continue;
             };
             if let Some(stuck) = &helped.stuck {
                 refuted.extend(unserved(checker, cache, spec, id, stuck));
-            } else if !helped.found.is_empty() {
+            } else if let Some(breaks) = helped.breaks {
+                stops(id, MeasureStop::Breaks(breaks));
+            } else if helped.found.is_empty() {
+                stops(id, MeasureStop::Unanswered);
+            } else {
                 guessed.push((id, helped));
             }
         }
         if guessed.is_empty() {
+            self.measures = measures;
             return (Vec::new(), refuted);
         }
         let named = |holds: &dyn Fn(&str) -> bool| -> Vec<&str> {
@@ -373,7 +391,14 @@ impl Session {
                 (id.as_str(), attempts)
             })
             .collect();
-        (on_lanes(checker, cache, spec, &waiting), refuted)
+        let proved = on_lanes(checker, cache, spec, &waiting);
+        for (id, _) in &waiting {
+            if proved.iter().all(|outcome| outcome.id != *id) {
+                stops(id, MeasureStop::Unproved);
+            }
+        }
+        self.measures = measures;
+        (proved, refuted)
     }
 
     /// Prove each of `ids` with the proofs formal writes for it.

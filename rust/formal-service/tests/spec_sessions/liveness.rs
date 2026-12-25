@@ -345,3 +345,51 @@ fn a_stated_measure_that_a_step_breaks_comes_back_with_the_step() {
         ["Ticket.non_starvation.helper t s u"]
     );
 }
+
+#[test]
+fn a_session_says_why_a_stated_measure_proves_nothing() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/WorkOnce.lean");
+    let machine = std::fs::read_to_string(machine).expect("the spec");
+    let id = "WorkOnce.finishes".to_string();
+    let stops = |from: &str, to: &str| {
+        assert!(machine.contains(from), "{from}");
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("WorkOnce.lean");
+        std::fs::write(&path, machine.replace(from, to)).expect("a file");
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+            Some("Lean".to_string())
+        });
+        let session = Sessions::default()
+            .open_spec(&runner, &cache, load(&path))
+            .expect("Lean accepts the spec");
+        let mut session = session.lock().expect("a fresh session");
+        session.prove(&checker, &cache, std::slice::from_ref(&id));
+        assert_eq!(
+            session.verified.contains_key(&id),
+            session.measures.is_empty()
+        );
+        let stops: Vec<_> = session
+            .measures
+            .iter()
+            .map(|measure| measure.stop.clone())
+            .collect();
+        assert!(session.measures.iter().all(|measure| measure.id == id));
+        stops
+    };
+    let measure = "def finishes.measure";
+    assert_eq!(stops(measure, &format!("noncomputable {measure}")), []);
+    let number = "(s : State) : Nat :=
+  Temporal.total (fun u => left (s.pc u)) s.n";
+    let integer = "(s : State) : Int :=
+  Temporal.total (fun u => left (s.pc u)) s.n";
+    assert_eq!(stops(number, integer), [MeasureStop::Unanswered]);
+    let broken = stops("| .working => 1", "| .working => 2");
+    let [MeasureStop::Breaks(breaks)] = broken.as_slice() else {
+        panic!("a step: {broken:?}")
+    };
+    assert_eq!(breaks.condition, "the measure stays");
+    assert_eq!(breaks.action.as_deref(), Some("WorkOnce.Action.begin 0"));
+}

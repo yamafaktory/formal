@@ -383,6 +383,7 @@ impl Sessions {
             unsearched,
             bounded: walked.bounded,
             not_inductive,
+            measures: Vec::new(),
             inductive_together,
             idle: walked.idle,
             reached: walked.reached,
