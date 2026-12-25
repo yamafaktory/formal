@@ -305,7 +305,8 @@ hint_ref = "string_prefix"
 id = "name_already_declared"
 all = ["has already been declared"]
 hint = '''
-The generated code redeclares a name that Mathlib already defines (commonly `Path`, `Option`, `Prod`, `List`, `String`, `Nat`, or a tactic name). `import Mathlib` brings it into scope, so the definition collides.
+The error names something that is declared twice. When the name starts with the namespace of your spec, the spec or the proof itself declares it already: delete one of the two or rename it.
+Otherwise the code redeclares a name that Mathlib already defines (commonly `Path`, `Option`, `Prod`, `List`, `String`, `Nat`, or a tactic name). `import Mathlib` brings it into scope, so the definition collides.
 Rename the local model with a prefix that cannot clash — `MyPath`, `SrcOption`, `ModelString` — and update every reference to it in the theorem and proof. Do NOT try to work around it with `namespace`, `open`, or `_root_.`: the theorem should model your function's own type, not shadow a Mathlib one.'''
 
 [[rule]]

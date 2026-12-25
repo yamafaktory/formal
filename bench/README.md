@@ -302,8 +302,17 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 
 [`held_out/`](held_out/README.md) holds twenty models that were chosen before any run, to test a change of the learner or of the search for a measure on them.
 
+## The page of all proofs
+
+[`docs/proofs.md`](../docs/proofs.md) lists the proof of each published model. This command checks all models again. It writes the record
+`proofs.json`, the page and the table of the website. `--only <Model>` checks one model, and `--page` checks none:
+
+```sh
+uv run bench/proofs.py --jobs 3
+```
+
 ## The script's own tests
 
 ```sh
-uv run --with pytest pytest bench/test_bench.py bench/test_translate.py
+uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py bench/test_proofs.py
 ```

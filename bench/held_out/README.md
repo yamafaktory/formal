@@ -110,6 +110,7 @@ What stops it, found after the test:
   of one number for each thread. For a thread at the door or one step past it, the bit says whether another thread is in one of the last four
   phases. For a thread in the waiting room, it says whether no thread has flag 4 yet. The phase and the bit together pick the table that
   gives the numbers. The proof needs seven facts about the lock.
+- [The next section](#the-seven-other-locks-proved-by-an-agent) proves the locks of this table that stay open, and two of the table before it.
 
 How the models were made:
 
@@ -138,6 +139,47 @@ Sources:
 - `InternalMemory`, `Snapshot` and `Boulanger` come from
   [tlaplus/Examples](https://github.com/tlaplus/Examples/tree/59fd4c8af32d7e4d6787a5547a8955a0e0aa893e/specifications), under
   `SpecifyingSystems/Liveness`, `KeyValueStore` and `Bakery-Boulangerie`. [`LICENSE`](LICENSE) holds their license.
+
+## The seven other locks, proved by an agent
+
+**formal** proves none of these seven locks alone. Claude wrote the proofs that each waiting thread enters, for any number of threads, and
+**formal** checks them. Each proof is about the model as it stood before. It names a measure that no step raises, and a helper: a thread that
+can move and lowers the measure when it does. [The page of all proofs](../../docs/proofs.md) gives the time of each check.
+
+| Model | What the measure counts |
+|---|---|
+| [`Bakery`](proofs/Bakery/served.lean) | the threads with a smaller number, then the idle threads |
+| [`Clh`](proofs/Clh/served.lean) | the threads before the waiting one in the queue |
+| [`Aravind`](proofs/Aravind/served.lean) | whether the dates are about to restart, then the threads that can still enter first, then the steps that are left |
+| [`AravindAlt`](proofs/AravindAlt/served.lean) | the same |
+| [`Knuth`](proofs/Knuth/served.lean) | the threads that can still enter first, as digits in the order in which the turn reaches them, then the steps that are left |
+| [`LamportOneBitFair`](proofs/LamportOneBitFair/served.lean) | how far the turn is from the waiting thread, then one digit for each thread, the lowest thread first |
+| [`LamportThreeBit`](proofs/LamportThreeBit/served.lean) | one digit for each thread above the waiting one, then the place of the highest thread that takes part, then one digit for each thread below, then the steps that are left |
+
+- Claude also wrote the proofs that one thread enters at a time for `Bakery`, `Clh` and `LamportThreeBit`. **formal** proves that alone for the
+  four others.
+- In `LamportThreeBit` the first thread of the paper is the lowest one that takes part and has the same bit as the highest one that takes
+  part. The whole measure rests on this. The proof shows it as `first_of_star` and `star_of_first`.
+- Each measure adds up one number for each thread. A step may change the numbers of several threads at once, as long as the sum falls.
+  `lean_spec/helped/falling.rs` does not search for such a step yet.
+- Others proved progress for two of these seven locks. Sumners says that an earlier ACL2 proof covers starvation of the bakery. Reinhard and
+  Jacobs verify the CLH lock with a tool, VeriFast. D'Osualdo and others prove with their logic TaDA Live that a CLH thread gets the lock,
+  and they name an earlier logic, LiLi, that does so too. Colvin and others prove in Isabelle/HOL that the CLH lock of seL4 is correct, and leave termination open.
+- For the five others, a search of arXiv on 2026-12-25 found no proof in a proof assistant that each thread enters. Van Glabbeek, Luttik and
+  Spronck check locks with a model checker, for three threads.
+
+Sources:
+
+- Robert J. Colvin, Ian J. Hayes, Scott Heiner, Peter Höfner, Larissa Meinicke and Roger C. Su, "Practical Rely/Guarantee Verification of an
+  Efficient Lock for seL4 on Multicore Architectures", https://arxiv.org/abs/2407.20559
+- Rob van Glabbeek, Bas Luttik and Myrthe Spronck, "Just Verification of Mutual Exclusion Algorithms with (Non-)Blocking and (Non-)Atomic
+  Registers", https://arxiv.org/abs/2604.01269
+- Rob Sumners, "Computing and Proving Well-founded Orderings through Finite Abstractions", ACL2 2020, https://arxiv.org/abs/2009.13764
+- Emanuele D'Osualdo, Julian Sutherland, Azadeh Farzan and Philippa Gardner, "TaDA Live: Compositional Reasoning for Termination of Fine-grained
+  Concurrent Programs", https://arxiv.org/abs/1901.05750
+- Tobias Reinhard and Bart Jacobs, "Ghost Signals: Verifying Termination of Busy Waiting", CAV 2021, https://arxiv.org/abs/2010.11762
+- Hongjin Liang and Xinyu Feng, "A program logic for concurrent objects under fair scheduling", POPL 2016,
+  https://doi.org/10.1145/2837614.2837635 (LiLi, no arXiv version found)
 
 ## Two of them with a stated measure
 

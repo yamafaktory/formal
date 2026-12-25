@@ -2,6 +2,18 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.33.0
+
+### Added
+
+- [`docs/proofs.md`](docs/proofs.md) lists the published models whose properties are proved: each property, who wrote its proof, and how long the check takes. The website shows a short version.
+- `bench/held_out` holds hand proofs that each waiting thread of seven more locks enters, for any number of threads: Lamport's bakery, his lock with three bits, his lock with one bit made fair, Knuth's lock, the CLH lock and two locks of Aravind. **formal** checks them, and finds none of them alone.
+
+### Fixed
+
+- `formal check` refused a true proof with `the kernel refuses it: … has already been declared` when the spec and the proof both split on the same `match`. It accepts such a proof now. The first check after this update proves each cached property again.
+- The hint for a name that is declared twice blamed Mathlib in each case. It now also says what to do when the spec or the proof itself declares the name.
+
 ## 3.32.0
 
 ### Added

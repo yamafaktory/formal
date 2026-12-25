@@ -1357,6 +1357,15 @@ model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean model
 - Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, "Synthesizing Inductive
   Invariants for Distributed Protocols via IC3 and Large Language Models", https://arxiv.org/abs/2605.24619.
 
+### Locks that serve each waiting thread
+
+A lock can keep its threads apart and still let one of them wait forever. For nine published locks, the models in
+[`bench/held_out`](bench/held_out/README.md) state that each waiting thread enters, for any number of threads: Lamport's bakery, his lock with
+three bits, his lock with one bit made fair, Knuth's, Szymanski's, Anderson's, the CLH lock and two of Aravind. An agent wrote these
+nine proofs, and **formal** checks them. It finds none of them alone. For Szymanski's lock it writes the proof itself when the spec states a measure.
+
+[The proofs that formal checks](docs/proofs.md) lists each proof of these models, of TLAPS-Bench and of IC3Syn. It says who wrote it and how long the check takes.
+
 ### Protocols from other tools
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come

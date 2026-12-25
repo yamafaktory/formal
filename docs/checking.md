@@ -74,7 +74,8 @@ Lean, which reads the spec alone and runs `#formal_recheck`. Both commands are i
 `formal-lean/lean/FormalCheck.lean`. The second Lean takes each name the spec defines from the spec,
 replays the rest through the kernel, and requires `<id>.holds` to state the property on the
 standard axioms. It never runs proof code, so its warm pool is apart from the one that checks
-proofs. `formal check` starts it for the header `""` with the warm Leans of a spec in core Lean.
+proofs. It asks its kernel environment which names the spec defines (`declared`), because `env.contains` leaves out
+the names that Lean makes on demand, such as the splitter of a `match`. `formal check` starts it for the header `""` with the warm Leans of a spec in core Lean.
 Without a spec it replays, reads axioms and prints each confirmed theorem's statement with the
 proof's own constants it names (`uses`), which `Outcome::proved` and the `proved` field
 of the check answer carry. A printed statement pins nothing when `uses` is not empty. `statement` tries
