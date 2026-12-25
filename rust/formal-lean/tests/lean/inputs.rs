@@ -1,6 +1,9 @@
 //! The inputs that `valid` bounds or refuses, and the values that cross from Lean.
 
-use formal_core::lean_spec::read_separation;
+use formal_core::lean_spec::{
+    read_mutation,
+    read_separation,
+};
 
 use super::*;
 
@@ -354,4 +357,86 @@ fn a_function_on_the_types_of_the_spec_gets_inputs() {
     assert!(size.answers.iter().any(|size| size.as_u64() > Some(3)));
     let result = runner.verify(&spec.separation(&functions), Some(Duration::from_secs(30)));
     assert!(result.success, "{:?}", result.errors);
+}
+
+#[test]
+fn a_function_on_a_list_of_steps_is_told_that_drawn_lists_can_miss_an_order() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let on_steps = [
+        "List Edit",
+        "Log",
+        "Log × Bool",
+        "Array Edit",
+        "List (Nat × Edit)",
+        "List Stamped",
+        "Input",
+        "Option (Pair Input)",
+        "Pair (Pair (List Edit))",
+        "Pair (List (Pair Edit))",
+    ];
+    let plain = [
+        "Edit",
+        "List Only",
+        "List Bool",
+        "List (Option Int)",
+        "Row",
+        "Chain",
+        "Edit × List Int",
+    ];
+    let types = "namespace Steps\n\n\
+         inductive Edit where\n  | add (n : Nat)\n  | clear\n\n\
+         inductive Only where\n  | one (n : Nat)\n\n\
+         inductive Chain where\n  | done\n  | more (rest : List Chain)\n\n\
+         abbrev Log := List Edit\n\n\
+         structure Stamped where\n  time : Nat\n  edit : Edit\n\n\
+         structure Input where\n  start : Nat\n  log : List Edit\n\n\
+         structure Pair (α : Type) where\n  left : α\n  right : α\n\n\
+         structure Row where\n  cells : List Nat\n  last : Edit\n\n\
+         def zero : Prop := 0 = 0\n\n";
+    let functions: Vec<String> = (0..on_steps.len() + plain.len())
+        .map(|at| format!("Steps.f{at}"))
+        .collect();
+    let compared: Vec<String> = on_steps
+        .iter()
+        .chain(&plain)
+        .enumerate()
+        .map(|(at, input)| {
+            format!(
+                "/-- code: steps.rs f{at} -/\ndef f{at} (_ : {input}) : List Edit := []\n\n\
+                 def f{at}.inputs : List ({input}) := []\n\n"
+            )
+        })
+        .collect();
+    let source = format!("{types}{}end Steps\n", compared.concat());
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("Steps.lean");
+    fs::write(&path, source).expect("the spec is written");
+    let spec = LeanSpec::load(path.to_str().expect("the path is text")).expect("the spec loads");
+    assert_eq!(spec.mutable(), functions);
+    let result = runner.verify(
+        &spec.mutation(&spec.mutable()),
+        Some(Duration::from_mins(2)),
+    );
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let told: Vec<(String, String)> = read_mutation(&printed)
+        .lints
+        .into_iter()
+        .map(|lint| (lint.subject, lint.said))
+        .collect();
+    let expected: Vec<(String, String)> = functions[..on_steps.len()]
+        .iter()
+        .map(|function| {
+            (
+                function.clone(),
+                "the inputs hold a list of Edit: drawn lists can miss a fault that needs one \
+                 order of steps (`formal guide machines`)"
+                    .to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(told, expected);
 }

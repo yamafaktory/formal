@@ -520,7 +520,7 @@ pub(super) fn type_helpers(source: &str) -> Vec<&'static str> {
 
 impl LeanSpec {
     pub(super) fn drawn_line(&self, function: &str) -> String {
-        if !self.replay_lines(function).is_empty() {
+        if self.is_replayed(function) {
             return format!("def _root_.{function}.formal_drawn := _root_.{function}.inputs");
         }
         let derive = if names(&self.key_source(), OWN_TYPES) {

@@ -12,6 +12,7 @@ use super::{
         Search,
         search_of,
     },
+    syntax::names,
 };
 
 const MUTATION_IMPORT: &str = "FormalMutate";
@@ -21,6 +22,35 @@ const MUTANT_MARK: &str = "formal-mutant ";
 pub(super) const SEPARATE_MARK: &str = "formal-separate";
 
 const LINT_MARK: &str = "formal-lint ";
+
+const STEPS_HELPER: &str = "namespace FormalSteps
+open Lean Meta Elab Command
+partial def lists (type : Expr) (listed : Bool) (seen : IO.Ref NameSet) : MetaM (List Name) := do
+  let type ← whnfR type
+  let some name := type.getAppFn.constName? | return []
+  let args := type.getAppArgs
+  if name == ``List || name == ``Array then return ← lists args[0]! true seen
+  let env ← getEnv
+  let some (.inductInfo info) := env.find? name | return []
+  let held := (← args.toList.mapM fun arg => lists arg listed seen).flatten
+  if (env.getModuleIdxFor? name).isSome then return held
+  let [made] := info.ctors | return if listed then name :: held else held
+  if (← seen.get).contains name then return held
+  seen.modify (·.insert name)
+  let fields ← instantiateForall (← inferType (.const made type.getAppFn.constLevels!)) (args.take info.numParams)
+  let found ← forallTelescopeReducing fields fun fields _ =>
+    fields.toList.mapM fun field => do lists (← inferType field) listed seen
+  seen.modify (·.erase name)
+  return held ++ found.flatten
+elab \"#formal_steps \" id:ident : command => do
+  let f := id.getId
+  let some ci := (← getEnv).find? f | return
+  let found ← liftTermElabM <| forallTelescopeReducing ci.type fun inputs _ =>
+    inputs.toList.mapM fun input => do lists (← inferType input) false (← IO.mkRef {})
+  for name in found.flatten.eraseDups do
+    logInfo m!\"formal-lint {f}\\x1fthe inputs hold a list of {name.componentsRev.head!}: drawn \\
+      lists can miss a fault that needs one order of steps (`formal guide machines`)\"
+end FormalSteps";
 
 /// The module that changes one operation or numeral of a compared function at a time, and
 /// searches for an input that tells each change apart when the drawn inputs do not.
@@ -124,11 +154,10 @@ impl LeanSpec {
     /// The compared functions formal can change: each one but the machine's `run`.
     #[must_use]
     pub fn mutable(&self) -> Vec<&str> {
-        let run = format!("{}.run", self.namespace);
         self.compared
             .iter()
             .map(|compared| compared.function.as_str())
-            .filter(|function| *function != run)
+            .filter(|function| !self.is_replayed(function))
             .collect()
     }
 
@@ -138,6 +167,14 @@ impl LeanSpec {
     pub fn mutation(&self, functions: &[&str]) -> String {
         let mut lines = self.compare_prelude(Some(MUTATION_IMPORT));
         lines.extend(functions.iter().map(|function| self.drawn_line(function)));
+        if names(&self.key_source(), &["inductive"]) {
+            lines.push(STEPS_HELPER.to_string());
+            lines.extend(
+                functions
+                    .iter()
+                    .map(|function| format!("#formal_steps {function}")),
+            );
+        }
         lines.extend(
             functions
                 .iter()
@@ -191,7 +228,10 @@ impl LeanSpec {
 #[cfg(test)]
 mod tests {
     use super::{
-        super::testing::parse,
+        super::testing::{
+            COUNTER,
+            parse,
+        },
         *,
     };
 
@@ -212,6 +252,28 @@ mod tests {
             ),
             "{file}"
         );
+    }
+
+    #[test]
+    fn a_function_named_run_is_changed_unless_a_machine_makes_its_runs() {
+        let source = "namespace Log\n\ninductive Op where\n  | add\n  | clear\n\n\
+                      /-- code: log.rs run -/\ndef run (ops : List Op) : Nat := ops.length\n\n\
+                      def run.inputs : List (List Op) := []\n\n\
+                      def empty : Prop := run [] = 0\n\nend Log\n";
+        let spec = parse(source).expect("it parses");
+        assert_eq!(spec.mutable(), ["Log.run"]);
+        assert!(
+            spec.mutation(&spec.mutable())
+                .ends_with("\n#formal_steps Log.run\n#formal_mutate Log.run\n")
+        );
+        assert_ne!(
+            spec.answers_key("Log.run"),
+            "a314253f2dda4b7b5818df0f7801a4d6ddfe041b24301085116a98e69ce808d9"
+        );
+        let machine = COUNTER.replace("def step", "/-- code: counter.rs step -/\ndef step");
+        let machine = parse(&machine).expect("it parses");
+        assert_eq!(machine.compared[0].function, "Counter.run");
+        assert_eq!(machine.mutable(), [] as [&str; 0]);
     }
 
     #[test]

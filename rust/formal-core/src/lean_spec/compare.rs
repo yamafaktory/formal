@@ -513,16 +513,20 @@ fn constant_rank(part: &serde_json::Value, code: &formal_code::Function) -> Opti
 }
 
 impl LeanSpec {
-    /// The cache key of the spec's answers for a compared function.
+    /// The cache key of the spec's answers for a compared function. A function named `run` that no
+    /// machine replays has a key of its own, because formal 3.33.0 kept its answers without the
+    /// search for more inputs.
     #[must_use]
     pub fn answers_key(&self, function: &str) -> String {
         let replay = self.replay_lines(function);
         let walk = (!replay.is_empty()).then_some(WALK_SOURCE.to_string());
+        let searched = replay.is_empty() && function == format!("{}.run", self.namespace);
         let command = std::iter::once(self.evaluation_line(function))
             .chain(walk)
             .chain(replay)
             .chain(std::iter::once(self.drawn_line(function)))
             .chain(std::iter::once(self.separate_line(function)))
+            .chain(searched.then(|| "searched".to_string()))
             .collect::<Vec<_>>()
             .join("\n");
         let mut helpers = format!("{}\n{MUTATE_SOURCE}", COMPARE_HELPERS.join("\n"));
@@ -553,7 +557,7 @@ impl LeanSpec {
     }
 
     fn evaluation_line(&self, function: &str) -> String {
-        if !self.has_valid(function) || !self.replay_lines(function).is_empty() {
+        if !self.has_valid(function) || self.is_replayed(function) {
             return evaluation_of(function);
         }
         format!(
@@ -584,12 +588,36 @@ impl LeanSpec {
     /// function of the same file it names that no spec function is compared with, and the
     /// fixed-width integer types it names when the spec defines no `<name>.valid` for it. A
     /// function whose `<name>.valid` seeded no input gets advice that says so, and so does one
-    /// whose inputs in `evaluated` reach no bound of those types.
+    /// whose inputs in `evaluated` reach no bound of those types. A machine's `run` gets advice
+    /// that says how many states its runs cover.
     #[must_use]
     pub fn code_advice(&self, evaluated: &[Evaluated]) -> Vec<Advice> {
         let mutable = self.mutable();
         let mut advice = Vec::new();
         for compared in &self.compared {
+            let runs = evaluated
+                .iter()
+                .find(|evaluated| evaluated.function == compared.function)
+                .filter(|_| self.is_replayed(&compared.function))
+                .map_or(&[][..], |evaluated| &evaluated.inputs);
+            if let Some(longest) = runs
+                .iter()
+                .filter_map(|run| Some(run.as_array()?.len()))
+                .max()
+            {
+                let stopped = if runs.len() > STATE_BUDGET as usize {
+                    ": formal stopped at its limit of states"
+                } else {
+                    ""
+                };
+                advice.push(Advice {
+                    subject: compared.function.clone(),
+                    said: format!(
+                        "one run for each of {} states, of at most {longest} steps{stopped}",
+                        runs.len()
+                    ),
+                });
+            }
             if self.unbounded.contains(&compared.function) {
                 advice.push(Advice {
                     subject: compared.function.clone(),
@@ -657,6 +685,10 @@ impl LeanSpec {
             }
         }
         advice
+    }
+
+    pub(super) fn is_replayed(&self, function: &str) -> bool {
+        !self.replay_lines(function).is_empty()
     }
 
     pub(super) fn replay_lines(&self, function: &str) -> Vec<String> {
@@ -874,6 +906,59 @@ mod tests {
         )];
         let dir = TempDir::new().expect("a temporary directory");
         assert_eq!(in_directory(&dir, &machine, &code).code_advice(&[]), []);
+    }
+
+    #[test]
+    fn the_advice_on_a_run_counts_the_states_and_says_when_the_walk_stopped_early() {
+        let machine = COUNTER.replace(
+            "def step (s : State) : Action → State",
+            "/-- code: src/counter.rs step -/\ndef step (s : State) : Action → State",
+        );
+        let code = [(
+            "src/counter.rs",
+            "fn step(count: u32, reset: bool) -> u32 {\n    if reset { 0 } else { count + 1 }\n}\n",
+        )];
+        let dir = TempDir::new().expect("a temporary directory");
+        let spec = in_directory(&dir, &machine, &code);
+        let on = |inputs: Vec<serde_json::Value>| {
+            let evaluated = Evaluated {
+                function: "Counter.run".to_string(),
+                code: String::new(),
+                inputs,
+                answers: Vec::new(),
+                same: None,
+                left_out: 0,
+                unseeded: Vec::new(),
+                refused: None,
+            };
+            let advice = spec.code_advice(&[evaluated]);
+            assert!(advice.iter().all(|advice| advice.subject == "Counter.run"));
+            advice
+                .into_iter()
+                .map(|advice| advice.said)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(on(Vec::new()), Vec::<String>::new());
+        assert_eq!(
+            on(vec![
+                serde_json::json!([]),
+                serde_json::json!(["inc", "inc"]),
+                serde_json::json!(["inc"]),
+            ]),
+            ["one run for each of 3 states, of at most 2 steps"]
+        );
+        let budget = usize::try_from(STATE_BUDGET).expect("a size");
+        assert_eq!(
+            on(vec![serde_json::json!(["inc"]); budget]),
+            ["one run for each of 100000 states, of at most 1 steps"]
+        );
+        assert_eq!(
+            on(vec![serde_json::json!(["inc"]); budget + 1]),
+            [
+                "one run for each of 100001 states, of at most 1 steps: formal stopped \
+              at its limit of states"
+            ]
+        );
     }
 
     #[test]

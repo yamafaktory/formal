@@ -1189,7 +1189,7 @@ search that ran out of time again after an hour, or at once when you change `LEA
 
 ### How much the spec pins down
 
-A spec can pass every check and still say too little. `formal check` looks for that in three
+A spec can pass every check and still say too little. `formal check` looks for that in four
 ways on a spec with a `code:` function. Each finding is a line under
 its function or property, and none of them fails the check.
 
@@ -1212,8 +1212,12 @@ its function or property, and none of them fails the check.
   `` `%` with no guard that the divisor is not 0 `` or `Nat subtraction stops at 0` under
   the function. A divisor counts as guarded when an enclosing `if` names it, or when it is
   a positive numeral, or a sum on `Nat` with one.
+- **Lists of steps.** A function that takes a list of edits or actions gets few drawn lists, and a
+  fault can need one order of them. `formal check` says so under the function. A state machine
+  adds one run of the code for each state that **formal** reaches. When two orders reach the same
+  state, only one of them runs, so keep the comparison on lists too.
 
-The `FormalMutate` module makes the mutants and the lints in one Lean run, from the
+The `FormalMutate` module makes the mutants, and the same Lean run makes the lints, from the
 elaborated definition. The search of the mutants is a second run. Both run only when the
 spec compares a function, and the cache keeps their answers.
 
