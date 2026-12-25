@@ -129,6 +129,9 @@ pub struct Helped {
     pub facts: Vec<String>,
     /// A run on which a thread waits for good, when there is one. Then `found` is empty.
     pub stuck: Option<Stuck>,
+    /// The phases a waiting thread passes through before its goal, over the state `s` and the
+    /// thread `t`, when it leaves the ones that the property names.
+    pub waits: Option<String>,
     /// The numbers of the state that stay equal to the number of threads.
     pub fixed: Vec<String>,
     /// The fields that hold a value for each thread.
@@ -176,7 +179,7 @@ impl LeanSpec {
     #[must_use]
     pub fn helping(&self, id: &str) -> Option<String> {
         let served = self.served_of(id)?;
-        let machine = self.machine.as_ref().filter(|machine| machine.runs())?;
+        let machine = self.machine.as_ref().filter(|machine| machine.init)?;
         let namespace = &self.namespace;
         let (mut lines, action) = self.instance(Some(THREADS), HELP_MODULE)?;
         lines.extend(self.deriving(Some(machine), &["DecidableEq"], "#formal_maybe "));
@@ -369,7 +372,7 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"stuck":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
@@ -421,6 +424,7 @@ mod tests {
             found: vec![guess.clone()],
             facts: Vec::new(),
             stuck: None,
+            waits: None,
             fixed: text(&["s.n"]),
             functions: text(&["pc", "m"]),
             labels: text(&["pc"]),
@@ -464,6 +468,33 @@ mod tests {
         };
         assert!(!written(&bare, &[], &[]).contains("mutual_exclusion.always.holds"));
         assert_eq!(screened(&proof), None);
+        assert!(!proof.contains("leadsTo_of_wider (wider"), "{proof}");
+        let phases = "s.pc t = Ticket.Location.waiting ∨ s.pc t = Ticket.Location.critical";
+        let passing = Helped {
+            waits: Some(phases.to_string()),
+            ..helped
+        };
+        let wider = spec
+            .helped_proof("Ticket.non_starvation", &passing, &bare, &[], &[])
+            .expect("a proof");
+        let given = format!("(fun s => {})", phases.replace("s.pc t", "s.pc formal_t"));
+        assert!(
+            wider.contains(&format!("leadsTo_of_wider (wider := {given})")),
+            "{wider}"
+        );
+        assert!(wider.contains(&format!("(hp : {given} s)")), "{wider}");
+        assert_eq!(screened(&wider), None);
+    }
+
+    #[test]
+    fn a_spec_that_only_says_that_each_thread_is_served_is_searched() {
+        let stated = "def mutual_exclusion (s : State) : Prop :=";
+        assert!(TICKET.contains(stated));
+        let (before, after) = TICKET.split_once(stated).expect("the invariant");
+        let (_, after) = after.split_once("def moves").expect("the groups");
+        let spec = parse(&format!("{before}def moves{after}")).expect("it parses");
+        assert_eq!(spec.invariants(), Vec::<&str>::new());
+        assert!(spec.helping("Ticket.non_starvation").is_some());
     }
 
     #[test]
@@ -487,6 +518,7 @@ mod tests {
                 found: vec![guess.clone()],
                 facts: Vec::new(),
                 stuck: None,
+                waits: None,
                 fixed: text(fixed),
                 functions: text(&["pc", "m"]),
                 labels: text(&["pc"]),

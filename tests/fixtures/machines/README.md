@@ -68,6 +68,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `TicketTurns` | none. Two definitions that nothing uses must not change the proof: one says the same as two fields, and Lean cannot decide the other | `Ticket` with formal's own two definitions |
 | `TicketNested` | none. A thread does some work inside the critical section, and its measure counts that work | the same, in its nested form |
 | `Arbiter` | none. A turn goes around, an idle thread passes it on, and each waiting thread gets it | formal's own. The same file is in `bench/held_out/` |
+| `InternalMemory` | none. A memory answers each request of a processor. The wait passes through two phases, and the spec states no invariant | `LiveInternalMemory` of the TLA+ examples. The same file is in `bench/held_out/`, whose README names the source |
 | `KState` | none. Dijkstra's ring from a start with one privilege, and each node gets the privilege | after the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham below. The same file is in `bench/held_out/` |
 | `KStateRing` | none. The same ring. Two of its invariants are the facts that the proof needs, and one action has no condition | `KState` in `bench/held_out/`, with formal's own two invariants, one more field and one more action |
 | `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |

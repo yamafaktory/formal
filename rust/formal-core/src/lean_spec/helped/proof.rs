@@ -11,6 +11,7 @@ use super::{
     SIZE as N,
     Served,
     THREAD as T,
+    renamed,
 };
 
 const HELPED: &str = include_str!("../../../lean/Helped.lean");
@@ -65,6 +66,8 @@ struct Fact {
 
 struct Proof<'a> {
     served: &'a Served,
+    /// Where the thread waits, with each phase that it passes through before its goal.
+    waits: String,
     helped: &'a Helped,
     guess: &'a Guess,
     namespace: &'a str,
@@ -251,7 +254,8 @@ theorem formal_all {{{N} : Nat}} (hn : 0 < {N}) : Temporal.always {start} step (
             return String::new();
         }
         let Self { state, .. } = self;
-        let Served { waits, goal, .. } = self.served;
+        let waits = &self.waits;
+        let goal = &self.served.goal;
         format!(
             "theorem formal_one {{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {state}) (v w : Nat) {holds}
     (hv : formal_helper {T} s v) (hw : formal_helper {T} s w) : v = w := by
@@ -287,7 +291,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
     }
 
     fn holds(&self) -> String {
-        format!("(h : formal_facts {N} s) (hp : {} s)", self.served.waits)
+        format!("(h : formal_facts {N} s) (hp : {} s)", self.waits)
     }
 
     fn given(&self) -> String {
@@ -387,7 +391,8 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
     }
 
     fn kept(&self) -> String {
-        let Served { waits, goal, .. } = self.served;
+        let waits = &self.waits;
+        let goal = &self.served.goal;
         format!(
             "theorem formal_kept {} {} (h' : formal_facts {N} (step s a)) (hq : ¬ {goal} (step s a)) :
     {waits} (step s a) ∧ ({} ∨ formal_rank {T} (step s a) = formal_rank {T} s) := by
@@ -473,7 +478,18 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
     }
 
     fn whole(&self, id: &str) -> String {
-        let Served { start, group, .. } = self.served;
+        let Served {
+            start,
+            group,
+            waits,
+            ..
+        } = self.served;
+        let wider = self.helped.waits.as_ref().map_or_else(String::new, |_| {
+            format!(
+                "refine Temporal.leadsTo_of_wider (wider := {}) (fun s (hp : {waits} s) => by simp only at hp ⊢; grind) ?_\n  ",
+                self.waits
+            )
+        });
         let some = each(&self.helped.starters, |_, name| {
             format!(" | exact ⟨{name} 0⟩")
         });
@@ -481,7 +497,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
             "theorem _root_.{id}.holds : _root_.{id} := by
   intro {N} {T} ht
   have facts := formal_all (Nat.zero_lt_of_lt ht)
-  exact Temporal.leadsTo_of_helper (inv := Temporal.Reachable {start} step) {} (fun {U} => {group}) (· < {N})
+  {wider}exact Temporal.leadsTo_of_helper (inv := Temporal.Reachable {start} step) {} (fun {U} => {group}) (· < {N})
     (fun run hr => hr)
     (by obtain ⟨run, h⟩ := @Temporal.strong_possible {} {} (by first{}) {start} step (fun {U} => {group})
         exact ⟨run, fun {U} _ => Temporal.weak_of_strong (h {U})⟩)
@@ -557,8 +573,14 @@ impl LeanSpec {
             .map(String::as_str)
             .collect();
         let (less, founded) = smaller(guess.measure.len());
+        let served = self.served_of(id)?;
+        let waits = helped.waits.as_ref().map_or_else(
+            || served.waits.clone(),
+            |phases| format!("(fun s => {})", renamed(phases, &[("t", T)])),
+        );
         let proof = Proof {
-            served: self.served_of(id)?,
+            served,
+            waits,
             helped,
             guess,
             namespace,

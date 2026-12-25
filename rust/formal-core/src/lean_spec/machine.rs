@@ -513,7 +513,8 @@ pub(super) fn machine(
         .iter()
         .filter_map(|(name, end)| stable(name, declaration(code, *end), namespace))
         .collect();
-    if invariants.is_empty() && liveness.is_empty() && reachable.is_empty() && stable.is_empty() {
+    let temporal = liveness.len() + served.len() + reachable.len() + stable.len();
+    if invariants.is_empty() && temporal == 0 {
         return None;
     }
     let types = captured_in_block(declared_type_pattern(), masked, blocks);

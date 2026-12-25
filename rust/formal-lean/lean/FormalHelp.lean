@@ -10,6 +10,7 @@ structure Words (σ : Type) where
   numbers : List (String × (σ → Nat → Nat))
   atoms : List (String × (σ → Nat → Nat → Bool))
   own : List (String × (σ → Nat → Nat))
+  phases : List (List (String × (σ → Nat → Bool)))
   fields : List (String × (σ → Nat → Nat))
   named : List (String × (σ → Nat → Bool))
   single : List (String × (σ → Nat))
@@ -52,8 +53,9 @@ elab "formal_words " state:ident action:ident : term => do
   let env ← getEnv
   unless isStructure env name do throwError "not a structure"
   let mut numbers ← `([("0", fun _ _ => 0)])
-  let mut atoms ← `([("u = t", fun _ t u => t == u)])
+  let mut atoms ← `([])
   let mut own ← `([])
+  let mut phases ← `([])
   let mut fields ← `([])
   let mut named ← `([])
   let mut single ← `([])
@@ -83,15 +85,19 @@ elab "formal_words " state:ident action:ident : term => do
     | .labels names =>
       functions := functions ++ [field.toString]
       labels := labels ++ [field.toString]
+      let mut one ← `([])
       for label in names do
         let value := mkIdent (`_root_ ++ label)
         own ← `(($(quote s!"Temporal.bit ({text} u = {label})"),
           fun s u => match ($projection s u) with | $value => 1 | _ => 0) :: $own)
+        one ← `(($(quote s!"{text} t = {label}"),
+          fun s t => match ($projection s t) with | $value => true | _ => false) :: $one)
         atoms ← `(($(quote s!"{text} u = {label}"),
           fun s _ u => match ($projection s u) with | $value => true | _ => false) :: $atoms)
         if names.length > 2 then
           atoms ← `(($(quote s!"{text} u ≠ {label}"),
             fun s _ u => match ($projection s u) with | $value => false | _ => true) :: $atoms)
+      phases ← `($one :: $phases)
   for (text, projection) in each do
     for (other, value, taken) in plain do
       let right ← if taken then `($value s t) else `($value s)
@@ -107,7 +113,8 @@ elab "formal_words " state:ident action:ident : term => do
     unless decided do continue
     let holds := mkIdent (`_root_ ++ predicate)
     named ← `(($(quote s!"{predicate} s u"), fun s u => decide ($holds s u)) :: $named)
-  elabTerm (← `((Words.mk $numbers $atoms $own $fields $named $single $(quote functions)
+  atoms ← `(("u = t", fun _ t u => t == u) :: $atoms)
+  elabTerm (← `((Words.mk $numbers $atoms $own $phases $fields $named $single $(quote functions)
     $(quote labels) $(quote started) : Words $state))) none
 
 /-- A number of a measure, and whether it belongs to the helper. -/
@@ -144,6 +151,7 @@ structure Answer where
   found : List Found
   facts : List String
   stuck : Option Stuck
+  waits : Option String
   fixed : List String
   functions : List String
   labels : List String
@@ -204,6 +212,28 @@ private instance {σ : Type} : BEq (Keyed σ) := ⟨fun a b => a.key == b.key⟩
 
 private instance {σ : Type} : Hashable (Keyed σ) := ⟨fun a => hash a.key⟩
 
+/-- The phases that a waiting thread passes through before its goal, when it leaves the first ones:
+their text over `s` and `t`, and whether a thread is in one of them. `steps` holds each step of the
+small instance. -/
+private def widened {σ : Type} (words : Words σ) (n : Nat) (steps : List (σ × σ))
+    (p q : Nat → σ → Bool) : Option (String × (Nat → σ → Bool)) :=
+  let us := List.range n
+  let waits := steps.flatMap fun (s, after) =>
+    (us.filter fun t => !q t s && !q t after).map (s, after, ·)
+  words.phases.findSome? fun phases =>
+    let first := phases.map fun (_, f) => waits.any fun (s, _, t) => p t s && f s t
+    let within := fun (seen : List Bool) (s : σ) t =>
+      (phases.zip seen).any fun ((_, f), known) => known && f s t
+    let wider := fun (seen : List Bool) =>
+      let later := waits.filter fun (s, _, t) => within seen s t
+      (phases.zip seen).map fun ((_, f), known) =>
+        known || later.any fun (_, after, t) => f after t
+    let seen := phases.foldl (fun seen _ => wider seen) first
+    if seen.all (·) then none else
+      let names := (phases.zip seen).filterMap fun ((text, _), known) =>
+        if known then some text else none
+      some (" ∨ ".intercalate names, fun t s => within seen s t)
+
 private def stuck {σ α : Type} [Repr α] (g : FormalLasso.Graph (Keyed σ) α) (n : Nat)
     (group : Nat → α → Bool) (p q : Nat → σ → Bool) : Option Stuck :=
   let us := List.range n
@@ -237,6 +267,13 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
   let g := { g with edges := g.edges.map whole }
   let reached := g.states.toList.map (·.state)
+  let walked := (reached.zipIdx).flatMap fun (s, i) =>
+    (g.edges[i]?.getD #[]).toList.filterMap fun (_, j) => (reached[j]?).map (s, ·)
+  let leaves := walked.any fun (s, after) =>
+    us.any fun t => p t s && !q t s && !p t after && !q t after
+  let wide := if leaves then widened words n walked p q else none
+  let start_ := p
+  let p := (wide.map (·.2)).getD p
   let waits := fun s => us.filter fun t => p t s && !q t s
   let states : List (Nat × σ × Nat) := (reached.zipIdx).flatMap fun (s, i) =>
     if (g.edges[i]?.getD #[]).isEmpty then [] else (waits s).map (i, s, ·)
@@ -250,10 +287,10 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let sizes := words.single.filter fun ((_, f) : String × (σ → Nat)) =>
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
-    ⟨found, placed words n sizes reached, none, sizes.map (·.1), words.functions, words.labels,
+    ⟨found, placed words n sizes reached, none, wide.map (·.1), sizes.map (·.1), words.functions, words.labels,
       words.starters⟩
   if states.isEmpty then return answer []
-  if let some found := stuck g n group p q then
+  if let some found := stuck g n group start_ q then
     return { answer [] with stuck := some found }
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps : List (σ × Nat × Nat × σ) := moves.flatMap fun (i, u, after) =>
@@ -319,7 +356,9 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
     let own : List (Part × List (Nat × Nat)) := (mine ++ between).map
       fun ((x, g) : String × (σ → Nat → Nat → Nat)) => part true
         (x, fun s t => us.foldl (fun out u => if f s t u then out + g s t u else out) 0)
-    let parts : List (Part × List (Nat × Nat)) := (if single then own else []).foldl merged plain
+    let parts : List (Part × List (Nat × Nat)) :=
+      if text == ["u = t"] then plain.foldl merged (own.foldl merged [])
+      else (if single then own else []).foldl merged plain
     (text, f, parts, [(([] : List Part), none_)])
   for _ in [0:3] do
     unless out.isEmpty do return answer out
