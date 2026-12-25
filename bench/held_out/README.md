@@ -163,9 +163,9 @@ laptop, next to two other checks. `bench/proofs.py` records it.
   part. The whole measure rests on this. The proof shows it as `first_of_star` and `star_of_first`.
 - Each measure adds up one number for each thread. A step may change the numbers of several threads at once, as long as the sum falls.
   `lean_spec/helped/falling.rs` does not search for such a step yet.
-- No paper was found that proves one of these seven with a proof assistant. The search covered arXiv on 2026-12-25. The nearest ones:
-  Colvin and others prove in Isabelle/HOL that the CLH lock of seL4 is correct, and leave
-  open that each thread enters. Van Glabbeek, Luttik and Spronck check locks
+- The proof for the bakery is not the first one. Sumners says that an earlier ACL2 proof covers starvation of that algorithm. For the six
+  others, a search of arXiv on 2026-12-25 found no proof in a proof assistant that each thread enters. The nearest work: Colvin and others prove
+  in Isabelle/HOL that the CLH lock of seL4 is correct, and leave open that each thread enters. Van Glabbeek, Luttik and Spronck check locks
   with a model checker, for a fixed number of threads.
 
 Sources:
@@ -174,6 +174,7 @@ Sources:
   Efficient Lock for seL4 on Multicore Architectures", https://arxiv.org/abs/2407.20559
 - Rob van Glabbeek, Bas Luttik and Myrthe Spronck, "Just Verification of Mutual Exclusion Algorithms with (Non-)Blocking and (Non-)Atomic
   Registers", https://arxiv.org/abs/2604.01269
+- Rob Sumners, "Computing and Proving Well-founded Orderings through Finite Abstractions", ACL2 2020, https://arxiv.org/abs/2009.13764
 
 ## Two of them with a stated measure
 
