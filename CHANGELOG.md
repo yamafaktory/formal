@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- The search for a measure also counts the phase of the thread that helps. So `formal check` proves that a turn that goes around, and that an idle thread passes on, reaches each waiting thread.
+- The search for a measure also counts the phase of the thread that helps. So `formal check` can prove that a turn reaches each waiting thread when idle threads pass it on. The model `Arbiter` in `bench/held_out` shows it.
 
 ## 3.26.0
 

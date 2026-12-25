@@ -28,11 +28,11 @@ chosen and written before the search ran on any of them.
 
 | Model | What it is | Each thread is served, 3.26.0 | One thread at a time | Each thread is served, 3.27.0 |
 |---|---|---|---|---|
-| [`KState`](KState.lean) | Dijkstra's ring of nodes with a value each, from a start with one privilege | open, 11 s | proved | open |
-| [`Anderson`](Anderson.lean) | a lock where each thread waits at its own place of an array | open, 61 s | proved | open |
+| [`KState`](KState.lean) | Dijkstra's ring of nodes with a value each, from a start with one privilege | open, 11 s | proved | open, 11 s |
+| [`Anderson`](Anderson.lean) | a lock where each thread waits at its own place of an array | open, 61 s | proved | open, 60 s |
 | [`Arbiter`](Arbiter.lean) | a turn that goes around, and that an idle thread passes on | open, 15 s | proved | proved, 17 s |
-| [`Clh`](Clh.lean) | a lock where each thread waits for the one before it in a queue | open, 187 s | open | open |
-| [`Bakery`](Bakery.lean) | the bakery algorithm, where a thread takes its number in one step | open, 179 s | open | open |
+| [`Clh`](Clh.lean) | a lock where each thread waits for the one before it in a queue | open, 187 s | open | open, 173 s |
+| [`Bakery`](Bakery.lean) | the bakery algorithm, where a thread takes its number in one step | open, 179 s | open | open, 178 s |
 
 - Version 3.26.0 proves none of the five properties of the first kind. So its search reaches little beyond the models that shaped it.
 - Version 3.27.0 looked at `Arbiter`, so its result there is no test on an unknown model.
