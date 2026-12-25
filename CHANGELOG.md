@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.25.10
+
+### Changed
+
+- Nothing changes when you use **formal**. The tests that run Lean moved from one file of 3,533 lines into one file for each topic.
+
 ## 3.25.9
 
 ### Changed

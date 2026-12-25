@@ -2,7 +2,7 @@
 
 Specs that hold the counterexample search to each kind of type and condition a spec can define. The
 search must refute each property whose name ends in `_wrong`, and must answer for each other one
-without refuting it. `formal-lean/tests/lean.rs` checks that.
+without refuting it. `formal-lean/tests/lean/search.rs` checks that.
 
 | File | What the search needs there |
 |---|---|
