@@ -55,9 +55,10 @@ theorem leadsTo_of_helper {σ α β ι : Type} {init : σ} {step : σ → α →
   exact never _ n (Nat.le_refl n) start rfl
 
 theorem leadsTo_of_wider {σ α : Type} {init : σ} {step : σ → α → σ}
-    {p wider q : σ → Prop} {assumed : (Nat → α) → Prop} (within : ∀ s, p s → wider s)
+    {p wider q : σ → Prop} {assumed : (Nat → α) → Prop}
+    (within : ∀ s, Reachable init step s → p s → wider s)
     (h : leadsTo init step assumed wider q) : leadsTo init step assumed p q :=
-  ⟨h.1, fun run fair n start => h.2 run fair n (within _ start)⟩
+  ⟨h.1, fun run fair n start => h.2 run fair n (within _ (reachable_states run n) start)⟩
 
 open Classical in
 noncomputable def bit (p : Prop) : Nat := if p then 1 else 0

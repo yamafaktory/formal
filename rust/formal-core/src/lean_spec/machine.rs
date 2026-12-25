@@ -191,16 +191,21 @@ impl Machine {
         !self.invariants.is_empty()
     }
 
-    /// What formal adds after the spec: `run`, and one property per invariant.
-    pub(super) fn definitions(&self, namespace: &str) -> String {
+    /// The state after a list of actions.
+    pub(super) fn run(&self, namespace: &str) -> String {
         let noncomputable = if self.computable {
             ""
         } else {
             "noncomputable "
         };
-        let mut lines = vec![format!(
+        format!(
             "{noncomputable}def _root_.{namespace}.run := List.foldl _root_.{namespace}.step _root_.{namespace}.init"
-        )];
+        )
+    }
+
+    /// What formal adds after the spec: `run`, and one property per invariant.
+    pub(super) fn definitions(&self, namespace: &str) -> String {
+        let mut lines = vec![self.run(namespace)];
         lines.extend(self.invariants.iter().map(|invariant| {
             format!(
                 "def _root_.{namespace}.{invariant}.{ALWAYS} : Prop := \

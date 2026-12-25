@@ -59,9 +59,10 @@ things must hold in each state that waits:
 - A step that keeps the measure is no step of a helper, and each helper stays one.
 
 A waiting thread can pass through several phases before its goal, and the property names only the first one. When a step leaves the phases
-that the property names, `widened` collects the values of one field of the thread from there up to the goal. The search and the proof then
-use these phases as the wait (`waits`), and `Temporal.leadsTo_of_wider` gives the property from it. When the waiting thread is its own
-helper, the search tries the numbers of that thread first, such as its phase.
+that the property names, `widened` collects the values of one field of the thread from there up to the goal. It takes the field whose values
+hold in the fewest states. It reads them from the states that the search visits, so it can miss a phase when the search stops at its limit.
+The search and the proof then use these phases as the wait (`waits`), and `Temporal.leadsTo_of_wider` gives the property from it. When the
+waiting thread is its own helper, the search tries the numbers of that thread first, such as its phase.
 
 Before it guesses, the search looks for a run on which a thread waits for good (`stuck`). It asks `FormalLasso.searchFair` for a loop on
 which each thread acts, or cannot act at some place. States count as equal there when they agree on the 3 threads, so the loop is only

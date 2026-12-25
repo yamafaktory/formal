@@ -486,8 +486,11 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
         } = self.served;
         let wider = self.helped.waits.as_ref().map_or_else(String::new, |_| {
             format!(
-                "refine Temporal.leadsTo_of_wider (wider := {}) (fun s (hp : {waits} s) => by simp only at hp ⊢; grind) ?_\n  ",
-                self.waits
+                "refine Temporal.leadsTo_of_wider (wider := {}) (fun s r (hp : {waits} s) => by\n  \
+                 have h := facts _ r\n  clear facts\n  {}\n  {}\n  grind) ?_\n  ",
+                self.waits,
+                self.known("h", "h"),
+                self.unfolded(),
             )
         });
         let some = each(&self.helped.starters, |_, name| {

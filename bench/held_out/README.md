@@ -101,7 +101,7 @@ What stops it, found after the test:
   to its first state, and that its last state misses the goal.
 - Version 3.30.3 looked at these three proofs, so its results are no test on unknown models. It refutes all three: `BurnsLynch` in 50 s,
   `LamportOneBit` in 67 s and `Dijkstra` in 78 s.
-- Version 3.31.0 looked at the first two causes. It follows a thread through several phases and needs no invariant. So it proves
+- Version 3.31.0 looked at the first two causes. It follows a thread through several phases and starts without an invariant. So it proves
   `InternalMemory` alone. The other seven true properties stay open.
 - It tries only small numbers as arguments. So it can take a thread for blocked that needs a larger one. Lean rejects such a run.
 

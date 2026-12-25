@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- `formal check` can prove that each waiting thread gets its turn when the thread passes through several phases before that. It finds the phases itself. It also searches when the spec states no invariant. So it proves alone that the memory of the TLA+ examples answers each request. The locks in `bench/held_out` that stay open need more than this.
+- `formal check` can prove that each waiting thread gets its turn when the thread passes through several phases before that. It reads the phases from the states of a small instance. The spec needs no invariant for this search. So it proves alone that the memory of the TLA+ examples answers each request. The locks in `bench/held_out` that stay open need more than this.
 
 ## 3.30.3
 

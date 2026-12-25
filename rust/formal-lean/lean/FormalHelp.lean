@@ -213,14 +213,16 @@ private instance {σ : Type} : BEq (Keyed σ) := ⟨fun a b => a.key == b.key⟩
 private instance {σ : Type} : Hashable (Keyed σ) := ⟨fun a => hash a.key⟩
 
 /-- The phases that a waiting thread passes through before its goal, when it leaves the first ones:
-their text over `s` and `t`, and whether a thread is in one of them. `steps` holds each step of the
-small instance. -/
-private def widened {σ : Type} (words : Words σ) (n : Nat) (steps : List (σ × σ))
+their text over `s` and `t`, and whether a thread is in one of them. They are the values of one
+field, the one whose values hold in the fewest states. -/
+private def widened {σ α : Type} (words : Words σ) (n : Nat) (g : FormalLasso.Graph (Keyed σ) α)
     (p q : Nat → σ → Bool) : Option (String × (Nat → σ → Bool)) :=
   let us := List.range n
-  let waits := steps.flatMap fun (s, after) =>
-    (us.filter fun t => !q t s && !q t after).map (s, after, ·)
-  words.phases.findSome? fun phases =>
+  let waits : List (σ × σ × Nat) := (g.states.toList.zipIdx).flatMap fun (s, i) =>
+    (g.edges[i]?.getD #[]).toList.flatMap fun (_, j) => (g.states[j]?).elim [] fun after =>
+      (us.filter fun t => !q t s.state && !q t after.state).map (s.state, after.state, ·)
+  if !waits.any fun (s, after, t) => p t s && !p t after then none else
+  let found := words.phases.filterMap fun phases =>
     let first := phases.map fun (_, f) => waits.any fun (s, _, t) => p t s && f s t
     let within := fun (seen : List Bool) (s : σ) t =>
       (phases.zip seen).any fun ((_, f), known) => known && f s t
@@ -232,7 +234,11 @@ private def widened {σ : Type} (words : Words σ) (n : Nat) (steps : List (σ �
     if seen.all (·) then none else
       let names := (phases.zip seen).filterMap fun ((text, _), known) =>
         if known then some text else none
-      some (" ∨ ".intercalate names, fun t s => within seen s t)
+      let size := g.states.foldl (init := 0) fun size s =>
+        size + (us.filter fun t => !q t s.state && within seen s.state t).length
+      some (size, " ∨ ".intercalate names, fun t s => within seen s t)
+  (found.foldl (init := none) fun (best : Option (Nat × String × (Nat → σ → Bool))) one =>
+    if best.any (·.1 ≤ one.1) then best else some one).map (·.2)
 
 private def stuck {σ α : Type} [Repr α] (g : FormalLasso.Graph (Keyed σ) α) (n : Nat)
     (group : Nat → α → Bool) (p q : Nat → σ → Bool) : Option Stuck :=
@@ -267,12 +273,8 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
   let g := { g with edges := g.edges.map whole }
   let reached := g.states.toList.map (·.state)
-  let walked := (reached.zipIdx).flatMap fun (s, i) =>
-    (g.edges[i]?.getD #[]).toList.filterMap fun (_, j) => (reached[j]?).map (s, ·)
-  let leaves := walked.any fun (s, after) =>
-    us.any fun t => p t s && !q t s && !p t after && !q t after
-  let wide := if leaves then widened words n walked p q else none
-  let start_ := p
+  let wide := widened words n g p q
+  let caught := stuck g n group p q
   let p := (wide.map (·.2)).getD p
   let waits := fun s => us.filter fun t => p t s && !q t s
   let states : List (Nat × σ × Nat) := (reached.zipIdx).flatMap fun (s, i) =>
@@ -287,10 +289,10 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let sizes := words.single.filter fun ((_, f) : String × (σ → Nat)) =>
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
-    ⟨found, placed words n sizes reached, none, wide.map (·.1), sizes.map (·.1), words.functions, words.labels,
-      words.starters⟩
+    ⟨found, placed words n sizes reached, none, wide.map (·.1), sizes.map (·.1),
+      words.functions, words.labels, words.starters⟩
   if states.isEmpty then return answer []
-  if let some found := stuck g n group start_ q then
+  if let some found := caught then
     return { answer [] with stuck := some found }
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps : List (σ × Nat × Nat × σ) := moves.flatMap fun (i, u, after) =>

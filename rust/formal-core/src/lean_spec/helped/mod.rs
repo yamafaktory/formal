@@ -234,6 +234,13 @@ impl LeanSpec {
         let added = &every[every.len() - clauses.len()..];
         let names: Vec<&str> = added.iter().chain(invariants).copied().collect();
         let namespace = &self.namespace;
+        let machine = self.machine.as_ref()?;
+        if !machine.runs() && !clauses.is_empty() {
+            if self.definitions.contains(&format!("{namespace}.run")) {
+                return None;
+            }
+            definitions.extend(["\n", &machine.run(namespace)]);
+        }
         for name in added {
             definitions.extend([
                 "\ndef _root_.",
@@ -495,6 +502,32 @@ mod tests {
         let spec = parse(&format!("{before}def moves{after}")).expect("it parses");
         assert_eq!(spec.invariants(), Vec::<&str>::new());
         assert!(spec.helping("Ticket.non_starvation").is_some());
+        let guess = Guess {
+            helper: vec!["u = t".to_string()],
+            node: None,
+            measure: vec![Part {
+                text: "s.m t".to_string(),
+                own: false,
+            }],
+            held: vec![Held {
+                fact: "s.service ≤ s.nextTicket".to_string(),
+                low: None,
+            }],
+        };
+        let helped = Helped {
+            found: Vec::new(),
+            facts: Vec::new(),
+            stuck: None,
+            waits: None,
+            fixed: Vec::new(),
+            functions: Vec::new(),
+            labels: Vec::new(),
+            starters: vec!["Ticket.Action.start".to_string()],
+        };
+        let proof = spec
+            .helped_proof("Ticket.non_starvation", &helped, &guess, &[], &[])
+            .expect("a proof");
+        assert_eq!(proof.matches("def _root_.Ticket.run :=").count(), 1);
     }
 
     #[test]

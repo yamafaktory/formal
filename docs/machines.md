@@ -1,7 +1,7 @@
 # How formal walks a state machine
 
 A spec with `def init : <State>`, `def step`, and at least one invariant, liveness or
-reachability property in its namespace describes a state machine. When the machine has an invariant,
+reachability property in its namespace, or a property that each thread is served, describes a state machine. When the machine has an invariant,
 `LeanSpec::source` ends with what formal defines for it: `run`, the fold of
 `step` from `init`, and `<name>.always : Prop := ∀ actions, <name> (run actions)` for each
 `def <name> : <State> → Prop` or `def <name> (s : <State>) : Prop`. Each
