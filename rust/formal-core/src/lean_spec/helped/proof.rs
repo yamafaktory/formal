@@ -14,7 +14,7 @@ use super::{
     renamed,
 };
 
-const HELPED: &str = include_str!("../../../lean/Helped.lean");
+pub(super) const HELPED: &str = include_str!("../../../lean/Helped.lean");
 
 const ORDERED: &str = "Temporal.lex_lt, Temporal.bit_lt, Temporal.bit_eq, Prod.mk.injEq] at *";
 
@@ -37,12 +37,12 @@ fn smaller(parts: usize) -> (String, String) {
     )
 }
 
-fn numbered(name: &str, count: usize, between: &str) -> String {
+pub(super) fn numbered(name: &str, count: usize, between: &str) -> String {
     let names: Vec<String> = (0..count).map(|at| format!("{name}{at}")).collect();
     names.join(between)
 }
 
-fn each<P>(parts: &[P], line: impl Fn(usize, &P) -> String) -> Vec<String> {
+pub(super) fn each<P>(parts: &[P], line: impl Fn(usize, &P) -> String) -> Vec<String> {
     parts
         .iter()
         .enumerate()
@@ -56,31 +56,36 @@ fn shifted(text: &str) -> String {
 }
 
 /// What the proof knows about each reachable state.
-struct Fact {
-    text: String,
-    proof: String,
+pub(super) struct Fact {
+    pub(super) text: String,
+    pub(super) proof: String,
     /// The first number that belongs to a thread, when the fact names a thread for each number
     /// from there.
     low: Option<String>,
 }
 
-struct Proof<'a> {
-    served: &'a Served,
+pub(super) struct Proof<'a> {
+    pub(super) served: &'a Served,
     /// Where the thread waits, with each phase that it passes through before its goal.
-    waits: String,
-    helped: &'a Helped,
-    guess: &'a Guess,
-    namespace: &'a str,
+    pub(super) waits: String,
+    pub(super) helped: &'a Helped,
+    pub(super) guess: &'a Guess,
+    pub(super) namespace: &'a str,
     /// The invariants that the facts hold.
     invariants: String,
-    facts: Vec<Fact>,
-    state: &'a str,
-    action: &'a str,
+    pub(super) facts: Vec<Fact>,
+    pub(super) state: &'a str,
+    pub(super) action: &'a str,
     /// The definitions of the spec, but `step`.
-    defined: String,
+    pub(super) defined: String,
+    /// The functions that a stated measure uses, when each step lowers it. They stay folded, because
+    /// Lean would otherwise split the cases of each of them in every hypothesis.
+    pub(super) folded: String,
     own: Vec<&'a str>,
-    less: String,
+    pub(super) less: String,
     founded: String,
+    /// Whether the spec states the measure, which can then hold an `if`.
+    stated: bool,
 }
 
 impl Proof<'_> {
@@ -88,13 +93,24 @@ impl Proof<'_> {
     /// `grind`.
     fn obligation(&self) -> String {
         let step = format!("simp only [step, {}] at *", self.defined);
+        let guarded = |between: &str| {
+            format!(
+                "({step} <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> {between}grind (branches := 40) (instances := 4000))"
+            )
+        };
+        let split = if self.stated {
+            format!("\n    | {}", guarded("(repeat' split) <;> "))
+        } else {
+            String::new()
+        };
         format!(
-            "first
-    | ({step} <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> grind (branches := 40) (instances := 4000))
+            "first{split}
+    | {guarded}
     | ({step}; split at hq <;> grind (branches := 20))
     | ({step}; split <;> grind (branches := 20))
     | ({step}; grind (branches := 20))
-    | grind (branches := 20)"
+    | grind (branches := 20)",
+            guarded = guarded("")
         )
     }
 
@@ -138,7 +154,7 @@ impl Proof<'_> {
         )
     }
 
-    fn reached(&self) -> String {
+    pub(super) fn reached(&self) -> String {
         let start = &self.served.start;
         let action = self.action;
         let defined = &self.defined;
@@ -149,8 +165,8 @@ impl Proof<'_> {
                  (fun s a h => by cases a <;> simp only [step, {defined}] at * <;> (try split) <;> grind)"
             )
         });
-        let starts = each(&self.helped.starters, |_, name| {
-            format!(" | exact ⟨[{name} {N}], by simp [step, {defined}]⟩")
+        let starts = each(&self.helped.starts(N), |_, action| {
+            format!(" | exact ⟨[{action}], by simp [step, {defined}]⟩")
         });
         let proved = each(&self.facts, |_, fact| fact.proof.clone());
         format!(
@@ -168,12 +184,12 @@ theorem formal_all {{{N} : Nat}} (hn : 0 < {N}) : Temporal.always {start} step (
         )
     }
 
-    fn unfolded(&self) -> String {
+    pub(super) fn unfolded(&self) -> String {
         format!("(try simp only [{}] at *)", self.defined)
     }
 
     /// The facts, as `name` and a number each, from the hypothesis `held`.
-    fn taken(&self, name: &str, held: &str) -> String {
+    pub(super) fn taken(&self, name: &str, held: &str) -> String {
         format!(
             "obtain ⟨{}⟩ := {held}",
             numbered(name, self.facts.len(), ", ")
@@ -290,18 +306,18 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
         .concat()
     }
 
-    fn holds(&self) -> String {
+    pub(super) fn holds(&self) -> String {
         format!("(h : formal_facts {N} s) (hp : {} s)", self.waits)
     }
 
-    fn given(&self) -> String {
+    pub(super) fn given(&self) -> String {
         format!(
             "{{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {}) (a : {})",
             self.state, self.action
         )
     }
 
-    fn lower(&self) -> String {
+    pub(super) fn lower(&self) -> String {
         format!(
             "{} (formal_rank {T} (step s a)) (formal_rank {T} s)",
             self.less
@@ -328,8 +344,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
   first
     | (simp only [{}formal_helper] at *; grind (branches := 20))
     | skip
-  all_goals {}
-  all_goals simp only [formal_helper] at *
+  all_goals simp only [formal_helper, {}] at *
   all_goals first{}{named}
     | exact ⟨{T}, by grind, by grind⟩
     | grind (branches := 20)",
@@ -337,7 +352,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
             self.holds(),
             self.taken("h", "h"),
             self.invariants,
-            self.unfolded(),
+            self.defined,
             witnesses.concat(),
         )
     }
@@ -477,7 +492,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
         )
     }
 
-    fn whole(&self, id: &str) -> String {
+    pub(super) fn whole(&self, id: &str) -> String {
         let Served {
             start,
             group,
@@ -493,8 +508,8 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
                 self.unfolded(),
             )
         });
-        let some = each(&self.helped.starters, |_, name| {
-            format!(" | exact ⟨{name} 0⟩")
+        let some = each(&self.helped.starts("0"), |_, action| {
+            format!(" | exact ⟨{action}⟩")
         });
         format!(
             "theorem _root_.{id}.holds : _root_.{id} := by
@@ -565,18 +580,29 @@ impl LeanSpec {
         invariants: &[&str],
         clauses: &[String],
     ) -> Option<String> {
-        helped.starters.first()?;
+        if helped.starts(N).is_empty() {
+            return None;
+        }
         let machine = self.machine.as_ref()?;
         let namespace = &self.namespace;
         let step = format!("{namespace}.step");
-        let defined: Vec<&str> = self
+        let served = self.served_of(id)?;
+        let falling = self
+            .part_of(served, "helper")
+            .is_none()
+            .then(|| self.measure_of(served))
+            .flatten();
+        let measured: &[String] = match (&falling, &helped.terms) {
+            (Some(_), Some(terms)) => &terms.uses,
+            _ => &[],
+        };
+        let (folded, defined): (Vec<&str>, Vec<&str>) = self
             .definitions
             .iter()
             .filter(|name| **name != step && !self.properties.contains(name))
             .map(String::as_str)
-            .collect();
+            .partition(|name| measured.iter().any(|used| used == name));
         let (less, founded) = smaller(guess.measure.len());
-        let served = self.served_of(id)?;
         let waits = helped.waits.as_ref().map_or_else(
             || served.waits.clone(),
             |phases| format!("(fun s => {})", renamed(phases, &[("t", T)])),
@@ -592,6 +618,7 @@ impl LeanSpec {
             state: &machine.state,
             action: machine.action.as_ref()?,
             defined: defined.join(", "),
+            folded: folded.join(", "),
             own: guess
                 .measure
                 .iter()
@@ -600,7 +627,11 @@ impl LeanSpec {
                 .collect(),
             less,
             founded,
+            stated: self.measure_of(served).is_some(),
         };
+        if let Some(measure) = falling {
+            return proof.falling(id, &measure);
+        }
         let parts = [
             proof.definitions(),
             proof.reached(),

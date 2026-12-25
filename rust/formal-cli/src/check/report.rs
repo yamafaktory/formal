@@ -10,6 +10,7 @@ use formal_service::{
     },
     session::{
         Comparison,
+        MeasureStop,
         NoAnswer,
         Origin,
         Session,
@@ -107,6 +108,24 @@ fn reach(session: &Session, id: &str) -> Option<String> {
         })
 }
 
+/// The line that says why the measure that the spec states for `id` proved nothing.
+fn measured(session: &Session, id: &str) -> Option<String> {
+    let measure = session.measures.iter().find(|measure| measure.id == id)?;
+    let stop = &measure.stop;
+    let place = match stop {
+        MeasureStop::Breaks(breaks) => match (&breaks.action, &breaks.next) {
+            (Some(action), Some(next)) => format!(
+                ": from {}, {action} leads to {}",
+                breaks.state,
+                changed(&breaks.state, next)
+            ),
+            _ => format!(": at {}", breaks.state),
+        },
+        _ => String::new(),
+    };
+    Some(format!("  stated measure: {stop}{place}"))
+}
+
 pub(super) fn render(
     session: &Session,
     outcomes: &[Outcome],
@@ -174,6 +193,7 @@ pub(super) fn render(
             ));
         }
         lines.extend(reach(session, id));
+        lines.extend(measured(session, id).filter(|_| !settled));
         if let Some(step) = session
             .not_inductive
             .iter()
@@ -333,6 +353,7 @@ mod tests {
     use formal_core::lean_spec::{
         Advice,
         Bound,
+        Breaks,
         Pair,
         Refutation,
     };
@@ -342,6 +363,8 @@ mod tests {
         Native,
         Reached,
         SecondModel,
+        Seen,
+        StatedMeasure,
         Stopped,
         Unsearched,
     };
@@ -377,6 +400,55 @@ mod tests {
             "✓ R.p  verified\n1 of 1 properties hold"
         );
         assert!(passed(&session, &Comparison::default()));
+    }
+
+    #[test]
+    fn a_stated_measure_that_proves_nothing_says_why() {
+        let breaks = Breaks {
+            condition: "the measure stays".to_string(),
+            thread: 0,
+            state: "{ n := 3, service := 1 }".to_string(),
+            action: Some("R.Action.enter 0".to_string()),
+            next: Some("{ n := 3, service := 2 }".to_string()),
+            before: vec![0, 1],
+            after: vec![0, 1],
+        };
+        let still = Breaks {
+            condition: "no thread helps".to_string(),
+            action: None,
+            next: None,
+            after: Vec::new(),
+            ..breaks.clone()
+        };
+        let said = |stop: MeasureStop| {
+            let mut session = session(&["R.p"]);
+            let id = "R.p".to_string();
+            session.measures.push(StatedMeasure { id, stop });
+            let files = [file("R.p", true)];
+            let report = render(&session, &[], &Comparison::default(), None, &files, None);
+            report.lines().nth(1).expect("a second line").to_string()
+        };
+        assert_eq!(
+            said(MeasureStop::Breaks(breaks)),
+            "  stated measure: thread 0 waits and the measure stays (the measure is (0, 1), then \
+             (0, 1)): from { n := 3, service := 1 }, R.Action.enter 0 leads to { service := 2, \
+             and the rest as before }"
+        );
+        assert_eq!(
+            said(MeasureStop::Breaks(still)),
+            "  stated measure: thread 0 waits and no thread helps: at { n := 3, service := 1 }"
+        );
+        assert!(said(MeasureStop::Unanswered).contains("must be a `Nat` or a tuple of them"));
+        let unproved = said(MeasureStop::Unproved(Seen::Whole));
+        assert!(unproved.contains("it holds for 3 threads"), "{unproved}");
+        assert!(unproved.contains("an invariant may be missing"));
+        let part = said(MeasureStop::Unwritten(Seen::Part));
+        assert!(
+            part.contains("in the states of 3 threads that formal checked"),
+            "{part}"
+        );
+        assert!(part.contains("a phase from an enumeration"));
+        assert!(said(MeasureStop::Unfinished).contains("did not finish"));
     }
 
     #[test]

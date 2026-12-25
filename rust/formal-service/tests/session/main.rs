@@ -12,6 +12,7 @@ mod exploring;
 mod inducting;
 mod lasso;
 mod lifetime;
+mod measuring;
 mod on_a_lean_spec;
 mod opening;
 mod origins;

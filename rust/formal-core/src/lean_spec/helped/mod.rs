@@ -1,5 +1,6 @@
 //! The liveness properties of each thread, for any number of threads.
 
+mod falling;
 mod proof;
 mod refute;
 
@@ -34,6 +35,7 @@ const HELP_MARK: &str = "formal-helped";
 /// How many threads the small instance has.
 pub const THREADS: u32 = 3;
 
+/// How many states the search for a measure looks at.
 const HELPED_STATES: u32 = 1_000;
 
 /// The variable for the number of threads in each term of a [`Served`].
@@ -113,6 +115,26 @@ pub struct Stuck {
     pub turns: Vec<(u32, bool)>,
 }
 
+/// A state of the small instance where the measure that the spec states does not prove that a thread
+/// is served.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Breaks {
+    /// The condition on the measure that fails.
+    pub condition: String,
+    /// The thread that waits.
+    pub thread: u32,
+    /// The state, as Lean prints it.
+    pub state: String,
+    /// The action that breaks the condition, when a step does.
+    pub action: Option<String>,
+    /// The state after the action.
+    pub next: Option<String>,
+    /// The numbers of the measure at the state.
+    pub before: Vec<u64>,
+    /// The numbers of the measure after the action.
+    pub after: Vec<u64>,
+}
+
 /// `actions` as one list of Lean.
 #[must_use]
 pub fn listed<'a>(actions: impl IntoIterator<Item = &'a String>) -> String {
@@ -127,8 +149,11 @@ pub struct Helped {
     pub found: Vec<Guess>,
     /// Facts that hold in each state of the small instance, for a proof by induction.
     pub facts: Vec<String>,
-    /// A run on which a thread waits for good, when there is one. Then `found` is empty.
+    /// A run on which a thread waits for good, when there is one. Then `found` holds the measure that
+    /// the spec states or nothing.
     pub stuck: Option<Stuck>,
+    /// Where the measure that the spec states fails, when it does. Then `found` is empty.
+    pub breaks: Option<Breaks>,
     /// The phases a waiting thread passes through before its goal, over the state `s` and the
     /// thread `t`, when it leaves the ones that the property names.
     pub waits: Option<String>,
@@ -138,8 +163,46 @@ pub struct Helped {
     pub functions: Vec<String>,
     /// Those of `functions` whose values are the constructors of an enumeration.
     pub labels: Vec<String>,
-    /// The actions that take one number, one of which may start the machine.
-    pub starters: Vec<String>,
+    /// Each action with the types of its arguments.
+    pub actions: Vec<(String, Vec<String>)>,
+    /// The fields that hold one number, over the state `s`.
+    pub numbers: Vec<String>,
+    /// For each of `labels`, the conditions `s.f t = c` for its constructors.
+    pub phases: Vec<Vec<String>>,
+    /// What a proof must know about the measure that the spec states, when it states one.
+    pub terms: Option<Terms>,
+    /// Whether the search saw each state of the small instance that the tried arguments lead to.
+    pub whole: bool,
+}
+
+impl Helped {
+    /// Each action that takes a number, once with `number` as each of them. One may start the machine.
+    fn starts(&self, number: &str) -> Vec<String> {
+        let with = |(name, types): &(String, Vec<String>)| -> Vec<String> {
+            let given = |at: usize| {
+                let one = |other: usize| if other == at { number } else { "default" };
+                let given: Vec<&str> = (0..types.len()).map(one).collect();
+                format!("({name} {})", given.join(" "))
+            };
+            numbers(types).into_iter().map(given).collect()
+        };
+        self.actions.iter().flat_map(with).collect()
+    }
+}
+
+/// The places of the numbers among the arguments of an action, one of which may name the thread.
+fn numbers(types: &[String]) -> Vec<usize> {
+    (0..types.len()).filter(|at| types[*at] == "Nat").collect()
+}
+
+/// The text of a measure that a spec states.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Terms {
+    /// Each sum over the threads, as its function and its last thread, over the state `s` and the
+    /// waiting thread `t`.
+    pub sums: Vec<(String, String)>,
+    /// The definitions of the spec that the measure uses.
+    pub uses: Vec<String>,
 }
 
 fn holds_code(read: &Value) -> bool {
@@ -175,10 +238,52 @@ impl LeanSpec {
             .find(|served| served.name == name)
     }
 
+    fn part_of(&self, served: &Served, part: &str) -> Option<String> {
+        let name = format!("{}.{}.{part}", self.namespace, served.name);
+        self.definitions.contains(&name).then_some(name)
+    }
+
+    /// Whether the spec states a measure for `id`.
+    #[must_use]
+    pub fn states_measure(&self, id: &str) -> bool {
+        self.served_of(id)
+            .is_some_and(|served| self.measure_of(served).is_some())
+    }
+
+    /// The definition that states the measure of `served`.
+    fn measure_of(&self, served: &Served) -> Option<String> {
+        self.part_of(served, "measure")
+    }
+
+    /// The measure that the spec states for `served` as `<name>.measure`, with its `<name>.helper`.
+    fn stated(&self, served: &Served) -> String {
+        let namespace = &self.namespace;
+        let Some(measure) = self.measure_of(served) else {
+            return String::new();
+        };
+        let helper = self.part_of(served, "helper").map_or_else(
+            || "none".to_string(),
+            |name| format!("(some (\"{name} t s u\", fun t s u => decide ({name} t s u)))"),
+        );
+        format!(
+            "\n    (some ⟨\"{measure} t s\", formal_terms {measure} {namespace}, fun t s => FormalHelp.Measured.numbers ({measure} t s), {helper}⟩)"
+        )
+    }
+
     /// The file that searches a small instance for a helper and a measure that prove `id`.
     #[must_use]
     pub fn helping(&self, id: &str) -> Option<String> {
         let served = self.served_of(id)?;
+        self.searched(id, served, &self.stated(served))
+    }
+
+    /// The same file without the measure that the spec states.
+    #[must_use]
+    pub fn helping_unstated(&self, id: &str) -> Option<String> {
+        self.searched(id, self.served_of(id)?, "")
+    }
+
+    fn searched(&self, id: &str, served: &Served, stated: &str) -> Option<String> {
         let machine = self.machine.as_ref().filter(|machine| machine.init)?;
         let namespace = &self.namespace;
         let (mut lines, action) = self.instance(Some(THREADS), HELP_MODULE)?;
@@ -194,14 +299,16 @@ impl LeanSpec {
             format!("(fun ({THREAD} : Nat) formal_s => decide ({predicate} formal_s))")
         };
         lines.push(format!(
-            "open {namespace} in\n\
+            "attribute [local instance] FormalFinite.lists\n\
+             open {namespace} in\n\
              #eval IO.println (FormalHelp.report \"{HELP_MARK}\" \"{id}\"\n  \
              (FormalHelp.search (formal_words {namespace}.{} {action}) {THREADS} (fun ({SIZE} : Nat) => {start}) {namespace}.step\n    \
              (formal_samples {action}) (fun ({HELPER} : Nat) formal_a => decide ({group} formal_a))\n    \
-             {} {} {HELPED_STATES}))",
+             {} {} {HELPED_STATES}{}))",
             machine.state,
             at(waits),
             at(goal),
+            stated,
         ));
         Some(format!("{}\n", lines.join("\n")))
     }
@@ -379,7 +486,7 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"actions":[],"whole":true,"numbers":["s.n"],"phases":[["s.pc t = T.go"]],"terms":null}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
@@ -408,6 +515,92 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_breaks_a_measure_and_its_sums_are_read_without_code() {
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":[],"found":[],"functions":[],"labels":[],"actions":[],"whole":true,"numbers":[],"phases":[],"breaks":{"condition":"the measure stays","thread":1,"state":"STATE","action":null,"next":null,"before":[2,1],"after":[]},"terms":{"sums":[["SUM","s.n"]],"uses":["T.left"]}}"#;
+        let written = |state: &str, sum: &str| line.replace("STATE", state).replace("SUM", sum);
+        let found = read_helped("T.p", &[&written("{ n := 3 }", "fun u => T.left u")]);
+        let found = found.expect("an answer");
+        let breaks = found.breaks.expect("a step");
+        assert_eq!((breaks.thread, breaks.before), (1, vec![2, 1]));
+        assert_eq!(found.terms.expect("the sums").uses, ["T.left"]);
+        let code = "(by run_tac f)";
+        assert_eq!(read_helped("T.p", &[&written(code, "s.n")]), None);
+        assert_eq!(read_helped("T.p", &[&written("{ n := 3 }", code)]), None);
+    }
+
+    #[test]
+    fn a_proof_from_a_stated_measure_covers_each_action() {
+        let spec = parse(include_str!(
+            "../../../../../tests/fixtures/machines/WorkLog.lean"
+        ))
+        .expect("it parses");
+        let text = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let action = |name: &str, types: &[&str]| (format!("WorkLog.Action.{name}"), text(types));
+        let part = Part {
+            text: "(WorkLog.finishes.measure t s)".to_string(),
+            own: false,
+        };
+        let guess = Guess {
+            helper: Vec::new(),
+            node: None,
+            measure: vec![part],
+            held: Vec::new(),
+        };
+        let helped = Helped {
+            found: vec![guess.clone()],
+            facts: Vec::new(),
+            stuck: None,
+            breaks: None,
+            waits: None,
+            fixed: text(&["s.n"]),
+            functions: text(&["pc"]),
+            labels: text(&["pc"]),
+            whole: true,
+            actions: vec![
+                action("start", &["Nat", "Nat"]),
+                action("rush", &["Nat", "Nat"]),
+                action("trim", &["Nat"]),
+                action("clear", &[]),
+            ],
+            numbers: text(&["s.n"]),
+            phases: vec![text(&["s.pc t = WorkLog.Phase.ready"])],
+            terms: Some(Terms {
+                sums: vec![(
+                    "fun u => WorkLog.left (s.pc u)".to_string(),
+                    "s.n".to_string(),
+                )],
+                uses: text(&["WorkLog.left", "WorkLog.State.pc", "WorkLog.State.log"]),
+            }),
+        };
+        let written =
+            |helped: &Helped| spec.helped_proof("WorkLog.finishes", helped, &guess, &[], &[]);
+        let proof = written(&helped).expect("a proof");
+        assert_eq!(screened(&proof), None);
+        assert_eq!(proof.matches("theorem formal_falls_").count(), 4);
+        for text in [
+            "⟨[(WorkLog.Action.start formal_n default)]",
+            "⟨[(WorkLog.Action.start default formal_n)]",
+            "(step s (WorkLog.Action.rush b0 b1))",
+            "∀ (b0 : Nat), step s (WorkLog.Action.rush b0 u) = s",
+            "∀ (b1 : Nat), step s (WorkLog.Action.rush u b1) = s",
+            "have p0_0 ",
+            "(q1_1 u hu default g)",
+            "have p0_1 ",
+            "have z0 ",
+            "(step s (WorkLog.Action.clear))",
+            "congrArg State.log hs",
+            "List.length_pos_iff",
+        ] {
+            assert!(proof.contains(text), "{text}\n{proof}");
+        }
+        let flat = Helped {
+            phases: Vec::new(),
+            ..helped
+        };
+        assert_eq!(written(&flat), None);
+    }
+
+    #[test]
     fn the_proof_passes_the_screen_of_any_proof() {
         let spec = parse(TICKET).expect("it parses");
         let text = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -431,11 +624,16 @@ mod tests {
             found: vec![guess.clone()],
             facts: Vec::new(),
             stuck: None,
+            breaks: None,
             waits: None,
             fixed: text(&["s.n"]),
             functions: text(&["pc", "m"]),
             labels: text(&["pc"]),
-            starters: text(&["Ticket.Action.start"]),
+            whole: true,
+            actions: vec![("Ticket.Action.start".to_string(), text(&["Nat"]))],
+            numbers: Vec::new(),
+            phases: Vec::new(),
+            terms: None,
         };
         let written = |guess: &Guess, invariants: &[&str], learned: &[&str]| {
             spec.helped_proof(
@@ -518,11 +716,16 @@ mod tests {
             found: Vec::new(),
             facts: Vec::new(),
             stuck: None,
+            breaks: None,
             waits: None,
             fixed: Vec::new(),
             functions: Vec::new(),
             labels: Vec::new(),
-            starters: vec!["Ticket.Action.start".to_string()],
+            whole: true,
+            actions: vec![("Ticket.Action.start".to_string(), vec!["Nat".to_string()])],
+            numbers: Vec::new(),
+            phases: Vec::new(),
+            terms: None,
         };
         let proof = spec
             .helped_proof("Ticket.non_starvation", &helped, &guess, &[], &[])
@@ -551,11 +754,16 @@ mod tests {
                 found: vec![guess.clone()],
                 facts: Vec::new(),
                 stuck: None,
+                breaks: None,
                 waits: None,
                 fixed: text(fixed),
                 functions: text(&["pc", "m"]),
                 labels: text(&["pc"]),
-                starters: text(&["Ticket.Action.start"]),
+                whole: true,
+                actions: vec![("Ticket.Action.start".to_string(), text(&["Nat"]))],
+                numbers: Vec::new(),
+                phases: Vec::new(),
+                terms: None,
             };
             let learned = text(&["∃ u, s.m u = 0"]);
             spec.helped_proof("Ticket.non_starvation", &helped, &guess, &[], &learned)

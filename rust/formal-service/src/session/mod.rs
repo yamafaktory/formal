@@ -15,6 +15,7 @@ mod dead_ends;
 mod evaluate;
 mod induct;
 mod learn;
+mod measure;
 mod memory;
 mod mutants;
 mod prove;
@@ -69,6 +70,11 @@ pub use induct::{
     induct,
 };
 pub use learn::Symbolic;
+pub use measure::{
+    MeasureStop,
+    Seen,
+    StatedMeasure,
+};
 pub use mutants::sort_mutants;
 pub use registry::Sessions;
 use registry::ranged;
@@ -194,6 +200,8 @@ pub struct Session {
     pub bounded: Vec<Bound>,
     /// The invariants a step can break from a state where they hold, with that state.
     pub not_inductive: Vec<NotInductive>,
+    /// The properties whose stated measure proved nothing, and why.
+    pub measures: Vec<StatedMeasure>,
     /// Invariants that are not inductive one by one, and are kept by every step together.
     pub inductive_together: Vec<String>,
     /// The actions of the machine that change no state the walk reached.

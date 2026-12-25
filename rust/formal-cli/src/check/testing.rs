@@ -39,6 +39,7 @@ pub(super) fn session(ids: &[&str]) -> Session {
         unsearched: Vec::new(),
         bounded: Vec::new(),
         not_inductive: Vec::new(),
+        measures: Vec::new(),
         inductive_together: Vec::new(),
         idle: Vec::new(),
         reached: Vec::new(),

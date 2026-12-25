@@ -16,7 +16,7 @@ structure Words (σ : Type) where
   single : List (String × (σ → Nat))
   functions : List String
   labels : List String
-  starters : List String
+  actions : List (String × List String)
 
 private inductive Kind where
   | number
@@ -41,15 +41,18 @@ private def kind (type : Expr) : MetaM (Option Kind) := do
   if ran.isConstOf ``Nat then return some .numbers
   return (← enumeration ran).map .labels
 
-private def starters (action : Name) : MetaM (List String) := do
+private def arguments (action : Name) : MetaM (List (String × List String)) := do
   let some (.inductInfo info) := (← getEnv).find? action | return []
-  info.ctors.filterMapM fun ctor => do
-    let .forallE _ dom ran _ ← inferType (mkConst ctor) | return none
-    return if !ran.isForall && (← whnf dom).isConstOf ``Nat then some ctor.toString else none
+  info.ctors.mapM fun ctor => do
+    let types ← forallTelescope (← inferType (mkConst ctor)) fun args _ =>
+      args.toList.mapM fun arg => do
+        return toString (← ppExpr (← whnf (← inferType arg)))
+    return (ctor.toString, types)
 
 elab "formal_words " state:ident action:ident : term => do
   let name ← realizeGlobalConstNoOverload state
-  let started ← starters (← realizeGlobalConstNoOverload action)
+  let acting ← realizeGlobalConstNoOverload action
+  let taken ← arguments acting
   let env ← getEnv
   unless isStructure env name do throwError "not a structure"
   let mut numbers ← `([("0", fun _ _ => 0)])
@@ -115,7 +118,7 @@ elab "formal_words " state:ident action:ident : term => do
     named ← `(($(quote s!"{predicate} s u"), fun s u => decide ($holds s u)) :: $named)
   atoms ← `(("u = t", fun _ t u => t == u) :: $atoms)
   elabTerm (← `((Words.mk $numbers $atoms $own $phases $fields $named $single $(quote functions)
-    $(quote labels) $(quote started) : Words $state))) none
+    $(quote labels) $(quote taken) : Words $state))) none
 
 /-- A number of a measure, and whether it belongs to the helper. -/
 structure Part where
@@ -147,15 +150,84 @@ structure Stuck where
   turns : List (Nat × Bool)
   deriving ToJson
 
+/-- The numbers of a measure that a spec states, the first one counting most. -/
+class Measured (β : Type) where
+  numbers : β → List Nat
+
+instance : Measured Nat := ⟨fun n => [n]⟩
+
+instance {β : Type} [Measured β] : Measured (Nat × β) :=
+  ⟨fun (n, rest) => n :: Measured.numbers rest⟩
+
+/-- What a proof must know about the text of a stated measure: each sum over the threads, as its
+function and its last thread, and the definitions of the spec that the measure uses. -/
+structure Terms where
+  sums : List (String × String)
+  uses : List String
+  deriving ToJson
+
+private partial def used (space : Name) (seen : List Name) (name : Name) : MetaM (List Name) := do
+  let some (.defnInfo info) := (← getEnv).find? name | return seen
+  info.value.getUsedConstants.toList.foldlM (init := seen) fun seen other => do
+    let some (.defnInfo definition) := (← getEnv).find? other | return seen
+    if !space.isPrefixOf other || other.isInternalDetail || seen.contains other then return seen
+    if ← isProp definition.type then return seen
+    if ← forallTelescope definition.type fun _ result => return result.isSort then return seen
+    used space (seen ++ [other]) other
+
+/-- The `Terms` of the measure `name`, over the state `s` and the waiting thread `t`. -/
+elab "formal_terms " name:ident space:ident : term => do
+  let name ← realizeGlobalConstNoOverload name
+  let some (.defnInfo info) := (← getEnv).find? name | throwError "not a definition"
+  let .lam _ thread (.lam _ state body _) _ := info.value | throwError "not a measure"
+  let sums ← withLocalDeclD `t thread fun t => withLocalDeclD `s state fun s => do
+    let body := body.instantiateRev #[t, s]
+    let sums ← IO.mkRef ([] : List (String × String))
+    Meta.forEachExpr body fun e => do
+      unless e.isAppOfArity `Temporal.total 2 do return
+      let shown := fun (e : Expr) => withOptions (·.setBool `pp.fullNames true) do
+        return (toString (← ppExpr e)).replace "\n" " "
+      let sum := (← shown (e.getArg! 0), ← shown (e.getArg! 1))
+      sums.modify fun all => if all.contains sum then all else all ++ [sum]
+    sums.get
+  let uses ← used space.getId [] name
+  elabTerm (← `((Terms.mk $(quote sums) $(quote (uses.map toString)) : Terms))) none
+
+/-- A measure that a spec states for a waiting thread, with who helps it. The texts are the
+terms for a proof, over the state `s` and the threads `t` and `u`. When the spec states no helper,
+each thread that can move helps. -/
+structure Stated (σ : Type) where
+  text : String
+  terms : Terms
+  numbers : Nat → σ → List Nat
+  helper : Option (String × (Nat → σ → Nat → Bool))
+
+/-- A state of the small instance where a stated measure does not prove that `thread` is served.
+`action` leads to `next`, and the measure goes from `before` to `after`. -/
+structure Breaks where
+  condition : String
+  thread : Nat
+  state : String
+  action : Option String
+  next : Option String
+  before : List Nat
+  after : List Nat
+  deriving ToJson
+
 structure Answer where
   found : List Found
   facts : List String
   stuck : Option Stuck
+  breaks : Option Breaks
   waits : Option String
   fixed : List String
   functions : List String
   labels : List String
-  starters : List String
+  actions : List (String × List String)
+  numbers : List String
+  phases : List (List String)
+  terms : Option Terms
+  whole : Bool
   deriving ToJson
 
 private def lowers : List (Nat × Nat) → Bool
@@ -206,21 +278,24 @@ private def placed {σ : Type} (words : Words σ) (n : Nat) (sizes : List (Strin
 
 private structure Keyed (σ : Type) where
   key : List (List Nat)
+  text : String
   state : σ
 
-private instance {σ : Type} : BEq (Keyed σ) := ⟨fun a b => a.key == b.key⟩
+private instance {σ : Type} : BEq (Keyed σ) := ⟨fun a b => a.key == b.key && a.text == b.text⟩
 
-private instance {σ : Type} : Hashable (Keyed σ) := ⟨fun a => hash a.key⟩
+private instance {σ : Type} : Hashable (Keyed σ) := ⟨fun a => hash (a.key, a.text)⟩
 
 /-- The phases that a waiting thread passes through before its goal, when it leaves the first ones:
 their text over `s` and `t`, and whether a thread is in one of them. They are the values of one
 field, the one whose values hold in the fewest states. -/
-private def widened {σ α : Type} (words : Words σ) (n : Nat) (g : FormalLasso.Graph (Keyed σ) α)
-    (p q : Nat → σ → Bool) : Option (String × (Nat → σ → Bool)) :=
+private def widened {σ α : Type} (words : Words σ) (n : Nat)
+    (graphs : List (FormalLasso.Graph (Keyed σ) α)) (p q : Nat → σ → Bool) :
+    Option (String × (Nat → σ → Bool)) :=
   let us := List.range n
-  let waits : List (σ × σ × Nat) := (g.states.toList.zipIdx).flatMap fun (s, i) =>
-    (g.edges[i]?.getD #[]).toList.flatMap fun (_, j) => (g.states[j]?).elim [] fun after =>
-      (us.filter fun t => !q t s.state && !q t after.state).map (s.state, after.state, ·)
+  let waits : List (σ × σ × Nat) := graphs.flatMap fun g =>
+    (g.states.toList.zipIdx).flatMap fun (s, i) =>
+      (g.edges[i]?.getD #[]).toList.flatMap fun (_, j) => (g.states[j]?).elim [] fun after =>
+        (us.filter fun t => !q t s.state && !q t after.state).map (s.state, after.state, ·)
   if !waits.any fun (s, after, t) => p t s && !p t after then none else
   let found := words.phases.filterMap fun phases =>
     let first := phases.map fun (_, f) => waits.any fun (s, _, t) => p t s && f s t
@@ -234,14 +309,14 @@ private def widened {σ α : Type} (words : Words σ) (n : Nat) (g : FormalLasso
     if seen.all (·) then none else
       let names := (phases.zip seen).filterMap fun ((text, _), known) =>
         if known then some text else none
-      let size := g.states.foldl (init := 0) fun size s =>
+      let size := (graphs.flatMap (·.states.toList)).foldl (init := 0) fun size s =>
         size + (us.filter fun t => !q t s.state && within seen s.state t).length
       some (size, " ∨ ".intercalate names, fun t s => within seen s t)
   (found.foldl (init := none) fun (best : Option (Nat × String × (Nat → σ → Bool))) one =>
     if best.any (·.1 ≤ one.1) then best else some one).map (·.2)
 
-private def stuck {σ α : Type} [Repr α] (g : FormalLasso.Graph (Keyed σ) α) (n : Nat)
-    (group : Nat → α → Bool) (p q : Nat → σ → Bool) : Option Stuck :=
+private def stuck {σ α : Type} [Repr α] (n : Nat) (group : Nat → α → Bool)
+    (p q : Nat → σ → Bool) (g : FormalLasso.Graph (Keyed σ) α) : Option Stuck :=
   let us := List.range n
   let needs := us.map fun u => FormalLasso.Fairness.weak (group u)
   us.findSome? fun t => do
@@ -258,23 +333,66 @@ private def stuck {σ α : Type} [Repr α] (g : FormalLasso.Graph (Keyed σ) α)
       else if group u a && taken i a != i then some (k, false) else none
     return ⟨t, lead.map reprStr, before.map reprStr, loop.map reprStr, turns⟩
 
+private def shown {α : Type} [Repr α] (a : α) : String := (repr a).pretty 1000000000
+
+/-- The first state of `g` where `stated` does not prove that each of the `n` threads is served. A
+state of `g` can stand for others, so each step is taken again from the state itself. -/
+private def breaking {σ α : Type} [Repr σ] [Repr α] (step : σ → α → σ) (n : Nat)
+    (group : Nat → α → Bool) (p q : Nat → σ → Bool) (stated : Stated σ)
+    (g : FormalLasso.Graph (Keyed σ) α) : Option Breaks := Id.run do
+  let us := List.range n
+  for (s, i) in g.states.toList.zipIdx do
+    let edges := (g.edges[i]?.getD #[]).toList
+    if edges.isEmpty then continue
+    let text := shown s.state
+    let moves := edges.filterMap fun (a, _) =>
+      let next := step s.state a
+      if shown next == text then none else some (a, next)
+    let able := fun u => moves.any fun (a, _) => group u a
+    for t in us do
+      if !p t s.state || q t s.state then continue
+      let before := stated.numbers t s.state
+      let breaks := fun (condition : String) =>
+        (⟨condition, t, text, none, none, before, []⟩ : Breaks)
+      let helps := us.filter fun u => (stated.helper.map (·.2 t s.state u)).getD (able u)
+      if helps.isEmpty then return some (breaks "no thread helps")
+      if helps.any (!able ·) then return some (breaks "a helper cannot move")
+      for (a, next) in moves do
+        if q t next then continue
+        let after := stated.numbers t next
+        let on := fun (condition : String) => some { breaks condition with
+          action := some (shown a), next := some (shown next), after }
+        if !p t next then return on "the wait ends before the goal"
+        let values := before.zip after
+        if lowers values then continue
+        if raises values then return on "the measure rises"
+        if stated.helper.isNone || helps.any (group · a) then return on "the measure stays"
+        let still := (stated.helper.map (·.2 t next)).getD fun _ => true
+        if !helps.all still then return on "a helper changes"
+  return none
+
 /-- The pairs of a helper and a measure that meet each condition of `Temporal.leadsTo_of_helper` on
 at most `most` states of an instance with `n` threads, the shortest measures first. -/
-def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat → σ) (step : σ → α → σ)
-    (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool) (most : Nat) :
-    Answer := Id.run do
+def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (start : Nat → σ)
+    (step : σ → α → σ) (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool)
+    (most : Nat) (stated : Option (Stated σ) := none) : Answer := Id.run do
   let us := List.range n
   let key := fun (s : σ) =>
     (words.numbers.map fun (_, f) => us.map (f s)) ++
       (words.atoms.map fun (_, f) => us.flatMap fun t => us.map fun u => if f s t u then 1 else 0)
-  let keep := fun s => (⟨key s, s⟩ : Keyed σ)
-  let next := fun (s : Keyed σ) a => keep (step s.state a)
-  let g := FormalLasso.build [keep (start n)] next actions most most
-  let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
-  let g := { g with edges := g.edges.map whole }
+  let graph := fun (text : σ → String) =>
+    let keep := fun s => (⟨key s, text s, s⟩ : Keyed σ)
+    let next := fun (s : Keyed σ) a => keep (step s.state a)
+    let g := FormalLasso.build [keep (start n)] next actions most most
+    let whole := fun (out : Array (α × Nat)) => if out.size == actions.length then out else #[]
+    { g with edges := g.edges.map whole }
+  let merged := graph fun _ => ""
+  let full := stated.map fun _ => graph shown
+  let g := (full.filter (·.complete)).getD merged
+  let graphs := if full.any (!·.complete) then full.toList ++ [merged] else [g]
   let reached := g.states.toList.map (·.state)
-  let wide := widened words n g p q
-  let caught := stuck g n group p q
+  let wide := widened words n graphs p q
+  let caught := graphs.findSome? (stuck n group p q)
   let p := (wide.map (·.2)).getD p
   let waits := fun s => us.filter fun t => p t s && !q t s
   let states : List (Nat × σ × Nat) := (reached.zipIdx).flatMap fun (s, i) =>
@@ -289,11 +407,25 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let sizes := words.single.filter fun ((_, f) : String × (σ → Nat)) =>
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
-    ⟨found, placed words n sizes reached, none, wide.map (·.1), sizes.map (·.1),
-      words.functions, words.labels, words.starters⟩
-  if states.isEmpty then return answer []
+    ⟨found, placed words n sizes reached, none, none, wide.map (·.1), sizes.map (·.1),
+      words.functions, words.labels, words.actions, words.single.map (·.1),
+      words.phases.reverse.map (·.reverse.map (·.1)), stated.map (·.terms),
+      (full.getD merged).complete⟩
+  let waiting := fun (g : FormalLasso.Graph (Keyed σ) α) =>
+    g.states.any fun s => !(waits s.state).isEmpty
+  if !graphs.any waiting then return answer []
+  if let some stated := stated then
+    if let some breaks := graphs.findSome? (breaking step n group p q stated) then
+      return { answer [] with stuck := caught, breaks := some breaks }
+    let count := (stated.numbers 0 (start n)).length
+    let parts := (List.range count).map fun at_ =>
+      let rest := "".intercalate (List.replicate at_ ".2")
+      ⟨s!"({stated.text}){rest}{if at_ + 1 == count then "" else ".1"}", false⟩
+    let found := ⟨(stated.helper.map (·.1)).toList, none, parts, []⟩
+    return { answer [found] with stuck := caught }
   if let some found := caught then
     return { answer [] with stuck := some found }
+  if states.isEmpty then return answer []
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps : List (σ × Nat × Nat × σ) := moves.flatMap fun (i, u, after) =>
     (reached[i]?).elim [] fun s => ((waits s).filter (!q · after)).map (s, ·, u, after)

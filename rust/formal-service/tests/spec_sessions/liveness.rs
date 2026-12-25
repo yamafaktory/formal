@@ -286,3 +286,225 @@ fn a_long_run_on_which_a_thread_waits_for_good_has_a_proof() {
         assert!(checker.unserved(&file, limit).found, "{machine}: {file}");
     }
 }
+
+#[test]
+fn a_stated_measure_that_a_step_breaks_comes_back_with_the_step() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let ticket = std::fs::read_to_string(repository().join("bench/protocols/Ticket.lean"))
+        .expect("the spec");
+    let answer = |stated: &str| {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("Ticket.lean");
+        let text = ticket.replace("end Ticket", &format!("{stated}\nend Ticket"));
+        std::fs::write(&path, text).expect("a file");
+        let spec = load(&path);
+        let id = "Ticket.non_starvation";
+        let file = spec.helping(id).expect("a file for the search");
+        let found = checker.helped(&file, id, Duration::from_mins(1)).found;
+        found.unwrap_or_else(|| panic!("no answer: {file}"))
+    };
+    let queue = "def non_starvation.measure (t : Thread) (s : State) : Nat := s.m t - s.service\n";
+    let helper = "def non_starvation.helper (_ : Thread) (s : State) (u : Thread) : Prop :=\n  \
+        s.m u = s.service ∧ s.pc u ≠ .idle\n\
+        instance : Decidable (non_starvation.helper t s u) := by\n  \
+        unfold non_starvation.helper; infer_instance\n";
+    let phase = "def non_starvation.measure (t : Thread) (s : State) : Nat × Nat :=\n  \
+        (s.m t - s.service, if ∃ u, u < s.n ∧ s.pc u = .critical then 0 else 1)\n";
+    let broken = |stated: &str| {
+        let breaks = answer(stated).breaks.expect("a step");
+        (breaks.condition, breaks.action, breaks.before, breaks.after)
+    };
+    let enter = Some("Ticket.Action.enter 0".to_string());
+    assert_eq!(
+        broken(&format!("{queue}{helper}")),
+        ("the measure stays".to_string(), enter, vec![1], vec![1])
+    );
+    let take = Some("Ticket.Action.take 1".to_string());
+    assert_eq!(
+        broken(phase),
+        (
+            "the measure stays".to_string(),
+            take,
+            vec![0, 1],
+            vec![0, 1]
+        )
+    );
+    let right = answer(&format!("{phase}{helper}"));
+    assert_eq!(right.breaks, None);
+    let parts: Vec<&str> = right.found[0]
+        .measure
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect();
+    let measure = "(Ticket.non_starvation.measure t s)";
+    assert_eq!(parts, [format!("{measure}.1"), format!("{measure}.2")]);
+    assert_eq!(
+        right.found[0].helper,
+        ["Ticket.non_starvation.helper t s u"]
+    );
+}
+
+#[test]
+fn a_session_says_why_a_stated_measure_proves_nothing() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/WorkOnce.lean");
+    let machine = std::fs::read_to_string(machine).expect("the spec");
+    let id = "WorkOnce.finishes".to_string();
+    let stops = |from: &str, to: &str| {
+        assert!(machine.contains(from), "{from}");
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("WorkOnce.lean");
+        std::fs::write(&path, machine.replace(from, to)).expect("a file");
+        let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+            Some("Lean".to_string())
+        });
+        let session = Sessions::default()
+            .open_spec(&runner, &cache, load(&path))
+            .expect("Lean accepts the spec");
+        let mut session = session.lock().expect("a fresh session");
+        session.prove(&checker, &cache, std::slice::from_ref(&id));
+        assert_eq!(
+            session.verified.contains_key(&id),
+            session.measures.is_empty()
+        );
+        let stops: Vec<_> = session
+            .measures
+            .iter()
+            .map(|measure| measure.stop.clone())
+            .collect();
+        assert!(session.measures.iter().all(|measure| measure.id == id));
+        stops
+    };
+    let measure = "def finishes.measure";
+    assert_eq!(stops(measure, &format!("noncomputable {measure}")), []);
+    let number = "(s : State) : Nat :=
+  Temporal.total (fun u => left (s.pc u)) s.n";
+    let integer = "(s : State) : Int :=
+  Temporal.total (fun u => left (s.pc u)) s.n";
+    assert_eq!(stops(number, integer), [MeasureStop::Unanswered]);
+    let broken = stops("| .working => 1", "| .working => 2");
+    let [MeasureStop::Breaks(breaks)] = broken.as_slice() else {
+        panic!("a step: {broken:?}")
+    };
+    assert_eq!(breaks.condition, "the measure stays");
+    assert_eq!(breaks.action.as_deref(), Some("WorkOnce.Action.begin 0"));
+}
+
+#[test]
+fn a_measure_that_no_search_can_read_hides_no_refutation() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/MutexRingStuck.lean");
+    let machine = fs::read_to_string(machine).expect("the spec");
+    let end = "end MutexRingStuck";
+    let stated = "def served.measure (_ : Nat) (s : State) : Int := s.n\n\n";
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("MutexRingStuck.lean");
+    fs::write(&path, machine.replace(end, &format!("{stated}{end}"))).expect("written");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let session = Sessions::default()
+        .open_spec(&runner, &cache, load(&path))
+        .expect("Lean accepts the spec");
+    let mut session = session.lock().expect("a fresh session");
+    let id = "MutexRingStuck.served".to_string();
+    session.prove(&checker, &cache, std::slice::from_ref(&id));
+    let refuted: Vec<&String> = session.refuted.iter().map(|found| &found.id).collect();
+    assert_eq!(refuted, [&id]);
+    let stops: Vec<_> = session
+        .measures
+        .iter()
+        .map(|measure| &measure.stop)
+        .collect();
+    assert_eq!(stops, [&MeasureStop::Unanswered]);
+}
+
+#[test]
+fn a_step_past_the_limit_of_the_search_still_breaks_a_measure() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/WorkQueue.lean");
+    let mut machine = fs::read_to_string(machine).expect("the spec");
+    for (from, to) in [
+        (
+            "  queue : List Nat\n",
+            "  queue : List Nat\n  count : Nat\n",
+        ),
+        ("[7, 8]⟩", "[], 0⟩"),
+        (
+            ".take i _ tools =>\n    if i < s.n ∧ s.queue ≠ []",
+            ".take i k tools =>\n    if i < s.n ∧ s.count < 6",
+        ),
+        (
+            "queue := s.queue.tail",
+            "queue := k :: s.queue, count := s.count + 1",
+        ),
+        ("s.queue = []", "s.count = 6"),
+        ("| .done => 0", "| .done => 2"),
+        ("+ s.queue.length", "+ (6 - s.count)"),
+    ] {
+        assert!(machine.contains(from), "{from}");
+        machine = machine.replace(from, to);
+    }
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("WorkQueue.lean");
+    fs::write(&path, machine).expect("written");
+    let id = "WorkQueue.finishes";
+    let file = load(&path).helping(id).expect("a file for the search");
+    let answer = checker.helped(&file, id, Duration::from_mins(1));
+    let helped = answer.found.expect("an answer");
+    let breaks = helped.breaks.expect("a step");
+    assert_eq!(breaks.condition, "the measure rises");
+    assert!(!helped.whole);
+}
+
+#[test]
+fn a_phase_that_only_a_longer_list_opens_belongs_to_the_wait() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let machine = repository().join("tests/fixtures/machines/WorkQueue.lean");
+    let mut machine = fs::read_to_string(machine).expect("the spec");
+    let begin = "  | .begin i =>
+    if i < s.n ∧ s.pc i = .ready ∧ s.queue.length = 4 then
+      { s with pc := fun u => if u = i then .working else s.pc u }
+    else s
+  | .finish i =>";
+    for (from, to) in [
+        ("  | ready\n", "  | ready\n  | working\n"),
+        (
+            "  | finish (i : Nat)",
+            "  | begin (i : Nat)\n  | finish (i : Nat)",
+        ),
+        ("[7, 8]⟩", "[]⟩"),
+        (".take i _ tools", ".take i k _"),
+        ("s.queue ≠ [] ∧ tools ≠ []", "s.queue.length < 4 ∧ k < 3"),
+        ("s.queue.tail", "k :: s.queue"),
+        ("s.pc i = .ready ∧ s.queue = []", "s.pc i = .working"),
+        ("  | .finish i =>", begin),
+        ("∨ a = .finish i", "∨ a = .begin i ∨ a = .finish i"),
+        ("  | .ready => 1", "  | .ready => 2\n  | .working => 1"),
+        ("+ s.queue.length", "+ (4 - s.queue.length)"),
+    ] {
+        assert!(machine.contains(from), "{from}");
+        machine = machine.replace(from, to);
+    }
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("WorkQueue.lean");
+    fs::write(&path, machine).expect("written");
+    let id = "WorkQueue.finishes";
+    let file = load(&path).helping(id).expect("a file for the search");
+    let answer = checker.helped(&file, id, Duration::from_mins(1));
+    let helped = answer.found.expect("an answer");
+    assert_eq!(helped.breaks, None);
+    assert_eq!(helped.found.len(), 1);
+    let waits = helped.waits.expect("a wider wait");
+    assert!(waits.contains("working"), "{waits}");
+}

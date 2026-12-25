@@ -4,9 +4,13 @@
 [![macOS](https://github.com/yamafaktory/formal/actions/workflows/macos.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos.yml)
 [![macOS binaries](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml)
 
+*Our goal: to be the default way for coding agents to prove their code correct.*
+
 **Lean 4 specs for any code, written by your coding agent. **formal** finds counterexamples,
-walks state machines, checks and writes proofs, and replays each proof your agent sends in an
-independent kernel. No model, no API key.**
+walks state machines, and checks and writes proofs. No model, no API key.**
+
+**formal** trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your
+agent writes.
 
 Consider a function that applies a discount. One property states that, for every
 non-negative price and every rate, the result lies between 0 and the price. Your agent
@@ -1085,11 +1089,36 @@ def non_starvation : Prop :=
       (fun s => s.pc t = .waiting) (fun s => s.pc t = .critical)
 ```
 
-Here `begun n` is the start with `n` threads, and `moves u` holds the actions of thread `u`. The spec also needs an invariant, and an action that takes the machine from `init` to
-`begun n`, such as `start n`. **formal** looks for a
+Here `begun n` is the start with `n` threads, and `moves u` holds the actions of thread `u`. The spec also needs an action that takes the machine from `init` to
+`begun n`. `start n` is one. **formal** looks for a
 number that says how far the waiting thread is from its goal, and for the thread that brings it closer. It guesses both on an instance with
 3 threads. Lean then proves that they work for each number of threads, or the property stays open. The search knows few kinds of
 numbers, so many properties of this form stay open.
+
+You can state that number yourself, as `<property>.measure`. This spec gives each phase the number of steps that are left, and adds them up
+over all threads:
+
+```lean
+def left : Phase → Nat
+  | .ready => 2
+  | .working => 1
+  | .done => 0
+
+def finishes.measure (_ : Thread) (s : State) : Nat :=
+  Temporal.total (fun u => left (s.pc u)) s.n
+```
+
+A measure takes the waiting thread and the state. It is a `Nat` or a tuple of them, and in a tuple the first number counts most. Each step
+that changes the state must lower it while the thread waits. When some steps leave it equal, also state the thread that lowers it, as
+`<property>.helper (t : Thread) (s : State) (u : Thread) : Prop`. Facts that the proof needs are normal invariants of the spec.
+Without a helper, a field of the state must give each thread a phase from an enumeration.
+
+**formal** first tries the measure on the instance with 3 threads. When a step breaks it, `formal check` prints that step, with the
+state and the numbers before and after. Otherwise it writes the proof for any number of threads, and Lean checks it. When Lean
+accepts no proof, the property stays open and `formal check` says so. The measure itself proves nothing and needs no trust.
+From such a measure and ten invariants, **formal** proves that
+[Szymanski's lock](bench/held_out/stated/SzymanskiFlag.lean) serves each waiting thread, in about two minutes. For the
+[transactions of a TLA+ example](bench/held_out/stated/Snapshot.lean) it needs the measure only.
 
 The same instance can also refute such a property. **formal** looks for a run on which each thread acts when it can, but one thread waits
 forever. It prints the run only when Lean proves that the run refutes the property.
@@ -1112,6 +1141,10 @@ The ranks follow these papers:
 - Raz Lotan, Neta Elad, Oded Padon and Sharon Shoham, "Verifying First-Order Temporal
   Properties of Infinite-State Systems via Timers and Rankings",
   https://arxiv.org/abs/2601.13325.
+- Jingyu Ke, Boxuan Liang, Jingyang Li and Guoqiang Li, "Vigil: Scalable Deductive Liveness Verification for RTL",
+  https://arxiv.org/abs/2612.16181. A model writes the ranking there, and the checker returns the step that breaks it.
+- Lara Bargmann and Heike Wehrheim, "Towards Proving Liveness on Weak Memory", https://arxiv.org/abs/2602.19609. Its
+  rule for any number of threads also takes a ranking that a person states.
 - E. Allen Emerson and Chin-Laung Lei, "Modalities for Model Checking: Branching Time Logic
   Strikes Back", Science of Computer Programming 8(3), 1987,
   https://doi.org/10.1016/0167-6423(87)90036-0. We know of no arXiv version. The inner ranks
@@ -1256,7 +1289,7 @@ table says what their documentation and papers said on 22 December 2026, for Vei
 |---|---|---|---|
 | A safety property for any number of nodes | proved by its own tactics, or by a proof your agent writes | proved through an SMT solver, or by a Lean proof | proved through Veil, or by a Lean proof |
 | Supporting invariants | found by its own learner, or written by you | found by `#updr`, or written by you | found by Veil with `--synthesize-invariant`, or written by you |
-| Liveness | checked on every reachable state. Small machines are proved without help, others by your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
+| Liveness | checked on every reachable state. Small machines are proved without help. For any number of threads, a proof comes from a measure that **formal** guesses or you state, or from your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
 | What a proof trusts | Lean's kernel. A second kernel also replays each proof that your agent sends | the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone | the solver for an inductive invariant. A proof file may rest on Lean's standard axioms alone, unless `--trust-smt` allows the solver. Quint's parser and its translation are trusted too |
 | Published results | the machines below, the safety of two full Raft specifications, etcd's and HashiCorp's, the TLB shootdown of Ivy with its liveness, the hash table of TLC, and ten smaller specifications of TLAPS-Bench, for any number of nodes. An agent wrote the proofs of both Rafts, of the shootdown and of the hash table | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of both Raft specifications is among them | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
 | Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |

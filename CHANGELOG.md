@@ -2,6 +2,17 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.32.0
+
+### Added
+
+- A spec can state the measure of a property that says that each thread is served, as `<property>.measure`, and the thread that lowers it as `<property>.helper`. **formal** then writes the proof for any number of threads, and Lean checks it. The README shows an example. With such a measure and ten invariants, **formal** proves that Szymanski's lock serves each waiting thread. With a measure alone, it proves that each transaction of the TLA+ example `Snapshot` ends.
+- `formal check` prints `stated measure:` when a stated measure proves nothing. It names the step that breaks the measure on 3 threads, or says why no proof came out.
+
+### Fixed
+
+- The website said that a second kernel replays each passing proof. It replays the proofs that your agent sends, not the ones that **formal** writes.
+
 ## 3.31.1
 
 ### Added
