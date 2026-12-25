@@ -72,15 +72,49 @@ fn unaudited_error() -> LeanError {
     }
 }
 
-pub(crate) const COMPILED: [&str; 3] = ["FormalFinite", "FormalLearn", "FormalWalk"];
+pub(crate) const COMPILED: [&str; 9] = [
+    "FormalFinite",
+    "FormalLearnLang",
+    "FormalLearnDraw",
+    "FormalLearnBreaking",
+    "FormalLearnClauses",
+    "FormalLearnChoose",
+    "FormalLearnHistory",
+    "FormalLearn",
+    "FormalWalk",
+];
 
-pub(crate) const MODULES: [(&str, &str); 10] = [
+pub(crate) const MODULES: [(&str, &str); 16] = [
     (MODULE, MODULE_SOURCE),
     (CHECK_MODULE, CHECK_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),
     ("FormalDraft", include_str!("../lean/FormalDraft.lean")),
     ("FormalMutate", formal_core::lean_spec::MUTATE_SOURCE),
     ("FormalFinite", include_str!("../lean/FormalFinite.lean")),
+    (
+        "FormalLearnLang",
+        include_str!("../lean/FormalLearnLang.lean"),
+    ),
+    (
+        "FormalLearnDraw",
+        include_str!("../lean/FormalLearnDraw.lean"),
+    ),
+    (
+        "FormalLearnBreaking",
+        include_str!("../lean/FormalLearnBreaking.lean"),
+    ),
+    (
+        "FormalLearnClauses",
+        include_str!("../lean/FormalLearnClauses.lean"),
+    ),
+    (
+        "FormalLearnChoose",
+        include_str!("../lean/FormalLearnChoose.lean"),
+    ),
+    (
+        "FormalLearnHistory",
+        include_str!("../lean/FormalLearnHistory.lean"),
+    ),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
     ("FormalWalk", formal_core::lean_spec::WALK_SOURCE),
     ("FormalTrace", formal_core::lean_spec::TRACE_SOURCE),

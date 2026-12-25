@@ -28,7 +28,10 @@ time, never a verdict. `Session::prove` also runs the attempts for the propertie
 the lanes, because they do not depend on each other. An attempt that runs out of time or dies there gets one more run alone, and
 only that run goes into the cache. The walks that list states run one at a time, because each can take much memory. `FormalGround` is compiled beside `FormalAudit`, and only the proofs
 that use it import it, so an edit to the tactic drops no cached proof. `FormalFinite` and `FormalLearn`,
-the search and the learner, are compiled there too. So is `FormalWalk`
+the search and the learner, are compiled there too. `FormalLearn` imports the parts of the learner: `FormalLearnLang` (the atoms and the shapes
+of a clause), `FormalLearnDraw` (the drawn states), `FormalLearnBreaking` (the step that breaks an invariant), `FormalLearnClauses`,
+`FormalLearnChoose` and `FormalLearnHistory`. A generated file names `FormalLearn` alone, so a move between the parts moves no key.
+A new part goes into `MODULES` and `COMPILED` in `audit.rs`, and into the axiom test in `formal-lean/tests/audit.rs`. Also compiled there is `FormalWalk`
 (`formal-core/lean/FormalWalk.lean`): the walk, the random runs, the search for a loop and the
 search for a state. Each file that walks a machine imports it, so a native program compiles only the
 spec and its lines. A module on Lean's path never holds an axiom: the
@@ -52,7 +55,7 @@ and a learner past its budget leaves its cache entries to `settle`, which writes
 result it keeps. When the search refutes none, formal keeps what the learner found.
 When the learner proves every open invariant first, it stops the search, because nothing refutes a
 proved invariant (`search_beside_learning`). Before the learner, `LeanSpec::history` reads `step` through
-`#formal_history` in `FormalLearn`. It proposes that a field holds what a step wrote only when the
+`#formal_history` in `FormalLearnHistory`. It proposes that a field holds what a step wrote only when the
 step's guard held, and that a step guarded by a flag it sets writes once. A guard that finds no entry yet,
 such as `∀ w, s.voted n w = false`, says the same (`emptyAt`). When such a fact needs an `∃`, the
 learner also gets the parts of it that do not (`alone`). `Checker::learned` keeps
@@ -65,7 +68,7 @@ states that two majorities of the nodes below `n` meet, and `majorities_meet_in`
 nodes of any list. The closing chain hands both to `grind`, but only when
 `formal_majority` finds a list without duplicates in the goal or a hypothesis. Without one, the branch only repeats `grind`. `tests/fixtures/etcd_raft/` needs the
 second one, and `spec_sessions/traces.rs` holds its two models to the traces of a real system.
-`FormalLearn` infers the sorts of the positions from `step` and the
+`FormalLearnLang` infers the sorts of the positions from `step` and the
 helpers it calls. A clause ranges over distinct values of a sort, or over ordered ones when the spec
 compares the sort with `<`. A helper predicate without a quantifier is an atom too,
 and `LeanSpec::candidates`, `surviving` and `choosing` build the three files that learn clauses,

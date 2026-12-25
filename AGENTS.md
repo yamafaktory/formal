@@ -133,7 +133,7 @@ and keep it up to date in the same pull request.
 | `docs/code.md` | the `formal-code` crate or a new language, the inputs formal draws, `formal check --run` and its sandbox filter (`filter.rs`), a second model or the mutants |
 | `docs/machines.md` | the walk (`FormalWalk.lean`), the traces or the machine formal adds to a spec |
 | `docs/temporal.md` | `Formal.Temporal`, liveness, reachability, stable properties or the ranks |
-| `docs/invariants.md` | induction, the tactics (`FormalGround.lean`), the learner (`FormalLearn.lean`) or the memory of the tactics |
+| `docs/invariants.md` | induction, the tactics (`FormalGround.lean`), the learner (`FormalLearn*.lean`) or the memory of the tactics |
 | `docs/search.md` | the search (`FormalSearch.lean`), or the generators and the decisions it adds |
 
 These rules hold for each Lean module that formal ships:
