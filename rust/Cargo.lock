@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "formal-cli"
-version = "3.26.0"
+version = "3.27.0"
 dependencies = [
  "clap",
  "formal-core",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "formal-code"
-version = "3.26.0"
+version = "3.27.0"
 dependencies = [
  "serde",
  "streaming-iterator",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "formal-core"
-version = "3.26.0"
+version = "3.27.0"
 dependencies = [
  "formal-code",
  "regex",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "formal-lean"
-version = "3.26.0"
+version = "3.27.0"
 dependencies = [
  "formal-core",
  "libc",
@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "formal-server"
-version = "3.26.0"
+version = "3.27.0"
 dependencies = [
  "axum",
  "formal-core",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "formal-service"
-version = "3.26.0"
+version = "3.27.0"
 dependencies = [
  "formal-core",
  "formal-lean",
