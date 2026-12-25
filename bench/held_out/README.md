@@ -68,8 +68,9 @@ search came in between.
 
 - Nine are the algorithms of Table 1 in the paper by van Glabbeek, Luttik and Spronck that work for any number of threads and keep mutual
   exclusion with atomic registers.
-- Three are the TLA+ examples that state a goal for each process, assume weak fairness of each process and nothing more, and were not
-  looked at before.
+- Three are TLA+ examples that state a goal for each process, assume weak fairness of each process and nothing more, and were not
+  looked at before. The list is not complete. `ParReach` in `MisraReachability` fits too, and was overlooked. `DijkstraMutex` fits as
+  well, and the paper already gives Dijkstra's lock.
 
 | Model | What it is | Is each thread served? | 3.30.0 on that | One thread at a time | Time |
 |---|---|---|---|---|---|
@@ -92,21 +93,28 @@ verdict. It proves alone that one thread enters at a time for 7 of the 10 locks.
 What stops it, found after the test:
 
 - In all 8 true models a waiting thread passes through several phases. The search stops when the thread leaves its first one.
-- That is not all. With the wait stated as "in any phase before the goal", the search finds a measure for `InternalMemory` only.
-- It starts only when the spec states an invariant. `InternalMemory` and `Snapshot` state none. It also has no values for a list as an
-  argument, which `Snapshot` needs.
-- For the three false properties that stay open, the search finds the run on which a thread waits for good. Then the proof of that run fails
-  in Lean, because the loop is long.
+- It also starts only when the spec states an invariant. `InternalMemory` and `Snapshot` state none.
+- That is not all. With the wait stated as "in any phase before the goal", the search still finds no measure for the six locks. With an
+  added invariant too, it finds one for `InternalMemory`. For `Snapshot` it cannot run, because it has no values for a list as an argument.
+- For the three false properties that stay open, the search finds the run on which a thread waits for good. Then Lean rejects the proof of
+  that run. For `Dijkstra` the proof misses a last case. For `BurnsLynch` and `LamportOneBit` it also fails to show that the loop returns
+  to its first state.
 - It tries only small numbers as arguments. So it can take a thread for blocked that needs a larger one. Lean rejects such a run.
 
 How the models were made:
 
-- Claude wrote them. A thread looks at all other threads in one step. Each line that writes a shared variable is a step of its own.
+- Claude wrote them. A thread looks at all other threads in one step. Each line that writes a shared variable is a step of its own. A
+  thread also reads a shared variable and the entry that it names in one step, such as `k` and `b[k]` in `Dijkstra`.
 - A thread may stay idle for good, because the fairness leaves `ask` out. In `Snapshot` it does not, as in the original.
 - `Snapshot` leaves out the log of operations, and `InternalMemory` leaves out the interface variable. No step of theirs depends on these.
-- A program that shares no code with **formal** checked them with 2 and 3 threads. It agrees with the paper on all nine algorithms. It cut
-  the numbers of `Boulanger` at 3.
-- In `Boulanger` a thread can flip its flag for good, as in the original. So the fairness holds and another thread waits for good.
+  The memory of `InternalMemory` starts at 0, and the original allows any first value.
+- `Boulanger` leaves out one rule of the original: a thread may also pass another one whose number changed since it last looked. So its lock
+  is stricter than the original.
+- `Boulanger` was expected to serve each thread, because its source defines that goal. The configuration of the source checks only
+  invariants. In the original and in the model a thread can write its own number or flip its flag for good. The fairness counts that as
+  progress, so the thread itself or another one can wait for good.
+- A program that shares no code with **formal** checked them with 2 and 3 threads. It is not in this repository. It agrees with the paper
+  on all nine algorithms. It cut the numbers of `Boulanger` at 3.
 - Each result is one `formal check` with an empty cache and no proof file, on the same laptop. Three runs went side by side.
 
 Sources:

@@ -225,7 +225,7 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
 - `bench/ic3syn/` holds the models of the 29 protocols of IC3Syn that the tests do not check. Its README says which
   ones **formal** proves alone. An agent wrote the two proofs in its `proofs/`, and `spec_sessions` checks them. Run each one again with
   `formal check` before you change that table.
-- `bench/held_out/` holds models that were chosen before any run, to see what a change to the learner does elsewhere. Run each one
+- `bench/held_out/` holds models that were chosen before any run, to see what a change to the learner or to the search for a measure does elsewhere. Run each one
   again with `formal check` before you change its table. For a new test on unknown models, choose new ones. An agent wrote the proof in its `proofs/`, and
   `spec_sessions` checks it.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
