@@ -2,6 +2,17 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.34.0
+
+### Added
+
+- `formal check` warns about a compared function whose inputs hold a list of steps, such as edits: drawn lists can miss a fault that needs one order.
+- `formal check` says on how many states of a machine it compared the code, how long the longest run was, and whether it stopped at its limit of states.
+
+### Fixed
+
+- A compared function named `run` in a spec without a machine got no search for more inputs, no `inputs too few` and no lints. **formal** checks it as any other function now, so a hidden fault can show.
+
 ## 3.33.0
 
 ### Added
