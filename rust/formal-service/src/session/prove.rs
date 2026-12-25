@@ -11,7 +11,10 @@ use formal_core::lean_spec::{
     RANKED_STATES,
     Ranking,
     Refutation,
+    Stuck,
+    THREADS,
     WALK_SOURCE,
+    listed as actions,
 };
 use formal_lean::{
     lanes::in_parallel,
@@ -36,6 +39,7 @@ use super::{
         BROKEN,
         Stop,
         Stopped,
+        UNFAIR,
     },
 };
 use crate::{
@@ -141,6 +145,31 @@ fn on_lanes<V: Verifier>(
             }
         })
         .collect()
+}
+
+/// The run on which a thread waits for good, when Lean proves that it refutes `id`.
+fn unserved<V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    id: &str,
+    stuck: &Stuck,
+) -> Option<Refutation> {
+    let file = spec.unserved(id, stuck)?;
+    let key = versioned(spec, "unserved", &file);
+    remembered(cache, &key, || checker.unserved(&file, HELPED_LIMIT)).then(|| Refutation {
+        id: id.to_string(),
+        counterexample: vec![
+            format!("threads := {THREADS}"),
+            format!("waiting thread := {}", stuck.thread),
+            format!(
+                "actions := {}",
+                actions(stuck.lead.iter().chain(&stuck.before))
+            ),
+            format!("then forever := {}", actions(&stuck.around)),
+        ],
+        issue: UNFAIR.to_string(),
+    })
 }
 
 /// The states that `file` lists under `name` within `limit`, and how long Lean may check them.
@@ -262,19 +291,20 @@ impl Session {
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
         let (closed, refuted) = self.by_states(checker, cache, spec, &open, &proved);
-        self.refuted.extend(refuted);
-        self.unsearched
-            .retain(|lost| !self.refuted.iter().any(|refuted| refuted.id == lost.id));
-        self.bounded
-            .retain(|bound| !self.refuted.iter().any(|refuted| refuted.id == bound.id));
         proved.extend(closed);
-        proved.extend(self.by_help(checker, cache, spec, &waiting, &proved));
+        let (helped, unserved) = self.by_help(checker, cache, spec, &waiting, &proved);
+        self.refuted.extend(refuted.into_iter().chain(unserved));
+        proved.extend(helped);
+        let stands = |id: &str| self.refuted.iter().all(|refuted| refuted.id != id);
+        self.unsearched.retain(|lost| stands(&lost.id));
+        self.bounded.retain(|bound| stands(&bound.id));
         self.accept(checker, cache, &proved);
         proved
     }
 
     /// Prove each of `ids` that says of each thread that it is served and that is not in `proved`,
-    /// from the guesses of a search on a small instance and what holds in the reachable states.
+    /// from the guesses of a search on a small instance and what holds in the reachable states. The
+    /// search also refutes those where a thread of that instance waits for good.
     fn by_help<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
@@ -282,21 +312,29 @@ impl Session {
         spec: &LeanSpec,
         ids: &[&String],
         proved: &[Outcome],
-    ) -> Vec<Outcome> {
+    ) -> (Vec<Outcome>, Vec<Refutation>) {
         let holds = |id: &str| proved.iter().any(|outcome| outcome.id == id);
         let open: Vec<&String> = ids.iter().copied().filter(|id| !holds(id)).collect();
-        let guessed: Vec<(&String, Helped)> = open
-            .into_iter()
-            .filter_map(|id| {
-                let file = spec.helping(id)?;
-                let key = versioned(spec, "helped", &file);
-                let helped: Helped =
-                    remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT))?;
-                (!helped.found.is_empty()).then_some((id, helped))
-            })
-            .collect();
+        let mut guessed: Vec<(&String, Helped)> = Vec::new();
+        let mut refuted: Vec<Refutation> = Vec::new();
+        for id in open {
+            let Some(file) = spec.helping(id) else {
+                continue;
+            };
+            let key = versioned(spec, "helped", &file);
+            let helped: Option<Helped> =
+                remembered(cache, &key, || checker.helped(&file, id, HELPED_LIMIT));
+            let Some(helped) = helped else {
+                continue;
+            };
+            if let Some(stuck) = &helped.stuck {
+                refuted.extend(unserved(checker, cache, spec, id, stuck));
+            } else if !helped.found.is_empty() {
+                guessed.push((id, helped));
+            }
+        }
         if guessed.is_empty() {
-            return Vec::new();
+            return (Vec::new(), refuted);
         }
         let named = |holds: &dyn Fn(&str) -> bool| -> Vec<&str> {
             let holds = |name: &&str| holds(&spec.always(name));
@@ -333,7 +371,7 @@ impl Session {
                 (id.as_str(), attempts)
             })
             .collect();
-        on_lanes(checker, cache, spec, &waiting)
+        (on_lanes(checker, cache, spec, &waiting), refuted)
     }
 
     /// Prove each of `ids` with the proofs formal writes for it.
@@ -515,5 +553,18 @@ mod tests {
             proved.iter().map(|outcome| &outcome.id).eq(&ids),
             "{proved:?}"
         );
+    }
+
+    #[test]
+    fn a_proved_refutation_stays_in_the_cache_for_good() {
+        let proving = Failing {
+            asked: 2.into(),
+            proves_alone: true,
+            ..Failing::default()
+        };
+        let checker = Checker::new(&proving, table());
+        let answer = checker.unserved("", HELPED_LIMIT);
+        assert!(answer.found);
+        assert!(answer.by_lean);
     }
 }

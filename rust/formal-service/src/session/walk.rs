@@ -24,6 +24,9 @@ const EXPLORATION_TIMEOUT: Duration = Duration::from_mins(2);
 /// What a trace that breaks an invariant shows.
 pub(super) const BROKEN: &str = "the invariant does not hold after these actions";
 
+/// What a fair run that never reaches the goal shows.
+pub(super) const UNFAIR: &str = "on this fair run, what the property promises never comes";
+
 /// An action that changes no state the walk reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Idle {
@@ -373,7 +376,7 @@ fn record(walked: &mut Walked, id: String, explored: Explored, limit: u32) {
                 format!("actions := {prefix}"),
                 format!("then forever := {cycle}"),
             ],
-            issue: "on this fair run, what the property promises never comes".to_string(),
+            issue: UNFAIR.to_string(),
             id,
         }),
         Explored::Unstable {

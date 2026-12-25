@@ -1,6 +1,7 @@
 //! The liveness properties of each thread, for any number of threads.
 
 mod proof;
+mod refute;
 
 use std::sync::OnceLock;
 
@@ -8,6 +9,7 @@ use regex::{
     Captures,
     Regex,
 };
+use serde_json::Value;
 
 use super::{
     LeanSpec,
@@ -29,7 +31,8 @@ const HELP_MODULE: &str = "FormalHelp";
 
 const HELP_MARK: &str = "formal-helped";
 
-const THREADS: u32 = 3;
+/// How many threads the small instance has.
+pub const THREADS: u32 = 3;
 
 const HELPED_STATES: u32 = 1_000;
 
@@ -93,11 +96,37 @@ pub struct Held {
     pub low: Option<String>,
 }
 
+/// A fair run of the small instance on which a thread waits for good. Only a proof that Lean accepts
+/// makes it count.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Stuck {
+    /// The thread that waits.
+    pub thread: u32,
+    /// The actions to a state where it waits, each as Lean prints it.
+    pub lead: Vec<String>,
+    /// The actions from there to the loop.
+    pub before: Vec<String>,
+    /// The actions that the run repeats.
+    #[serde(rename = "loop")]
+    pub around: Vec<String>,
+    /// For each thread, a place of the loop where it acts, or where it cannot act (`true`).
+    pub turns: Vec<(u32, bool)>,
+}
+
+/// `actions` as one list of Lean.
+#[must_use]
+pub fn listed<'a>(actions: impl IntoIterator<Item = &'a String>) -> String {
+    let actions: Vec<&str> = actions.into_iter().map(String::as_str).collect();
+    format!("[{}]", actions.join(", "))
+}
+
 /// What the search found, and what a proof must know about the state and the actions.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Helped {
     /// The guesses, the shortest measures first.
     pub found: Vec<Guess>,
+    /// A run on which a thread waits for good, when there is one. Then `found` is empty.
+    pub stuck: Option<Stuck>,
     /// The numbers of the state that stay equal to the number of threads.
     pub fixed: Vec<String>,
     /// The fields that hold a value for each thread.
@@ -108,16 +137,27 @@ pub struct Helped {
     pub starters: Vec<String>,
 }
 
+fn holds_code(read: &Value) -> bool {
+    match read {
+        Value::String(text) => names_code(text),
+        Value::Array(parts) => parts.iter().any(holds_code),
+        Value::Object(fields) => fields.values().any(holds_code),
+        _ => false,
+    }
+}
+
 /// What the file of [`LeanSpec::helping`] printed for `id`.
 #[must_use]
 pub fn read_helped(id: &str, printed: &[&str]) -> Option<Helped> {
     let mark = format!("{HELP_MARK} {id} ");
-    let helped: Helped = printed
+    let read: Value = printed
         .iter()
         .flat_map(|text| text.lines())
         .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())?;
-    let texts = serde_json::to_string(&helped).ok()?;
-    (!names_code(&texts)).then_some(helped)
+    if holds_code(&read) {
+        return None;
+    }
+    serde_json::from_value(read).ok()
 }
 
 impl LeanSpec {
@@ -327,13 +367,28 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
         assert_eq!(read_helped("T.q", &[line]), None);
-        let running = line.replace("s.a", "(by run_tac f)");
-        assert_eq!(read_helped("T.p", &[&running]), None);
+        let stuck =
+            r#"{"thread":0,"lead":["CODE"],"before":[],"loop":["T.Action.go"],"turns":[[0,true]]}"#;
+        let waiting = line.replace("\"stuck\":null", &format!("\"stuck\":{stuck}"));
+        let found = read_helped("T.p", &[&waiting.replace("CODE", "T.Action.go")]);
+        assert_eq!(
+            found
+                .and_then(|found| found.stuck)
+                .map(|stuck| stuck.around),
+            Some(vec!["T.Action.go".to_string()])
+        );
+        let hidden = waiting.replace("CODE", "(by\\nrun_tac f)");
+        assert_eq!(read_helped("T.p", &[&hidden]), None);
+        for code in ["(by run_tac f)", "(by\\nrun_tac f)"] {
+            let running = line.replace("s.a", code);
+            assert_ne!(running, line);
+            assert_eq!(read_helped("T.p", &[&running]), None, "{code}");
+        }
     }
 
     #[test]
@@ -358,6 +413,7 @@ mod tests {
         };
         let helped = Helped {
             found: vec![guess.clone()],
+            stuck: None,
             fixed: text(&["s.n"]),
             functions: text(&["pc", "m"]),
             labels: text(&["pc"]),

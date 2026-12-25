@@ -58,6 +58,11 @@ things must hold in each state that waits:
 - No step raises the measure.
 - A step that keeps the measure is no step of a helper, and each helper stays one.
 
+Before it guesses, the search looks for a run on which a thread waits for good (`stuck`). It asks `FormalLasso.searchFair` for a loop on
+which each thread acts, or cannot act at some place. States count as equal there when they agree on the 3 threads, so the loop is only
+a guess too. The property says when the wait starts, not that it lasts, so the run may leave `p` before the loop (`lead`, `before`). `LeanSpec::unserved` states with `Temporal.not_leadsTo_of_loop` from `Loop.lean` that the run refutes the property. Only then
+does a refutation go into the session. A property with such a loop gets no guess of a measure.
+
 `formal_words` reads the parts from the fields of the state: numbers, a number for each thread, and an enumeration for each thread. A
 measure takes differences of two numbers, the distance on a ring, whether some thread meets a condition, a number of the
 helper itself and its phase (`own`). A new kind of part belongs there. The search also writes facts that say why a helper exists (`heldFacts`).

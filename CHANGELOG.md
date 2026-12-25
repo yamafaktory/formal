@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.28.0
+
+### Added
+
+- `formal check` can now refute that each waiting thread gets its turn. It prints a run on which the other threads go on and one thread waits forever. Lean proves that this run refutes the property.
+
 ## 3.27.0
 
 ### Added

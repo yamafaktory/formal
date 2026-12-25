@@ -62,13 +62,15 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `SoleRefinement` | none. Its one invariant is a refinement that reaches `step` through a definition | formal's own |
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `RangedGoal` | one is false. Its properties range over the numbers between two bounds | formal's own |
+| `SpinLock` | "each waiting node gets in", because two other nodes can take turns forever | formal's own |
+| `SpinLockAsked` | the same, but the node first asks and then waits, so the wait of the property ends before the run gets stuck | formal's own change to `SpinLock` |
 | `Ticket` | none. Its proof needs invariants that compare two numbers of the state. The number of threads and the action that sets it are formal's own | after `ticket.ivy` of Ivy's liveness examples, through the TLA+ text of TLAPS-Bench. Copyright (c) Microsoft Corporation, under the MIT licence |
 | `TicketNested` | none. A thread does some work inside the critical section, and its measure counts that work | the same, in its nested form |
 | `Arbiter` | none. A turn goes around, an idle thread passes it on, and each waiting thread gets it | formal's own. The same file is in `bench/held_out/` |
 | `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |
 | `MutexRingFree` | "at most one node is critical", because no node waits for the token. Each waiting node still gets in | formal's own change to `MutexRing` |
 | `MutexRingNamed` | "no node is ever critical", which is false on purpose. The other properties hold, in a spec that names its parts in another way | formal's own change to `MutexRing` |
-| `MutexRingStuck` | "each waiting node gets the token", because nothing makes a node leave the critical section. **formal** cannot refute a property of this form, so it stays open | formal's own change to `MutexRing` |
+| `MutexRingStuck` | "each waiting node gets the token", because nothing makes a node leave the critical section | formal's own change to `MutexRing` |
 | `Peterson` | none. Its machine is deeper than the default depth, and neither induction nor a learned invariant proves its mutual exclusion. `second_enters` waits on `pc 0`, because `Wait(i)` of the original ignores `i` | after `Peterson.tla` of the [TLAPS examples](https://github.com/tlaplus/tlapm/tree/main/examples), under the BSD 2-Clause licence in `LICENSE-TLAPS` |
 | `RareFailure` | one is false, but only after 30 equal steps in a row, which no walk to depth 10 and no random run finds | formal's own |
 | `Queue` | none, and it derives its own instances, and states an invariant as a `match` | formal's own |
