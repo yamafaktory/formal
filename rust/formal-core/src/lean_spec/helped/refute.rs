@@ -128,7 +128,8 @@ mod tests {
             "def _root_.Ticket.non_starvation.formal_refuted : Prop := ¬ _root_.Ticket.non_starvation"
         ));
         assert!(file.contains("(h 3 1 (by decide))"), "{file}");
-        assert_eq!(file.matches("exact ⟨").count(), 3);
+        assert_eq!(file.matches(", by decide, .inr ⟨").count(), 1);
+        assert_eq!(file.matches(", by decide, .inl (").count(), 2);
         assert_eq!(file.matches("\n    | 1, _ => ").count(), 2);
         assert_eq!(file.matches("\n    | 2, _ => ").count(), 1);
         assert_eq!(
