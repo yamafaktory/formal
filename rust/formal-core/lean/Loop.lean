@@ -62,14 +62,15 @@ theorem states_around {σ α : Type} {init s : σ} {step : σ → α → σ} {be
       rw [← Nat.add_assoc, states, ih' (Nat.le_of_lt h), turn, List.take_succ_eq_append_getElem lt,
         List.foldl_append, List.foldl_cons, List.foldl_nil]
 
-/-- A loop refutes a property when `p` holds where it starts, no state of it reaches `q`, and each
-group of the assumption moves in it or cannot act in one of its states. -/
+/-- A run refutes a property when `p` holds after `lead`, no later state reaches `q`, and each group
+of the assumption moves in the loop at its end or cannot act in one state of that loop. -/
 theorem not_leadsTo_of_loop {σ α ι : Type} {init : σ} (s : σ) {step : σ → α → σ} {p q : σ → Prop}
     {assumed : (Nat → α) → Prop} (groups : ι → α → Prop) (member : ι → Prop)
-    (before : List α) (first : α) (rest : List α)
+    (lead before : List α) (first : α) (rest : List α)
     (fairness : ∀ run, (∀ i, member i → weak init step (groups i) run) → assumed run)
-    (reached : before.foldl step init = s) (around : (first :: rest).foldl step s = s)
-    (waits : p s)
+    (reached : (lead ++ before).foldl step init = s) (around : (first :: rest).foldl step s = s)
+    (waits : p (lead.foldl step init))
+    (between : ∀ k, k < before.length → ¬ q ((lead ++ before.take k).foldl step init))
     (never : ∀ k, k < (first :: rest).length → ¬ q (((first :: rest).take k).foldl step s))
     (served : ∀ i, member i → ∃ k, k < (first :: rest).length ∧
       (¬ enabled step (groups i) (((first :: rest).take k).foldl step s) ∨
@@ -78,10 +79,12 @@ theorem not_leadsTo_of_loop {σ α ι : Type} {init : σ} (s : σ) {step : σ �
     ¬ leadsTo init step assumed p q := by
   intro ⟨_, h⟩
   have at_ := fun j k h => states_around (init := init) (k := k) reached around j h
-  have fair : assumed (looped before first rest) := by
+  have early := fun k h => states_before (init := init) (step := step) (first := first)
+    (rest := rest) (before := lead ++ before) k h
+  have fair : assumed (looped (lead ++ before) first rest) := by
     refine fairness _ fun i hi n on => ?_
     obtain ⟨k, hk, case⟩ := served i hi
-    have late : n ≤ before.length + (first :: rest).length * n + k := by
+    have late : n ≤ (lead ++ before).length + (first :: rest).length * n + k := by
       have : n ≤ (first :: rest).length * n := Nat.le_mul_of_pos_left n (by simp)
       omega
     rcases case with idle | moved
@@ -89,15 +92,18 @@ theorem not_leadsTo_of_loop {σ α ι : Type} {init : σ} (s : σ) {step : σ �
     · refine ⟨_, late, ?_⟩
       rw [Nat.add_assoc _ k 1, at_ n k (Nat.le_of_lt hk), at_ n (k + 1) hk]
       exact moved
-  obtain ⟨m, hm, hq⟩ := h _ fair before.length (by
-    have := at_ 0 0 (Nat.zero_le _)
-    simp only [Nat.mul_zero, Nat.add_zero, List.take_zero, List.foldl_nil] at this
-    rw [this]; exact waits)
-  have split := Nat.div_add_mod (m - before.length) (first :: rest).length
-  have lt := Nat.mod_lt (m - before.length) (y := (first :: rest).length) (by simp)
-  have : m = before.length +
-      (first :: rest).length * ((m - before.length) / (first :: rest).length) +
-      (m - before.length) % (first :: rest).length := by omega
+  obtain ⟨m, hm, hq⟩ := h _ fair lead.length (by
+    rw [early lead.length (by simp), List.take_left']
+    · exact waits
+    · rfl)
+  by_cases tail : m < (lead ++ before).length
+  · rw [early m (Nat.le_of_lt tail), List.take_append, List.take_of_length_le hm] at hq
+    exact between (m - lead.length) (by rw [List.length_append] at tail; omega) hq
+  have split := Nat.div_add_mod (m - (lead ++ before).length) (first :: rest).length
+  have lt := Nat.mod_lt (m - (lead ++ before).length) (y := (first :: rest).length) (by simp)
+  have : m = (lead ++ before).length +
+      (first :: rest).length * ((m - (lead ++ before).length) / (first :: rest).length) +
+      (m - (lead ++ before).length) % (first :: rest).length := by omega
   rw [this, at_ _ _ (Nat.le_of_lt lt)] at hq
   exact never _ lt hq
 

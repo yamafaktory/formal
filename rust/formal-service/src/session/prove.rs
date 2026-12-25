@@ -14,6 +14,7 @@ use formal_core::lean_spec::{
     Stuck,
     THREADS,
     WALK_SOURCE,
+    listed as actions,
 };
 use formal_lean::{
     lanes::in_parallel,
@@ -161,8 +162,11 @@ fn unserved<V: Verifier>(
         counterexample: vec![
             format!("threads := {THREADS}"),
             format!("waiting thread := {}", stuck.thread),
-            format!("actions := {}", stuck.before),
-            format!("then forever := {}", stuck.forever()),
+            format!(
+                "actions := {}",
+                actions(stuck.lead.iter().chain(&stuck.before))
+            ),
+            format!("then forever := {}", actions(&stuck.around)),
         ],
         issue: UNFAIR.to_string(),
     })
@@ -549,5 +553,18 @@ mod tests {
             proved.iter().map(|outcome| &outcome.id).eq(&ids),
             "{proved:?}"
         );
+    }
+
+    #[test]
+    fn a_proved_refutation_stays_in_the_cache_for_good() {
+        let proving = Failing {
+            asked: 2.into(),
+            proves_alone: true,
+            ..Failing::default()
+        };
+        let checker = Checker::new(&proving, table());
+        let answer = checker.unserved("", HELPED_LIMIT);
+        assert!(answer.found);
+        assert!(answer.by_lean);
     }
 }

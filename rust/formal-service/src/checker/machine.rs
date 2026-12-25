@@ -168,7 +168,7 @@ impl<V: Verifier> Checker<'_, V> {
     pub fn unserved(&self, file: &str, limit: Duration) -> Settled<bool> {
         let result = self.verifier.verify(file, Some(limit));
         Settled {
-            by_lean: answered(&result),
+            by_lean: result.success || answered(&result),
             found: result.success,
         }
     }

@@ -60,7 +60,7 @@ things must hold in each state that waits:
 
 Before it guesses, the search looks for a run on which a thread waits for good (`stuck`). It asks `FormalLasso.searchFair` for a loop on
 which each thread acts, or cannot act at some place. States count as equal there when they agree on the 3 threads, so the loop is only
-a guess too. `LeanSpec::unserved` states with `Temporal.not_leadsTo_of_loop` from `Loop.lean` that the run refutes the property. Only then
+a guess too. The property says when the wait starts, not that it lasts, so the run may leave `p` before the loop (`lead`, `before`). `LeanSpec::unserved` states with `Temporal.not_leadsTo_of_loop` from `Loop.lean` that the run refutes the property. Only then
 does a refutation go into the session. A property with such a loop gets no guess of a measure.
 
 `formal_words` reads the parts from the fields of the state: numbers, a number for each thread, and an enumeration for each thread. A

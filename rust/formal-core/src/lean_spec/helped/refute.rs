@@ -12,6 +12,7 @@ use super::{
     Stuck,
     THREAD,
     THREADS,
+    listed,
     renamed,
 };
 
@@ -29,6 +30,7 @@ impl LeanSpec {
     #[must_use]
     pub fn unserved(&self, id: &str, stuck: &Stuck) -> Option<String> {
         let served = self.served_of(id)?;
+        let (first, rest) = stuck.around.split_first()?;
         let namespace = &self.namespace;
         let refuted = format!("{id}.formal_refuted");
         let (size, thread) = (THREADS.to_string(), stuck.thread.to_string());
@@ -51,7 +53,8 @@ impl LeanSpec {
             } else {
                 format!(
                     "exact ⟨{at}, by decide, .inr ⟨by {differ}, (({}) :: {})[{at}]'(by decide), by {closed}, rfl⟩⟩",
-                    stuck.first, stuck.rest
+                    first,
+                    listed(rest),
                 )
             }
         };
@@ -63,20 +66,29 @@ open {namespace} in
 theorem _root_.{refuted}.holds : _root_.{refuted} := by
   unfold _root_.{refuted}
   intro h
-  refine Temporal.not_leadsTo_of_loop _ (fun ({HELPER} : Nat) => {}) (· < {size}) {} ({}) {}
-    (fun _ h => h) rfl ?_ ?_ ?_ ?_ (h {size} {thread} (by decide))
+  refine Temporal.not_leadsTo_of_loop _ (fun ({HELPER} : Nat) => {}) (· < {size}) {} {} ({}) {}
+    (fun _ h => h) rfl ?_ ?_ ?_ ?_ ?_ (h {size} {thread} (by decide))
   · first | rfl | (simp [{defined}]; done) | (simp [{defined}] <;> (repeat constructor) <;> funext j <;> grind)
   · {closed}
+  · intro k hk
+    {}
   · intro k hk
     match k, hk with{}
   · intro u hu
     match u, hu with{}
 {HOLDS_COMMAND} \"{refuted}\"",
             given(group),
-            stuck.before,
-            stuck.first,
-            stuck.rest,
-            cases(stuck.length, |_| format!("({closed})")),
+            listed(&stuck.lead),
+            listed(&stuck.before),
+            first,
+            listed(rest),
+            if stuck.before.is_empty() {
+                "exact absurd hk (Nat.not_lt_zero k)".to_string()
+            } else {
+                let cases = cases(stuck.before.len(), |_| format!("({closed})"));
+                format!("match k, hk with{cases}")
+            },
+            cases(stuck.around.len(), |_| format!("({closed})")),
             cases(stuck.turns.len(), |thread| {
                 let (at, idle) = stuck.turns[thread];
                 turn(at, idle)
@@ -95,45 +107,43 @@ mod tests {
 
     const TICKET: &str = include_str!("../../../../../tests/fixtures/machines/Ticket.lean");
 
-    fn stuck(rest: &str, length: usize) -> Stuck {
+    fn stuck(before: &[&str], around: &[&str]) -> Stuck {
+        let text = |actions: &[&str]| actions.iter().map(ToString::to_string).collect();
         Stuck {
             thread: 1,
-            before: "[Ticket.Action.take 1]".to_string(),
-            first: "Ticket.Action.take 0".to_string(),
-            rest: rest.to_string(),
-            length,
+            lead: text(&["Ticket.Action.take 1"]),
+            before: text(before),
+            around: text(around),
             turns: vec![(0, false), (0, true), (1, true)],
         }
     }
 
     #[test]
-    fn a_run_shows_its_loop_as_one_list() {
-        assert_eq!(stuck("[]", 1).forever(), "[Ticket.Action.take 0]");
-        assert_eq!(
-            stuck("[Ticket.Action.enter 0]", 2).forever(),
-            "[Ticket.Action.take 0, Ticket.Action.enter 0]"
-        );
-    }
-
-    #[test]
-    fn a_refutation_names_each_place_of_the_loop_and_each_thread() {
+    fn a_refutation_names_each_place_of_the_run_and_each_thread() {
         let spec = parse(TICKET).expect("it parses");
-        let file = spec
-            .unserved(
-                "Ticket.non_starvation",
-                &stuck("[Ticket.Action.enter 0]", 2),
-            )
-            .expect("a file");
+        let id = "Ticket.non_starvation";
+        let around = ["Ticket.Action.take 0", "Ticket.Action.enter 0"];
+        let file = spec.unserved(id, &stuck(&[], &around)).expect("a file");
         assert!(file.contains(
             "def _root_.Ticket.non_starvation.formal_refuted : Prop := ¬ _root_.Ticket.non_starvation"
         ));
+        assert!(
+            file.contains(
+                "[Ticket.Action.take 1] [] (Ticket.Action.take 0) [Ticket.Action.enter 0]"
+            )
+        );
         assert!(file.contains("(h 3 1 (by decide))"), "{file}");
         assert_eq!(file.matches(", by decide, .inr ⟨").count(), 1);
         assert_eq!(file.matches(", by decide, .inl (").count(), 2);
         assert_eq!(file.matches("\n    | 1, _ => ").count(), 2);
         assert_eq!(file.matches("\n    | 2, _ => ").count(), 1);
+        let later = spec
+            .unserved(id, &stuck(&["Ticket.Action.take 2"], &around))
+            .expect("a file");
+        assert_eq!(later.matches("\n    | 0, _ => ").count(), 3);
+        assert_eq!(spec.unserved(id, &stuck(&[], &[])), None);
         assert_eq!(
-            spec.unserved("Ticket.mutual_exclusion", &stuck("[]", 1)),
+            spec.unserved("Ticket.mutual_exclusion", &stuck(&[], &around)),
             None
         );
     }

@@ -63,6 +63,7 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `Election` | none in the examples. It follows the leader election of Fig. 1 of the Veil paper, for 3 nodes and without its helper invariants | formal's own text |
 | `RangedGoal` | one is false. Its properties range over the numbers between two bounds | formal's own |
 | `SpinLock` | "each waiting node gets in", because two other nodes can take turns forever | formal's own |
+| `SpinLockAsked` | the same, but the node first asks and then waits, so the wait of the property ends before the run gets stuck | formal's own change to `SpinLock` |
 | `Ticket` | none. Its proof needs invariants that compare two numbers of the state. The number of threads and the action that sets it are formal's own | after `ticket.ivy` of Ivy's liveness examples, through the TLA+ text of TLAPS-Bench. Copyright (c) Microsoft Corporation, under the MIT licence |
 | `TicketNested` | none. A thread does some work inside the critical section, and its measure counts that work | the same, in its nested form |
 | `Arbiter` | none. A turn goes around, an idle thread passes it on, and each waiting thread gets it | formal's own. The same file is in `bench/held_out/` |
