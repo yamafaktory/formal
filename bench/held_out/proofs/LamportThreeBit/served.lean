@@ -293,7 +293,6 @@ theorem dig_mono {a a2 b b2 : Prop} (p : Phase) (x : a2 ↔ a) (y : b2 → b) : 
   have e : a2 = a := propext x
   subst e; unfold dig; split <;> (repeat' split) <;> first | omega | (exfalso; simp_all; done)
 
-/-- What a step of thread `i` that keeps `y` and `z` does. -/
 theorem quiet {s s2 : State} {t i : Nat} (hi : i < s.n) (ht : t < s.n) (n : s2.n = s.n) (y : s2.y = s.y) (z : s2.z = s.z)
     (same : ∀ u, u ≠ i → s2.pc u = s.pc u ∧ s2.x u = s.x u ∧ s2.f u = s.f u)
     (d1 : above t s2 i ≤ above t s i) (d3 : under t s2 i ≤ under t s i)
