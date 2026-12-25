@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- `formal check` can now prove that each waiting thread gets its turn, for any number of threads. It guesses a measure and the thread that lowers it on a small instance, and Lean proves the property from them. The README says how to write such a property. **formal** proves it alone for a ticket lock, for the same lock with work inside the critical section, and for a token on a ring. Many properties of this form stay open.
+- `formal check` can now prove that each waiting thread gets its turn, for any number of threads. It guesses a measure and the thread that lowers it on a small instance, and Lean proves the property from them. The README says how to write such a property. **formal** proves it alone for a ticket lock, for the same lock with work inside the critical section, and for a token on a ring. It proves none of the five models in `bench/held_out` that were chosen before any run, so expect many properties of this form to stay open.
 
 ## 3.25.13
 
