@@ -12,7 +12,8 @@ proves only through a value it says exists. `formal_guard` splits an `if` below 
 terms inside a quantified hypothesis too. It leaves out the decision procedures of each `if` (`visit`), because these
 hold a term of every sort, and would put each number in each place. For a variable below a bound it also tries 0, the first number of a
 range that is not empty, but not in a hypothesis with `∃`, because each such instance multiplies the cases. It gives up past `mostCases` cases. `formal_after` is the last branch.
-It gives each hypothesis `0` and `i + 1` for each number `i` in scope, because no term names the next place on a ring. `dsimp only` tidies each goal once before the chain. So the branch that unfolds
+It takes a goal with `∃` and gives `0` and `i + 1`, for each number `i` in scope, to each hypothesis that starts with a number. No term names
+the next place on a ring. `dsimp only` tidies each goal once before the chain. So the branch that unfolds
 every definition fails at once when none is left. It then splits no `if` that `dsimp only` uncovered: the 31 step theorems
 of a review gave the same results without that split, and a split right after `dsimp only` lost three of them. Keep
 `formal_guard` out of the splits before the chain: there it makes more goals, and `CommitRefines` then takes minutes. The closing chain tries its branches

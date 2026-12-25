@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- `formal check` can prove that each waiting thread gets its turn when a definition of the spec names the thread that helps, such as `privileged s u`. It proves this for Dijkstra's ring when the spec states two facts as invariants: where the values change, and that some node holds the privilege. Without these two invariants the property stays open.
+- `formal check` can prove that each waiting thread gets its turn when a definition `State → Nat → Prop` of the spec names the thread that helps, such as `privileged s u`. It proves this for Dijkstra's ring when the spec states two facts as invariants: where the values change, and that some node holds the privilege. Without these two invariants the property stays open.
 - The tactics now try node `0` and the node after each known one, when an invariant says that some node exists. So they prove such an invariant on a ring.
 
 ## 3.28.0

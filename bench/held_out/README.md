@@ -37,7 +37,7 @@ chosen and written before the search ran on any of them.
 - Version 3.26.0 proves none of the five properties of the first kind. So its search reaches little beyond the models that shaped it.
 - Version 3.27.0 looked at `Arbiter`, so its result there is no test on an unknown model.
 - Version 3.29.0 looked at `KState`. The model as written stays open. With two more invariants in the spec, version 3.29.0 proves it in 24 s
-  with no proof file. That spec is `KStateRing` in `tests/fixtures/machines/`.
+  with no proof file. That spec, with one more action, is `KStateRing` in `tests/fixtures/machines/`.
 - All ten properties hold with 3 threads. A program that shares no code with **formal** checked that. It cut `Bakery` at 20,000 states.
 - Each result is one `formal check` with an empty cache, on the same laptop. Two runs went side by side.
 - Claude wrote the models. `KState` follows the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham. `Arbiter` has no

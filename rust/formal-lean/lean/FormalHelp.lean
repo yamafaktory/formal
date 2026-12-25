@@ -10,6 +10,8 @@ structure Words (σ : Type) where
   numbers : List (String × (σ → Nat → Nat))
   atoms : List (String × (σ → Nat → Nat → Bool))
   own : List (String × (σ → Nat → Nat))
+  fields : List (String × (σ → Nat → Nat))
+  named : List (String × (σ → Nat → Bool))
   single : List (String × (σ → Nat))
   functions : List String
   labels : List String
@@ -52,6 +54,8 @@ elab "formal_words " state:ident action:ident : term => do
   let mut numbers ← `([("0", fun _ _ => 0)])
   let mut atoms ← `([("u = t", fun _ t u => t == u)])
   let mut own ← `([])
+  let mut fields ← `([])
+  let mut named ← `([])
   let mut single ← `([])
   let mut functions : List String := []
   let mut each : List (String × Ident) := []
@@ -71,6 +75,7 @@ elab "formal_words " state:ident action:ident : term => do
       atoms ← `(($(quote s!"u = {text}"), fun s _ u => $projection s == u) :: $atoms)
     | .numbers =>
       functions := functions ++ [field.toString]
+      fields ← `(($(quote text), $projection) :: $fields)
       each := each ++ [(text, projection)]
       plain := plain ++ [(s!"{text} t", projection, true)]
       numbers ← `(($(quote s!"{text} t"), fun s t => $projection s t) :: $numbers)
@@ -92,15 +97,18 @@ elab "formal_words " state:ident action:ident : term => do
       let right ← if taken then `($value s t) else `($value s)
       atoms ← `(($(quote s!"{text} u = {other}"),
         fun s t u => $projection s u == $right) :: $atoms)
-  for (predicate, _) in env.constants.map₂.toList do
-    unless predicate.getPrefix == name.getPrefix do continue
-    let .forallE _ (.const taken _) (.forallE _ dom (.sort .zero) _) _ ←
-      inferType (mkConst predicate) | continue
+  for (predicate, info) in env.constants.map₂.toList do
+    unless predicate.getPrefix == name.getPrefix && info.levelParams.isEmpty do continue
+    let .forallE _ (.const taken _) (.forallE _ dom (.sort .zero) _) _ := info.type | continue
     unless taken == name && (← whnf dom).isConstOf ``Nat do continue
+    let decided ← withLocalDeclD `s (mkConst name) fun s => withLocalDeclD `u dom fun u => do
+      let holds := mkApp2 (mkConst predicate) s u
+      return (← synthInstance? (mkApp (mkConst ``Decidable) holds)).isSome
+    unless decided do continue
     let holds := mkIdent (`_root_ ++ predicate)
-    atoms ← `(($(quote s!"{predicate} s u"), fun s _ u => decide ($holds s u)) :: $atoms)
-  elabTerm (← `((Words.mk $numbers $atoms $own $single $(quote functions) $(quote labels)
-    $(quote started) : Words $state))) none
+    named ← `(($(quote s!"{predicate} s u"), fun s u => decide ($holds s u)) :: $named)
+  elabTerm (← `((Words.mk $numbers $atoms $own $fields $named $single $(quote functions)
+    $(quote labels) $(quote started) : Words $state))) none
 
 /-- A number of a measure, and whether it belongs to the helper. -/
 structure Part where
@@ -232,12 +240,17 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let steps : List (σ × Nat × Nat × σ) := moves.flatMap fun (i, u, after) =>
     (reached[i]?).elim [] fun s => ((waits s).filter (!q · after)).map (s, ·, u, after)
   if steps.any fun (_, t, _, after) => !p t after then return answer []
-  let singles := words.atoms.map fun (text, f) => ([text], f)
-  let pairs := (words.atoms.zipIdx).flatMap fun ((x, f), i) =>
-    (words.atoms.drop (i + 1)).map fun (y, g) => ([x, y], fun s t u => f s t u && g s t u)
+  let both := fun ((x, f) : String × (σ → Nat → Nat → Bool)) (y, g) =>
+    ([x, y], fun s t u => f s t u && g s t u)
+  let alone := fun ((text, f) : String × (σ → Nat → Nat → Bool)) => ([text], f)
+  let pairs := fun (atoms : List (String × (σ → Nat → Nat → Bool))) =>
+    (atoms.zipIdx).flatMap fun (one, i) => (atoms.drop (i + 1)).map (both one)
+  let named := words.named.map fun (text, f) => (text, fun (s : σ) (_ : Nat) u => f s u)
+  let conditions := words.atoms.map alone ++ pairs words.atoms ++ named.map alone ++
+    named.flatMap (fun one => words.atoms.map (both one)) ++ pairs named
   let mut helpers : List (List String × (σ → Nat → Nat → Bool)) := []
   let mut tables : Std.HashSet (List (List Bool)) := {}
-  for (text, f) in singles ++ pairs do
+  for (text, f) in conditions do
     if states.any fun (i, s, t) =>
       let table := us.map (f s t)
       !table.contains true || us.any fun u => f s t u && !can.contains (i, u) then continue
@@ -252,9 +265,9 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
     else some (ring x "t" size, fun (s : σ) t => apart (f s) t (g s))
   let between : List (String × (σ → Nat → Nat → Nat)) := (sizes.take 1).flatMap fun (size, g) =>
     (ring "u" "t" size, fun (s : σ) t u => apart u t (g s)) ::
-      words.numbers.filterMap fun (x, f) =>
-        if x == "0" || reached.any fun s => us.any fun u => g s ≤ f s u then none
-        else some (ring ((x.dropEnd 1).toString ++ "u") x size,
+      words.fields.filterMap fun (x, f) =>
+        if reached.any fun s => us.any fun u => g s ≤ f s u then none
+        else some (ring s!"{x} u" s!"{x} t" size,
           fun (s : σ) t u => apart (f s u) (f s t) (g s))
   let differences := words.numbers.flatMap fun (x, f) => words.numbers.filterMap fun (y, g) =>
     if x == y || x == "0" then none

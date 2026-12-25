@@ -169,22 +169,35 @@ theorem formal_all {{{N} : Nat}} (hn : 0 < {N}) : Temporal.always {start} step (
         format!("(try simp only [{}] at *)", self.defined)
     }
 
-    fn taken(&self) -> String {
-        format!("obtain ⟨{}⟩ := h", numbered("h", self.facts.len(), ", "))
+    /// The facts, as `name` and a number each, from the hypothesis `held`.
+    fn taken(&self, name: &str, held: &str) -> String {
+        format!(
+            "obtain ⟨{}⟩ := {held}",
+            numbered(name, self.facts.len(), ", ")
+        )
     }
 
     /// The facts without those that name a thread: each use of such a fact names a new one, to
     /// which `grind` applies it again.
-    fn known(&self) -> String {
-        let naming: String = self
-            .facts
-            .iter()
-            .enumerate()
-            .filter(|(_, fact)| fact.low.is_some())
-            .map(|(at, _)| format!("\n  clear h{at}"))
-            .collect::<Vec<_>>()
-            .concat();
-        format!("{}{naming}", self.taken())
+    fn known(&self, name: &str, held: &str) -> String {
+        let naming = each(&self.facts, |at, fact| {
+            fact.low
+                .as_ref()
+                .map_or_else(String::new, |_| format!("\n  clear {name}{at}"))
+        });
+        format!("{}{}", self.taken(name, held), naming.concat())
+    }
+
+    /// What `Temporal.atHelper` is at the helper `helper` of `state`, where `one` says that it is
+    /// the only one.
+    fn measured(&self, name: &str, state: &str, helper: &str, one: &str) -> String {
+        each(&self.own, |at, own| {
+            format!(
+                "\n  have {name}{at} := Temporal.atHelper_eq (f := fun u => (fun (t : Nat) (s : {}) => {own}) {T} {state}) {helper} ({one})",
+                self.state
+            )
+        })
+        .concat()
     }
 
     /// Closes the goal from the facts alone. It keeps each predicate of the spec as one term first,
@@ -199,30 +212,36 @@ theorem formal_all {{{N} : Nat}} (hn : 0 < {N}) : Temporal.always {start} step (
     }
 
     /// Compares the measure at the helper `w` with the one at the next helper, which the facts about
-    /// the next state name. `measured` says what the measure is at each of the two.
-    fn next_helper(&self, measured: &str) -> String {
-        let known = self.known();
-        let next = known
-            .replace(":= h", ":= h'")
-            .replace("⟨h", "⟨k")
-            .replace(", h", ", k")
-            .replace("clear h", "clear k");
+    /// the next state name.
+    fn next_helper(&self) -> String {
         let count = self.own.len();
         format!(
-            "obtain ⟨v, _, hv⟩ := formal_some h0 (step s a) h' (formal_waits h0 s a h hp hq){measured}
-  {known}
-  {next}
+            "have waits := formal_waits h0 s a h hp hq
+  obtain ⟨v, _, hv⟩ := formal_some h0 (step s a) h' waits{}{}
+  {}
+  {}
   simp only [formal_rank, {}, {}]
   clear {} {}
   simp only [formal_helper, {ORDERED}
-  cases a <;> simp only [step] at * <;> split at hq <;> rename_i formal_guard <;>
-    (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;>
-    (try simp only [{}] at *) <;> grind (branches := 60) (instances := 6000)",
+  cases a <;> simp only [step] at * <;> first
+    | (split at hq <;> rename_i formal_guard <;>
+        (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;>
+        {unfolded} <;> grind (branches := 60) (instances := 6000))
+    | ({unfolded}; grind (branches := 60) (instances := 6000))",
+            self.measured("e", "s", "hw", "fun u hu => formal_one h0 s u _ h hp hu hw"),
+            self.measured(
+                "f",
+                "(step s a)",
+                "hv",
+                "fun u hu => formal_one h0 (step s a) u _ h' waits hu hv"
+            ),
+            self.known("h", "h"),
+            self.known("k", "h'"),
             numbered("e", count, ", "),
             numbered("f", count, ", "),
             numbered("e", count, " "),
             numbered("f", count, " "),
-            self.defined,
+            unfolded = self.unfolded(),
         )
     }
 
@@ -233,18 +252,8 @@ theorem formal_all {{{N} : Nat}} (hn : 0 < {N}) : Temporal.always {start} step (
         }
         let Self { state, .. } = self;
         let Served { waits, goal, .. } = self.served;
-        let measured = |name: &str, state: &str, helper: &str, facts: &str| {
-            each(&self.own, |at, own| {
-                format!(
-                    "\n  have {name}{at} := Temporal.atHelper_eq (f := fun u => (fun (t : Nat) (s : {}) => {own}) {T} {state}) {helper} (fun u hu => formal_one h0 {state} u _ {facts} hu {helper})",
-                    self.state
-                )
-            })
-            .concat()
-        };
-        let measured = measured("e", "s", "hw", "h") + &measured("f", "(step s a)", "hv", "h'");
         format!(
-            "theorem formal_one {{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {state}) (v w : Nat) (h : formal_facts {N} s)
+            "theorem formal_one {{{N} {T} : Nat}} (h0 : {T} < {N}) (s : {state}) (v w : Nat) {holds}
     (hv : formal_helper {T} s v) (hw : formal_helper {T} s w) : v = w := by
   {known}
   first
@@ -260,11 +269,11 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
     | ({})
     | ({})",
             self.lower(),
-            shifted(&format!("{}\n  clear h'\n  {}", self.known(), self.passed_on())),
-            shifted(&self.next_helper(&measured)),
+            shifted(&format!("{}\n  clear h'\n  {}", self.known("h", "h"), self.passed_on())),
+            shifted(&self.next_helper()),
             given = self.given(),
             holds = self.holds(),
-            known = self.known(),
+            known = self.known("h", "h"),
             by_facts = self.by_facts(),
             obligation = self.obligation(),
         )
@@ -322,7 +331,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
     | grind (branches := 20)",
             self.state,
             self.holds(),
-            self.taken(),
+            self.taken("h", "h"),
             self.invariants,
             self.unfolded(),
             witnesses.concat(),
@@ -342,49 +351,38 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
         )
     }
 
-    /// What `Temporal.atHelper` is at the helper `w`, before the step and after it.
-    fn at_helper(&self) -> String {
-        let equal = |name: &str, state: &str, one: &str| {
-            each(&self.own, |at, own| {
-                format!(
-                    "have {name}{at} := Temporal.atHelper_eq (f := fun u => (fun (t : Nat) (s : {}) => {own}) {T} {state}) {one}\n    ",
-                    self.state
-                )
-            })
-            .concat()
-        };
-        let count = self.own.len();
-        format!(
-            "{}{}simp only [formal_rank, {}, {}]\n    \
-             simp only [formal_helper, {ORDERED}\n    \
-             clear one one' {} {}",
-            equal("e", "s", "hw one"),
-            equal("f", "(step s a)", "hw' one'"),
-            numbered("e", count, ", "),
-            numbered("f", count, ", "),
-            numbered("e", count, " "),
-            numbered("f", count, " "),
-        )
-    }
-
     /// Compares the measure before and after the step. `found` names the helper `w`, and `passed`
     /// states the goal from `less`, a proof that the measure gets smaller.
     fn compared(&self, found: &str, passed: &str) -> String {
         let obligation = self.obligation();
-        let known = self.known();
+        let known = self.known("h", "h");
         if self.own.is_empty() {
             return format!(
-                "{known}\n  simp only [formal_rank, formal_helper, {ORDERED}\n  cases a <;> {obligation}"
+                "clear h'\n  {known}\n  simp only [formal_rank, formal_helper, {ORDERED}\n  cases a <;> {obligation}"
             );
         }
+        let count = self.own.len();
+        let inner = |text: &str| text.replace('\n', "\n  ");
         format!(
             "{found}\n  by_cases hw' : formal_helper {T} (step s a) w\n  \
-             · have one := fun v hv => formal_one h0 s v w h hv hw\n    \
-             have one' := fun v hv => formal_one h0 (step s a) v w h' hv hw'\n    \
-             clear h'\n    {}\n    {}\n    cases a <;> {obligation}\n  \
+             · have waits := formal_waits h0 s a h hp hq{}{}\n    \
+             clear h' waits\n    {}\n    \
+             simp only [formal_rank, {}, {}]\n    \
+             simp only [formal_helper, {ORDERED}\n    \
+             clear {} {}\n    cases a <;> {obligation}\n  \
              · have less := formal_passes h0 s a w h hp h' hw hw' hq\n    {passed}",
-            known.replace('\n', "\n  "),
-            self.at_helper(),
+            inner(&self.measured("e", "s", "hw", "fun v hv => formal_one h0 s v w h hp hv hw")),
+            inner(&self.measured(
+                "f",
+                "(step s a)",
+                "hw'",
+                "fun v hv => formal_one h0 (step s a) v w h' waits hv hw'"
+            )),
+            inner(&known),
+            numbered("e", count, ", "),
+            numbered("f", count, ", "),
+            numbered("e", count, " "),
+            numbered("f", count, " "),
         )
     }
 
@@ -449,7 +447,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
             self.state,
             self.holds(),
             kept.join("\n"),
-            self.known(),
+            self.known("h", "h"),
             self.defined,
             numbered("g", kept.len(), " "),
             self.split(U),

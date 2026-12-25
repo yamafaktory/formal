@@ -7,12 +7,14 @@ abbrev Node := Nat
 structure State where
   n : Nat
   x : Node → Nat
+  on : Bool
 
 inductive Action where
   | start (n : Nat)
   | move (i : Node)
+  | flip
 
-def begun (n : Nat) : State := ⟨n, fun _ => 0⟩
+def begun (n : Nat) : State := ⟨n, fun _ => 0, false⟩
 
 def init : State := begun 0
 
@@ -29,6 +31,7 @@ def step (s : State) : Action → State
       { s with x := fun j => if j = i then (if i = 0 then (if s.x 0 = s.n then 0 else s.x 0 + 1) else s.x (i - 1))
                              else s.x j }
     else s
+  | .flip => { s with on := !s.on }
 
 def one_privilege (s : State) : Prop :=
   ∀ i j, i < s.n → j < s.n → privileged s i → privileged s j → i = j

@@ -66,7 +66,8 @@ does a refutation go into the session. A property with such a loop gets no guess
 `formal_words` reads the parts from the fields of the state: numbers, a number for each thread, and an enumeration for each thread. A
 measure takes differences of two numbers, the distance on a ring, whether some thread meets a condition, a number of the
 helper itself, its phase, and how far its place is from the one of the waiting thread on a ring (`own`). A predicate `P s u` of the spec
-can name the helper. A new kind of part belongs there. The search also writes facts that say why a helper exists (`heldFacts`).
+can name the helper, when Lean can decide it. The search tries it after all conditions on the fields, because `heldFacts` reads only those. The
+proof adds `u < size` to such a helper, because the predicate can also hold past the last thread. A new kind of part belongs there. The search also writes facts that say why a helper exists (`heldFacts`).
 
 Then `LeanSpec::helped_proof` writes a proof from one guess, from the invariants of the spec that hold, and from the facts that the learner
 found. An invariant that is false or open stays out, because it would fail the whole proof. So does one
@@ -79,7 +80,7 @@ checks as any other, so it can hold no `macro`. A fact that says that a thread e
 
 A step can take the help away from a thread. When the measure counts something of the helper, `formal_passes` compares the old helper with
 the next one. The facts hold in the next state too, so they name that helper. `formal_one` says that there is only one.
-Each spec predicate stays folded there first, because `grind` otherwise splits the cases of each use.
+Each spec predicate stays folded in `formal_one` and `formal_some` first, because `grind` otherwise splits the cases of each use.
 
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
