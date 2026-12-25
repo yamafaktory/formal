@@ -103,6 +103,11 @@ What stops it, found after the test:
   `LamportOneBit` in 67 s and `Dijkstra` in 78 s.
 - Version 3.31.0 looked at the first two causes. It follows a thread through several phases and starts without an invariant. So it proves
   `InternalMemory` alone. The other seven true properties stay open.
+- **formal** does not prove `SzymanskiFlag.served` alone. Claude wrote [the proof](proofs/SzymanskiFlag/served.lean), for any number of
+  threads, and **formal** checks it. Each step of any thread lowers one measure, and some thread can always move, so no thread has to be
+  named as the helper (`leadsTo_of_falling`). The measure is the phase of the waiting thread, then one bit, then a sum of one number for
+  each thread. The bit says whether another thread is past the door, or whether a waiting thread may follow one. It also picks the table
+  that gives the numbers. The proof needs seven facts about the lock.
 - It tries only small numbers as arguments. So it can take a thread for blocked that needs a larger one. Lean rejects such a run.
 
 How the models were made:
@@ -125,6 +130,10 @@ Sources:
 
 - Rob van Glabbeek, Bas Luttik and Myrthe S.C. Spronck, "Just Verification of Mutual Exclusion Algorithms", CONCUR 2025,
   https://arxiv.org/abs/2507.13198
+- Boleslaw K. Szymanski, "A simple solution to Lamport's concurrent programming problem with linear wait", ICS 1988,
+  https://doi.org/10.1145/55364.55425. No arXiv version exists.
+- Raz Lotan and Sharon Shoham, "Implicit Rankings for Verifying Liveness Properties in First-Order Logic",
+  https://arxiv.org/abs/2412.13996, combines one number for each thread into a measure.
 - `InternalMemory`, `Snapshot` and `Boulanger` come from
   [tlaplus/Examples](https://github.com/tlaplus/Examples/tree/59fd4c8af32d7e4d6787a5547a8955a0e0aa893e/specifications), under
   `SpecifyingSystems/Liveness`, `KeyValueStore` and `Bakery-Boulangerie`. [`LICENSE`](LICENSE) holds their license.
