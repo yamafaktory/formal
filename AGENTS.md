@@ -263,6 +263,10 @@ then attaches the macOS binaries.
 
 ## Sources
 
+Before you design a change to the search, the learner, the checks or the speed, search arXiv for the latest papers on the topic.
+Do it again for each new topic, because an earlier search gets old. Read the paper itself, not only its abstract, before you build on
+it. When no paper fits, say so in the pull request.
+
 Cite every paper that a change draws on, with its arXiv link. Give the authors, the title, the
 venue when there is one, and the link. Write the citation where the work lands: the README of the
 fixtures it shapes, the pull request description, and the page of the site that shows it. A paper

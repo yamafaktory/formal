@@ -1,70 +1,8 @@
 namespace Temporal
 
-theorem leadsTo_of_helper {σ α β ι : Type} {init : σ} {step : σ → α → σ}
-    {p q inv : σ → Prop} {assumed : (Nat → α) → Prop} {less : β → β → Prop}
-    (founded : WellFounded less) (groups : ι → α → Prop) (member : ι → Prop)
-    (fairness : ∀ run, assumed run → ∀ i, member i → weak init step (groups i) run)
-    (possible : ∃ run, assumed run) (invariant : always init step inv) (μ : σ → β)
-    (helper : σ → ι → Prop)
-    (some_helper : ∀ s, inv s → p s → ¬ q s → ∃ i, member i ∧ helper s i)
-    (kept : ∀ s a, inv s → p s → ¬ q s → ¬ q (step s a) →
-      p (step s a) ∧ (less (μ (step s a)) (μ s) ∨ μ (step s a) = μ s))
-    (same : ∀ s a i, inv s → p s → ¬ q s → helper s i → ¬ q (step s a) →
-      less (μ (step s a)) (μ s) ∨ helper (step s a) i)
-    (ready : ∀ s i, inv s → p s → ¬ q s → helper s i → enabled step (groups i) s)
-    (helps : ∀ s a i, inv s → p s → ¬ q s → helper s i → groups i a → step s a ≠ s →
-      ¬ q (step s a) → less (μ (step s a)) (μ s)) :
-    leadsTo init step assumed p q := by
-  refine ⟨possible, fun run hr n start => Classical.byContradiction fun none => ?_⟩
-  have holds : ∀ j, inv (states init step run j) := fun j => invariant _ (reachable_states run j)
-  have noq : ∀ m, n ≤ m → ¬ q (states init step run m) := fun m hm hq => none ⟨m, hm, hq⟩
-  have never : ∀ k j, n ≤ j → p (states init step run j) → μ (states init step run j) = k →
-      False := by
-    intro k
-    induction k using founded.induction with
-    | _ k ih =>
-      intro j hj hp hk
-      obtain ⟨i, hm, hi⟩ := some_helper _ (holds j) hp (noq j hj)
-      have stay : ∀ d, p (states init step run (j + d)) ∧ μ (states init step run (j + d)) = k ∧
-          helper (states init step run (j + d)) i := by
-        intro d
-        induction d with
-        | zero => exact ⟨hp, hk, hi⟩
-        | succ d hd =>
-          obtain ⟨h1, h2, h3⟩ := hd
-          have now := noq (j + d) (by omega)
-          have next : ¬ q (step (states init step run (j + d)) (run (j + d))) :=
-            noq (j + d + 1) (by omega)
-          obtain ⟨hp', le⟩ := kept _ (run (j + d)) (holds _) h1 now next
-          have flat : ¬ less (μ (step (states init step run (j + d)) (run (j + d)))) k :=
-            fun lt => ih _ lt (j + d + 1) (by omega) hp' rfl
-          rw [h2] at le
-          have hs := same _ (run (j + d)) i (holds _) h1 now h3 next
-          rw [h2] at hs
-          exact ⟨hp', le.resolve_left flat, hs.resolve_left flat⟩
-      have at_ : ∀ m, j ≤ m → p (states init step run m) ∧ μ (states init step run m) = k ∧
-          helper (states init step run m) i := fun m hm => by
-        have := stay (m - j); rwa [Nat.add_sub_cancel' hm] at this
-      obtain ⟨m, hjm, moved, a, ha, same_step⟩ := fairness run hr i hm j fun m hm =>
-        ready _ i (holds m) (at_ m hm).1 (noq m (by omega)) (at_ m hm).2.2
-      obtain ⟨h1, h2, h3⟩ := at_ m hjm
-      have lt := helps _ a i (holds m) h1 (noq m (by omega)) h3 ha
-        (by rw [same_step]; exact moved) (by rw [same_step]; exact noq (m + 1) (by omega))
-      rw [same_step, h2] at lt
-      exact ih _ lt (m + 1) (by omega) (at_ (m + 1) (by omega)).1 rfl
-  exact never _ n (Nat.le_refl n) start rfl
-
-theorem leadsTo_of_wider {σ α : Type} {init : σ} {step : σ → α → σ}
-    {p wider q : σ → Prop} {assumed : (Nat → α) → Prop}
-    (within : ∀ s, Reachable init step s → p s → wider s)
-    (h : leadsTo init step assumed wider q) : leadsTo init step assumed p q :=
-  ⟨h.1, fun run fair n start => h.2 run fair n (within _ (reachable_states run n) start)⟩
-
 open Classical in
 noncomputable def bit (p : Prop) : Nat := if p then 1 else 0
 
-end Temporal
-namespace Temporal
 theorem leadsTo_of_falling {σ α β ι : Type} {init : σ} {step : σ → α → σ}
     {p q : σ → Prop} {assumed : (Nat → α) → Prop} {less : β → β → Prop}
     (founded : WellFounded less) (groups : ι → α → Prop) (member : ι → Prop)
@@ -75,22 +13,33 @@ theorem leadsTo_of_falling {σ α β ι : Type} {init : σ} {step : σ → α �
     (some_moves : ∀ s, Reachable init step s → p s → ¬ q s →
       ∃ i, member i ∧ enabled step (groups i) s) :
     leadsTo init step assumed p q := by
-  refine leadsTo_of_helper (inv := Reachable init step) founded groups member fairness possible
-    (fun _ r => r) μ (fun s i => enabled step (groups i) s) some_moves ?_ ?_
-        (fun _ _ _ _ _ h => h) ?_
-  · intro s a r hp hq hq'
-    by_cases e : step s a = s
-    · rw [e]; exact ⟨hp, .inr rfl⟩
-    · exact ⟨(falls s a r hp hq hq' e).1, .inl (falls s a r hp hq hq' e).2⟩
-  · intro s a i r hp hq hi hq'
-    by_cases e : step s a = s
-    · rw [e]; exact .inr hi
-    · exact .inl (falls s a r hp hq hq' e).2
-  · intro s a i r hp hq _ _ e hq'
-    exact (falls s a r hp hq hq' e).2
+  refine ⟨possible, fun run hr n start => Classical.byContradiction fun none => ?_⟩
+  have noq : ∀ m, n ≤ m → ¬ q (states init step run m) := fun m hm hq => none ⟨m, hm, hq⟩
+  have never : ∀ k j, n ≤ j → p (states init step run j) → μ (states init step run j) = k →
+      False := by
+    intro k
+    induction k using founded.induction with
+    | _ k ih =>
+      intro j hj hp hk
+      have stay : ∀ d, states init step run (j + d) = states init step run j := by
+        intro d
+        induction d with
+        | zero => rfl
+        | succ d hd =>
+          refine Classical.byContradiction fun ne => ?_
+          have f := falls _ (run (j + d)) (reachable_states run (j + d)) (hd ▸ hp)
+            (noq (j + d) (by omega)) (noq (j + d + 1) (by omega)) (fun e => ne (e.trans hd))
+          have lt := f.2
+          rw [hd, hk] at lt
+          exact ih _ lt (j + d + 1) (by omega) f.1 (by rw [← hd]; rfl)
+      have flat : ∀ m, j ≤ m → states init step run m = states init step run j := fun m hm => by
+        have := stay (m - j); rwa [Nat.add_sub_cancel' hm] at this
+      obtain ⟨i, hm, on⟩ := some_moves _ (reachable_states run j) hp (noq j hj)
+      obtain ⟨m, hjm, moved, _⟩ := fairness run hr i hm j fun m hm => by rw [flat m hm]; exact on
+      exact moved ((flat (m + 1) (by omega)).trans (flat m hjm).symm)
+  exact never _ n (Nat.le_refl n) start rfl
 end Temporal
 
-set_option linter.all false
 namespace SzymanskiFlag.Proof
 
 def flags (s : State) : Prop :=
@@ -474,7 +423,7 @@ theorem _root_.SzymanskiFlag.served.holds : served := by
   suffices k : Temporal.leadsTo (begun n) step
       (fun run => ∀ u, u < n → Temporal.weak (begun n) step (moves u) run)
       (waits t) (fun s => s.pc t = .critical) from
-    Temporal.leadsTo_of_wider (fun s _ hp => by simp [waits, show s.pc t = .door from hp]) k
+    ⟨k.1, fun run fair m start => k.2 run fair m (by simp [waits, show _ = Phase.door from start])⟩
   refine Temporal.leadsTo_of_falling (less := less)
     (Prod.lex ⟨_, Nat.lt_wfRel.wf⟩ (Prod.lex ⟨_, Nat.lt_wfRel.wf⟩ ⟨_, Nat.lt_wfRel.wf⟩)).wf
     moves (· < n) (fun run h i hi => h i hi) ?_ (rank t) ?_ ?_

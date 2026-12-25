@@ -103,12 +103,13 @@ What stops it, found after the test:
   `LamportOneBit` in 67 s and `Dijkstra` in 78 s.
 - Version 3.31.0 looked at the first two causes. It follows a thread through several phases and starts without an invariant. So it proves
   `InternalMemory` alone. The other seven true properties stay open.
-- **formal** does not prove `SzymanskiFlag.served` alone. Claude wrote [the proof](proofs/SzymanskiFlag/served.lean), for any number of
-  threads, and **formal** checks it. Each step of any thread lowers one measure, and some thread can always move, so no thread has to be
-  named as the helper (`leadsTo_of_falling`). The measure is the phase of the waiting thread, then one bit, then a sum of one number for
-  each thread. The bit says whether another thread is past the door, or whether a waiting thread may follow one. It also picks the table
-  that gives the numbers. The proof needs seven facts about the lock.
 - It tries only small numbers as arguments. So it can take a thread for blocked that needs a larger one. Lean rejects such a run.
+- **formal** does not prove `SzymanskiFlag.served` alone. Claude wrote [the proof](proofs/SzymanskiFlag/served.lean), for any number of
+  threads, and **formal** checks it. While a thread waits, each step of any thread lowers one measure, and some thread can always move. So
+  no thread has to be named as the helper (`leadsTo_of_falling`). The measure is the phase of the waiting thread, then one bit, then a sum
+  of one number for each thread. For a thread at the door or one step past it, the bit says whether another thread is in one of the last four
+  phases. For a thread in the waiting room, it says whether no thread has flag 4 yet. The phase and the bit together pick the table that
+  gives the numbers. The proof needs seven facts about the lock.
 
 How the models were made:
 
