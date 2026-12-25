@@ -60,3 +60,59 @@ Sources:
   https://doi.org/10.1109/IPPS.1994.288305. No arXiv version exists.
 - Leslie Lamport, "A New Solution of Dijkstra's Concurrent Programming Problem", Communications of the ACM, 1974,
   https://doi.org/10.1145/361082.361093. No arXiv version exists.
+
+## Twelve published models for the search of a measure
+
+Version 3.30.0 was tested on these twelve. The rule and the list came first, then the models, and then one run on each. No change to the
+search came in between.
+
+- Nine are the algorithms of Table 1 in the paper by van Glabbeek, Luttik and Spronck that work for any number of threads and keep mutual
+  exclusion with atomic registers.
+- Three are the TLA+ examples that state a goal for each process, assume weak fairness of each process and nothing more, and were not
+  looked at before.
+
+| Model | What it is | Is each thread served? | 3.30.0 on that | One thread at a time | Time |
+|---|---|---|---|---|---|
+| [`Aravind`](Aravind.lean) | a lock with a date for each thread | yes | open | proved | 89 s |
+| [`AravindAlt`](AravindAlt.lean) | the same lock with the change of the paper | yes | open | proved | 100 s |
+| [`Knuth`](Knuth.lean) | Knuth's lock | yes | open | proved | 120 s |
+| [`LamportOneBitFair`](LamportOneBitFair.lean) | Lamport's lock with one bit, made fair | yes | open | proved | 141 s |
+| [`LamportThreeBit`](LamportThreeBit.lean) | Lamport's lock with three bits | yes | open | open | 390 s |
+| [`SzymanskiFlag`](SzymanskiFlag.lean) | Szymanski's lock with a waiting room | yes | open | open | 276 s |
+| [`InternalMemory`](InternalMemory.lean) | a memory that answers each request | yes | open | not stated | 5 s |
+| [`Snapshot`](Snapshot.lean) | transactions on a snapshot of a store | yes | open | not stated | 6 s |
+| [`BurnsLynch`](BurnsLynch.lean) | the lock of Burns and Lynch | no | open | proved | 49 s |
+| [`Dijkstra`](Dijkstra.lean) | Dijkstra's lock | no | open | proved | 90 s |
+| [`LamportOneBit`](LamportOneBit.lean) | Lamport's lock with one bit | no | open | proved | 79 s |
+| [`Boulanger`](Boulanger.lean) | a bakery lock with less waiting | no | refuted | open | 390 s |
+
+So version 3.30.0 proves **none of the 8** true properties of the first kind and refutes **1 of the 4** false ones. It gives no wrong
+verdict. It proves alone that one thread enters at a time for 7 of the 10 locks.
+
+What stops it, found after the test:
+
+- In all 8 true models a waiting thread passes through several phases. The search stops when the thread leaves its first one.
+- That is not all. With the wait stated as "in any phase before the goal", the search finds a measure for `InternalMemory` only.
+- It starts only when the spec states an invariant. `InternalMemory` and `Snapshot` state none. It also has no values for a list as an
+  argument, which `Snapshot` needs.
+- For the three false properties that stay open, the search finds the run on which a thread waits for good. Then the proof of that run fails
+  in Lean, because the loop is long.
+- It tries only small numbers as arguments. So it can take a thread for blocked that needs a larger one. Lean rejects such a run.
+
+How the models were made:
+
+- Claude wrote them. A thread looks at all other threads in one step. Each line that writes a shared variable is a step of its own.
+- A thread may stay idle for good, because the fairness leaves `ask` out. In `Snapshot` it does not, as in the original.
+- `Snapshot` leaves out the log of operations, and `InternalMemory` leaves out the interface variable. No step of theirs depends on these.
+- A program that shares no code with **formal** checked them with 2 and 3 threads. It agrees with the paper on all nine algorithms. It cut
+  the numbers of `Boulanger` at 3.
+- In `Boulanger` a thread can flip its flag for good, as in the original. So the fairness holds and another thread waits for good.
+- Each result is one `formal check` with an empty cache and no proof file, on the same laptop. Three runs went side by side.
+
+Sources:
+
+- Rob van Glabbeek, Bas Luttik and Myrthe S.C. Spronck, "Just Verification of Mutual Exclusion Algorithms", CONCUR 2025,
+  https://arxiv.org/abs/2507.13198
+- `InternalMemory`, `Snapshot` and `Boulanger` come from
+  [tlaplus/Examples](https://github.com/tlaplus/Examples/tree/59fd4c8af32d7e4d6787a5547a8955a0e0aa893e/specifications), under
+  `SpecifyingSystems/Liveness`, `KeyValueStore` and `Bakery-Boulangerie`. [`LICENSE`](LICENSE) holds their license.

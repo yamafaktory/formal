@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.30.2
+
+### Added
+
+- `bench/held_out` holds twelve published models that test how far the search for a measure reaches. **formal** 3.30.0 proves for none of the 8 true ones that each thread is served, and refutes 1 of the 4 false ones. The README there says why. Nothing changes in the program.
+
 ## 3.30.1
 
 ### Added
