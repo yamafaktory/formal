@@ -30,7 +30,7 @@ chosen and written before the search ran on any of them.
 |---|---|---|---|---|
 | [`KState`](KState.lean) | Dijkstra's ring of nodes with a value each, from a start with one privilege | open, 11 s | proved | open |
 | [`Anderson`](Anderson.lean) | a lock where each thread waits at its own place of an array | open, 61 s | proved | open |
-| [`Arbiter`](Arbiter.lean) | a turn that goes around, and that an idle thread passes on | open, 15 s | proved | proved, 1 s |
+| [`Arbiter`](Arbiter.lean) | a turn that goes around, and that an idle thread passes on | open, 15 s | proved | proved, 17 s |
 | [`Clh`](Clh.lean) | a lock where each thread waits for the one before it in a queue | open, 187 s | open | open |
 | [`Bakery`](Bakery.lean) | the bakery algorithm, where a thread takes its number in one step | open, 179 s | open | open |
 
