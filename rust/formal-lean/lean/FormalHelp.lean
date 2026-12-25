@@ -92,6 +92,13 @@ elab "formal_words " state:ident action:ident : term => do
       let right ← if taken then `($value s t) else `($value s)
       atoms ← `(($(quote s!"{text} u = {other}"),
         fun s t u => $projection s u == $right) :: $atoms)
+  for (predicate, _) in env.constants.map₂.toList do
+    unless predicate.getPrefix == name.getPrefix do continue
+    let .forallE _ (.const taken _) (.forallE _ dom (.sort .zero) _) _ ←
+      inferType (mkConst predicate) | continue
+    unless taken == name && (← whnf dom).isConstOf ``Nat do continue
+    let holds := mkIdent (`_root_ ++ predicate)
+    atoms ← `(($(quote s!"{predicate} s u"), fun s _ u => decide ($holds s u)) :: $atoms)
   elabTerm (← `((Words.mk $numbers $atoms $own $single $(quote functions) $(quote labels)
     $(quote started) : Words $state))) none
 
@@ -238,10 +245,17 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
     if tables.contains table then continue
     tables := tables.insert table
     helpers := helpers ++ [(text, f)]
+  let ring := fun (x y size : String) => s!"if {x} ≤ {y} then {y} - {x} else {y} + {size} - {x}"
+  let apart := fun (x y size : Nat) => if x ≤ y then y - x else y + size - x
   let around := (sizes.take 1).flatMap fun (size, g) => words.single.filterMap fun (x, f) =>
     if x == size || reached.any (fun s => g s ≤ f s) then none
-    else some (s!"if {x} ≤ t then t - {x} else t + {size} - {x}",
-      fun (s : σ) t => if f s ≤ t then t - f s else t + g s - f s)
+    else some (ring x "t" size, fun (s : σ) t => apart (f s) t (g s))
+  let between : List (String × (σ → Nat → Nat → Nat)) := (sizes.take 1).flatMap fun (size, g) =>
+    (ring "u" "t" size, fun (s : σ) t u => apart u t (g s)) ::
+      words.numbers.filterMap fun (x, f) =>
+        if x == "0" || reached.any fun s => us.any fun u => g s ≤ f s u then none
+        else some (ring ((x.dropEnd 1).toString ++ "u") x size,
+          fun (s : σ) t u => apart (f s u) (f s t) (g s))
   let differences := words.numbers.flatMap fun (x, f) => words.numbers.filterMap fun (y, g) =>
     if x == y || x == "0" then none
     else some (if y == "0" then x else s!"{x} - {y}", fun (s : σ) t => f s t - g s t)
@@ -268,9 +282,11 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
     if good f none_ then some (guess text [⟨"0", false⟩]) else none
   let mut levels := helpers.map fun ((text, f) : List String × (σ → Nat → Nat → Bool)) =>
     let single := states.all fun (_, s, t) => (us.filter (f s t)).length == 1
-    let own : List (Part × List (Nat × Nat)) := words.own.map
-      fun ((x, g) : String × (σ → Nat → Nat)) => part true
-        (x, fun s t => us.foldl (fun out u => if f s t u then out + g s u else out) 0)
+    let mine := words.own.map fun ((x, g) : String × (σ → Nat → Nat)) =>
+      (x, fun (s : σ) (_ : Nat) u => g s u)
+    let own : List (Part × List (Nat × Nat)) := (mine ++ between).map
+      fun ((x, g) : String × (σ → Nat → Nat → Nat)) => part true
+        (x, fun s t => us.foldl (fun out u => if f s t u then out + g s t u else out) 0)
     let parts : List (Part × List (Nat × Nat)) := (if single then own else []).foldl merged plain
     (text, f, parts, [(([] : List Part), none_)])
   for _ in [0:3] do
