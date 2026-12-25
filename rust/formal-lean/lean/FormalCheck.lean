@@ -118,12 +118,13 @@ def declared (env : Environment) (text : String) :
     match privateToUserName? n with
     | some user => if (env.getModuleIdxFor? n).isSome then n else mkPrivateName env user
     | none => n
+  let known := env.toKernelEnv
   let mut fresh : Std.HashMap Name ConstantInfo := {}
   let mut order := #[]
   for name in exported.constOrder do
     if let some info := exported.constMap[name]? then
       let name := here name
-      unless env.contains name do
+      if (known.find? name).isNone then
         fresh := fresh.insert name (renameInfo here info)
         order := order.push name
   return (fresh, order)

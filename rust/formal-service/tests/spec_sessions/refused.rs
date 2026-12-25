@@ -204,6 +204,31 @@ fn one_file_proves_only_the_properties_whose_theorem_states_them() {
 }
 
 #[test]
+fn a_proof_that_splits_on_a_match_its_spec_splits_on_holds() {
+    let Some(runner) = runner() else { return };
+    let dir = TempDir::new().expect("a temporary directory");
+    let spec = demo_with(
+        &dir,
+        "def below : Nat → Nat\n  | 0 => 0\n  | n + 1 => n\n\n\
+         theorem below_le (n : Nat) : below n ≤ n := by unfold below; split <;> omega\n\n\
+         def small : Prop := ∀ n : Nat, below n ≤ n + 1",
+    );
+    let proof = "theorem Demo.small.holds : Demo.small := by\n  \
+                 intro n\n  unfold Demo.below\n  split <;> omega\n";
+    let checked = check(
+        &runner,
+        &dir,
+        spec,
+        &[("Demo.small".to_string(), proof.to_string())],
+    );
+    assert!(
+        checked.outcomes.iter().all(Outcome::verified) && checked.accepted.len() == 1,
+        "{:?}",
+        checked.outcomes
+    );
+}
+
+#[test]
 fn an_error_names_the_line_of_the_proof() {
     let Some(runner) = runner() else {
         return;
