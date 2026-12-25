@@ -146,7 +146,7 @@ threads. Each result is one `formal check` with an empty cache, on the same lapt
 
 | Model | What the spec adds | `served` | Time |
 |---|---|---|---|
-| [`SzymanskiFlag`](stated/SzymanskiFlag.lean) | a measure and nine invariants | proved | 110 s |
-| [`Snapshot`](stated/Snapshot.lean) | a measure | proved | 39 s |
+| [`SzymanskiFlag`](stated/SzymanskiFlag.lean) | a measure and nine invariants | proved | 106 s |
+| [`Snapshot`](stated/Snapshot.lean) | a measure | proved | 23 s |
 
 No test runs them, because the first one takes too long. Run both again with `formal check` before you change this table or `lean_spec/helped/`.
