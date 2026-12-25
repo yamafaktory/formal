@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.30.3
+
+### Fixed
+
+- `formal check` now also refutes that each waiting thread gets its turn when the run that shows it is long. Before, it found that run, but its proof failed in Lean, and the property stayed open. With this it refutes the property for the locks of Dijkstra, of Burns and Lynch, and for Lamport's lock with one bit.
+
 ## 3.30.2
 
 ### Added

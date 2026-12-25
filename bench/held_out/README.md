@@ -98,7 +98,9 @@ What stops it, found after the test:
   added invariant too, it finds one for `InternalMemory`. For `Snapshot` it cannot run, because it has no values for a list as an argument.
 - For the three false properties that stay open, the search finds the run on which a thread waits for good. Then Lean rejects the proof of
   that run. For `Dijkstra` the proof misses a last case. For `BurnsLynch` and `LamportOneBit` it also fails to show that the loop returns
-  to its first state.
+  to its first state, and that its last state misses the goal.
+- Version 3.30.3 looked at these three proofs, so its results are no test on unknown models. It refutes all three: `BurnsLynch` in 50 s,
+  `LamportOneBit` in 67 s and `Dijkstra` in 78 s.
 - It tries only small numbers as arguments. So it can take a thread for blocked that needs a larger one. Lean rejects such a run.
 
 How the models were made:
@@ -109,7 +111,7 @@ How the models were made:
 - `Snapshot` leaves out the log of operations, and `InternalMemory` leaves out the interface variable. No step of theirs depends on these.
   The memory of `InternalMemory` starts at 0, and the original allows any first value.
 - `Boulanger` leaves out one rule of the original: a thread may also pass another one whose number changed since it last looked. So its lock
-  is stricter than the original.
+  is stricter than the original. The separate program below leaves out the same rule.
 - `Boulanger` was expected to serve each thread, because its source defines that goal. The configuration of the source checks only
   invariants. In the original and in the model a thread can write its own number or flip its flag for good. The fairness counts that as
   progress, so the thread itself or another one can wait for good.

@@ -22,7 +22,10 @@ fn cases(count: usize, case: impl Fn(usize) -> String) -> String {
     let cases: Vec<String> = (0..count)
         .map(|at| format!("\n    | {at}, _ => {}", case(at)))
         .collect();
-    cases.concat()
+    format!(
+        "{}\n    | k + {count}, h => exact absurd h (Nat.not_lt.mpr (Nat.le_add_left {count} k))",
+        cases.concat()
+    )
 }
 
 impl LeanSpec {
@@ -43,10 +46,9 @@ impl LeanSpec {
             .map(String::as_str)
             .collect();
         let defined = format!("Temporal.enabled, Temporal.taken, {}", defined.join(", "));
-        let closed = format!("first | (simp [{defined}]; done) | (simp [{defined}] <;> grind)");
-        let differ = format!(
-            "intro h; first | (simp [{defined}] at h; done) | (simp [funext_iff, {defined}] at h <;> formal_points <;> grind)"
-        );
+        let closed = format!("simp (decide := true) [{defined}] <;> grind");
+        let differ =
+            format!("intro h; simp [funext_iff, {defined}] at h <;> formal_points <;> grind");
         let turn = |at: u32, idle: bool| {
             if idle {
                 format!("exact ⟨{at}, by decide, .inl (by {closed})⟩")
@@ -68,10 +70,10 @@ theorem _root_.{refuted}.holds : _root_.{refuted} := by
   intro h
   refine Temporal.not_leadsTo_of_loop _ (fun ({HELPER} : Nat) => {}) (· < {size}) {} {} ({}) {}
     (fun _ h => h) rfl ?_ ?_ ?_ ?_ ?_ (h {size} {thread} (by decide))
-  · first | rfl | (simp [{defined}]; done) | (simp [{defined}] <;> (repeat constructor) <;> funext j <;> grind)
+  · first | rfl | (simp (decide := true) [{defined}] <;> (repeat constructor) <;> funext j <;> grind)
   · {closed}
   · intro k hk
-    {}
+    match k, hk with{}
   · intro k hk
     match k, hk with{}
   · intro u hu
@@ -82,12 +84,7 @@ theorem _root_.{refuted}.holds : _root_.{refuted} := by
             listed(&stuck.before),
             first,
             listed(rest),
-            if stuck.before.is_empty() {
-                "exact absurd hk (Nat.not_lt_zero k)".to_string()
-            } else {
-                let cases = cases(stuck.before.len(), |_| format!("({closed})"));
-                format!("match k, hk with{cases}")
-            },
+            cases(stuck.before.len(), |_| format!("({closed})")),
             cases(stuck.around.len(), |_| format!("({closed})")),
             cases(stuck.turns.len(), |thread| {
                 let (at, idle) = stuck.turns[thread];
@@ -137,6 +134,8 @@ mod tests {
         assert_eq!(file.matches(", by decide, .inl (").count(), 2);
         assert_eq!(file.matches("\n    | 1, _ => ").count(), 2);
         assert_eq!(file.matches("\n    | 2, _ => ").count(), 1);
+        assert_eq!(file.matches("\n    | k + 0, h => ").count(), 1);
+        assert_eq!(file.matches("\n    | k + 2, h => ").count(), 1);
         let later = spec
             .unserved(id, &stuck(&["Ticket.Action.take 2"], &around))
             .expect("a file");
