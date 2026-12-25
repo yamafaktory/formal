@@ -81,13 +81,14 @@ fn every_proof_answers_a_property_of_its_spec() {
 }
 
 #[test]
-fn the_proofs_an_agent_wrote_for_five_protocols_hold() {
+fn the_proofs_an_agent_wrote_for_six_protocols_hold() {
     let Some(runner) = runner() else { return };
     let dir = TempDir::new().expect("a temporary directory");
     for (folder, property) in [
         ("ic3syn", "PaxosEpr.safety.always"),
         ("ic3syn", "MongoLoglessDynamicRaft.safety.always"),
         ("held_out", "Anderson.served"),
+        ("held_out", "SzymanskiFlag.served"),
         ("protocols", "AtomicBakery.mutual_exclusion.always"),
         ("protocols", "AlternatingBit.values_from_sender.always"),
     ] {

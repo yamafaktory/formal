@@ -226,8 +226,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   ones **formal** proves alone. An agent wrote the two proofs in its `proofs/`, and `spec_sessions` checks them. Run each one again with
   `formal check` before you change that table.
 - `bench/held_out/` holds models that were chosen before any run, to see what a change to the learner or to the search for a measure does elsewhere. Run each one
-  again with `formal check` before you change its table. For a new test on unknown models, choose new ones. An agent wrote the proof in its `proofs/`, and
-  `spec_sessions` checks it.
+  again with `formal check` before you change its table. For a new test on unknown models, choose new ones. An agent wrote the two proofs in its `proofs/`, and
+  `spec_sessions` checks them.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
 - `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py` tests the scripts.
@@ -262,6 +262,10 @@ downloads and refuses a tag that does not match `rust/Cargo.toml`. `macos-releas
 then attaches the macOS binaries.
 
 ## Sources
+
+Before you design a change to the search, the learner, the checks or the speed, search arXiv for the latest papers on the topic.
+Do it again for each new topic, because an earlier search gets old. Read the paper itself, not only its abstract, before you build on
+it. When no paper fits, say so in the pull request.
 
 Cite every paper that a change draws on, with its arXiv link. Give the authors, the title, the
 venue when there is one, and the link. Write the citation where the work lands: the README of the
