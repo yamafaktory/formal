@@ -233,7 +233,7 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   `formal-cli/tests/proofs_page.rs` holds the page and the website to the record.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
-- `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py` tests the scripts.
+- `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py bench/test_proofs.py` tests the scripts.
 
 ## Releases
 
