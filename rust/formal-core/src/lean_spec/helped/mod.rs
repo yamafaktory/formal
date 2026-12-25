@@ -1,5 +1,6 @@
 //! The liveness properties of each thread, for any number of threads.
 
+mod falling;
 mod proof;
 mod refute;
 
@@ -162,6 +163,22 @@ pub struct Helped {
     pub labels: Vec<String>,
     /// The actions that take one number, one of which may start the machine.
     pub starters: Vec<String>,
+    /// The fields that hold one number, over the state `s`.
+    pub numbers: Vec<String>,
+    /// For each of `labels`, the conditions `s.f t = c` for its constructors.
+    pub phases: Vec<Vec<String>>,
+    /// What a proof must know about the measure that the spec states, when it states one.
+    pub terms: Option<Terms>,
+}
+
+/// The text of a measure that a spec states.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Terms {
+    /// Each sum over the threads, as its function and its last thread, over the state `s` and the
+    /// waiting thread `t`.
+    pub sums: Vec<(String, String)>,
+    /// The definitions of the spec that the measure uses.
+    pub uses: Vec<String>,
 }
 
 fn holds_code(read: &Value) -> bool {
@@ -225,7 +242,7 @@ impl LeanSpec {
             },
         );
         format!(
-            "\n    (some ⟨\"{measure} t s\", fun t s => FormalHelp.Measured.numbers ({measure} t s), \"{helps}\", {helper}⟩)"
+            "\n    (some ⟨\"{measure} t s\", formal_terms {measure} {namespace}, fun t s => FormalHelp.Measured.numbers ({measure} t s), \"{helps}\", {helper}⟩)"
         )
     }
 
@@ -434,7 +451,7 @@ mod tests {
 
     #[test]
     fn the_search_reads_what_lean_printed_and_no_code() {
-        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let line = r#"formal-helped T.p {"stuck":null,"waits":null,"facts":[],"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"],"numbers":["s.n"],"phases":[["s.pc t = T.go"]],"terms":null}"#;
         let found = read_helped("T.p", &["noise", line]).expect("a guess");
         assert_eq!(found.found[0].measure[0].text, "s.a");
         assert_eq!(found.fixed, ["s.n"]);
@@ -492,6 +509,9 @@ mod tests {
             functions: text(&["pc", "m"]),
             labels: text(&["pc"]),
             starters: text(&["Ticket.Action.start"]),
+            numbers: Vec::new(),
+            phases: Vec::new(),
+            terms: None,
         };
         let written = |guess: &Guess, invariants: &[&str], learned: &[&str]| {
             spec.helped_proof(
@@ -580,6 +600,9 @@ mod tests {
             functions: Vec::new(),
             labels: Vec::new(),
             starters: vec!["Ticket.Action.start".to_string()],
+            numbers: Vec::new(),
+            phases: Vec::new(),
+            terms: None,
         };
         let proof = spec
             .helped_proof("Ticket.non_starvation", &helped, &guess, &[], &[])
@@ -614,6 +637,9 @@ mod tests {
                 functions: text(&["pc", "m"]),
                 labels: text(&["pc"]),
                 starters: text(&["Ticket.Action.start"]),
+                numbers: Vec::new(),
+                phases: Vec::new(),
+                terms: None,
             };
             let learned = text(&["∃ u, s.m u = 0"]);
             spec.helped_proof("Ticket.non_starvation", &helped, &guess, &[], &learned)

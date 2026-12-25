@@ -71,6 +71,8 @@ neither is a machine of formal's own. The text of each model is formal's own. `r
 | `InternalMemory` | none. A memory answers each request of a processor. The wait passes through two phases, and the spec states no invariant | `LiveInternalMemory` of the TLA+ examples. The same file is in `bench/held_out/`, whose README names the source |
 | `ArbiterAlone` | none. It is `Arbiter` without an invariant. The proof needs a fact that the search finds | formal's own |
 | `WantPhases` | none. A thread waits on a flag that it clears on the way. The invariant links the flag to the phase, and a second flag never changes | formal's own |
+| `TicketMeasure` | none. It is `Ticket` with a stated measure, a stated helper and the fact that the proof needs | formal's own, from the stated measure |
+| `WorkOnce` | none. Each thread works once. The stated measure is a sum over all threads and holds no `if` | formal's own, from the stated measure |
 | `KState` | none. Dijkstra's ring from a start with one privilege, and each node gets the privilege | after the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham below. The same file is in `bench/held_out/` |
 | `KStateRing` | none. The same ring. Two of its invariants are the facts that the proof needs, and one action has no condition | `KState` in `bench/held_out/`, with formal's own two invariants, one more field and one more action |
 | `MutexRing` | none. A token walks around a ring of any size, and each waiting node gets it | after the description of MutexRing in Appendix C of the paper by Lotan, Elad, Padon and Shoham below |

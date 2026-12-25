@@ -156,11 +156,46 @@ instance : Measured Nat := ⟨fun n => [n]⟩
 instance {β : Type} [Measured β] : Measured (Nat × β) :=
   ⟨fun (n, rest) => n :: Measured.numbers rest⟩
 
+/-- What a proof must know about the text of a stated measure: each sum over the threads, as its
+function and its last thread, and the definitions of the spec that the measure uses. -/
+structure Terms where
+  sums : List (String × String)
+  uses : List String
+  deriving ToJson
+
+private partial def used (space : Name) (seen : List Name) (name : Name) : MetaM (List Name) := do
+  let some (.defnInfo info) := (← getEnv).find? name | return seen
+  info.value.getUsedConstants.toList.foldlM (init := seen) fun seen other => do
+    let some (.defnInfo definition) := (← getEnv).find? other | return seen
+    if !space.isPrefixOf other || other.isInternalDetail || seen.contains other then return seen
+    if ← isProp definition.type then return seen
+    if ← forallTelescope definition.type fun _ result => return result.isSort then return seen
+    used space (seen ++ [other]) other
+
+/-- The `Terms` of the measure `name`, over the state `s` and the waiting thread `t`. -/
+elab "formal_terms " name:ident space:ident : term => do
+  let name ← realizeGlobalConstNoOverload name
+  let some (.defnInfo info) := (← getEnv).find? name | throwError "not a definition"
+  let .lam _ thread (.lam _ state body _) _ := info.value | throwError "not a measure"
+  let sums ← withLocalDeclD `t thread fun t => withLocalDeclD `s state fun s => do
+    let body := body.instantiateRev #[t, s]
+    let sums ← IO.mkRef ([] : List (String × String))
+    Meta.forEachExpr body fun e => do
+      unless e.isAppOfArity `Temporal.total 2 do return
+      let shown := fun (e : Expr) => withOptions (·.setBool `pp.fullNames true) do
+        return (toString (← ppExpr e)).replace "\n" " "
+      let sum := (← shown (e.getArg! 0), ← shown (e.getArg! 1))
+      sums.modify fun all => if all.contains sum then all else all ++ [sum]
+    sums.get
+  let uses ← used space.getId [] name
+  elabTerm (← `((Terms.mk $(quote sums) $(quote (uses.map toString)) : Terms))) none
+
 /-- A measure that a spec states for a waiting thread, with who helps it. `text` and `helps` are the
 terms for a proof, over the state `s` and the threads `t` and `u`. Without a `helper`, each thread
 that can move helps. -/
 structure Stated (σ : Type) where
   text : String
+  terms : Terms
   numbers : Nat → σ → List Nat
   helps : String
   helper : Option (Nat → σ → Nat → Bool)
@@ -187,6 +222,9 @@ structure Answer where
   functions : List String
   labels : List String
   starters : List String
+  numbers : List String
+  phases : List (List String)
+  terms : Option Terms
   deriving ToJson
 
 private def lowers : List (Nat × Nat) → Bool
@@ -324,8 +362,8 @@ private def breaking {σ α : Type} [Repr σ] [Repr α] (g : FormalLasso.Graph (
 /-- The pairs of a helper and a measure that meet each condition of `Temporal.leadsTo_of_helper` on
 at most `most` states of an instance with `n` threads, the shortest measures first. -/
 def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (start : Nat → σ)
-    (step : σ → α → σ) (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool) (most : Nat)
-    (stated : Option (Stated σ) := none) : Answer := Id.run do
+    (step : σ → α → σ) (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool)
+    (most : Nat) (stated : Option (Stated σ) := none) : Answer := Id.run do
   let us := List.range n
   let key := fun (s : σ) =>
     (words.numbers.map fun (_, f) => us.map (f s)) ++
@@ -353,7 +391,8 @@ def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (star
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
     ⟨found, placed words n sizes reached, none, none, wide.map (·.1), sizes.map (·.1),
-      words.functions, words.labels, words.starters⟩
+      words.functions, words.labels, words.starters, words.single.map (·.1),
+      words.phases.map (·.map (·.1)), stated.map (·.terms)⟩
   if states.isEmpty then return answer []
   if let some found := caught then
     return { answer [] with stuck := some found }

@@ -83,4 +83,18 @@ theorem atHelper_eq {c : Nat → Prop} {f : Nat → Nat} {u : Nat} (h : c u)
   unfold atHelper
   rw [dif_pos some, one _ (Classical.choose_spec some)]
 
+theorem total_change {f g : Nat → Nat} {i m n : Nat} (size : m = n) (hi : i ≤ n)
+    (same : ∀ u, u ≠ i → g u = f u) (less : g i < f i) : total g m < total f n := by
+  subst size
+  refine total_lt (i := i) (fun u => ?_) less hi
+  by_cases e : u = i
+  · subst e; exact Nat.le_of_lt less
+  · exact Nat.le_of_eq (same u e)
+
+theorem least_or_none (c : Nat → Prop) :
+    (∀ u, ¬ c u) ∨ ∃ i, c i ∧ ∀ j, j < i → ¬ c j :=
+  (Classical.em (∃ u, c u)).symm.imp (fun h u hu => h ⟨u, hu⟩) fun h => by
+    obtain ⟨i, hi, low⟩ := least id h
+    exact ⟨i, hi, fun j hj e => absurd (low j e) (Nat.not_le_of_lt hj)⟩
+
 end Temporal
