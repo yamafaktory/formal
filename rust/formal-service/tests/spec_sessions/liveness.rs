@@ -286,3 +286,62 @@ fn a_long_run_on_which_a_thread_waits_for_good_has_a_proof() {
         assert!(checker.unserved(&file, limit).found, "{machine}: {file}");
     }
 }
+
+#[test]
+fn a_stated_measure_that_a_step_breaks_comes_back_with_the_step() {
+    let Some(runner) = runner() else { return };
+    let table = Table::shipped().expect("the shipped table is valid");
+    let checker = Checker::new(&runner, table);
+    let ticket = std::fs::read_to_string(repository().join("bench/protocols/Ticket.lean"))
+        .expect("the spec");
+    let answer = |stated: &str| {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("Ticket.lean");
+        let text = ticket.replace("end Ticket", &format!("{stated}\nend Ticket"));
+        std::fs::write(&path, text).expect("a file");
+        let spec = load(&path);
+        let id = "Ticket.non_starvation";
+        let file = spec.helping(id).expect("a file for the search");
+        let found = checker.helped(&file, id, Duration::from_mins(1)).found;
+        found.unwrap_or_else(|| panic!("no answer: {file}"))
+    };
+    let queue = "def non_starvation.measure (t : Thread) (s : State) : Nat := s.m t - s.service\n";
+    let helper = "def non_starvation.helper (_ : Thread) (s : State) (u : Thread) : Prop :=\n  \
+        s.m u = s.service ∧ s.pc u ≠ .idle\n\
+        instance : Decidable (non_starvation.helper t s u) := by\n  \
+        unfold non_starvation.helper; infer_instance\n";
+    let phase = "def non_starvation.measure (t : Thread) (s : State) : Nat × Nat :=\n  \
+        (s.m t - s.service, if ∃ u, u < s.n ∧ s.pc u = .critical then 0 else 1)\n";
+    let broken = |stated: &str| {
+        let breaks = answer(stated).breaks.expect("a step");
+        (breaks.condition, breaks.action, breaks.before, breaks.after)
+    };
+    let enter = Some("Ticket.Action.enter 0".to_string());
+    assert_eq!(
+        broken(&format!("{queue}{helper}")),
+        ("the measure stays".to_string(), enter, vec![1], vec![1])
+    );
+    let take = Some("Ticket.Action.take 1".to_string());
+    assert_eq!(
+        broken(phase),
+        (
+            "the measure stays".to_string(),
+            take,
+            vec![0, 1],
+            vec![0, 1]
+        )
+    );
+    let right = answer(&format!("{phase}{helper}"));
+    assert_eq!(right.breaks, None);
+    let parts: Vec<&str> = right.found[0]
+        .measure
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect();
+    let measure = "(Ticket.non_starvation.measure t s)";
+    assert_eq!(parts, [format!("{measure}.1"), format!("{measure}.2")]);
+    assert_eq!(
+        right.found[0].helper,
+        ["Ticket.non_starvation.helper t s u"]
+    );
+}

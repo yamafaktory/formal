@@ -113,6 +113,26 @@ pub struct Stuck {
     pub turns: Vec<(u32, bool)>,
 }
 
+/// A state of the small instance where the measure that the spec states does not prove that a thread
+/// is served.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Breaks {
+    /// The condition on the measure that fails.
+    pub condition: String,
+    /// The thread that waits.
+    pub thread: u32,
+    /// The state, as Lean prints it.
+    pub state: String,
+    /// The action that breaks the condition, when a step does.
+    pub action: Option<String>,
+    /// The state after the action.
+    pub next: Option<String>,
+    /// The numbers of the measure at the state.
+    pub before: Vec<u64>,
+    /// The numbers of the measure after the action.
+    pub after: Vec<u64>,
+}
+
 /// `actions` as one list of Lean.
 #[must_use]
 pub fn listed<'a>(actions: impl IntoIterator<Item = &'a String>) -> String {
@@ -129,6 +149,8 @@ pub struct Helped {
     pub facts: Vec<String>,
     /// A run on which a thread waits for good, when there is one. Then `found` is empty.
     pub stuck: Option<Stuck>,
+    /// Where the measure that the spec states fails, when it does. Then `found` is empty.
+    pub breaks: Option<Breaks>,
     /// The phases a waiting thread passes through before its goal, over the state `s` and the
     /// thread `t`, when it leaves the ones that the property names.
     pub waits: Option<String>,
@@ -175,6 +197,38 @@ impl LeanSpec {
             .find(|served| served.name == name)
     }
 
+    fn part_of(&self, served: &Served, part: &str) -> Option<String> {
+        let name = format!("{}.{}.{part}", self.namespace, served.name);
+        self.definitions.contains(&name).then_some(name)
+    }
+
+    /// The definition that states the measure of `served`.
+    fn measure_of(&self, served: &Served) -> Option<String> {
+        self.part_of(served, "measure")
+    }
+
+    /// The measure that the spec states for `served` as `<name>.measure`, with its `<name>.helper`.
+    fn stated(&self, served: &Served) -> String {
+        let namespace = &self.namespace;
+        let Some(measure) = self.measure_of(served) else {
+            return String::new();
+        };
+        let (helps, helper) = self.part_of(served, "helper").map_or_else(
+            || {
+                let group = renamed(&served.group, &[(HELPER, "u")]);
+                let helps = format!("Temporal.enabled {namespace}.step {group} s");
+                (helps, "none".to_string())
+            },
+            |name| {
+                let helper = format!("(some fun t s u => decide ({name} t s u))");
+                (format!("{name} t s u"), helper)
+            },
+        );
+        format!(
+            "\n    (some ⟨\"{measure} t s\", fun t s => FormalHelp.Measured.numbers ({measure} t s), \"{helps}\", {helper}⟩)"
+        )
+    }
+
     /// The file that searches a small instance for a helper and a measure that prove `id`.
     #[must_use]
     pub fn helping(&self, id: &str) -> Option<String> {
@@ -198,10 +252,11 @@ impl LeanSpec {
              #eval IO.println (FormalHelp.report \"{HELP_MARK}\" \"{id}\"\n  \
              (FormalHelp.search (formal_words {namespace}.{} {action}) {THREADS} (fun ({SIZE} : Nat) => {start}) {namespace}.step\n    \
              (formal_samples {action}) (fun ({HELPER} : Nat) formal_a => decide ({group} formal_a))\n    \
-             {} {} {HELPED_STATES}))",
+             {} {} {HELPED_STATES}{}))",
             machine.state,
             at(waits),
             at(goal),
+            self.stated(served),
         ));
         Some(format!("{}\n", lines.join("\n")))
     }
@@ -431,6 +486,7 @@ mod tests {
             found: vec![guess.clone()],
             facts: Vec::new(),
             stuck: None,
+            breaks: None,
             waits: None,
             fixed: text(&["s.n"]),
             functions: text(&["pc", "m"]),
@@ -518,6 +574,7 @@ mod tests {
             found: Vec::new(),
             facts: Vec::new(),
             stuck: None,
+            breaks: None,
             waits: None,
             fixed: Vec::new(),
             functions: Vec::new(),
@@ -551,6 +608,7 @@ mod tests {
                 found: vec![guess.clone()],
                 facts: Vec::new(),
                 stuck: None,
+                breaks: None,
                 waits: None,
                 fixed: text(fixed),
                 functions: text(&["pc", "m"]),

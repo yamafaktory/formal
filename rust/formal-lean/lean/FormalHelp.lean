@@ -147,10 +147,41 @@ structure Stuck where
   turns : List (Nat × Bool)
   deriving ToJson
 
+/-- The numbers of a measure that a spec states, the first one counting most. -/
+class Measured (β : Type) where
+  numbers : β → List Nat
+
+instance : Measured Nat := ⟨fun n => [n]⟩
+
+instance {β : Type} [Measured β] : Measured (Nat × β) :=
+  ⟨fun (n, rest) => n :: Measured.numbers rest⟩
+
+/-- A measure that a spec states for a waiting thread, with who helps it. `text` and `helps` are the
+terms for a proof, over the state `s` and the threads `t` and `u`. Without a `helper`, each thread
+that can move helps. -/
+structure Stated (σ : Type) where
+  text : String
+  numbers : Nat → σ → List Nat
+  helps : String
+  helper : Option (Nat → σ → Nat → Bool)
+
+/-- A state of the small instance where a stated measure does not prove that `thread` is served.
+`action` leads to `next`, and the measure goes from `before` to `after`. -/
+structure Breaks where
+  condition : String
+  thread : Nat
+  state : String
+  action : Option String
+  next : Option String
+  before : List Nat
+  after : List Nat
+  deriving ToJson
+
 structure Answer where
   found : List Found
   facts : List String
   stuck : Option Stuck
+  breaks : Option Breaks
   waits : Option String
   fixed : List String
   functions : List String
@@ -258,11 +289,43 @@ private def stuck {σ α : Type} [Repr α] (g : FormalLasso.Graph (Keyed σ) α)
       else if group u a && taken i a != i then some (k, false) else none
     return ⟨t, lead.map reprStr, before.map reprStr, loop.map reprStr, turns⟩
 
+/-- The first state of `g` where `stated` does not prove that each of the `n` threads is served. -/
+private def breaking {σ α : Type} [Repr σ] [Repr α] (g : FormalLasso.Graph (Keyed σ) α) (n : Nat)
+    (group : Nat → α → Bool) (p q : Nat → σ → Bool) (stated : Stated σ) : Option Breaks := Id.run do
+  let us := List.range n
+  for (s, i) in g.states.toList.zipIdx do
+    let edges := (g.edges[i]?.getD #[]).toList
+    if edges.isEmpty then continue
+    let moves := edges.filter (·.2 != i)
+    let able := fun u => moves.any fun (a, _) => group u a
+    for t in us do
+      if !p t s.state || q t s.state then continue
+      let before := stated.numbers t s.state
+      let breaks := fun (condition : String) =>
+        (⟨condition, t, toString (repr s.state), none, none, before, []⟩ : Breaks)
+      let helps := us.filter fun u => (stated.helper.map (· t s.state u)).getD (able u)
+      if helps.isEmpty then return some (breaks "no thread helps")
+      if helps.any (!able ·) then return some (breaks "a helper cannot move")
+      for (a, j) in moves do
+        let some next := g.states[j]? | continue
+        if q t next.state then continue
+        let after := stated.numbers t next.state
+        let on := fun (condition : String) => some { breaks condition with
+          action := some (toString (repr a)), next := some (toString (repr next.state)), after }
+        if !p t next.state then return on "the wait ends before the goal"
+        let values := before.zip after
+        if lowers values then continue
+        if raises values then return on "the measure rises"
+        if stated.helper.isNone || helps.any (group · a) then return on "the measure stays"
+        let still := (stated.helper.map (· t next.state)).getD fun _ => true
+        if !helps.all still then return on "a helper changes"
+  return none
+
 /-- The pairs of a helper and a measure that meet each condition of `Temporal.leadsTo_of_helper` on
 at most `most` states of an instance with `n` threads, the shortest measures first. -/
-def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat → σ) (step : σ → α → σ)
-    (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool) (most : Nat) :
-    Answer := Id.run do
+def search {σ α : Type} [Repr σ] [Repr α] (words : Words σ) (n : Nat) (start : Nat → σ)
+    (step : σ → α → σ) (actions : List α) (group : Nat → α → Bool) (p q : Nat → σ → Bool) (most : Nat)
+    (stated : Option (Stated σ) := none) : Answer := Id.run do
   let us := List.range n
   let key := fun (s : σ) =>
     (words.numbers.map fun (_, f) => us.map (f s)) ++
@@ -289,11 +352,19 @@ def search {σ α : Type} [Repr α] (words : Words σ) (n : Nat) (start : Nat �
   let sizes := words.single.filter fun ((_, f) : String × (σ → Nat)) =>
     f (start (n + 2)) == n + 2 && reached.all (f · == n)
   let answer := fun found =>
-    ⟨found, placed words n sizes reached, none, wide.map (·.1), sizes.map (·.1),
+    ⟨found, placed words n sizes reached, none, none, wide.map (·.1), sizes.map (·.1),
       words.functions, words.labels, words.starters⟩
   if states.isEmpty then return answer []
   if let some found := caught then
     return { answer [] with stuck := some found }
+  if let some stated := stated then
+    if let some breaks := breaking g n group p q stated then
+      return { answer [] with breaks := some breaks }
+    let count := (stated.numbers 0 (start n)).length
+    let parts := (List.range count).map fun at_ =>
+      let rest := "".intercalate (List.replicate at_ ".2")
+      ⟨s!"({stated.text}){rest}{if at_ + 1 == count then "" else ".1"}", false⟩
+    return answer [⟨[stated.helps], none, parts, []⟩]
   let can := moves.foldl (fun (can : Std.HashSet (Nat × Nat)) (i, u, _) => can.insert (i, u)) {}
   let steps : List (σ × Nat × Nat × σ) := moves.flatMap fun (i, u, after) =>
     (reached[i]?).elim [] fun s => ((waits s).filter (!q · after)).map (s, ·, u, after)

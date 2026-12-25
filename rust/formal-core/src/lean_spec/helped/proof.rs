@@ -81,6 +81,8 @@ struct Proof<'a> {
     own: Vec<&'a str>,
     less: String,
     founded: String,
+    /// Whether the spec states the measure, which can then hold an `if`.
+    stated: bool,
 }
 
 impl Proof<'_> {
@@ -88,8 +90,16 @@ impl Proof<'_> {
     /// `grind`.
     fn obligation(&self) -> String {
         let step = format!("simp only [step, {}] at *", self.defined);
+        let split = if self.stated {
+            format!(
+                "
+    | ({step} <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> (repeat' split) <;> grind (branches := 40) (instances := 4000))"
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "first
+            "first{split}
     | ({step} <;> split at hq <;> rename_i formal_guard <;> (first | simp only [if_pos formal_guard] at * | simp only [if_neg formal_guard] at *) <;> grind (branches := 40) (instances := 4000))
     | ({step}; split at hq <;> grind (branches := 20))
     | ({step}; split <;> grind (branches := 20))
@@ -328,8 +338,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
   first
     | (simp only [{}formal_helper] at *; grind (branches := 20))
     | skip
-  all_goals {}
-  all_goals simp only [formal_helper] at *
+  all_goals simp only [formal_helper, {}] at *
   all_goals first{}{named}
     | exact ⟨{T}, by grind, by grind⟩
     | grind (branches := 20)",
@@ -337,7 +346,7 @@ theorem formal_passes {given} (w : Nat) {holds} (h' : formal_facts {N} (step s a
             self.holds(),
             self.taken("h", "h"),
             self.invariants,
-            self.unfolded(),
+            self.defined,
             witnesses.concat(),
         )
     }
@@ -600,6 +609,7 @@ impl LeanSpec {
                 .collect(),
             less,
             founded,
+            stated: self.measure_of(served).is_some(),
         };
         let parts = [
             proof.definitions(),
