@@ -23,10 +23,7 @@ use formal_lean::{
 
 use super::{
     Session,
-    induct::{
-        by_induction,
-        inductive,
-    },
+    induct::by_induction,
     memory::{
         fresh,
         keep_memory,
@@ -347,18 +344,16 @@ impl Session {
         } else {
             self.learned.clone()
         };
-        let invariants = if accepted.is_empty() {
-            known
+        let mut facts = learned.clone();
+        for fact in guessed.iter().flat_map(|(_, helped)| &helped.facts) {
+            if !facts.contains(fact) {
+                facts.push(fact.clone());
+            }
+        }
+        let (invariants, learned) = if accepted.is_empty() && facts == learned {
+            (known, learned)
         } else {
-            let extended = spec.with_learned(&learned).map(|(extended, _)| extended);
-            let extended = extended.as_ref().unwrap_or(spec);
-            let clauses = &extended.invariants()[spec.invariants().len()..];
-            let candidates: Vec<&str> = known.iter().chain(clauses).copied().collect();
-            let kept = inductive(checker, cache, extended, &candidates, None);
-            known
-                .into_iter()
-                .filter(|name| kept.iter().any(|known| known == name))
-                .collect()
+            closed(checker, cache, spec, &known, &facts).unwrap_or((known, learned))
         };
         let waiting: Vec<(&str, Vec<Attempt>)> = guessed
             .iter()
@@ -505,6 +500,40 @@ impl Session {
         let proved = outcomes.into_iter().filter(Outcome::verified).collect();
         (proved, refuted)
     }
+}
+
+/// Those of `invariants` and of `facts` that hold by induction together. Nothing when none does. The
+/// proof that uses them checks them again.
+fn closed<'a, V: Verifier>(
+    checker: &Checker<'_, V>,
+    cache: &ProofCache,
+    spec: &LeanSpec,
+    invariants: &[&'a str],
+    facts: &[String],
+) -> Option<(Vec<&'a str>, Vec<String>)> {
+    let extended = spec.with_learned(facts).map(|(extended, _)| extended);
+    let extended = extended.as_ref().unwrap_or(spec);
+    let clauses = &extended.invariants()[spec.invariants().len()..];
+    let candidates: Vec<&str> = invariants.iter().chain(clauses).copied().collect();
+    let key = versioned(spec, "closed", &extended.steps(&candidates).lean_code);
+    let kept: Vec<String> = remembered(cache, &key, || {
+        checker.kept(extended, &candidates, &|_| None)
+    });
+    let holds = |name: &str| kept.iter().any(|known| known == name);
+    let clauses = clauses.iter().zip(facts);
+    (!kept.is_empty()).then(|| {
+        (
+            invariants
+                .iter()
+                .copied()
+                .filter(|name| holds(name))
+                .collect(),
+            clauses
+                .filter(|(name, _)| holds(name))
+                .map(|(_, fact)| fact.clone())
+                .collect(),
+        )
+    })
 }
 
 #[cfg(test)]
