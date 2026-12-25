@@ -45,6 +45,32 @@ fields, because the kernel gets stuck in the equality Lean derives when a field 
 The check of that proof gets 30 ms for each state
 and 10 ms for each state and action, and at most 5 minutes.
 
+A property of each thread, for any number of them, is written as `∀ n t, t < n → Temporal.leadsTo (start n) step A p q`.
+Here `A` is `fun run => ∀ u, u < n → Temporal.weak (start n) step (group u) run`. `lean_spec/helped/` reads this shape (`Served`), and
+reads no other one. No walk answers it, because the number of threads has no limit. `Session::prove` tries it last, in
+two steps (`by_help`).
+
+First `LeanSpec::helping` builds a file that imports `FormalHelp` and searches an instance with 3 threads and at most 1,000 states. The
+search wants a helper and a measure. The helper is a condition on a thread `u`, such as `s.m u = s.service`. The measure is a list of numbers, and
+the first one counts most. A step may end the wait only at the goal, and three
+things must hold in each state that waits:
+- Some thread is a helper, and it can act.
+- No step raises the measure.
+- A step that keeps the measure is no step of a helper, and each helper stays one.
+
+`formal_words` reads the parts from the fields of the state: numbers, a number for each thread, and an enumeration for each thread. A
+measure takes differences of two numbers, the distance on a ring, whether some thread meets a condition, and a number of the
+helper itself (`at`). A new kind of part belongs there. The search also writes facts that say why a helper exists (`heldFacts`).
+
+Then `LeanSpec::helped_proof` writes a proof from one guess, from the invariants of the spec that hold, and from the facts that the learner
+found. An invariant that is false or open stays out, because it would fail the whole proof. So does one
+with a proof file that induction alone does not prove (`inductive`). The variables of the proof have names of
+their own (`formal_n`, `formal_t`, `formal_u`), so no name of the spec meets them. It proves the facts of the
+guess by induction, and uses `Temporal.leadsTo_of_helper` from `Helped.lean`. That file goes only into these proofs. A guess on a small
+instance says nothing about a larger one, so only Lean's verdict on the proof counts. The proof gets the same screen and
+checks as any other, so it can hold no `macro`. A fact that says that a thread exists stays out of the other lemmas
+(`known`), because `grind` applies it again to each thread that it names.
+
 A reachability property is a `def <name> : Prop` written as `Temporal.reachable init step p`,
 which states `∃ actions, p (actions.foldl step init)`. The same exploration looks for `p` on
 the graph of the walk. A trace it finds becomes the first proof `formal check` tries for the

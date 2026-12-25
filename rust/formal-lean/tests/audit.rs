@@ -90,6 +90,7 @@ fn no_module_of_formal_rests_on_an_axiom_of_its_own() {
             "FormalLearnChoose",
             "FormalLearnHistory",
             "FormalLearn",
+            "FormalHelp",
             "FormalWalk",
             "FormalMutate",
             "FormalTrace",

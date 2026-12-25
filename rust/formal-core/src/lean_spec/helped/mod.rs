@@ -1,0 +1,422 @@
+//! The liveness properties of each thread, for any number of threads.
+
+mod proof;
+
+use std::sync::OnceLock;
+
+use regex::{
+    Captures,
+    Regex,
+};
+
+use super::{
+    LeanSpec,
+    syntax::{
+        IDENTIFIER,
+        arguments,
+        identifier_pattern,
+        own,
+        parenthesized,
+        pattern,
+    },
+};
+use crate::{
+    lean_text::names_code,
+    pystr,
+};
+
+const HELP_MODULE: &str = "FormalHelp";
+
+const HELP_MARK: &str = "formal-helped";
+
+const THREADS: u32 = 3;
+
+const HELPED_STATES: u32 = 1_000;
+
+/// The variable for the number of threads in each term of a [`Served`].
+const SIZE: &str = "formal_n";
+
+/// The variable for the thread that waits.
+const THREAD: &str = "formal_t";
+
+/// The variable for the thread that acts.
+const HELPER: &str = "formal_u";
+
+/// A property `∀ n t, t < n → Temporal.leadsTo start step fair p q`, where `fair` says that each
+/// thread `u < n` acts when it can act from some point on. Its terms name the three variables
+/// [`SIZE`], [`THREAD`] and [`HELPER`], so that no name of the spec meets one of the proof.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Served {
+    /// The property's name in the spec.
+    pub name: String,
+    /// The state each run starts from.
+    pub start: String,
+    /// The actions of the thread that acts, a predicate on actions.
+    pub group: String,
+    /// Where the thread waits, a predicate on states.
+    pub waits: String,
+    /// What must follow, a predicate on states.
+    pub goal: String,
+}
+
+/// A guess that the search in `FormalHelp` made: who brings a waiting thread closer to its goal, and
+/// the numbers that say how far away the goal is. Only a proof that Lean accepts makes it count.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Guess {
+    /// The conditions on the helper `u`, over the state `s` and the waiting thread `t`.
+    pub helper: Vec<String>,
+    /// The number of the state that names the helper, when one does.
+    pub node: Option<String>,
+    /// The numbers of the measure, the first one counting most.
+    pub measure: Vec<Part>,
+    /// Facts about each state that say that such a helper exists.
+    pub held: Vec<Held>,
+}
+
+/// A number of a measure.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Part {
+    /// The number, over the state `s` and the waiting thread `t`, or the helper `u` when it is
+    /// `own`.
+    pub text: String,
+    /// Whether the number belongs to the helper.
+    pub own: bool,
+}
+
+/// A fact about each state.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Held {
+    /// The fact, over the state `s`.
+    pub fact: String,
+    /// The first number that belongs to a thread, when the fact names a thread for each number
+    /// from there.
+    pub low: Option<String>,
+}
+
+/// What the search found, and what a proof must know about the state and the actions.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Helped {
+    /// The guesses, the shortest measures first.
+    pub found: Vec<Guess>,
+    /// The numbers of the state that stay equal to the number of threads.
+    pub fixed: Vec<String>,
+    /// The fields that hold a value for each thread.
+    pub functions: Vec<String>,
+    /// Those of `functions` whose values are the constructors of an enumeration.
+    pub labels: Vec<String>,
+    /// The actions that take one number, one of which may start the machine.
+    pub starters: Vec<String>,
+}
+
+/// What the file of [`LeanSpec::helping`] printed for `id`.
+#[must_use]
+pub fn read_helped(id: &str, printed: &[&str]) -> Option<Helped> {
+    let mark = format!("{HELP_MARK} {id} ");
+    let helped: Helped = printed
+        .iter()
+        .flat_map(|text| text.lines())
+        .find_map(|line| serde_json::from_str(line.strip_prefix(&mark)?).ok())?;
+    let texts = serde_json::to_string(&helped).ok()?;
+    (!names_code(&texts)).then_some(helped)
+}
+
+impl LeanSpec {
+    pub(super) fn served_of(&self, id: &str) -> Option<&Served> {
+        let name = self.named(id)?;
+        self.machine
+            .as_ref()?
+            .served
+            .iter()
+            .find(|served| served.name == name)
+    }
+
+    /// The file that searches a small instance for a helper and a measure that prove `id`.
+    #[must_use]
+    pub fn helping(&self, id: &str) -> Option<String> {
+        let served = self.served_of(id)?;
+        let machine = self.machine.as_ref().filter(|machine| machine.runs())?;
+        let namespace = &self.namespace;
+        let (mut lines, action) = self.instance(Some(THREADS), HELP_MODULE)?;
+        lines.extend(self.deriving(Some(machine), &["DecidableEq"], "#formal_maybe "));
+        let Served {
+            start,
+            group,
+            waits,
+            goal,
+            ..
+        } = served;
+        let at = |predicate: &str| {
+            format!("(fun ({THREAD} : Nat) formal_s => decide ({predicate} formal_s))")
+        };
+        lines.push(format!(
+            "open {namespace} in\n\
+             #eval IO.println (FormalHelp.report \"{HELP_MARK}\" \"{id}\"\n  \
+             (FormalHelp.search (formal_words {namespace}.{} {action}) {THREADS} (fun ({SIZE} : Nat) => {start}) {namespace}.step\n    \
+             (formal_samples {action}) (fun ({HELPER} : Nat) formal_a => decide ({group} formal_a))\n    \
+             {} {} {HELPED_STATES}))",
+            machine.state,
+            at(waits),
+            at(goal),
+        ));
+        Some(format!("{}\n", lines.join("\n")))
+    }
+
+    /// A proof of `id` from `guess`: `invariants` of the spec, `learned` and the facts of the guess
+    /// hold by induction, and then each step keeps the measure or lowers it, and the helper's step
+    /// lowers it.
+    #[must_use]
+    pub fn helped_proof(
+        &self,
+        id: &str,
+        helped: &Helped,
+        guess: &Guess,
+        invariants: &[&str],
+        learned: &[String],
+    ) -> Option<String> {
+        let held = guess.held.iter().map(|held| &held.fact);
+        let clauses: Vec<String> = learned
+            .iter()
+            .chain(held.filter(|fact| !learned.contains(fact)))
+            .cloned()
+            .collect();
+        let served = self.served_proof(id, helped, guess, invariants, &clauses)?;
+        let (extended, mut definitions) = if clauses.is_empty() {
+            (self.clone(), String::new())
+        } else {
+            self.with_learned(&clauses)?
+        };
+        let every = extended.invariants();
+        let added = &every[every.len() - clauses.len()..];
+        let names: Vec<&str> = added.iter().chain(invariants).copied().collect();
+        let namespace = &self.namespace;
+        for name in added {
+            definitions.extend([
+                "\ndef _root_.",
+                &format!("{namespace}.{name}.always : Prop := ∀ actions, "),
+                &format!("_root_.{namespace}.{name} (_root_.{namespace}.run actions)"),
+            ]);
+        }
+        let proof = extended
+            .inductive_proof(&names, names.len())
+            .defining(&definitions);
+        Some(format!("{}\n{served}", proof.lean_code))
+    }
+}
+
+fn quantified(text: &str) -> Option<(Vec<&str>, &str)> {
+    let (binders, rest) = pystr::strip(text).strip_prefix('∀')?.split_once(',')?;
+    let names = binders
+        .split_once(':')
+        .map_or(binders, |(names, kind)| {
+            if pystr::strip(kind) == "Nat" {
+                names
+            } else {
+                ""
+            }
+        })
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let plain = !names.is_empty() && names.iter().all(|name| identifier_pattern().is_match(name));
+    plain.then_some((names, rest))
+}
+
+/// `term` with other names for its variables. A name before `:=` is a field of a structure and
+/// stays.
+fn renamed(term: &str, names: &[(&str, &str)]) -> String {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    pattern(&PATTERN, || format!(r"\.?{IDENTIFIER}"))
+        .replace_all(term, |found: &Captures<'_>| {
+            let word = found.get_match();
+            let field = term[word.end()..].trim_start().starts_with(":=");
+            names
+                .iter()
+                .find(|(from, _)| *from == word.as_str() && !field)
+                .map_or_else(|| word.as_str().to_string(), |(_, to)| (*to).to_string())
+        })
+        .into_owned()
+}
+
+fn below<'a>(text: &'a str, low: &str, high: &str) -> Option<&'a str> {
+    let (guard, rest) = text.split_once('→')?;
+    (guard.split_whitespace().collect::<Vec<_>>() == [low, "<", high]).then_some(rest)
+}
+
+pub(super) fn served(name: &str, body: &str, namespace: &str) -> Option<Served> {
+    let (binders, rest) = quantified(body)?;
+    let [size, thread] = binders.as_slice() else {
+        return None;
+    };
+    let words = arguments(below(rest, thread, size)?)?;
+    let ["Temporal.leadsTo", start, step, assumed, waits, goal] = words.as_slice() else {
+        return None;
+    };
+    let (run, fair) = parenthesized(assumed)?
+        .strip_prefix("fun ")?
+        .split_once("=>")?;
+    let (binders, rest) = quantified(fair)?;
+    let [helper] = binders.as_slice() else {
+        return None;
+    };
+    let words = arguments(below(rest, helper, size)?)?;
+    let ["Temporal.weak", again, stepped, group, last] = words.as_slice() else {
+        return None;
+    };
+    let same = again == start && *last == pystr::strip(run);
+    if !same || !own(step, "step", namespace) || !own(stepped, "step", namespace) {
+        return None;
+    }
+    let variables = [(*size, SIZE), (*thread, THREAD)];
+    let read = |term: &str| renamed(term, &variables);
+    Some(Served {
+        name: name.to_string(),
+        start: read(start),
+        group: renamed(group, &[(*helper, HELPER), variables[0], variables[1]]),
+        waits: read(waits),
+        goal: read(goal),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        super::testing::parse,
+        *,
+    };
+    use crate::lean_text::screened;
+
+    const TICKET: &str = include_str!("../../../../../bench/protocols/Ticket.lean");
+
+    const BODY: &str = "\n  ∀ n t, t < n →\n    Temporal.leadsTo (begun n) step\n      \
+        (fun run => ∀ u, u < n → Temporal.weak (begun n) step (moves u) run)\n      \
+        (fun s => s.pc t = .waiting) (fun s => s.pc t = .critical)\n";
+
+    #[test]
+    fn a_property_of_each_thread_gives_its_parts() {
+        assert_eq!(
+            served("non_starvation", BODY, "Ticket"),
+            Some(Served {
+                name: "non_starvation".to_string(),
+                start: "(begun formal_n)".to_string(),
+                group: "(moves formal_u)".to_string(),
+                waits: "(fun s => s.pc formal_t = .waiting)".to_string(),
+                goal: "(fun s => s.pc formal_t = .critical)".to_string(),
+            })
+        );
+        let typed = BODY.replace("∀ n t,", "∀ n t : Nat,");
+        assert_eq!(served("p", &typed, "Ticket"), served("p", BODY, "Ticket"));
+    }
+
+    #[test]
+    fn the_names_that_the_spec_gives_its_variables_do_not_matter() {
+        let other = BODY
+            .replace("∀ n t, t < n", "∀ m a, a < m")
+            .replace("begun n", "begun m")
+            .replace("∀ u, u < n", "∀ h, h < m")
+            .replace("moves u", "moves h")
+            .replace("s.pc t", "s.pc a");
+        assert_eq!(served("p", &other, "Ticket"), served("p", BODY, "Ticket"));
+        assert_eq!(
+            renamed("(fun s => s.n < n ∧ n.succ = t)", &[("n", "x"), ("t", "y")]),
+            "(fun s => s.n < x ∧ x.succ = y)"
+        );
+        assert_eq!(
+            renamed("{ n := n, m := t }", &[("n", "x")]),
+            "{ n := x, m := t }"
+        );
+    }
+
+    #[test]
+    fn the_search_reads_what_lean_printed_and_no_code() {
+        let line = r#"formal-helped T.p {"fixed":["s.n"],"found":[{"held":[],"helper":["u = t"],"node":null,"measure":[{"text":"s.a","own":false}]}],"functions":["pc"],"labels":["pc"],"starters":["T.Action.go"]}"#;
+        let found = read_helped("T.p", &["noise", line]).expect("a guess");
+        assert_eq!(found.found[0].measure[0].text, "s.a");
+        assert_eq!(found.fixed, ["s.n"]);
+        assert_eq!(read_helped("T.q", &[line]), None);
+        let running = line.replace("s.a", "(by run_tac f)");
+        assert_eq!(read_helped("T.p", &[&running]), None);
+    }
+
+    #[test]
+    fn the_proof_passes_the_screen_of_any_proof() {
+        let spec = parse(TICKET).expect("it parses");
+        let text = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let part = |text: &str| Part {
+            text: text.to_string(),
+            own: false,
+        };
+        let guess = Guess {
+            helper: text(&["s.m u = s.service", "s.pc u ≠ Ticket.Location.idle"]),
+            node: None,
+            measure: vec![
+                part("s.m t - s.service"),
+                part("Temporal.bit (¬ ∃ u, s.pc u = Ticket.Location.critical)"),
+            ],
+            held: vec![Held {
+                fact: "∀ k : Nat, s.service ≤ k → k < s.nextTicket → ∃ u, s.pc u ≠ Ticket.Location.idle ∧ s.m u = k".to_string(),
+                low: Some("s.service".to_string()),
+            }],
+        };
+        let helped = Helped {
+            found: vec![guess.clone()],
+            fixed: text(&["s.n"]),
+            functions: text(&["pc", "m"]),
+            labels: text(&["pc"]),
+            starters: text(&["Ticket.Action.start"]),
+        };
+        let written = |guess: &Guess, invariants: &[&str], learned: &[&str]| {
+            spec.helped_proof(
+                "Ticket.non_starvation",
+                &helped,
+                guess,
+                invariants,
+                &text(learned),
+            )
+            .expect("a proof")
+        };
+        let proof = written(
+            &guess,
+            &["mutual_exclusion"],
+            &["¬(s.nextTicket < s.service)"],
+        );
+        assert!(proof.contains("(Ticket.mutual_exclusion s)"), "{proof}");
+        let bare = Guess {
+            held: Vec::new(),
+            ..guess
+        };
+        assert!(!written(&bare, &[], &[]).contains("mutual_exclusion.always.holds"));
+        assert_eq!(screened(&proof), None);
+    }
+
+    #[test]
+    fn a_machine_without_a_start_gets_no_search() {
+        let spec = TICKET.replace(
+            "def init : State := begun 0",
+            "def settles : Prop := Temporal.stable (fun _ => True) step (fun s => s.n = s.n)",
+        );
+        assert_ne!(spec, TICKET);
+        let spec = parse(&spec).expect("it parses");
+        assert!(spec.served_of("Ticket.non_starvation").is_some());
+        assert_eq!(spec.helping("Ticket.non_starvation"), None);
+    }
+
+    #[test]
+    fn another_shape_gives_nothing() {
+        for (from, to) in [
+            ("∀ n t, t < n →", "∀ n t,"),
+            ("∀ n t, t < n →", "∀ n t, t ≤ n →"),
+            ("∀ n t,", "∀ n t : Int,"),
+            ("weak (begun n) step", "weak (begun 3) step"),
+            ("weak (begun n) step", "strong (begun n) step"),
+            ("∀ u, u < n →", "∀ u, u < t →"),
+            ("(moves u) run)", "(moves u) other)"),
+            (
+                "Temporal.leadsTo (begun n) step",
+                "Temporal.leadsTo (begun n) other",
+            ),
+        ] {
+            let body = BODY.replacen(from, to, 1);
+            assert_ne!(body, BODY, "{from}");
+            assert_eq!(served("p", &body, "Ticket"), None, "{to}");
+        }
+    }
+}

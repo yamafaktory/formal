@@ -1074,6 +1074,23 @@ Lean gets at most 5 minutes to check the table, so a machine with many states an
 Before 3.19.0, `Formal.Temporal` held `leadsTo_of_checked`, `checked`, `Table` and `row`. The
 [changelog](CHANGELOG.md) says what to use instead.
 
+**formal** also proves some properties of each thread, for any number of threads. A ticket lock that serves each waiting thread is one
+example. Write such a property in this form:
+
+```lean
+def non_starvation : Prop :=
+  ∀ n t, t < n →
+    Temporal.leadsTo (begun n) step
+      (fun run => ∀ u, u < n → Temporal.weak (begun n) step (moves u) run)
+      (fun s => s.pc t = .waiting) (fun s => s.pc t = .critical)
+```
+
+Here `begun n` is the start with `n` threads, and `moves u` holds the actions of thread `u`. The spec also needs an invariant, and an action that takes the machine from `init` to
+`begun n`, such as `start n`. **formal** looks for a
+number that says how far the waiting thread is from its goal, and for the thread that brings it closer. It guesses both on an instance with
+3 threads. Lean then proves that they work for each number of threads, or the property stays open. The search knows few kinds of
+numbers, so many properties of this form stay open. **formal** does not refute a property of this form.
+
 An invariant can get a proof from a table of states too. **formal** tries it last, on an invariant that neither induction nor the
 learned invariants prove. The machine needs at most 10,000 states and a list of actions that Lean proves complete. **formal** writes each
 state that the machine reaches into the proof. Lean's kernel then checks that the invariant holds in each of them, and that no action

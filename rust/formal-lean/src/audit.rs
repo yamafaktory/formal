@@ -84,7 +84,7 @@ pub(crate) const COMPILED: [&str; 9] = [
     "FormalWalk",
 ];
 
-pub(crate) const MODULES: [(&str, &str); 16] = [
+pub(crate) const MODULES: [(&str, &str); 17] = [
     (MODULE, MODULE_SOURCE),
     (CHECK_MODULE, CHECK_SOURCE),
     ("FormalGround", include_str!("../lean/FormalGround.lean")),
@@ -116,6 +116,7 @@ pub(crate) const MODULES: [(&str, &str); 16] = [
         include_str!("../lean/FormalLearnHistory.lean"),
     ),
     ("FormalLearn", include_str!("../lean/FormalLearn.lean")),
+    ("FormalHelp", include_str!("../lean/FormalHelp.lean")),
     ("FormalWalk", formal_core::lean_spec::WALK_SOURCE),
     ("FormalTrace", formal_core::lean_spec::TRACE_SOURCE),
     ("FormalSearch", formal_core::lean_spec::AID_SOURCE),

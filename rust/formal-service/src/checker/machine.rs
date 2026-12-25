@@ -8,11 +8,13 @@ use std::{
 use formal_core::{
     lean_spec::{
         Broken,
+        Helped,
         InductiveProof,
         LeanSpec,
         Ranking,
         Search,
         read_finite,
+        read_helped,
         read_ranking,
         remembering,
     },
@@ -145,6 +147,19 @@ impl<V: Verifier> Checker<'_, V> {
         Settled {
             by_lean: result.success || answered(&result),
             found: read_ranking(id, &printed),
+        }
+    }
+
+    /// What the search of `file` guesses for `id`: who brings a waiting thread closer to its goal,
+    /// and how far away the goal is.
+    #[must_use]
+    pub fn helped(&self, file: &str, id: &str, limit: Duration) -> Settled<Option<Helped>> {
+        let result = self.verifier.verify(file, Some(limit));
+        let printed = result.printed();
+        let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+        Settled {
+            by_lean: result.success || answered(&result),
+            found: read_helped(id, &printed),
         }
     }
 

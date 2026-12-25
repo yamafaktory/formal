@@ -11,6 +11,10 @@ use regex::Regex;
 use super::{
     ALWAYS,
     LeanSpec,
+    helped::{
+        Served,
+        served,
+    },
     liveness::{
         Liveness,
         liveness,
@@ -78,6 +82,8 @@ pub struct Machine {
     /// Each property written as `Temporal.leadsTo` or `Temporal.eventually` over the
     /// spec's `init` and `step`, under fairness alone, in the spec's order.
     pub liveness: Vec<Liveness>,
+    /// Each property that says of each thread, for any number of them, that it is served.
+    pub served: Vec<Served>,
     /// Each property written as `Temporal.reachable` over the spec's `init` and `step`, with
     /// its goal, in the spec's order.
     pub reachable: Vec<(String, Predicate)>,
@@ -492,6 +498,10 @@ pub(super) fn machine(
         .iter()
         .filter_map(|(name, end)| liveness(name, declaration(code, *end), namespace))
         .collect();
+    let served: Vec<Served> = stated
+        .iter()
+        .filter_map(|(name, end)| served(name, declaration(code, *end), namespace))
+        .collect();
     let reachable: Vec<(String, Predicate)> = stated
         .iter()
         .filter_map(|(name, end)| {
@@ -539,6 +549,7 @@ pub(super) fn machine(
         actions,
         depth,
         states: NATIVE_BUDGET,
+        served,
         liveness,
         reachable,
         stable,
@@ -753,6 +764,7 @@ mod tests {
                 )),
                 depth: "10".to_string(),
                 states: 2_000_000,
+                served: Vec::new(),
                 liveness: Vec::new(),
                 reachable: Vec::new(),
                 stable: Vec::new(),
