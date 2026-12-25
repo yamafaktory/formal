@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.27.0
+
+### Added
+
+- The search for a measure also counts the phase of the thread that helps. So `formal check` can prove that a turn reaches each waiting thread when idle threads pass it on. The model `Arbiter` in `bench/held_out` shows it.
+
 ## 3.26.0
 
 ### Added

@@ -379,6 +379,22 @@ mod tests {
             &["¬(s.nextTicket < s.service)"],
         );
         assert!(proof.contains("(Ticket.mutual_exclusion s)"), "{proof}");
+        assert!(!proof.contains("Temporal.atHelper ("), "{proof}");
+        let own = Guess {
+            measure: vec![Part {
+                text: "Temporal.bit (s.pc u = Ticket.Location.waiting)".to_string(),
+                own: true,
+            }],
+            ..guess.clone()
+        };
+        let own = written(&own, &[], &[]);
+        assert_eq!(screened(&own), None);
+        assert!(
+            own.contains(
+                "(Temporal.atHelper (formal_helper t s) (fun u => Temporal.bit (s.pc u = Ticket.Location.waiting)))"
+            ),
+            "{own}"
+        );
         let bare = Guess {
             held: Vec::new(),
             ..guess

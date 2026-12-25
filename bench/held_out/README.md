@@ -26,15 +26,16 @@ The originals are in [tlaplus/Examples](https://github.com/tlaplus/Examples/tree
 Version 3.26.0 proves that each waiting thread gets its turn, for any number of threads. Three models shaped that search. These five were
 chosen and written before the search ran on any of them.
 
-| Model | What it is | Each thread is served | One thread at a time |
-|---|---|---|---|
-| [`KState`](KState.lean) | Dijkstra's ring of nodes with a value each, from a start with one privilege | open, 11 s | proved |
-| [`Anderson`](Anderson.lean) | a lock where each thread waits at its own place of an array | open, 61 s | proved |
-| [`Arbiter`](Arbiter.lean) | a turn that goes around, and that an idle thread passes on | open, 15 s | proved |
-| [`Clh`](Clh.lean) | a lock where each thread waits for the one before it in a queue | open, 187 s | open |
-| [`Bakery`](Bakery.lean) | the bakery algorithm, where a thread takes its number in one step | open, 179 s | open |
+| Model | What it is | Each thread is served, 3.26.0 | One thread at a time | Each thread is served, 3.27.0 |
+|---|---|---|---|---|
+| [`KState`](KState.lean) | Dijkstra's ring of nodes with a value each, from a start with one privilege | open, 11 s | proved | open, 11 s |
+| [`Anderson`](Anderson.lean) | a lock where each thread waits at its own place of an array | open, 61 s | proved | open, 60 s |
+| [`Arbiter`](Arbiter.lean) | a turn that goes around, and that an idle thread passes on | open, 15 s | proved | proved, 17 s |
+| [`Clh`](Clh.lean) | a lock where each thread waits for the one before it in a queue | open, 187 s | open | open, 173 s |
+| [`Bakery`](Bakery.lean) | the bakery algorithm, where a thread takes its number in one step | open, 179 s | open | open, 178 s |
 
-- **formal** proves none of the five properties of the first kind. So the search reaches little beyond the models that shaped it.
+- Version 3.26.0 proves none of the five properties of the first kind. So its search reaches little beyond the models that shaped it.
+- Version 3.27.0 looked at `Arbiter`, so its result there is no test on an unknown model.
 - All ten properties hold with 3 threads. A program that shares no code with **formal** checked that. It cut `Bakery` at 20,000 states.
 - Each result is one `formal check` with an empty cache, on the same laptop. Two runs went side by side.
 - Claude wrote the models. `KState` follows the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham. `Arbiter` has no

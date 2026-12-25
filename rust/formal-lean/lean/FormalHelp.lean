@@ -79,6 +79,8 @@ elab "formal_words " state:ident action:ident : term => do
       labels := labels ++ [field.toString]
       for label in names do
         let value := mkIdent (`_root_ ++ label)
+        own ← `(($(quote s!"Temporal.bit ({text} u = {label})"),
+          fun s u => match ($projection s u) with | $value => 1 | _ => 0) :: $own)
         atoms ← `(($(quote s!"{text} u = {label}"),
           fun s _ u => match ($projection s u) with | $value => true | _ => false) :: $atoms)
         if names.length > 2 then
@@ -218,10 +220,9 @@ def search {σ α : Type} (words : Words σ) (n : Nat) (start : Nat → σ) (ste
   let part (own : Bool) (one : String × (σ → Nat → Nat)) : Part × List (Nat × Nat) :=
     (⟨one.1, own⟩, steps.map fun ((s, t, _, next) : σ × Nat × Nat × σ) =>
       (one.2 s t, one.2 next t))
-  let plain := (differences ++ around ++ bits).foldl (fun parts one =>
-    let (text, values) := part false one
-    if values.all (fun (b, a) => b == a) || parts.any (·.2 == values) then parts
-    else parts ++ [(text, values)]) ([] : List (Part × List (Nat × Nat)))
+  let merged := fun (parts : List (Part × List (Nat × Nat))) (one : Part × List (Nat × Nat)) =>
+    if one.2.all (fun (b, a) => b == a) || parts.any (·.2 == one.2) then parts else parts ++ [one]
+  let plain := ((differences ++ around ++ bits).map (part false)).foldl merged []
   let good := fun (f : σ → Nat → Nat → Bool) (values : List (List (Nat × Nat))) =>
     (steps.zip values).all fun ((s, t, thread, next), v) => lowers v ||
       !(thread < n && f s t thread) && us.all fun u => !f s t u || f next t u
@@ -237,8 +238,8 @@ def search {σ α : Type} (words : Words σ) (n : Nat) (start : Nat → σ) (ste
     let own : List (Part × List (Nat × Nat)) := words.own.map
       fun ((x, g) : String × (σ → Nat → Nat)) => part true
         (x, fun s t => us.foldl (fun out u => if f s t u then out + g s u else out) 0)
-    (text, f, plain ++ own.filter fun ((_, values) : Part × List (Nat × Nat)) =>
-      single && values.any fun (b, a) => b != a, [(([] : List Part), none_)])
+    let parts : List (Part × List (Nat × Nat)) := (if single then own else []).foldl merged plain
+    (text, f, parts, [(([] : List Part), none_)])
   for _ in [0:3] do
     unless out.isEmpty do return answer out
     let mut nexts := []
