@@ -98,9 +98,9 @@ What stops it, found after the test:
   added invariant too, it finds one for `InternalMemory`. For `Snapshot` it cannot run, because it has no values for a list as an argument.
 - For the three false properties that stay open, the search finds the run on which a thread waits for good. Then Lean rejects the proof of
   that run. For `Dijkstra` the proof misses a last case. For `BurnsLynch` and `LamportOneBit` it also fails to show that the loop returns
-  to its first state.
+  to its first state, and that its last state misses the goal.
 - Version 3.30.3 looked at these three proofs, so its results are no test on unknown models. It refutes all three: `BurnsLynch` in 50 s,
-  `LamportOneBit` in 67 s and `Dijkstra` in 78 s. So it refutes 4 of the 4 false properties.
+  `LamportOneBit` in 67 s and `Dijkstra` in 78 s.
 - It tries only small numbers as arguments. So it can take a thread for blocked that needs a larger one. Lean rejects such a run.
 
 How the models were made:
