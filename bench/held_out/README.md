@@ -44,7 +44,7 @@ chosen and written before the search ran on any of them.
   checks it. It needs the front place, the number of places taken from there on, and a counting rule (`all_of_filled`): when threads below
   `n` fill all `n` places, no thread below `n` is idle.
 - All ten properties hold with 3 threads. A program that shares no code with **formal** checked that. It cut `Bakery` at 20,000 states.
-- Each result is one `formal check` with an empty cache, on the same laptop. Two runs went side by side.
+- Each result is one `formal check` with an empty cache and no proof file, on the same laptop. Two runs went side by side.
 - Claude wrote the models. `KState` follows the description in Appendix C of the paper by Lotan, Elad, Padon and Shoham. `Arbiter` has no
   source.
 - Four more models of that appendix cannot be written in the form that the search reads: `LeaderRing`, `ReorderingQueue`, `Ackermann` and

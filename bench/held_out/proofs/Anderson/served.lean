@@ -60,13 +60,6 @@ noncomputable def bit (p : Prop) : Nat := if p then 1 else 0
 theorem bit_lt {a b : Prop} : bit a < bit b ↔ ¬ a ∧ b := by
   unfold bit; by_cases a <;> by_cases b <;> simp_all
 
-theorem bit_eq {a b : Prop} : bit a = bit b ↔ (a ↔ b) := by
-  unfold bit; by_cases a <;> by_cases b <;> simp_all
-
-theorem lex_lt {β γ : Type} {l : β → β → Prop} {m : γ → γ → Prop} {a c : β} {b d : γ} :
-    Prod.Lex l m (a, b) (c, d) ↔ l a c ∨ a = c ∧ m b d := by
-  simp [Prod.lex_def]
-
 open Classical in
 noncomputable def atHelper (c : Nat → Prop) (f : Nat → Nat) : Nat :=
   if h : ∃ u, c u then f (Classical.choose h) else 0
@@ -101,7 +94,6 @@ def busy (s : State) (u : Nat) : Prop := s.pc u ≠ .idle
 def at_ (n k i : Nat) : Nat := if k + i < n then k + i else k + i - n
 
 structure Inv (s : State) (k m : Nat) : Prop where
-  size : 0 < s.n
   front : k < s.n
   most : m ≤ s.n
   next : s.next = at_ s.n k m
@@ -113,7 +105,7 @@ structure Inv (s : State) (k m : Nat) : Prop where
     (s.may k ≠ 1 ∧ ∃ c, s.pc c = .critical ∧ s.slot c = k ∧ ∀ u, s.pc u = .critical → u = c)
   others : ∀ j, j ≠ k → s.may j ≠ 1
 
-theorem at_inj {n k i j : Nat} (_ : k < n) (hi : i < n) (hj : j < n) (e : at_ n k i = at_ n k j) :
+theorem at_inj {n k i j : Nat} (hi : i < n) (hj : j < n) (e : at_ n k i = at_ n k j) :
     i = j := by unfold at_ at e; split at e <;> split at e <;> omega
 
 theorem room {s : State} {k m i : Nat} (h : Inv s k m) (hi : i < s.n) (idle : s.pc i = .idle) :
@@ -137,12 +129,11 @@ theorem asks {s : State} {k m i : Nat} (h : Inv s k m) (hi : i < s.n) (idle : s.
     intro u b e
     obtain ⟨j, hj, ej⟩ := h.only u b
     rw [e, h.next] at ej
-    have := at_inj hk hm (by omega) ej
+    have := at_inj hm (by omega) ej
     omega
   have hn := h.next
   simp only [step, hi, idle, and_self, ite_true]
   constructor <;> simp only [busy] at *
-  · exact h.size
   · exact hk
   · omega
   · rw [hn]; unfold at_; split <;> split <;> (try split) <;> omega
@@ -166,24 +157,22 @@ theorem asks {s : State} {k m i : Nat} (h : Inv s k m) (hi : i < s.n) (idle : s.
 theorem enters {s : State} {k m i : Nat} (h : Inv s k m) (hi : i < s.n) (w : s.pc i = .waiting)
     (o : s.may (s.slot i) = 1) : Inv (step s (.enter i)) k m := by
   have at_k : s.slot i = k := Classical.byContradiction fun ne => h.others _ ne o
-  obtain ⟨a, b, c, d, e, f, g, x, y, z⟩ := h
+  obtain ⟨b, c, d, e, f, g, x, y, z⟩ := h
   simp only [step, hi, w, o, and_self, ite_true]
   constructor <;> simp only [busy] at * <;> try assumption
   all_goals grind
 
 theorem leaves {s : State} {k m i : Nat} (h : Inv s k m) (hi : i < s.n) (w : s.pc i = .critical) :
-    Inv (step s (.leave i)) (if k + 1 = s.n then 0 else k + 1) (m - 1) ∧ 0 < m := by
+    Inv (step s (.leave i)) (if k + 1 = s.n then 0 else k + 1) (m - 1) := by
   have hk := h.front
   have at_k : s.slot i = k := by have := h.first; grind
   have pos : 0 < m := by obtain ⟨j, hj, _⟩ := h.only i (by simp [busy, w]); omega
-  refine ⟨?_, pos⟩
   have hm := h.most
   have shift : ∀ j, at_ s.n (if k + 1 = s.n then 0 else k + 1) j = at_ s.n k (j + 1) ∨ s.n ≤ j := by
     intro j; unfold at_; split <;> split <;> (try split) <;> omega
   have zero : at_ s.n k 0 = k := by unfold at_; simp [hk]
   simp only [step, hi, w, and_self, ite_true, at_k]
   constructor <;> simp only [busy] at *
-  · exact h.size
   · split <;> omega
   · omega
   · have t := shift (m - 1)
@@ -197,7 +186,7 @@ theorem leaves {s : State} {k m i : Nat} (h : Inv s k m) (hi : i < s.n) (w : s.p
     have := shift j
     have ne : u ≠ i := by
       intro same; subst same
-      have := at_inj hk (by omega) (by omega) (zero.trans (at_k.symm.trans e)); omega
+      have := at_inj (by omega) (by omega) (zero.trans (at_k.symm.trans e)); omega
     exact ⟨u, by simpa [ne, busy] using b, by grind⟩
   · intro u b
     have ne : u ≠ i := by intro same; simp [same] at b
@@ -240,7 +229,7 @@ theorem reached {n : Nat} (hn : 0 < n) : ∀ s, Temporal.Reachable (begun n) ste
       · simp only [step, if_neg g]; exact ⟨size, k, m, h⟩
     | leave i =>
       by_cases g : i < s.n ∧ s.pc i = .critical
-      · exact ⟨by simp only [step]; split <;> exact size, _, _, (leaves h g.1 g.2).1⟩
+      · exact ⟨by simp only [step]; split <;> exact size, _, _, leaves h g.1 g.2⟩
       · simp only [step, if_neg g]; exact ⟨size, k, m, h⟩
 
 /-- The front place: the open one, or the one of the thread inside. -/
@@ -249,7 +238,6 @@ def front (s : State) (k : Nat) : Prop := s.may k = 1 ∨ ∃ u, s.pc u = .criti
 theorem front_eq {s : State} {k m j : Nat} (h : Inv s k m) (f : front s j) : j = k := by
   have := h.first; have := h.others; unfold front at f; grind
 
-open Classical in
 noncomputable def rank (t : Nat) (s : State) : Nat × Nat :=
   (Temporal.atHelper (front s) (fun k => far s.n k (s.slot t)),
     Temporal.bit (¬ ∃ u, s.pc u = .critical))
@@ -276,7 +264,7 @@ theorem goes {s : State} {k m t : Nat} (h : Inv s k m) (a : Action) (hp : s.pc t
   have bt : busy s t := by simp [busy, hp]
   cases a with
   | start j =>
-    have : s.n ≠ 0 := by have := h.size; omega
+    have : s.n ≠ 0 := by have := h.front; omega
     simp only [step, if_neg this]; exact ⟨hp, .inr (by simp)⟩
   | ask i =>
     by_cases g : i < s.n ∧ s.pc i = .idle
@@ -310,7 +298,7 @@ theorem goes {s : State} {k m t : Nat} (h : Inv s k m) (a : Action) (hp : s.pc t
     · simp only [step, if_neg g]; exact ⟨hp, .inr (by simp)⟩
   | leave i =>
     by_cases g : i < s.n ∧ s.pc i = .critical
-    · have next := (leaves h g.1 g.2).1
+    · have next := leaves h g.1 g.2
       have ne : t ≠ i := by intro e; simp [e, g.2] at hp
       refine ⟨by simp [step, g, ne, hp], .inl ?_⟩
       have at_k : s.slot i = k := by have := h.first; grind
@@ -330,10 +318,9 @@ theorem _root_.Anderson.served.holds : Anderson.served := by
   intro n t ht
   have hn : 0 < n := Nat.zero_lt_of_lt ht
   refine Temporal.leadsTo_of_helper (inv := Temporal.Reachable (begun n) step) (less := less)
-    (Prod.lex ⟨_, Nat.lt_wfRel.wf⟩ ⟨_, Nat.lt_wfRel.wf⟩).wf (fun u => moves u) (· < n)
+    (Prod.lex ⟨_, Nat.lt_wfRel.wf⟩ ⟨_, Nat.lt_wfRel.wf⟩).wf moves (· < n)
     (fun run hr => hr)
-    (by obtain ⟨run, h⟩ := @Temporal.strong_possible State Action ⟨.ask 0⟩ (begun n) step
-          (fun u => moves u)
+    (by obtain ⟨run, h⟩ := @Temporal.strong_possible State Action ⟨.ask 0⟩ (begun n) step moves
         exact ⟨run, fun u _ => Temporal.weak_of_strong (h u)⟩)
     (fun _ r => r) (rank t) (fun s u => busy s u ∧ front s (s.slot u)) ?_ ?_ ?_ ?_ ?_
   · intro s r hp _

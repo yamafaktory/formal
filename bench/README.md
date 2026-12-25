@@ -298,9 +298,9 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 
 [`ic3syn/`](ic3syn/README.md) holds models of 29 distributed protocols, and says which ones **formal** proves alone.
 
-## Three models chosen before any run
+## Models chosen before any run
 
-[`held_out/`](held_out/README.md) holds three models that were chosen before any run, to test a change of the learner on them.
+[`held_out/`](held_out/README.md) holds eight models that were chosen before any run, to test a change of the learner or of the search for a measure on them.
 
 ## The script's own tests
 
