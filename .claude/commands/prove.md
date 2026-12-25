@@ -18,7 +18,8 @@ what to aim at, and what not to break.
 
 formal's own properties live in Lean specs: `spec/` holds one spec per module, named after
 it, with the proofs in `proofs/<Namespace>/`. Read the spec of your module before you write
-a property, and do not restate one. See `AGENTS.md` §"Specs".
+a property, and do not restate one. See `AGENTS.md` §"Specs", and the
+documents it names.
 
 ## Running it
 
