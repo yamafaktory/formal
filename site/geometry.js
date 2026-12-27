@@ -3,6 +3,7 @@ import { hilbert3D } from "three/addons/utils/GeometryUtils.js";
 
 const TAUPE = new THREE.Color("#a29587");
 const OLIVE = new THREE.Color("#846c5b");
+const PLUM = new THREE.Color("#8e5572");
 const TAU = Math.PI * 2;
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -53,11 +54,11 @@ function segments(values, color, opacity) {
 function dot(r = 0.03) {
   return new THREE.Mesh(
     new THREE.CircleGeometry(r, 24),
-    new THREE.MeshBasicMaterial({ color: OLIVE, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ color: PLUM, side: THREE.DoubleSide }),
   );
 }
 
-function trail(group, color = OLIVE, opacity = 1) {
+function trail(group, color = PLUM, opacity = 1) {
   const geometry = new THREE.BufferGeometry();
   group.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity })));
   return (points) => {

@@ -95,7 +95,7 @@ fn the_specs_compare_these_functions() {
         ("Verifier.isWhitespace", "core char::is_whitespace"),
         (
             "Verifier.replaceProofOn",
-            "rust/formal-lean/src/verifier.rs replace_proof",
+            "rust/formal-lean/src/verifier/tactics.rs replace_proof",
         ),
     ];
 

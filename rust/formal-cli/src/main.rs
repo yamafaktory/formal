@@ -25,6 +25,10 @@ use formal_lean::{
         Endpoint,
         Server,
     },
+    run::{
+        DOPPIO_URL,
+        Doppio,
+    },
     sandbox::Sandbox,
     toolchain::Toolchain,
 };
@@ -70,6 +74,11 @@ enum Action {
     Setup {
         #[arg(long, help = "Also download Mathlib, which takes several GB")]
         mathlib: bool,
+        #[arg(
+            long,
+            help = "Also download Doppio, one more kernel that replays each proof (Linux on x86-64)"
+        )]
+        doppio: bool,
     },
 
     /// Record a Lean spec as approved, in a lock file next to it.
@@ -219,11 +228,17 @@ fn cmd_serve(env: &Env, host: Option<String>, port: Option<u16>, background: boo
     }
 }
 
-fn cmd_setup(env: &Env, mathlib: bool) -> ExitCode {
+fn cmd_setup(env: &Env, mathlib: bool, doppio: bool) -> ExitCode {
+    if doppio && !Doppio::RUNS_HERE {
+        eprintln!("formal: Doppio runs only on Linux on x86-64");
+        return ExitCode::from(FAILED);
+    }
     let paths = Paths::resolve(env);
     let toolchain = Toolchain::resolve(env);
     let sandbox = Sandbox::resolve(env, &paths, &toolchain);
-    if setup::install(&paths, &toolchain, &sandbox, mathlib, &setup::Console) {
+    if setup::install(&paths, &toolchain, &sandbox, mathlib, &setup::Console)
+        && (!doppio || setup::install_doppio(&paths, DOPPIO_URL, &setup::Console))
+    {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(FAILED)
@@ -262,7 +277,7 @@ fn main() -> ExitCode {
             port,
             background,
         } => cmd_serve(&env, host, port, background),
-        Action::Setup { mathlib } => cmd_setup(&env, mathlib),
+        Action::Setup { mathlib, doppio } => cmd_setup(&env, mathlib, doppio),
         Action::Approve { spec } => approve::run(&spec),
         Action::Check {
             spec,

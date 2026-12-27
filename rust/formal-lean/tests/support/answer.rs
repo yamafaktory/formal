@@ -24,7 +24,7 @@ pub(crate) fn answer(code: &str, input: &Value) -> Value {
     match code {
         "rust/formal-core/src/pystr.rs is_space" => json!(pystr::is_space(character(input))),
         "core char::is_whitespace" => json!(character(input).is_whitespace()),
-        "rust/formal-lean/src/verifier.rs replace_proof" => {
+        "rust/formal-lean/src/verifier/tactics.rs replace_proof" => {
             let pair = input
                 .as_array()
                 .expect("an input of replace_proof is a pair");

@@ -125,6 +125,103 @@ fn the_lean_project_is_readable() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("leanprover"));
 }
 
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn answers_of_the_kernel(calls: &[(&str, libc::c_long, &[libc::c_long])]) -> Option<Vec<String>> {
+    let calls: Vec<String> = calls
+        .iter()
+        .map(|(name, number, args)| format!("({name:?}, {number}, {args:?})"))
+        .collect();
+    let script = format!(
+        "import ctypes, errno\n\
+         syscall = ctypes.CDLL(None, use_errno=True).syscall\n\
+         for name, number, args in [{}]:\n    \
+             ctypes.set_errno(0)\n    \
+             found = syscall(ctypes.c_long(number), *map(ctypes.c_long, args))\n    \
+             code = ctypes.get_errno()\n    \
+             print(name, errno.errorcode[code] if found == -1 else 'done')\n",
+        calls.join(", ")
+    );
+    let output = confined(&["python3", "-c", &script])?;
+    assert!(output.status.success(), "{output:?}");
+    let lines = String::from_utf8(output.stdout).expect("the answers are text");
+    Some(lines.lines().map(str::to_string).collect())
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn the_filter_refuses_the_calls_that_reach_deep_into_the_kernel() {
+    let user = libc::c_long::from(libc::CLONE_NEWUSER);
+    let child = libc::c_long::from(libc::SIGCHLD);
+    if !python_runs_confined() {
+        assert!(
+            Confiner::find(&Env::process()).is_none(),
+            "python3 does not start confined"
+        );
+        return;
+    }
+    let Some(found) = answers_of_the_kernel(&[
+        ("io_uring_setup", libc::SYS_io_uring_setup, &[1, 0]),
+        ("unshare", libc::SYS_unshare, &[user]),
+        ("clone", libc::SYS_clone, &[user | child, 0, 0, 0, 0]),
+        ("clone3", libc::SYS_clone3, &[0, 0]),
+        ("keyctl", libc::SYS_keyctl, &[0, -3, 0]),
+        ("open_tree_attr", 467, &[-1, 0, 0, 0, 0]),
+        ("alg", libc::SYS_socket, &[38, 5, 0]),
+        ("packet", libc::SYS_socket, &[17, 3, 0]),
+        ("a pair", libc::SYS_socketpair, &[17, 3, 0, 0]),
+    ]) else {
+        return;
+    };
+    assert_eq!(
+        found,
+        [
+            "io_uring_setup ENOSYS",
+            "unshare EPERM",
+            "clone EPERM",
+            "clone3 ENOSYS",
+            "keyctl EPERM",
+            "open_tree_attr EPERM",
+            "alg EAFNOSUPPORT",
+            "packet EAFNOSUPPORT",
+            "a pair EAFNOSUPPORT",
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_filter_lets_a_program_start_threads_processes_and_sockets() {
+    if !python_runs_confined() {
+        assert!(
+            Confiner::find(&Env::process()).is_none(),
+            "python3 does not start confined"
+        );
+        return;
+    }
+    let script = "import os, socket, subprocess, sys, threading\n\
+                  thread = threading.Thread(target=print, args=('thread',), kwargs={'flush': True})\n\
+                  thread.start(); thread.join()\n\
+                  subprocess.run(['echo', 'process'], check=True)\n\
+                  for family in (socket.AF_UNIX, socket.AF_INET, socket.AF_INET6):\n    \
+                      socket.socket(family, socket.SOCK_STREAM).close()\n\
+                  print('sockets', sorted(int(fd) for fd in os.listdir('/proc/self/fd'))[:3])\n\
+                  print('filter', os.path.exists('/proc/self/fd/3') and os.readlink('/proc/self/fd/3'))\n";
+    let Some(output) = confined(&["python3", "-c", script]) else {
+        return;
+    };
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "thread\nprocess\nsockets [0, 1, 2]\nfilter False\n"
+    );
+}
+
 /// The probes a confined process could make, or nothing when there is no confiner.
 ///
 /// Each probe that exists on the host afterwards is removed, so that a failure leaves nothing.

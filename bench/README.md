@@ -287,7 +287,7 @@ third time on about half of them, because the account reached its usage limit.
 
 ## Protocols of TLAPS-Bench
 
-`protocols.py` measures what formal proves about ten TLA+ specifications, about
+`protocols.py` measures what formal proves about ten TLA+ specifications, about seven more small ones, about
 the full Raft of etcd and of HashiCorp, about the TLB shootdown of Ivy and about the hash table of TLC, alone and with
 an agent.
 [`protocols/README.md`](protocols/README.md) holds the results and the commands. `protocols_raft_tlc.py`
@@ -298,6 +298,19 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 
 [`ic3syn/`](ic3syn/README.md) holds models of 29 distributed protocols, and says which ones **formal** proves alone.
 
+## Models chosen before any run
+
+[`held_out/`](held_out/README.md) holds twenty models that were chosen before any run, to test a change of the learner or of the search for a measure on them.
+
+## The page of all proofs
+
+[`docs/proofs.md`](../docs/proofs.md) lists the proof of each published model. This command checks all models again. It writes the record
+`proofs.json`, the page and the table of the website. `--only <Model>` checks one model, and `--page` checks none:
+
+```sh
+uv run bench/proofs.py --jobs 3
+```
+
 ## formal on slean
 
 [`slean.md`](slean.md) compares **formal** on Lean with **formal** on slean, a Lean toolchain written in Rust.
@@ -305,5 +318,5 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 ## The script's own tests
 
 ```sh
-uv run --with pytest pytest bench/test_bench.py bench/test_translate.py
+uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py bench/test_proofs.py
 ```

@@ -6,6 +6,11 @@
 
 pub mod audit;
 pub mod env;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod filter;
 pub mod lanes;
 pub mod logger;
 pub mod paths;

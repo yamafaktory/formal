@@ -18,7 +18,8 @@ what to aim at, and what not to break.
 
 formal's own properties live in Lean specs: `spec/` holds one spec per module, named after
 it, with the proofs in `proofs/<Namespace>/`. Read the spec of your module before you write
-a property, and do not restate one. See `AGENTS.md` §"Specs".
+a property, and do not restate one. See `AGENTS.md` §"Specs", and the
+documents it names.
 
 ## Running it
 
@@ -55,8 +56,8 @@ Pure, total, no I/O. Every module below has a spec, so a new property goes into 
 - `rust/formal-core/src/proof_cache.rs` — `spec/ProofCache.lean`
 - `rust/formal-core/src/hints.rs` — `spec/Hints.lean`
 - `rust/formal-core/src/specs.rs` — `spec/Specs.lean`
-- `rust/formal-lean/src/run.rs` — `spec/Run.lean`
-- `rust/formal-lean/src/verifier.rs` — `spec/Verifier.lean`
+- `rust/formal-lean/src/run/verdict.rs` — `spec/Run.lean`
+- `rust/formal-lean/src/verifier/` — `spec/Verifier.lean`
 
 A pure function in a module without a spec gets a new spec, `spec/<Module>.lean`.
 
@@ -73,7 +74,7 @@ filesystem; the sandbox; the server wiring. Not pure, not provable, not the poin
   `<name>.inputs`, and a row in the `answer` table of `formal-lean/tests/spec.rs`.
 - Write each property as `def <function>_<claim> : Prop` in the spec. Save its proof as
   `proofs/<Namespace>/<function>_<claim>.lean`, declaring
-  `theorem <Namespace>.<function>_<claim>.holds`. `formal-service/tests/spec_sessions.rs`
+  `theorem <Namespace>.<function>_<claim>.holds`. `formal-service/tests/spec_sessions/`
   checks every one. A spec uses core Lean only.
 - **Do not touch the four judging files**: `tests/conformance/golden/responses.json`,
   `tests/fixtures/cache_keys.toml`, `tests/fixtures/hint_corpus.toml`,

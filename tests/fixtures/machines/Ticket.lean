@@ -1,3 +1,5 @@
+import Formal.Temporal
+
 namespace Ticket
 
 abbrev Thread := Nat
@@ -45,5 +47,13 @@ def step (s : State) : Action → State
 
 def mutual_exclusion (s : State) : Prop :=
   ∀ t u, s.pc t = .critical → s.pc u = .critical → t = u
+
+def moves (t : Thread) (a : Action) : Prop := a = .take t ∨ a = .enter t ∨ a = .leave t
+
+def non_starvation : Prop :=
+  ∀ n t, t < n →
+    Temporal.leadsTo (begun n) step
+      (fun run => ∀ u, u < n → Temporal.weak (begun n) step (moves u) run)
+      (fun s => s.pc t = .waiting) (fun s => s.pc t = .critical)
 
 end Ticket

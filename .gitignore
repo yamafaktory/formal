@@ -2,6 +2,7 @@
 results/
 server.log
 server.pid
+/doppio
 
 __pycache__/
 rust/target/
@@ -9,5 +10,6 @@ lean_project/.lake/
 lean_project/.formal_audit/
 lean_project/.formal_native/
 lean_project/Verify/*.lean
+lean_project/Verify/*.ndjson
 lean_project/Verify/*.export
 lean_project/Scratch_*.lean

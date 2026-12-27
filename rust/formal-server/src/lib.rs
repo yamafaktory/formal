@@ -462,8 +462,7 @@ async fn open_session(
                     }
                     CompareError::Rejected(error) => {
                         let text = std::fs::read_to_string(expanduser(&path))
-                            .map(|text| blank_comments(&text))
-                            .unwrap_or_default();
+                            .map_or_default(|text| blank_comments(&text));
                         let place = std::path::Path::new(&path);
                         ApiError::bad_request(rejection(&error, &source, &text, place))
                     }

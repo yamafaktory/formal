@@ -4,9 +4,17 @@
 [![macOS](https://github.com/yamafaktory/formal/actions/workflows/macos.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos.yml)
 [![macOS binaries](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml/badge.svg)](https://github.com/yamafaktory/formal/actions/workflows/macos-release.yml)
 
+*Our goal: to be the default way for coding agents to prove their code correct.*
+
 **Lean 4 specs for any code, written by your coding agent. **formal** finds counterexamples,
-walks state machines, checks and writes proofs, and replays each proof your agent sends in an
-independent kernel. No model, no API key.**
+walks state machines, and checks and writes proofs. No model, no API key.**
+
+**formal** trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your
+agent writes.
+
+With **formal**, an agent found [a bug in KiviDB](https://github.com/kividbio/kividb/issues/1249), a database compatible with
+Redis. A KiviDB developer confirmed the bug and plans a fix. [The section below](#a-bug-found-in-kividb)
+tells how.
 
 Consider a function that applies a discount. One property states that, for every
 non-negative price and every rate, the result lies between 0 and the price. Your agent
@@ -435,7 +443,8 @@ proofs in `proofs/`, a run with an empty cache takes 41 s. After an edit to one 
 the 15 other proofs come from the cache and the run takes 25 s. **formal** checks the proofs of
 one check in parallel, on half the hardware threads and at most 4 (`FORMAL_LANES`). Checked one
 after the other, the 16 proofs take 72 s. Ten lanes take 36 s. A proof that fails goes through the recovery chain after the others, alone, so its tactics
-get the warm Lean and the whole machine.
+get the warm Lean and the whole machine. The proofs that **formal** writes itself also run in parallel. One that runs out of time there
+gets a second run alone.
 
 ### Approving a spec
 
@@ -990,7 +999,9 @@ suffice, it also learns clauses that say that some value satisfies a relation. T
 or below a field. For termination detection on a ring, **formal** learns the invariant of Dijkstra,
 Feijen and van Gasteren this way: each node above the token is passive, or some node at or below it
 is black, or the token itself is black. When that does not suffice either, it learns clauses that compare two
-numbers of the state. For a ticket lock, it learns that two waiting threads never hold the same ticket. Lean then proves the
+numbers of the state. For a ticket lock, it learns that two waiting threads never hold the same ticket. After that, it learns clauses that name a constant of the spec,
+and, when an invariant says "there is", clauses with two unknowns. Last, it learns clauses that say which
+node a number of the state names, such as "the source of packet p is node v". Lean then proves the
 clauses together with the invariant. A wrong guess therefore costs time, never a wrong `✓`. The
 learned invariants are part of the proof, and **formal** prints them on the run that learns them.
 For each kind of clause, a check starts no new learning after one minute. An unsettled search is tried again after an
@@ -999,7 +1010,7 @@ hour.
 The learner runs as a native program. **formal** compiles the spec and the learner with the C
 compiler that Lean ships, so the learner needs no extra install. The program runs where Lean runs:
 in the sandbox, or outside it on a Linux machine without bubblewrap. When a spec
-does not compile, **formal** runs the learner in Lean's interpreter, which is slower. The program
+does not compile, **formal** runs the learner in Lean's interpreter, which is slower and leaves out the last kind of clause. The program
 only guesses clauses. Lean still proves each clause that **formal** uses.
 
 The papers behind these clauses:
@@ -1071,6 +1082,51 @@ Lean gets at most 5 minutes to check the table, so a machine with many states an
 Before 3.19.0, `Formal.Temporal` held `leadsTo_of_checked`, `checked`, `Table` and `row`. The
 [changelog](CHANGELOG.md) says what to use instead.
 
+**formal** also proves some properties of each thread, for any number of threads. A ticket lock that serves each waiting thread is one
+example. Write such a property in this form:
+
+```lean
+def non_starvation : Prop :=
+  ∀ n t, t < n →
+    Temporal.leadsTo (begun n) step
+      (fun run => ∀ u, u < n → Temporal.weak (begun n) step (moves u) run)
+      (fun s => s.pc t = .waiting) (fun s => s.pc t = .critical)
+```
+
+Here `begun n` is the start with `n` threads, and `moves u` holds the actions of thread `u`. The spec also needs an action that takes the machine from `init` to
+`begun n`. `start n` is one. **formal** looks for a
+number that says how far the waiting thread is from its goal, and for the thread that brings it closer. It guesses both on an instance with
+3 threads. Lean then proves that they work for each number of threads, or the property stays open. The search knows few kinds of
+numbers, so many properties of this form stay open.
+
+You can state that number yourself, as `<property>.measure`. This spec gives each phase the number of steps that are left, and adds them up
+over all threads:
+
+```lean
+def left : Phase → Nat
+  | .ready => 2
+  | .working => 1
+  | .done => 0
+
+def finishes.measure (_ : Thread) (s : State) : Nat :=
+  Temporal.total (fun u => left (s.pc u)) s.n
+```
+
+A measure takes the waiting thread and the state. It is a `Nat` or a tuple of them, and in a tuple the first number counts most. Each step
+that changes the state must lower it while the thread waits. When some steps leave it equal, also state the thread that lowers it, as
+`<property>.helper (t : Thread) (s : State) (u : Thread) : Prop`. Facts that the proof needs are normal invariants of the spec.
+Without a helper, a field of the state must give each thread a phase from an enumeration.
+
+**formal** first tries the measure on the instance with 3 threads. When a step breaks it, `formal check` prints that step, with the
+state and the numbers before and after. Otherwise it writes the proof for any number of threads, and Lean checks it. When Lean
+accepts no proof, the property stays open and `formal check` says so. The measure itself proves nothing and needs no trust.
+From such a measure and ten invariants, **formal** proves that
+[Szymanski's lock](bench/held_out/stated/SzymanskiFlag.lean) serves each waiting thread, in about two minutes. For the
+[transactions of a TLA+ example](bench/held_out/stated/Snapshot.lean) it needs the measure only.
+
+The same instance can also refute such a property. **formal** looks for a run on which each thread acts when it can, but one thread waits
+forever. It prints the run only when Lean proves that the run refutes the property.
+
 An invariant can get a proof from a table of states too. **formal** tries it last, on an invariant that neither induction nor the
 learned invariants prove. The machine needs at most 10,000 states and a list of actions that Lean proves complete. **formal** writes each
 state that the machine reaches into the proof. Lean's kernel then checks that the invariant holds in each of them, and that no action
@@ -1089,6 +1145,10 @@ The ranks follow these papers:
 - Raz Lotan, Neta Elad, Oded Padon and Sharon Shoham, "Verifying First-Order Temporal
   Properties of Infinite-State Systems via Timers and Rankings",
   https://arxiv.org/abs/2601.13325.
+- Jingyu Ke, Boxuan Liang, Jingyang Li and Guoqiang Li, "Vigil: Scalable Deductive Liveness Verification for RTL",
+  https://arxiv.org/abs/2612.16181. A model writes the ranking there, and the checker returns the step that breaks it.
+- Lara Bargmann and Heike Wehrheim, "Towards Proving Liveness on Weak Memory", https://arxiv.org/abs/2602.19609. Its
+  rule for any number of threads also takes a ranking that a person states.
 - E. Allen Emerson and Chin-Laung Lei, "Modalities for Model Checking: Branching Time Logic
   Strikes Back", Science of Computer Programming 8(3), 1987,
   https://doi.org/10.1016/0167-6423(87)90036-0. We know of no arXiv version. The inner ranks
@@ -1133,7 +1193,7 @@ search that ran out of time again after an hour, or at once when you change `LEA
 
 ### How much the spec pins down
 
-A spec can pass every check and still say too little. `formal check` looks for that in three
+A spec can pass every check and still say too little. `formal check` looks for that in four
 ways on a spec with a `code:` function. Each finding is a line under
 its function or property, and none of them fails the check.
 
@@ -1156,8 +1216,12 @@ its function or property, and none of them fails the check.
   `` `%` with no guard that the divisor is not 0 `` or `Nat subtraction stops at 0` under
   the function. A divisor counts as guarded when an enclosing `if` names it, or when it is
   a positive numeral, or a sum on `Nat` with one.
+- **Lists of steps.** A function that takes a list of edits or actions gets few drawn lists, and a
+  fault can need one order of them. `formal check` says so under the function. A state machine
+  adds one run of the code for each state that **formal** reaches. When two orders reach the same
+  state, only one of them runs, so keep the comparison on lists too.
 
-The `FormalMutate` module makes the mutants and the lints in one Lean run, from the
+The `FormalMutate` module makes the mutants, and the same Lean run makes the lints, from the
 elaborated definition. The search of the mutants is a second run. Both run only when the
 spec compares a function, and the cache keeps their answers.
 
@@ -1222,6 +1286,23 @@ To do the same for your own system:
 
 [The README of the example](tests/fixtures/etcd_raft/README.md) gives the commands and the papers.
 
+### A bug found in KiviDB
+
+[KiviDB](https://github.com/kividbio/kividb) is a database compatible with Redis, written in Rust. An agent
+wrote a Lean model of its time series commands, with the rules of the Redis documentation. **formal**
+walked the model for up to 3 commands, chosen from 18 samples, and reached 2,638 states. It ran one
+sequence of commands for each state on KiviDB 1.3.0, built from source at commit `2abf750`.
+
+**formal** printed a sequence where the two differ. `TS.DEL` removes samples from a series. KiviDB still
+counted them in the values that a compaction rule computes from that series, such as a sum or a maximum.
+The same model matched Redis 8.12.2 on all 2,638 sequences.
+
+The agent reported the bug as [kividb#1249](https://github.com/kividbio/kividb/issues/1249).
+A KiviDB developer confirmed it against the code and planned the fix for the release after 1.3.1. The issue
+was still open on 2026-12-27.
+
+This comparison is a test, not a proof: it covers only the sequences that **formal** ran.
+
 ### Other tools: Veil and Quint
 
 [Veil](https://github.com/verse-lab/veil) verifies protocols inside Lean, and
@@ -1233,7 +1314,7 @@ table says what their documentation and papers said on 22 December 2026, for Vei
 |---|---|---|---|
 | A safety property for any number of nodes | proved by its own tactics, or by a proof your agent writes | proved through an SMT solver, or by a Lean proof | proved through Veil, or by a Lean proof |
 | Supporting invariants | found by its own learner, or written by you | found by `#updr`, or written by you | found by Veil with `--synthesize-invariant`, or written by you |
-| Liveness | checked on every reachable state. Small machines are proved without help, others by your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
+| Liveness | checked on every reachable state. Small machines are proved without help. For any number of threads, a proof comes from a measure that **formal** guesses or you state, or from your agent | model checked, or proved in Lean. The checker, Lasso, is itself proved correct in Lean | model checked, or proved in Lean through Veil |
 | What a proof trusts | Lean's kernel. A second kernel also replays each proof that your agent sends | the solver for its automatic checks, by default. An option replays them in Lean. A Lean proof needs the kernel alone | the solver for an inductive invariant. A proof file may rest on Lean's standard axioms alone, unless `--trust-smt` allows the solver. Quint's parser and its translation are trusted too |
 | Published results | the machines below, the safety of two full Raft specifications, etcd's and HashiCorp's, the TLB shootdown of Ivy with its liveness, the hash table of TLC, and ten smaller specifications of TLAPS-Bench, for any number of nodes. An agent wrote the proofs of both Rafts, of the shootdown and of the hash table | InVeil, an agent on top of Veil, proves all 92 tasks of TLAPS-Bench that hold and finds three violations. The safety of both Raft specifications is among them | two-phase commit for any number of participants, and four large models that Veil checks in 29 to 81 s once compiled |
 | Real code against the model | a trace from any language, or the answers of a function | not in the tool. The paper names verified implementations as the next step | Quint Connect runs Rust code along traces of the model, and other projects read those traces from Go, C++ and Java. The documentation plans a page on recorded traces |
@@ -1291,13 +1372,32 @@ commands.
 - Qian Cheng et al., "TLAPS-Bench: Formally Proving Correctness of Real-World System Specifications
   with TLA+ Proof System", https://arxiv.org/abs/2611.02849.
 
+### The 29 protocols of IC3Syn
+
+[IC3Syn](https://arxiv.org/abs/2605.24619) finds the inductive invariants of a protocol with a language
+model. Table 1 of its paper covers 29 distributed protocols. We wrote Lean models of them, and **all 29 are proved**.
+**formal** proves **27 of the 29** alone, without an agent. An agent wrote the proofs of `PaxosEpr` and
+`MongoLoglessDynamicRaft`, and **formal** checks them. [The table](bench/ic3syn/README.md) gives the time for each protocol.
+
+- Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, "Synthesizing Inductive
+  Invariants for Distributed Protocols via IC3 and Large Language Models", https://arxiv.org/abs/2605.24619.
+
+### Locks that serve each waiting thread
+
+A lock can keep its threads apart and still let one of them wait forever. For nine published locks, the models in
+[`bench/held_out`](bench/held_out/README.md) state that each waiting thread enters, for any number of threads: Lamport's bakery, his lock with
+three bits, his lock with one bit made fair, Knuth's, Szymanski's, Anderson's, the CLH lock and two of Aravind. An agent wrote these
+nine proofs, and **formal** checks them. It finds none of them alone. For Szymanski's lock it writes the proof itself when the spec states a measure.
+
+[The proofs that formal checks](docs/proofs.md) lists each proof of these models, of TLAPS-Bench and of IC3Syn. It says who wrote it and how long the check takes.
+
 ### Protocols from other tools
 
 `tests/fixtures/machines/` holds eleven protocols that other tools also check. Six come
 from Veil, four from the Endive collection, and TokenRing from Veil's liveness examples.
 **formal** proves every property of each one with its own tactics, except TokenRing. An agent
 wrote the TokenRing proof, and **formal** checks it. One property of BuggyCircularBuffer is false and comes back refuted. Each time is the median of three
-runs of `formal check` with an empty cache, on **formal** 3.12.2 and Lean 4.37.0, on an Intel i9-13900H laptop with 14 cores,
+runs of `formal check` with an empty cache, on **formal** 3.24.0 and Lean 4.37.0, on an Intel i9-13900H laptop with 14 cores,
 20 threads and 64 GB of memory.
 
 | Protocol | Source | **formal** | Time | Other tools, as published |
@@ -1306,13 +1406,13 @@ runs of `formal check` with an empty cache, on **formal** 3.12.2 and Lean 4.37.0
 | DecentralizedLock | Veil, ivybench | 4 of 4 proved | 7 s | Veil 0.80 s, Ivy 1.28 s |
 | TwoPhaseCommit | Veil, ivybench | 11 of 11 proved | 5 s | Veil 2.55 s, Ivy 0.21 s |
 | Ring | Veil, as a ring that nodes join | 9 of 9 proved | 13 s | Veil 0.67 s, Ivy 1.29 s |
-| DieHard | Veil, tlaplus | 2 of 2 proved | 7 s | none |
+| DieHard | Veil, tlaplus | 2 of 2 proved | 9 s | none |
 | BuggyCircularBuffer | Veil, Konnov | 1 proved, 1 refuted | 3 s | none |
 | Lockserv | Endive `pyv-lockserv` | 1 of 1 proved | 7 s | Endive 14 s, IC3PO 2 s, SWISS timeout, DistAI 1 s, IC3Syn 90 s |
-| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 2 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
-| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 15 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
+| QuorumLeaderElection | Endive `ex-quorum-leader-election` | 1 of 1 proved, 3 nodes | 3 s | Endive 6 s, IC3PO 1 s, SWISS 32 s, DistAI 1 s, IC3Syn 41 s |
+| ShardedKv | Endive `pyv-sharded-kv` | 1 of 1 proved | 13 s | Endive 132 s, IC3PO 1 s, SWISS timeout, DistAI 1 s, IC3Syn 117 s |
 | ConsensusEpr | Endive `pyv-consensus-epr` | 1 of 1 proved, 3 nodes | 4 s | Endive 207 s, IC3PO 68 s, SWISS 26 s, DistAI error, IC3Syn 122 s |
-| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 8 s | none |
+| TokenRing | Veil, tlaplus | 1 of 1 proved, any ring, the agent's proof | 9 s | none |
 
 The last column compares unlike measurements:
 
@@ -1346,11 +1446,11 @@ same thing:
   states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction
   tests run before any proof. A second run reuses each cached answer.
 - **Ring is a larger model.** In **formal**'s Ring, nodes join a ring that starts empty, and
-  the spec adds five properties of its own. The 25 s and the 0.67 s therefore measure
+  the spec adds five properties of its own. The 13 s and the 0.67 s therefore measure
   different models.
 - **Where every tool infers invariants, the results are mixed.** Endive, IC3PO, SWISS,
   DistAI and IC3Syn infer an invariant, as **formal** does. On ConsensusEpr, **formal** takes
-  5 s, and the others take 26 to 207 s or fail. On Lockserv, ShardedKv and QuorumLeaderElection,
+  4 s, and the others take 26 to 207 s or fail. On Lockserv, ShardedKv and QuorumLeaderElection,
   it is faster than Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and
   QuorumLeaderElection. It calls no language model, and IC3Syn does. **formal** fixes 3 nodes
   in ConsensusEpr and QuorumLeaderElection.
@@ -1421,7 +1521,7 @@ becomes stale, and its `function_code` needs the new indentation. A property wit
   proofs batched into one file with each error traced back to its proof, the pre-check, and
   the rewrites that try an automatic tactic.
 
-Their proofs are in `proofs/<Namespace>/`. The test `formal-service/tests/spec_sessions.rs`
+Their proofs are in `proofs/<Namespace>/`. The test `formal-service/tests/spec_sessions/`
 checks every proof of every spec, and `formal-lean/tests/spec.rs` compares the code in
 Rust with each spec that names its code in a `code:` line.
 
@@ -1593,6 +1693,32 @@ whose statement was changed by hand to `2 + 2 = 5`. con-ron refuses the copy:
 con-ron: rejected: type mismatch in theorem [at theorem Small.two, fold position 31] (--verified) t=0.041s
 ```
 
+#### Doppio, on request
+
+[Doppio](https://github.com/leanprover/doppio) is one more kernel. It is a program for Linux on x86-64, and a Lean
+proof covers the bytes of its file: when it accepts an export, the verified checker con-leche accepts it too. One
+command installs it:
+
+```sh
+formal setup --doppio
+```
+
+From then on, **formal** replays a proof in Doppio after con-ron accepts it. Restart a running server first. `formal status` says whether Doppio is
+on. `FORMAL_DOPPIO=off` turns it off, and `FORMAL_DOPPIO` can also name the file somewhere else.
+
+- **Only one file runs.** The Lean proof is about one file, so **formal** compares its SHA-256 first.
+- **A refusal fails the proof.** Doppio gives no reason for it.
+- **No verdict fails nothing.** Doppio can decline an export or run out of time or memory. The proof then stays
+  verified, because con-ron accepted it. `formal check` prints the reason after `!`, the server logs it, and the
+  cache does not keep the proof.
+- **The first check with Doppio starts again.** An answer that the cache got without Doppio does not count when
+  Doppio is on, and the other way round.
+
+Doppio is an experimental research preview. It shares the rules of con-leche with con-ron, so the two are not fully
+independent opinions.
+
+#### What the replay costs
+
 The replay costs little next to a check. These times come from four proofs that Lean
 accepts, with Lean 4.35.0:
 
@@ -1691,7 +1817,8 @@ reads.
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
 | `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
-| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
+| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, how many properties **formal** proves or learns facts for at once, and how many replays of one batch run at once, in con-ron and then in Doppio (default: half the hardware threads, at most 4) |
+| `FORMAL_DOPPIO` | `off`, or the file of [Doppio](#doppio-on-request), one more kernel for each proof that con-ron accepts (default: the file that `formal setup --doppio` installed, if any) |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |
@@ -1805,6 +1932,11 @@ input written by a model. So **formal** also runs Lean inside
 - **A read only root,** with the Lean toolchain mounted read only.
 - **No writable directory.** The project and the modules that Lean trusts stay read only.
   While **formal** compiles a native program, the build writes only in a fresh folder.
+- **Fewer system calls.** The kernel refuses `io_uring`, `bpf`, `userfaultfd`, kernel modules, the
+  key store, mounts and new namespaces. A program can open Unix, IP and netlink sockets only, and
+  a 32 bit program cannot run. When root runs **formal**, Lean gets none of the powers of root.
+  The command of `--run` gets the same limits, so a container or a browser with its own sandbox
+  cannot start there. The filter works on x86-64 and on ARM64.
 
 Install bubblewrap (`pacman -S bubblewrap`, `apt install bubblewrap`) to turn it on.
 Without it, Lean runs outside a sandbox and **formal** warns once per run.

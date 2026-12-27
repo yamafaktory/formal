@@ -33,6 +33,7 @@ NAMES = (
     "Ewd840Refines",
     "GermanRefines",
 )
+ALONE = ("SimpleMutex", "Peterson", "Ticket", "TicketNested", "AlternatingBit", "BlockingQueue", "AtomicBakery")
 LARGE = ("EtcdRaftFull", "HashicorpRaft", "IvyTlb", "OpenAddressing")
 MODEL = "claude-opus-5-6"
 AGENT_MINUTES = 40
@@ -185,7 +186,7 @@ def with_agent(name: str, arguments: argparse.Namespace) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("arm", choices=("alone", "agent", "kept"))
-    parser.add_argument("--only", nargs="+", choices=NAMES + LARGE)
+    parser.add_argument("--only", nargs="+", choices=NAMES + LARGE + ALONE)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))

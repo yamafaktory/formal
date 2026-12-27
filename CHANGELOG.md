@@ -2,9 +2,282 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
-## 3.21.2
+## 3.35.1
 
-Nothing changes for a user. `bench/slean.md` compares **formal** on Lean with **formal** on slean, a Lean toolchain written in Rust. slean is slower in more cases than it is faster, and needs many times the memory, so **formal** does not use it.
+Nothing changes for a user. `bench/slean.md` compares **formal** on Lean with **formal** on slean, a Lean toolchain written in Rust. slean 1.23.0 is faster in six of nine cases and needs several times the memory. **formal** does not use it.
+
+## 3.35.0
+
+### Added
+
+- `formal setup --doppio` installs [Doppio](https://github.com/leanprover/doppio), a kernel whose own machine code comes with a Lean proof. **formal** then replays in it each proof that con-ron accepts, on Linux on x86-64. A refusal fails the proof. When Doppio gives no verdict, the proof stays verified and `formal check` prints the reason. `FORMAL_DOPPIO=off` turns it off, and `FORMAL_DOPPIO` can name another place for the file.
+- `formal status` says whether Doppio is on.
+
+## 3.34.1
+
+### Added
+
+- The README and the website name the first bug that an agent found with **formal** in another project: [kividb#1249](https://github.com/kividbio/kividb/issues/1249). A KiviDB developer confirmed it.
+
+## 3.34.0
+
+### Added
+
+- `formal check` warns about a compared function whose inputs hold a list of steps, such as edits: drawn lists can miss a fault that needs one order.
+- `formal check` says on how many states of a machine it compared the code, how long the longest run was, and whether it stopped at its limit of states.
+
+### Fixed
+
+- A compared function named `run` in a spec without a machine got no search for more inputs, no `inputs too few` and no lints. **formal** checks it as any other function now, so a hidden fault can show.
+
+## 3.33.0
+
+### Added
+
+- [`docs/proofs.md`](docs/proofs.md) lists the published models whose properties are proved: each property, who wrote its proof, and how long the check takes. The website shows a short version.
+- `bench/held_out` holds hand proofs that each waiting thread of seven more locks enters, for any number of threads: Lamport's bakery, his lock with three bits, his lock with one bit made fair, Knuth's lock, the CLH lock and two locks of Aravind. **formal** checks them, and finds none of them alone.
+
+### Fixed
+
+- `formal check` refused a true proof with `the kernel refuses it: … has already been declared` when the spec and the proof both split on the same `match`. It accepts such a proof now. The first check after this update proves each cached property again.
+- The hint for a name that is declared twice blamed Mathlib in each case. It now also says what to do when the spec or the proof itself declares the name.
+
+## 3.32.0
+
+### Added
+
+- A spec can state the measure of a property that says that each thread is served, as `<property>.measure`, and the thread that lowers it as `<property>.helper`. **formal** then writes the proof for any number of threads, and Lean checks it. The README shows an example. With such a measure and ten invariants, **formal** proves that Szymanski's lock serves each waiting thread. With a measure alone, it proves that each transaction of the TLA+ example `Snapshot` ends.
+- `formal check` prints `stated measure:` when a stated measure proves nothing. It names the step that breaks the measure on 3 threads, or says why no proof came out.
+
+### Fixed
+
+- The website said that a second kernel replays each passing proof. It replays the proofs that your agent sends, not the ones that **formal** writes.
+
+## 3.31.1
+
+### Added
+
+- `bench/held_out` holds a hand proof that each waiting thread of Szymanski's flag lock enters, for any number of threads. **formal** checks it, and does not find it alone. Nothing changes in the program.
+
+## 3.31.0
+
+### Added
+
+- `formal check` can prove that each waiting thread gets its turn when the thread passes through several phases before that. It reads the phases from the states of a small instance. The spec needs no invariant for this search. So it proves alone that the memory of the TLA+ examples answers each request. The locks in `bench/held_out` that stay open need more than this.
+
+## 3.30.3
+
+### Fixed
+
+- `formal check` now also refutes that each waiting thread gets its turn when the run that shows it is long. Before, it found that run, but its proof failed in Lean, and the property stayed open. With this it refutes the property for the locks of Dijkstra, of Burns and Lynch, and for Lamport's lock with one bit.
+
+## 3.30.2
+
+### Added
+
+- `bench/held_out` holds twelve published models that test how far the search for a measure reaches. **formal** 3.30.0 proves for none of the 8 true ones that each thread is served, and refutes 1 of the 4 false ones. The README there says why. Nothing changes in the program.
+
+## 3.30.1
+
+### Added
+
+- `bench/held_out` holds a hand proof that each waiting thread of Anderson's array lock enters, for any number of threads. **formal** checks it, and does not find it alone. Nothing changes in the program.
+
+## 3.30.0
+
+### Added
+
+- `formal check` finds more facts on its own for the proof that each waiting thread gets its turn. When a definition of the spec names the thread that helps, it proposes that some thread always satisfies it, and that the places before or after that thread hold equal values. Lean keeps those that hold by induction. So Dijkstra's ring needs no stated fact any more.
+
+### Fixed
+
+- With an invariant that you prove by hand and facts that **formal** learns, the proof that each waiting thread gets its turn lost all invariants. It now keeps those that hold by induction.
+
+## 3.29.0
+
+### Added
+
+- `formal check` can prove that each waiting thread gets its turn when a definition `State → Nat → Prop` of the spec names the thread that helps, such as `privileged s u`. It proves this for Dijkstra's ring when the spec states two facts as invariants: where the values change, and that some node holds the privilege. Without these two invariants the property stays open.
+- The tactics now try node `0` and the node after each known one, when an invariant says that some node exists. So they prove such an invariant on a ring.
+
+## 3.28.0
+
+### Added
+
+- `formal check` can now refute that each waiting thread gets its turn. It prints a run on which the other threads go on and one thread waits forever. Lean proves that this run refutes the property.
+
+## 3.27.0
+
+### Added
+
+- The search for a measure also counts the phase of the thread that helps. So `formal check` can prove that a turn reaches each waiting thread when idle threads pass it on. The model `Arbiter` in `bench/held_out` shows it.
+
+## 3.26.0
+
+### Added
+
+- `formal check` can now prove that each waiting thread gets its turn, for any number of threads. It guesses a measure and the thread that lowers it on a small instance, and Lean proves the property from them. The README says how to write such a property. **formal** proves it alone for a ticket lock, for the same lock with work inside the critical section, and for a token on a ring. It proves none of the five models in `bench/held_out` that were chosen before any run, so expect many properties of this form to stay open.
+
+## 3.25.13
+
+### Changed
+
+- Nothing changes when you use **formal**, and your cached proofs stay. The learner moved from one Lean file of 1,352 lines into 7 files, one for each topic. **formal** compiles its own Lean modules once more after the update.
+
+## 3.25.12
+
+### Changed
+
+- Nothing changes when you use **formal**. `AGENTS.md`, the guide for people and agents who change the code, is now 17 KB instead of 69 KB. The long explanations moved into `docs/`, one document for each topic.
+
+## 3.25.11
+
+### Changed
+
+- Nothing changes when you use **formal**. The tests that check whole specs with Lean moved from one file of 2,098 lines into one file for each topic.
+
+## 3.25.10
+
+### Changed
+
+- Nothing changes when you use **formal**. The tests that run Lean moved from one file of 3,533 lines into one file for each topic.
+
+## 3.25.9
+
+### Changed
+
+- Nothing changes when you use **formal**. The tests of the sessions and of the checker moved from two files into one file for each topic.
+
+## 3.25.8
+
+### Changed
+
+- Nothing changes when you use **formal**. The code that reads what Lean says moved from one file of 1,309 lines into 6 files, one for each topic.
+
+## 3.25.7
+
+### Changed
+
+- Nothing changes when you use **formal**. The code that checks proofs moved from one file of 1,645 lines into 8 files, one for each topic.
+
+## 3.25.6
+
+### Changed
+
+- Nothing changes when you use **formal**. The code of `formal check` moved from one file of 2,085 lines into 8 files, one for each topic.
+
+## 3.25.5
+
+### Changed
+
+- Nothing changes when you use **formal**. The code that runs Lean moved from one file of 2,300 lines into 9 files, one for each topic.
+
+## 3.25.4
+
+### Changed
+
+- Nothing changes when you use **formal**. The code of a session moved from one file of 3,949 lines into 16 files, one for each topic.
+
+## 3.25.3
+
+### Changed
+
+- Nothing changes when you use **formal**. The code that reads a spec moved from one file of 10,211 lines into 19 files, one for each topic.
+
+## 3.25.2
+
+### Changed
+
+- Nothing changes when you use **formal**. Each check that can refuse a proof now has a test that fails without that check, and CI turns off each one to prove it.
+
+## 3.25.1
+
+### Changed
+
+- **formal** gives up earlier on a machine that it cannot prove. It drops each learned fact that no proof can keep, and does not send it to Lean. `LamportMutex` of TLAPS-Bench stays open and takes 413 s instead of 725 s.
+- To build **formal** from source, you now need Rust 1.101. The released programs work as before.
+- The released programs hold almost no paths of the machine that built them.
+
+### Fixed
+
+- The learner of **formal** also works fast on a machine that stores messages of several kinds with arguments. Before, it ran out of time on each step.
+- **formal** proves both properties of the `SingleLaneBridge` example of TLA+ alone. Before, it chose facts that no proof can keep.
+
+## 3.25.0
+
+### Added
+
+- **formal** learns facts about the length of a list, such as "the buffer never holds more than its capacity". It also learns facts such as "some thread below the count does not wait". With them it proves alone that `BlockingQueue` of TLAPS-Bench never deadlocks.
+- The benchmark holds proofs for the safety of `AtomicBakery` and `AlternatingBit` of TLAPS-Bench. An agent wrote them.
+
+### Changed
+
+- A machine that stays open can take longer, because **formal** tries the new facts before it gives up.
+
+### Fixed
+
+- The fast version of the learner now works for a spec that imports `Formal.Temporal`. Before, **formal** used the slow one and did not say so. The safety of `TicketNested` is now proved alone.
+
+## 3.24.0
+
+### Added
+
+- **formal** learns facts that say which node a number of the state names, such as "the source of packet p is node v". With them it proves `LearningSwitchFlood` alone, in 201 s. In the model of that protocol, each node now links to any one node. Before, the links were fixed.
+- The benchmark holds a proof for each of the 29 protocols of IC3Syn. **formal** proves 27 alone, and an agent wrote the proofs of `PaxosEpr` and `MongoLoglessDynamicRaft`.
+
+### Changed
+
+- The learner reads the states of long runs faster. **formal** now proves `LearningSwitch` alone, in 62 s.
+- An invariant that the earlier kinds of facts do not prove takes longer, because **formal** then tries these new facts too.
+
+## 3.23.3
+
+### Changed
+
+- **formal** learns facts for several open invariants side by side. One machine of the tests with two such invariants takes 34 s instead of 41 s, on a computer with 20 threads. With 4 threads the time stays the same.
+- The README names the result on the 29 protocols of IC3Syn, and two times in its text now match the table beside them.
+
+## 3.23.2
+
+Nothing changes in **formal** itself. The website shows the results in a section of their own, has a menu on phones and fits small screens. It also names a new result: **formal** proves 25 of the 29 protocols of IC3Syn alone.
+
+## 3.23.1
+
+### Changed
+
+- **formal** proves properties that do not depend on each other side by side, such as two liveness properties. One machine of the tests takes 26 s instead of 38 s, and its memory peaks at 4.4 GB instead of 3.2 GB.
+- **formal** makes fewer attempts that cannot succeed. On a computer with 4 cores, two slow machines of the tests take about 10% less time.
+
+## 3.23.0
+
+### Added
+
+- **formal** learns facts that name a constant of the spec, such as `s.x v0 = 1`. It also learns facts with two unknowns, such as "some node sent this key with some value".
+- **formal** proves a step that keeps a fact of the form "there is", when the old fact only says that some value exists.
+
+### Changed
+
+- A kind of learned fact that has nothing to try for a spec now costs no walk of the machine.
+- A machine that stays open can take longer, because **formal** tries the new facts before it gives up. `MongoLoglessDynamicRaft` takes 50 s instead of 29 s.
+
+## 3.22.2
+
+Nothing changes for a user. The tests hold **formal** to one more exploit of the Lean kernel, and con-ron refuses it on its own too.
+
+## 3.22.1
+
+Nothing changes for a user. `bench/protocols/` holds seven more small specifications of TLAPS-Bench, with what **formal** proves about each one alone.
+
+## 3.22.0
+
+### Added
+
+- The sandbox on Linux refuses the system calls that Lean does not need, such as `io_uring`, `bpf`, mounts and new namespaces. Code that gets past Lean then reaches less of the kernel. Each start of Lean takes about 1.5 ms longer.
+- When root runs **formal**, Lean and `--run` get none of the powers of root.
+
+### Changed
+
+- The command of `formal check --run` runs under the same filter. A command that starts a container, its own namespace or a 32 bit program fails there. `--run-unconfined` still runs it outside the sandbox.
 
 ## 3.21.0
 
