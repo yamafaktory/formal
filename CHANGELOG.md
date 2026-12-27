@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.34.1
+
+### Added
+
+- The README and the website name the first bug that an agent found with **formal** in another project: [kividb#1249](https://github.com/kividbio/kividb/issues/1249). A KiviDB developer confirmed it.
+
 ## 3.34.0
 
 ### Added
