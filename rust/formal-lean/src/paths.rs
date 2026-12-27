@@ -120,6 +120,12 @@ impl Paths {
         }
     }
 
+    /// Where `formal setup --doppio` puts Doppio.
+    #[must_use]
+    pub fn doppio(&self) -> PathBuf {
+        self.formal_home.join("doppio")
+    }
+
     /// Where scratch Lean files are written for a verification run.
     #[must_use]
     pub fn verify_dir(&self) -> PathBuf {

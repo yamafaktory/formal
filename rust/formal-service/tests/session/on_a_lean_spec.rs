@@ -46,6 +46,36 @@ fn a_failed_reading_of_the_spec_leaves_out_no_declaration() {
     assert_eq!(keys["Demo.double_mono"], spec.key("Demo.double_mono"));
 }
 
+#[test]
+fn the_files_of_a_proof_are_kept_only_with_the_proof() {
+    for undecided in [false, true] {
+        let dir = TempDir::new().expect("a temporary directory");
+        let cache = cache(&dir);
+        let fake = Fake {
+            result: Some(LeanResult {
+                success: true,
+                undecided,
+                ..LeanResult::default()
+            }),
+            ..Fake::default()
+        };
+        let session = Sessions::default()
+            .open_spec(&fake, &cache, lean_spec(&dir, SPEC))
+            .expect("Lean accepts the spec");
+        let mut session = session.lock().expect("a fresh session");
+        session
+            .check(&Checker::new(&fake, table()), &cache, &proof())
+            .expect("the property is registered");
+        assert!(session.verified.contains_key("Demo.double_even"));
+        let files = ["one file", "another file"];
+        session.keep_files(&cache, "Demo.double_even", &files);
+        assert_eq!(
+            session.came_from(&cache, "Demo.double_even", &files),
+            !undecided
+        );
+    }
+}
+
 fn rejecting_at(line: u32) -> Fake {
     Fake {
         result: Some(LeanResult {

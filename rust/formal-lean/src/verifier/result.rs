@@ -103,6 +103,8 @@ pub struct LeanResult {
     pub exported: Option<Exported>,
     /// The theorems the second check confirmed, when no spec says what the proof is for.
     pub proved: Option<Vec<Proved>>,
+    /// Whether Doppio was asked about the proof and gave no verdict.
+    pub undecided: bool,
 }
 
 fn moved(line: &str, map: impl Fn(u32) -> Option<u32>) -> Option<String> {

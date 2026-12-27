@@ -172,6 +172,7 @@ where
                         ..exported
                     }),
                     proved: None,
+                    undecided: false,
                 };
                 (entry.key.clone(), result)
             })

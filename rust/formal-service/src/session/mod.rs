@@ -77,7 +77,10 @@ pub use measure::{
 };
 pub use mutants::sort_mutants;
 pub use registry::Sessions;
-use registry::ranged;
+use registry::{
+    cached_proof,
+    ranged,
+};
 pub use search::{
     Found,
     NoAnswer,
@@ -269,11 +272,14 @@ impl Session {
             })
     }
 
-    /// Remember that the proof files `texts` led to the accepted proof of `id`.
+    /// Remember that the proof files `texts` led to the accepted proof of `id`, when the cache
+    /// keeps that proof.
     pub fn keep_files(&self, cache: &ProofCache, id: &str, texts: &[&str]) {
-        if self.verified.contains_key(id)
+        if let Some(spec) = &self.lean_spec
+            && let (Some(accepted), Some(key)) = (self.verified.get(id), self.keys.get(id))
             && !self.came_from(cache, id, texts)
-            && let Some(spec) = &self.lean_spec
+            && cached_proof(cache, Some(spec), id, key)
+                .is_some_and(|cached| cached.lean_code == *accepted)
         {
             cache.save(
                 &spec.files_key(id, texts),
@@ -386,7 +392,7 @@ impl Session {
                 log(
                     Tag::Cache,
                     &format!(
-                        "{} verified but not cached — no evidence Lean accepted this proof",
+                        "{} verified but not cached — a check of this proof gave no answer",
                         outcome.id
                     ),
                 );

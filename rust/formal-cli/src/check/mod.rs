@@ -124,21 +124,23 @@ pub(crate) fn run(env: &Env, paths: &Paths<'_>) -> ExitCode {
         state.runner.start_formal_leans();
     }
     let checked = check(env, &state, paths, spec);
-    let unconfined = state
-        .runner
-        .unconfined()
-        .map_or_default(|reason| format!("\n! {reason}"));
+    let mut warnings = String::new();
+    let unconfined = state.runner.unconfined().map(str::to_string);
+    for warning in unconfined.into_iter().chain(state.runner.undecided()) {
+        warnings.push_str("\n! ");
+        warnings.push_str(&warning);
+    }
     match checked {
         Ok((report, true)) => {
-            println!("{report}{unconfined}");
+            println!("{report}{warnings}");
             ExitCode::SUCCESS
         }
         Ok((report, false)) => {
-            println!("{report}{unconfined}");
+            println!("{report}{warnings}");
             ExitCode::from(FAILED)
         }
         Err(refusal) => {
-            eprintln!("formal: {refusal}{unconfined}");
+            eprintln!("formal: {refusal}{warnings}");
             ExitCode::from(REFUSED)
         }
     }

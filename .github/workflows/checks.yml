@@ -170,6 +170,8 @@ jobs:
         with:
           workspaces: rust
           key: ${{ matrix.suite }}
+      - if: matrix.suite == 'formal-lean'
+        run: cargo +stable run --locked -p formal-cli -- setup --doppio < /dev/null
       - run: ${{ matrix.run }}
       - if: matrix.suite == 'action'
         uses: ./

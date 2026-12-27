@@ -87,6 +87,8 @@ pub struct Outcome {
     pub recovered: bool,
     /// The theorems the second check confirmed, when no spec says what the proof is for.
     pub proved: Vec<Proved>,
+    /// Whether Doppio was asked about the proof and gave no verdict.
+    pub undecided: bool,
 }
 
 impl Outcome {
@@ -109,6 +111,7 @@ impl Outcome {
             checked: false,
             recovered: false,
             proved: Vec::new(),
+            undecided: false,
         }
     }
 
@@ -122,11 +125,13 @@ impl Outcome {
 /// Whether a verdict has earned a place in the durable cache.
 ///
 /// The cache outlives the run, so a wrong entry is served as truth indefinitely.
-/// A session verdict only has to be right now; this has to be evidenced.
+/// A session verdict only has to be right now; this has to be evidenced. A proof that Doppio
+/// gave no verdict on stays out, so that the next check asks Doppio again.
 #[must_use]
 pub fn can_cache(outcome: &Outcome) -> bool {
     outcome.verified()
         && outcome.checked
+        && !outcome.undecided
         && !mentions_sorry(&outcome.lean_code)
         && check_syntax(&outcome.lean_code).0
 }
@@ -198,6 +203,7 @@ impl<V: Verifier> Checker<'_, V> {
         if result.success {
             outcome.status = Status::Verified;
             outcome.proved = result.proved.clone().unwrap_or_default();
+            outcome.undecided = result.undecided;
             return outcome;
         }
 

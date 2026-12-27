@@ -7,6 +7,7 @@ use formal_lean::{
     env::Env,
     paths::Paths,
     process::Server,
+    run::Doppio,
     sandbox::Sandbox,
     toolchain::Toolchain,
     warm,
@@ -16,8 +17,9 @@ use formal_lean::{
 ///
 /// A key outside this set is reported by `formal status`: something in `.env` that
 /// nothing reads is a misconfiguration that otherwise says nothing at all.
-pub(crate) const KNOWN_ENV_KEYS: [&str; 15] = [
+pub(crate) const KNOWN_ENV_KEYS: [&str; 16] = [
     "ELAN_HOME",
+    "FORMAL_DOPPIO",
     "FORMAL_HOME",
     "FORMAL_HOST",
     "FORMAL_LANES",
@@ -114,6 +116,7 @@ impl Status {
             ),
             ("lean sandbox".to_string(), sandbox.describe()),
             ("warm lean".to_string(), warm_lean(env, &paths)),
+            ("doppio".to_string(), doppio(env, &paths)),
             (
                 "server".to_string(),
                 format!(
@@ -153,6 +156,15 @@ impl Status {
             .map(|(name, value)| format!("{name:width$}  {value}"))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+fn doppio(env: &Env, paths: &Paths) -> String {
+    match Doppio::resolve(env, paths) {
+        None if paths.doppio().is_file() => "off (FORMAL_DOPPIO)".to_string(),
+        None if !Doppio::RUNS_HERE => "none, it runs only on Linux on x86-64".to_string(),
+        None => "not installed — run: formal setup --doppio".to_string(),
+        Some(doppio) => doppio.problem().unwrap_or_else(|| "on".to_string()),
     }
 }
 
@@ -220,6 +232,7 @@ mod tests {
                 "mathlib oleans",
                 "lean sandbox",
                 "warm lean",
+                "doppio",
                 "server",
             ]
         );

@@ -84,7 +84,7 @@ struct Checked {
 /// The verified result the cache holds for `id` under `key`. When the proof names a property
 /// whose body `key` leaves out, the result holds only under the key that covers that body, and
 /// only when the proof found there has that key too.
-fn cached_proof(
+pub(super) fn cached_proof(
     cache: &ProofCache,
     lean_spec: Option<&LeanSpec>,
     id: &str,

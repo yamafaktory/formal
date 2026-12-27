@@ -474,6 +474,7 @@ end Live</code></pre>
       <h3>Replay in an independent kernel</h3>
       <p>Lean's kernel checks each proof your agent sends twice: once in the Lean that runs the check, and once in a second Lean that runs none of the proof's code. Both use the same kernel, so a bug in it would pass both. <b>formal</b> therefore replays each of those proofs that passes in <a href="https://lean-lang.org/doc/reference/latest/External-Kernels/">con-ron</a>, a kernel that the Lean FRO wrote apart from Lean's, in Rust.</p>
       <p>The replay costs little next to a check: 0.6 to 4.8 s for the export and 0.2 to 0.5 s for con-ron, on four proofs with Lean 4.35.0. The cache keeps each proof that passed, so a proof pays this once.</p>
+      <p>On request, <b>formal</b> also replays each of these proofs in <a href="https://github.com/leanprover/doppio">Doppio</a>, a kernel whose own machine code comes with a Lean proof. Doppio is a research preview for Linux on x86-64. <code>formal setup --doppio</code> installs it.</p>
     </div>
     <figure class="art"><canvas data-art="villarceau" aria-hidden="true"></canvas><figcaption>Fig. 10</figcaption></figure>
     <div class="panels single">

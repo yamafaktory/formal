@@ -1693,6 +1693,32 @@ whose statement was changed by hand to `2 + 2 = 5`. con-ron refuses the copy:
 con-ron: rejected: type mismatch in theorem [at theorem Small.two, fold position 31] (--verified) t=0.041s
 ```
 
+#### Doppio, on request
+
+[Doppio](https://github.com/leanprover/doppio) is one more kernel. It is a program for Linux on x86-64, and a Lean
+proof covers the bytes of its file: when it accepts an export, the verified checker con-leche accepts it too. One
+command installs it:
+
+```sh
+formal setup --doppio
+```
+
+From then on, **formal** replays a proof in Doppio after con-ron accepts it. Restart a running server first. `formal status` says whether Doppio is
+on. `FORMAL_DOPPIO=off` turns it off, and `FORMAL_DOPPIO` can also name the file somewhere else.
+
+- **Only one file runs.** The Lean proof is about one file, so **formal** compares its SHA-256 first.
+- **A refusal fails the proof.** Doppio gives no reason for it.
+- **No verdict fails nothing.** Doppio can decline an export or run out of time or memory. The proof then stays
+  verified, because con-ron accepted it. `formal check` prints the reason after `!`, the server logs it, and the
+  cache does not keep the proof.
+- **The first check with Doppio starts again.** An answer that the cache got without Doppio does not count when
+  Doppio is on, and the other way round.
+
+Doppio is an experimental research preview. It shares the rules of con-leche with con-ron, so the two are not fully
+independent opinions.
+
+#### What the replay costs
+
 The replay costs little next to a check. These times come from four proofs that Lean
 accepts, with Lean 4.35.0:
 
@@ -1791,7 +1817,8 @@ reads.
 | `LEAN_TIMEOUT` | Seconds before a Lean check times out (default `120`) |
 | `FORMAL_SANDBOX` | `auto` (default), `bwrap` or `sandbox-exec` to require the sandbox, or `off` |
 | `FORMAL_WARM` | How many warm Lean processes keep each header loaded: `on` or unset for one, a number for more, `off` for none |
-| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, how many properties **formal** proves or learns facts for at once, and how many con-ron replays of one batch run at once (default: half the hardware threads, at most 4) |
+| `FORMAL_LANES` | How many proofs of one check are checked at once, how many of the runs that open a spec go side by side, how many properties **formal** proves or learns facts for at once, and how many replays of one batch run at once, in con-ron and then in Doppio (default: half the hardware threads, at most 4) |
+| `FORMAL_DOPPIO` | `off`, or the file of [Doppio](#doppio-on-request), one more kernel for each proof that con-ron accepts (default: the file that `formal setup --doppio` installed, if any) |
 | `ELAN_HOME` | Where the Lean toolchain lives (default `~/.elan`) |
 | `FORMAL_HOME` | The root for everything below (default: the clone, or `~/.local/share/formal`) |
 | `LEAN_PROJECT_DIR` | The Lean project that holds the toolchain pin and Mathlib |
