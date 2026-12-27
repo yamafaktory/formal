@@ -1703,7 +1703,7 @@ command installs it:
 formal setup --doppio
 ```
 
-From then on, **formal** replays a proof in Doppio after con-ron accepts it. `formal status` says whether Doppio is
+From then on, **formal** replays a proof in Doppio after con-ron accepts it. Restart a running server first. `formal status` says whether Doppio is
 on. `FORMAL_DOPPIO=off` turns it off, and `FORMAL_DOPPIO` can also name the file somewhere else.
 
 - **Only one file runs.** The Lean proof is about one file, so **formal** compares its SHA-256 first.

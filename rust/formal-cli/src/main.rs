@@ -25,7 +25,10 @@ use formal_lean::{
         Endpoint,
         Server,
     },
-    run::DOPPIO_URL,
+    run::{
+        DOPPIO_URL,
+        Doppio,
+    },
     sandbox::Sandbox,
     toolchain::Toolchain,
 };
@@ -226,6 +229,10 @@ fn cmd_serve(env: &Env, host: Option<String>, port: Option<u16>, background: boo
 }
 
 fn cmd_setup(env: &Env, mathlib: bool, doppio: bool) -> ExitCode {
+    if doppio && !Doppio::RUNS_HERE {
+        eprintln!("formal: Doppio runs only on Linux on x86-64");
+        return ExitCode::from(FAILED);
+    }
     let paths = Paths::resolve(env);
     let toolchain = Toolchain::resolve(env);
     let sandbox = Sandbox::resolve(env, &paths, &toolchain);

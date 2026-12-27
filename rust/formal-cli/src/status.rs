@@ -162,6 +162,7 @@ impl Status {
 fn doppio(env: &Env, paths: &Paths) -> String {
     match Doppio::resolve(env, paths) {
         None if paths.doppio().is_file() => "off (FORMAL_DOPPIO)".to_string(),
+        None if !Doppio::RUNS_HERE => "none, it runs only on Linux on x86-64".to_string(),
         None => "not installed — run: formal setup --doppio".to_string(),
         Some(doppio) => doppio.problem().unwrap_or_else(|| "on".to_string()),
     }

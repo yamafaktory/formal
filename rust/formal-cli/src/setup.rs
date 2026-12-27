@@ -199,6 +199,8 @@ fn download(url: &str) -> std::io::Result<Vec<u8>> {
     let output = Command::new("curl")
         .args([
             "-sSf",
+            "--retry",
+            "3",
             "--max-time",
             &DOWNLOAD_TIMEOUT.as_secs().to_string(),
             url,
@@ -227,10 +229,6 @@ fn pipe_to_shell(script: &[u8], args: &[&str]) -> std::io::Result<bool> {
 
 /// Put Doppio from `url` where formal looks for it, unless it is there.
 pub(crate) fn install_doppio(paths: &Paths, url: &str, prompt: &dyn Prompt) -> bool {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        prompt.say("Doppio runs only on Linux on x86-64.");
-        return false;
-    }
     let path = paths.doppio();
     if Doppio::at(&path).problem().is_none() {
         prompt.say("Doppio already installed — skipping.");
@@ -248,6 +246,9 @@ pub(crate) fn install_doppio(paths: &Paths, url: &str, prompt: &dyn Prompt) -> b
 
 fn fetch_doppio(path: &Path, url: &str) -> std::io::Result<()> {
     let bytes = download(url)?;
+    if let Some(home) = path.parent() {
+        fs::create_dir_all(home)?;
+    }
     let partial = path.with_extension("partial");
     fs::write(&partial, bytes)?;
     let installed = match Doppio::at(&partial).problem() {
@@ -1021,7 +1022,6 @@ mod tests {
             let other = dir.path().join("other");
             fs::write(&other, "#!/bin/sh\necho verdict 0\n").expect("the file is writable");
             let home = dir.path().join("home");
-            fs::create_dir(&home).expect("the directory is creatable");
             let paths = Paths::under(home.clone());
             let prompt = Scripted::refusing();
             let url = format!("file://{}", other.display());

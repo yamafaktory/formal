@@ -25,6 +25,7 @@ use crate::{
         expanduser,
         resolved,
     },
+    sandbox::is_off,
 };
 
 /// The digest of the only file that the theorem `Doppio.sound` is about.
@@ -52,6 +53,9 @@ pub struct Doppio {
 }
 
 impl Doppio {
+    /// Whether this machine can run Doppio at all.
+    pub const RUNS_HERE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
     /// The Doppio in the file at `path`.
     #[must_use]
     pub fn at(path: &Path) -> Self {
@@ -65,7 +69,7 @@ impl Doppio {
     #[must_use]
     pub fn resolve(env: &Env, paths: &Paths) -> Option<Self> {
         match env.get("FORMAL_DOPPIO") {
-            Some("off") => None,
+            Some(value) if is_off(value) => None,
             Some(path) => Some(Self::at(&expanduser(path))),
             None => Some(paths.doppio())
                 .filter(|path| path.is_file())
@@ -81,7 +85,8 @@ impl Doppio {
             Err(e) => Some(format!("{path}: {e}")),
             Ok(bytes) => (sha256_hex_of(&bytes) != DOPPIO_DIGEST).then(|| {
                 format!(
-                    "{path} is not the file that Doppio's theorem is about (SHA-256 {DOPPIO_DIGEST})"
+                    "{path} is not the file that Doppio's theorem is about, `formal setup --doppio` \
+                     installs that one"
                 )
             }),
         }
@@ -242,5 +247,18 @@ mod tests {
         assert_eq!(used(&[]), Some(paths.doppio()));
         assert_eq!(used(&named), Some(PathBuf::from("/no/doppio")));
         assert_eq!(used(&[("FORMAL_DOPPIO", "off")]), None);
+    }
+
+    #[test]
+    fn the_cache_tells_answers_with_doppio_from_answers_without_it() {
+        let named = |doppio: Option<Doppio>| {
+            let runner = Runner::from_env().with_doppio(doppio);
+            runner.lean_identity()()
+        };
+        let Some(without) = named(None) else {
+            return;
+        };
+        let with = named(Some(Doppio::at(Path::new("/no/doppio"))));
+        assert_ne!(with, Some(without));
     }
 }

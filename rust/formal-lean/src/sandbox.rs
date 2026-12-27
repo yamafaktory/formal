@@ -25,7 +25,7 @@ use crate::{
     toolchain::Toolchain,
 };
 
-/// The spellings of `FORMAL_SANDBOX` that mean "do not confine".
+/// The spellings of a variable that mean "off".
 const OFF: [&str; 5] = ["off", "none", "0", "false", ""];
 
 const REQUIRED: [&str; 2] = ["bwrap", "sandbox-exec"];
@@ -37,6 +37,11 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const BWRAP_HIDDEN: [&str; 4] = ["/tmp", "/run", "/proc", "/dev"];
 
 const SEATBELT_HIDDEN: [&str; 2] = ["/private/tmp", "/private/var/folders"];
+
+/// Whether `value` turns off what its variable stands for.
+pub(crate) fn is_off(value: &str) -> bool {
+    OFF.contains(&value.trim().to_lowercase().as_str())
+}
 
 /// The sandbox cannot confine a command.
 #[derive(Clone, Debug, Error)]
@@ -97,7 +102,7 @@ impl Mode {
     #[must_use]
     pub fn parse(value: Option<&str>) -> Self {
         let value = value.unwrap_or("auto").trim().to_lowercase();
-        if OFF.contains(&value.as_str()) {
+        if is_off(&value) {
             return Self::Off;
         }
         if REQUIRED.contains(&value.as_str()) {
