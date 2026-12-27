@@ -57,6 +57,7 @@ pub fn parse_output(captured: &Captured) -> LeanResult {
         errors,
         exported: None,
         proved: None,
+        undecided: false,
     }
 }
 
@@ -118,6 +119,7 @@ pub(super) fn timed_out(after: Duration) -> LeanResult {
         }],
         exported: None,
         proved: None,
+        undecided: false,
     }
 }
 
@@ -128,6 +130,7 @@ pub(super) fn failed(output: impl Into<String>) -> LeanResult {
         errors: Vec::new(),
         exported: None,
         proved: None,
+        undecided: false,
     }
 }
 

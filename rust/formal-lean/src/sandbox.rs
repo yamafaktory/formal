@@ -225,6 +225,15 @@ impl Sandbox {
         self.confine(cmd, &[(Access::Read, dir)])
     }
 
+    pub(crate) fn wrap_tool<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        cmd: &[S],
+        tool: &Path,
+        dir: &Path,
+    ) -> Result<Wrapped, NotConfined> {
+        self.confine(cmd, &[(Access::Read, tool), (Access::Read, dir)])
+    }
+
     pub(crate) fn wrap_code<S: AsRef<std::ffi::OsStr>>(
         &self,
         cmd: &[S],

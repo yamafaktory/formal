@@ -333,3 +333,27 @@ old = "&& check_syntax(&outcome.lean_code).0"
 new = "&& (true || check_syntax(&outcome.lean_code).0)"
 target = "-p formal-service --test checker"
 test = "caching::a_proof_that_would_not_pass_screening_can_never_be_cached"
+
+[[guard]]
+name = "a proof that Doppio refuses fails"
+file = "rust/formal-lean/src/run/second.rs"
+old = "self.problems.push(DOPPIO_REFUSED.to_string());"
+new = ""
+target = "-p formal-lean --lib"
+test = "run::second::tests::only_a_refusal_of_doppio_fails_a_proof"
+
+[[guard]]
+name = "Doppio's no is its exit status and its printed line"
+file = "rust/formal-lean/src/run/doppio.rs"
+old = "(Some(1), \"verdict 1\") => Answer::Refused,"
+new = "(Some(1), \"verdict 1\") => Answer::Accepted,"
+target = "-p formal-lean --lib"
+test = "run::doppio::tests::a_verdict_needs_its_exit_status_and_its_printed_line"
+
+[[guard]]
+name = "a Doppio with another digest never runs"
+file = "rust/formal-lean/src/run/doppio.rs"
+old = "(sha256_hex_of(&bytes) != DOPPIO_DIGEST)"
+new = "(sha256_hex_of(&bytes) == DOPPIO_DIGEST)"
+target = "-p formal-lean --lib"
+test = "run::doppio::tests::a_file_with_another_digest_never_runs"

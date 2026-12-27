@@ -7,6 +7,7 @@
 
 mod check;
 mod code;
+mod doppio;
 mod modules;
 mod native;
 mod process;
@@ -18,6 +19,7 @@ mod verdict;
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
     },
     ffi::OsString,
@@ -42,6 +44,11 @@ use std::{
 pub use code::{
     CodeError,
     Said,
+};
+pub use doppio::{
+    Answer,
+    DOPPIO_DIGEST,
+    Doppio,
 };
 use formal_core::pystr;
 use native::Program;
@@ -159,6 +166,8 @@ pub struct Runner {
     warm: Pools,
     recheck_warm: Pools,
     lanes: usize,
+    doppio: Option<Doppio>,
+    undecided: Mutex<BTreeSet<String>>,
 }
 
 type Slot = Arc<Mutex<Option<Option<Arc<Program>>>>>;
@@ -182,6 +191,7 @@ impl Runner {
         Self::new(paths, toolchain, sandbox, timeout)
             .with_warm(crate::warm::processes(env))
             .with_lanes(lanes(env))
+            .with_doppio(Doppio::resolve(env))
     }
 
     /// A runner told what to use rather than asked to find it.
@@ -207,6 +217,8 @@ impl Runner {
             warm: Pools::new(0),
             recheck_warm: Pools::new(0),
             lanes: 1,
+            doppio: None,
+            undecided: Mutex::default(),
         }
     }
 
@@ -214,6 +226,13 @@ impl Runner {
     #[must_use]
     pub fn with_lanes(mut self, lanes: usize) -> Self {
         self.lanes = lanes;
+        self
+    }
+
+    /// The same runner, replaying in `doppio` too what con-ron accepts.
+    #[must_use]
+    pub fn with_doppio(mut self, doppio: Option<Doppio>) -> Self {
+        self.doppio = doppio;
         self
     }
 
@@ -352,16 +371,18 @@ impl Runner {
     }
 
     /// What names the Lean and the packages of the project, asked when it is first called: the
-    /// version Lean gives and the project's `lake-manifest.json`. It shares what the runner
+    /// version Lean gives, the project's `lake-manifest.json`, and Doppio when the runner replays
+    /// proofs in it. It shares what the runner
     /// learns, so the runner and the caller name the same Lean.
     pub fn lean_identity(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {
         let lean = Arc::clone(&self.lean);
+        let doppio = self.doppio.as_ref().map_or("", |_| DOPPIO_DIGEST);
         move || {
             let version = lean.version()?;
             let packages =
                 std::fs::read_to_string(lean.paths.lean_project_dir.join("lake-manifest.json"))
                     .unwrap_or_default();
-            Some(format!("{version}{packages}"))
+            Some(format!("{version}{packages}{doppio}"))
         }
     }
 

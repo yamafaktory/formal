@@ -7,6 +7,7 @@ use formal_lean::{
     env::Env,
     paths::Paths,
     process::Server,
+    run::Doppio,
     sandbox::Sandbox,
     toolchain::Toolchain,
     warm,
@@ -16,8 +17,9 @@ use formal_lean::{
 ///
 /// A key outside this set is reported by `formal status`: something in `.env` that
 /// nothing reads is a misconfiguration that otherwise says nothing at all.
-pub(crate) const KNOWN_ENV_KEYS: [&str; 15] = [
+pub(crate) const KNOWN_ENV_KEYS: [&str; 16] = [
     "ELAN_HOME",
+    "FORMAL_DOPPIO",
     "FORMAL_HOME",
     "FORMAL_HOST",
     "FORMAL_LANES",
@@ -114,6 +116,7 @@ impl Status {
             ),
             ("lean sandbox".to_string(), sandbox.describe()),
             ("warm lean".to_string(), warm_lean(env, &paths)),
+            ("doppio".to_string(), doppio(env)),
             (
                 "server".to_string(),
                 format!(
@@ -153,6 +156,13 @@ impl Status {
             .map(|(name, value)| format!("{name:width$}  {value}"))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+fn doppio(env: &Env) -> String {
+    match Doppio::resolve(env) {
+        None => "off (FORMAL_DOPPIO)".to_string(),
+        Some(doppio) => doppio.problem().unwrap_or("on").to_string(),
     }
 }
 

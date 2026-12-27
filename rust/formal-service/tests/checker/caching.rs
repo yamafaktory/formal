@@ -16,6 +16,7 @@ fn outcome() -> Outcome {
         checked: true,
         recovered: false,
         proved: Vec::new(),
+        undecided: false,
     }
 }
 
@@ -36,6 +37,14 @@ fn a_failure_can_never_be_cached() {
 fn an_unchecked_verdict_can_never_be_cached() {
     assert!(!can_cache(&Outcome {
         checked: false,
+        ..outcome()
+    }));
+}
+
+#[test]
+fn a_proof_without_the_verdict_of_doppio_can_never_be_cached() {
+    assert!(!can_cache(&Outcome {
+        undecided: true,
         ..outcome()
     }));
 }

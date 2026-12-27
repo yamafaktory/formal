@@ -684,6 +684,7 @@ fn a_pass_that_reports_no_declarations_fails_the_second_check() {
         errors: Vec::new(),
         exported: None,
         proved: None,
+        undecided: false,
     };
     let rechecked = Runner::from_env().with_warm(0).recheck(silent, None, None);
     assert!(

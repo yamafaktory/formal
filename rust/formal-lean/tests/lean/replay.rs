@@ -1,5 +1,13 @@
 //! The export of a proof, and its replay in con-ron.
 
+use formal_lean::{
+    env::Env,
+    run::{
+        Answer,
+        Doppio,
+    },
+};
+
 use super::*;
 
 #[test]
@@ -80,4 +88,37 @@ fn con_ron_replays_a_proof_about_each_built_in_operation_on_nat() {
         let rechecked = runner.recheck(passed, None, None);
         assert!(rechecked.success, "{operation}: {:?}", rechecked.errors);
     }
+}
+
+#[test]
+fn doppio_accepts_a_true_export_and_refuses_a_changed_one() {
+    let (Some(runner), Some(doppio)) = (runner(), Doppio::resolve(&Env::process())) else {
+        return;
+    };
+    let replay = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/replay");
+    for (name, answer) in [
+        ("two.ndjson", Answer::Accepted),
+        ("five.ndjson", Answer::Refused),
+        ("projection.ndjson", Answer::Accepted),
+        ("other.ndjson", Answer::Refused),
+    ] {
+        let export = fs::read_to_string(replay.join(name)).expect("the fixture is readable");
+        let said = runner.doppio_answer(&doppio, &export, Duration::from_secs(30));
+        assert_eq!(said, answer, "{name}");
+    }
+}
+
+#[test]
+fn doppio_accepts_a_proof_that_uses_mathlib() {
+    let (Some(runner), Some(_)) = (runner(), Doppio::resolve(&Env::process())) else {
+        return;
+    };
+    let passed = runner.check(
+        "import Mathlib\n\ntheorem t (a b : ℤ) : (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2 := by ring\n",
+        None,
+    );
+    assert!(passed.success, "{passed:?}");
+    let rechecked = runner.recheck(passed, None, None);
+    assert!(rechecked.success, "{:?}", rechecked.errors);
+    assert_eq!(runner.undecided(), Vec::<String>::new());
 }

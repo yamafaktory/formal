@@ -386,7 +386,7 @@ impl Session {
                 log(
                     Tag::Cache,
                     &format!(
-                        "{} verified but not cached — no evidence Lean accepted this proof",
+                        "{} verified but not cached — a check of this proof gave no answer",
                         outcome.id
                     ),
                 );

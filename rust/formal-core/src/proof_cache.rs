@@ -210,8 +210,14 @@ pub fn lean_spec_attempt_key(spec: &str, id: &str, attempt: &str) -> String {
 /// The SHA-256 digest of `text`, in lowercase hex.
 #[must_use]
 pub fn sha256_hex(text: &str) -> String {
+    sha256_hex_of(text.as_bytes())
+}
+
+/// The digest of `bytes` in lowercase hexadecimal.
+#[must_use]
+pub fn sha256_hex_of(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    Sha256::digest(text.as_bytes())
+    Sha256::digest(bytes)
         .iter()
         .flat_map(|byte| [byte >> 4, byte & 0xf])
         .map(|nibble| char::from(DIGITS[usize::from(nibble)]))

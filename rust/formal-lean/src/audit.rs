@@ -131,6 +131,7 @@ pub fn unaudited() -> LeanResult {
         errors: vec![unaudited_error()],
         exported: None,
         proved: None,
+        undecided: false,
     }
 }
 

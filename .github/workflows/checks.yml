@@ -170,6 +170,11 @@ jobs:
         with:
           workspaces: rust
           key: ${{ matrix.suite }}
+      - if: matrix.suite == 'formal-lean'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/doppio" https://raw.githubusercontent.com/leanprover/doppio/519cff12133ef034313107a7b46c8822be52f905/checker/bin/doppio
+          chmod +x "$RUNNER_TEMP/doppio"
+          echo "FORMAL_DOPPIO=$RUNNER_TEMP/doppio" >> "$GITHUB_ENV"
       - run: ${{ matrix.run }}
       - if: matrix.suite == 'action'
         uses: ./

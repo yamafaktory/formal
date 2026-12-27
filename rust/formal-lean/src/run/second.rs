@@ -7,6 +7,10 @@ use std::{
 
 use super::{
     Runner,
+    doppio::{
+        Answer,
+        Doppio,
+    },
     process::{
         Captured,
         run_command,
@@ -61,6 +65,9 @@ const KERNEL_UNREAD: &str = "con-ron could not read the export of this proof: ";
 
 const NO_KERNEL: &str = "the toolchain has no con-ron to replay the proof in — run: formal setup";
 
+const DOPPIO_REFUSED: &str =
+    "Doppio, a kernel with a Lean proof about its machine code, refuses it and gives no reason";
+
 const UNREPLAYED: &str = "the second check gave no export for con-ron to replay";
 
 fn refused(result: LeanResult, problems: Vec<String>) -> LeanResult {
@@ -87,6 +94,8 @@ struct Verdict {
     proved: Vec<Proved>,
     #[serde(skip)]
     export: Option<String>,
+    #[serde(skip)]
+    undecided: bool,
 }
 
 impl Verdict {
@@ -94,6 +103,21 @@ impl Verdict {
         Self {
             problems,
             ..Self::default()
+        }
+    }
+
+    /// Take what Doppio said, and give the reason when it said neither yes nor no.
+    fn hear(&mut self, answer: Answer) -> Option<String> {
+        match answer {
+            Answer::Accepted => None,
+            Answer::Refused => {
+                self.problems.push(DOPPIO_REFUSED.to_string());
+                None
+            }
+            Answer::Undecided(reason) => {
+                self.undecided = true;
+                Some(reason)
+            }
         }
     }
 }
@@ -177,7 +201,12 @@ impl Runner {
         let mut verdict = found.into_iter().next().unwrap_or_default();
         verdict.proved.sort_by(|a, b| a.name.cmp(&b.name));
         let proved = spec.is_none().then_some(verdict.proved);
-        refused(LeanResult { proved, ..result }, verdict.problems)
+        let result = LeanResult {
+            proved,
+            undecided: verdict.undecided,
+            ..result
+        };
+        refused(result, verdict.problems)
     }
 
     /// Check every passing proof of one batch again, in a single Lean that runs none of their
@@ -226,6 +255,7 @@ impl Runner {
                     proved.sort_by(|a, b| a.name.cmp(&b.name));
                     let result = LeanResult {
                         proved: Some(proved),
+                        undecided: verdict.undecided,
                         ..result
                     };
                     (key, refused(result, verdict.problems))
@@ -285,7 +315,26 @@ impl Runner {
         replay_each(&mut verdicts, self.lanes, |export| {
             self.independent(export, timeout)
         });
+        if let Some(doppio) = &self.doppio {
+            self.replay_in_doppio(doppio, &mut verdicts, timeout);
+        }
         Ok(verdicts)
+    }
+
+    /// Replay in `doppio` the export of each verdict that has no problem. A refusal fails the
+    /// proof, and a missing answer only marks it.
+    fn replay_in_doppio(&self, doppio: &Doppio, verdicts: &mut [Verdict], timeout: Duration) {
+        let answers = in_parallel(verdicts, self.lanes, |verdict| {
+            let export = verdict.export.as_deref();
+            export
+                .filter(|_| verdict.problems.is_empty())
+                .map(|export| self.doppio_answer(doppio, export, timeout))
+        });
+        for (verdict, answer) in verdicts.iter_mut().zip(answers) {
+            if let Some(reason) = answer.and_then(|answer| verdict.hear(answer)) {
+                self.note_undecided(&reason);
+            }
+        }
     }
 
     /// Why con-ron, a kernel written apart from Lean's, refuses `export`, or nothing when it
@@ -330,6 +379,48 @@ mod tests {
         let project = file.to_string_lossy().to_string();
         let runner = Runner::resolve(&Env::from_pairs([("LEAN_PROJECT_DIR", project)]));
         (dir, runner.with_warm(0))
+    }
+
+    #[test]
+    fn only_a_refusal_of_doppio_fails_a_proof() {
+        let heard = |answer| {
+            let mut verdict = Verdict::default();
+            let reason = verdict.hear(answer);
+            (verdict.problems, verdict.undecided, reason)
+        };
+        assert_eq!(heard(Answer::Accepted), (Vec::new(), false, None));
+        assert_eq!(
+            heard(Answer::Refused),
+            (vec![DOPPIO_REFUSED.to_string()], false, None)
+        );
+        assert_eq!(
+            heard(Answer::Undecided("late".to_string())),
+            (Vec::new(), true, Some("late".to_string()))
+        );
+    }
+
+    #[test]
+    fn doppio_reads_only_what_the_other_checks_accepted() {
+        let (_dir, runner) = without_a_project();
+        let doppio = Doppio::resolve(&Env::from_pairs([("FORMAL_DOPPIO", "/no/doppio")]))
+            .expect("the variable names a file");
+        let exported = Verdict {
+            export: Some("export".to_string()),
+            ..Verdict::default()
+        };
+        let refused = Verdict {
+            problems: vec!["refused".to_string()],
+            ..exported.clone()
+        };
+        let mut verdicts = [exported, refused.clone()];
+        runner.replay_in_doppio(&doppio, &mut verdicts, Duration::from_secs(1));
+        assert!(verdicts[0].undecided && verdicts[0].problems.is_empty());
+        assert_eq!(verdicts[1], refused);
+        let said = runner.undecided();
+        assert!(
+            said.len() == 1 && said[0].contains("/no/doppio"),
+            "{said:?}"
+        );
     }
 
     #[test]
