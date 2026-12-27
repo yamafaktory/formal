@@ -357,3 +357,27 @@ old = "(sha256_hex_of(&bytes) != DOPPIO_DIGEST)"
 new = "(sha256_hex_of(&bytes) == DOPPIO_DIGEST)"
 target = "-p formal-lean --lib"
 test = "run::doppio::tests::a_file_with_another_digest_never_runs"
+
+[[guard]]
+name = "Doppio replays what con-ron accepts"
+file = "rust/formal-lean/src/run/second.rs"
+old = "if let Some(doppio) = &self.doppio {"
+new = "if let Some(doppio) = self.doppio.as_ref().filter(|_| timeout.is_zero()) {"
+target = "-p formal-lean --lib"
+test = "run::second::tests::a_true_proof_without_the_verdict_of_doppio_passes_and_says_so"
+
+[[guard]]
+name = "a proof that Doppio gave no verdict on is not cached"
+file = "rust/formal-service/src/checker/outcome.rs"
+old = "        && !outcome.undecided\n"
+new = ""
+target = "-p formal-service --test checker"
+test = "caching::a_proof_without_the_verdict_of_doppio_can_never_be_cached"
+
+[[guard]]
+name = "the files of a proof are kept only with the proof"
+file = "rust/formal-service/src/session/mod.rs"
+old = ".is_some_and(|cached| cached.lean_code == *accepted)"
+new = ".is_none_or(|cached| cached.lean_code != accepted[..0])"
+target = "-p formal-service --test session"
+test = "on_a_lean_spec::the_files_of_a_proof_are_kept_only_with_the_proof"

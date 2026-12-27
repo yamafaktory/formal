@@ -93,12 +93,14 @@ export of what it confirmed, down to the prelude (`fullExport`). `Runner::indepe
 that text in con-ron, from the `bin` of Lean's toolchain, and a proof passes only when con-ron
 accepts it too. con-ron declines an operation such as `Nat.land` when the export does not hold
 `Nat.pow` and `Nat.div` before it, so each export starts with these two (`certificates`).
-When `FORMAL_DOPPIO` names a file, `Runner::replay_in_doppio` replays in Doppio each export that con-ron accepted
-(`run/doppio.rs`). It runs only the file with the digest in `DOPPIO_DIGEST`, because Doppio's theorem covers no other.
+When `formal setup --doppio` installed Doppio (`Paths::doppio`) or `FORMAL_DOPPIO` names its file, `Runner::replay_in_doppio`
+replays in Doppio each export that con-ron accepted (`run/doppio.rs`). It runs only the file with the digest in `DOPPIO_DIGEST`, because Doppio's theorem covers no other. A new
+version of Doppio changes `DOPPIO_URL` and `DOPPIO_DIGEST` together.
 A verdict needs the exit status and the printed line: bubblewrap exits with 1 when it cannot start a program, which
 is also Doppio's status for a refusal. Doppio accepts an empty file, so never give it an export that con-ron did not
 read first. Any other end, a timeout included, is no verdict: it marks the result `undecided`, and `can_cache` keeps
-that proof out. `lean_identity` names Doppio, so an entry from a check without it does not count with it.
+that proof out. `Session::keep_files` then keeps no trace of its files either, because an older cached proof would
+otherwise answer for them. `lean_identity` names Doppio, so an entry from a check without it does not count with it.
 The warm REPL keeps each export it printed, so the recheck Lean starts again
 after 20 checks. A batch gets one second check timeout for each `Batch<n>`. A proof that formal writes from the spec alone holds no
 code from anyone else and is not checked again. The cache keeps a verified proof under

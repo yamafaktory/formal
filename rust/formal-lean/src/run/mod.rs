@@ -48,6 +48,7 @@ pub use code::{
 pub use doppio::{
     Answer,
     DOPPIO_DIGEST,
+    DOPPIO_URL,
     Doppio,
 };
 use formal_core::pystr;
@@ -188,10 +189,11 @@ impl Runner {
         let timeout = env
             .number("LEAN_TIMEOUT")
             .map_or(DEFAULT_TIMEOUT, Duration::from_secs);
+        let doppio = Doppio::resolve(env, &paths);
         Self::new(paths, toolchain, sandbox, timeout)
             .with_warm(crate::warm::processes(env))
             .with_lanes(lanes(env))
-            .with_doppio(Doppio::resolve(env))
+            .with_doppio(doppio)
     }
 
     /// A runner told what to use rather than asked to find it.

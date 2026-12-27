@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeMap,
+    path::Path,
     time::Duration,
 };
 
@@ -350,14 +351,22 @@ impl Runner {
         if !kernel.is_file() {
             return Ok(Some(NO_KERNEL.to_string()));
         }
+        let ran = self.replay(&kernel, export, timeout)?;
+        Ok(kernel_problem(&ran, timeout))
+    }
+
+    /// What the program `kernel` says about `export`, in the sandbox.
+    pub(super) fn replay(
+        &self,
+        kernel: &Path,
+        export: &str,
+        timeout: Duration,
+    ) -> Result<Captured, RunError> {
         let dir = self.paths.verify_dir();
         let told = scratch(&dir, ".ndjson", export)?;
-        let wrapped = self
-            .sandbox
-            .wrap_program(&[kernel.as_os_str(), told.path().as_os_str()], &dir)?;
+        let wrapped = self.sandbox.wrap_kernel(kernel, told.path(), &dir)?;
         self.note_unconfined();
-        let ran = run_command(&wrapped.argv, &dir, &BTreeMap::new(), timeout)?;
-        Ok(kernel_problem(&ran, timeout))
+        Ok(run_command(&wrapped.argv, &dir, &BTreeMap::new(), timeout)?)
     }
 }
 
@@ -366,7 +375,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::env::Env;
+    use crate::{
+        env::Env,
+        verifier::BatchEntry,
+    };
 
     fn said(severity: &str, data: &str) -> String {
         serde_json::json!({ "severity": severity, "data": data }).to_string()
@@ -402,8 +414,7 @@ mod tests {
     #[test]
     fn doppio_reads_only_what_the_other_checks_accepted() {
         let (_dir, runner) = without_a_project();
-        let doppio = Doppio::resolve(&Env::from_pairs([("FORMAL_DOPPIO", "/no/doppio")]))
-            .expect("the variable names a file");
+        let doppio = Doppio::at(Path::new("/no/doppio"));
         let exported = Verdict {
             export: Some("export".to_string()),
             ..Verdict::default()
@@ -440,6 +451,28 @@ mod tests {
         let (_dir, runner) = without_a_project();
         let problem = runner.independent("", Duration::from_secs(1));
         assert!(problem.is_some());
+    }
+
+    #[test]
+    fn a_true_proof_without_the_verdict_of_doppio_passes_and_says_so() {
+        let doppio = Doppio::at(Path::new("/no/doppio"));
+        let runner = Runner::from_env().with_warm(0).with_doppio(Some(doppio));
+        let project = &runner.paths().lean_project_dir;
+        if !project.join("lakefile.toml").is_file() || !project.join(".lake").is_dir() {
+            return;
+        }
+        let checked = runner.check("theorem t : 1 + 1 = 2 := rfl\n", None);
+        let rechecked = runner.recheck(checked, None, None);
+        assert!(rechecked.success && rechecked.undecided, "{rechecked:?}");
+
+        let mut entries = ["a", "b"]
+            .map(|key| BatchEntry::new(key, "theorem t : 1 + 1 = 2 := rfl\n".to_string()));
+        let checked = runner
+            .verify_batch(&mut entries, None)
+            .expect("each verdict has its proof");
+        for (key, result) in runner.recheck_batch(checked, None) {
+            assert!(result.success && result.undecided, "{key}: {result:?}");
+        }
     }
 
     #[test]

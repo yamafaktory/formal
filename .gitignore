@@ -2,6 +2,7 @@
 results/
 server.log
 server.pid
+/doppio
 
 __pycache__/
 rust/target/

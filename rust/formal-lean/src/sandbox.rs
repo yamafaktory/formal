@@ -225,13 +225,16 @@ impl Sandbox {
         self.confine(cmd, &[(Access::Read, dir)])
     }
 
-    pub(crate) fn wrap_tool<S: AsRef<std::ffi::OsStr>>(
+    pub(crate) fn wrap_kernel(
         &self,
-        cmd: &[S],
-        tool: &Path,
+        kernel: &Path,
+        export: &Path,
         dir: &Path,
     ) -> Result<Wrapped, NotConfined> {
-        self.confine(cmd, &[(Access::Read, tool), (Access::Read, dir)])
+        self.confine(
+            &[kernel, export],
+            &[(Access::Read, kernel), (Access::Read, dir)],
+        )
     }
 
     pub(crate) fn wrap_code<S: AsRef<std::ffi::OsStr>>(

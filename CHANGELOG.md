@@ -6,7 +6,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 ### Added
 
-- `FORMAL_DOPPIO` names the file of [Doppio](https://github.com/leanprover/doppio), a kernel whose own machine code comes with a Lean proof. **formal** then replays in it each proof that con-ron accepts, on Linux on x86-64. A refusal fails the proof. When Doppio gives no verdict, the proof stays verified and `formal check` prints the reason.
+- `formal setup --doppio` installs [Doppio](https://github.com/leanprover/doppio), a kernel whose own machine code comes with a Lean proof. **formal** then replays in it each proof that con-ron accepts, on Linux on x86-64. A refusal fails the proof. When Doppio gives no verdict, the proof stays verified and `formal check` prints the reason. `FORMAL_DOPPIO=off` turns it off, and `FORMAL_DOPPIO` can name another place for the file.
 - `formal status` says whether Doppio is on.
 
 ## 3.34.1

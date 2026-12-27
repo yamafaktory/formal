@@ -6,6 +6,7 @@ use std::{
         BufRead,
         Write,
     },
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{
         Command,
@@ -16,6 +17,7 @@ use std::{
 
 use formal_lean::{
     paths::Paths,
+    run::Doppio,
     sandbox::Sandbox,
     toolchain::Toolchain,
     warm::repl_bin,
@@ -193,7 +195,7 @@ pub(crate) fn install_elan(toolchain: &Toolchain, prompt: &dyn Prompt) -> bool {
     }
 }
 
-fn download(url: &str) -> std::io::Result<String> {
+fn download(url: &str) -> std::io::Result<Vec<u8>> {
     let output = Command::new("curl")
         .args([
             "-sSf",
@@ -207,10 +209,10 @@ fn download(url: &str) -> std::io::Result<String> {
             String::from_utf8_lossy(&output.stderr).trim().to_string(),
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output.stdout)
 }
 
-fn pipe_to_shell(script: &str, args: &[&str]) -> std::io::Result<bool> {
+fn pipe_to_shell(script: &[u8], args: &[&str]) -> std::io::Result<bool> {
     let mut child = Command::new("sh")
         .args(args)
         .stdin(Stdio::piped())
@@ -219,8 +221,47 @@ fn pipe_to_shell(script: &str, args: &[&str]) -> std::io::Result<bool> {
         .stdin
         .take()
         .ok_or_else(|| std::io::Error::other("no stdin to write the script to"))?
-        .write_all(script.as_bytes())?;
+        .write_all(script)?;
     Ok(child.wait()?.success())
+}
+
+/// Put Doppio from `url` where formal looks for it, unless it is there.
+pub(crate) fn install_doppio(paths: &Paths, url: &str, prompt: &dyn Prompt) -> bool {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        prompt.say("Doppio runs only on Linux on x86-64.");
+        return false;
+    }
+    let path = paths.doppio();
+    if Doppio::at(&path).problem().is_none() {
+        prompt.say("Doppio already installed — skipping.");
+        return true;
+    }
+    prompt.say("Downloading Doppio, a kernel that replays each proof once more...");
+    match fetch_doppio(&path, url) {
+        Ok(()) => true,
+        Err(e) => {
+            prompt.say(&format!("Could not install Doppio: {e}"));
+            false
+        }
+    }
+}
+
+fn fetch_doppio(path: &Path, url: &str) -> std::io::Result<()> {
+    let bytes = download(url)?;
+    let partial = path.with_extension("partial");
+    fs::write(&partial, bytes)?;
+    let installed = match Doppio::at(&partial).problem() {
+        Some(problem) => Err(std::io::Error::other(problem)),
+        None => executable(&partial).and_then(|()| fs::rename(&partial, path)),
+    };
+    if installed.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    installed
+}
+
+fn executable(path: &Path) -> std::io::Result<()> {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
 }
 
 /// Make sure something can drive Lean, installing elan if asked to.
@@ -969,6 +1010,24 @@ mod tests {
         fn nothing_at_all_installed_means_nothing_can_be_ensured() {
             let prompt = Scripted::refusing();
             assert!(!ensure_elan(&nowhere(), &prompt));
+        }
+    }
+    mod doppio {
+        use super::*;
+
+        #[test]
+        fn a_file_that_is_not_doppio_is_not_installed() {
+            let dir = TempDir::new().expect("a temporary directory");
+            let other = dir.path().join("other");
+            fs::write(&other, "#!/bin/sh\necho verdict 0\n").expect("the file is writable");
+            let home = dir.path().join("home");
+            fs::create_dir(&home).expect("the directory is creatable");
+            let paths = Paths::under(home.clone());
+            let prompt = Scripted::refusing();
+            let url = format!("file://{}", other.display());
+            assert!(!install_doppio(&paths, &url, &prompt));
+            let left = fs::read_dir(&home).expect("the directory is readable");
+            assert_eq!(left.count(), 0, "{}", prompt.transcript());
         }
     }
 }

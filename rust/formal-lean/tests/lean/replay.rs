@@ -2,6 +2,7 @@
 
 use formal_lean::{
     env::Env,
+    paths::Paths,
     run::{
         Answer,
         Doppio,
@@ -90,9 +91,14 @@ fn con_ron_replays_a_proof_about_each_built_in_operation_on_nat() {
     }
 }
 
+fn doppio() -> Option<Doppio> {
+    let env = Env::process();
+    Doppio::resolve(&env, &Paths::resolve(&env))
+}
+
 #[test]
 fn doppio_accepts_a_true_export_and_refuses_a_changed_one() {
-    let (Some(runner), Some(doppio)) = (runner(), Doppio::resolve(&Env::process())) else {
+    let (Some(runner), Some(doppio)) = (runner(), doppio()) else {
         return;
     };
     let replay = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/replay");
@@ -110,7 +116,7 @@ fn doppio_accepts_a_true_export_and_refuses_a_changed_one() {
 
 #[test]
 fn doppio_accepts_a_proof_that_uses_mathlib() {
-    let (Some(runner), Some(_)) = (runner(), Doppio::resolve(&Env::process())) else {
+    let (Some(runner), Some(_)) = (runner(), doppio()) else {
         return;
     };
     let passed = runner.check(

@@ -116,7 +116,7 @@ impl Status {
             ),
             ("lean sandbox".to_string(), sandbox.describe()),
             ("warm lean".to_string(), warm_lean(env, &paths)),
-            ("doppio".to_string(), doppio(env)),
+            ("doppio".to_string(), doppio(env, &paths)),
             (
                 "server".to_string(),
                 format!(
@@ -159,10 +159,11 @@ impl Status {
     }
 }
 
-fn doppio(env: &Env) -> String {
-    match Doppio::resolve(env) {
-        None => "off (FORMAL_DOPPIO)".to_string(),
-        Some(doppio) => doppio.problem().unwrap_or("on").to_string(),
+fn doppio(env: &Env, paths: &Paths) -> String {
+    match Doppio::resolve(env, paths) {
+        None if paths.doppio().is_file() => "off (FORMAL_DOPPIO)".to_string(),
+        None => "not installed — run: formal setup --doppio".to_string(),
+        Some(doppio) => doppio.problem().unwrap_or_else(|| "on".to_string()),
     }
 }
 
@@ -230,6 +231,7 @@ mod tests {
                 "mathlib oleans",
                 "lean sandbox",
                 "warm lean",
+                "doppio",
                 "server",
             ]
         );

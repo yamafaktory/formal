@@ -1,12 +1,10 @@
 //! Doppio, an optional kernel whose own machine code comes with a Lean proof.
 
 use std::{
-    collections::BTreeMap,
     path::{
         Path,
         PathBuf,
     },
-    sync::OnceLock,
     time::Duration,
 };
 
@@ -14,12 +12,7 @@ use formal_core::proof_cache::sha256_hex_of;
 
 use super::{
     Runner,
-    process::{
-        Captured,
-        run_command,
-    },
-    scratch,
-    verdict::RunError,
+    process::Captured,
 };
 use crate::{
     env::Env,
@@ -27,13 +20,19 @@ use crate::{
         Tag,
         log,
     },
-    paths::resolved,
+    paths::{
+        Paths,
+        expanduser,
+        resolved,
+    },
 };
 
 /// The digest of the only file that the theorem `Doppio.sound` is about.
 pub const DOPPIO_DIGEST: &str = "ad803a392c206e5ace44983dac0fac5e2b6b59371b280e47b41e69c58fa17bfa";
 
-const VARIABLE: &str = "FORMAL_DOPPIO";
+/// Where that file is published.
+pub const DOPPIO_URL: &str = "https://raw.githubusercontent.com/leanprover/doppio/\
+                              519cff12133ef034313107a7b46c8822be52f905/checker/bin/doppio";
 
 /// What Doppio says about an export.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,37 +45,46 @@ pub enum Answer {
     Undecided(String),
 }
 
-/// The Doppio that `FORMAL_DOPPIO` names.
+/// A file that should be Doppio.
 #[derive(Debug)]
 pub struct Doppio {
     path: PathBuf,
-    problem: OnceLock<Option<String>>,
 }
 
 impl Doppio {
-    /// The Doppio that the configuration names, or nothing when it names none.
+    /// The Doppio in the file at `path`.
     #[must_use]
-    pub fn resolve(env: &Env) -> Option<Self> {
-        env.get(VARIABLE).map(|path| Self {
-            path: resolved(Path::new(path)),
-            problem: OnceLock::new(),
-        })
+    pub fn at(path: &Path) -> Self {
+        Self {
+            path: resolved(path),
+        }
+    }
+
+    /// The Doppio to use: the file that `FORMAL_DOPPIO` names, or else the one that `formal
+    /// setup --doppio` installed. `FORMAL_DOPPIO=off` uses none.
+    #[must_use]
+    pub fn resolve(env: &Env, paths: &Paths) -> Option<Self> {
+        match env.get("FORMAL_DOPPIO") {
+            Some("off") => None,
+            Some(path) => Some(Self::at(&expanduser(path))),
+            None => Some(paths.doppio())
+                .filter(|path| path.is_file())
+                .map(|path| Self::at(&path)),
+        }
     }
 
     /// Why this file cannot be used, or nothing when it is the one the theorem is about.
-    pub fn problem(&self) -> Option<&str> {
-        self.problem
-            .get_or_init(|| match std::fs::read(&self.path) {
-                Err(e) => Some(format!("{VARIABLE} names {}: {e}", self.path.display())),
-                Ok(bytes) => (sha256_hex_of(&bytes) != DOPPIO_DIGEST).then(|| {
-                    format!(
-                        "{VARIABLE} names {}, which is not the file its theorem is about (SHA-256 \
-                         {DOPPIO_DIGEST})",
-                        self.path.display()
-                    )
-                }),
-            })
-            .as_deref()
+    #[must_use]
+    pub fn problem(&self) -> Option<String> {
+        let path = self.path.display();
+        match std::fs::read(&self.path) {
+            Err(e) => Some(format!("{path}: {e}")),
+            Ok(bytes) => (sha256_hex_of(&bytes) != DOPPIO_DIGEST).then(|| {
+                format!(
+                    "{path} is not the file that Doppio's theorem is about (SHA-256 {DOPPIO_DIGEST})"
+                )
+            }),
+        }
     }
 }
 
@@ -107,28 +115,12 @@ impl Runner {
     #[must_use]
     pub fn doppio_answer(&self, doppio: &Doppio, export: &str, timeout: Duration) -> Answer {
         if let Some(problem) = doppio.problem() {
-            return Answer::Undecided(problem.to_string());
+            return Answer::Undecided(problem);
         }
-        self.try_doppio(doppio, export, timeout)
-            .unwrap_or_else(|e| Answer::Undecided(e.to_string()))
-    }
-
-    fn try_doppio(
-        &self,
-        doppio: &Doppio,
-        export: &str,
-        timeout: Duration,
-    ) -> Result<Answer, RunError> {
-        let dir = self.paths.verify_dir();
-        let told = scratch(&dir, ".ndjson", export)?;
-        let wrapped = self.sandbox.wrap_tool(
-            &[doppio.path.as_os_str(), told.path().as_os_str()],
-            &doppio.path,
-            &dir,
-        )?;
-        self.note_unconfined();
-        let ran = run_command(&wrapped.argv, &dir, &BTreeMap::new(), timeout)?;
-        Ok(answer(&ran, timeout))
+        match self.replay(&doppio.path, export, timeout) {
+            Ok(ran) => answer(&ran, timeout),
+            Err(e) => Answer::Undecided(e.to_string()),
+        }
     }
 
     pub(super) fn note_undecided(&self, reason: &str) {
@@ -222,17 +214,33 @@ mod tests {
         let dir = TempDir::new().expect("a temporary directory");
         let path = dir.path().join("doppio");
         std::fs::write(&path, "#!/bin/sh\necho verdict 0\n").expect("the file is writable");
-        let named = |path: &Path| {
-            Doppio::resolve(&Env::from_pairs([(VARIABLE, path.to_string_lossy())]))
-                .expect("the variable names a file")
-        };
         let runner = Runner::resolve(&Env::default());
-        let said = |doppio: &Doppio| match runner.doppio_answer(doppio, "", TIMEOUT) {
+        let said = |path: &Path| match runner.doppio_answer(&Doppio::at(path), "", TIMEOUT) {
             Answer::Undecided(reason) => reason,
             other => panic!("{other:?}"),
         };
-        assert!(said(&named(&path)).contains("not the file its theorem is about"));
-        assert!(said(&named(&dir.path().join("none"))).contains("none: "));
-        assert!(Doppio::resolve(&Env::default()).is_none());
+        assert!(said(&path).contains("not the file that Doppio's theorem is about"));
+        assert!(said(&dir.path().join("none")).contains("none: "));
+        let doppio = Doppio::at(&path);
+        let before = doppio.problem();
+        std::fs::remove_file(&path).expect("the file is there");
+        assert_ne!(doppio.problem(), before);
+    }
+
+    #[test]
+    fn the_variable_wins_over_the_installed_file() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let paths = Paths::under(resolved(dir.path()));
+        let used = |pairs: &[(&str, &str)]| {
+            Doppio::resolve(&Env::from_pairs(pairs.iter().copied()), &paths)
+                .map(|doppio| doppio.path)
+        };
+        let named = [("FORMAL_DOPPIO", "/no/doppio")];
+        assert_eq!(used(&[]), None);
+        assert_eq!(used(&named), Some(PathBuf::from("/no/doppio")));
+        std::fs::write(paths.doppio(), "").expect("the file is writable");
+        assert_eq!(used(&[]), Some(paths.doppio()));
+        assert_eq!(used(&named), Some(PathBuf::from("/no/doppio")));
+        assert_eq!(used(&[("FORMAL_DOPPIO", "off")]), None);
     }
 }
