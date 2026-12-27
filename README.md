@@ -12,6 +12,10 @@ walks state machines, and checks and writes proofs. No model, no API key.**
 **formal** trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your
 agent writes.
 
+With **formal**, an agent found [a bug in KiviDB](https://github.com/kividbio/kividb/issues/1249), a database compatible with
+Redis. A KiviDB developer confirmed the bug and plans a fix. [The section below](#a-bug-found-in-kividb)
+tells how.
+
 Consider a function that applies a discount. One property states that, for every
 non-negative price and every rate, the result lies between 0 and the price. Your agent
 states this property as a Lean theorem and writes a proof. **formal** has Lean check the proof and
@@ -1281,6 +1285,23 @@ To do the same for your own system:
    `wrong.json`.
 
 [The README of the example](tests/fixtures/etcd_raft/README.md) gives the commands and the papers.
+
+### A bug found in KiviDB
+
+[KiviDB](https://github.com/kividbio/kividb) is a database compatible with Redis, written in Rust. An agent
+wrote a Lean model of its time series commands, with the rules of the Redis documentation. **formal**
+walked the model for up to 3 commands, chosen from 18 samples, and reached 2,638 states. It ran one
+sequence of commands for each state on KiviDB 1.3.0, built from source at commit `2abf750`.
+
+**formal** printed a sequence where the two differ. `TS.DEL` removes samples from a series. KiviDB still
+counted them in the values that a compaction rule computes from that series, such as a sum or a maximum.
+The same model matched Redis 8.12.2 on all 2,638 sequences.
+
+The agent reported the bug as [kividb#1249](https://github.com/kividbio/kividb/issues/1249).
+A KiviDB developer confirmed it against the code and planned the fix for the release after 1.3.1. The issue
+was still open on 2026-12-27.
+
+This comparison is a test, not a proof: it covers only the sequences that **formal** ran.
 
 ### Other tools: Veil and Quint
 
