@@ -65,6 +65,7 @@ formal setup</code></pre>
 <section class="intro">
   <p>Your agent writes the specification and its proofs in Lean. <b>formal</b> does the rest, with no model and no API key. It searches for counterexamples, explores the reachable states, writes the proofs it can and has Lean check each one.</p>
   <p><b>formal</b> trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your agent writes.</p>
+  <p>With <b>formal</b>, an agent found <a href="https://github.com/kividbio/kividb/issues/1249">a bug in KiviDB</a>, a database compatible with Redis. A KiviDB developer confirmed the bug and plans a fix.</p>
 </section>
 
 <section class="demo" id="refuted">
