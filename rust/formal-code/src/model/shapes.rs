@@ -35,6 +35,38 @@ pub(super) struct Shape {
     pub(super) arguments: Vec<Type>,
 }
 
+impl Variant {
+    fn holds_itself(&self) -> bool {
+        self.fields.iter().any(|(_, ty)| ty.holds_itself())
+    }
+
+    fn needs_itself(&self) -> bool {
+        self.fields
+            .iter()
+            .any(|(_, ty)| matches!(ty, Type::Itself(_)))
+    }
+}
+
+impl Shape {
+    pub(super) fn is_circular(&self) -> bool {
+        self.variants.iter().any(Variant::holds_itself)
+    }
+
+    pub(super) fn drawn(&self, number: usize) -> &Variant {
+        let held = |test: fn(&Variant) -> bool| {
+            let kept: Vec<&Variant> = self.variants.iter().filter(|one| test(one)).collect();
+            kept.get(number % kept.len().max(1)).copied()
+        };
+        let chosen = match number {
+            _ if !self.is_circular() => None,
+            0 => held(|variant| !variant.needs_itself()),
+            1 => None,
+            _ => held(Variant::holds_itself),
+        };
+        chosen.unwrap_or(&self.variants[number % self.variants.len()])
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Variant {
     pub(super) name: String,
@@ -176,6 +208,10 @@ impl<'t> Translator<'_, 't> {
             return Ok(self.opened(&ty));
         }
         if self.open.iter().any(|held| held == name) {
+            if self.checked() && self.generics.is_empty() && self.open.last() == Some(&name.into())
+            {
+                return Ok(Type::Itself(name.into()));
+            }
             return Err(refusal(*own, &format!("`{name}` holds itself")));
         }
         if own.has_error() {
@@ -216,6 +252,7 @@ impl<'t> Translator<'_, 't> {
         self.open.pop();
         let ty = ty?;
         self.shapes.push((name.to_string(), ty.clone()));
+        self.types.close_circle(name, &ty);
         Ok(self.opened(&ty))
     }
 
@@ -316,6 +353,22 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    fn circled(node: Node<'t>, ty: Type) -> Outcome<Type> {
+        let plain = match &ty {
+            Type::Itself(_) => true,
+            Type::Option(inner) | Type::List(inner) => {
+                matches!(**inner, Type::Itself(_)) || !inner.holds_itself()
+            }
+            _ => !ty.holds_itself(),
+        };
+        plain.then_some(ty).ok_or_else(|| {
+            refusal(
+                node,
+                "formal models a type that holds itself only directly, in an `Option` or in a list",
+            )
+        })
+    }
+
     fn fields(
         &mut self,
         form: &Form<'t>,
@@ -323,7 +376,8 @@ impl<'t> Translator<'_, 't> {
     ) -> Outcome<Vec<(String, Type)>> {
         let mut fields = Vec::new();
         for (at, item) in form.all("item").enumerate() {
-            fields.push((format!("x{at}"), self.ty(item)?));
+            let ty = self.ty(item)?;
+            fields.push((format!("x{at}"), Self::circled(item, ty)?));
         }
         for item in form.part("body").map_or_else(Vec::new, Syntax::children) {
             let item = self.syntax.plain(item);
@@ -348,7 +402,8 @@ impl<'t> Translator<'_, 't> {
                 self.member(item, form)?;
                 continue;
             }
-            let ty = self.ty(form.part("type").ok_or_else(|| self.unknown(item))?);
+            let held = form.part("type").ok_or_else(|| self.unknown(item))?;
+            let ty = self.ty(held).and_then(|ty| Self::circled(held, ty));
             let names: Vec<Node<'t>> = form.all("name").collect();
             if names.is_empty() {
                 return Err(self.unknown(item));

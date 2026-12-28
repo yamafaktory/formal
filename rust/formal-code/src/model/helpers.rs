@@ -1,6 +1,7 @@
 //! The Lean functions that a model uses for what its language does, each written only when the model needs it.
 
 const HELPERS: &str = include_str!("../../languages/helpers.lean");
+const MONOTONE: &str = include_str!("../../languages/monotone.lean");
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|letter: char| !(letter.is_alphanumeric() || matches!(letter, '_' | '.')))
@@ -8,6 +9,26 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 
 pub(super) fn defined(name: &str) -> bool {
     HELPERS.contains(&format!("def Lang.{name} "))
+}
+
+fn lemma_of(name: &str) -> String {
+    format!("theorem Lang.{name}_monotone ")
+}
+
+pub(super) fn is_followed(line: &str) -> bool {
+    let mut held = words(line).filter_map(|word| word.strip_prefix("Lang."));
+    held.all(|name| !name.contains("OrStop") || MONOTONE.contains(&lemma_of(name)))
+}
+
+pub(super) fn lemmas(helpers: &str) -> String {
+    let blocks = MONOTONE.split("\n\n").filter(|block| {
+        let name = block.split_once("theorem Lang.");
+        let name = name.and_then(|(_, rest)| rest.split_once("_monotone"));
+        name.is_some_and(|(name, _)| helpers.contains(&format!("def Lang.{name} ")))
+    });
+    blocks
+        .flat_map(|block| [block.trim_end(), "\n\n"])
+        .collect()
 }
 
 pub(super) fn needed(body: &str) -> String {
@@ -42,6 +63,18 @@ pub(super) fn needed(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::HELPERS;
+
+    #[test]
+    fn each_helper_that_can_stop_is_followed_through_a_call_to_itself() {
+        let names = HELPERS.lines().filter_map(|line| {
+            let name = line.strip_prefix("def Lang.")?.split(' ').next()?;
+            name.contains("OrStop").then_some(name)
+        });
+        let left: Vec<&str> = names
+            .filter(|name| !super::is_followed(&format!("(Lang.{name} x)")))
+            .collect();
+        assert_eq!(left, ["halvedOrStop", "searchedOrStop"]);
+    }
 
     #[test]
     fn no_two_helpers_share_a_name() {

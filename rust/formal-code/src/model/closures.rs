@@ -374,6 +374,7 @@ impl<'t> Translator<'_, 't> {
         let mut frame = Frame::new(scope, gives.clone());
         frame.owner.clone_from(&self.frame.owner);
         frame.changed = changed;
+        frame.running.clone_from(&self.frame.running);
         let fixed = self.checked();
         frame
             .scope

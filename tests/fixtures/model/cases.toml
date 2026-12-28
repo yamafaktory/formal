@@ -1023,3 +1023,19 @@ function = "told"
 [[case]]
 file = "laid/code.rs"
 function = "drawn_from"
+
+[[case]]
+file = "circles/code.rs"
+function = "sorted_by_tree"
+
+[[case]]
+file = "circles/code.rs"
+function = "ruled"
+
+[[case]]
+file = "circles/code.rs"
+function = "rule_sums"
+
+[[case]]
+file = "circles/code.rs"
+function = "rule_walks"

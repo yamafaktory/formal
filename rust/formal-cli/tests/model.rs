@@ -60,6 +60,9 @@ mod broad;
 #[path = "../../../tests/fixtures/model/changes/code.rs"]
 mod changes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/circles/code.rs"]
+mod circles;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/closures/code.rs"]
 mod closures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1353,7 +1356,46 @@ fn laid_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 27] = [
+fn circles_run(function: &str, x: &Value) -> Option<Run> {
+    fn rule(held: &Value) -> circles::Rule {
+        let sub = held["sub"].as_array().into_iter().flatten();
+        let next = Some(&held["next"]).filter(|next| !next.is_null());
+        circles::Rule {
+            id: fitted(&held["id"]),
+            sub: sub.map(rule).collect(),
+            next: next.map(|next| Box::new(rule(next))),
+        }
+    }
+    Some(match function {
+        "sorted_by_tree" => {
+            let items = octets(x);
+            Box::new(move || json!(circles::sorted_by_tree(items.try_into().expect("eight"))))
+        }
+        "ruled" => {
+            let (items, asked) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (total, found, chain, same) =
+                    circles::ruled(items.try_into().expect("three"), asked);
+                json!([total, [found, [chain, same]]])
+            })
+        }
+        "rule_sums" => {
+            let held = rule(x);
+            Box::new(move || json!(circles::rule_sums(held)))
+        }
+        "rule_walks" => {
+            let held = rule(x);
+            Box::new(move || {
+                let (depth, last, large, sum) = circles::rule_walks(held);
+                json!([depth, [last, [large, sum]]])
+            })
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 28] = [
+    circles_run,
     laid_run,
     blanks_run,
     spans_run,
@@ -1740,8 +1782,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, laid, blanks, spans, turned,
-    through, snaked, given, fared, failing, reached, taken, letters, finds, blanket, marks, meters,
-    kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed,
-    patterns, phrases, pointers, printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, circles, laid, blanks, spans,
+    turned, through, snaked, given, fared, failing, reached, taken, letters, finds, blanket, marks,
+    meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes,
+    passed, patterns, phrases, pointers, printed, readings, structures, text, traits, wide
 );

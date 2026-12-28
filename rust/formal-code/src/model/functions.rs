@@ -7,6 +7,7 @@ use tree_sitter::Node;
 use super::{
     Refusal,
     generic::Instance,
+    helpers::is_followed,
     late::NO_TURN,
     lean::{
         Definition,
@@ -393,7 +394,8 @@ impl<'t> Translator<'_, 't> {
 
     fn repeats(&self, node: Node<'t>, name: &str, lines: &[(usize, String)]) -> Outcome<bool> {
         let recursive = self.recursive.iter().any(|held| held == name);
-        if recursive && lines.iter().any(|(_, line)| line.contains(FOREVER)) {
+        let followed = |line: &str| !line.contains(FOREVER) && is_followed(line);
+        if recursive && !lines.iter().all(|(_, line)| followed(line)) {
             return Err(endless(node, name));
         }
         Ok(recursive)

@@ -13,6 +13,8 @@ use super::{
     shapes::Shape,
 };
 
+const ITSELF: &str = "⟪itself⟫";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Units {
     Bytes,
@@ -35,6 +37,7 @@ pub(super) enum Type {
     Map(Box<Type>, Box<Type>, bool),
     Tuple(Vec<Type>),
     Shape(Rc<Shape>),
+    Itself(Rc<str>),
     Named(Rc<str>, Box<Type>),
     Opaque(&'static str),
     Function(usize),
@@ -89,6 +92,7 @@ impl Width {
 pub(super) struct Types {
     known: Vec<Option<Type>>,
     numbers: Vec<bool>,
+    circles: Vec<(Rc<str>, Type)>,
 }
 
 impl Types {
@@ -109,8 +113,17 @@ impl Types {
             Type::Open(at) => self.known[*at]
                 .as_ref()
                 .map_or(ty, |known| self.reach(known)),
+            Type::Itself(name) => {
+                let mut circles = self.circles.iter();
+                let found = circles.find(|(held, _)| held == name);
+                found.map_or(ty, |(_, shape)| shape)
+            }
             _ => ty,
         }
+    }
+
+    pub(super) fn close_circle(&mut self, name: &str, shape: &Type) {
+        self.circles.push((name.into(), shape.clone()));
     }
 
     pub(super) fn head(&self, ty: &Type) -> Type {
@@ -182,6 +195,9 @@ impl Types {
     }
 
     pub(super) fn resolved(&self, ty: &Type) -> Type {
+        if matches!(ty, Type::Itself(_)) {
+            return ty.clone();
+        }
         let known = self.reach(ty);
         known
             .with_parts(&mut |part| Some(self.resolved(part)))
@@ -247,6 +263,7 @@ impl Type {
 
     pub(super) fn lean(&self) -> String {
         match self {
+            Self::Itself(name) => typed(name),
             Self::Int(_) => "Int".to_string(),
             Self::Bool => "Bool".to_string(),
             Self::Char => "Char".to_string(),
@@ -330,6 +347,7 @@ impl Type {
                 (!parts.is_empty()).then(|| parts.join(" && "))
             }
             Self::Parameter(name) => Some(format!("(fits{name} {value})")),
+            Self::Itself(name) => Some(format!("({}.fits {value})", typed(name))),
             Self::Shape(shape) if !shape.arguments.is_empty() => {
                 let item = format!("x{depth}");
                 let types = shape.arguments.iter();
@@ -349,6 +367,33 @@ impl Type {
                 .bounded()
                 .then(|| format!("({}.fits {value})", typed(&shape.name))),
             _ => None,
+        }
+    }
+
+    pub(super) fn is_circular(&self) -> bool {
+        match self {
+            Self::Shape(shape) => shape.is_circular(),
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Named(_, inner) => inner.is_circular(),
+            Self::Tuple(parts) => parts.iter().any(Self::is_circular),
+            _ => false,
+        }
+    }
+
+    pub(super) fn holds_itself(&self) -> bool {
+        match self {
+            Self::Itself(_) => true,
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Set(inner, _)
+            | Self::Named(_, inner) => inner.holds_itself(),
+            Self::Result(a, b) | Self::Map(a, b, _) => a.holds_itself() || b.holds_itself(),
+            Self::Tuple(parts) => parts.iter().any(Self::holds_itself),
+            Self::Shape(shape) => shape.arguments.iter().any(Self::holds_itself),
+            _ => false,
         }
     }
 
@@ -468,6 +513,9 @@ impl Type {
 
     pub(super) fn sample(&self, number: u8, text: &str) -> String {
         match self {
+            Self::List(inner) if number == 0 && inner.holds_itself() => "[]".to_string(),
+            Self::Option(inner) if number == 0 && inner.holds_itself() => "none".to_string(),
+            Self::Itself(_) => ITSELF.to_string(),
             Self::Int(_) => number.to_string(),
             Self::Text(_) if !text.is_empty() => text.to_string(),
             Self::Text(_) if number == 0 => "[]".to_string(),
@@ -515,7 +563,7 @@ impl Type {
                 held + ")"
             }
             Self::Shape(shape) => {
-                let variant = &shape.variants[usize::from(number) % shape.variants.len()];
+                let variant = shape.drawn(usize::from(number));
                 let own = typed(&shape.name);
                 let name = if shape.record {
                     "mk".to_string()
@@ -525,6 +573,10 @@ impl Type {
                 let mut held = format!("({own}.{name}");
                 for (_, ty) in &variant.fields {
                     let _ = write!(held, " ({})", ty.sample(number, text));
+                }
+                if held.contains(ITSELF) {
+                    held =
+                        held.replace(ITSELF, &self.sample(number.min(3).saturating_sub(1), text));
                 }
                 held + ")"
             }

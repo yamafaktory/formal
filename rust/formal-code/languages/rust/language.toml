@@ -458,7 +458,7 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 
 [lazy]
 later = ["map", "filter", "filter_map", "flat_map", "enumerate", "chain", "rev", "flatten"]
-whole = ["collect", "count", "fold", "sum", "product"]
+whole = ["collect", "count", "fold", "sum", "product", "max", "min", "last"]
 drains = ["extend"]
 moving = ["next", "nth", "any", "all", "find", "find_map", "position"]
 

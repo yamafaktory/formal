@@ -278,9 +278,7 @@ impl<'t> Translator<'_, 't> {
             return self.passed(node, name, item, answer);
         };
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
-        let parameters = form
-            .part("parameters")
-            .map_or_else(Vec::new, Syntax::children);
+        let parameters = Syntax::taken(form);
         let ([parameter], None) = (parameters.as_slice(), form.part("result")) else {
             return Err(self.unknown(node));
         };
@@ -300,7 +298,9 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(node));
         }
         let kept = self.frame.scope.len();
-        self.unpack(node, pattern, item.clone(), None)?;
+        if pattern.kind() != "_" {
+            self.unpack(node, pattern, item.clone(), None)?;
+        }
         let wanted = name != "for_each";
         let value = self.inside(body, wanted)?;
         let answer = match value {

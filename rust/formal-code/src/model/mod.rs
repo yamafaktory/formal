@@ -12,6 +12,7 @@ use tree_sitter::Parser;
 
 mod bits;
 mod build;
+mod circles;
 mod closures;
 mod collected;
 mod erased;

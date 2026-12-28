@@ -3,8 +3,12 @@
 use std::fmt::Write;
 
 use super::{
+    circles,
     faults::FAULT,
-    helpers::needed,
+    helpers::{
+        lemmas,
+        needed,
+    },
     shapes::Shape,
     types::{
         Type,
@@ -200,10 +204,22 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
                 text.push('\n');
             }
         }
-        text.push_str("  deriving DecidableEq, Repr, Inhabited\n\n");
+        let nested = circles::is_nested(shape);
+        text.push_str(if nested {
+            "  deriving Repr, Inhabited\n\n"
+        } else {
+            "  deriving DecidableEq, Repr, Inhabited\n\n"
+        });
+        if nested {
+            text += &circles::equality(shape, &own);
+        }
         text += &readers(body, shape, &own);
         if ty.bounded() {
-            text += &limits(shape, &own);
+            text += &if nested {
+                circles::limits(shape, &own)
+            } else {
+                limits(shape, &own)
+            };
         }
     }
     text
@@ -378,7 +394,7 @@ pub(super) fn spec(
         let _ = writeln!(body, "{} : Bool := {fits}\n", entry.signature(".valid"));
     }
     let mut drawn = vec![input.sample(0, ""), input.sample(1, "")];
-    if input.sized() {
+    if input.sized() || input.is_circular() {
         drawn.extend([2, 3, 4].map(|number| input.sample(number, "")));
     }
     if input.sample(1, "[]") != drawn[1] {
@@ -419,14 +435,26 @@ pub(super) fn spec(
         bare(&input.lean())
     );
     let body = shapes(&body, types) + &body;
-    let import = if body.contains(UNICODE) {
-        "import Formal.Unicode\n\n"
+    let helpers = needed(&body);
+    let lemmas = if body.contains("\npartial_fixpoint\n") {
+        lemmas(&helpers)
     } else {
-        ""
+        String::new()
     };
-    let mut text = format!("{import}namespace {namespace}\n\n");
+    let mut text = String::new();
+    if !lemmas.is_empty() {
+        text.push_str("import Formal.Recursion\n");
+    }
+    if body.contains(UNICODE) {
+        text.push_str("import Formal.Unicode\n");
+    }
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let _ = writeln!(text, "namespace {namespace}\n");
     text += &samples(&input, numbers);
-    text += &needed(&body);
+    text += &helpers;
+    text += &lemmas;
     text += &widths(&body);
     Some(format!("{text}{body}end {namespace}\n"))
 }

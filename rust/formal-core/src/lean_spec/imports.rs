@@ -28,7 +28,8 @@ pub(super) fn resolved_by_formal(module: &str) -> bool {
     module.starts_with(SPEC_IMPORT) || module.starts_with(LIBRARY_IMPORT)
 }
 
-pub(super) const LIBRARIES: [(&str, &str); 2] = [
+pub(super) const LIBRARIES: [(&str, &str); 3] = [
+    ("Recursion", include_str!("../../lean/Recursion.lean")),
     ("Temporal", include_str!("../../lean/Temporal.lean")),
     ("Unicode", include_str!("../../lean/Unicode.lean")),
 ];
@@ -169,7 +170,7 @@ mod tests {
                 .map(|spec| spec.source)
                 .map_err(|error| error.to_string()),
             Err(format!(
-                "{unknown} imports `Formal.Missing`, which formal does not ship. formal ships `Formal.Temporal`, `Formal.Unicode`"
+                "{unknown} imports `Formal.Missing`, which formal does not ship. formal ships `Formal.Recursion`, `Formal.Temporal`, `Formal.Unicode`"
             ))
         );
     }

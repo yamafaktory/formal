@@ -1366,10 +1366,6 @@ fn a_read_number_a_linked_type_and_a_choice_of_patterns_are_followed_or_refused(
         ),
         ("struct Box<T> { n: T }\nfn f(b: Box<i64>) -> i64 { 3 }", ""),
         (
-            "struct L { next: Option<Box<L>> }\nfn f(b: L) -> bool { b.next.is_some() }",
-            "field `next`",
-        ),
-        (
             "fn f(o: Option<i64>) -> i64 { let v = 1..3; let mut v = v; if v.any(|n| n == 1) { 1 } else { 2 } }",
             "moves forward",
         ),
@@ -1600,10 +1596,6 @@ fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
             endless,
         ),
         (
-            "fn f(v: &[i64]) -> i64 { v.iter().map(|_| f(&v[1..])).count(); 3 }",
-            endless,
-        ),
-        (
             "fn f(n: i64) -> i64 { let mut n = n; while n > 3 { n = f(n - 1); } n }",
             endless,
         ),
@@ -1632,6 +1624,10 @@ fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
         assert!(refused.contains(why), "{source}\n{refused}");
     }
     for (source, wanted) in [
+        (
+            "fn f(v: &[i64]) -> i64 { v.iter().map(|_| f(&v[1..])).count(); 3 }",
+            "theorem Lang.eachOrStop_monotone",
+        ),
         (
             "fn f(n: i64) -> i64 { if n < 1 { return 0; } f(n - 1) }",
             "partial_fixpoint",
@@ -2440,5 +2436,31 @@ fn a_named_closure_reads_and_changes_the_right_variables() {
     ] {
         let refused = refusal("a.rs", source, "f");
         assert!(!refused.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn a_type_that_holds_itself_is_modelled_where_its_equality_can_be_written() {
+    for source in [
+        "struct A { b: Option<Box<B>> }\nstruct B { a: Vec<A> }\nfn f(a: &A) -> usize { a.b.as_ref().map_or(0, |b| b.a.len()) }",
+        "struct A { m: Vec<Option<A>> }\nfn f(a: &A) -> usize { a.m.len() }",
+        "struct A<T> { n: T, m: Vec<A<T>> }\nfn f(a: &A<u8>) -> usize { a.m.len() }",
+        "enum A { N, M(Vec<(u8, A)>) }\nfn f(a: &A) -> bool { matches!(a, A::N) }",
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(!refused.is_empty(), "{source}");
+    }
+    for (source, wanted) in [
+        (
+            "struct L { next: Option<Box<L>> }\nfn f(b: L) -> bool { b.next.is_some() }",
+            "instance : DecidableEq L",
+        ),
+        (
+            "enum T { N, M(Box<T>, Box<T>) }\nfn f(b: T) -> bool { matches!(b, T::N) }",
+            "deriving DecidableEq",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None).expect("a model");
+        assert!(written.contains(wanted), "{source}\n{written}");
     }
 }
