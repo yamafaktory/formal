@@ -81,6 +81,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
     pub(super) chosen: Vec<String>,
     pub(super) copies: Vec<super::generic::Copy<'t>>,
+    pub(super) unlike: Vec<(Node<'t>, String, String)>,
+    pub(super) bodies: Vec<Node<'t>>,
     pub(super) closures: Vec<(Node<'t>, Vec<Held<'t>>)>,
     pub(super) frame: Frame<'t>,
 }
@@ -157,6 +159,8 @@ impl<'s, 't> Translator<'s, 't> {
             instances: Vec::new(),
             chosen: Vec::new(),
             copies: Vec::new(),
+            unlike: Vec::new(),
+            bodies: Vec::new(),
             closures: Vec::new(),
             frame: Frame::new(Vec::new(), Type::Unit),
         })
@@ -219,6 +223,7 @@ impl<'s, 't> Translator<'s, 't> {
         };
         let whole = self.whole(*node, own);
         self.function(self.syntax.text(self.name_of(*node)?), *node, None)?;
+        self.no_own_meaning()?;
         let chosen = self.chosen.iter().map(|held| format!(", with {held}"));
         let chosen: String = chosen.collect();
         spec(

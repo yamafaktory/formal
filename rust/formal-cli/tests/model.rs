@@ -788,8 +788,12 @@ fn blanket_run(function: &str, x: &Value) -> Option<Run> {
 }
 
 fn finds_run(function: &str, x: &Value) -> Option<Run> {
-    let text = words(if x.is_array() { &x[0] } else { x }).to_string();
-    let part = x[1].as_str().unwrap_or_default().to_string();
+    let text = x.as_str().or_else(|| x.get(0)?.as_str())?.to_string();
+    let part = x
+        .get(1)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     Some(match function {
         "edges" => Box::new(move || {
             let held = finds::edges(&text);

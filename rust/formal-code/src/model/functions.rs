@@ -333,6 +333,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn inner_body(&mut self, node: Node<'t>, body: Node<'t>, result: &Type) -> Outcome<()> {
+        self.bodies.push(body);
         if self.syntax.has_modules() {
             if self.buries(node) {
                 return Err(refusal(

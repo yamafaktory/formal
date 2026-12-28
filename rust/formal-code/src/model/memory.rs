@@ -17,6 +17,24 @@ use super::{
     },
 };
 
+const CLONING: [&str; 15] = [
+    "clone_from",
+    "clone_into",
+    "cloned",
+    "concat",
+    "cycle",
+    "extend_from_slice",
+    "fill",
+    "into_owned",
+    "make_mut",
+    "repeat",
+    "resize",
+    "to_owned",
+    "to_vec",
+    "unwrap_or_clone",
+    "vec",
+];
+const POINTING: [&str; 3] = ["*", "as_deref", "as_deref_mut"];
 const MEMORY: [&str; 3] = ["mem", "std::mem", "core::mem"];
 
 impl<'t> Translator<'_, 't> {
@@ -157,6 +175,39 @@ impl<'t> Translator<'_, 't> {
             text: size.to_string(),
             ty: Type::Int("usize"),
         })
+    }
+
+    pub(super) fn no_own_meaning(&self) -> Outcome<()> {
+        for (ty, name, word) in &self.unlike {
+            let hidden = match word.as_str() {
+                "clone" => CLONING.as_slice(),
+                "deref" | "deref_mut" => POINTING.as_slice(),
+                _ => &[],
+            };
+            let is = |text: &str| text == word || hidden.contains(&text);
+            if self.bodies.iter().any(|body| self.has_word(*body, &is)) {
+                return Err(refusal(
+                    *ty,
+                    &format!("`{name}` has a function `{word}` of its own"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn has_word(&self, node: Node<'t>, is: &impl Fn(&str) -> bool) -> bool {
+        let first = node.child(0);
+        let form = self.syntax.form(node);
+        let filled = form.is_some_and(|form| form.kind == "list" && form.part("times").is_some());
+        if (first.is_some_and(|sign| sign.kind() == "*") && is("*")) || (filled && is("vec")) {
+            return true;
+        }
+        let mut cursor = node.walk();
+        let mut children = node.children(&mut cursor);
+        if node.child_count() == 0 {
+            return node.is_named() && is(self.syntax.text(node));
+        }
+        children.any(|child| self.has_word(child, is))
     }
 
     fn put(&mut self, node: Node<'t>, at: Node<'t>, value: &Value) -> Outcome<()> {

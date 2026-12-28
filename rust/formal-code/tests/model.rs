@@ -2252,3 +2252,55 @@ fn a_model_that_changes_the_case_of_letters_follows_the_tables_of_rust() {
     let plain = model("a.rs", "fn f(s: &str) -> bool { s.is_empty() }", "f", None);
     assert!(plain.expect("a model").starts_with("namespace F\n"));
 }
+
+#[test]
+fn an_own_clone_or_deref_is_refused_only_where_the_code_uses_it() {
+    let types = "#[derive(PartialEq)]\nstruct S { n: u8 }\nimpl Clone for S { fn clone(&self) -> S { S { n: 0 } } }\n#[derive(PartialEq)]\nstruct D { n: u8 }\nimpl std::ops::Deref for D { type Target = u8; fn deref(&self) -> &u8 { &7 } }\n#[derive(Clone)]\nstruct Two { s: S }\n";
+    for (source, why) in [
+        (
+            "fn f(s: S) -> u8 { s.clone().n }",
+            "`S` has a function `clone`",
+        ),
+        (
+            "fn f(s: Two) -> u8 { s.clone().s.n }",
+            "`S` has a function `clone`",
+        ),
+        (
+            "fn f(s: Option<&S>) -> u8 { s.cloned().map_or(1, |s| s.n) }",
+            "`S` has a function `clone`",
+        ),
+        (
+            "fn f(s: &[S]) -> usize { s.to_vec().len() }",
+            "`S` has a function `clone`",
+        ),
+        (
+            "fn f(s: S) -> usize { vec![s; 3].len() }",
+            "`S` has a function `clone`",
+        ),
+        (
+            "fn g(s: &S) -> S { s.clone() }\nfn f(s: S) -> u8 { g(&s).n }",
+            "`S` has a function `clone`",
+        ),
+        ("fn f(s: &S) -> u8 { let g = S::clone; g(s).n }", ""),
+        ("fn f(d: D) -> u8 { *d }", ""),
+        (
+            "fn f(a: D, b: D) -> bool { *a == *b }",
+            "`D` has a function `deref`",
+        ),
+        ("fn f(d: D) -> u8 { let x: &u8 = &d; x / 2 }", ""),
+        ("fn f(d: D) -> u8 { d.count_ones() as u8 }", ""),
+    ] {
+        let refused = refusal("a.rs", &format!("{types}{source}"), "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for source in [
+        "fn f(s: S) -> u8 { s.n / 2 }",
+        "fn f(d: &D) -> u8 { d.n / 2 }",
+        "fn f(n: u8) -> bool { S { n } == S { n: 3 } }",
+    ] {
+        let written = model("a.rs", &format!("{types}{source}"), "f", None);
+        assert!(written.is_ok(), "{source}\n{written:?}");
+    }
+    let own = model("a.rs", types, "S::clone", None).expect("a model");
+    assert!(own.contains("n := 0"), "{own}");
+}
