@@ -10,14 +10,17 @@ use std::{
 
 use tree_sitter::Parser;
 
+mod functions;
 mod language;
 mod lean;
 mod names;
 mod patterns;
 mod shapes;
+mod statements;
 mod syntax;
 mod translate;
 mod types;
+mod values;
 
 use language::{
     FILES,

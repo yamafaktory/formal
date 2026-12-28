@@ -1,0 +1,308 @@
+//! How formal finds a function by its name, and turns it into a Lean definition.
+
+use tree_sitter::Node;
+
+use super::{
+    lean::{
+        Definition,
+        escaped,
+    },
+    syntax::{
+        Form,
+        Syntax,
+    },
+    translate::{
+        Frame,
+        Held,
+        Outcome,
+        Signature,
+        Translator,
+        refusal,
+    },
+    types::{
+        Type,
+        Types,
+    },
+};
+
+impl<'s, 't> Translator<'s, 't> {
+    pub(super) fn whole(&self, function: Node<'t>, name: &str) -> String {
+        match self.owner(function) {
+            Some(owner) => format!("{}.{name}", self.syntax.text(owner)),
+            None => name.to_string(),
+        }
+    }
+
+    fn changes(&self, body: Node<'t>, parameters: &[(&'t str, Option<Type>)]) -> Vec<&'t str> {
+        let hoists = self.hoists();
+        let mut set: Vec<&'t str> = parameters.iter().map(|(name, _)| *name).collect();
+        let mut changed: Vec<&'t str> = Vec::new();
+        self.syntax.within(body, &mut |form| {
+            for name in self.assigned(form) {
+                if form.kind == "assign" && hoists && !set.contains(&name) {
+                    set.push(name);
+                } else {
+                    changed.push(name);
+                }
+            }
+        });
+        changed
+    }
+
+    fn locals(&self, body: Node<'t>) -> Vec<&'t str> {
+        let mut found = Vec::new();
+        if self.hoists() {
+            self.syntax.within(body, &mut |form| {
+                found.extend(self.assigned(form));
+                if matches!(form.kind, "each" | "bind") {
+                    found.extend(form.part("name").map(|name| self.syntax.text(name)));
+                }
+            });
+        }
+        found
+    }
+
+    pub(super) fn hoists(&self) -> bool {
+        self.language.setting("scope") == Some("function")
+    }
+
+    pub(super) fn assigned(&self, form: &Form<'t>) -> Vec<&'t str> {
+        let mut names = Vec::new();
+        if matches!(form.kind, "assign" | "update") {
+            names.extend(form.part("name").map(|name| self.syntax.text(name)));
+            if let Some(pattern) = form.part("pattern") {
+                self.leaves(pattern, &mut names);
+            }
+            let mut place = form.part("place");
+            while let Some(node) = place.map(|node| self.syntax.plain(node)) {
+                let Some(form) = self.syntax.form(node) else {
+                    break;
+                };
+                if form.kind == "name" {
+                    names.push(self.syntax.text(node));
+                }
+                place = form.part("value");
+            }
+        }
+        names
+    }
+
+    fn leaves(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
+        if self
+            .syntax
+            .form(node)
+            .is_some_and(|form| form.kind == "name")
+        {
+            names.push(self.syntax.text(node));
+        }
+        for child in Syntax::children(node) {
+            self.leaves(child, names);
+        }
+    }
+
+    pub(super) fn defines(&self, name: &str) -> bool {
+        let mut found = Vec::new();
+        self.named("constant", self.syntax.root, name, &mut found);
+        !found.is_empty()
+    }
+
+    pub(super) fn functions(&self, name: &str) -> Vec<Node<'t>> {
+        let mut found = Vec::new();
+        self.named("function", self.syntax.root, name, &mut found);
+        found
+    }
+
+    pub(super) fn named(&self, kind: &str, node: Node<'t>, name: &str, found: &mut Vec<Node<'t>>) {
+        if let Some(form) = self.syntax.form(node)
+            && form.kind == kind
+            && form.all("name").any(|held| self.syntax.text(held) == name)
+        {
+            found.push(node);
+        }
+        for child in Syntax::children(node) {
+            self.named(kind, child, name, found);
+        }
+    }
+
+    pub(super) fn absent(&self, node: Node<'t>, name: &str) -> Option<String> {
+        let named = |part: &str| {
+            node.child_by_field_name(part)
+                .is_some_and(|held| self.syntax.text(held) == name)
+        };
+        if named("name") && node.child_by_field_name("body").is_some() {
+            return Some(self.syntax.reason_within(node).unwrap_or_else(|| {
+                "formal does not translate this kind of function yet".to_string()
+            }));
+        }
+        Syntax::children(node)
+            .into_iter()
+            .find_map(|child| self.absent(child, name))
+    }
+
+    pub(super) fn name_of(&self, node: Node<'t>) -> Outcome<Node<'t>> {
+        self.need(node, "name")
+    }
+
+    fn signature(&mut self, node: Node<'t>) -> Outcome<Signature<'t>> {
+        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
+        let mut parameters = Vec::new();
+        let lists = form
+            .part("receiver")
+            .into_iter()
+            .chain(form.part("parameters"));
+        for list in lists {
+            for (at, child) in Syntax::children(list).into_iter().enumerate() {
+                let own = match self.syntax.form(child) {
+                    Some(held) if held.kind == "receiver" => Some("self"),
+                    Some(held) if held.kind == "name" && at == 0 => {
+                        (self.language.setting("receiver") == Some("first"))
+                            .then(|| self.syntax.text(child))
+                    }
+                    _ => None,
+                };
+                if let (Some(name), Some(owner)) = (own, self.frame.owner.clone()) {
+                    parameters.push((name, Some(owner)));
+                    continue;
+                }
+                let (names, ty) = match self.syntax.form(child) {
+                    Some(held) if held.kind == "parameter" => {
+                        (held.all("name").collect::<Vec<_>>(), held.part("type"))
+                    }
+                    Some(held) if held.kind == "name" => (vec![child], None),
+                    _ => return Err(self.unknown(child)),
+                };
+                for name in names {
+                    let ty = ty.map(|ty| self.ty(ty)).transpose()?;
+                    parameters.push((self.syntax.text(name), ty));
+                }
+            }
+        }
+        Ok(Signature {
+            parameters,
+            result: form.part("result").map(|ty| self.ty(ty)).transpose()?,
+            body: form.part("body").ok_or_else(|| self.unknown(node))?,
+        })
+    }
+
+    pub(super) fn function(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
+        let lean = self.whole(node, name).replace('.', "_");
+        if self.open.contains(&lean) {
+            return Err(refusal(
+                node,
+                &format!("`{name}` calls itself, and formal cannot show that it ends"),
+            ));
+        }
+        if node.has_error() {
+            return Err(refusal(node, &format!("formal cannot parse `{name}`")));
+        }
+        if let Some(why) = self.syntax.altered(name, node) {
+            return Err(refusal(node, &why));
+        }
+        let owner = match self.owner(node) {
+            Some(owner) => Some(self.ty(owner)?),
+            None => None,
+        };
+        let before = std::mem::replace(&mut self.frame.owner, owner.clone());
+        let signature = self.signature(node);
+        self.frame.owner = before;
+        let signature = signature?;
+        let changed = self.changes(signature.body, &signature.parameters);
+        let locals = self.locals(signature.body);
+        let parameters: Vec<(&'t str, Type)> = signature
+            .parameters
+            .into_iter()
+            .map(|(name, ty)| (name, ty.unwrap_or_else(|| self.types.open())))
+            .collect();
+        let result = match signature.result {
+            Some(ty) => ty,
+            None if self.language.setting("result") == Some("unit") => Type::Unit,
+            None => self.types.open(),
+        };
+        let scope = parameters.iter().map(|(name, ty)| Held {
+            name,
+            ty: ty.clone(),
+            text: escaped(name),
+        });
+        let frame = Frame {
+            owner,
+            locals,
+            changed,
+            ..Frame::new(scope.collect(), result.clone())
+        };
+        let saved = std::mem::replace(&mut self.frame, frame);
+        self.open.push(lean.clone());
+        let value = self.body(signature.body)?;
+        match value {
+            Some(value) if value.ty == Type::Never => {}
+            Some(value) => {
+                self.same(signature.body, &value.ty, &result)?;
+                self.line(format!("return {}", value.text));
+            }
+            None => {
+                if !self.types.unify(&result, &Type::Unit) {
+                    return Err(refusal(node, "a path of the function ends without a value"));
+                }
+                self.line("return ()".to_string());
+            }
+        }
+        self.open.pop();
+        let settle = |types: &Types, at: Node<'t>, what: &str, ty: &Type, integer| {
+            types
+                .settled(ty, integer)
+                .ok_or_else(|| refusal(at, &format!("formal cannot tell the type of {what}")))
+        };
+        let mut settled = Vec::new();
+        for (name, ty) in &parameters {
+            let ty = settle(
+                &self.types,
+                node,
+                &format!("the parameter `{name}`"),
+                ty,
+                self.integer,
+            )?;
+            settled.push((escaped(name), ty));
+        }
+        let result = settle(&self.types, node, "the result", &result, self.integer)?;
+        let frame = std::mem::replace(&mut self.frame, saved);
+        let mut lines = frame.lines;
+        for (_, line) in &mut lines {
+            *line = self.rendered(line, node)?;
+        }
+        let changed = frame.changed.iter().map(|name| escaped(name)).collect();
+        self.done.push((
+            lean.clone(),
+            settled.iter().map(|(_, ty)| ty.clone()).collect(),
+            result.clone(),
+        ));
+        self.definitions.push(Definition {
+            name: escaped(&lean),
+            parameters: settled,
+            result,
+            lines,
+            changed,
+        });
+        Ok(())
+    }
+
+    fn rendered(&self, line: &str, node: Node<'t>) -> Outcome<String> {
+        let mut text = String::new();
+        let mut rest = line;
+        while let Some(at) = rest.find(['⟦', '⟪']) {
+            text += &rest[..at];
+            let width = rest[at..].starts_with('⟦');
+            let inner = &rest[at + '⟦'.len_utf8()..];
+            let end = inner.find(['⟧', '⟫']).unwrap_or(inner.len());
+            let ty = inner[..end]
+                .parse::<usize>()
+                .ok()
+                .and_then(|at| self.types.settled(&self.marked[at], self.integer))
+                .ok_or_else(|| refusal(node, "formal cannot tell the type of each value"))?;
+            text += &match &ty {
+                Type::Int(name) if width => (*name).to_string(),
+                _ => ty.lean(),
+            };
+            rest = &inner[(end + '⟧'.len_utf8()).min(inner.len())..];
+        }
+        Ok(text + rest)
+    }
+}
