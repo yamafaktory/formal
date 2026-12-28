@@ -51,6 +51,10 @@ later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fa
 "unicode/utf8.RuneCountInString" = ["runeCount text -> isize"]
 "unicode/utf8.RuneCount" = ["runeCount bytes -> isize"]
 
+[package]
+name = '(?m)^package\s+(\w+)'
+skip = "_test.go"
+
 [refused]
 "code that runs at the same time or later" = ["chan", "channel_type", "communication_case", "defer", "defer_statement", "go", "go_statement", "receive_statement", "select", "select_statement", "send_statement"]
 "a value whose type is only known when the program runs" = ["interface", "interface_type", "method_elem", "type_assertion_expression", "type_case", "type_switch_statement"]

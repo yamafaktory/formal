@@ -92,6 +92,7 @@ impl<'t> Frame<'t> {
 impl<'s, 't> Translator<'s, 't> {
     pub(super) fn new(syntax: &'s Syntax<'t>) -> Outcome<Self> {
         let language = syntax.form(syntax.root).ok_or_else(|| Refusal {
+            file: None,
             line: None,
             what: "formal could not parse the file".to_string(),
         })?;
@@ -118,6 +119,7 @@ impl<'s, 't> Translator<'s, 't> {
         let owner = name[..name.len() - own.len()].trim_end_matches(['.', ':', '#']);
         let owner = owner.rsplit(['.', ':', '#']).next().unwrap_or(owner);
         let mut functions = self.functions(own);
+        functions.retain(|node| self.syntax.first(*node));
         if !owner.is_empty() {
             functions.retain(|node| {
                 self.owner(*node)
@@ -148,7 +150,11 @@ impl<'s, 't> Translator<'s, 't> {
                     names.join(", ")
                 )
             };
-            return Err(Refusal { line: None, what });
+            return Err(Refusal {
+                file: None,
+                line: None,
+                what,
+            });
         };
         let whole = self.whole(*node, own);
         self.function(self.syntax.text(self.name_of(*node)?), *node)?;
@@ -351,6 +357,7 @@ pub(super) fn unit() -> Value {
 
 pub(super) fn refusal(node: Node<'_>, what: &str) -> Refusal {
     Refusal {
+        file: None,
         line: Some(node.start_position().row + 1),
         what: what.to_string(),
     }

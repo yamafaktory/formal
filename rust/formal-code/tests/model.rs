@@ -7,9 +7,15 @@ use std::{
 };
 
 use formal_code::model::{
+    Refusal,
     declared,
-    model,
+    model as model_of,
+    together,
 };
+
+fn model(file: &str, source: &str, name: &str, version: Option<&str>) -> Result<String, Refusal> {
+    model_of(file, source, &[], name, version)
+}
 
 fn refusal(file: &str, source: &str, name: &str) -> String {
     match model(file, source, name, None) {
@@ -555,4 +561,50 @@ fn an_error_that_formal_cannot_follow_is_refused() {
     .filter(|source| model("a.go", &format!("{head}{source}\n"), "f", None).is_ok())
     .collect();
     assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+#[test]
+fn a_go_function_reads_the_other_files_of_its_package() {
+    let own = "package p\n\nfunc f(s Span) int { return width(s) + Zero }\n";
+    let other = "package p\n\ntype Span struct{ Low, High int }\n\nconst Zero = 7\n\nfunc width(s Span) int { return s.High - s.Low }\n\nfunc g(s Span) int { return other(s) }\n";
+    let read = |others: &[&str], name: &str| {
+        let others: Vec<(String, String)> = others
+            .iter()
+            .enumerate()
+            .map(|(at, text)| (format!("{at}.go"), (*text).to_string()))
+            .collect();
+        model_of("a.go", own, &others, name, None)
+    };
+    let text = read(&["package p\n", other], "f").expect("a model");
+    assert!(
+        text.contains("def width (input : Span)") && text.contains("+ 7"),
+        "{text}"
+    );
+    assert!(read(&[other], "g").is_err(), "g is not in the asked file");
+    let changed = other.replace("s.High - s.Low", "s.High / len(s)");
+    let why = read(&["package p\n", &changed], "f").expect_err("no model");
+    assert_eq!(
+        (why.file.as_deref(), why.line),
+        (Some("1.go"), Some(7)),
+        "{why}"
+    );
+    let own_min = "package p\n\nfunc min(a, b int) int { return a }\n";
+    let small = "package p\n\nfunc f(a int) int { return min(a, 3) }\n";
+    let others = [("b.go".to_string(), own_min.to_string())];
+    let why = model_of("a.go", small, &others, "f", None).expect_err("no model");
+    assert!(why.what.contains("`min` a meaning of its own"), "{why}");
+    assert!(together("a.go", own, "b.go", other));
+    assert!(!together("a.go", own, "b_test.go", other));
+    assert!(!together("a.go", own, "b.go", "package p_test\n"));
+    assert!(!together("a.rs", "", "b.rs", ""));
+}
+
+#[test]
+fn a_go_import_counts_only_in_its_own_file() {
+    let own = "package p\n\nimport \"example.com/strings\"\n\nfunc f(s string) bool { return strings.HasPrefix(s, \"a\") }\n";
+    let others = [(
+        "b.go".to_string(),
+        "package p\n\nimport \"strings\"\n".to_string(),
+    )];
+    assert!(model_of("a.go", own, &others, "f", None).is_err());
 }

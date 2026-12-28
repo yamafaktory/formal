@@ -70,11 +70,9 @@ impl Place<'_> {
 
 impl<'t> Translator<'_, 't> {
     fn declaration(&self, name: &str) -> Vec<Node<'t>> {
-        let mut found = Vec::new();
-        for kind in ["record", "choice", "alias"] {
-            self.named(kind, self.syntax.root, name, &mut found);
-        }
-        found
+        let kinds = ["record", "choice", "alias"];
+        let found = kinds.map(|kind| self.syntax.named(kind, name));
+        found.concat()
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {

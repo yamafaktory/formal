@@ -49,8 +49,7 @@ impl<'t> Translator<'_, 't> {
                 if self.find(name).is_some() || self.frame.locals.contains(&name) {
                     return None;
                 }
-                let mut found = Vec::new();
-                self.named("constant", self.syntax.root, name, &mut found);
+                let found = self.syntax.named("constant", name);
                 let [constant] = found.as_slice() else {
                     return None;
                 };

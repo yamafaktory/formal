@@ -103,27 +103,11 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn defines(&self, name: &str) -> bool {
-        let mut found = Vec::new();
-        self.named("constant", self.syntax.root, name, &mut found);
-        !found.is_empty()
+        !self.syntax.named("constant", name).is_empty()
     }
 
     pub(super) fn functions(&self, name: &str) -> Vec<Node<'t>> {
-        let mut found = Vec::new();
-        self.named("function", self.syntax.root, name, &mut found);
-        found
-    }
-
-    pub(super) fn named(&self, kind: &str, node: Node<'t>, name: &str, found: &mut Vec<Node<'t>>) {
-        if let Some(form) = self.syntax.form(node)
-            && form.kind == kind
-            && form.all("name").any(|held| self.syntax.text(held) == name)
-        {
-            found.push(node);
-        }
-        for child in Syntax::children(node) {
-            self.named(kind, child, name, found);
-        }
+        self.syntax.named("function", name)
     }
 
     pub(super) fn absent(&self, node: Node<'t>, name: &str) -> Option<String> {

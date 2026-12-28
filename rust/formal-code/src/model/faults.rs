@@ -91,8 +91,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn sentinel(&mut self, node: Node<'t>, name: &str) -> Outcome<Option<Value>> {
-        let mut found = Vec::new();
-        self.named("sentinel", self.syntax.root, name, &mut found);
+        let found = self.syntax.named("sentinel", name);
         if found.is_empty() {
             return Ok(None);
         }

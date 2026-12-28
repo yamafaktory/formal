@@ -422,7 +422,7 @@ impl<'t> Translator<'_, 't> {
         if form.kind != "get" || self.find(from).is_some() || self.frame.locals.contains(&from) {
             return None;
         }
-        let key = format!("{}.{}", self.imported(from)?, self.syntax.text(name));
+        let key = format!("{}.{}", self.imported(node, from)?, self.syntax.text(name));
         self.syntax.language.constants.get(&key).map(String::as_str)
     }
 
@@ -479,19 +479,12 @@ impl<'t> Translator<'_, 't> {
         }))
     }
 
-    pub(super) fn imported(&self, name: &str) -> Option<&'t str> {
-        let mut found = None;
-        self.syntax.within(self.syntax.root, &mut |form| {
-            if form.kind == "imports"
-                && let Some(path) = form.part("path")
-            {
-                let path = self.syntax.text(path).trim_matches('"');
-                if path.rsplit(['/', '.']).next() == Some(name) {
-                    found = Some(path);
-                }
-            }
-        });
-        found
+    pub(super) fn imported(&self, node: Node<'t>, name: &str) -> Option<&'t str> {
+        let own = self.syntax.part(node);
+        let mut found = self.syntax.named("imports", name).into_iter();
+        let found = found.find(|held| self.syntax.part(*held) == own)?;
+        let path = self.syntax.form(found)?.part("path")?;
+        Some(self.syntax.text(path).trim_matches('"'))
     }
 
     pub(super) fn library(

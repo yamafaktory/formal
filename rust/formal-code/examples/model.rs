@@ -9,6 +9,7 @@ use std::{
 use formal_code::model::{
     declared,
     model,
+    together,
 };
 
 fn main() {
@@ -17,7 +18,18 @@ fn main() {
     let path = fs::canonicalize(&words[1]).expect("a readable file");
     let found = declared(&path, |manifest: &Path| fs::read_to_string(manifest).ok());
     let version = words.get(3).cloned().or(found.map(|(_, version)| version));
-    match model(&words[1], &source, &words[2], version.as_deref()) {
+    let shown = path.to_string_lossy().into_owned();
+    let mut package = Vec::new();
+    for other in fs::read_dir(path.parent().expect("a folder")).expect("a readable folder") {
+        let other = other.expect("a readable folder").path();
+        let name = other.to_string_lossy().into_owned();
+        if let Ok(text) = fs::read_to_string(&other)
+            && together(&shown, &source, &name, &text)
+        {
+            package.push((name, text));
+        }
+    }
+    match model(&words[1], &source, &package, &words[2], version.as_deref()) {
         Ok(text) => print!("{text}"),
         Err(refusal) => println!("refused: {refusal}"),
     }

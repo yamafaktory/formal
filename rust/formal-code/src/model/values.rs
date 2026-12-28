@@ -41,11 +41,6 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn builtin(&self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
         let word = matches!(form.kind, "position" | "true" | "false" | "none").then_some(node);
-        let defined = |name: &str| {
-            let mut found = Vec::new();
-            self.named("constant", self.syntax.root, name, &mut found);
-            !found.is_empty()
-        };
         match form
             .part("builtin")
             .or(word)
@@ -53,7 +48,7 @@ impl<'t> Translator<'_, 't> {
         {
             Some(name)
                 if !self.functions(name).is_empty()
-                    || defined(name)
+                    || self.defines(name)
                     || self.find(name).is_some()
                     || self.frame.locals.contains(&name) =>
             {
@@ -376,8 +371,7 @@ impl<'t> Translator<'_, 't> {
                 &format!("`{name}` may have no value yet here"),
             ));
         }
-        let mut found = Vec::new();
-        self.named("constant", self.syntax.root, name, &mut found);
+        let found = self.syntax.named("constant", name);
         if found.is_empty()
             && let Some(value) = self.sentinel(node, name)?
         {
@@ -618,7 +612,7 @@ impl<'t> Translator<'_, 't> {
         let held = self.syntax.text(receiver);
         if self.find(held).is_none()
             && !self.frame.locals.contains(&held)
-            && let Some(path) = self.imported(held)
+            && let Some(path) = self.imported(node, held)
         {
             let key = format!("{path}.{name}");
             if !self.knows(&key) {

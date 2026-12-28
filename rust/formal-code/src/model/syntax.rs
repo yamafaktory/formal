@@ -39,11 +39,19 @@ impl<'t> Form<'t> {
     }
 }
 
+type Names<'t> = HashMap<&'t str, Vec<(&'static str, Node<'t>)>>;
+
+const NAMED: [&str; 7] = [
+    "alias", "choice", "constant", "function", "imports", "record", "sentinel",
+];
+
 pub(super) struct Syntax<'t> {
     forms: HashMap<usize, Form<'t>>,
     pub(super) language: &'t Language,
     source: &'t str,
     pub(super) root: Node<'t>,
+    starts: Vec<usize>,
+    names: Names<'t>,
 }
 
 impl<'t> Syntax<'t> {
@@ -53,6 +61,7 @@ impl<'t> Syntax<'t> {
         language: &'t Language,
         age: usize,
         source: &'t str,
+        starts: Vec<usize>,
     ) -> Self {
         let names = query.capture_names();
         let mut forms: HashMap<usize, Form<'t>> = HashMap::new();
@@ -103,12 +112,48 @@ impl<'t> Syntax<'t> {
                 forms.insert(node.id(), form);
             }
         }
-        Self {
+        let mut syntax = Self {
             forms,
             language,
             source,
             root: tree.root_node(),
+            starts,
+            names: HashMap::new(),
+        };
+        let mut names = HashMap::new();
+        syntax.index(syntax.root, &mut names);
+        syntax.names = names;
+        syntax
+    }
+
+    fn index(&self, node: Node<'t>, names: &mut Names<'t>) {
+        if let Some(form) = self.form(node)
+            && NAMED.contains(&form.kind)
+        {
+            for name in form.all("name").chain(form.part("path")) {
+                let name = self.text(name).trim_matches('"');
+                let name = name.rsplit('/').next().unwrap_or(name);
+                names.entry(name).or_default().push((form.kind, node));
+            }
         }
+        for child in Self::children(node) {
+            self.index(child, names);
+        }
+    }
+
+    pub(super) fn named(&self, kind: &str, name: &str) -> Vec<Node<'t>> {
+        let held = self.names.get(name).map_or(&[][..], Vec::as_slice);
+        let held = held.iter().filter(|(held, _)| *held == kind);
+        held.map(|(_, node)| *node).collect()
+    }
+
+    pub(super) fn part(&self, node: Node<'t>) -> usize {
+        self.starts
+            .partition_point(|start| *start <= node.start_byte())
+    }
+
+    pub(super) fn first(&self, node: Node<'t>) -> bool {
+        self.part(node) == 0
     }
 
     pub(super) fn form(&self, node: Node<'t>) -> Option<&Form<'t>> {
