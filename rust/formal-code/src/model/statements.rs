@@ -534,6 +534,7 @@ impl<'s, 't> Translator<'s, 't> {
                     }
                     _ => {
                         let list = self.value(value)?;
+                        let list = self.outside_items(value, list)?;
                         self.items(value, form, &list)?
                     }
                 }

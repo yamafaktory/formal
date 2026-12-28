@@ -85,9 +85,37 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm for each form")]
     pub(super) fn value(&mut self, node: Node<'t>) -> Outcome<Value> {
         let node = self.syntax.plain(node);
+        if !self.reach.open {
+            return self.own_value(node);
+        }
+        if let Some(value) = self.given.get(&node.id()) {
+            return Ok(value.clone());
+        }
+        let place = (node.id(), self.frame.scope.len(), self.given.len());
+        if let Some(why) = self.hopeless.get(&place) {
+            return Err(why.clone());
+        }
+        let form = self.syntax.form(node);
+        let nested = form.is_some_and(|form| matches!(form.kind, "binary" | "get" | "part"));
+        let saved = nested.then(|| self.clone());
+        self.own_value(node).or_else(|why| {
+            if let Some(saved) = saved {
+                let hopeless = std::mem::take(&mut self.hopeless);
+                *self = Self { hopeless, ..saved };
+            }
+            let found = self.outside_value(node);
+            let found = found.and_then(|found| found.ok_or(why));
+            if let Err(why) = &found {
+                self.hopeless.insert(place, why.clone());
+            }
+            found
+        })
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one arm for each form")]
+    fn own_value(&mut self, node: Node<'t>) -> Outcome<Value> {
         let Some(form) = self.syntax.form(node) else {
             return Err(self.unknown(node));
         };
@@ -1033,7 +1061,7 @@ impl<'t> Translator<'_, 't> {
         Ok(Some(key))
     }
 
-    fn knows(&self, key: &str) -> bool {
+    pub(super) fn knows(&self, key: &str) -> bool {
         self.syntax.language.library.contains_key(key)
     }
 
@@ -1150,6 +1178,10 @@ impl<'t> Translator<'_, 't> {
         if let Some(extra) = lent.iter().find(|node| !wanted.contains(node)) {
             return Err(self.unknown(*extra));
         }
+        let mut values = values;
+        if done.counts {
+            values.push(self.counted(node)?);
+        }
         if parameters.len() != values.len() {
             return Err(self.unknown(node));
         }
@@ -1174,7 +1206,15 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
-        let value = self.call_made(node, form)?;
+        let (lines, fresh) = (self.frame.lines.len(), self.fresh);
+        let value = match self.call_made(node, form) {
+            Err(why) if self.reach.open => {
+                self.frame.lines.truncate(lines);
+                self.fresh = fresh;
+                return self.outside_call(node, form)?.ok_or(why);
+            }
+            value => value?,
+        };
         if let Some(ty) = form.part("type")
             && self.is_applied(ty)
         {

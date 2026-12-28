@@ -1,0 +1,756 @@
+//! Types and functions that no file of the model holds: a type without a meaning, and answers that
+//! nothing is known about. A running number tells one call from every other one.
+
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    fmt::Write,
+    rc::Rc,
+};
+
+use tree_sitter::Node;
+
+use super::{
+    lean::escaped,
+    modules::ORDERS,
+    passed::is_function,
+    patterns::Found,
+    shared::Writers,
+    syntax::{
+        Form,
+        Syntax,
+    },
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        refusal,
+    },
+    types::{
+        Type,
+        width_of,
+    },
+};
+
+pub(super) const COUNT: &str = "outside'";
+
+const STOPS: [&str; 6] = [
+    "expect",
+    "expect_err",
+    "unwrap",
+    "unwrap_err",
+    "unwrap_unchecked",
+    "index",
+];
+
+const MARKS: [(&str, &str); 11] = [
+    ("==", "eq"),
+    ("!=", "ne"),
+    ("<", "lt"),
+    ("<=", "le"),
+    (">", "gt"),
+    (">=", "ge"),
+    ("+", "add"),
+    ("-", "sub"),
+    ("*", "mul"),
+    ("/", "div"),
+    ("%", "rem"),
+];
+
+const PRELUDE: [&str; 6] = ["Box", "Option", "Result", "String", "Vec", "str"];
+
+const LEAVES: [&str; 5] = [
+    "abort",
+    "exit",
+    "panic_any",
+    "resume_unwind",
+    "unreachable_unchecked",
+];
+
+#[derive(Clone, Default)]
+pub(super) struct Reach {
+    pub(super) open: bool,
+    pub(super) callers: Rc<RefCell<HashSet<usize>>>,
+}
+
+#[derive(Clone)]
+pub(super) struct Call<'t> {
+    node: Node<'t>,
+    whole: String,
+    name: String,
+    takes: Vec<Type>,
+    gives: Type,
+    stops: bool,
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct Foreign {
+    whole: String,
+    name: String,
+    takes: Vec<Type>,
+    gives: Type,
+    stops: bool,
+}
+
+fn plain(text: &str) -> String {
+    let text = text.replace("()", " answer ");
+    let mut name = String::new();
+    for letter in text.chars() {
+        if letter.is_ascii_alphanumeric() {
+            name.push(letter);
+        } else if !name.ends_with('_') {
+            name.push('_');
+        }
+    }
+    name.trim_matches('_').to_string()
+}
+
+fn fitted(ty: &Type, value: &str, depth: usize) -> Option<String> {
+    let item = format!("y{depth}");
+    let inside = |ty: &Type| fitted(ty, &item, depth + 1);
+    Some(match ty {
+        Type::Int(name) => format!("({}.wrap {value})", width_of(name)?.name),
+        Type::Option(inner) => format!("(Option.map (fun {item} => {}) {value})", inside(inner)?),
+        Type::List(inner) => format!("(List.map (fun {item} => {}) {value})", inside(inner)?),
+        Type::Named(_, inner) => fitted(inner, value, depth)?,
+        _ => return None,
+    })
+}
+
+impl Foreign {
+    fn render(&self) -> String {
+        let name = &self.name;
+        let mut heads = "(n : Int)".to_string();
+        let mut names = "n".to_string();
+        for (at, ty) in self.takes.iter().enumerate() {
+            let _ = write!(heads, " (x{at} : {})", ty.lean());
+            let _ = write!(names, " x{at}");
+        }
+        let stops = if self.stops {
+            ", or `none` when it stops"
+        } else {
+            ""
+        };
+        let doc = format!(
+            "/-- What `{}` answers{stops}. Nothing here says how. `n` counts the calls. -/\n",
+            self.whole
+        );
+        let gives = self.gives.lean();
+        let gives = if self.stops {
+            format!("Option {gives}")
+        } else {
+            gives
+        };
+        let value = format!("({name}.any {names})");
+        let kept = if self.stops {
+            let inner = fitted(&self.gives, "y", 0);
+            inner.map(|inner| format!("(Option.map (fun y => {inner}) {value})"))
+        } else {
+            fitted(&self.gives, &value, 0)
+        };
+        match kept {
+            Some(kept) => format!(
+                "opaque {name}.any {heads} : {gives}\n\n{doc}def {name} {heads} : {gives} := {kept}\n\n"
+            ),
+            None => format!("{doc}opaque {name} {heads} : {gives}\n\n"),
+        }
+    }
+}
+
+pub(super) fn declarations(types: &[(String, String)]) -> String {
+    let mut text = String::new();
+    for (name, whole) in types {
+        let _ = write!(
+            text,
+            "/-- A value of `{whole}`, which no file here holds. -/\nstructure {name} where\n  id : Nat\n  deriving DecidableEq, Repr, Inhabited\n\n"
+        );
+    }
+    text
+}
+
+pub(super) fn functions(found: &[Foreign]) -> String {
+    found.iter().map(Foreign::render).collect()
+}
+
+impl<'t> Translator<'_, 't> {
+    fn is_outside(&self, path: &str) -> bool {
+        let base = path.split('<').next().unwrap_or(path).trim();
+        let first = base.split("::").next().unwrap_or(base);
+        let word = |word: &str| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|letter| letter.is_alphanumeric() || letter == '_')
+        };
+        let given = |name: &str| self.generics.iter().any(|(held, _)| *held == name);
+        if !base.trim_end_matches("::").split("::").all(word)
+            || matches!(first, "crate" | "self" | "super" | "Self")
+            || width_of(first).is_some()
+            || ORDERS.contains(&base)
+            || path
+                .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
+                .any(|word| given(word) || word == "Self" || word == "impl" || word == "fn")
+        {
+            return false;
+        }
+        let kinds = [
+            "record",
+            "choice",
+            "alias",
+            "shortened",
+            "unlike",
+            "function",
+            "constant",
+        ];
+        let own = !self.look(&kinds, base).is_empty() || !self.look(&kinds, first).is_empty();
+        if own || self.syntax.is_own_module(&self.from, first) {
+            return false;
+        }
+        match self.syntax.imported(&self.from, first) {
+            Some(whole) => {
+                let root = whole.split("::").next().unwrap_or_default().to_string();
+                !matches!(root.as_str(), "crate" | "self" | "super")
+                    && !self.syntax.is_own_module(&self.from, &root)
+            }
+            None => {
+                base.contains("::")
+                    && (PRELUDE.contains(&first)
+                        || first.starts_with(|letter: char| letter.is_lowercase()))
+            }
+        }
+    }
+
+    fn whole_path(&self, path: &str) -> String {
+        let (first, rest) = match path.find("::") {
+            Some(at) => path.split_at(at),
+            None => path.split_at(path.find('<').unwrap_or(path.len())),
+        };
+        match self.syntax.imported(&self.from, first) {
+            Some(found) => format!("{found}{rest}"),
+            None => path.to_string(),
+        }
+    }
+
+    pub(super) fn outside_type(&mut self, node: Node<'t>) -> Option<Type> {
+        let text = self.syntax.text(node).trim_start_matches('&').trim();
+        let known = matches!(
+            node.kind(),
+            "type_identifier" | "scoped_type_identifier" | "generic_type"
+        );
+        if self.reach.open && node.kind() == "dynamic_type" {
+            return Some(self.foreign_type(text));
+        }
+        if !self.reach.open || !known || !self.is_outside(text) {
+            return None;
+        }
+        let whole = self.whole_path(text);
+        let head = whole.split('<').next().unwrap_or_default().trim_end();
+        if head.rsplit("::").next() == Some("Result") {
+            let arguments = node.child_by_field_name("type_arguments");
+            let mut cursor = node.walk();
+            let arguments: Vec<Node<'t>> =
+                arguments.map_or_else(Vec::new, |held| held.named_children(&mut cursor).collect());
+            let good = match arguments.as_slice() {
+                [] => Type::Unit,
+                [good, ..] => self.ty(*good).ok()?,
+            };
+            let bad = match arguments.as_slice() {
+                [_, bad] => self.ty(*bad).ok()?,
+                _ => self.foreign_type(&format!("{}Error", head.strip_suffix("Result")?)),
+            };
+            return Some(Type::Result(Box::new(good), Box::new(bad)));
+        }
+        Some(self.foreign_type(&whole))
+    }
+
+    fn foreign_type(&mut self, whole: &str) -> Type {
+        let whole: String = whole.split_whitespace().collect::<Vec<_>>().join(" ");
+        let found = self.outer_types.iter().find(|(_, held)| *held == whole);
+        let name = found.map(|(name, _)| name.clone());
+        let name = name.unwrap_or_else(|| {
+            let mut name = escaped(&plain(&whole));
+            while self.outer_types.iter().any(|(held, _)| *held == name) {
+                name.push('\'');
+            }
+            self.outer_types.push((name.clone(), whole));
+            name
+        });
+        Type::Outside(name.into())
+    }
+
+    pub(super) fn needs_count(&self, function: Node<'t>) -> bool {
+        self.reach.callers.borrow().contains(&function.id())
+    }
+
+    pub(super) fn counted(&mut self, node: Node<'t>) -> Outcome<Value> {
+        let function = self.frame.function;
+        if function == 0 {
+            self.reach.callers.borrow_mut().insert(self.frame.closure);
+            return Err(refusal(
+                node,
+                "a function in place calls what no file here holds",
+            ));
+        }
+        if !self.frame.lent.contains(&COUNT) {
+            self.reach.callers.borrow_mut().insert(function);
+            return Err(refusal(node, "formal counts the calls of this function"));
+        }
+        Ok(Value {
+            text: COUNT.to_string(),
+            ty: Type::Int("int"),
+        })
+    }
+
+    pub(super) fn answered(&self, ty: &Type) -> Option<String> {
+        let mut wanted = Vec::new();
+        self.types.unknowns(ty, &mut wanted);
+        let wanted = wanted.first()?;
+        let found = self.answers.iter().find(|call| {
+            let mut held = Vec::new();
+            self.types.unknowns(&call.gives, &mut held);
+            held.contains(wanted)
+        });
+        found.map(|call| call.whole.clone())
+    }
+
+    fn outside_name(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Called>> {
+        let Some(name) = form.part("name") else {
+            return Ok(None);
+        };
+        let text = self.syntax.text(name);
+        if let Some(ty) = form.part("type") {
+            let path = self.syntax.text(ty);
+            let whole = format!("{path}::{text}");
+            return Ok(self.is_outside(&whole).then(|| Called {
+                whole: self.whole_path(&whole),
+                receiver: None,
+                gives: None,
+                stops: false,
+            }));
+        }
+        let Some(receiver) = form.part("receiver") else {
+            let free = self.find(text).is_none() && !self.frame.locals.contains(&text);
+            let outside = free && self.is_outside(text);
+            return Ok(outside.then(|| Called {
+                whole: self.whole_path(text),
+                receiver: None,
+                gives: None,
+                stops: false,
+            }));
+        };
+        let value = self.value(receiver)?;
+        let Some(whole) = self.outer_owner(node, &value)? else {
+            return Ok(self.added_method(receiver, value, text));
+        };
+        if !whole.starts_with("dyn ") && !self.syntax.named("function", text).is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Called {
+            gives: self.promised_by(&whole, text),
+            whole: format!("{whole}::{text}"),
+            receiver: Some(value),
+            stops: STOPS.contains(&text),
+        }))
+    }
+
+    fn added_method(&self, receiver: Node<'t>, value: Value, name: &str) -> Option<Called> {
+        let kind = self.kind_of(&value)?;
+        let root = self.root(receiver);
+        let held =
+            root.and_then(|root| self.frame.scope.iter().rev().find(|held| held.name == root));
+        let still = held.map_or(root.is_none(), |held| held.fixed);
+        let known = self.knows(&format!("{kind}.{name}"))
+            || self
+                .syntax
+                .language
+                .changing
+                .keys()
+                .any(|key| key.rsplit('.').next() == Some(name));
+        let own = !self.syntax.named("function", name).is_empty();
+        (still && !known && !own && !self.points(receiver)).then(|| Called {
+            whole: format!("{kind}::{name}"),
+            receiver: Some(value),
+            gives: None,
+            stops: false,
+        })
+    }
+
+    pub(super) fn outside_call(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+    ) -> Outcome<Option<Value>> {
+        if form.part("type").is_none()
+            && form.part("receiver").is_none()
+            && let Some(name) = form.part("name")
+            && let Some(function) = self.callable(name)
+        {
+            let values = form.part("arguments");
+            let values = self.values(&values.map_or_else(Vec::new, Syntax::children))?;
+            return self.call_unknown(node, function, values).map(Some);
+        }
+        let Some(called) = self.outside_name(node, form)? else {
+            return Ok(None);
+        };
+        let last = called.whole.rsplit("::").next().unwrap_or_default();
+        if LEAVES.contains(&last) {
+            return Ok(None);
+        }
+        let arguments = form.part("arguments");
+        let arguments = arguments.map_or_else(Vec::new, Syntax::children);
+        if arguments.iter().any(|argument| self.is_closure(*argument))
+            && let Some(name) = form.part("name")
+            && self.knows(&format!("list.{}", self.syntax.text(name)))
+            && let (Some(receiver), Some(value)) = (form.part("receiver"), &called.receiver)
+        {
+            let items = self.outside_items(node, value.clone())?;
+            let receiver = self.syntax.plain(receiver).id();
+            self.given.insert(receiver, items);
+            let answer = self.call(node, form);
+            self.given.remove(&receiver);
+            return answer.map(Some);
+        }
+        let mut values: Vec<Value> = called.receiver.into_iter().collect();
+        for argument in arguments {
+            let lent = self
+                .syntax
+                .form(argument)
+                .filter(|form| form.kind == "lent");
+            let inner = lent.and_then(|form| form.part("value"));
+            if self.is_closure(argument) {
+                return Err(refusal(
+                    argument,
+                    "formal cannot tell when code outside the file calls this function",
+                ));
+            }
+            let value = self.value(inner.unwrap_or(argument))?;
+            let head = self.types.head(&value.ty);
+            if (inner.is_some() || self.points(argument) || self.can_write(argument))
+                && !matches!(head, Type::Outside(_))
+            {
+                return Err(refusal(
+                    argument,
+                    "code outside the file can change this value",
+                ));
+            }
+            values.push(value);
+        }
+        let answer = self.asked(node, called.whole, &values, called.gives, called.stops)?;
+        if self.syntax.is_awaited(node) {
+            self.awaited.push(node.id());
+        }
+        Ok(Some(answer))
+    }
+
+    fn can_write(&self, node: Node<'t>) -> bool {
+        let mut function = node;
+        while function.kind() != "function_item" {
+            let Some(outer) = function.parent() else {
+                return true;
+            };
+            function = outer;
+        }
+        Writers::of(self.syntax, function).carries(self.syntax, node)
+    }
+
+    fn asked(
+        &mut self,
+        node: Node<'t>,
+        whole: String,
+        values: &[Value],
+        gives: Option<Type>,
+        stops: bool,
+    ) -> Outcome<Value> {
+        let count = self.counted(node)?;
+        let gives = gives.unwrap_or_else(|| self.types.open());
+        self.answers.push(Call {
+            node,
+            name: plain(&whole),
+            whole,
+            takes: values.iter().map(|value| value.ty.clone()).collect(),
+            gives: gives.clone(),
+            stops,
+        });
+        let texts: Vec<String> = values
+            .iter()
+            .map(|value| format!(" {}", value.text))
+            .collect();
+        let action = format!(
+            "(⦃{}⦄ {}{})",
+            self.answers.len() - 1,
+            count.text,
+            texts.concat()
+        );
+        let answer = if stops {
+            self.bind(&action, gives)
+        } else {
+            let text = self.fresh();
+            let ty = self.lean_type(&gives);
+            self.line(format!("let {text} : {ty} := {action}"));
+            Value { text, ty: gives }
+        };
+        self.line(format!("{COUNT} := {COUNT} + 1"));
+        Ok(answer)
+    }
+
+    fn outer_owner(&mut self, node: Node<'t>, value: &Value) -> Outcome<Option<String>> {
+        if matches!(self.types.head(&value.ty), Type::Open(_)) {
+            let Some(whole) = self.answered(&value.ty) else {
+                return Ok(None);
+            };
+            let ty = self.foreign_type(&format!("{whole}()"));
+            self.same(node, &value.ty, &ty)?;
+        }
+        let Type::Outside(owner) = self.types.head(&value.ty) else {
+            return Ok(None);
+        };
+        let held = self.outer_types.iter().find(|(name, _)| **name == *owner);
+        Ok(Some(held.map_or_else(
+            || owner.to_string(),
+            |(_, whole)| whole.clone(),
+        )))
+    }
+
+    pub(super) fn outside_value(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
+        let Some(form) = self.syntax.form(node) else {
+            return Ok(None);
+        };
+        match form.kind {
+            "binary" => {
+                let (Some(left), Some(right), Some(mark)) =
+                    (form.part("left"), form.part("right"), form.part("operator"))
+                else {
+                    return Ok(None);
+                };
+                let Some((_, word)) = MARKS
+                    .iter()
+                    .find(|(held, _)| *held == self.syntax.text(mark))
+                else {
+                    return Ok(None);
+                };
+                let values = self.values(&[left, right])?;
+                let mut owner = self.outer_owner(node, &values[0])?;
+                if owner.is_none() {
+                    owner = self.outer_owner(node, &values[1])?;
+                }
+                let Some(owner) = owner else {
+                    return Ok(None);
+                };
+                let tests = ["eq", "ne", "lt", "le", "gt", "ge"].contains(word);
+                self.asked(
+                    node,
+                    format!("{owner}::{word}"),
+                    &values,
+                    tests.then_some(Type::Bool),
+                    false,
+                )
+                .map(Some)
+            }
+            "get" | "part" => {
+                let (Some(value), Some(name)) =
+                    (form.part("value"), form.part("name").or(form.part("at")))
+                else {
+                    return Ok(None);
+                };
+                let value = self.value(value)?;
+                let Some(owner) = self.outer_owner(node, &value)? else {
+                    return Ok(None);
+                };
+                let whole = format!("{owner}.{}", self.syntax.text(name));
+                self.asked(node, whole, &[value], None, false).map(Some)
+            }
+            "case" | "name" => {
+                let text = self.syntax.text(node);
+                if self.find(text).is_some() || !self.is_outside(text) {
+                    return Ok(None);
+                }
+                let whole = self.whole_path(text);
+                self.asked(node, whole, &[], None, false).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn outside_items(&mut self, node: Node<'t>, list: Value) -> Outcome<Value> {
+        let known = !matches!(self.types.head(&list.ty), Type::Open(_) | Type::Outside(_));
+        if !self.reach.open || known {
+            return Ok(list);
+        }
+        let Some(owner) = self.outer_owner(node, &list)? else {
+            return Ok(list);
+        };
+        let gives = Type::List(Box::new(self.types.open()));
+        self.asked(
+            node,
+            format!("{owner} in turn"),
+            &[list],
+            Some(gives),
+            false,
+        )
+    }
+
+    pub(super) fn outside_pattern(
+        &mut self,
+        node: Node<'t>,
+        subject: &Value,
+        found: &mut Found<'t>,
+    ) -> Outcome<Option<String>> {
+        let Some(form) = self.syntax.form(node) else {
+            return Ok(None);
+        };
+        if !matches!(form.kind, "shape" | "case" | "name") {
+            return Ok(None);
+        }
+        let text = self.syntax.text(node);
+        let path = text.find(['(', '{', ' ']).map_or(text, |at| &text[..at]);
+        let last = path.rsplit("::").next().unwrap_or(path);
+        if !last.starts_with(char::is_uppercase) || self.outer_owner(node, subject)?.is_none() {
+            return Ok(None);
+        }
+        let whole = self.whole_path(path);
+        let mut names = Vec::new();
+        self.leaves(node, &mut names);
+        names.retain(|name| !path.split("::").any(|word| word == *name));
+        for name in names {
+            let held = self.asked(
+                node,
+                format!("{whole} holds {name}"),
+                std::slice::from_ref(subject),
+                None,
+                false,
+            )?;
+            found.push((name, held));
+        }
+        let answer = self.asked(
+            node,
+            format!("{whole} matches"),
+            std::slice::from_ref(subject),
+            Some(Type::Bool),
+            false,
+        )?;
+        Ok(Some(answer.text))
+    }
+
+    pub(super) fn callable(&self, node: Node<'t>) -> Option<Value> {
+        let name = self.syntax.text(self.syntax.plain(node));
+        let held = self.find(name).filter(|_| self.reach.open)?;
+        let Type::Outside(owner) = self.types.head(&held.ty) else {
+            return None;
+        };
+        let mut types = self.outer_types.iter();
+        let whole = &types.find(|(name, _)| **name == *owner)?.1;
+        is_function(whole).then_some(held)
+    }
+
+    pub(super) fn call_unknown(
+        &mut self,
+        node: Node<'t>,
+        function: Value,
+        mut values: Vec<Value>,
+    ) -> Outcome<Value> {
+        let whole = self.outer_owner(node, &function)?.unwrap_or_default();
+        let gives = whole.split_once("->").map(|(_, gives)| gives.to_string());
+        let gives = gives.and_then(|gives| self.type_named(&gives));
+        values.insert(0, function);
+        self.asked(node, format!("{whole} call"), &values, gives, false)
+    }
+
+    fn type_named(&self, text: &str) -> Option<Type> {
+        let word = text
+            .trim()
+            .trim_start_matches('&')
+            .trim_end_matches(';')
+            .trim();
+        Some(match word {
+            "str" | "String" => Type::Text(self.units()),
+            "char" => Type::Char,
+            "bool" => Type::Bool,
+            "()" => Type::Unit,
+            _ => Type::Int(width_of(word)?.name),
+        })
+    }
+
+    fn promised_by(&self, owner: &str, name: &str) -> Option<Type> {
+        let held = owner.strip_prefix("dyn ")?;
+        let held = held.split('+').next()?.trim();
+        let [own] = self.look(&["unlike"], held)[..] else {
+            return None;
+        };
+        let text = self.syntax.text(own);
+        let at = text.find(&format!("fn {name}("))?;
+        let signature = &text[at..];
+        let signature = &signature[..signature.find([';', '{'])?];
+        match signature.split_once("->") {
+            Some((_, gives)) => self.type_named(gives),
+            None => Some(Type::Unit),
+        }
+    }
+
+    pub(super) fn stands_outside(&mut self, whole: &str) -> Option<Type> {
+        self.reach.open.then(|| self.foreign_type(whole))
+    }
+
+    pub(super) fn settle_answers(&mut self, from: usize) -> Outcome<()> {
+        for at in from..self.answers.len() {
+            let gives = self.answers[at].gives.clone();
+            let mut left = Vec::new();
+            self.types.unknowns(&gives, &mut left);
+            left.retain(|ty| !self.types.is_number(ty));
+            for (order, part) in left.iter().enumerate() {
+                let more = " part".repeat(order);
+                let ty = self.foreign_type(&format!("{}(){more}", self.answers[at].whole));
+                self.types.unify(part, &ty);
+            }
+            if !self.is_settled(&gives) {
+                return Err(refusal(
+                    self.answers[at].node,
+                    "formal cannot tell the type of the answer of code outside the file",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn name_answers(
+        &mut self,
+        from: usize,
+        lines: &mut [(usize, String)],
+    ) -> Outcome<()> {
+        for (at, call) in self.answers.split_off(from).into_iter().enumerate() {
+            let settled = |ty: &Type| {
+                self.types
+                    .settled(ty, self.integer)
+                    .ok_or_else(|| refusal(call.node, "formal cannot tell the type of each value"))
+            };
+            let mut found = Foreign {
+                whole: call.whole,
+                name: escaped(&call.name),
+                takes: call.takes.iter().map(settled).collect::<Outcome<_>>()?,
+                gives: settled(&call.gives)?,
+                stops: call.stops,
+            };
+            while self
+                .foreigners
+                .iter()
+                .any(|held| held.name == found.name && *held != found)
+            {
+                found.name.push('\'');
+            }
+            let mark = format!("⦃{}⦄", from + at);
+            for (_, line) in &mut *lines {
+                *line = line.replace(&mark, &found.name);
+            }
+            if !self.foreigners.contains(&found) {
+                self.foreigners.push(found);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Called {
+    whole: String,
+    receiver: Option<Value>,
+    gives: Option<Type>,
+    stops: bool,
+}

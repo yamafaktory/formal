@@ -38,6 +38,7 @@ mod memory;
 mod modules;
 mod names;
 mod order;
+mod outside;
 mod package;
 mod passed;
 mod patterns;
@@ -45,7 +46,9 @@ mod project;
 mod ranges;
 mod results;
 mod shapes;
+mod shared;
 mod shown;
+mod sides;
 mod statements;
 mod syntax;
 mod text;
@@ -73,6 +76,7 @@ use language::{
     load,
 };
 use macros::Expander;
+use outside::Reach;
 use syntax::Syntax;
 use translate::Translator;
 
@@ -224,6 +228,25 @@ fn rewritten<'b>(
 ///
 /// A [`Refusal`] when formal cannot translate the function exactly.
 pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
+    modelled_as(parts, name, version, false)
+}
+
+/// The same as [`model`], but a type or a function that no part holds becomes one that Lean knows
+/// nothing about. A property of such a model holds whatever the outside code answers.
+///
+/// # Errors
+///
+/// A [`Refusal`] when formal cannot translate the rest of the function exactly.
+pub fn open_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
+    modelled_as(parts, name, version, true)
+}
+
+fn modelled_as(
+    parts: &[Part],
+    name: &str,
+    version: Option<&str>,
+    open: bool,
+) -> Result<String, Refusal> {
     let refuse = |what: String| Refusal {
         file: None,
         line: None,
@@ -308,11 +331,29 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
         starts.clone(),
         modules,
     );
-    let written = Translator::new(&syntax).and_then(|mut translator| {
+    let reach = Reach {
+        open: open && language.modules.is_some(),
+        ..Reach::default()
+    };
+    let written = settled(&syntax, &reach, conditioned, (file, name));
+    written.map_err(|refusal| placed(refusal, package, &macros, &whole, &starts))
+}
+
+fn settled(
+    syntax: &Syntax<'_>,
+    reach: &Reach,
+    conditioned: bool,
+    (file, name): (&str, &str),
+) -> Result<String, Refusal> {
+    loop {
+        let known = reach.callers.borrow().len();
+        let mut translator = Translator::new(syntax, reach.clone())?;
         if conditioned {
             translator.chosen.push(BUILD.to_string());
         }
-        translator.spec(file, name)
-    });
-    written.map_err(|refusal| placed(refusal, package, &macros, &whole, &starts))
+        let written = translator.spec(file, name);
+        if written.is_ok() || reach.callers.borrow().len() == known {
+            return written;
+        }
+    }
 }

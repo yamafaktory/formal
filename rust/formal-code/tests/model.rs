@@ -12,6 +12,7 @@ use formal_code::model::{
     Refusal,
     declared,
     model as model_of,
+    open_model,
     project,
 };
 
@@ -2505,5 +2506,113 @@ fn a_future_counts_only_where_the_code_waits_for_it() {
             "{source}\n{}",
             written.unwrap_or_default()
         );
+    }
+}
+
+fn open(source: &str, name: &str) -> Result<String, Refusal> {
+    let part = Part {
+        file: "a.rs".to_string(),
+        text: source.to_string(),
+        module: Vec::new(),
+        features: None,
+    };
+    open_model(&[part], name, None)
+}
+
+#[test]
+fn a_call_outside_the_file_is_one_that_lean_knows_nothing_about() {
+    let cases = [
+        (
+            "fn f(s: &str) -> bool { regex::matches(s) }",
+            "opaque regex_matches (n : Int) (x0 : (List Char)) : Bool",
+        ),
+        (
+            "fn f(r: &regex::Regex, s: &str) -> bool { r.is_match(s) }",
+            "structure regex_Regex where\n  id : Nat",
+        ),
+        (
+            "fn f(s: &str) -> std::io::Result<usize> { let t = std::fs::read_to_string(s)?; Ok(t.len()) }",
+            "Lang.Result.error",
+        ),
+        (
+            "trait T { fn area(&self) -> u8; }\nfn f(v: &dyn T) -> u8 { v.area() }",
+            "def dyn_T_area",
+        ),
+        (
+            "fn f(g: impl Fn(u8) -> bool, n: u8) -> bool { g(n) && g(n) }",
+            "Fn_u8_bool_call outside' g n",
+        ),
+        (
+            "fn f(v: &[u8], g: impl Fn(&u8) -> bool) -> usize { v.iter().filter(g).count() }",
+            "for v'2 in v do",
+        ),
+        (
+            "fn f(o: Option<u8>) -> Option<bool> { o.map(|n| odd::is(n)) }",
+            "Option.isSome",
+        ),
+    ];
+    for (source, held) in cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(
+            model.contains("which no file here holds") || model.contains("Nothing here says how"),
+            "{source}\n{model}"
+        );
+        assert!(!model.contains("/-- code: "), "{source}\n{model}");
+        assert!(
+            model.contains("outside' := outside' + 1"),
+            "{source}\n{model}"
+        );
+        assert!(
+            strict(source).is_err(),
+            "the strict reading takes it too: {source}"
+        );
+    }
+}
+
+fn strict(source: &str) -> Result<String, Refusal> {
+    model("a.rs", source, "f", None)
+}
+
+#[test]
+fn a_call_outside_the_file_that_could_change_a_value_of_the_code_is_refused() {
+    let sources = [
+        "fn f(v: &mut Vec<u8>) { other::sort(v); }",
+        "fn f() -> u8 { let mut n = 1u8; other::set(&mut n); n }",
+        "fn f() -> u8 { let mut n = 1u8; other::run(|| n = 2); n }",
+        "fn f(n: u8) -> u8 { if n > 3 { std::process::exit(1) } n }",
+        "fn f(s: &str) -> usize { let mut t = s.to_string(); t.weird(); t.len() }",
+        "struct S { n: u8 }\nfn f(s: &mut S) -> u8 { other::set(s); s.n }",
+        "struct S { n: u8 }\nfn f(s: &mut S) -> u8 { other::set(&mut s.n); s.n }",
+        "fn f(v: &mut [u8]) -> u8 { v.iter_mut().for_each(|x| other::set(x)); v[0] }",
+        "fn f() -> u8 { let mut n = 1u8; let p = &mut n; other::set(p); n }",
+        "fn f(o: Option<&mut u8>) -> bool { other::set(o) }",
+        "struct H<'a> { n: &'a mut u8 }\nfn f() -> u8 { let mut k = 1u8; let h = H { n: &mut k }; other::set(h); k }",
+        "struct S { n: u8 }\nfn f(s: &mut S) -> u8 { match s { S { n } => other::set(n) } s.n }",
+        "fn f(o: &mut Option<u8>) -> Option<u8> { if let Some(n) = o { other::set(n) } *o }",
+        "fn f(o: &mut Option<u8>) -> Option<u8> { o.as_mut().map(|n| other::set(n)); *o }",
+        "fn f(v: &mut Vec<u8>) -> usize { for x in v.iter_mut() { other::set(x) } v.len() }",
+        "fn f(v: &mut Vec<u8>) -> usize { other::set((1, v)); v.len() }",
+        "fn f(v: &mut Vec<u8>) -> usize { other::set(if v.len() > 1 { v } else { v }); v.len() }",
+        "fn f(o: &mut Option<u8>) -> Option<u8> { let p = o; other::set(p); *p }",
+    ];
+    let mut taken = Vec::new();
+    for source in sources {
+        if let Ok(model) = open(source, "f") {
+            taken.push(format!("{source}\n{model}"));
+        }
+    }
+    assert!(taken.is_empty(), "{}", taken.join("\n\n"));
+}
+
+#[test]
+fn an_open_model_is_the_strict_one_when_nothing_is_outside() {
+    let sources = [
+        "fn f(v: &[u8]) -> usize { v.iter().filter(|x| **x > 3).count() }",
+        "fn f(o: Option<u8>) -> Option<u8> { let mut n = 1u8; let r = o.map(|x| { n = 2; x / 2 }); if n == 2 { r } else { None } }",
+    ];
+    for source in sources {
+        let strict = model("a.rs", source, "f", None).expect(source);
+        assert_eq!(strict, open(source, "f").expect(source), "{source}");
     }
 }

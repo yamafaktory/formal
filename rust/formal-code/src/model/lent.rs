@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    outside::COUNT,
     syntax::{
         Form,
         Syntax,
@@ -26,6 +27,7 @@ pub(super) struct Done {
     pub(super) result: Type,
     pub(super) longer: Vec<usize>,
     pub(super) lent: Vec<usize>,
+    pub(super) counts: bool,
 }
 
 impl Done {
@@ -226,6 +228,11 @@ impl<'t> Translator<'_, 't> {
         let first = usize::from(done.result != Type::Unit);
         let count = done.lent.len() + first;
         for (order, at) in done.lent.iter().enumerate() {
+            if done.counts && order + 1 == done.lent.len() {
+                let value = projection(&answer.text, first + order, count);
+                self.line(format!("{COUNT} := {value}"));
+                continue;
+            }
             let argument = *arguments.get(*at).ok_or_else(|| self.unknown(node))?;
             self.reads_twice(argument)?;
             let place = self.place(argument)?;

@@ -144,9 +144,15 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn changes_around(&self, step: Node<'t>) -> bool {
+        if self.callable(step).is_some() {
+            return true;
+        }
         let body = self.syntax.form(self.syntax.plain(step));
         let body = body.and_then(|form| form.part("body"));
-        body.is_some_and(|body| self.changed_inside(step, body).is_err())
+        body.is_some_and(|body| {
+            self.reach.callers.borrow().contains(&body.id())
+                || self.changed_inside(step, body).is_err()
+        })
     }
 
     pub(super) fn looped(
@@ -173,7 +179,8 @@ impl<'t> Translator<'_, 't> {
         if !self.follows(node, base, &steps) {
             return Ok(None);
         }
-        let base = self.value(base)?;
+        let list = self.value(base)?;
+        let base = self.outside_items(base, list)?;
         let base = self.unrolled(base);
         let Type::List(item) = self.types.head(&base.ty) else {
             return Ok(None);
@@ -270,6 +277,10 @@ impl<'t> Translator<'_, 't> {
         let closure = self.syntax.plain(node);
         let form = self.syntax.form(closure);
         let Some(form) = form.filter(|form| form.kind == "closure") else {
+            if let Some(function) = self.callable(closure) {
+                let answer = self.call_unknown(node, function, vec![item.clone()])?;
+                return self.passed(node, name, item, answer);
+            }
             let answer = self.types.open();
             let made = self.closure(node, std::slice::from_ref(&item.ty), &answer)?;
             let text = format!("({} {})", made.text, item.text);

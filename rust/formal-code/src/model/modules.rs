@@ -398,6 +398,16 @@ impl<'t> Syntax<'t> {
         }
     }
 
+    pub(super) fn imported(&self, from: &Module, name: &str) -> Option<String> {
+        let scopes = (0..=from.len()).rev().map(|end| from[..end].to_vec());
+        let mut scopes = scopes.take_while(|scope| scope.len() >= plain(from).len());
+        scopes.find_map(|scope| {
+            let held = self.modules.imports.get(&scope)?;
+            let found = held.iter().find(|import| import.name == name)?;
+            Some(found.path.join("::"))
+        })
+    }
+
     pub(super) fn foreign(&self, from: &Module, name: &str) -> bool {
         let first = name.split("::").next().unwrap_or(name);
         let scopes = (0..=from.len()).rev().map(|end| from[..end].to_vec());

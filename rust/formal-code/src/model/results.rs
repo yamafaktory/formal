@@ -81,6 +81,13 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn attempted(&mut self, node: Node<'t>, value: &Value) -> Outcome<Value> {
         let result = self.frame.result.clone();
         let other = Box::new(self.types.open());
+        if matches!(self.types.head(&value.ty), Type::Open(_))
+            && self.answered(&value.ty).is_some()
+            && let Type::Result(_, bad) = self.types.head(&result)
+        {
+            let ty = Type::Result(Box::new(self.types.open()), bad);
+            self.same(node, &value.ty, &ty)?;
+        }
         if let Type::Result(good, bad) = self.types.head(&value.ty) {
             let turned = self.turns(&result, &bad);
             if turned.is_none() {

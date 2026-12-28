@@ -20,7 +20,7 @@ use super::{
     },
 };
 
-type Found<'t> = Vec<(&'t str, Value)>;
+pub(super) type Found<'t> = Vec<(&'t str, Value)>;
 
 pub(super) enum Step<'t> {
     Match(Node<'t>, Value),
@@ -322,6 +322,11 @@ impl<'t> Translator<'_, 't> {
         subject: &Value,
         found: &mut Found<'t>,
     ) -> Outcome<Option<String>> {
+        if self.reach.open
+            && let Some(test) = self.outside_pattern(self.syntax.plain(node), subject, found)?
+        {
+            return Ok(Some(test));
+        }
         let node = self.syntax.plain(node);
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let whole = &subject.text;

@@ -9,6 +9,7 @@ use std::{
 use formal_code::model::{
     declared,
     model,
+    open_model,
     project,
 };
 
@@ -19,7 +20,9 @@ fn main() {
     let found = declared(&path, |manifest: &Path| fs::read_to_string(manifest).ok());
     let version = words.get(3).cloned().or(found.map(|(_, version)| version));
     let parts = project(Path::new(&words[1]), &source);
-    match model(&parts, &words[2], version.as_deref()) {
+    let version = version.as_deref();
+    let strict = model(&parts, &words[2], version);
+    match strict.or_else(|_| open_model(&parts, &words[2], version)) {
         Ok(text) => print!("{text}"),
         Err(refusal) => println!("refused: {refusal}"),
     }

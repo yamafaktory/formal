@@ -21,6 +21,7 @@ use super::{
         BURIED,
         body_of,
     },
+    outside::COUNT,
     syntax::{
         Form,
         Syntax,
@@ -418,6 +419,7 @@ impl<'t> Translator<'_, 't> {
             result: kept(result)?,
             longer: Vec::new(),
             lent: lent.iter().filter_map(at).collect(),
+            counts: lent.contains(&COUNT),
         };
         self.checked().then(|| Rc::new(done))
     }
@@ -456,6 +458,32 @@ impl<'t> Translator<'_, 't> {
             .ok_or_else(|| refusal(node, &format!("formal cannot tell the type of {what}")))
     }
 
+    fn settled_types(
+        &self,
+        node: Node<'t>,
+        parameters: &[(&'t str, Type)],
+    ) -> Outcome<Vec<(String, Type)>> {
+        let settled = parameters.iter().map(|(name, ty)| {
+            let ty = self.settled_type(node, &format!("the parameter `{name}`"), ty)?;
+            Ok((escaped(name), ty))
+        });
+        settled.collect()
+    }
+
+    fn known_parameters(
+        &mut self,
+        parameters: Vec<(&'t str, Option<Type>)>,
+        lent: &[&'t str],
+    ) -> Vec<(&'t str, Type)> {
+        let counter = lent
+            .contains(&COUNT)
+            .then_some((COUNT, Some(Type::Int("int"))));
+        let parameters = parameters.into_iter().chain(counter);
+        parameters
+            .map(|(name, ty)| (name, ty.unwrap_or_else(|| self.types.open())))
+            .collect()
+    }
+
     fn function_here(
         &mut self,
         name: &'t str,
@@ -485,16 +513,15 @@ impl<'t> Translator<'_, 't> {
         self.frame.owner = before;
         let signature = signature?;
         let named = self.results(node);
-        let lent = self.lent_names(node);
+        let mut lent = self.lent_names(node);
+        if self.needs_count(node) {
+            lent.push(COUNT);
+        }
         let mut changed = self.changes(signature.body, &signature.parameters);
         changed.extend(&lent);
         let free = self.free(node, &lent);
         let locals = self.locals(signature.body);
-        let parameters: Vec<(&'t str, Type)> = signature
-            .parameters
-            .into_iter()
-            .map(|(name, ty)| (name, ty.unwrap_or_else(|| self.types.open())))
-            .collect();
+        let parameters = self.known_parameters(signature.parameters, &lent);
         let result = self.promised(signature.result);
         let scope = parameters.iter().map(|(name, ty)| Held {
             name,
@@ -510,6 +537,7 @@ impl<'t> Translator<'_, 't> {
             fixed: true,
         }));
         let frame = Frame {
+            function: node.id(),
             owner,
             locals,
             changed,
@@ -519,6 +547,7 @@ impl<'t> Translator<'_, 't> {
         };
         let saved = std::mem::replace(&mut self.frame, frame);
         let copies = self.copies.len();
+        let answers = self.answers.len();
         self.open.push(lean.clone());
         if functions.is_empty() {
             self.frame.running = self.running(&lean, &parameters, &result, &lent);
@@ -528,13 +557,11 @@ impl<'t> Translator<'_, 't> {
         self.generics = generics;
         let longer = self.settle_lists(signature.body, &parameters)?;
         let mut lines = std::mem::take(&mut self.frame.lines);
+        self.settle_answers(answers)?;
         self.settle_copies(copies, &mut lines)?;
+        self.name_answers(answers, &mut lines)?;
         self.open.pop();
-        let mut settled = Vec::new();
-        for (name, ty) in &parameters {
-            let ty = self.settled_type(node, &format!("the parameter `{name}`"), ty)?;
-            settled.push((escaped(name), ty));
-        }
+        let mut settled = self.settled_types(node, &parameters)?;
         settled.extend(self.captured_by(&functions));
         let result = self.settled_type(node, "the result", &result)?;
         let frame = std::mem::replace(&mut self.frame, saved);
@@ -551,6 +578,7 @@ impl<'t> Translator<'_, 't> {
             result,
             longer,
             lent: lent.iter().filter_map(at).collect(),
+            counts: lent.contains(&COUNT),
         });
         self.done.push(Rc::clone(&done));
         self.definitions.push(Definition {

@@ -18,6 +18,11 @@ use super::{
     lent::Done,
     lists::Owed,
     modules::Module,
+    outside::{
+        Call,
+        Foreign,
+        Reach,
+    },
     passed::Kept,
     syntax::{
         Form,
@@ -45,11 +50,14 @@ pub(super) struct Signature<'t> {
     pub(super) body: Node<'t>,
 }
 
+#[derive(Clone)]
 pub(super) struct Frame<'t> {
     pub(super) lines: Vec<(usize, String)>,
     pub(super) depth: usize,
     pub(super) scope: Vec<Held<'t>>,
     pub(super) covered: Vec<String>,
+    pub(super) function: usize,
+    pub(super) closure: usize,
     pub(super) result: Type,
     pub(super) loops: usize,
     pub(super) labels: Vec<Option<(&'t str, String)>>,
@@ -66,6 +74,7 @@ pub(super) struct Frame<'t> {
     pub(super) pointers: Vec<(String, Reference<'t>)>,
 }
 
+#[derive(Clone)]
 pub(super) struct Translator<'s, 't> {
     pub(super) syntax: &'s Syntax<'t>,
     pub(super) language: &'s Form<'t>,
@@ -86,6 +95,12 @@ pub(super) struct Translator<'s, 't> {
     pub(super) definitions: Vec<Definition>,
     pub(super) tables: Vec<Table>,
     pub(super) awaited: Vec<usize>,
+    pub(super) reach: Reach,
+    pub(super) given: HashMap<usize, Value>,
+    pub(super) hopeless: HashMap<(usize, usize, usize), Refusal>,
+    pub(super) answers: Vec<Call<'t>>,
+    pub(super) foreigners: Vec<Foreign>,
+    pub(super) outer_types: Vec<(String, String)>,
     pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) recursive: Vec<String>,
     pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
@@ -115,6 +130,8 @@ impl<'t> Frame<'t> {
             depth: 0,
             scope,
             covered: Vec::new(),
+            function: 0,
+            closure: 0,
             result,
             loops: 0,
             labels: Vec::new(),
@@ -148,7 +165,7 @@ pub(super) const WRITTEN: &str = "(Lang.Result.ok () : Lang.Result Unit Unit)";
 pub(super) const UNREAD: &str = "ParseIntError";
 
 impl<'s, 't> Translator<'s, 't> {
-    pub(super) fn new(syntax: &'s Syntax<'t>) -> Outcome<Self> {
+    pub(super) fn new(syntax: &'s Syntax<'t>, reach: Reach) -> Outcome<Self> {
         let language = syntax.form(syntax.root).ok_or_else(|| Refusal {
             file: None,
             line: None,
@@ -174,6 +191,12 @@ impl<'s, 't> Translator<'s, 't> {
             definitions: Vec::new(),
             tables: Vec::new(),
             awaited: Vec::new(),
+            reach,
+            given: HashMap::new(),
+            hopeless: HashMap::new(),
+            answers: Vec::new(),
+            foreigners: Vec::new(),
+            outer_types: Vec::new(),
             generics: Vec::new(),
             recursive: Vec::new(),
             instances: Vec::new(),
@@ -250,6 +273,7 @@ impl<'s, 't> Translator<'s, 't> {
             &namespace(&whole),
             &format!("{file} {whole}{chosen}"),
             (&self.tables, &self.definitions),
+            (&self.outer_types, &self.foreigners),
             &self.shapes,
             &self.read,
             &self.texts,
@@ -316,6 +340,11 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     pub(super) fn ty(&mut self, node: Node<'t>) -> Outcome<Type> {
+        self.own_type(node)
+            .or_else(|why| self.outside_type(self.syntax.plain(node)).ok_or(why))
+    }
+
+    fn own_type(&mut self, node: Node<'t>) -> Outcome<Type> {
         let node = self.syntax.plain(node);
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let item = form.part("item");

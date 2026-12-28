@@ -40,6 +40,7 @@ pub(super) enum Type {
     Itself(Rc<str>),
     Named(Rc<str>, Box<Type>),
     Opaque(&'static str),
+    Outside(Rc<str>),
     Function(usize),
     Parameter(Rc<str>),
     Open(usize),
@@ -93,7 +94,7 @@ impl Width {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Types {
     known: Vec<Option<Type>>,
     numbers: Vec<bool>,
@@ -101,6 +102,22 @@ pub(super) struct Types {
 }
 
 impl Types {
+    pub(super) fn unknowns(&self, ty: &Type, found: &mut Vec<Type>) {
+        match self.reach(ty) {
+            Type::Open(at) => found.push(Type::Open(*at)),
+            known => {
+                let _ = known.with_parts(&mut |part| {
+                    self.unknowns(part, found);
+                    Some(part.clone())
+                });
+            }
+        }
+    }
+
+    pub(super) fn is_number(&self, ty: &Type) -> bool {
+        matches!(self.reach(ty), Type::Open(at) if self.numbers[*at])
+    }
+
     pub(super) fn open(&mut self) -> Type {
         self.known.push(None);
         self.numbers.push(false);
@@ -292,7 +309,7 @@ impl Type {
                 let types: Vec<String> = shape.arguments.iter().map(Self::lean).collect();
                 format!("({} {})", typed(&shape.name), types.join(" "))
             }
-            Self::Parameter(name) => name.to_string(),
+            Self::Outside(name) | Self::Parameter(name) => name.to_string(),
             Self::Named(_, inner) => inner.lean(),
         }
     }
@@ -451,7 +468,7 @@ impl Type {
                         .flat_map(|variant| &variant.fields)
                         .all(|(_, ty)| ty.equal())
             }
-            Self::Opaque(_) | Self::Function(_) => false,
+            Self::Opaque(_) | Self::Outside(_) | Self::Function(_) => false,
             _ => true,
         }
     }
@@ -521,6 +538,7 @@ impl Type {
             Self::List(inner) if number == 0 && inner.holds_itself() => "[]".to_string(),
             Self::Option(inner) if number == 0 && inner.holds_itself() => "none".to_string(),
             Self::Itself(_) => ITSELF.to_string(),
+            Self::Outside(name) => format!("({name}.mk {number})"),
             Self::Int(_) => number.to_string(),
             Self::Text(_) if !text.is_empty() => text.to_string(),
             Self::Text(_) if number == 0 => "[]".to_string(),

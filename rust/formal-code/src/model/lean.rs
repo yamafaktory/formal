@@ -9,6 +9,11 @@ use super::{
         lemmas,
         needed,
     },
+    outside::{
+        Foreign,
+        declarations,
+        functions,
+    },
     shapes::Shape,
     types::{
         Type,
@@ -17,6 +22,7 @@ use super::{
     },
 };
 
+#[derive(Clone)]
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) parameters: Vec<(String, Type)>,
@@ -26,6 +32,7 @@ pub(super) struct Definition {
     pub(super) recursive: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Table {
     pub(super) node: usize,
     pub(super) name: String,
@@ -535,6 +542,7 @@ pub(super) fn spec(
     namespace: &str,
     code: &str,
     (tables, definitions): (&[Table], &[Definition]),
+    (outer, foreigners): (&[(String, String)], &[Foreign]),
     types: &[(String, Type)],
     numbers: &[i128],
     texts: &[String],
@@ -547,7 +555,11 @@ pub(super) fn spec(
     for definition in others {
         body += &(definition.render("", "") + "\n");
     }
-    let doc = format!("/-- code: {code} -/\n");
+    let doc = if outer.is_empty() && foreigners.is_empty() {
+        format!("/-- code: {code} -/\n")
+    } else {
+        format!("/-- A model of {code}. It calls or holds what no file here does. -/\n")
+    };
     if matches!(entry.result, Type::Option(_)) {
         body += &(entry.render(".run", "") + "\n");
         let _ = writeln!(
@@ -607,7 +619,7 @@ pub(super) fn spec(
         name.trim_matches(['«', '»']),
         bare(&input.lean())
     );
-    let body = shapes(&body, types) + &body;
+    let body = declarations(outer) + &shapes(&body, types) + &functions(foreigners) + &body;
     let helpers = needed(&body);
     let lemmas = if body.contains("\npartial_fixpoint\n") {
         lemmas(&helpers)

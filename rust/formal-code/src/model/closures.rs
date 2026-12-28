@@ -60,6 +60,7 @@ impl<'t> Translator<'_, 't> {
             || self.held_closure(node).is_some()
             || self.own_function(node).is_some()
             || self.maker(node).is_some()
+            || self.callable(node).is_some()
     }
 
     pub(super) fn held_closure(&self, node: Node<'t>) -> Option<usize> {
@@ -374,6 +375,7 @@ impl<'t> Translator<'_, 't> {
         let mut frame = Frame::new(scope, gives.clone());
         frame.owner.clone_from(&self.frame.owner);
         frame.changed = changed;
+        frame.closure = body.id();
         frame.running.clone_from(&self.frame.running);
         let fixed = self.checked();
         frame

@@ -44,6 +44,7 @@ pub(super) struct Instance<'t> {
     pub(super) generics: Vec<(&'t str, Type)>,
 }
 
+#[derive(Clone)]
 pub(super) struct Copy<'t> {
     node: Node<'t>,
     name: &'t str,
@@ -111,7 +112,9 @@ impl<'t> Translator<'_, 't> {
         match known.map(String::as_str) {
             Some("text") => Ok(Type::Text(self.units())),
             Some("bytes") => Ok(Type::List(Box::new(Type::Int("u8")))),
-            _ => Err(refusal(node, ONE_USE)),
+            _ => self
+                .stands_outside(bounds)
+                .ok_or_else(|| refusal(node, ONE_USE)),
         }
     }
 
@@ -241,6 +244,13 @@ impl<'t> Translator<'_, 't> {
         let kept = self.generics.len();
         let mut generics = Vec::new();
         for (name, bounds) in self.declared(node)? {
+            if is_function(&bounds)
+                && let Some(ty) = self.stands_outside(&bounds)
+            {
+                generics.push((name, ty.clone()));
+                self.generics.push((name, ty));
+                continue;
+            }
             if is_function(&bounds) {
                 return Err(refusal(
                     node,
@@ -292,22 +302,29 @@ impl<'t> Translator<'_, 't> {
             .collect();
         let lent = self.lent_names(function);
         let mut places = signature.parameters.iter().enumerate();
-        let lent = places
+        let mut lent: Vec<usize> = places
             .by_ref()
             .filter(|(_, (name, _))| lent.contains(name))
             .map(|(at, _)| at)
             .collect();
+        let mut parameters = parameters.ok_or_else(|| self.unknown(node))?;
+        let counts = self.needs_count(function);
+        if counts {
+            lent.push(parameters.len());
+            parameters.push(Type::Int("int"));
+        }
         self.copies.push(copy);
         Ok(Rc::new(Done {
             name: format!("⟬{}⟭", self.copies.len() - 1),
-            parameters: parameters.ok_or_else(|| self.unknown(node))?,
+            parameters,
             result: signature.result.unwrap_or(Type::Unit),
             longer: Vec::new(),
             lent,
+            counts,
         }))
     }
 
-    fn is_settled(&self, ty: &Type) -> bool {
+    pub(super) fn is_settled(&self, ty: &Type) -> bool {
         const LATER: &str = "later";
         self.types.kept(ty, LATER).is_some_and(|ty| {
             let mut widths = Vec::new();
@@ -324,7 +341,7 @@ impl<'t> Translator<'_, 't> {
         for (at, copy) in self.copies.split_off(from).into_iter().enumerate() {
             let instance = self.settled_copy(&copy)?;
             let done = self.translated(copy.node, copy.name, copy.function, Some(instance))?;
-            if !done.longer.is_empty() {
+            if !done.longer.is_empty() || done.counts != self.needs_count(copy.function) {
                 return Err(self.unknown(copy.node));
             }
             let mark = format!("«⟬{}⟭»", from + at);

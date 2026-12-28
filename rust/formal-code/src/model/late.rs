@@ -57,6 +57,9 @@ impl<'t> Translator<'_, 't> {
         if let Some(value) = self.known_late(node, receiver, name, arguments)? {
             return Ok(Some(value));
         }
+        if let Some(value) = self.on_a_side(node, receiver, name, arguments)? {
+            return Ok(Some(value));
+        }
         self.looped(node, receiver, name, arguments)
     }
 
