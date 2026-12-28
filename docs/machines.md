@@ -31,10 +31,15 @@ nothing add their count and length to the bound, and prove nothing.
 prints it under the property.
 `LeanSpec::native_budget` is the limit, and the exploration key holds it. Lean proves a list of
 constructors complete before the walk uses it. A `code:` line on `step` makes `<Namespace>.run` a
-compared function: its inputs are one trace per reached state, from the same walk, and
-the evaluation derives `Lean.ToJson` for the spec's types. That walk runs in the interpreter, so it
-stops after 100,000 states even when the native walk goes on. `LeanSpec::code_advice` prints the
-number of runs and the length of the longest, and says when the walk stopped at that limit.
+compared function. Its inputs are the empty trace, and one trace for each action in each state that
+the walk reached before its last depth (`FormalBounded.traces`). An action that leads to a known
+state, or changes nothing, must keep its trace: a code that handles it wrong differs there and
+nowhere else. The answer holds only the last state of a trace, so no trace can stand in for a
+shorter one. The evaluation derives `Lean.ToJson` for the spec's types. That walk runs in the
+interpreter, so it stops after 100,000 states even when the native walk goes on. The traces stop at
+the same number, the shortest first, so that a large machine still replays each action.
+`LeanSpec::code_advice` prints the number of runs and the length of the longest, and says when the
+limit left the longer ones out.
 
 `LeanSpec::exploration_program` is the same walk as a program. `Runner::compute` compiles and
 runs it, and the session runs the interpreter file only when there is no program or the program

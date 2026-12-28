@@ -212,3 +212,28 @@ fn a_random_run_goes_on_from_the_state_its_trace_reaches() {
         "{explored:?}"
     );
 }
+
+#[test]
+fn a_replay_takes_each_action_in_each_state_before_the_depth_and_the_limit() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let code = "import FormalWalk\n\ndef move (s : Nat × Nat) : Nat → Nat × Nat\n  | 0 => (s.1 + 1, s.2)\n  | 1 => (s.1, s.2 + 1)\n  | _ => s\n\n#eval FormalBounded.traces (0, 0) move [0, 1, 2] 0 100\n#eval FormalBounded.traces (0, 0) move [0, 1, 2] 2 100\n#eval FormalBounded.traces (0, 0) move [0, 1, 2] 40 10\n";
+    let result = runner.verify(code, Some(Duration::from_mins(1)));
+    assert!(result.success, "{:?}", result.errors);
+    let printed = result.printed().concat();
+    let runs: Vec<String> = printed
+        .split_inclusive("]]")
+        .map(|runs| runs.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let near = "[], [0], [1], [2], [0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2]";
+    assert_eq!(
+        runs[..3],
+        [
+            "[[]]".to_string(),
+            format!("[{near}]"),
+            format!("[{near}, [0, 0, 0], [0, 0, 1]]")
+        ],
+        "{printed}"
+    );
+}

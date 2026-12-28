@@ -589,7 +589,7 @@ impl LeanSpec {
     /// fixed-width integer types it names when the spec defines no `<name>.valid` for it. A
     /// function whose `<name>.valid` seeded no input gets advice that says so, and so does one
     /// whose inputs in `evaluated` reach no bound of those types. A machine's `run` gets advice
-    /// that says how many states its runs cover.
+    /// that says how many runs it got and what they cover.
     #[must_use]
     pub fn code_advice(&self, evaluated: &[Evaluated]) -> Vec<Advice> {
         let mutable = self.mutable();
@@ -605,15 +605,16 @@ impl LeanSpec {
                 .filter_map(|run| Some(run.as_array()?.len()))
                 .max()
             {
-                let stopped = if runs.len() > STATE_BUDGET as usize {
-                    ": formal stopped at its limit of states"
+                let moved = runs.iter().filter(|run| **run != serde_json::json!([]));
+                let covered = if moved.count() > STATE_BUDGET as usize {
+                    "formal stopped at its limit of runs, so the longer ones are missing"
                 } else {
-                    ""
+                    "each listed action in each state that a shorter run reaches"
                 };
                 advice.push(Advice {
                     subject: compared.function.clone(),
                     said: format!(
-                        "one run for each of {} states, of at most {longest} steps{stopped}",
+                        "{} runs of at most {longest} actions: {covered}",
                         runs.len()
                     ),
                 });
@@ -945,18 +946,23 @@ mod tests {
                 serde_json::json!(["inc", "inc"]),
                 serde_json::json!(["inc"]),
             ]),
-            ["one run for each of 3 states, of at most 2 steps"]
+            [
+                "3 runs of at most 2 actions: each listed action in each state that a shorter run reaches"
+            ]
         );
         let budget = usize::try_from(STATE_BUDGET).expect("a size");
         assert_eq!(
             on(vec![serde_json::json!(["inc"]); budget]),
-            ["one run for each of 100000 states, of at most 1 steps"]
+            [
+                "100000 runs of at most 1 actions: each listed action in each state that a shorter run \
+              reaches"
+            ]
         );
         assert_eq!(
             on(vec![serde_json::json!(["inc"]); budget + 1]),
             [
-                "one run for each of 100001 states, of at most 1 steps: formal stopped \
-              at its limit of states"
+                "100001 runs of at most 1 actions: formal stopped at its limit of runs, so the \
+              longer ones are missing"
             ]
         );
     }

@@ -63,7 +63,7 @@ fn a_property_that_kills_lean_costs_no_other_property_its_counterexample() {
 }
 
 #[test]
-fn the_code_of_a_machine_replays_one_trace_per_state_and_a_difference_names_it() {
+fn the_code_of_a_machine_replays_each_action_in_each_state_and_a_difference_names_it() {
     let Some(runner) = runner() else {
         return;
     };
@@ -94,7 +94,11 @@ fn the_code_of_a_machine_replays_one_trace_per_state_and_a_difference_names_it()
         [
             serde_json::json!([]),
             serde_json::json!(["inc"]),
-            serde_json::json!(["inc", "inc"])
+            serde_json::json!(["reset"]),
+            serde_json::json!(["inc", "inc"]),
+            serde_json::json!(["inc", "reset"]),
+            serde_json::json!(["inc", "inc", "inc"]),
+            serde_json::json!(["inc", "inc", "reset"])
         ]
     );
     let states = |counts: &[u64]| -> Vec<serde_json::Value> {
@@ -104,11 +108,17 @@ fn the_code_of_a_machine_replays_one_trace_per_state_and_a_difference_names_it()
             .collect()
     };
     let matched = session
-        .compare(&cache, &[("Bounded.run".to_string(), states(&[0, 1, 2]))])
+        .compare(
+            &cache,
+            &[("Bounded.run".to_string(), states(&[0, 1, 0, 2, 0, 2, 0]))],
+        )
         .expect("the machine is compared");
     assert_eq!(matched.matched, ["Bounded.run"]);
     let differed = session
-        .compare(&cache, &[("Bounded.run".to_string(), states(&[0, 1, 3]))])
+        .compare(
+            &cache,
+            &[("Bounded.run".to_string(), states(&[0, 1, 0, 3, 0, 2, 0]))],
+        )
         .expect("the machine is compared");
     let [difference] = differed.differed.as_slice() else {
         panic!("one difference, got {:?}", differed.differed);
@@ -116,6 +126,59 @@ fn the_code_of_a_machine_replays_one_trace_per_state_and_a_difference_names_it()
     assert_eq!(difference.input, serde_json::json!(["inc", "inc"]));
     assert_eq!(difference.spec, serde_json::json!({ "count": 2 }));
     assert_eq!(difference.code, serde_json::json!({ "count": 3 }));
+}
+
+const OUTBOX: &str = "namespace Outbox\n\ninductive Action where\n  | send\n  | wait\n  | restart\n\nstructure State where\n  waiting : Bool\n  attempt : Nat\n\ndef init : State := ⟨false, 0⟩\n\n/-- code: src/outbox.rs step -/\ndef step (s : State) : Action → State\n  | .send => ⟨true, 0⟩\n  | .wait | .restart => if s.waiting then ⟨false, 1⟩ else s\n\ndef first_attempt : State → Prop := fun s => s.attempt ≤ 1\n\nend Outbox\n";
+
+#[test]
+fn a_restart_that_the_model_treats_as_a_wait_still_reaches_the_code() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let dir = TempDir::new().expect("a temporary directory");
+    let path = dir.path().join("Outbox.lean");
+    fs::write(&path, OUTBOX).expect("written");
+    let cache = ProofCache::new(dir.path().join("cache"), Duration::from_hours(1), || {
+        Some("Lean".to_string())
+    });
+    let session = Sessions::default()
+        .open_spec(&runner, &cache, load(&path))
+        .expect("Lean evaluates the traces");
+    let session = session.lock().expect("a fresh session");
+    let [replay] = session.evaluated.as_slice() else {
+        panic!("one compared function, got {:?}", session.evaluated);
+    };
+    let answers = |lost_by_restart: u64| -> Vec<serde_json::Value> {
+        replay
+            .inputs
+            .iter()
+            .map(|run| {
+                let (mut waiting, mut attempt) = (false, 0);
+                for action in run.as_array().expect("a run of actions") {
+                    if action == "send" {
+                        (waiting, attempt) = (true, 0);
+                    } else if waiting {
+                        let lost = if action == "restart" {
+                            lost_by_restart
+                        } else {
+                            0
+                        };
+                        (waiting, attempt) = (false, 1 + lost);
+                    }
+                }
+                serde_json::json!({ "waiting": waiting, "attempt": attempt })
+            })
+            .collect()
+    };
+    let compare = |answers| {
+        session
+            .compare(&cache, &[("Outbox.run".to_string(), answers)])
+            .expect("the machine is compared")
+    };
+    assert_eq!(compare(answers(0)).matched, ["Outbox.run"]);
+    let differed = compare(answers(1)).differed;
+    let first = differed.first().map(|difference| &difference.input);
+    assert_eq!(first, Some(&serde_json::json!(["send", "restart"])));
 }
 
 #[test]
@@ -145,7 +208,11 @@ fn a_replayed_machine_with_text_in_its_state_and_an_unrelated_type_still_opens()
         [
             serde_json::json!({ "text": "" }),
             serde_json::json!({ "text": "a" }),
-            serde_json::json!({ "text": "aa" })
+            serde_json::json!({ "text": "" }),
+            serde_json::json!({ "text": "aa" }),
+            serde_json::json!({ "text": "" }),
+            serde_json::json!({ "text": "aa" }),
+            serde_json::json!({ "text": "" })
         ]
     );
 }
