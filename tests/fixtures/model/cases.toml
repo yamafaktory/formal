@@ -787,3 +787,27 @@ function = "first_of"
 [[case]]
 file = "taken/code.rs"
 function = "passed_on"
+
+[[case]]
+file = "reached/code.rs"
+function = "first_large"
+
+[[case]]
+file = "reached/code.rs"
+function = "first_kept"
+
+[[case]]
+file = "reached/code.rs"
+function = "any_after"
+
+[[case]]
+file = "reached/code.rs"
+function = "looked_up"
+
+[[case]]
+file = "reached/code.rs"
+function = "flattened"
+
+[[case]]
+file = "reached/code.rs"
+function = "defaults"

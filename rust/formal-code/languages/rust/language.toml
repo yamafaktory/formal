@@ -318,6 +318,7 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "bool.then" = ["thenRun bool >item -> item?"]
 "integer.to_string" = ["decimal number -> text"]
 "char.to_string" = ["List.singleton char -> text"]
+"option.flatten" = ["Option.join item?? -> item?", "orEmpty list? -> list"]
 "option.unwrap_or_default" = ["orEmpty text? -> text", "orEmpty list? -> list", "orFalse bool? -> bool", "orZero amount? -> amount"]
 "text.repeat" = ["repeatedText text usize <- text"]
 "list.repeat" = ["repeated list usize -> list"]

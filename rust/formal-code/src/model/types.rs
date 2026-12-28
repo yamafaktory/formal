@@ -469,7 +469,10 @@ impl Type {
             Self::Char => format!("'{}'", if number == 0 { 'a' } else { '1' }),
             Self::Bool => (number > 0).to_string(),
             Self::Named(_, inner) => inner.sample(number, text),
-            Self::Option(inner) => format!("some {}", inner.sample(number, text)),
+            Self::Option(inner) => match inner.as_ref() {
+                Self::Option(_) => format!("some ({})", inner.sample(number, text)),
+                _ => format!("some {}", inner.sample(number, text)),
+            },
             Self::Result(_, bad) if number == 0 => {
                 format!("(Lang.Result.error {})", bad.sample(number, text))
             }

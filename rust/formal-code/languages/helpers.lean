@@ -799,3 +799,9 @@ def Lang.splitBackUpToWhere (text : List Char) (n : Int) (f : Char → Bool) : L
   (splitUpToWhere text.reverse n f).map List.reverse
 
 def Lang.withTexts (text : List Char) (more : List (List Char)) : List Char := text ++ more.flatten
+
+def Lang.after {α β γ : Type} (f : α → Option (Option β)) (g : β → Option (Option γ)) (x : α) :
+    Option (Option γ) := do
+  match ← f x with
+  | some y => g y
+  | none => some none

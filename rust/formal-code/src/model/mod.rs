@@ -20,6 +20,7 @@ mod generic;
 mod helpers;
 mod labels;
 mod language;
+mod lazy;
 mod lean;
 mod lent;
 mod lists;

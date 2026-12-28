@@ -68,6 +68,20 @@ impl<'t> Translator<'_, 't> {
                 );
                 Ok(Some(self.bind(&text, *item)))
             }
+            ("unwrap_or_default", [], Type::Option(item))
+                if self.checked()
+                    && (self.types.name(&item).is_some()
+                        || matches!(self.types.head(&item), Type::Tuple(_))) =>
+            {
+                let blank = self.blank(node, &item)?;
+                let text = format!("(Option.getD {} {})", value.text, blank.text);
+                Ok(Some(Value { text, ty: *item }))
+            }
+            ("unwrap_or_default", [], Type::Result(item, _)) if self.checked() => {
+                let blank = self.blank(node, &item)?;
+                let text = format!("(Lang.goodOr {} {})", value.text, blank.text);
+                Ok(Some(Value { text, ty: *item }))
+            }
             ("map_or_default", [_], Type::Option(_)) if self.checked() => {
                 self.or_blank(node, value.clone(), arguments).map(Some)
             }

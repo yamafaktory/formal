@@ -1096,10 +1096,6 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
     let around = "changes a variable of the function around it";
     for (source, why) in [
         (
-            "fn f(v: &[i64]) -> Option<i64> { v.iter().map(|n| n + 1).find(|n| *n > 3) }",
-            late,
-        ),
-        (
             "fn f(v: &[i64]) -> bool { v.iter().map(|n| n / 2 + 1).rev().any(|n| n > 3) }",
             late,
         ),
@@ -2313,6 +2309,22 @@ fn a_parameter_that_is_a_pattern_is_taken_apart_first() {
         "fn f((mut a, b): (u8, u8)) -> u8 { a /= 2; a }",
         "fn f((a, b): &mut (u8, u8)) -> u8 { *a = 3; *b }",
         "fn f(&mut (ref mut a, b): &mut (u8, u8)) -> u8 { *a = 3; b }",
+    ] {
+        refusal("a.rs", source, "f");
+    }
+}
+
+#[test]
+fn a_lazy_chain_that_formal_cannot_follow_is_refused() {
+    let source = "fn f(v: &[i64]) -> Option<i64> { v.iter().map(|n| n + 1).find(|n| *n > 3) }";
+    let written = model("a.rs", source, "f", None).expect("a model");
+    assert!(written.contains("(Lang.after (fun"), "{written}");
+    for source in [
+        "fn f(x: &[u8]) -> Option<(usize, u8)> { x.iter().map(|i| 9 / i).enumerate().find(|(_, i)| *i > 2) }",
+        "fn f(x: &[u8]) -> Option<usize> { x.iter().map(|i| 9 / i).position(|i| i > 2) }",
+        "fn f(x: &[u8]) -> Option<u8> { let mut n = 0; x.iter().map(|i| { n += 1; i / n }).find(|i| *i > 2) }",
+        "fn f(x: &[u8]) -> Option<u8> { let mut it = x.iter().map(|i| 9 / i); it.next(); it.next() }",
+        "enum E { A, B }\nfn f(x: Option<E>) -> E { x.unwrap_or_default() }",
     ] {
         refusal("a.rs", source, "f");
     }

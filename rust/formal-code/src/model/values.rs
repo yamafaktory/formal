@@ -5,7 +5,9 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    closures::LATE,
     generic::Instance,
+    lazy::reaches,
     lean::escaped,
     lent::Done,
     syntax::{
@@ -230,25 +232,7 @@ impl<'t> Translator<'_, 't> {
                 let (value, wanted) = (part("value")?, part("type")?);
                 let value = self.value(value)?;
                 let ty = self.cast_type(wanted)?;
-                let head = self.types.head(&value.ty);
-                if matches!(ty, Type::Text(_) | Type::List(_) | Type::Char) {
-                    return self.converted(node, &value, &ty);
-                }
-                let value = if head == Type::Char {
-                    Value {
-                        text: format!("(Lang.code {})", value.text),
-                        ty: self.types.number(),
-                    }
-                } else {
-                    value
-                };
-                let text = if head == Type::Bool {
-                    format!("(if {} then 1 else 0)", value.text)
-                } else {
-                    self.integer(node, &value)?;
-                    format!("({}.wrap {})", self.width(&ty), value.text)
-                };
-                Ok(Value { text, ty })
+                self.cast_to(node, value, ty)
             }
             "absolute" => {
                 let value = self.value(part("value")?)?;
@@ -344,6 +328,28 @@ impl<'t> Translator<'_, 't> {
                 .ok_or_else(|| refusal(node, "formal needs a value here")),
             _ => Err(self.unknown(node)),
         }
+    }
+
+    pub(super) fn cast_to(&mut self, node: Node<'t>, value: Value, ty: Type) -> Outcome<Value> {
+        let head = self.types.head(&value.ty);
+        if matches!(ty, Type::Text(_) | Type::List(_) | Type::Char) {
+            return self.converted(node, &value, &ty);
+        }
+        let value = if head == Type::Char {
+            Value {
+                text: format!("(Lang.code {})", value.text),
+                ty: self.types.number(),
+            }
+        } else {
+            value
+        };
+        let text = if head == Type::Bool {
+            format!("(if {} then 1 else 0)", value.text)
+        } else {
+            self.integer(node, &value)?;
+            format!("({}.wrap {})", self.width(&ty), value.text)
+        };
+        Ok(Value { text, ty })
     }
 
     fn converted(&mut self, node: Node<'t>, value: &Value, ty: &Type) -> Outcome<Value> {
@@ -846,7 +852,15 @@ impl<'t> Translator<'_, 't> {
             return self.library(node, &key, &values, arguments);
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
-        let value = self.value(receiver)?;
+        let open = self.open.len();
+        let value = match self.value(receiver) {
+            Err(why) if why.what == LATE && self.open.len() == open && reaches(name) => {
+                self.frame.lines.truncate(lines);
+                self.fresh = fresh;
+                return self.reached(node, receiver, name, arguments).map(Some);
+            }
+            value => value?,
+        };
         if let Some(answer) = self.of_range(node, &value, name, arguments)? {
             return Ok(Some(answer));
         }

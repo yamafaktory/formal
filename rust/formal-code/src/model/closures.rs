@@ -20,14 +20,24 @@ use super::{
     },
 };
 
+pub(super) const LATE: &str =
+    "this function in place can stop the program, and formal cannot tell for which items it runs";
+
 pub(super) enum Taken {
     Value(Type),
     Closure(Vec<Type>, Type),
 }
 
-struct Closure {
-    text: String,
-    stops: bool,
+pub(super) struct Closure {
+    pub(super) text: String,
+    pub(super) stops: bool,
+}
+
+fn made_from(key: &str) -> Option<Type> {
+    match key.strip_suffix("::from")? {
+        "char" => Some(Type::Char),
+        name => width_of(name).map(|width| Type::Int(width.name)),
+    }
 }
 
 fn is_length(key: &str) -> bool {
@@ -184,6 +194,9 @@ impl<'t> Translator<'_, 't> {
                 _ => String::new(),
             },
         ];
+        if name == "from" && (width_of(ty).is_some() || ty == "char") {
+            return Some(format!("{ty}::from"));
+        }
         let sized = name == "len" && self.checked() && matches!(kind, "text" | "list");
         keys.into_iter()
             .find(|key| held.contains_key(key) || (sized && is_length(key)))
@@ -212,6 +225,9 @@ impl<'t> Translator<'_, 't> {
         let at = self.frame.lines.len();
         let answer = match values.as_slice() {
             [value] if is_length(key) => Some(self.length(node, value)?),
+            [value] if let Some(ty) = made_from(key) => {
+                Some(self.cast_to(node, value.clone(), ty)?)
+            }
             _ => self.library(node, key, &values, &[])?,
         };
         let answer = answer.ok_or_else(|| self.unknown(node))?;
@@ -259,15 +275,17 @@ impl<'t> Translator<'_, 't> {
             later.iter().any(|held| held == name)
         });
         if stopping && late && !self.runs_whole(node) {
-            return Err(refusal(
-                node,
-                "this function in place can stop the program, and formal cannot tell for which items it runs",
-            ));
+            return Err(refusal(node, LATE));
         }
         Ok((values, stopping))
     }
 
-    fn closure(&mut self, node: Node<'t>, takes: &[Type], gives: &Type) -> Outcome<Closure> {
+    pub(super) fn closure(
+        &mut self,
+        node: Node<'t>,
+        takes: &[Type],
+        gives: &Type,
+    ) -> Outcome<Closure> {
         let node = self.syntax.plain(node);
         if let Some(key) = self.known_function(node) {
             return self.known_closure(node, &key, takes, gives);

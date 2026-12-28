@@ -111,6 +111,9 @@ mod printed;
 #[path = "../../../tests/fixtures/model/ranges/code.rs"]
 mod ranges;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/reached/code.rs"]
+mod reached;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/readings/code.rs"]
 mod readings;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -237,6 +240,10 @@ fn size(value: &Value) -> usize {
 
 fn listed(answer: Result<Option<i64>, Box<dyn std::any::Any + Send>>) -> Value {
     answer.map_or_else(|_| json!([]), |answer| json!([answer]))
+}
+
+fn in_list(run: impl FnOnce() -> Value + panic::UnwindSafe) -> Value {
+    catch_unwind(run).map_or_else(|_| json!([]), |answer| json!([answer]))
 }
 
 fn caught(answer: std::thread::Result<Value>) -> Value {
@@ -893,7 +900,51 @@ fn taken_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 16] = [
+fn reached_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "first_large" => {
+            let (items, n) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || in_list(|| json!(reached::first_large(&items, n))))
+        }
+        "first_kept" => {
+            let (items, n) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || in_list(|| json!(reached::first_kept(&items, n))))
+        }
+        "any_after" => {
+            let (items, n) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(reached::any_after(&items, n)))
+        }
+        "looked_up" => {
+            let items = octets(&x[0]);
+            let places: Vec<usize> = x[1].as_array()?.iter().map(fitted).collect();
+            Box::new(move || in_list(|| json!(reached::looked_up(&items, &places))))
+        }
+        "flattened" => {
+            let held = x[0].get("some").unwrap_or(&x[0]).clone();
+            let items = (!x[0].is_null()).then(|| (!held.is_null()).then(|| fitted(&held)));
+            let on = x[1] == json!(true);
+            Box::new(move || json!(reached::flattened(items, on)))
+        }
+        "defaults" => {
+            let place = (!x[0].is_null()).then(|| reached::Place {
+                line: fitted(&x[0]["line"]),
+                on: x[0]["on"] == json!(true),
+            });
+            let held = match x[1].get("ok") {
+                Some(good) => Ok(fitted(&good["x0"])),
+                None => Err(words(&x[1]["error"]["x0"]).to_string()),
+            };
+            Box::new(move || {
+                let (place, good, last) = reached::defaults(place.clone(), held.clone());
+                json!([{"line": place.line, "on": place.on}, [good, last]])
+            })
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 17] = [
+    reached_run,
     taken_run,
     letters_run,
     finds_run,
@@ -1269,8 +1320,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, taken, letters, finds, blanket,
-    marks, meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named,
-    outcomes, passed, patterns, phrases, pointers, printed, readings, structures, text, traits,
-    wide
+    again, basics, bits, bounds, broad, changes, closures, errors, reached, taken, letters, finds,
+    blanket, marks, meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops,
+    named, outcomes, passed, patterns, phrases, pointers, printed, readings, structures, text,
+    traits, wide
 );
