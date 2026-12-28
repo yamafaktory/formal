@@ -142,7 +142,7 @@ impl<'t> Translator<'_, 't> {
         !hidden
     }
 
-    fn changes_around(&self, step: Node<'t>) -> bool {
+    pub(super) fn changes_around(&self, step: Node<'t>) -> bool {
         let body = self.syntax.form(self.syntax.plain(step));
         let body = body.and_then(|form| form.part("body"));
         body.is_some_and(|body| self.changed_inside(step, body).is_err())
@@ -177,7 +177,7 @@ impl<'t> Translator<'_, 't> {
         let Type::List(item) = self.types.head(&base.ty) else {
             return Ok(None);
         };
-        let keeps = |(_, step): &(&str, Node<'t>)| self.syntax.text(*step).starts_with("move");
+        let keeps = |(_, step): &(&str, Node<'t>)| self.owns_copies(*step);
         if changing && steps.iter().any(keeps) {
             return Ok(None);
         }

@@ -114,7 +114,7 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
-    fn named(&mut self, value: &Value) -> Value {
+    pub(super) fn named(&mut self, value: &Value) -> Value {
         let (text, ty) = (self.fresh(), self.lean_type(&value.ty));
         self.line(format!("let {text} : {ty} := {}", value.text));
         Value {

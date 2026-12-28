@@ -128,7 +128,10 @@ impl<'t> Translator<'_, 't> {
         if self.frame.changed.contains(&name) {
             return Err(self.unknown(node));
         }
-        let kept = self.kept_here(value);
+        let mut kept = self.kept_here(value);
+        if self.owns_copies(value) {
+            self.copy_captured(&mut kept);
+        }
         self.closures.push(kept);
         self.frame.scope.push(Held {
             name,
@@ -153,6 +156,10 @@ impl<'t> Translator<'_, 't> {
     ) -> Outcome<Value> {
         if let Some(value) = self.run_passed(node, at, arguments)? {
             return Ok(value);
+        }
+        let kept = self.closures[at].clone();
+        if !self.owns_copies(kept.node) && self.changes_around(kept.node) {
+            return self.in_place(node, kept, arguments);
         }
         let values = self.values(arguments)?;
         let values: Vec<Value> = values.into_iter().map(|value| self.held(value)).collect();
@@ -407,12 +414,21 @@ impl<'t> Translator<'_, 't> {
         Ok(Closure { text, stops })
     }
 
-    pub(super) fn changed_inside(&self, node: Node<'t>, body: Node<'t>) -> Outcome<Vec<&'t str>> {
+    pub(super) fn owns_copies(&self, node: Node<'t>) -> bool {
+        self.syntax.text(node).starts_with("move")
+    }
+
+    pub(super) fn changes_in(&self, body: Node<'t>) -> Vec<&'t str> {
         let mut changed = Vec::new();
         self.syntax.within(body, &mut |form| {
             changed.extend(self.assigned(form));
             changed.extend(self.lends(form));
         });
+        changed
+    }
+
+    pub(super) fn changed_inside(&self, node: Node<'t>, body: Node<'t>) -> Outcome<Vec<&'t str>> {
+        let changed = self.changes_in(body);
         if changed.iter().any(|name| self.find(name).is_some()) {
             return Err(refusal(
                 node,

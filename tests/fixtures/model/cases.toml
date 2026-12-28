@@ -995,3 +995,31 @@ function = "blanks_in"
 [[case]]
 file = "blanks/code.rs"
 function = "once_each"
+
+[[case]]
+file = "laid/code.rs"
+function = "read_wide"
+
+[[case]]
+file = "laid/code.rs"
+function = "written_bytes"
+
+[[case]]
+file = "laid/code.rs"
+function = "by_method"
+
+[[case]]
+file = "laid/code.rs"
+function = "read_later"
+
+[[case]]
+file = "laid/code.rs"
+function = "own_copy"
+
+[[case]]
+file = "laid/code.rs"
+function = "told"
+
+[[case]]
+file = "laid/code.rs"
+function = "drawn_from"

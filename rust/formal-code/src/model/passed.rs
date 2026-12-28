@@ -285,7 +285,24 @@ impl<'t> Translator<'_, 't> {
             })
     }
 
-    fn in_place(
+    pub(super) fn copy_captured(&mut self, kept: &mut Kept<'t>) {
+        for held in self.read_by(kept) {
+            if matches!(held.ty, Type::Function(_)) || !self.frame.changed.contains(&held.name) {
+                continue;
+            }
+            let own = self.named(&Value {
+                text: held.text.clone(),
+                ty: held.ty,
+            });
+            for known in &mut kept.scope {
+                if known.text == held.text {
+                    known.text.clone_from(&own.text);
+                }
+            }
+        }
+    }
+
+    pub(super) fn in_place(
         &mut self,
         node: Node<'t>,
         kept: Kept<'t>,
@@ -346,7 +363,7 @@ impl<'t> Translator<'_, 't> {
         body: Node<'t>,
         given: Vec<(Node<'t>, Option<&'t str>, Value)>,
     ) -> Outcome<Value> {
-        let changed = self.changed_inside(node, body)?;
+        let changed = self.changes_in(body);
         let (before, lent) = (self.frame.changed.len(), self.frame.lent.len());
         self.frame.changed.extend(changed);
         for (pattern, place, value) in given {

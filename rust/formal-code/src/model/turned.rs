@@ -18,7 +18,7 @@ use super::{
     },
 };
 
-const UNFIT: &str = "TryFromIntError";
+pub(super) const UNFIT: &str = "TryFromIntError";
 
 impl<'t> Translator<'_, 't> {
     fn is_from(&self, function: Node<'t>) -> bool {
@@ -202,7 +202,7 @@ impl<'t> Translator<'_, 't> {
             return self.tried_from(node, ty, *argument);
         }
         if name != "from" {
-            return Ok(None);
+            return self.of_bytes(node, ty, name, *argument);
         }
         let functions = self.syntax.named("function", "from");
         if !functions.iter().any(|function| self.is_from(*function)) {

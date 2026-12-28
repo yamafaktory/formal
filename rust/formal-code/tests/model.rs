@@ -1480,10 +1480,6 @@ fn a_closure_with_a_name_keeps_what_it_held_when_it_was_written() {
             "cannot translate",
         ),
         (
-            "fn f(n: i64) -> i64 { let mut c = 0; let mut g = |m: i64| { c += m; c }; g(n) }",
-            "around it",
-        ),
-        (
             "fn g(n: i64) -> i64 { n }\nfn f(v: &[i64]) -> i64 { let w = v.iter().copied().map(g); 3 }",
             "for which items",
         ),
@@ -1500,6 +1496,14 @@ fn a_closure_with_a_name_keeps_what_it_held_when_it_was_written() {
         assert!(refused.contains(why), "{source}\n{refused}");
     }
     for (source, wanted) in [
+        (
+            "fn f(n: i64) -> i64 { let mut c = 0; let mut g = |m: i64| { c += m; c }; g(n) }",
+            "  c := v'",
+        ),
+        (
+            "fn f(n: i64) -> i64 { let mut c = 0; let mut g = |m: i64| { c += m; c }; let c = 3; g(n) / c }",
+            "  c := v'",
+        ),
         (
             "fn f(n: i64) -> bool { let k = n; let g = |m: i64| m > k; let k = 7; g(k) }",
             "> k))) k'",
@@ -2422,5 +2426,19 @@ fn a_place_found_by_a_changing_call_is_read_once_or_refused() {
             1,
             "{source}\n{written}"
         );
+    }
+}
+
+#[test]
+fn a_named_closure_reads_and_changes_the_right_variables() {
+    for source in [
+        "fn f(n: u8) -> u8 { let mut n = n; let mut g = move || { n += 1; n }; g(); g() }",
+        "fn f(n: u8) -> u8 { let mut s = 0; let mut g = |x: u8| { if x > 3 { return 1; } s += x; 2 }; g(n) + g(2) }",
+        "fn f(n: &str) -> Option<char> { n.parse().ok() }",
+        "struct P { n: u8 }\nimpl std::str::FromStr for P { type Err = u8; fn from_str(s: &str) -> Result<P, u8> { Err(3) } }\nfn f(n: &str) -> Option<P> { n.parse().ok() }",
+        "fn f(x: &[u8]) -> Option<[u16; 2]> { x.try_into().ok() }",
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(!refused.is_empty(), "{source}");
     }
 }

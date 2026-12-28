@@ -863,12 +863,8 @@ impl<'t> Translator<'_, 't> {
             let values = self.values(arguments)?;
             return self.library(node, &key, &values, arguments);
         }
-        let early = match self.turned_to_aim(node, form, receiver, name)? {
-            None => self.looped(node, receiver, name, arguments)?,
-            found => found,
-        };
-        if early.is_some() {
-            return Ok(early);
+        if let Some(value) = self.before_library(node, form, receiver, name, arguments)? {
+            return Ok(Some(value));
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let open = self.open.len();

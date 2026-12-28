@@ -87,6 +87,9 @@ mod kept;
 #[path = "../../../tests/fixtures/model/keyed/code.rs"]
 mod keyed;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/laid/code.rs"]
+mod laid;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/letters/code.rs"]
 mod letters;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1316,7 +1319,42 @@ fn blanks_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 26] = [
+fn laid_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "read_wide" => {
+            let items = octets(x);
+            Box::new(move || json!(laid::read_wide(&items)))
+        }
+        "written_bytes" => {
+            let (n, m) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(laid::written_bytes(n, m)))
+        }
+        "by_method" => {
+            let (n, by) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(laid::by_method(n, by)))
+        }
+        "read_later" => {
+            let (text, n) = (words(&x[0]).to_string(), fitted(&x[1]));
+            Box::new(move || json!(laid::read_later(&text, n)))
+        }
+        "own_copy" => {
+            let n = fitted(x);
+            Box::new(move || json!(laid::own_copy(n)))
+        }
+        "told" => {
+            let items = octets(x);
+            Box::new(move || json!(laid::told(&items)))
+        }
+        "drawn_from" => {
+            let items = octets(x);
+            Box::new(move || json!(laid::drawn_from(&items)))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 27] = [
+    laid_run,
     blanks_run,
     spans_run,
     turned_run,
@@ -1702,8 +1740,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, blanks, spans, turned, through,
-    snaked, given, fared, failing, reached, taken, letters, finds, blanket, marks, meters, kept,
-    memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed,
+    again, basics, bits, bounds, broad, changes, closures, errors, laid, blanks, spans, turned,
+    through, snaked, given, fared, failing, reached, taken, letters, finds, blanket, marks, meters,
+    kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed,
     patterns, phrases, pointers, printed, readings, structures, text, traits, wide
 );

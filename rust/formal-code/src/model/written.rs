@@ -187,6 +187,15 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    pub(super) fn reads_numbers(&mut self) {
+        for text in ["7", "+12", "-3", "300"] {
+            let text = of_letters(text);
+            if !self.texts.contains(&text) {
+                self.texts.push(text);
+            }
+        }
+    }
+
     pub(super) fn parsed(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(receiver), Some(ty)) = (form.part("receiver"), form.part("type")) else {
             return Err(self.unknown(node));
@@ -198,12 +207,7 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(node));
         };
         let width = width_of(name).ok_or_else(|| self.unknown(node))?;
-        for text in ["7", "+12", "-3", "300"] {
-            let text = of_letters(text);
-            if !self.texts.contains(&text) {
-                self.texts.push(text);
-            }
-        }
+        self.reads_numbers();
         Ok(Value {
             text: format!(
                 "(Lang.parsed {} {} {})",

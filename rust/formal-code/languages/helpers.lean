@@ -506,6 +506,14 @@ def Lang.parsed (low high : Int) (s : List Char) : Lang.Result Int Unit :=
   | some n => if low ≤ n ∧ n ≤ high then .ok n else .error ()
   | none => .error ()
 
+def Lang.sized {α : Type} (size : Nat) (xs : List α) : Lang.Result (List α) Unit :=
+  if xs.length = size then .ok xs else .error ()
+
+def Lang.bytesOf (size : Nat) (n : Int) : List Int :=
+  (List.range size).reverse.map fun at' => (n / 256 ^ at') % 256
+
+def Lang.ofBytes (xs : List Int) : Int := xs.foldl (fun n x => n * 256 + x) 0
+
 def Lang.fitting (low high n : Int) : Lang.Result Int Unit :=
   if low ≤ n ∧ n ≤ high then .ok n else .error ()
 
