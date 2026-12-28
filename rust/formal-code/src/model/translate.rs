@@ -164,15 +164,27 @@ impl<'s, 't> Translator<'s, 't> {
 
     pub(super) fn spec(mut self, file: &str, name: &str) -> Outcome<String> {
         let own = name.rsplit(['.', ':', '#']).next().unwrap_or(name);
-        let owner = name[..name.len() - own.len()].trim_end_matches(['.', ':', '#']);
-        let owner = owner.rsplit(['.', ':', '#']).next().unwrap_or(owner);
+        let above = name[..name.len() - own.len()].split(['.', ':', '#']);
+        let above: Vec<&str> = above.filter(|word| !word.is_empty()).collect();
         let mut functions = self.syntax.named("function", own);
         functions.retain(|node| self.syntax.first(*node));
-        if !owner.is_empty() {
+        let exact = |node: &Node<'t>| {
+            let around = self.around_names(*node);
+            above
+                .iter()
+                .all(|word| around.iter().any(|held| held == word))
+        };
+        let full = name.replace("::", ".").replace('#', ".");
+        let whole = |node: &Node<'t>| self.spelled(*node, own) == full;
+        if functions.iter().any(whole) {
+            functions.retain(whole);
+        } else if functions.iter().any(exact) {
+            functions.retain(exact);
+        } else if let Some(owner) = above.last() {
             functions.retain(|node| {
                 let held = self.owner(*node).map(|held| self.syntax.text(held));
                 held.or(self.default_of(*node))
-                    .is_none_or(|held| held == owner)
+                    .is_none_or(|held| held == *owner)
             });
         }
         let [node] = functions.as_slice() else {
@@ -191,7 +203,7 @@ impl<'s, 't> Translator<'s, 't> {
             } else {
                 let names: Vec<String> = functions
                     .iter()
-                    .map(|node| self.whole(*node, own))
+                    .map(|node| self.spelled(*node, own))
                     .collect();
                 format!(
                     "the file has {} functions named `{own}`: {}",
@@ -218,6 +230,42 @@ impl<'s, 't> Translator<'s, 't> {
             &self.texts,
         )
         .ok_or_else(|| refusal(*node, "formal translated nothing"))
+    }
+
+    fn around_names(&self, function: Node<'t>) -> Vec<&'t str> {
+        let mut names = Vec::new();
+        let mut above = function.parent();
+        while let Some(node) = above {
+            if let Some(form) = self.syntax.form(node)
+                && matches!(
+                    form.kind,
+                    "owner" | "record" | "choice" | "module" | "function" | "unlike"
+                )
+            {
+                let plain = |part: Node<'t>| {
+                    let text = self.syntax.text(part);
+                    let text = text.split('<').next().unwrap_or(text);
+                    text.rsplit("::").next().unwrap_or(text).trim()
+                };
+                names.extend(form.part("trait").map(plain));
+                names.extend(form.part("name").map(plain));
+            }
+            above = node.parent();
+        }
+        if let (Some(owner), true) = (self.owner(function), names.is_empty()) {
+            names.push(self.syntax.text(owner));
+        }
+        names
+    }
+
+    fn spelled(&self, function: Node<'t>, name: &str) -> String {
+        if !self.syntax.has_modules() {
+            return self.whole(function, name);
+        }
+        let mut words = self.around_names(function);
+        words.reverse();
+        words.push(name);
+        words.join(".")
     }
 
     pub(super) fn need(&self, node: Node<'t>, part: &str) -> Outcome<Node<'t>> {

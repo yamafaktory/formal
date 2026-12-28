@@ -2129,3 +2129,33 @@ fn a_change_through_a_kept_reference_is_refused() {
     let source = "#[derive(Debug)]\nenum E { #[error(\"no {0}\")] A(u8), B }\nfn f(n: u8) -> Result<u8, E> { if n > 3 { return Err(E::A(n)); } Ok(n) }";
     assert!(model("a.rs", source, "f", None).is_ok());
 }
+
+#[test]
+fn a_name_can_say_which_function_it_means() {
+    let source = "use std::fmt;\nmod a { pub fn g(n: u8) -> u8 { n } }\nmod b { pub fn g(n: u8) -> u8 { n / 2 } pub struct S { n: u8 } impl S { pub fn g(&self) -> u8 { 7 } } }\nfn h(n: u8) -> u8 { fn g(n: u8) -> u8 { n / 3 } g(n) }\nstruct T { n: u8 }\nimpl fmt::Display for T { fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str(\"a\") } }\nimpl fmt::Debug for T { fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str(\"b\") } }\n";
+    for (name, held) in [
+        ("b::g", Some("2")),
+        ("b::S", None),
+        ("a::g", Some("return n\n")),
+        ("b::S::g", Some("return 7")),
+        ("S::g", Some("return 7")),
+        ("h::g", Some("3")),
+        ("T::Debug::fmt", Some("b")),
+        ("Display::fmt", Some("a")),
+    ] {
+        let written = model("a.rs", source, name, None);
+        let Some(held) = held else {
+            assert!(written.is_err(), "{name}");
+            continue;
+        };
+        let written = written.expect(name);
+        assert!(written.contains(held), "{name}\n{written}");
+    }
+    let refused = refusal("a.rs", source, "g");
+    assert!(
+        refused.ends_with("4 functions named `g`: a.g, b.g, b.S.g, h.g"),
+        "{refused}"
+    );
+    let refused = refusal("a.rs", source, "T::fmt");
+    assert!(refused.ends_with("T.Display.fmt, T.Debug.fmt"), "{refused}");
+}
