@@ -70,7 +70,83 @@ const KEYWORDS: [&str; 44] = [
     "where",
 ];
 
+/// The words that `formal check` refuses in a spec, because Lean code with them can run a program.
+const REFUSED: [&str; 32] = [
+    "BaseIO",
+    "EIO",
+    "Elab",
+    "IO",
+    "Lean",
+    "Meta",
+    "ProofWidgets",
+    "Qq",
+    "attribute",
+    "by_elab",
+    "command_elab",
+    "declare_syntax_cat",
+    "def_wanted",
+    "delab",
+    "elab",
+    "elab_rules",
+    "env_linter",
+    "eval%",
+    "extern",
+    "formal_maybe",
+    "implemented_by",
+    "include_str",
+    "instance_wanted",
+    "macro",
+    "macro_rules",
+    "proof_wanted",
+    "syntax",
+    "tactic_elab",
+    "term_elab",
+    "theorem_wanted",
+    "timeit",
+    "type_of%",
+];
+
+fn is_refused(name: &str) -> bool {
+    REFUSED.contains(&name)
+        || ["run_", "unsafe", "dbg_trace"]
+            .iter()
+            .any(|start| name.starts_with(start))
+        || name.ends_with("initialize")
+        || name.contains("simproc")
+}
+
+pub(super) fn holds_refused(text: &str) -> bool {
+    let starts = [
+        "eval", "exit", "guard", "lint", "html", "widget", "sample", "test", "formal",
+    ];
+    let mut commands = text.split('#').skip(1);
+    commands.any(|rest| starts.iter().any(|start| rest.starts_with(start)))
+        || ["@[", "println!", "type_of%", "eval%"]
+            .iter()
+            .any(|held| text.contains(held))
+        || text
+            .split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_'))
+            .map(|word| word.trim_start_matches(|letter: char| letter.is_ascii_digit()))
+            .any(is_refused)
+}
+
+/// `name` with a mark inside that no name of the code can hold, when `formal check` would refuse it.
+pub(super) fn allowed(name: &str) -> String {
+    if !is_refused(name) {
+        return name.to_string();
+    }
+    let inner = ["initialize", "simproc"].iter();
+    let at = match inner.filter_map(|word| name.rfind(word)).max() {
+        Some(at) => at + 1,
+        None if name.starts_with("run_") => 3,
+        None if name.starts_with("unsafe") || name.starts_with("dbg_") => 1,
+        None => name.len() - 1,
+    };
+    format!("{}'{}", &name[..at], &name[at..])
+}
+
 pub(super) fn escaped(name: &str) -> String {
+    let name = &*allowed(name);
     let plain = name
         .chars()
         .all(|letter| letter.is_ascii_alphanumeric() || "_'".contains(letter));

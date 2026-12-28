@@ -2337,3 +2337,28 @@ fn a_lazy_chain_that_formal_cannot_follow_is_refused() {
         refusal("a.rs", source, "f");
     }
 }
+
+#[test]
+fn a_function_that_a_call_receives_is_followed_or_refused() {
+    let head = "fn g(n: u8, f: impl Fn(u8) -> u8) -> u8 { f(n) }\n";
+    for source in [
+        "fn f(n: u8) -> u8 { let mut k = 0; g(n, |i| { k += 1; i }); k }",
+        "struct S { h: fn(u8) -> u8 }\nfn f(n: u8, s: S) -> u8 { g(n, s.h) }",
+        "fn f(n: u8, h: impl Fn(u8) -> u8) -> u8 { h(n) }",
+        "fn f<F: Fn(u8) -> u8>(n: u8, h: F) -> u8 { g(n, h) }",
+        "fn f(n: u8) -> u8 { g(n, |i| f(i)) }",
+        "fn h(n: u8, f: impl Fn(u8) -> u8) -> u8 { if n > 3 { f(n) } else { h(n + 1, f) } }\nfn f(n: u8) -> u8 { h(n, |i| i / 2) }",
+        "fn h(f: impl Fn(&mut u8), n: &mut u8) { f(n); }\nfn f(n: u8) -> u8 { let mut k = n; h(|i| { if *i > 3 { return; } *i += 1; }, &mut k); k }",
+        "struct S;\nimpl std::fmt::Display for S { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.pad(\"a\") } }\nfn f() -> String { S.to_string() }",
+        "struct S;\nimpl std::fmt::Debug for S { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, \"a\") } }\nfn f() -> String { S.to_string() }",
+        "struct S;\nimpl std::fmt::Display for S { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, \"a\") } }\nfn f() -> String { format!(\"{S:>4}\", S = S) }",
+    ] {
+        refusal("a.rs", &format!("{head}{source}"), "f");
+    }
+    let source = "fn f(n: u8, k: u8) -> u8 { g(n, |i| i / 2 + k) }";
+    let written = model("a.rs", &format!("{head}{source}"), "f", None).expect("a model");
+    assert!(
+        written.contains("(held'0'0 : Int)") || written.contains("held'0'0 : Int"),
+        "{written}"
+    );
+}

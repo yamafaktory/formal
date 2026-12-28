@@ -8,6 +8,7 @@ use super::{
     lean::escaped,
     lent::Done,
     modules::Module,
+    passed::is_function,
     syntax::{
         Form,
         Syntax,
@@ -54,8 +55,12 @@ pub(super) struct Copy<'t> {
 fn split(text: &str, mark: char) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut depth, mut start) = (0, 0);
+    let mut before = ' ';
     for (at, letter) in text.char_indices() {
+        let arrow = before == '-' && letter == '>';
+        before = letter;
         match letter {
+            _ if arrow => {}
             '<' | '(' | '[' => depth += 1,
             '>' | ')' | ']' => depth -= 1,
             letter if letter == mark && depth == 0 => {
@@ -110,7 +115,7 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn declared(&self, node: Node<'t>) -> Outcome<Vec<(&'t str, String)>> {
+    pub(super) fn declared(&self, node: Node<'t>) -> Outcome<Vec<(&'t str, String)>> {
         let mut found: Vec<(&'t str, String)> = Vec::new();
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let around = self.around(node).and_then(|held| self.syntax.form(held));
@@ -236,6 +241,12 @@ impl<'t> Translator<'_, 't> {
         let kept = self.generics.len();
         let mut generics = Vec::new();
         for (name, bounds) in self.declared(node)? {
+            if is_function(&bounds) {
+                return Err(refusal(
+                    node,
+                    "this function receives a function, and formal has no inputs of that kind",
+                ));
+            }
             let ty = if root && self.is_free(&bounds) {
                 self.chosen.push(format!("{name} = i64"));
                 Type::Int("i64")
@@ -260,9 +271,11 @@ impl<'t> Translator<'_, 't> {
         name: &'t str,
         function: Node<'t>,
         values: &[Value],
+        functions: Vec<(&'t str, Type)>,
     ) -> Outcome<Rc<Done>> {
+        let extra = self.captured_by(&functions);
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
-        let copy = self.copy(node, name, function, values);
+        let copy = self.copy(node, name, function, values, functions);
         self.from = from;
         let Some((copy, signature)) = copy? else {
             return self.translated(node, name, function, None);
@@ -275,6 +288,7 @@ impl<'t> Translator<'_, 't> {
             .parameters
             .iter()
             .map(|(_, ty)| ty.clone())
+            .chain(extra.into_iter().map(|(_, ty)| Some(ty)))
             .collect();
         let lent = self.lent_names(function);
         let mut places = signature.parameters.iter().enumerate();
@@ -327,10 +341,14 @@ impl<'t> Translator<'_, 't> {
         name: &'t str,
         function: Node<'t>,
         values: &[Value],
+        functions: Vec<(&'t str, Type)>,
     ) -> Outcome<Option<(Copy<'t>, Signature<'t>)>> {
-        let mut generics = Vec::new();
-        let mut free = false;
+        let mut free = !functions.is_empty();
+        let mut generics = functions;
         for (name, bounds) in self.declared(function)? {
+            if is_function(&bounds) {
+                continue;
+            }
             let ty = if self.is_free(&bounds) || self.own_trait(&bounds).is_some() {
                 free = true;
                 self.types.open()
@@ -400,7 +418,7 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
-    fn trait_of(&self, function: Node<'t>) -> Option<String> {
+    pub(super) fn trait_of(&self, function: Node<'t>) -> Option<String> {
         let form = self.syntax.form(self.around(function)?)?;
         let name = self.syntax.text(form.part("trait")?);
         Some(name.rsplit("::").next().unwrap_or(name).to_string())

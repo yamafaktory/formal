@@ -16,6 +16,7 @@ use super::{
     lent::Done,
     lists::Owed,
     modules::Module,
+    passed::Kept,
     syntax::{
         Form,
         Syntax,
@@ -83,7 +84,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) copies: Vec<super::generic::Copy<'t>>,
     pub(super) unlike: Vec<(Node<'t>, String, String)>,
     pub(super) bodies: Vec<Node<'t>>,
-    pub(super) closures: Vec<(Node<'t>, Vec<Held<'t>>)>,
+    pub(super) closures: Vec<Kept<'t>>,
     pub(super) frame: Frame<'t>,
 }
 
@@ -121,8 +122,12 @@ impl<'t> Frame<'t> {
 
 pub(super) const UNWRITTEN: &str = "fmt::Error";
 
+pub(super) fn unwritten() -> Type {
+    Type::Opaque(UNWRITTEN)
+}
+
 pub(super) fn wrote() -> Type {
-    Type::Result(Box::new(Type::Unit), Box::new(Type::Opaque(UNWRITTEN)))
+    Type::Result(Box::new(Type::Unit), Box::new(unwritten()))
 }
 
 pub(super) const WRITTEN: &str = "(Lang.Result.ok () : Lang.Result Unit Unit)";
@@ -519,5 +524,5 @@ fn namespace(name: &str) -> String {
         text.extend(letters.next().map(|first| first.to_ascii_uppercase()));
         text.push_str(letters.as_str());
     }
-    text
+    super::lean::allowed(&text)
 }

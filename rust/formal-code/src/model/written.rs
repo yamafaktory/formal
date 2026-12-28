@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    shown::Part,
     syntax::Form,
     text::of_letters,
     translate::{
@@ -107,6 +108,11 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn formatted(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let parts = self.parts_of(node, form)?;
+        Ok(self.whole_text(&parts))
+    }
+
+    fn parts_of(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Vec<Part>> {
         let text = form.part("text").ok_or_else(|| self.unknown(node))?;
         let pieces = self
             .plain_letters(text)?
@@ -120,13 +126,13 @@ impl<'t> Translator<'_, 't> {
             })?;
         let items: Vec<Node<'t>> = form.all("item").collect();
         let values = self.values(&items)?;
-        let mut texts = Vec::new();
+        let mut parts = Vec::new();
         let mut next = 0;
         for piece in pieces {
             let (from, shown) = match piece {
                 Piece::Plain(text) if text.is_empty() => continue,
                 Piece::Plain(text) => {
-                    texts.push(of_letters(&text));
+                    parts.push(Part::Text(of_letters(&text)));
                     continue;
                 }
                 Piece::Held(from, shown) => (from, shown),
@@ -140,17 +146,15 @@ impl<'t> Translator<'_, 't> {
                 From::Named(name) => Some(self.of_name(node, &name)?),
             };
             let value = value.ok_or_else(|| self.unknown(node))?;
-            texts.push(self.laid_out(node, &value, &shown)?);
+            let part = match self.display_of(&value.ty) {
+                Some(function) if shown == Shown::default() => {
+                    Part::Own(self.own_text(node, function, &value)?)
+                }
+                _ => Part::Text(self.laid_out(node, &value, &shown)?),
+            };
+            parts.push(part);
         }
-        let text = match texts.as_slice() {
-            [] => of_letters(""),
-            [only] => only.clone(),
-            _ => format!("({})", texts.join(" ++ ")),
-        };
-        Ok(Value {
-            text,
-            ty: Type::Text(Units::Characters),
-        })
+        Ok(parts)
     }
 
     pub(super) fn writes(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
@@ -158,21 +162,27 @@ impl<'t> Translator<'_, 't> {
         let place = self.place(place)?;
         self.changeable(node, place.name)?;
         self.same(node, &place.value.ty, &Type::Text(Units::Characters))?;
-        let mut text = match form.part("text") {
-            Some(_) => self.formatted(node, form)?.text,
-            None => of_letters(""),
+        let mut parts = match form.part("text") {
+            Some(_) => self.parts_of(node, form)?,
+            None => Vec::new(),
         };
-        if let Some(end) = form.setting("end") {
-            text = format!(
-                "{text} ++ {}",
-                of_letters(if end == "line" { "\n" } else { end })
-            );
-        }
+        let own = parts.iter().any(|part| matches!(part, Part::Own(_)));
+        let end = form.setting("end");
+        let end = end.map(|end| of_letters(if end == "line" { "\n" } else { end }));
+        let (text, answer) = if own {
+            parts.extend(end.map(Part::Text));
+            let held = self.all_written(&parts);
+            (format!("{held}.2"), format!("{held}.1"))
+        } else {
+            let text = self.whole_text(&parts).text;
+            let end = end.map_or_else(String::new, |end| format!(" ++ {end}"));
+            (text + &end, WRITTEN.to_string())
+        };
         let root = self.variable(node, place.name)?.text;
         let whole = format!("({} ++ {text})", place.value.text);
         self.line(format!("{root} := {}", place.with(&root, &whole)));
         Ok(Value {
-            text: WRITTEN.to_string(),
+            text: answer,
             ty: wrote(),
         })
     }
@@ -211,6 +221,11 @@ impl<'t> Translator<'_, 't> {
         let number = matches!(head, Type::Int(_))
             || matches!(head, Type::Open(_)) && self.types.unify(&value.ty, &number);
         let text = match (shown.base, &head) {
+            (None, Type::List(item))
+                if shown.width == 0 && self.types.head(item) == Type::Char && self.checked() =>
+            {
+                value.text.clone()
+            }
             (None, _) => self.shown(node, value)?,
             (Some(base), Type::Int(name)) if width_of(name).is_some_and(|width| !width.signed) => {
                 let (size, upper) = match base {

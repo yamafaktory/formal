@@ -174,6 +174,7 @@
 (struct_expression name: (_) @make.type body: (field_initializer_list . "{" . [(field_initializer) (shorthand_field_initializer)]? @make.entry ("," . [(field_initializer) (shorthand_field_initializer)] @make.entry)* (base_field_initializer ".." @_seen (_) @make.base)?)) @make
 (field_initializer field: (field_identifier) @entry.name value: (_) @entry.value) @entry
 (shorthand_field_initializer (identifier) @entry.name) @entry
+((scoped_identifier path: (_) @_seen name: (_) @_seen) @unwritten (#any-of? @unwritten "fmt::Error" "std::fmt::Error" "core::fmt::Error"))
 (scoped_identifier path: (identifier) @case.type name: (identifier) @case.name) @case
 (scoped_type_identifier path: (_) @case.type name: (type_identifier) @case.name) @case
 ((call_expression function: (scoped_identifier path: (_) @cast.type name: (_) @_name) arguments: (arguments . (_) @cast.value .)) @cast (#eq? @_name "from") (#any-of? @cast.type "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize"))

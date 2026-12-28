@@ -59,7 +59,7 @@ impl<'t> Translator<'_, 't> {
             || self.maker(node).is_some()
     }
 
-    fn held_closure(&self, node: Node<'t>) -> Option<usize> {
+    pub(super) fn held_closure(&self, node: Node<'t>) -> Option<usize> {
         let form = self.syntax.form(node).filter(|form| form.kind == "name");
         match form.and_then(|_| self.find(self.syntax.text(node)))?.ty {
             Type::Function(at) => Some(at),
@@ -67,7 +67,7 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn own_function(&self, node: Node<'t>) -> Option<(&'t str, Node<'t>)> {
+    pub(super) fn own_function(&self, node: Node<'t>) -> Option<(&'t str, Node<'t>)> {
         self.syntax
             .form(node)
             .filter(|form| form.kind == "name" && self.syntax.has_modules())?;
@@ -125,7 +125,8 @@ impl<'t> Translator<'_, 't> {
         if self.frame.changed.contains(&name) {
             return Err(self.unknown(node));
         }
-        self.closures.push((value, self.frame.scope.clone()));
+        let kept = self.kept_here(value);
+        self.closures.push(kept);
         self.frame.scope.push(Held {
             name,
             ty: Type::Function(self.closures.len() - 1),
@@ -136,11 +137,9 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn closure_at(&mut self, at: usize, takes: &[Type], gives: &Type) -> Outcome<Closure> {
-        let (node, scope) = self.closures[at].clone();
-        let own = std::mem::replace(&mut self.frame.scope, scope);
-        let made = self.closure(node, takes, gives);
-        self.frame.scope = own;
-        made
+        let kept = self.closures[at].clone();
+        let node = kept.node;
+        self.at_home(kept, |own| own.closure(node, takes, gives))
     }
 
     pub(super) fn run_closure(
@@ -149,6 +148,9 @@ impl<'t> Translator<'_, 't> {
         at: usize,
         arguments: &[Node<'t>],
     ) -> Outcome<Value> {
+        if let Some(value) = self.run_passed(node, at, arguments)? {
+            return Ok(value);
+        }
         let values = self.values(arguments)?;
         let values: Vec<Value> = values.into_iter().map(|value| self.held(value)).collect();
         let takes: Vec<Type> = values.iter().map(|value| value.ty.clone()).collect();

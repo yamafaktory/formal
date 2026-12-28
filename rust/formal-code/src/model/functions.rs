@@ -30,10 +30,7 @@ use super::{
         Value,
         refusal,
     },
-    types::{
-        Type,
-        Types,
-    },
+    types::Type,
 };
 
 fn endless(node: Node<'_>, name: &str) -> Refusal {
@@ -221,6 +218,11 @@ impl<'t> Translator<'_, 't> {
                     Some(held) if held.kind == "name" => (vec![child], None),
                     _ => return Err(self.unknown(child)),
                 };
+                if let [only] = names.as_slice()
+                    && self.is_passed(self.syntax.text(*only))
+                {
+                    continue;
+                }
                 for name in names {
                     if self
                         .syntax
@@ -438,6 +440,12 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    fn settled_type(&self, node: Node<'t>, what: &str, ty: &Type) -> Outcome<Type> {
+        self.types
+            .kept(ty, self.integer)
+            .ok_or_else(|| refusal(node, &format!("formal cannot tell the type of {what}")))
+    }
+
     fn function_here(
         &mut self,
         name: &'t str,
@@ -484,6 +492,13 @@ impl<'t> Translator<'_, 't> {
             text: escaped(name),
             fixed: self.checked() && !free.contains(name),
         });
+        let functions = self.functions_passed();
+        let scope = scope.chain(functions.iter().map(|(name, ty)| Held {
+            name,
+            ty: ty.clone(),
+            text: "()".to_string(),
+            fixed: true,
+        }));
         let frame = Frame {
             owner,
             locals,
@@ -495,7 +510,9 @@ impl<'t> Translator<'_, 't> {
         let saved = std::mem::replace(&mut self.frame, frame);
         let copies = self.copies.len();
         self.open.push(lean.clone());
-        self.frame.running = self.running(&lean, &parameters, &result, &lent);
+        if functions.is_empty() {
+            self.frame.running = self.running(&lean, &parameters, &result, &lent);
+        }
         self.begin(node, &named, &result)?;
         self.inner_body(node, signature.body, &result)?;
         self.generics = generics;
@@ -503,23 +520,13 @@ impl<'t> Translator<'_, 't> {
         let mut lines = std::mem::take(&mut self.frame.lines);
         self.settle_copies(copies, &mut lines)?;
         self.open.pop();
-        let settle = |types: &Types, at: Node<'t>, what: &str, ty: &Type, integer| {
-            types
-                .kept(ty, integer)
-                .ok_or_else(|| refusal(at, &format!("formal cannot tell the type of {what}")))
-        };
         let mut settled = Vec::new();
         for (name, ty) in &parameters {
-            let ty = settle(
-                &self.types,
-                node,
-                &format!("the parameter `{name}`"),
-                ty,
-                self.integer,
-            )?;
+            let ty = self.settled_type(node, &format!("the parameter `{name}`"), ty)?;
             settled.push((escaped(name), ty));
         }
-        let result = settle(&self.types, node, "the result", &result, self.integer)?;
+        settled.extend(self.captured_by(&functions));
+        let result = self.settled_type(node, "the result", &result)?;
         let frame = std::mem::replace(&mut self.frame, saved);
         for (_, line) in &mut lines {
             *line = self.rendered(line, node)?;

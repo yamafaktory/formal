@@ -96,6 +96,10 @@ impl<'t> Translator<'_, 't> {
                 text: form.kind.to_string(),
                 ty: Type::Bool,
             }),
+            "unwritten" => Ok(Value {
+                text: "()".to_string(),
+                ty: super::translate::unwritten(),
+            }),
             "none" => Ok(Value {
                 text: "none".to_string(),
                 ty: Type::Option(Box::new(self.types.open())),
@@ -1092,6 +1096,11 @@ impl<'t> Translator<'_, 't> {
         {
             return Ok(value);
         }
+        if let Some(receiver) = form.part("receiver")
+            && let Some(value) = self.made_text(node, name, receiver, &arguments)?
+        {
+            return Ok(value);
+        }
         if name == "collect"
             && self.checked()
             && let Some(receiver) = form.part("receiver")
@@ -1154,12 +1163,14 @@ impl<'t> Translator<'_, 't> {
                 &format!("formal needs one plain function `{name}` in this file"),
             ));
         };
-        let mut values = self.values(&arguments)?;
         let skipped = usize::from(own.is_some());
+        let passed = self.passed_to(node, *function, &mut arguments, skipped)?;
+        let mut values = self.values(&arguments)?;
         if let Some(own) = own {
             values.insert(0, own);
         }
-        let done = self.copied_for(node, name, *function, &values)?;
+        let done = self.copied_for(node, name, *function, &values, passed.functions)?;
+        values.extend(passed.extras);
         if form.part("receiver").is_some() && self.pointers() {
             let own = values.remove(0);
             values.insert(0, self.as_receiver(own, &done.parameters[0]));

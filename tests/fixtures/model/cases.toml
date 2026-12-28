@@ -907,3 +907,27 @@ function = "next_marks"
 [[case]]
 file = "fared/code.rs"
 function = "Mark::marks"
+
+[[case]]
+file = "given/code.rs"
+function = "above_or_low"
+
+[[case]]
+file = "given/code.rs"
+function = "numbered_lines"
+
+[[case]]
+file = "given/code.rs"
+function = "changed_twice"
+
+[[case]]
+file = "given/code.rs"
+function = "loudly"
+
+[[case]]
+file = "given/code.rs"
+function = "picky_text"
+
+[[case]]
+file = "given/code.rs"
+function = "pair_text"

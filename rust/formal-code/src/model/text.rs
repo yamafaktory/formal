@@ -7,6 +7,7 @@ use tree_sitter::Node;
 use super::{
     closures::Taken,
     helpers::defined,
+    lean::holds_refused,
     order::ORDER,
     syntax::Form,
     translate::{
@@ -179,7 +180,9 @@ fn quoted(text: &str) -> String {
 pub(super) fn of_bytes(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok("") => "([] : List Int)".to_string(),
-        Ok(text) if text.is_ascii() => format!("(Lang.ascii {})", quoted(text)),
+        Ok(text) if text.is_ascii() && !holds_refused(text) => {
+            format!("(Lang.ascii {})", quoted(text))
+        }
         _ => {
             let bytes: Vec<String> = bytes.iter().map(ToString::to_string).collect();
             format!("([{}] : List Int)", bytes.join(", "))
@@ -198,6 +201,9 @@ pub(super) fn of_letter(letter: char) -> String {
 pub(super) fn of_letters(text: &str) -> String {
     if text.is_empty() {
         "([] : List Char)".to_string()
+    } else if holds_refused(text) {
+        let letters: Vec<String> = text.chars().map(of_letter).collect();
+        format!("([{}] : List Char)", letters.join(", "))
     } else {
         format!("({}.toList)", quoted(text))
     }

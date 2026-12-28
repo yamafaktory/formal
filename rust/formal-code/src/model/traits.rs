@@ -216,7 +216,7 @@ impl<'t> Translator<'_, 't> {
         };
         let done = match instance {
             Some(instance) => self.translated(node, name, function, Some(instance))?,
-            None => self.copied_for(node, name, function, &values)?,
+            None => self.copied_for(node, name, function, &values, Vec::new())?,
         };
         self.run(node, &done, &all, values, &lent, 0).map(Some)
     }

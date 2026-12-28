@@ -939,3 +939,16 @@ def Lang.andGood {α β ε : Type} (r : Result α ε) (s : Result β ε) : Resul
 
 def Lang.orGood {α δ ε : Type} (r : Result α ε) (s : Result α δ) : Result α δ :=
   chainedBad r fun _ => s
+
+def Lang.wroteAll : List (Unit → Option (Result Unit Unit × List Char)) →
+    Option (Result Unit Unit × List Char)
+  | [] => some (.ok (), [])
+  | f :: fs => do
+    let one ← f ()
+    if isBad one.1 then
+      return one
+    let rest ← wroteAll fs
+    return (rest.1, one.2 ++ rest.2)
+
+def Lang.fullyWritten (held : Result Unit Unit × List Char) : Option (List Char) :=
+  if isGood held.1 then some held.2 else none
