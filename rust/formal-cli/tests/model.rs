@@ -60,6 +60,9 @@ mod bounds;
 #[path = "../../../tests/fixtures/model/broad/code.rs"]
 mod broad;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/called/code.rs"]
+mod called;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/changes/code.rs"]
 mod changes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -68,6 +71,12 @@ mod circles;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/closures/code.rs"]
 mod closures;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/counted/code.rs"]
+mod counted;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/expanded/code.rs"]
+mod expanded;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/failing/code.rs"]
 mod failing;
@@ -1449,7 +1458,180 @@ fn asked_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 29] = [
+fn counted_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "count_u8" => {
+            let (a, b, k) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let (same, held, counts, over) = counted::count_u8(a, b, k);
+                json!([same, [held, [counts, over]]])
+            })
+        }
+        "strict_u8" => {
+            let (kind, a, b) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || json!(counted::strict_u8(kind, a, b)))
+        }
+        "count_i8" => {
+            let (a, b, k) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let (same, held, counts, over) = counted::count_i8(a, b, k);
+                json!([same, [held, [counts, over]]])
+            })
+        }
+        "strict_i8" => {
+            let (kind, a, b) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || json!(counted::strict_i8(kind, a, b)))
+        }
+        "count_i64" => {
+            let (a, b, k) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let (same, held, counts, over) = counted::count_i64(a, b, k);
+                json!([same, [held, [counts, over]]])
+            })
+        }
+        "strict_i64" => {
+            let (kind, a, b) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || json!(counted::strict_i64(kind, a, b)))
+        }
+        "count_u64" => {
+            let (a, b, k) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let (same, held, counts, over) = counted::count_u64(a, b, k);
+                json!([same, [held, [counts, over]]])
+            })
+        }
+        "strict_u64" => {
+            let (kind, a, b) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || json!(counted::strict_u64(kind, a, b)))
+        }
+        "only_signed" => {
+            let (a, b, n) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let (same, held, counts, is) = counted::only_signed(a, b, n);
+                json!([same, [held, [counts, is]]])
+            })
+        }
+        "only_unsigned" => {
+            let (kind, a, b) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let (one, next, power, many, middle) = counted::only_unsigned(kind, a, b);
+                json!([one, [next, [power, [many, middle]]]])
+            })
+        }
+        _ => return None,
+    })
+}
+
+fn expanded_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "by_macros" => {
+            let (a, b) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (half, top, both) = expanded::by_macros(a, b);
+                json!([half, [top, both]])
+            })
+        }
+        "by_breaks" => {
+            let (n, v) = (fitted(&x[0]), array(&x[1]));
+            Box::new(move || {
+                let (first, second, third) = expanded::by_breaks(n, v);
+                json!([first, [second, third]])
+            })
+        }
+        "by_token" => {
+            let (kind, n) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(expanded::by_token(kind, n)))
+        }
+        "by_constant" => {
+            let c = fitted(x);
+            Box::new(move || json!(expanded::by_constant(c)))
+        }
+        "by_table" => {
+            let n = fitted(x);
+            Box::new(move || json!(expanded::by_table(n)))
+        }
+        "prefix" => {
+            let (a, b) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(expanded::prefix(a, b)))
+        }
+        _ => return None,
+    })
+}
+
+fn array<const N: usize>(x: &Value) -> [u8; N] {
+    let held: Vec<u8> = x.as_array().expect("a list").iter().map(fitted).collect();
+    held.try_into().expect("a list of this length")
+}
+
+fn called_run(function: &str, x: &Value) -> Option<Run> {
+    let one = |x: &Value| x.as_str().expect("a letter").chars().next().expect("one");
+    Some(match function {
+        "chosen_by" => {
+            let (v, n) = (array(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (kept, last, point, found) = called::chosen_by(v, n);
+                json!([kept, [last, [point, found]]])
+            })
+        }
+        "parted_by" => {
+            let (v, n) = (array(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (held, split, runs, is) = called::parted_by(v, n);
+                json!([held, [split, [runs, is]]])
+            })
+        }
+        "changed" => {
+            let (v, n) = (array(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(called::changed(v, n)))
+        }
+        "queued" => {
+            let (v, n) = (array(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (queue, front, back) = called::queued(v, n);
+                json!([queue, [front, back]])
+            })
+        }
+        "put" => {
+            let (o, n) = (x[0].as_u64().map(|_| fitted(&x[0])), fitted(&x[1]));
+            Box::new(move || {
+                let (held, before, other) = called::put(o, n);
+                json!([held, [before, other]])
+            })
+        }
+        "edited_text" => {
+            let (s, n) = (words(&x[0]).to_string(), fitted(&x[1]));
+            Box::new(move || json!(called::edited_text(&s, n)))
+        }
+        "cut_letter" => {
+            let (s, n) = (words(&x[0]).to_string(), fitted(&x[1]));
+            Box::new(move || {
+                let (s, c) = called::cut_letter(&s, n);
+                json!([s, c.to_string()])
+            })
+        }
+        "split_up" => {
+            let s = words(x).to_string();
+            Box::new(move || json!(called::split_up(&s)))
+        }
+        "letters_of" => {
+            let (c, n, b) = (one(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let (from, digit, is, at) = called::letters_of(c, n, b);
+                json!([from, [digit, [is, at.to_string()]]])
+            })
+        }
+        "digit_of" => {
+            let (n, base) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || in_list(move || json!(called::digit_of(n, base))))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 32] = [
+    called_run,
+    expanded_run,
+    counted_run,
     asked_run,
     circles_run,
     laid_run,
@@ -1838,9 +2020,9 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, asked, circles, laid, blanks,
-    spans, turned, through, snaked, given, fared, failing, reached, taken, letters, finds, blanket,
-    marks, meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named,
-    outcomes, passed, patterns, phrases, pointers, printed, readings, structures, text, traits,
-    wide
+    again, basics, bits, bounds, broad, changes, closures, errors, called, expanded, counted,
+    asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing, reached,
+    taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches, generic, inner,
+    keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings,
+    structures, text, traits, wide
 );

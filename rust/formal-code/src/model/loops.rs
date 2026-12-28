@@ -3,7 +3,11 @@
 use tree_sitter::Node;
 
 use super::{
-    syntax::Form,
+    labels::Slot,
+    syntax::{
+        Form,
+        Syntax,
+    },
     translate::{
         Outcome,
         Translator,
@@ -20,7 +24,11 @@ pub(super) const FOREVER: &str = "Lang.Forever.forever";
 impl<'t> Translator<'_, 't> {
     pub(super) fn forever(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Value>> {
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
+        let slot = self.loop_slot(node, form, body)?;
         self.enter(node, form, body)?;
+        if let (Some(slot), Some(last)) = (&slot, self.frame.slots.last_mut()) {
+            *last = Slot::Loop(slot.clone());
+        }
         self.line(format!("for _ in {FOREVER} do"));
         self.frame.depth += 1;
         let switched = std::mem::take(&mut self.frame.switched);
@@ -47,6 +55,9 @@ impl<'t> Translator<'_, 't> {
         self.syntax.within(body, &mut |form| {
             ends |= form.kind == "break" || form.part("label").is_some();
         });
+        if slot.is_some() {
+            return Ok(slot);
+        }
         if ends {
             return Ok(None);
         }
@@ -57,14 +68,21 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn is_changing(&self, form: &Form<'t>) -> bool {
         let receiver = form.part("receiver");
         let name = form.part("name").map(|name| self.syntax.text(name));
-        let mut held = self.syntax.language.changing.keys();
+        let held = self.syntax.language.changing.iter();
+        let mut held = held.filter(|(_, entries)| {
+            takes(entries)
+                == form
+                    .part("arguments")
+                    .map(Syntax::children)
+                    .map(|held| held.len())
+        });
         form.kind == "call"
             && receiver.is_some_and(|node| {
                 self.points(node)
                     || self.is_slice(node)
                     || self.syntax.form(node).is_some_and(Form::is_place)
             })
-            && held.any(|key| key.rsplit('.').next() == name)
+            && held.any(|(key, _)| key.rsplit('.').next() == name)
     }
 
     pub(super) fn change(
@@ -101,4 +119,12 @@ impl<'t> Translator<'_, 't> {
         self.store(&root, &place.with(&root, &changed.text));
         Ok(answer)
     }
+}
+
+fn takes(entries: &[String]) -> Option<usize> {
+    let (takes, _) = entries
+        .first()?
+        .split_once(" -> ")
+        .or_else(|| entries.first()?.split_once(" <- "))?;
+    Some(takes.split(' ').count().saturating_sub(2))
 }

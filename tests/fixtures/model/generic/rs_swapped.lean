@@ -26,7 +26,7 @@ def Pair_swap'3 (input : Pair Char) : Option (Pair Char) := do
 
 /-- code: code.rs swapped -/
 def swapped (input : (Pair Int) × Char) : Option (Int × Char) := do
-  let mut pair : Pair Int := input.1
+  let pair : Pair Int := input.1
   let c : Char := input.2
   let v'1 ← Pair_swap'1 (pair)
   let v'2 ← Pair_new'2 (c, 'x')

@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::{
     closures::LATE,
+    labels::Slot,
     syntax::Syntax,
     translate::{
         Outcome,
@@ -240,6 +241,7 @@ impl<'t> Translator<'_, 't> {
         self.frame.depth += 1;
         self.frame.loops += 1;
         self.frame.labels.push(None);
+        self.frame.slots.push(Slot::None);
         std::mem::take(&mut self.frame.switched)
     }
 
@@ -247,6 +249,7 @@ impl<'t> Translator<'_, 't> {
         self.close(None, false);
         self.frame.switched = switched;
         self.frame.labels.pop();
+        self.frame.slots.pop();
         self.frame.loops -= 1;
         self.frame.depth -= 1;
     }

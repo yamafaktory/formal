@@ -285,3 +285,27 @@ theorem Lang.anyBadOrStop_monotone {α ε γ : Type} [PartialOrder γ]
     monotone fun c => Lang.anyBadOrStop r (f c) := by
   unfold Lang.anyBadOrStop
   formal_monotone
+
+open Formal.Recursion in
+@[partial_fixpoint_monotone]
+theorem Lang.highestByOrStop_monotone {α γ : Type} [PartialOrder γ]
+    (xs : List α) (f : γ → α → Option Int) (hf : monotone f) :
+    monotone fun c => Lang.highestByOrStop xs (f c) := by
+  unfold Lang.highestByOrStop
+  formal_monotone
+
+open Formal.Recursion in
+@[partial_fixpoint_monotone]
+theorem Lang.lowestByOrStop_monotone {α γ : Type} [PartialOrder γ]
+    (xs : List α) (f : γ → α → Option Int) (hf : monotone f) :
+    monotone fun c => Lang.lowestByOrStop xs (f c) := by
+  unfold Lang.lowestByOrStop
+  formal_monotone
+
+open Formal.Recursion in
+@[partial_fixpoint_monotone]
+theorem Lang.sortedByOrStop_monotone {α γ : Type} [PartialOrder γ]
+    (xs : List α) (f : γ → α → Option Int) (hf : monotone f) :
+    monotone fun c => Lang.sortedByOrStop xs (f c) := by
+  unfold Lang.sortedByOrStop
+  formal_monotone

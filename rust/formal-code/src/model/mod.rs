@@ -8,7 +8,10 @@ use std::{
     },
 };
 
-use tree_sitter::Parser;
+use tree_sitter::{
+    Parser,
+    Tree,
+};
 
 mod bits;
 mod build;
@@ -28,6 +31,7 @@ mod lean;
 mod lent;
 mod lists;
 mod loops;
+mod macros;
 mod makers;
 mod maps;
 mod memory;
@@ -64,8 +68,10 @@ use erased::{
 };
 use language::{
     FILES,
+    Language,
     load,
 };
+use macros::Expander;
 use syntax::Syntax;
 use translate::Translator;
 
@@ -157,6 +163,8 @@ pub fn project(file: &Path, text: &str) -> Vec<Part> {
     std::iter::once(own).chain(others).collect()
 }
 
+const ROUNDS: usize = 64;
+
 fn placed(
     mut refusal: Refusal,
     package: &[Part],
@@ -180,6 +188,31 @@ fn placed(
         },
         None => refusal,
     }
+}
+
+fn line_starts(whole: &str, rows: &[usize]) -> Vec<usize> {
+    let ends = whole.match_indices('\n').map(|(at, _)| at + 1);
+    let ends: Vec<usize> = std::iter::once(0).chain(ends).collect();
+    rows.iter().map(|row| ends[*row]).collect()
+}
+
+fn rewritten<'b>(
+    tree: &Tree,
+    language: &Language,
+    whole: &str,
+    (known, rows, round): (&[(&str, &str)], &[usize], usize),
+    build: &dyn Fn(usize) -> Build<'b>,
+) -> Option<String> {
+    let own = match language.modules {
+        Some(_) if round < ROUNDS => macros::macros(tree, whole),
+        _ => Vec::new(),
+    };
+    let expander = Expander {
+        macros: &own,
+        starts: &line_starts(whole, rows),
+        round,
+    };
+    erased(tree, language, whole, known, build, &expander)
 }
 
 /// The text of a Lean spec that models the function `name` of the first of `parts`, as `version`
@@ -246,14 +279,14 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
             .as_deref(),
     };
     let conditioned = language.modules.is_some() && conditioned(tree.root_node(), &whole, &build);
-    while let Some(text) = erased(&tree, language, &whole, &macros, &build) {
+    let mut round = 0;
+    while let Some(text) = rewritten(&tree, language, &whole, (&macros, &rows, round), &build) {
+        round += 1;
         whole = text;
         tree = parser.parse(&whole, None).ok_or_else(failed)?;
     }
     if !macros.is_empty() || language.modules.is_some() {
-        let ends = whole.match_indices('\n').map(|(at, _)| at + 1);
-        let ends: Vec<usize> = std::iter::once(0).chain(ends).collect();
-        starts = rows.iter().map(|row| ends[*row]).collect();
+        starts = line_starts(&whole, &rows);
     }
     let modules = match loaded.language.modules {
         Some(_) => {

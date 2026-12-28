@@ -102,6 +102,26 @@ impl Shape {
         })
     }
 
+    pub(super) fn prefix(&self) -> String {
+        let own = typed(&self.name);
+        let hides = |name: &str| {
+            let fields = self.variants.iter().flat_map(|variant| &variant.fields);
+            let mut types = fields.map(|(_, ty)| ty.lean());
+            ["Bool", "List", "Option", "Unit"].contains(&name)
+                || types.any(|ty| {
+                    let mut words =
+                        ty.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+                    words.any(|word| word == name)
+                })
+        };
+        let hidden = !self.record && self.variants.iter().any(|variant| hides(&variant.name));
+        if hidden && !self.variants.iter().any(Variant::holds_itself) {
+            format!("{own}'")
+        } else {
+            format!("{own}.")
+        }
+    }
+
     pub(super) fn fields(&self) -> &[(String, Type)] {
         match self.variants.as_slice() {
             [only] if self.record => &only.fields,
@@ -953,15 +973,15 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(node));
         };
         let shape = Rc::clone(shape);
-        let own = typed(&shape.name);
+        let own = shape.prefix();
         let (fields, whole, test) = match variant {
             None if shape.record => (shape.fields(), subject.text.clone(), None),
             Some(variant) => {
                 let held = shape.variant(variant).ok_or_else(|| self.unknown(node))?;
                 (
                     held.fields.as_slice(),
-                    format!("({own}.get{variant} {})", subject.text),
-                    Some(format!("({own}.is{variant} {})", subject.text)),
+                    format!("({own}get{variant} {})", subject.text),
+                    Some(format!("({own}is{variant} {})", subject.text)),
                 )
             }
             None => return Err(self.unknown(node)),

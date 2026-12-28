@@ -3,7 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
-    lean::escaped,
+    lean::defined,
     loops::FOREVER,
     syntax::{
         Form,
@@ -112,7 +112,7 @@ impl<'t> Translator<'_, 't> {
             text: format!(
                 "(fun {} => {} ({}))",
                 heads.join(" "),
-                escaped(&done.name),
+                defined(&done.name),
                 names.join(", ")
             ),
             stops: true,
@@ -192,7 +192,7 @@ impl<'t> Translator<'_, 't> {
         }
         let kind = match ty {
             "str" | "String" => "text",
-            "Vec" => "list",
+            "Vec" | "VecDeque" => "list",
             "Option" => "option",
             ty if width_of(ty).is_some() => "integer",
             other => other,

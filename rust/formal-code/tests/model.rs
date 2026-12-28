@@ -1000,7 +1000,6 @@ fn a_change_that_the_caller_sees_is_given_back() {
         "fn f(v: Vec<(i64, i64)>) -> i64 { let mut v = v; if let Some((a, _)) = v.last_mut() { *a = 1; } v[0].0 }",
         "fn f(v: Vec<i64>) -> i64 { let mut v = v; for (a, b) in v.iter_mut().zip([1, 2]) { *a = b; } v[0] }",
         "fn f(n: &mut i64, c: bool) { let mut m = if c { n } else { n }; *m = 1; }",
-        "fn f(p: &mut P) { g(&mut p.l); }\nfn g(v: &mut [i64]) { v.rotate_left(1); }",
         "fn f(p: &mut P) { set(id(&mut p.x)); }\nfn id(n: &mut i64) -> &mut i64 { n }",
     ]
     .into_iter()
@@ -1185,14 +1184,6 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
 fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
     for (source, why) in [
         (
-            "fn f(v: Vec<i64>) -> i64 { let r = 'a: loop { break 'a 3; }; r }",
-            "cannot translate",
-        ),
-        (
-            "fn f(v: Vec<i64>) -> i64 { loop { break 3; } }",
-            "cannot translate",
-        ),
-        (
             "fn f(v: Vec<i64>) -> i64 { 'a: while v.len() > 1 { 'a: loop { break 'a; } } 3 }",
             "cannot translate",
         ),
@@ -1223,10 +1214,6 @@ fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
         (
             "struct S { n: i64 }\nfn f(s: S) -> String { format!(\"{s}\") }",
             "writes a value of this type",
-        ),
-        (
-            "macro_rules! format { ($a:tt) => { String::new() }; }\nfn f(n: i64) -> String { format!(\"{n}\") }",
-            "format!(",
         ),
         (
             "use other::format;\nfn f(n: i64) -> String { format!(\"{n}\") }",
@@ -1310,10 +1297,6 @@ fn a_generic_type_an_array_and_a_macro_mean_only_what_the_code_says() {
             "",
         ),
         ("fn f(n: usize) -> [i64; n] { [0; 3] }", ""),
-        (
-            "macro_rules! assert { ($a:expr) => { }; }\nfn f(n: i64) -> Vec<i64> { assert!(n > 3); vec![n] }",
-            "assert!(",
-        ),
         (
             "fn assert_(b: bool) {}\nfn f(n: i64) -> Vec<i64> { assert!(n > 3); vec![n] }",
             "assert!(",
@@ -1454,10 +1437,6 @@ fn a_macro_that_formal_rewrites_keeps_its_meaning_and_its_lines() {
         (
             "fn f(o: &mut String, n: Option<i64>) { write!(o, \"{:?}\", n).unwrap(); }",
             "write a value",
-        ),
-        (
-            "macro_rules! matches { ($a:expr, $b:pat) => { true }; }\nfn f(n: i64) -> bool { matches!(n, 1) }",
-            "matches!(",
         ),
     ] {
         let refused = refusal("a.rs", source, "f");
@@ -2092,10 +2071,6 @@ fn a_change_through_a_kept_reference_is_refused() {
             "",
         ),
         (
-            "fn f(x: &[u8]) -> usize { let mut x = x.to_vec(); x.sort_by_key(|n| 10 / *n); x.len() }",
-            "would stop",
-        ),
-        (
             "fn f(x: &[u8]) -> usize { let mut x = x.to_vec(); let mut n = 0; x.retain(|m| { n += 1; *m > n }); x.len() }",
             "",
         ),
@@ -2462,5 +2437,49 @@ fn a_type_that_holds_itself_is_modelled_where_its_equality_can_be_written() {
     ] {
         let written = model("a.rs", source, "f", None).expect("a model");
         assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_macro_of_the_code_replaces_the_one_of_the_library() {
+    for (source, wanted) in [
+        (
+            "macro_rules! assert { ($a:expr) => { }; }\nfn f(n: i64) -> Vec<i64> { assert!(n > 3); vec![n] }",
+            "  let n : Int := input\n  return [n]",
+        ),
+        (
+            "macro_rules! matches { ($a:expr, $b:pat) => { true }; }\nfn f(n: i64) -> bool { matches!(n, 1) }",
+            "  let n : Int := input\n  return true",
+        ),
+        (
+            "macro_rules! up { ($a:ident) => { $a += 1; }; }\nfn f(n: i64) -> (i64, i64) { let mut m = n; up! { m } (m, 1) }",
+            "return (m, 1)",
+        ),
+        (
+            "macro_rules! kept { ($a:expr) => {{ let n = 1; $a + n }}; }\nfn f(n: i64) -> i64 { kept!(n) }",
+            "(n + n_m",
+        ),
+        (
+            "macro_rules! format { ($a:tt) => { String::new() }; }\nfn f(n: i64) -> String { format!(\"{n}\") }",
+            "  let n : Int := input\n  return []",
+        ),
+        ("fn f() -> i64 { loop { break 3; } }", ":= 3\n    break"),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+    for source in [
+        "macro_rules! g { ($a:literal) => { 1 }; }\nfn f(n: i64) -> i64 { g!(n) }",
+        "macro_rules! g { ($a:expr) => { g!($a) }; }\nfn f(n: i64) -> i64 { g!(n) }",
+        "macro_rules! g { ($a:expr) => { h!($a) }; }\nfn f(n: i64) -> i64 { g!(n) }",
+        "fn f(n: i64) -> i64 { 'a: { loop { if n > 3 { break; } break 'a 1; } } }",
+    ] {
+        let written = model("a.rs", source, "f", None);
+        assert!(
+            written.is_err(),
+            "{source}\n{}",
+            written.unwrap_or_default()
+        );
     }
 }

@@ -24,7 +24,7 @@ inductive High where
   | Full
   deriving DecidableEq, Repr, Inhabited
 
-def High.fits : High → Bool
+def High'fits : High → Bool
   | .Low y0 => (Low.fits y0)
   | .Full  => true
 

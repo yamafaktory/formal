@@ -26,52 +26,209 @@ pub(super) struct Definition {
     pub(super) recursive: bool,
 }
 
+pub(super) struct Table {
+    pub(super) node: usize,
+    pub(super) name: String,
+    pub(super) ty: String,
+    pub(super) text: String,
+}
+
+const LONG: usize = 2000;
+const PART: usize = 20_000;
+
+impl Table {
+    fn render(&self) -> String {
+        let (name, ty) = (&self.name, bare(&self.ty));
+        if self.text.len() <= PART {
+            return format!("def {name} : {ty} := {}\n\n", self.text);
+        }
+        let mut text = String::new();
+        let mut names = Vec::new();
+        for part in parts(&self.text[1..self.text.len() - 1]) {
+            let own = format!("{name}'{}", names.len());
+            let _ = writeln!(text, "def {own} : {ty} := [{part}]\n");
+            names.push(own);
+        }
+        let _ = writeln!(
+            text,
+            "def {name} : {ty} := List.flatten [{}]\n",
+            names.join(", ")
+        );
+        text
+    }
+}
+
+fn parts(items: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let (mut depth, mut start, mut quote, mut before) = (0_usize, 0, None, ' ');
+    let mut skipped = false;
+    for (at, letter) in items.char_indices() {
+        if skipped {
+            skipped = false;
+        } else if let Some(end) = quote {
+            skipped = letter == '\\';
+            if letter == end {
+                quote = None;
+            }
+        } else {
+            match letter {
+                '"' => quote = Some(letter),
+                '\'' if !before.is_alphanumeric() && before != '_' => quote = Some(letter),
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 && at - start > PART / 2 => {
+                    found.push(items[start..at].trim());
+                    start = at + 1;
+                }
+                _ => {}
+            }
+        }
+        before = letter;
+    }
+    found.push(items[start..].trim());
+    found
+}
+
 const UNICODE: &str = "Formal.Unicode.";
-const KEYWORDS: [&str; 44] = [
+const KEYWORDS: [&str; 138] = [
+    "StateRefT",
     "abbrev",
+    "add_decl_doc",
     "at",
+    "attribute",
     "axiom",
+    "bif",
+    "break",
     "by",
+    "by_elab",
     "calc",
     "catch",
+    "cbv_eval",
+    "cbv_simproc",
     "class",
+    "coinductive",
+    "continue",
+    "dbg_trace",
+    "decreasing_by",
     "def",
     "deriving",
     "do",
+    "docs_to_verso",
+    "dsimproc",
+    "dsimproc_decl",
+    "elab",
+    "elab_rules",
+    "elab_stx_quot",
     "else",
     "end",
+    "eval_prec",
+    "eval_prio",
     "example",
+    "exists",
     "export",
     "extends",
     "finally",
     "for",
+    "forall",
     "from",
     "fun",
+    "generalizing",
+    "grind_pattern",
     "have",
+    "haveI",
+    "hiding",
+    "idbg",
     "if",
     "import",
     "in",
+    "include",
+    "include_str",
     "inductive",
     "infix",
+    "infixl",
+    "infixr",
+    "init_quot",
+    "initialize",
     "instance",
+    "leading_parser",
     "let",
+    "letI",
+    "let_delayed",
+    "let_expr",
+    "let_fun",
+    "let_tmp",
+    "local",
+    "logNamedError",
     "macro",
+    "macro_rules",
     "match",
+    "match_expr",
+    "matches",
+    "max_prec",
+    "meta",
+    "mod_cast",
     "mut",
     "mutual",
     "namespace",
+    "nat_lit",
+    "no_index",
+    "nofun",
     "nomatch",
+    "noncomputable",
+    "nonrec",
+    "notation",
+    "omit",
+    "opaque",
     "open",
     "partial",
+    "postfix",
+    "prefix",
     "private",
     "protected",
+    "public",
+    "recall",
+    "renaming",
+    "repeat",
+    "reprove",
     "return",
+    "run_cmd",
+    "run_elab",
+    "run_meta",
+    "scoped",
+    "seal",
+    "section",
+    "set_option",
     "show",
+    "show_term",
+    "show_term_elab",
+    "simproc",
+    "simproc_decl",
+    "sorry",
     "structure",
+    "suffices",
     "syntax",
+    "tactic_alt",
+    "tactic_name",
+    "tactic_tag",
+    "termination_by",
+    "test_extern",
     "then",
+    "theorem",
+    "throwError",
+    "throwErrorAt",
+    "try",
+    "unif_hint",
+    "universe",
+    "unless",
+    "unlock_limits",
+    "unsafe",
+    "unseal",
+    "until",
+    "using",
     "variable",
     "where",
+    "while",
+    "with",
 ];
 
 /// The words that `formal check` refuses in a spec, because Lean code with them can run a program.
@@ -161,6 +318,14 @@ pub(super) fn escaped(name: &str) -> String {
     }
 }
 
+pub(super) fn defined(name: &str) -> String {
+    if KEYWORDS.contains(&name) {
+        format!("{name}'")
+    } else {
+        escaped(name)
+    }
+}
+
 pub(super) fn typed(name: &str) -> String {
     let taken = [
         "Bool", "Char", "Float", "Int", "Lang", "List", "Nat", "Option", "Prop", "Sort", "String",
@@ -231,6 +396,7 @@ fn joined(names: &[String], each: impl Fn(&String) -> String) -> String {
 
 fn readers(body: &str, shape: &Shape, own: &str) -> String {
     let mut text = String::new();
+    let prefix = shape.prefix();
     let names = &shape.parameters;
     let whole = [&[own.to_string()], names.as_slice()].concat().join(" ");
     let takes = joined(names, |name| format!(" {{{name} : Type}}"));
@@ -243,14 +409,14 @@ fn readers(body: &str, shape: &Shape, own: &str) -> String {
             ""
         };
         let blanks = " _".repeat(variant.fields.len());
-        if body.contains(&format!("({own}.is{plain} ")) {
+        if body.contains(&format!("({prefix}is{plain} ")) {
             let end = if other.is_empty() { "" } else { "false" };
             let _ = writeln!(
                 text,
-                "def {own}.is{plain}{takes} : {whole} → Bool\n  | .{name}{blanks} => true{other}{end}\n"
+                "def {prefix}is{plain}{takes} : {whole} → Bool\n  | .{name}{blanks} => true{other}{end}\n"
             );
         }
-        if body.contains(&format!("({own}.get{plain} ")) {
+        if body.contains(&format!("({prefix}get{plain} ")) {
             let types: Vec<Type> = variant.fields.iter().map(|(_, ty)| ty.clone()).collect();
             let result = match types.as_slice() {
                 [only] => only.lean(),
@@ -262,7 +428,7 @@ fn readers(body: &str, shape: &Shape, own: &str) -> String {
             let end = if other.is_empty() { "" } else { "default" };
             let _ = writeln!(
                 text,
-                "def {own}.get{plain}{filled} : {whole} → {}\n  | .{name} {} => ({}){other}{end}\n",
+                "def {prefix}get{plain}{filled} : {whole} → {}\n  | .{name} {} => ({}){other}{end}\n",
                 bare(&result),
                 names.join(" "),
                 names.join(", ")
@@ -273,6 +439,7 @@ fn readers(body: &str, shape: &Shape, own: &str) -> String {
 }
 
 fn limits(shape: &Shape, own: &str) -> String {
+    let prefix = shape.prefix();
     let names = &shape.parameters;
     let whole = [&[own.to_string()], names.as_slice()].concat().join(" ");
     let tests = joined(names, |name| {
@@ -289,11 +456,11 @@ fn limits(shape: &Shape, own: &str) -> String {
         let parts = shape.fields().iter();
         let parts = parts.filter_map(|(name, ty)| ty.fits(&format!("p.{}", escaped(name)), 0));
         return format!(
-            "def {own}.fits{tests} (p : {whole}) : Bool := {}\n\n",
+            "def {prefix}fits{tests} (p : {whole}) : Bool := {}\n\n",
             all(parts.collect())
         );
     }
-    let mut text = format!("def {own}.fits{tests} : {whole} → Bool\n");
+    let mut text = format!("def {prefix}fits{tests} : {whole} → Bool\n");
     for variant in &shape.variants {
         let names: Vec<String> = (0..variant.fields.len())
             .map(|at| format!("y{at}"))
@@ -367,13 +534,16 @@ fn bare(ty: &str) -> &str {
 pub(super) fn spec(
     namespace: &str,
     code: &str,
-    definitions: &[Definition],
+    (tables, definitions): (&[Table], &[Definition]),
     types: &[(String, Type)],
     numbers: &[i128],
     texts: &[String],
 ) -> Option<String> {
     let (entry, others) = definitions.split_last()?;
     let mut body = String::new();
+    for table in tables {
+        body += &table.render();
+    }
     for definition in others {
         body += &(definition.render("", "") + "\n");
     }
@@ -403,11 +573,11 @@ pub(super) fn spec(
     if input.sample(1, "[]") != drawn[1] {
         for text in texts
             .iter()
-            .filter(|text| !text.starts_with("([]"))
+            .filter(|text| !text.starts_with("([]") && text.len() < LONG)
             .take(16)
         {
             drawn.push(input.sample(1, text));
-            let more = if text.ends_with(".toList)") {
+            let more = if text.ends_with(".toList)") || text.contains(": List Char)") {
                 "['a', '1']"
             } else {
                 "[97, 49]"

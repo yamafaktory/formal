@@ -11,6 +11,7 @@ use super::{
     late::NO_TURN,
     lean::{
         Definition,
+        defined,
         escaped,
     },
     lent::Done,
@@ -540,6 +541,7 @@ impl<'t> Translator<'_, 't> {
         for (_, line) in &mut lines {
             *line = self.rendered(line, node)?;
         }
+        self.settle_tables(node)?;
         let recursive = self.repeats(node, &lean, &lines)?;
         let changed = frame.changed.iter().map(|name| escaped(name)).collect();
         let at = |name: &&str| parameters.iter().position(|(held, _)| held == name);
@@ -552,13 +554,23 @@ impl<'t> Translator<'_, 't> {
         });
         self.done.push(Rc::clone(&done));
         self.definitions.push(Definition {
-            name: escaped(&lean),
+            name: defined(&lean),
             parameters: settled,
             result: done.gives(),
             lines,
             changed,
             recursive,
         });
+        Ok(())
+    }
+
+    fn settle_tables(&mut self, node: Node<'t>) -> Outcome<()> {
+        let mut tables = std::mem::take(&mut self.tables);
+        for table in &mut tables {
+            table.ty = self.rendered(&table.ty, node)?;
+            table.text = self.rendered(&table.text, node)?;
+        }
+        self.tables = tables;
         Ok(())
     }
 

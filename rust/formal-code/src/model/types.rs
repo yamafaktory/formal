@@ -75,6 +75,11 @@ pub(super) fn width_of(name: &str) -> Option<&'static Width> {
 }
 
 impl Width {
+    pub(super) fn turned(&self, signed: bool) -> Option<&'static Self> {
+        let name = self.name.trim_start_matches(['i', 'u']);
+        width_of(&format!("{}{name}", if signed { 'i' } else { 'u' }))
+    }
+
     pub(super) fn low(&self) -> String {
         if self.signed {
             format!("(-{})", 1u128 << (self.bits - 1))
@@ -358,14 +363,14 @@ impl Type {
                     })
                     .collect();
                 Some(format!(
-                    "({}.fits {} {value})",
-                    typed(&shape.name),
+                    "({}fits {} {value})",
+                    shape.prefix(),
                     tests.join(" ")
                 ))
             }
             Self::Shape(shape) => self
                 .bounded()
-                .then(|| format!("({}.fits {value})", typed(&shape.name))),
+                .then(|| format!("({}fits {value})", shape.prefix())),
             _ => None,
         }
     }

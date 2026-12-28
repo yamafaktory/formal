@@ -969,3 +969,342 @@ def Lang.wroteAll : List (Unit → Option (Result Unit Unit × List Char)) →
 
 def Lang.fullyWritten (held : Result Unit Unit × List Char) : Option (List Char) :=
   if isGood held.1 then some held.2 else none
+
+def Lang.digitOf (n base : Int) : Option (Option Char) :=
+  if base > 36 then none
+  else some (if n < base then some (Char.ofNat (if n < 10 then n.toNat + 48 else n.toNat + 87))
+    else none)
+
+def Lang.charOf (n : Int) : Option Char :=
+  if n < 55296 ∨ 57343 < n ∧ n < 1114112 then some (Char.ofNat n.toNat) else none
+
+def Lang.charAt (n : Int) : Char := Char.ofNat n.toNat
+
+def Lang.digitIn (c base : Int) : Option (Option Int) :=
+  if base < 2 ∨ base > 36 then none
+  else
+    let n := if 48 ≤ c ∧ c ≤ 57 then c - 48 else if 97 ≤ c ∧ c ≤ 122 then c - 87
+      else if 65 ≤ c ∧ c ≤ 90 then c - 55 else 99
+    some (if n < base then some n else none)
+
+def Lang.isDigitIn (c base : Int) : Option Bool := (digitIn c base).map Option.isSome
+
+def Lang.sameLetter (a b : Char) : Bool := toLower a == toLower b
+
+def Lang.sameByte (a b : Int) : Bool :=
+  let low := fun (n : Int) => if 65 ≤ n ∧ n ≤ 90 then n + 32 else n
+  low a == low b
+
+def Lang.sameLetters (a b : List Char) : Bool := allLower a == allLower b
+
+def Lang.isBoundary (text : List Char) (n : Int) : Bool :=
+  (List.range (text.length + 1)).any fun k => Int.ofNat (size (text.take k)) == n
+
+def Lang.splitEnded (text part : List Char) : List (List Char) :=
+  let parts := splitAt text part
+  if parts.getLast? == some [] then parts.dropLast else parts
+
+def Lang.splitEndedAt (text : List Char) (c : Char) : List (List Char) := splitEnded text [c]
+
+def Lang.asciiFields (text : List Char) : List (List Char) :=
+  (splitWhere text fun c => asciiSpace (code c)).filter fun part => !part.isEmpty
+
+def Lang.highestByKey {α : Type} (xs : List (Int × α)) : Option α :=
+  (xs.foldl (fun held x => match held with
+    | some y => some (if y.1 > x.1 then y else x)
+    | none => some x) none).map (·.2)
+
+def Lang.lowestByKey {α : Type} (xs : List (Int × α)) : Option α :=
+  (xs.foldl (fun held x => match held with
+    | some y => some (if y.1 > x.1 then x else y)
+    | none => some x) none).map (·.2)
+
+def Lang.highestBy {α : Type} (xs : List α) (f : α → Int) : Option α :=
+  highestByKey (xs.map fun x => (f x, x))
+
+def Lang.highestByOrStop {α : Type} (xs : List α) (f : α → Option Int) : Option (Option α) :=
+  (xs.mapM f).map fun keys => highestByKey (keys.zip xs)
+
+def Lang.lowestBy {α : Type} (xs : List α) (f : α → Int) : Option α :=
+  lowestByKey (xs.map fun x => (f x, x))
+
+def Lang.lowestByOrStop {α : Type} (xs : List α) (f : α → Option Int) : Option (Option α) :=
+  (xs.mapM f).map fun keys => lowestByKey (keys.zip xs)
+
+def Lang.highestWith {α β : Type} (xs : List α) (_ more : β → Bool) (f : α → α → β) : Option α :=
+  xs.foldl (fun held x => match held with
+    | some y => some (if more (f y x) then y else x)
+    | none => some x) none
+
+def Lang.lowestWith {α β : Type} (xs : List α) (_ more : β → Bool) (f : α → α → β) : Option α :=
+  xs.foldl (fun held x => match held with
+    | some y => some (if more (f y x) then x else y)
+    | none => some x) none
+
+def Lang.lastPlaceOf {α : Type} (xs : List α) (f : α → Bool) : Option Int :=
+  (xs.reverse.findIdx? f).map fun n => Int.ofNat (xs.length - 1 - n)
+
+def Lang.takeWhile {α : Type} (xs : List α) (f : α → Bool) : List α := xs.takeWhile f
+
+def Lang.skipWhile {α : Type} (xs : List α) (f : α → Bool) : List α := xs.dropWhile f
+
+def Lang.mapWhile {α β : Type} : List α → (α → Option β) → List β
+  | [], _ => []
+  | x :: xs, f => match f x with
+    | some y => y :: mapWhile xs f
+    | none => []
+
+def Lang.partsWhere {α : Type} (xs : List α) (f : α → Bool) : List (List α) :=
+  xs.foldr (fun x parts => match parts with
+    | part :: rest => if f x then [] :: part :: rest else (x :: part) :: rest
+    | [] => [[x]]) [[]]
+
+def Lang.sameList {α : Type} [BEq α] (xs ys : List α) : Bool := xs == ys
+
+def Lang.otherList {α : Type} [BEq α] (xs ys : List α) : Bool := xs != ys
+
+def Lang.isSorted (xs : List Int) : Bool := (xs.zip xs.tail).all fun (a, b) => decide (a ≤ b)
+
+def Lang.isSortedBy {α : Type} (xs : List α) (f : α → Int) : Bool := isSorted (xs.map f)
+
+def Lang.backChunks {α : Type} (xs : List α) (n : Int) : Option (List (List α)) :=
+  (chunks xs.reverse n).map fun parts => parts.map List.reverse
+
+def Lang.runsOf {α : Type} : List α → (α → α → Bool) → List (List α)
+  | [], _ => []
+  | [x], _ => [[x]]
+  | x :: y :: xs, f => match runsOf (y :: xs) f with
+    | part :: rest => if f x y then (x :: part) :: rest else [x] :: part :: rest
+    | [] => [[x]]
+
+def Lang.partitionPoint {α : Type} (xs : List α) (f : α → Bool) : Int :=
+  match searched xs (fun b => b) (fun b => !b) f with
+  | .ok n => n
+  | .error n => n
+
+def Lang.searchedFor (xs : List Int) (n : Int) : Lang.Result Int Int :=
+  searched xs (fun x => decide (x < n)) (fun x => decide (x > n)) fun x => x
+
+def Lang.reduced {α : Type} : List α → (α → α → α) → Option α
+  | [], _ => none
+  | x :: xs, f => some (xs.foldl f x)
+
+def Lang.isPowerOfTwo (n : Int) : Bool := n > 0 && n == 2 ^ Nat.log2 n.toNat
+
+def Lang.nextPower (high n : Int) : Option Int :=
+  let power := if n ≤ 1 then 1 else 2 ^ (Nat.log2 (n - 1).toNat + 1)
+  if power ≤ high then some power else none
+
+def Lang.divCeil (a b : Int) : Option Int := if b = 0 then none else some ((a + b - 1) / b)
+
+def Lang.nextMultiple (high a b : Int) : Option Int :=
+  if b = 0 then none
+  else
+    let n := (a + b - 1) / b * b
+    if n ≤ high then some n else none
+
+def Lang.isMultiple (a b : Int) : Bool := if b = 0 then a == 0 else a % b == 0
+
+def Lang.turned (low : Int) (bits : Nat) (n : Int) : Int := (n - low) % 2 ^ bits + low
+
+def Lang.rotated (low : Int) (bits : Nat) (n k : Int) : Int :=
+  let (m, k) := (n % 2 ^ bits, (k % bits).toNat)
+  turned low bits (m * 2 ^ k % 2 ^ bits + m / 2 ^ (bits - k))
+
+def Lang.rotatedRight (low : Int) (bits : Nat) (n k : Int) : Int := rotated low bits n (-k)
+
+def Lang.bitsOf (bits : Nat) (n : Int) : List Bool :=
+  (List.range bits).map fun k => (n % 2 ^ bits).toNat.testBit k
+
+def Lang.swappedBytes (low : Int) (bits : Nat) (n : Int) : Int :=
+  turned low bits ((List.range (bits / 8)).foldl
+    (fun sum k => sum * 256 + n % 2 ^ bits / 256 ^ k % 256) 0)
+
+def Lang.reversedBits (low : Int) (bits : Nat) (n : Int) : Int :=
+  turned low bits ((bitsOf bits n).foldl (fun sum bit => sum * 2 + (if bit then 1 else 0)) 0)
+
+def Lang.onesIn (bits : Nat) (n : Int) : Int := Int.ofNat ((bitsOf bits n).count true)
+
+def Lang.zerosIn (bits : Nat) (n : Int) : Int := Int.ofNat ((bitsOf bits n).count false)
+
+def Lang.zerosLast (bits : Nat) (n : Int) : Int :=
+  Int.ofNat ((bitsOf bits n).takeWhile (!·)).length
+
+def Lang.onesLast (bits : Nat) (n : Int) : Int := Int.ofNat ((bitsOf bits n).takeWhile (·)).length
+
+def Lang.zerosFirst (bits : Nat) (n : Int) : Int :=
+  Int.ofNat ((bitsOf bits n).reverse.takeWhile (!·)).length
+
+def Lang.onesFirst (bits : Nat) (n : Int) : Int :=
+  Int.ofNat ((bitsOf bits n).reverse.takeWhile (·)).length
+
+def Lang.squareRoot (n : Int) : Option Int :=
+  if n < 0 then none
+  else some ((List.range 65).reverse.foldl
+    (fun root k => if (root + 2 ^ k) * (root + 2 ^ k) ≤ n then root + 2 ^ k else root) 0)
+
+def Lang.logOf (base n : Int) : Option Int :=
+  if n ≤ 0 then none
+  else some (Int.ofNat ((List.range 128).countP fun k => decide (base ^ (k + 1) ≤ n)))
+
+def Lang.logTwo (n : Int) : Option Int := logOf 2 n
+
+def Lang.logTen (n : Int) : Option Int := logOf 10 n
+
+def Lang.logIn (n base : Int) : Option Int := if base < 2 then none else logOf base n
+
+def Lang.over (low high : Int) (bits : Nat) (n : Int) : Int × Bool :=
+  (turned low bits n, decide (n < low ∨ high < n))
+
+def Lang.addedOver (low high : Int) (bits : Nat) (a b : Int) : Int × Bool :=
+  over low high bits (a + b)
+
+def Lang.takenOver (low high : Int) (bits : Nat) (a b : Int) : Int × Bool :=
+  over low high bits (a - b)
+
+def Lang.timesOver (low high : Int) (bits : Nat) (a b : Int) : Int × Bool :=
+  over low high bits (a * b)
+
+def Lang.kept (low high n : Int) : Int := max low (min high n)
+
+def Lang.heldIn (low high n : Int) : Option Int := if low ≤ n ∧ n ≤ high then some n else none
+
+def Lang.timesKept (low high a b : Int) : Int := kept low high (a * b)
+
+def Lang.addedKept (low high a b : Int) : Int := kept low high (a + b)
+
+def Lang.addedHeld (low high a b : Int) : Option Int := heldIn low high (a + b)
+
+def Lang.takenHeld (low high a b : Int) : Option Int := heldIn low high (a - b)
+
+def Lang.addedTurned (low : Int) (bits : Nat) (a b : Int) : Int := turned low bits (a + b)
+
+def Lang.powerHeld (low high a b : Int) : Option Int := (power a b).bind (heldIn low high)
+
+def Lang.powerKept (low high a b : Int) : Int :=
+  match power a b with
+  | some n => kept low high n
+  | none => if a < 0 ∧ b % 2 = 1 then low else high
+
+def Lang.powerMod (m a : Int) : Nat → Nat → Int
+  | 0, _ => 1
+  | fuel + 1, b =>
+    if b = 0 then 1
+    else
+      let half := powerMod m (a * a % m) fuel (b / 2)
+      if b % 2 = 1 then a * half % m else half
+
+def Lang.powerTurned (low : Int) (bits : Nat) (a b : Int) : Int :=
+  turned low bits (powerMod (2 ^ bits) (a % 2 ^ bits) 33 b.toNat)
+
+def Lang.shiftedLeft (low : Int) (bits : Nat) (a k : Int) : Int :=
+  turned low bits (a * 2 ^ (k % bits).toNat)
+
+def Lang.shiftedRight (bits : Nat) (a k : Int) : Int := a / 2 ^ (k % bits).toNat
+
+def Lang.shiftedLeftHeld (low : Int) (bits : Nat) (a k : Int) : Option Int :=
+  if k < bits then some (shiftedLeft low bits a k) else none
+
+def Lang.shiftedRightHeld (bits : Nat) (a k : Int) : Option Int :=
+  if k < bits then some (shiftedRight bits a k) else none
+
+def Lang.dividedHeld (low a b : Int) : Option Int :=
+  if b = 0 ∨ low < 0 ∧ a = low ∧ b = -1 then none else some (Int.tdiv a b)
+
+def Lang.leftHeld (low a b : Int) : Option Int :=
+  if b = 0 ∨ low < 0 ∧ a = low ∧ b = -1 then none else some (Int.tmod a b)
+
+def Lang.dividedTurned (low a b : Int) : Option Int :=
+  if b = 0 then none else some (if low < 0 ∧ a = low ∧ b = -1 then low else Int.tdiv a b)
+
+def Lang.leftTurned (a b : Int) : Option Int := if b = 0 then none else some (Int.tmod a b)
+
+def Lang.euclid (low a b : Int) : Option Int :=
+  if b = 0 ∨ low < 0 ∧ a = low ∧ b = -1 then none else some (Int.ediv a b)
+
+def Lang.euclidLeft (low a b : Int) : Option Int :=
+  if b = 0 ∨ low < 0 ∧ a = low ∧ b = -1 then none else some (Int.emod a b)
+
+def Lang.isNegative (n : Int) : Bool := decide (n < 0)
+
+def Lang.isPositive (n : Int) : Bool := decide (n > 0)
+
+def Lang.sizeOf (n : Int) : Int := Int.ofNat n.natAbs
+
+def Lang.sizeHeld (high n : Int) : Option Int := if sizeOf n ≤ high then some (sizeOf n) else none
+
+def Lang.sizeTurned (low : Int) (bits : Nat) (n : Int) : Int := turned low bits (sizeOf n)
+
+def Lang.sizeKept (high n : Int) : Int := min high (sizeOf n)
+
+def Lang.minusHeld (low high n : Int) : Option Int := heldIn low high (-n)
+
+def Lang.minusTurned (low : Int) (bits : Nat) (n : Int) : Int := turned low bits (-n)
+
+def Lang.minusKept (high n : Int) : Int := min high (-n)
+
+def Lang.signedOf (bits : Nat) (n : Int) : Int := turned (-2 ^ (bits - 1)) bits n
+
+def Lang.unsignedOf (bits : Nat) (n : Int) : Int := n % 2 ^ bits
+
+def Lang.clamped (n low high : Int) : Option Int :=
+  if low ≤ high then some (max low (min high n)) else none
+
+def Lang.middle (a b : Int) : Int := Int.tdiv (a + b) 2
+
+def Lang.sortedByOrStop {α : Type} (xs : List α) (f : α → Option Int) : Option (List α) :=
+  if xs.length < 2 then some xs
+  else (xs.mapM f).map fun keys =>
+    ((keys.zip xs).mergeSort fun a b => decide (a.1 ≤ b.1)).map (·.2)
+
+def Lang.sortedWith {α β : Type} (xs : List α) (less more : β → Bool) (f : α → α → β) :
+    Option (List α) :=
+  let before := fun (a b : α × Nat) => less (f a.1 b.1) || (!more (f a.1 b.1) && decide (a.2 < b.2))
+  let sorted := xs.zipIdx.mergeSort fun a b => before a b
+  let fair := xs.all fun a => xs.all fun b => less (f a b) == more (f b a)
+  if fair && decide (sorted.Pairwise fun a b => before a b = true) then some (sorted.map (·.1))
+  else none
+
+def Lang.restFrom {α : Type} (xs : List α) (n : Int) : Option (List α) :=
+  if n ≤ Int.ofNat xs.length then some (xs.drop n.toNat) else none
+
+def Lang.turnedLeft {α : Type} (xs : List α) (n : Int) : Option (List α) :=
+  if n ≤ Int.ofNat xs.length then some (xs.drop n.toNat ++ xs.take n.toNat) else none
+
+def Lang.turnedRight {α : Type} (xs : List α) (n : Int) : Option (List α) :=
+  turnedLeft xs (Int.ofNat xs.length - n)
+
+def Lang.withoutSwapped {α : Type} (xs : List α) (n : Int) : List α :=
+  match xs.getLast? with
+  | some last => (xs.set n.toNat last).dropLast
+  | none => []
+
+def Lang.withoutRepeatsBy {α β : Type} [BEq β] (xs : List α) (f : α → β) : List α :=
+  (xs.foldl (fun held x => match held with
+    | y :: _ => if f y == f x then held else x :: held
+    | [] => [x]) []).reverse
+
+def Lang.withLast {α : Type} (xs : List α) (x : α) : List α := xs ++ [x]
+
+def Lang.withFirst {α : Type} (xs : List α) (x : α) : List α := x :: xs
+
+def Lang.heldInstead {α : Type} (_ : Option α) (x : α) : Option α := some x
+
+def Lang.heldBefore {α : Type} (x : Option α) (_ : α) : Option α := x
+
+def Lang.given {α : Type} (_ : Option α) (x : α) : α := x
+
+def Lang.withText (text : List Char) (n : Int) (part : List Char) : Option (List Char) :=
+  (cutAt text n).map fun (a, b) => a ++ part ++ b
+
+def Lang.withLetter (text : List Char) (n : Int) (c : Char) : Option (List Char) :=
+  withText text n [c]
+
+def Lang.cutTo (text : List Char) (n : Int) : Option (List Char) :=
+  if n ≥ Int.ofNat (size text) then some text else (cutAt text n).map (·.1)
+
+def Lang.letterAt (text : List Char) (n : Int) : Option Char :=
+  (cutAt text n).bind fun (_, b) => b.head?
+
+def Lang.withoutLetter (text : List Char) (n : Int) : Option (List Char) :=
+  (cutAt text n).bind fun (a, b) => if b.isEmpty then none else some (a ++ b.tail)

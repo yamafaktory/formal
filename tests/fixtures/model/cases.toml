@@ -1059,3 +1059,107 @@ function = "byte_texts"
 [[case]]
 file = "asked/code.rs"
 function = "named_input"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_u8"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_u8"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_i8"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_i8"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_i64"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_i64"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_u64"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_u64"
+
+[[case]]
+file = "counted/code.rs"
+function = "only_signed"
+
+[[case]]
+file = "counted/code.rs"
+function = "only_unsigned"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_macros"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_breaks"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_token"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_constant"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_table"
+
+[[case]]
+file = "expanded/code.rs"
+function = "prefix"
+
+[[case]]
+file = "called/code.rs"
+function = "chosen_by"
+
+[[case]]
+file = "called/code.rs"
+function = "parted_by"
+
+[[case]]
+file = "called/code.rs"
+function = "changed"
+
+[[case]]
+file = "called/code.rs"
+function = "queued"
+
+[[case]]
+file = "called/code.rs"
+function = "put"
+
+[[case]]
+file = "called/code.rs"
+function = "edited_text"
+
+[[case]]
+file = "called/code.rs"
+function = "cut_letter"
+
+[[case]]
+file = "called/code.rs"
+function = "split_up"
+
+[[case]]
+file = "called/code.rs"
+function = "letters_of"
+
+[[case]]
+file = "called/code.rs"
+function = "digit_of"

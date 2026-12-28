@@ -5,7 +5,7 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
-    lean::escaped,
+    lean::defined,
     lent::Done,
     modules::Module,
     passed::is_function,
@@ -329,7 +329,7 @@ impl<'t> Translator<'_, 't> {
             }
             let mark = format!("«⟬{}⟭»", from + at);
             for (_, line) in &mut *lines {
-                *line = line.replace(&mark, &escaped(&done.name));
+                *line = line.replace(&mark, &defined(&done.name));
             }
         }
         Ok(())

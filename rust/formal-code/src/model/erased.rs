@@ -15,6 +15,7 @@ use super::{
         subject,
     },
     language::Language,
+    macros::Expander,
 };
 
 pub(super) const INNER: &str = "inner_attribute_item";
@@ -47,6 +48,7 @@ pub(super) fn erased<'b>(
     source: &str,
     macros: &[(&str, &str)],
     build: &dyn Fn(usize) -> Build<'b>,
+    expander: &Expander<'_>,
 ) -> Option<String> {
     let mut found = Vec::new();
     gather(tree.root_node(), language, source, &mut found);
@@ -55,7 +57,7 @@ pub(super) fn erased<'b>(
     }
     let mut calls = Vec::new();
     if !macros.is_empty() || language.modules.is_some() {
-        expanded(tree.root_node(), source, macros, &mut calls);
+        expanded(tree.root_node(), source, macros, expander, &mut calls);
     }
     calls.retain(|call: &Call| {
         let mut found = found.iter();
@@ -135,6 +137,33 @@ fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) 
     }
 }
 
+fn unbracketed(node: Node<'_>, source: &str) -> Option<String> {
+    let path = node.parent()?;
+    let inner = node.named_child(0)?;
+    if node.kind() != "bracketed_type" || !path.kind().starts_with("scoped_") {
+        return None;
+    }
+    let ty = match inner.kind() {
+        "qualified_type" => inner.child_by_field_name("type")?,
+        _ => inner,
+    };
+    let text = &source[ty.byte_range()];
+    let lines = source[node.byte_range()].matches('\n').count();
+    let after = "\n".repeat(lines - text.matches('\n').count());
+    match ty.kind() {
+        "type_identifier" | "primitive_type" | "scoped_type_identifier" => {
+            Some(format!("{text}{after}"))
+        }
+        "generic_type" => {
+            let given = ty.child_by_field_name("type_arguments")?;
+            let name = &source[ty.start_byte()..given.start_byte()];
+            let given = &source[given.byte_range()];
+            Some(format!("{name}::{given}{after}"))
+        }
+        _ => None,
+    }
+}
+
 fn open_range(call: Node<'_>) -> Option<(usize, usize)> {
     let closure = call.child_by_field_name("function")?;
     let body = closure.child_by_field_name("body")?;
@@ -144,10 +173,21 @@ fn open_range(call: Node<'_>) -> Option<(usize, usize)> {
     misread.then(|| (body.start_byte(), call.end_byte()))
 }
 
-fn expanded(node: Node<'_>, source: &str, macros: &[(&str, &str)], found: &mut Vec<Call>) {
+fn expanded(
+    node: Node<'_>,
+    source: &str,
+    macros: &[(&str, &str)],
+    expander: &Expander<'_>,
+    found: &mut Vec<Call>,
+) {
     if node.kind() == "macro_invocation" {
         let text = &source[node.byte_range()];
         let start = node.start_byte();
+        if let Some(text) = expander.expanded(node, source) {
+            let end = node.end_byte();
+            found.push(Call { start, end, text });
+            return;
+        }
         for (name, call) in macros {
             let Some(rest) = text.strip_prefix(name) else {
                 continue;
@@ -169,6 +209,11 @@ fn expanded(node: Node<'_>, source: &str, macros: &[(&str, &str)], found: &mut V
         }
         return;
     }
+    if let Some(text) = unbracketed(node, source) {
+        let (start, end) = (node.start_byte(), node.end_byte());
+        found.push(Call { start, end, text });
+        return;
+    }
     if let Some((start, end)) = open_range(node) {
         let text = format!("{{{}}}", &source[start..end]);
         found.push(Call { start, end, text });
@@ -176,7 +221,7 @@ fn expanded(node: Node<'_>, source: &str, macros: &[(&str, &str)], found: &mut V
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        expanded(child, source, macros, found);
+        expanded(child, source, macros, expander, found);
     }
 }
 

@@ -8,7 +8,11 @@ use super::{
     closures::LATE,
     generic::Instance,
     lazy::reaches,
-    lean::escaped,
+    lean::{
+        Table,
+        defined,
+        escaped,
+    },
     lent::Done,
     syntax::{
         Form,
@@ -27,6 +31,8 @@ use super::{
         width_of,
     },
 };
+
+const TABLE: usize = 2000;
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn values(&mut self, nodes: &[Node<'t>]) -> Outcome<Vec<Value>> {
@@ -171,10 +177,14 @@ impl<'t> Translator<'_, 't> {
                     return Err(self.unknown(node));
                 };
                 let width = width_of(name).ok_or_else(|| self.unknown(node))?;
-                let text = if form.setting("is") == Some("high") {
-                    width.high()
-                } else {
-                    width.low()
+                let text = match form.setting("is") {
+                    Some("bits") => {
+                        let ty = Type::Int("u32");
+                        let text = width.bits.to_string();
+                        return Ok(Value { text, ty });
+                    }
+                    Some("high") => width.high(),
+                    _ => width.low(),
                 };
                 Ok(Value { text, ty })
             }
@@ -332,7 +342,7 @@ impl<'t> Translator<'_, 't> {
                     &[],
                 )
             }
-            "if" | "match" | "block" | "forever" => self
+            "if" | "match" | "block" | "forever" | "once" => self
                 .last(node, true)?
                 .ok_or_else(|| refusal(node, "formal needs a value here")),
             _ => Err(self.unknown(node)),
@@ -505,12 +515,16 @@ impl<'t> Translator<'_, 't> {
             .ok_or_else(|| self.unknown(node))?;
         let ty = form.part("type").map(|ty| self.ty(ty)).transpose()?;
         let scope = std::mem::take(&mut self.frame.scope);
+        let covered = self.frame.covered.len();
+        let texts = scope.iter().map(|held| held.text.clone());
+        self.frame.covered.extend(texts);
         self.open.push(name.to_string());
         let position = self.position.replace(at);
         let value = self.value(form.part("value").ok_or_else(|| self.unknown(node))?);
         self.position = position;
         self.open.pop();
         self.frame.scope = scope;
+        self.frame.covered.truncate(covered);
         let value = value?;
         if let Some(ty) = ty {
             self.same(constant, &value.ty, &ty)?;
@@ -523,7 +537,40 @@ impl<'t> Translator<'_, 't> {
                 &format!("other code can change the list that `{name}` holds"),
             ));
         }
-        Ok(value)
+        Ok(if value.text.starts_with('[') && value.text.len() > TABLE {
+            self.table(constant, name, value)
+        } else {
+            value
+        })
+    }
+
+    fn table(&mut self, constant: Node<'t>, name: &str, value: Value) -> Value {
+        let held = self
+            .tables
+            .iter()
+            .position(|table| table.node == constant.id());
+        let at = held.unwrap_or(self.tables.len());
+        if held.is_none() {
+            let plain = |letter: char| {
+                if letter.is_ascii_alphanumeric() {
+                    letter
+                } else {
+                    '_'
+                }
+            };
+            let name: String = name.chars().map(plain).collect();
+            let ty = self.lean_type(&value.ty);
+            self.tables.push(Table {
+                node: constant.id(),
+                name: format!("table'{at}'{name}"),
+                ty,
+                text: value.text,
+            });
+        }
+        Value {
+            text: self.tables[at].name.clone(),
+            ty: value.ty,
+        }
     }
 
     fn negate(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
@@ -828,12 +875,29 @@ impl<'t> Translator<'_, 't> {
         if let Some(value) = self.made_from(node, ty, name, arguments)? {
             return Ok(Some(value));
         }
-        let key = format!("{}::{name}", self.syntax.text(ty));
-        if self.declares(self.syntax.text(ty)) || !self.knows(&key) {
+        let whole = self.syntax.text(ty);
+        let plain = whole.split_once('<').map_or(whole, |(plain, _)| plain);
+        let plain = plain.trim_end_matches("::");
+        let mut key = format!("{plain}::{name}");
+        if !self.knows(&key) {
+            let roots = self.syntax.language.standard.iter();
+            let mut roots = roots.filter_map(|root| key.strip_prefix(&format!("{root}::")));
+            let short = roots.next().unwrap_or(&key);
+            key = short
+                .strip_prefix("collections::")
+                .unwrap_or(short)
+                .to_string();
+        }
+        if self.declares(plain) || !self.knows(&key) {
             return Ok(None);
         }
         let values = self.values(arguments)?;
-        self.library(node, &key, &values, arguments)
+        let answer = self.library(node, &key, &values, arguments)?;
+        if let Some(answer) = answer.as_ref().filter(|_| plain != whole) {
+            let wanted = self.ty(ty)?;
+            self.same(node, &answer.ty, &wanted)?;
+        }
+        Ok(answer)
     }
 
     fn called(
@@ -1082,7 +1146,7 @@ impl<'t> Translator<'_, 't> {
             self.same(node, &value.ty, ty)?;
         }
         let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
-        let action = format!("{} ({})", escaped(&done.name), texts.join(", "));
+        let action = format!("{} ({})", defined(&done.name), texts.join(", "));
         let answer = self.bind(&action, done.gives());
         self.give_back(node, done, arguments, &answer)
     }

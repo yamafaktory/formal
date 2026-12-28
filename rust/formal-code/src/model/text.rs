@@ -213,6 +213,10 @@ pub(super) fn of_letter(letter: char) -> String {
 pub(super) fn of_letters(text: &str) -> String {
     if text.is_empty() {
         "([] : List Char)".to_string()
+    } else if text.len() > 200 && text.trim_end_matches('\n').contains('\n') && holds_refused(text)
+    {
+        let lines: Vec<String> = text.split_inclusive('\n').map(of_letters).collect();
+        format!("({})", lines.join(" ++ "))
     } else if holds_refused(text) {
         let letters: Vec<String> = text.chars().map(of_letter).collect();
         format!("([{}] : List Char)", letters.join(", "))
@@ -610,6 +614,11 @@ impl<'t> Translator<'_, 't> {
             let helper = words.next().unwrap_or_default();
             let item = std::array::from_fn(|_| self.types.open());
             let words: Vec<&str> = words.collect();
+            if entry.contains("signed")
+                && let Some(own) = values.first()
+            {
+                self.same(node, &own.ty, &item[0])?;
+            }
             let mut takes = Vec::new();
             for word in &words {
                 takes.push(self.taken(word, &item).ok_or_else(|| self.unknown(node))?);
@@ -655,6 +664,8 @@ impl<'t> Translator<'_, 't> {
                     _ => value.text.clone(),
                 })
                 .collect();
+            let limited = self.limited(node, helper, values.first())?;
+            let helper = limited.as_str();
             let text = match helper {
                 "raised" => {
                     self.texts.retain(|text| !texts.contains(text));
@@ -683,6 +694,24 @@ impl<'t> Translator<'_, 't> {
             node,
             &format!("formal does not know `{key}` with these arguments"),
         ))
+    }
+
+    fn limited(&self, node: Node<'t>, helper: &str, own: Option<&Value>) -> Outcome<String> {
+        let mut words = helper.split('@');
+        let mut text = words.next().unwrap_or_default().to_string();
+        for word in words {
+            let width = match own.map(|own| self.types.head(&own.ty)) {
+                Some(Type::Int(name)) => super::types::width_of(name),
+                _ => None,
+            };
+            let width = width.ok_or_else(|| self.unknown(node))?;
+            text = match word {
+                "low" => format!("{text} {}", width.low()),
+                "high" => format!("{text} {}", width.high()),
+                _ => format!("{text} {}", width.bits),
+            };
+        }
+        Ok(text)
     }
 
     fn is_test(&self, key: &str, wanted: &Taken, value: &Value) -> bool {
@@ -795,6 +824,12 @@ impl<'t> Translator<'_, 't> {
             "chars" => Type::List(Box::new(Type::Char)),
             "bytes" => Type::List(Box::new(Type::Int("u8"))),
             "int" => Type::Int("int"),
+            "signed" | "unsigned" => {
+                let Type::Int(name) = self.types.head(&item[0]) else {
+                    return None;
+                };
+                Type::Int(super::types::width_of(name)?.turned(word == "signed")?.name)
+            }
             "order" => self.order(self.syntax.root).ok()?,
             "place" => Type::Result(Box::new(Type::Int("usize")), Box::new(Type::Int("usize"))),
             name => Type::Int(super::types::width_of(name)?.name),

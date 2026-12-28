@@ -61,7 +61,7 @@
 (reference_type (mutable_specifier)) @unknown
 (reference_type "&" @_seen type: (_) @group.value) @group
 (array_type element: (_) @list_type.item !length) @list_type
-((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#eq? @_name "Vec"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#any-of? @_name "Vec" "vec::Vec" "std::vec::Vec" "alloc::vec::Vec" "VecDeque" "collections::VecDeque" "std::collections::VecDeque" "alloc::collections::VecDeque"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#any-of? @_name "BTreeSet" "collections::BTreeSet" "std::collections::BTreeSet") (#set! order "kept"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#any-of? @_name "HashSet" "collections::HashSet" "std::collections::HashSet"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#any-of? @_name "BTreeMap" "collections::BTreeMap" "std::collections::BTreeMap") (#set! order "kept"))
@@ -73,6 +73,7 @@
 (expression_statement (_) @discard.value ";") @discard
 (expression_statement (_) @group.value) @group
 (empty_statement) @skip
+(block . (label) @once.label (_)* @_seen) @once
 (block) @block
 (let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
 ((let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type !value) @let (#set! is "later"))
@@ -91,6 +92,7 @@
 (for_expression (label)? @each.label pattern: (reference_pattern "&" @_seen (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
 (range_expression . (_) @range.from . ".." @_seen . (_) @range.to .) @range
 (break_expression . "break" . (label)? @break.label .) @break
+(break_expression . "break" . (label)? @break.label . (_) @break.value .) @break
 (continue_expression . "continue" . (label)? @continue.label .) @continue
 ((macro_invocation macro: (_) @_name "!" @_seen (token_tree) @_seen) @stop (#any-of? @_name "panic" "unreachable" "unimplemented" "todo"))
 
@@ -129,6 +131,7 @@
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.left . "," . (_) @check.right ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_ne_" "debug_assert_ne_") (#set! operator "different"))
 (call_expression function: (identifier) @call.name arguments: (_) @call.arguments) @call
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MAX") (#set! is "high"))
+((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "BITS") (#set! is "bits"))
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MIN") (#set! is "low"))
 
 ((call_expression function: (field_expression value: (parenthesized_expression (range_expression . (_) @within.from . ".." @_seen . (_) @within.to .)) field: (_) @_name) arguments: (arguments . (_) @within.value .)) @within (#eq? @_name "contains") (#set! end "less"))

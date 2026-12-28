@@ -3,16 +3,101 @@
 use tree_sitter::Node;
 
 use super::{
-    syntax::Form,
+    syntax::{
+        Form,
+        Syntax,
+    },
     translate::{
         Outcome,
         Translator,
         Value,
         never,
+        unit,
     },
+    types::Type,
 };
 
+#[derive(Clone)]
+pub(super) enum Slot {
+    None,
+    Loop(Value),
+    Block(Value),
+}
+
 impl<'t> Translator<'_, 't> {
+    fn gives(&self, node: Node<'t>, label: Option<&str>, own: bool) -> bool {
+        let form = self.syntax.form(node);
+        let kind = form.map_or("", |form| form.kind);
+        if let Some(form) = form.filter(|form| form.kind == "break" && form.part("value").is_some())
+        {
+            let to = form.part("label").map(|label| self.label(label));
+            if to.map_or(own, |to| Some(to) == label) {
+                return true;
+            }
+        }
+        let inner = matches!(kind, "forever" | "each" | "closure" | "function");
+        Syntax::children(node)
+            .into_iter()
+            .any(|child| self.gives(child, label, own && !inner))
+    }
+
+    pub(super) fn slot(&mut self, node: Node<'t>) -> Outcome<Value> {
+        let text = self.fresh();
+        let ty = self.types.open();
+        let blank = self.blank(node, &ty)?;
+        let shown = self.lean_type(&ty);
+        self.line(format!("let mut {text} : {shown} := {}", blank.text));
+        Ok(Value { text, ty })
+    }
+
+    pub(super) fn loop_slot(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        body: Node<'t>,
+    ) -> Outcome<Option<Value>> {
+        let label = form.part("label").map(|label| self.label(label));
+        self.gives(body, label, true)
+            .then(|| self.slot(node))
+            .transpose()
+    }
+
+    pub(super) fn once(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        wanted: bool,
+    ) -> Outcome<Option<Value>> {
+        let label = form.part("label").map(|label| self.label(label));
+        let given = wanted || self.gives(node, label, false);
+        let slot = given.then(|| self.slot(node)).transpose()?;
+        self.enter(node, form, node)?;
+        let held = slot.clone().unwrap_or_else(unit);
+        if let Some(last) = self.frame.slots.last_mut() {
+            *last = Slot::Block(held);
+        }
+        self.line("for _ in [()] do".to_string());
+        self.frame.depth += 1;
+        let switched = std::mem::take(&mut self.frame.switched);
+        let kept = self.frame.scope.len();
+        let value = self.statements(node, given)?;
+        self.frame.scope.truncate(kept);
+        match (&slot, &value) {
+            (_, Some(value)) if value.ty == Type::Never => {}
+            (Some(slot), value) => {
+                let value = value.clone().unwrap_or_else(unit);
+                self.same(node, &value.ty, &slot.ty)?;
+                self.line(format!("{} := {}", slot.text, value.text));
+                self.close(None, false);
+            }
+            _ => self.close(None, false),
+        }
+        self.frame.switched = switched;
+        self.frame.depth -= 1;
+        self.leave(node);
+        Ok(slot)
+    }
+
     fn jumps(&self, body: Node<'t>) -> Vec<&'t str> {
         let mut found = Vec::new();
         self.syntax.within(body, &mut |form| {
@@ -40,6 +125,7 @@ impl<'t> Translator<'_, 't> {
             (label, flag)
         });
         self.frame.labels.push(held);
+        self.frame.slots.push(Slot::None);
         self.frame.loops += 1;
         Ok(())
     }
@@ -47,6 +133,7 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn leave(&mut self, body: Node<'t>) {
         self.frame.loops -= 1;
         self.frame.labels.pop();
+        self.frame.slots.pop();
         let jumps = self.jumps(body);
         let last = self.frame.labels.len();
         for (at, held) in self.frame.labels.clone().into_iter().enumerate() {
@@ -71,8 +158,32 @@ impl<'t> Translator<'_, 't> {
         self.frame.depth -= 1;
     }
 
+    fn leaves_with(
+        &mut self,
+        node: Node<'t>,
+        slot: Option<Value>,
+        given: Option<Value>,
+    ) -> Outcome<()> {
+        let Some(given) = given else {
+            return Ok(());
+        };
+        let slot = slot.ok_or_else(|| self.unknown(node))?;
+        self.same(node, &given.ty, &slot.ty)?;
+        self.line(format!("{} := {}", slot.text, given.text));
+        Ok(())
+    }
+
     pub(super) fn jump(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Value>> {
-        let Some(label) = form.part("label").map(|label| self.label(label)) else {
+        let label = form.part("label").map(|label| self.label(label));
+        let given = form.part("value");
+        let given = given.map(|value| self.value(value)).transpose()?;
+        let Some(label) = label else {
+            let slot = match self.frame.slots.last() {
+                Some(Slot::Block(_)) => return Err(self.unknown(node)),
+                Some(Slot::Loop(slot)) => Some(slot.clone()),
+                _ => None,
+            };
+            self.leaves_with(node, slot, given)?;
             self.line(form.kind.to_string());
             return Ok(Some(never()));
         };
@@ -83,6 +194,12 @@ impl<'t> Translator<'_, 't> {
             .iter()
             .rposition(named)
             .ok_or_else(|| self.unknown(node))?;
+        let slot = match &self.frame.slots[at] {
+            Slot::None => None,
+            Slot::Loop(slot) | Slot::Block(slot) => Some(slot.clone()),
+        };
+        self.leaves_with(node, slot, given)?;
+        let labels = &self.frame.labels;
         if at + 1 == labels.len() {
             self.line(form.kind.to_string());
             return Ok(Some(never()));

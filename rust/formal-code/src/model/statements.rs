@@ -47,7 +47,12 @@ impl<'s, 't> Translator<'s, 't> {
         if form.kind != "block" {
             return self.last(node, wanted);
         }
-        let children = Syntax::children(node);
+        self.statements(node, wanted)
+    }
+
+    pub(super) fn statements(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
+        let mut children = Syntax::children(node);
+        children.retain(|child| child.kind() != "label");
         let Some((last, before)) = children.split_last() else {
             return Ok(None);
         };
@@ -86,6 +91,7 @@ impl<'s, 't> Translator<'s, 't> {
             "match" => self.matched(node, form, wanted),
             "each" => self.each(node, form).map(|()| None),
             "forever" => self.forever(node, form),
+            "once" => self.once(node, form, wanted),
             "return" => {
                 let result = self.frame.result.clone();
                 let value = match form.part("value") {
@@ -220,7 +226,8 @@ impl<'s, 't> Translator<'s, 't> {
         } else {
             "let"
         };
-        let text = if self.frame.scope.iter().any(|held| held.name == name) {
+        let hides = self.frame.covered.contains(&escaped(name));
+        let text = if hides || self.frame.scope.iter().any(|held| held.name == name) {
             self.fresh += 1;
             let plain = escaped(name);
             match plain.strip_suffix('»') {
