@@ -107,6 +107,14 @@ impl<'t> Frame<'t> {
     }
 }
 
+pub(super) const UNWRITTEN: &str = "fmt::Error";
+
+pub(super) fn wrote() -> Type {
+    Type::Result(Box::new(Type::Unit), Box::new(Type::Opaque(UNWRITTEN)))
+}
+
+pub(super) const WRITTEN: &str = "(Lang.Result.ok () : Lang.Result Unit Unit)";
+
 pub(super) const UNREAD: &str = "ParseIntError";
 
 impl<'s, 't> Translator<'s, 't> {
@@ -255,6 +263,8 @@ impl<'s, 't> Translator<'s, 't> {
                 "fault" => self.fault(),
                 "unit" => Type::Unit,
                 "unread" => Type::Opaque(UNREAD),
+                "unwritten" => Type::Opaque(UNWRITTEN),
+                "wrote" => wrote(),
                 "int" => Type::Int("int"),
                 name => match width_of(name) {
                     Some(width) => Type::Int(width.name),

@@ -10,7 +10,9 @@ use super::{
         Translator,
         UNREAD,
         Value,
+        WRITTEN,
         refusal,
+        wrote,
     },
     types::{
         Type,
@@ -105,6 +107,30 @@ impl<'t> Translator<'_, 't> {
         Ok(Value {
             text,
             ty: Type::Text(Units::Characters),
+        })
+    }
+
+    pub(super) fn writes(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let place = form.part("place").ok_or_else(|| self.unknown(node))?;
+        let place = self.place(place)?;
+        self.changeable(node, place.name)?;
+        self.same(node, &place.value.ty, &Type::Text(Units::Characters))?;
+        let mut text = match form.part("text") {
+            Some(_) => self.formatted(node, form)?.text,
+            None => of_letters(""),
+        };
+        if let Some(end) = form.setting("end") {
+            text = format!(
+                "{text} ++ {}",
+                of_letters(if end == "line" { "\n" } else { end })
+            );
+        }
+        let root = self.variable(node, place.name)?.text;
+        let whole = format!("({} ++ {text})", place.value.text);
+        self.line(format!("{root} := {}", place.with(&root, &whole)));
+        Ok(Value {
+            text: WRITTEN.to_string(),
+            ty: wrote(),
         })
     }
 

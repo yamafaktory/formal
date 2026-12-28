@@ -104,6 +104,7 @@ impl<'t> Translator<'_, 't> {
             "name" => self.of_name(node, self.syntax.text(node)),
             "written" => self.formatted(node, form),
             "parsed" => self.parsed(node, form),
+            "writes" => self.writes(node, form),
             "within" => {
                 let values = self.values(&[part("from")?, part("to")?, part("value")?])?;
                 let [from, to, value] = values.as_slice() else {

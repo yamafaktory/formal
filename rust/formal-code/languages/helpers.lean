@@ -499,3 +499,24 @@ def Lang.parsed (low high : Int) (s : List Char) : Lang.Result Int Unit :=
   match read with
   | some n => if low ≤ n ∧ n ≤ high then .ok n else .error ()
   | none => .error ()
+
+def Lang.pushed (text : List Char) (c : Char) : List Char := text ++ [c]
+
+def Lang.repeated {α : Type} (xs : List α) (n : Int) : List α :=
+  (List.replicate n.toNat xs).flatten
+
+def Lang.cutAt (text : List Char) (n : Int) : Option (List Char × List Char) := do
+  let rest ← afterBytes text n
+  some (text.take (text.length - rest.length), rest)
+
+def Lang.splitList {α : Type} (xs : List α) (n : Int) : Option (List α × List α) :=
+  if 0 ≤ n ∧ n ≤ Int.ofNat xs.length then some (xs.take n.toNat, xs.drop n.toNat) else none
+
+def Lang.firstAndRest {α : Type} : List α → Option (α × List α)
+  | [] => none
+  | x :: rest => some (x, rest)
+
+def Lang.lastAndRest {α : Type} (xs : List α) : Option (α × List α) :=
+  xs.getLast?.map fun x => (x, xs.dropLast)
+
+def Lang.splitBackAt (text : List Char) (c : Char) : List (List Char) := (splitAt text [c]).reverse

@@ -96,6 +96,13 @@ attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "deriv
 "integer.to_string" = ["decimal number -> text"]
 "char.to_string" = ["List.singleton char -> text"]
 "option.unwrap_or_default" = ["orEmpty text? -> text", "orEmpty list? -> list", "orFalse bool? -> bool", "orZero amount? -> amount"]
+"text.repeat" = ["repeated text usize -> text"]
+"list.repeat" = ["repeated list usize -> list"]
+"text.split_at" = ["cutAt text usize <- (text,text)"]
+"list.split_at" = ["splitList list usize <- (list,list)"]
+"list.split_first" = ["firstAndRest list -> (item,list)?"]
+"list.split_last" = ["lastAndRest list -> (item,list)?"]
+"text.rsplit" = ["splitBackAt text char -> texts"]
 "option.as_ref" = ["same item? -> item?"]
 "option.as_deref" = ["same item? -> item?"]
 "option.map" = ["mapped item? item>other -> other?"]
@@ -145,6 +152,8 @@ attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "deriv
 "u8.is_ascii_whitespace" = ["asciiSpace u8 -> bool"]
 
 [changing]
+"text.write_str" = ["List.append text text -> text", "wrote text text -> wrote"]
+"text.write_char" = ["pushed text char -> text", "wrote text char -> wrote"]
 "list.pop" = ["List.dropLast list -> list", "List.getLast? list -> item?"]
 "text.pop" = ["List.dropLast text -> text", "List.getLast? text -> char?"]
 "list.next" = ["List.tail list -> list", "List.head? list -> item?"]
@@ -166,6 +175,9 @@ attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "deriv
 [macros]
 "format!" = "format_"
 "vec!" = "    "
+"write!" = "write_"
+"writeln!" = "writeln_"
+"matches!" = "match"
 "assert!" = "assert_"
 "assert_eq!" = "assert_eq_"
 "assert_ne!" = "assert_ne_"

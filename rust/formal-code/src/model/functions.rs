@@ -74,7 +74,7 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn assigned(&self, form: &Form<'t>) -> Vec<&'t str> {
         let mut names = Vec::new();
-        if matches!(form.kind, "assign" | "update") {
+        if matches!(form.kind, "assign" | "update" | "writes") {
             names.extend(form.part("name").map(|name| self.syntax.text(name)));
             if let Some(pattern) = form.part("pattern") {
                 self.leaves(pattern, &mut names);

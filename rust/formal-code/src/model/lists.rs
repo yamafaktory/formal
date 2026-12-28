@@ -167,7 +167,7 @@ impl<'t> Translator<'_, 't> {
             None => last,
         };
         let children = match form {
-            Some(form) if matches!(form.kind, "let" | "assign" | "update") => {
+            Some(form) if matches!(form.kind, "let" | "assign" | "update" | "writes") => {
                 form.all("value").chain(form.all("place")).collect()
             }
             _ => Syntax::children(plain),

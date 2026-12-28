@@ -66,6 +66,9 @@ mod patterns;
 #[path = "../../../tests/fixtures/model/phrases/code.rs"]
 mod phrases;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/printed/code.rs"]
+mod printed;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/readings/code.rs"]
 mod readings;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -262,6 +265,33 @@ fn within(function: &str, x: &Value) -> Option<Value> {
             use readings::Source;
             let (step, n) = (fitted(&x[0]["step"]), fitted(&x[1]));
             Box::new(move || json!(readings::Gauge { step }.double(n)))
+        }
+        "Tone::fmt" => {
+            use printed::Tone;
+            let held = &x[0];
+            let tone = if let Some(low) = held.get("Low") {
+                Tone::Low(fitted(&low["x0"]))
+            } else if let Some(high) = held.get("High") {
+                Tone::High {
+                    by: fitted(&high["by"]),
+                }
+            } else {
+                Tone::Off
+            };
+            let before = words(&x[1]).to_string();
+            Box::new(move || json!([{"ok": {"x0": {}}}, format!("{before}{tone}")]))
+        }
+        "table" => {
+            let (xs, wide) = (numbers(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(printed::table(&xs, wide)))
+        }
+        "halves" => {
+            let (text, at) = (words(&x[0]).to_string(), size(&x[1]));
+            Box::new(move || json!(printed::halves(&text, at)))
+        }
+        "ends" => {
+            let xs = numbers(x);
+            Box::new(move || json!([printed::ends(&xs)]))
         }
         "port" => {
             let text = words(x).to_string();
@@ -563,5 +593,5 @@ macro_rules! folders {
 
 folders!(
     basics, bits, bounds, changes, closures, errors, lists, loops, named, patterns, phrases,
-    outcomes, pointers, readings, structures, text
+    outcomes, pointers, printed, readings, structures, text
 );

@@ -30,6 +30,11 @@
 (impl_item body: (declaration_list (type_item !type_parameters name: (_) @linked.name type: (_) @linked.type) @linked))
 (type_item (visibility_modifier)? @_seen !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
 ((type_identifier) @type (#eq? @type "ParseIntError") (#set! is "unread"))
+((type_identifier) @type (#eq? @type "Formatter") (#set! is "text"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "fmt::Formatter" "std::fmt::Formatter" "core::fmt::Formatter") (#set! is "text"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "fmt::Result" "std::fmt::Result" "core::fmt::Result") (#set! is "wrote"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "fmt::Error" "std::fmt::Error" "core::fmt::Error") (#set! is "unwritten"))
+((generic_type type: (_) @group.value type_arguments: (type_arguments "<" @_seen . ">" @_seen)) @group)
 ((type_identifier) @type (#eq? @type "String") (#set! is "text"))
 (type_identifier) @name
 (const_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
@@ -92,6 +97,9 @@
 ((call_expression function: (field_expression value: (field_expression) @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
 ((call_expression function: (field_expression value: (field_expression) @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
 ((call_expression function: (identifier) @_name arguments: (arguments . [(string_literal) (raw_string_literal)] @written.text ("," . (_) @written.item)*)) @written (#eq? @_name "format_"))
+((call_expression function: (identifier) @_name arguments: (arguments . (_) @writes.place . "," . [(string_literal) (raw_string_literal)] @writes.text ("," . (_) @writes.item)*)) @writes (#eq? @_name "write_"))
+((call_expression function: (identifier) @_name arguments: (arguments . (_) @writes.place . "," . [(string_literal) (raw_string_literal)] @writes.text ("," . (_) @writes.item)*)) @writes (#eq? @_name "writeln_") (#set! end "line"))
+((call_expression function: (identifier) @_name arguments: (arguments . (_) @writes.place .)) @writes (#eq? @_name "writeln_") (#set! end "line"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.condition ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_" "debug_assert_"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.left . "," . (_) @check.right ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_eq_" "debug_assert_eq_"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.left . "," . (_) @check.right ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_ne_" "debug_assert_ne_") (#set! operator "different"))
@@ -131,7 +139,7 @@
 ((range_pattern left: (_)? @between.from ".." @_seen right: (_)? @between.to) @between (#set! end "open"))
 (let_condition pattern: (_) @test.pattern value: (_) @test.value) @test
 ((let_chain (_) @chain.item ("&&" @_seen (_) @chain.item)+) @chain (#set! since "2024"))
-(let_declaration pattern: [(tuple_pattern) (tuple_struct_pattern) (struct_pattern) "_"] @let.pattern type: (_)? @let.type value: (_) @let.value alternative: (_)? @let.else) @let
+(let_declaration pattern: [(tuple_pattern) (tuple_struct_pattern) (struct_pattern) (reference_pattern) "_"] @let.pattern type: (_)? @let.type value: (_) @let.value alternative: (_)? @let.else) @let
 (assignment_expression left: (tuple_expression) @assign.pattern right: (_) @assign.value) @assign
 (tuple_expression (_) @tuple.item ("," (_) @tuple.item)+) @tuple
 (tuple_type (_) @tuple_type.item ("," (_) @tuple_type.item)+) @tuple_type

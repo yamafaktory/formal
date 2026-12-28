@@ -185,10 +185,19 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
     let ready = parser.set_language(&(grammar.language)());
     ready.map_err(|_| failed())?;
     let mut tree = parser.parse(&whole, None).ok_or_else(failed)?;
+    let rows: Vec<usize> = starts
+        .iter()
+        .map(|start| whole[..*start].matches('\n').count())
+        .collect();
     let macros = usable(&tree, language, &whole);
     while let Some(text) = erased(&tree, language, &whole, &macros) {
         whole = text;
         tree = parser.parse(&whole, None).ok_or_else(failed)?;
+    }
+    if !macros.is_empty() {
+        let ends = whole.match_indices('\n').map(|(at, _)| at + 1);
+        let ends: Vec<usize> = std::iter::once(0).chain(ends).collect();
+        starts = rows.iter().map(|row| ends[*row]).collect();
     }
     let modules = match loaded.language.modules {
         Some(_) => {
@@ -211,7 +220,7 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
     );
     let written = Translator::new(&syntax).and_then(|translator| translator.spec(file, name));
     written.map_err(|mut refusal| {
-        for (name, call) in &language.macros {
+        for (name, call) in macros.iter().filter(|(_, call)| *call != "match") {
             refusal.what = refusal
                 .what
                 .replace(&format!("{call}("), &format!("{name}("));

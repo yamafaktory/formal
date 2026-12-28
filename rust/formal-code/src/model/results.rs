@@ -8,6 +8,7 @@ use super::{
         Outcome,
         Translator,
         Value,
+        WRITTEN,
         unit,
     },
     types::Type,
@@ -78,6 +79,9 @@ impl<'t> Translator<'_, 't> {
         let other = Box::new(self.types.open());
         if let Type::Result(good, bad) = self.types.head(&value.ty) {
             self.same(node, &result, &Type::Result(other, bad))?;
+            if value.text == WRITTEN {
+                return Ok(unit());
+            }
             let value = self.fixed(&value);
             self.line(format!("if (Lang.isBad {}) then", value.text));
             self.frame.depth += 1;

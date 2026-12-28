@@ -8,6 +8,7 @@ use super::{
         Outcome,
         Translator,
         Value,
+        WRITTEN,
         never,
         unit,
     },
@@ -90,7 +91,7 @@ impl<'t> Translator<'_, 't> {
         let change = std::slice::from_ref(change);
         let changed = self.applied(node, key, change, &values, arguments)?;
         self.same(node, &changed.ty, &place.value.ty)?;
-        let answer = if answer.ty == Type::Unit {
+        let answer = if answer.ty == Type::Unit || answer.text == WRITTEN {
             answer
         } else {
             self.fixed(&answer)

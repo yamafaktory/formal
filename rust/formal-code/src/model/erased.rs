@@ -26,7 +26,9 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
     let macros = language.macros.iter();
     macros
         .map(|(name, call)| (name.as_str(), call.as_str()))
-        .filter(|(name, call)| !held.contains(call) && !own.contains(name.trim_end_matches('!')))
+        .filter(|(name, call)| {
+            (*call == CHOICE || !held.contains(call)) && !own.contains(name.trim_end_matches('!'))
+        })
         .collect()
 }
 
@@ -42,6 +44,10 @@ pub(super) fn erased(
     if !macros.is_empty() {
         expanded(tree.root_node(), source, macros, &mut calls);
     }
+    calls.retain(|call: &Call| {
+        let mut found = found.iter();
+        !found.any(|(start, end)| *start <= call.start && call.end <= *end)
+    });
     if found.is_empty() && calls.is_empty() {
         return None;
     }
@@ -53,10 +59,48 @@ pub(super) fn erased(
             }
         }
     }
-    for (start, call) in calls {
-        bytes[start..start + call.len()].copy_from_slice(call.as_bytes());
+    let mut text = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    for call in calls {
+        text.extend(&bytes[at..call.start]);
+        text.extend(call.text.as_bytes());
+        at = call.end;
     }
-    String::from_utf8(bytes).ok()
+    text.extend(&bytes[at..]);
+    String::from_utf8(text).ok()
+}
+
+struct Call {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+const CHOICE: &str = "match";
+
+fn chosen(text: &str) -> Option<String> {
+    let inner = text.strip_prefix('(')?.strip_suffix(')')?;
+    let mut depth = 0;
+    let mut letters = inner.char_indices().peekable();
+    while let Some((at, letter)) = letters.next() {
+        match letter {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            '"' | '\'' | '|' => return None,
+            '/' if matches!(letters.peek(), Some((_, '/' | '*'))) => return None,
+            ',' if depth == 0 => {
+                let (value, pattern) = (&inner[..at], inner[at + 1..].trim_end());
+                let lines = inner.len() - inner.trim_end().len();
+                let after = "\n".repeat(inner[inner.len() - lines..].matches('\n').count());
+                let pattern = pattern.strip_suffix(',').unwrap_or(pattern);
+                return Some(format!(
+                    "(match {value} {{{pattern} => true, _ => false{after}}})"
+                ));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) {
@@ -78,20 +122,29 @@ fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) 
     }
 }
 
-fn expanded<'l>(
-    node: Node<'_>,
-    source: &str,
-    macros: &[(&str, &'l str)],
-    found: &mut Vec<(usize, &'l str)>,
-) {
+fn expanded(node: Node<'_>, source: &str, macros: &[(&str, &str)], found: &mut Vec<Call>) {
     if node.kind() == "macro_invocation" {
         let text = &source[node.byte_range()];
-        let call = macros.iter().find(|(name, call)| {
+        let start = node.start_byte();
+        for (name, call) in macros {
+            let Some(rest) = text.strip_prefix(name) else {
+                continue;
+            };
             let wanted = if call.trim().is_empty() { '[' } else { '(' };
-            let rest = text.strip_prefix(name);
-            rest.is_some_and(|rest| rest.starts_with(wanted))
-        });
-        found.extend(call.map(|(_, call)| (node.start_byte(), *call)));
+            if *call == CHOICE {
+                found.extend(chosen(rest).map(|text| Call {
+                    start,
+                    end: node.end_byte(),
+                    text,
+                }));
+            } else if rest.starts_with(wanted) {
+                found.push(Call {
+                    start,
+                    end: start + call.len(),
+                    text: (*call).to_string(),
+                });
+            }
+        }
         return;
     }
     let mut cursor = node.walk();

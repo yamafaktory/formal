@@ -11,7 +11,9 @@ use super::{
         Outcome,
         Translator,
         Value,
+        WRITTEN,
         refusal,
+        wrote,
     },
     types::{
         Type,
@@ -580,6 +582,7 @@ impl<'t> Translator<'_, 't> {
                     return Ok(self.raised());
                 }
                 "same" => texts.join(" "),
+                "wrote" => WRITTEN.to_string(),
                 "empty" => "[]".to_string(),
                 _ if stopping => format!("(Lang.{helper}OrStop {})", texts.join(" ")),
                 _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
@@ -620,6 +623,7 @@ impl<'t> Translator<'_, 't> {
             "char" | "code" => Type::Char,
             "bool" => Type::Bool,
             "fault" => self.fault(),
+            "wrote" => wrote(),
             "item" => item[0].clone(),
             "other" => item[1].clone(),
             "result" => Type::Result(Box::new(item[0].clone()), Box::new(item[1].clone())),

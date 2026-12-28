@@ -391,3 +391,19 @@ function = "picked"
 [[case]]
 file = "readings/code.rs"
 function = "wrapped"
+
+[[case]]
+file = "printed/code.rs"
+function = "Tone::fmt"
+
+[[case]]
+file = "printed/code.rs"
+function = "table"
+
+[[case]]
+file = "printed/code.rs"
+function = "halves"
+
+[[case]]
+file = "printed/code.rs"
+function = "ends"
