@@ -13,25 +13,17 @@ impl<'t> Syntax<'t> {
             }
             above = node.parent();
         }
-        let mut beside = own.prev_named_sibling();
-        while let Some(node) = beside {
-            match self.language.around.get(node.kind()) {
-                Some(harmless) => {
-                    let text = self.text(node);
-                    let word = text
-                        .trim_start_matches(|letter: char| !letter.is_alphanumeric())
-                        .split(|letter: char| {
-                            !(letter.is_alphanumeric() || matches!(letter, '_' | ':' | '.'))
-                        })
-                        .next();
-                    if !harmless.iter().any(|held| Some(held.as_str()) == word) {
-                        return Some(format!("`{text}` can change what `{name}` means"));
-                    }
-                }
-                None if node.is_extra() => {}
-                None => break,
+        for node in self.beside(own) {
+            let text = self.text(node);
+            let word = text
+                .trim_start_matches(|letter: char| !letter.is_alphanumeric())
+                .trim_end_matches(']');
+            let harmless = &self.language.around[node.kind()];
+            let known =
+                |held: &String| *held == word || held.ends_with('(') && word.starts_with(held);
+            if !harmless.iter().any(known) {
+                return Some(format!("`{text}` can change what `{name}` means"));
             }
-            beside = node.prev_named_sibling();
         }
         self.rebound(name, Some(own))
     }

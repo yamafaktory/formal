@@ -14,6 +14,7 @@ mod language;
 mod lean;
 mod names;
 mod patterns;
+mod shapes;
 mod syntax;
 mod translate;
 mod types;
@@ -27,7 +28,6 @@ use translate::Translator;
 
 use crate::{
     GRAMMARS,
-    bare,
     grammar,
 };
 
@@ -103,5 +103,5 @@ pub fn model(
         .and_then(|()| parser.parse(source, None))
         .ok_or_else(|| refuse(format!("formal could not parse {file}")))?;
     let syntax = Syntax::read(&tree, &loaded.query, language, age, source);
-    Translator::new(&syntax)?.spec(file, bare(name))
+    Translator::new(&syntax)?.spec(file, name)
 }

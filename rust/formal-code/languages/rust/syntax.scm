@@ -1,5 +1,5 @@
 ((source_file) @language
-  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered")
+  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered") (#set! self "Self") (#set! equality "PartialEq")
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
@@ -10,6 +10,20 @@
 ((function_item (visibility_modifier)? @_seen (function_modifiers) @_words !type_parameters name: (_) @function.name parameters: (_) @function.parameters
   return_type: (_)? @function.result body: (_) @function.body) @function (#eq? @_words "const"))
 (parameter (mutable_specifier)? @_seen pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter
+(self_parameter "&"? @_seen (self) @_self) @receiver
+(self_parameter (mutable_specifier) @_seen . (self) @_self) @receiver
+(self) @name
+(impl_item !type_parameters trait: (_)? @_seen "for"? @_seen type: (type_identifier) @owner.name body: (_) @_body) @owner
+(struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (field_declaration_list) @record.body) @record
+(struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name) @record
+(struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (ordered_field_declaration_list (visibility_modifier)? @_seen . type: (_) @record.item ("," . (visibility_modifier)? @_seen . type: (_) @record.item)*)) @record
+(field_declaration (visibility_modifier)? @_seen name: (_) @field.name type: (_) @field.type) @field
+(enum_item (visibility_modifier)? @_seen !type_parameters name: (_) @choice.name body: (_) @choice.body) @choice
+(enum_variant name: (_) @variant.name value: (_)? @_seen) @variant
+(enum_variant name: (_) @variant.name body: (field_declaration_list) @variant.body) @variant
+(enum_variant name: (_) @variant.name body: (ordered_field_declaration_list . type: (_) @variant.item ("," . type: (_) @variant.item)*)) @variant
+(type_item (visibility_modifier)? @_seen !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
+(type_identifier) @name
 (const_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
 
 ((primitive_type) @type (#any-of? @type "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "bool"))
@@ -90,3 +104,19 @@
 (tuple_type (_) @tuple_type.item ("," (_) @tuple_type.item)+) @tuple_type
 (field_expression value: (_) @part.value field: (integer_literal) @part.at) @part
 (try_expression (_) @attempt.value "?" @_seen) @attempt
+
+(field_expression value: (_) @get.value field: (field_identifier) @get.name) @get
+(struct_expression name: (_) @make.type body: (field_initializer_list [(field_initializer) (shorthand_field_initializer)]* @make.entry (base_field_initializer (_) @make.base)?)) @make
+(field_initializer field: (field_identifier) @entry.name value: (_) @entry.value) @entry
+(shorthand_field_initializer (identifier) @entry.name) @entry
+(scoped_identifier path: (identifier) @case.type name: (identifier) @case.name) @case
+(scoped_type_identifier path: (identifier) @case.type name: (type_identifier) @case.name) @case
+(call_expression function: (scoped_identifier path: (identifier) @call.type name: (identifier) @call.name) arguments: (_) @call.arguments) @call
+(call_expression function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) arguments: (_) @call.arguments) @call
+(assignment_expression left: (field_expression) @assign.place right: (_) @assign.value) @assign
+(compound_assignment_expr left: (field_expression) @update.place operator: _ @update.operator right: (_) @update.value) @update
+(struct_pattern type: (_) @shape.type (field_pattern)* @shape.entry (remaining_field_pattern)? @shape.rest) @shape
+(field_pattern name: (shorthand_field_identifier) @entry.name) @entry
+(field_pattern name: (field_identifier) @entry.name pattern: [(_) "_"] @entry.value) @entry
+(tuple_struct_pattern type: (_) @shape.type . "(" . [(_) "_"] @shape.item ("," . [(_) "_"] @shape.item)*) @shape
+(remaining_field_pattern) @rest

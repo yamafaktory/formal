@@ -135,6 +135,12 @@ impl<'t> Syntax<'t> {
             })
     }
 
+    pub(super) fn beside(&self, node: Node<'t>) -> impl Iterator<Item = Node<'t>> + '_ {
+        std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
+            .take_while(|held| held.is_extra() || self.language.around.contains_key(held.kind()))
+            .filter(|held| !held.is_extra())
+    }
+
     pub(super) fn text(&self, node: Node<'t>) -> &'t str {
         self.source.get(node.byte_range()).unwrap_or_default()
     }

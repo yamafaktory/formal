@@ -2,10 +2,13 @@
 
 use std::fmt::Write;
 
-use super::types::{
-    Type,
-    projection,
-    width_of,
+use super::{
+    shapes::Shape,
+    types::{
+        Type,
+        projection,
+        width_of,
+    },
 };
 
 pub(super) struct Definition {
@@ -89,6 +92,119 @@ pub(super) fn escaped(name: &str) -> String {
     }
 }
 
+pub(super) fn typed(name: &str) -> String {
+    let taken = [
+        "Bool", "Char", "Float", "Int", "List", "Nat", "Option", "Prop", "Sort", "String", "Type",
+        "Unit",
+    ];
+    if taken.contains(&name) {
+        format!("{name}'")
+    } else {
+        escaped(name)
+    }
+}
+
+fn shapes(body: &str, types: &[(String, Type)]) -> String {
+    let mut text = String::new();
+    for (_, ty) in types {
+        let Type::Shape(shape) = ty else { continue };
+        let own = typed(&shape.name);
+        if shape.record {
+            let _ = writeln!(text, "structure {own} where");
+            for (name, ty) in shape.fields() {
+                let _ = writeln!(text, "  {} : {}", escaped(name), bare(&ty.lean()));
+            }
+        } else {
+            let _ = writeln!(text, "inductive {own} where");
+            for variant in &shape.variants {
+                let _ = write!(text, "  | {}", escaped(&variant.name));
+                for (name, ty) in &variant.fields {
+                    let _ = write!(text, " ({} : {})", escaped(name), bare(&ty.lean()));
+                }
+                text.push('\n');
+            }
+        }
+        text.push_str("  deriving DecidableEq, Repr, Inhabited\n\n");
+        text += &readers(body, shape, &own);
+        if ty.bounded() {
+            text += &limits(shape, &own);
+        }
+    }
+    text
+}
+
+fn readers(body: &str, shape: &Shape, own: &str) -> String {
+    let mut text = String::new();
+    for variant in shape.variants.iter().filter(|_| !shape.record) {
+        let (name, plain) = (escaped(&variant.name), &variant.name);
+        let other = if shape.variants.len() > 1 {
+            "\n  | _ => "
+        } else {
+            ""
+        };
+        let blanks = " _".repeat(variant.fields.len());
+        if body.contains(&format!("({own}.is{plain} ")) {
+            let end = if other.is_empty() { "" } else { "false" };
+            let _ = writeln!(
+                text,
+                "def {own}.is{plain} : {own} → Bool\n  | .{name}{blanks} => true{other}{end}\n"
+            );
+        }
+        if body.contains(&format!("({own}.get{plain} ")) {
+            let types: Vec<Type> = variant.fields.iter().map(|(_, ty)| ty.clone()).collect();
+            let result = match types.as_slice() {
+                [only] => only.lean(),
+                _ => Type::Tuple(types).lean(),
+            };
+            let names: Vec<String> = (0..variant.fields.len())
+                .map(|at| format!("x{at}"))
+                .collect();
+            let end = if other.is_empty() { "" } else { "default" };
+            let _ = writeln!(
+                text,
+                "def {own}.get{plain} : {own} → {}\n  | .{name} {} => ({}){other}{end}\n",
+                bare(&result),
+                names.join(" "),
+                names.join(", ")
+            );
+        }
+    }
+    text
+}
+
+fn limits(shape: &Shape, own: &str) -> String {
+    let all = |parts: Vec<String>| {
+        if parts.is_empty() {
+            "true".to_string()
+        } else {
+            parts.join(" && ")
+        }
+    };
+    if shape.record {
+        let parts = shape.fields().iter();
+        let parts = parts.filter_map(|(name, ty)| ty.fits(&format!("p.{}", escaped(name)), 0));
+        return format!(
+            "def {own}.fits (p : {own}) : Bool := {}\n\n",
+            all(parts.collect())
+        );
+    }
+    let mut text = format!("def {own}.fits : {own} → Bool\n");
+    for variant in &shape.variants {
+        let names: String = (0..variant.fields.len())
+            .map(|at| format!(" y{at}"))
+            .collect();
+        let parts = variant.fields.iter().enumerate();
+        let parts = parts.filter_map(|(at, (_, ty))| ty.fits(&format!("y{at}"), 0));
+        let _ = writeln!(
+            text,
+            "  | .{}{names} => {}",
+            escaped(&variant.name),
+            all(parts.collect())
+        );
+    }
+    text + "\n"
+}
+
 impl Definition {
     fn input(&self) -> Type {
         match self.parameters.as_slice() {
@@ -138,6 +254,7 @@ pub(super) fn spec(
     namespace: &str,
     code: &str,
     definitions: &[Definition],
+    types: &[(String, Type)],
     numbers: &[i128],
 ) -> Option<String> {
     let (entry, others) = definitions.split_last()?;
@@ -187,6 +304,7 @@ pub(super) fn spec(
         name.trim_matches(['«', '»']),
         bare(&input.lean())
     );
+    let body = shapes(&body, types) + &body;
     let mut text = format!("namespace {namespace}\n\n");
     text += &samples(&input, numbers);
     for (helper, definition) in SHARED {

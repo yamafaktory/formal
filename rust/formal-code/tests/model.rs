@@ -283,3 +283,44 @@ fn a_pattern_is_translated_exactly_or_refused() {
     assert!(text.contains("(-3)"), "{text}");
     assert!(model("a.py", negative, "f", Some("3.9")).is_err());
 }
+
+#[test]
+fn a_structure_is_translated_exactly_or_refused() {
+    let point = "@dataclass\nclass P:\n    x: int\n    y: int = 0\n";
+    let python = |rest: &str| format!("{point}{rest}");
+    let refused = [
+        ("a.py", python("def f(p: P) -> int:\n    q = p\n    q.x = 3\n    return p.x\n")),
+        ("a.py", python("    def __eq__(self, o) -> bool:\n        return True\ndef f(p: P, q: P) -> bool:\n    return p == q\n")),
+        ("a.py", python("def f(p: P) -> int:\n    return p.z\n")),
+        ("a.py", python("P.x = 3\ndef f(p: P) -> int:\n    return p.x\n")),
+        ("a.py", "class P:\n    x: int\ndef f(p: P) -> int:\n    return p.x\n".to_string()),
+        ("a.py", "@dataclass(eq=False)\nclass P:\n    x: int\ndef f(p: P, q: P) -> bool:\n    return p == q\n".to_string()),
+        ("a.py", "@dataclass\nclass P(Q):\n    x: int\ndef f(p: P) -> int:\n    return p.x\n".to_string()),
+        ("a.py", "class C(Enum):\n    A = 1\n    B = 1\ndef f(c: C) -> bool:\n    return c == C.B\n".to_string()),
+        ("a.py", "class C(IntEnum):\n    A = 1\ndef f(c: C) -> bool:\n    return c == C.A\n".to_string()),
+        ("a.rs", "struct P { x: i64 }\nfn f(p: P, q: P) -> bool { p == q }".to_string()),
+        ("a.rs", "struct P { x: i64 }\nimpl P { fn up(&mut self) -> i64 { self.x += 1; self.x } }\nfn f(p: P) -> i64 { let mut p = p; p.up() }".to_string()),
+        ("a.rs", "struct P<T> { x: T }\nfn f(p: P<i64>) -> i64 { p.x }".to_string()),
+        ("a.rs", "union P { x: i64 }\nfn f(p: P) -> i64 { p.x }".to_string()),
+        ("a.rs", "struct P { x: i64 }\nimpl A for P { fn n(&self) -> i64 { 1 } }\nimpl B for P { fn n(&self) -> i64 { 2 } }\nfn f(p: P) -> i64 { p.n() }".to_string()),
+        ("a.go", "package p\ntype P struct { X int }\nfunc f(p *P) int { return p.X }\n".to_string()),
+        ("a.go", "package p\ntype Q struct { X int }\ntype P struct { Q }\nfunc f(p P) int { return p.X }\n".to_string()),
+    ];
+    let wrong: Vec<&String> = refused
+        .iter()
+        .filter(|(file, source)| model(file, source, "f", None).is_ok())
+        .map(|(_, source)| source)
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_method_is_found_by_its_type() {
+    let source = "struct P { x: i64 }\nstruct Q { x: i64 }\nimpl P { fn n(&self) -> i64 { self.x } }\nimpl Q { fn n(&self) -> i64 { -self.x } }\n";
+    assert!(refusal("a.rs", source, "n").contains("P.n, Q.n"));
+    for name in ["P::n", "P.n"] {
+        let text = model("a.rs", source, name, None).expect("a model");
+        assert!(text.contains("structure P where"), "{text}");
+        assert!(!text.contains("structure Q"), "{text}");
+    }
+}

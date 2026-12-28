@@ -3,12 +3,18 @@
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
-  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match")
+  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero")
   (#set! "int" "isize") (#set! "int8" "i8") (#set! "int16" "i16") (#set! "int32" "i32") (#set! "rune" "i32") (#set! "int64" "i64")
   (#set! "uint" "usize") (#set! "uint8" "u8") (#set! "byte" "u8") (#set! "uint16" "u16") (#set! "uint32" "u32") (#set! "uint64" "u64"))
 
 (function_declaration !type_parameters name: (_) @function.name parameters: (_) @function.parameters
   result: (_)? @function.result body: (_) @function.body) @function
+(method_declaration receiver: (_) @function.receiver name: (_) @function.name parameters: (_) @function.parameters
+  result: (_)? @function.result body: (_) @function.body) @function
+(type_spec !type_parameters name: (_) @record.name type: (struct_type (field_declaration_list) @record.body)) @record
+(type_spec !type_parameters name: (_) @alias.name type: (type_identifier) @alias.type) @alias
+(type_alias !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
+(field_declaration name: (_)+ @field.name type: (_) @field.type) @field
 (parameter_declaration name: (identifier)+ @parameter.name type: (_) @parameter.type) @parameter
 (const_spec name: (identifier) @constant.name type: (_)? @constant.type value: (expression_list . (_) @constant.value .)) @constant
 
@@ -23,6 +29,7 @@
 ((type_identifier) @type (#eq? @type "uint32") (#set! is "u32"))
 ((type_identifier) @type (#eq? @type "uint64") (#set! is "u64"))
 ((type_identifier) @type (#eq? @type "bool"))
+(type_identifier) @name
 (slice_type element: (_) @list_type.item) @list_type
 
 (block (statement_list) @group.value) @group
@@ -75,3 +82,14 @@
 (return_statement (expression_list (_) "," (_)) @return.value) @return
 (parameter_list . (parameter_declaration !name type: (_) @group.value) .) @group
 (parameter_list (parameter_declaration !name type: (_) @tuple_type.item) ("," (parameter_declaration !name type: (_) @tuple_type.item))+) @tuple_type
+
+(var_declaration (var_spec . name: (identifier) @let.name . type: (_) @let.type !value)) @let
+(selector_expression operand: (_) @get.value field: (_) @get.name) @get
+(composite_literal type: (type_identifier) @make.type body: (literal_value [(keyed_element) (literal_element)]* @make.entry)) @make
+(keyed_element key: (literal_element (identifier) @entry.name) value: (_) @entry.value) @entry
+(literal_element (_) @group.value) @group
+(call_expression function: (selector_expression operand: (_) @call.receiver field: (_) @call.name) arguments: (_) @call.arguments) @call
+(assignment_statement left: (expression_list . (selector_expression) @assign.place .) operator: "=" right: (expression_list . (_) @assign.value .)) @assign
+(assignment_statement left: (expression_list . (selector_expression) @update.place .) operator: _ @update.operator right: (expression_list . (_) @update.value .)) @update
+((inc_statement (selector_expression) @update.place "++" @_seen) @update (#set! operator "add") (#set! value "1"))
+((dec_statement (selector_expression) @update.place "--" @_seen) @update (#set! operator "subtract") (#set! value "1"))

@@ -325,6 +325,7 @@ impl<'t> Translator<'_, 't> {
                 self.same(node, &subject.ty, &Type::Option(Box::new(item)))?;
                 Ok(Some(format!("(Option.isNone {whole})")))
             }
+            "shape" | "case" => self.shaped(node, form, subject, found),
             "tuple" => {
                 let items: Vec<Node<'t>> = form.all("item").collect();
                 let types: Vec<Type> = items.iter().map(|_| self.types.open()).collect();
@@ -382,7 +383,7 @@ impl<'t> Translator<'_, 't> {
         Ok(self.operate(node, "equal", "none", subject, &value)?.text)
     }
 
-    fn found(
+    pub(super) fn found(
         &self,
         node: Node<'t>,
         name: &'t str,

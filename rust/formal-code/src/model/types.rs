@@ -1,6 +1,17 @@
 //! The types of a function that formal can model, and what it infers of them.
 
-use std::fmt::Write;
+use std::{
+    fmt::Write,
+    rc::Rc,
+};
+
+use super::{
+    lean::{
+        escaped,
+        typed,
+    },
+    shapes::Shape,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Type {
@@ -11,6 +22,7 @@ pub(super) enum Type {
     Option(Box<Type>),
     List(Box<Type>),
     Tuple(Vec<Type>),
+    Shape(Rc<Shape>),
     Open(usize),
 }
 
@@ -141,6 +153,7 @@ impl Type {
                 let parts: Vec<String> = parts.iter().map(Self::lean).collect();
                 format!("({})", parts.join(" × "))
             }
+            Self::Shape(shape) => typed(&shape.name),
         }
     }
 
@@ -160,8 +173,47 @@ impl Type {
                     .collect();
                 (!parts.is_empty()).then(|| parts.join(" && "))
             }
+            Self::Shape(shape) => self
+                .bounded()
+                .then(|| format!("({}.fits {value})", typed(&shape.name))),
             _ => None,
         }
+    }
+
+    pub(super) fn bounded(&self) -> bool {
+        let mut widths = Vec::new();
+        self.widths(&mut widths);
+        widths.into_iter().any(|name| width_of(name).is_some())
+    }
+
+    pub(super) fn equal(&self) -> bool {
+        match self {
+            Self::Option(inner) | Self::List(inner) => inner.equal(),
+            Self::Tuple(parts) => parts.iter().all(Self::equal),
+            Self::Shape(shape) => {
+                shape.equal
+                    && shape
+                        .variants
+                        .iter()
+                        .flat_map(|variant| &variant.fields)
+                        .all(|(_, ty)| ty.equal())
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn zero(&self) -> Option<String> {
+        Some(match self {
+            Self::Int(_) => "0".to_string(),
+            Self::Bool => "false".to_string(),
+            Self::List(_) => "[]".to_string(),
+            Self::Shape(shape) if shape.record => {
+                let fields: Option<Vec<String>> =
+                    shape.fields().iter().map(|(_, ty)| ty.zero()).collect();
+                format!("({}.mk {})", typed(&shape.name), fields?.join(" "))
+            }
+            _ => return None,
+        })
     }
 
     pub(super) fn widths(&self, found: &mut Vec<&'static str>) {
@@ -169,6 +221,11 @@ impl Type {
             Self::Int(name) if !found.contains(name) => found.push(name),
             Self::Option(inner) | Self::List(inner) => inner.widths(found),
             Self::Tuple(parts) => parts.iter().for_each(|part| part.widths(found)),
+            Self::Shape(shape) => shape
+                .variants
+                .iter()
+                .flat_map(|variant| &variant.fields)
+                .for_each(|(_, ty)| ty.widths(found)),
             _ => {}
         }
     }
@@ -188,6 +245,20 @@ impl Type {
                         if at > 0 { ", " } else { "" },
                         part.sample(number)
                     );
+                }
+                text + ")"
+            }
+            Self::Shape(shape) => {
+                let variant = &shape.variants[usize::from(number) % shape.variants.len()];
+                let own = typed(&shape.name);
+                let name = if shape.record {
+                    "mk".to_string()
+                } else {
+                    escaped(&variant.name)
+                };
+                let mut text = format!("({own}.{name}");
+                for (_, ty) in &variant.fields {
+                    let _ = write!(text, " ({})", ty.sample(number));
                 }
                 text + ")"
             }

@@ -1,0 +1,533 @@
+//! The structures and enumerations of the code, and how formal builds, reads and changes them.
+
+use std::rc::Rc;
+
+use tree_sitter::Node;
+
+use super::{
+    lean::{
+        escaped,
+        typed,
+    },
+    syntax::{
+        Form,
+        Syntax,
+    },
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        refusal,
+    },
+    types::Type,
+};
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct Shape {
+    pub(super) name: String,
+    pub(super) record: bool,
+    pub(super) equal: bool,
+    pub(super) variants: Vec<Variant>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct Variant {
+    pub(super) name: String,
+    pub(super) fields: Vec<(String, Type)>,
+}
+
+impl Shape {
+    pub(super) fn fields(&self) -> &[(String, Type)] {
+        match self.variants.as_slice() {
+            [only] if self.record => &only.fields,
+            _ => &[],
+        }
+    }
+
+    fn variant(&self, name: &str) -> Option<&Variant> {
+        self.variants
+            .iter()
+            .find(|variant| !self.record && variant.name == name)
+    }
+}
+
+pub(super) struct Place<'t> {
+    pub(super) name: &'t str,
+    path: Vec<String>,
+    pub(super) value: Value,
+}
+
+impl Place<'_> {
+    pub(super) fn with(&self, root: &str, value: &str) -> String {
+        if self.path.is_empty() {
+            value.to_string()
+        } else {
+            format!("{{ {root} with {} := {value} }}", self.path.join("."))
+        }
+    }
+}
+
+impl<'t> Translator<'_, 't> {
+    fn declaration(&self, name: &str) -> Vec<Node<'t>> {
+        let mut found = Vec::new();
+        for kind in ["record", "choice", "alias"] {
+            self.named(kind, self.syntax.root, name, &mut found);
+        }
+        found
+    }
+
+    pub(super) fn declares(&self, name: &str) -> bool {
+        !self.declaration(name).is_empty()
+    }
+
+    pub(super) fn known(&mut self, node: Node<'t>, name: &str) -> Outcome<Type> {
+        if self.language.setting("self") == Some(name) {
+            let owner = self.frame.owner.clone();
+            return owner.ok_or_else(|| self.unknown(node));
+        }
+        if let Some((_, ty)) = self.shapes.iter().find(|(held, _)| held == name) {
+            return Ok(ty.clone());
+        }
+        let found = self.declaration(name);
+        let [own] = found.as_slice() else {
+            return Err(self.unknown(node));
+        };
+        if self.open.iter().any(|held| held == name) {
+            return Err(refusal(*own, &format!("`{name}` holds itself")));
+        }
+        if own.has_error() {
+            return Err(refusal(*own, &format!("formal cannot parse `{name}`")));
+        }
+        if let Some(why) = self.syntax.altered(name, *own) {
+            return Err(refusal(*own, &why));
+        }
+        let form = self.syntax.form(*own).ok_or_else(|| self.unknown(*own))?;
+        self.open.push(name.to_string());
+        let scope = std::mem::take(&mut self.frame.scope);
+        let ty = match form.kind {
+            "alias" => form
+                .part("type")
+                .ok_or_else(|| self.unknown(*own))
+                .and_then(|ty| self.ty(ty)),
+            _ => self.shape(name, *own, form),
+        };
+        self.frame.scope = scope;
+        self.open.pop();
+        let ty = ty?;
+        self.shapes.push((name.to_string(), ty.clone()));
+        Ok(ty)
+    }
+
+    fn shape(&mut self, name: &str, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {
+        let record = form.kind == "record";
+        let mut variants = Vec::new();
+        let mut values = Vec::new();
+        if record
+            && self.language.setting("record") == Some("marked")
+            && self.syntax.beside(node).next().is_none()
+        {
+            return Err(refusal(node, &format!("`{name}` is not a plain record")));
+        }
+        if record {
+            variants.push(Variant {
+                name: name.to_string(),
+                fields: self.fields(form)?,
+            });
+        } else {
+            for item in form.part("body").map(Syntax::children).unwrap_or_default() {
+                let item = self.syntax.plain(item);
+                let form = self.syntax.form(item).ok_or_else(|| self.unknown(item))?;
+                match form.kind {
+                    "variant" => {
+                        let name = form.part("name").ok_or_else(|| self.unknown(item))?;
+                        if let Some(value) = form.part("value") {
+                            let value = self.syntax.text(value);
+                            if values.contains(&value) {
+                                return Err(refusal(item, "two members share a value"));
+                            }
+                            values.push(value);
+                        }
+                        variants.push(Variant {
+                            name: self.syntax.text(name).to_string(),
+                            fields: self.fields(form)?,
+                        });
+                    }
+                    _ => self.member(item, form)?,
+                }
+            }
+            if variants.is_empty() {
+                return Err(self.unknown(node));
+            }
+        }
+        let equal = match self.language.setting("equality") {
+            Some(word) => self.syntax.beside(node).any(|held| {
+                let text = self.syntax.text(held);
+                text.contains("derive(")
+                    && text
+                        .split(|letter: char| !letter.is_alphanumeric())
+                        .any(|held| held == word)
+            }),
+            None => true,
+        };
+        Ok(Type::Shape(Rc::new(Shape {
+            name: name.to_string(),
+            record,
+            equal,
+            variants,
+        })))
+    }
+
+    fn member(&self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
+        match form.kind {
+            "skip" => Ok(()),
+            "function" => {
+                let name = form.part("name").map(|name| self.syntax.text(name));
+                match name {
+                    Some(name) if !name.starts_with("__") => Ok(()),
+                    _ => Err(self.unknown(node)),
+                }
+            }
+            _ => Err(self.unknown(node)),
+        }
+    }
+
+    fn fields(&mut self, form: &Form<'t>) -> Outcome<Vec<(String, Type)>> {
+        let mut fields = Vec::new();
+        for (at, item) in form.all("item").enumerate() {
+            fields.push((format!("x{at}"), self.ty(item)?));
+        }
+        for item in form.part("body").map(Syntax::children).unwrap_or_default() {
+            let item = self.syntax.plain(item);
+            let form = self.syntax.form(item).ok_or_else(|| self.unknown(item))?;
+            if form.kind != "field" {
+                self.member(item, form)?;
+                continue;
+            }
+            let ty = self.ty(form.part("type").ok_or_else(|| self.unknown(item))?)?;
+            let names: Vec<Node<'t>> = form.all("name").collect();
+            if names.is_empty() {
+                return Err(self.unknown(item));
+            }
+            for name in names {
+                fields.push((self.syntax.text(name).to_string(), ty.clone()));
+            }
+        }
+        Ok(fields)
+    }
+
+    pub(super) fn owner(&self, function: Node<'t>) -> Option<Node<'t>> {
+        let receiver = self
+            .syntax
+            .form(function)
+            .and_then(|form| form.part("receiver"));
+        if let Some(receiver) = receiver {
+            return Syntax::children(receiver)
+                .first()
+                .and_then(|child| self.syntax.form(*child))
+                .and_then(|form| form.part("type"));
+        }
+        let mut above = function.parent();
+        while let Some(node) = above {
+            if let Some(form) = self.syntax.form(node)
+                && matches!(form.kind, "owner" | "record" | "choice")
+            {
+                return form.part("name");
+            }
+            above = node.parent();
+        }
+        None
+    }
+
+    pub(super) fn owned(&self, owner: Option<&str>, name: &str) -> Vec<Node<'t>> {
+        self.functions(name)
+            .into_iter()
+            .filter(|node| self.owner(*node).map(|held| self.syntax.text(held)) == owner)
+            .collect()
+    }
+
+    pub(super) fn equal(&mut self, node: Node<'t>, ty: &Type) -> Outcome<()> {
+        match self.types.settled(ty, self.integer) {
+            Some(ty) if !ty.equal() => Err(refusal(
+                node,
+                &format!(
+                    "the code decides itself when two values of {} are equal",
+                    ty.lean()
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn get(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let (Some(from), Some(name)) = (form.part("value"), form.part("name")) else {
+            return Err(self.unknown(node));
+        };
+        let name = self.syntax.text(name);
+        let held = self.syntax.text(from);
+        if self
+            .syntax
+            .form(from)
+            .is_some_and(|form| form.kind == "name")
+            && self.find(held).is_none()
+            && !self.frame.locals.contains(&held)
+            && self.declares(held)
+        {
+            return self.build(node, held, Some(name), &[]);
+        }
+        let value = self.value(from)?;
+        self.field(node, &value, name)
+    }
+
+    fn field(&mut self, node: Node<'t>, value: &Value, name: &str) -> Outcome<Value> {
+        let head = self.types.head(&value.ty);
+        if let Type::Shape(shape) = &head
+            && let Some((name, ty)) = shape.fields().iter().find(|(held, _)| held == name)
+        {
+            return Ok(Value {
+                text: format!("{}.{}", value.text, escaped(name)),
+                ty: ty.clone(),
+            });
+        }
+        Err(refusal(
+            node,
+            &format!("formal does not know the field `{name}` here"),
+        ))
+    }
+
+    pub(super) fn at(&mut self, node: Node<'t>, value: &Value, at: usize) -> Outcome<Value> {
+        self.field(node, value, &format!("x{at}"))
+    }
+
+    pub(super) fn made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let ty = form.part("type").ok_or_else(|| self.unknown(node))?;
+        let entries: Vec<Node<'t>> = form.all("entry").collect();
+        let (name, variant) = match self.syntax.form(ty) {
+            Some(form) if form.kind == "case" => {
+                let (Some(ty), Some(name)) = (form.part("type"), form.part("name")) else {
+                    return Err(self.unknown(node));
+                };
+                (self.syntax.text(ty), Some(self.syntax.text(name)))
+            }
+            _ => (self.syntax.text(ty), None),
+        };
+        if let Some(base) = form.part("base") {
+            let base = self.value(base)?;
+            let ty = self.known(node, name)?;
+            self.same(node, &base.ty, &ty)?;
+            let base = self.held(base);
+            let mut texts = Vec::new();
+            for (name, value) in self.entries(&entries)? {
+                let name = name.ok_or_else(|| self.unknown(node))?;
+                let held = self.field(node, &base, &name)?;
+                self.same(node, &held.ty, &value.ty)?;
+                texts.push(format!("{} := {}", escaped(&name), value.text));
+            }
+            return Ok(Value {
+                text: format!("{{ {} with {} }}", base.text, texts.join(", ")),
+                ty,
+            });
+        }
+        self.build(node, name, variant, &entries)
+    }
+
+    fn entries(&mut self, nodes: &[Node<'t>]) -> Outcome<Vec<(Option<String>, Value)>> {
+        let mut names = Vec::new();
+        let mut parts = Vec::new();
+        for node in nodes {
+            match self.syntax.form(*node) {
+                Some(form) if form.kind == "entry" => {
+                    let name = form.part("name");
+                    let value = form.part("value").or(name);
+                    names.push(name.map(|name| self.syntax.text(name).to_string()));
+                    parts.push(value.ok_or_else(|| self.unknown(*node))?);
+                }
+                _ => {
+                    names.push(None);
+                    parts.push(*node);
+                }
+            }
+        }
+        Ok(names.into_iter().zip(self.values(&parts)?).collect())
+    }
+
+    pub(super) fn build(
+        &mut self,
+        node: Node<'t>,
+        name: &str,
+        variant: Option<&str>,
+        entries: &[Node<'t>],
+    ) -> Outcome<Value> {
+        let ty = self.known(node, name)?;
+        let Type::Shape(shape) = &ty else {
+            return Err(self.unknown(node));
+        };
+        let shape = Rc::clone(shape);
+        let fields = match variant {
+            Some(variant) => shape.variant(variant).map(|held| held.fields.as_slice()),
+            None => shape.record.then(|| shape.fields()),
+        };
+        let fields = fields.ok_or_else(|| self.unknown(node))?;
+        let mut given: Vec<Option<Value>> = fields.iter().map(|_| None).collect();
+        for (at, (name, value)) in self.entries(entries)?.into_iter().enumerate() {
+            let at = match name {
+                Some(name) => fields.iter().position(|(held, _)| *held == name),
+                None => Some(at),
+            };
+            let Some(at) = at.filter(|at| given.get(*at).is_some_and(Option::is_none)) else {
+                return Err(self.unknown(node));
+            };
+            self.same(node, &value.ty, &fields[at].1)?;
+            given[at] = Some(value);
+        }
+        let mut texts = Vec::new();
+        for (value, (_, ty)) in given.into_iter().zip(fields) {
+            let value = match value {
+                Some(value) => value.text,
+                None if self.language.setting("missing") == Some("zero") => ty
+                    .zero()
+                    .ok_or_else(|| refusal(node, "formal does not know a value left out here"))?,
+                None => return Err(refusal(node, "a value is left out here")),
+            };
+            texts.push(value);
+        }
+        let own = typed(&shape.name);
+        let text = match variant {
+            Some(variant) if texts.is_empty() => format!("{own}.{}", escaped(variant)),
+            Some(variant) => format!("({own}.{} {})", escaped(variant), texts.join(" ")),
+            None => {
+                let texts: Vec<String> = fields
+                    .iter()
+                    .zip(texts)
+                    .map(|((name, _), text)| format!("{} := {text}", escaped(name)))
+                    .collect();
+                format!("({{ {} }} : {own})", texts.join(", "))
+            }
+        };
+        Ok(Value { text, ty })
+    }
+
+    pub(super) fn place(&mut self, node: Node<'t>) -> Outcome<Place<'t>> {
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
+        if form.kind == "name" {
+            let name = self.syntax.text(node);
+            return Ok(Place {
+                name,
+                path: Vec::new(),
+                value: self.variable(node, name)?,
+            });
+        }
+        let at = form
+            .part("at")
+            .map(|at| format!("x{}", self.syntax.text(at)));
+        let name = form
+            .part("name")
+            .map(|name| self.syntax.text(name).to_string())
+            .or(at);
+        let (Some(from), Some(name)) = (form.part("value"), name) else {
+            return Err(self.unknown(node));
+        };
+        if !matches!(form.kind, "get" | "part") {
+            return Err(self.unknown(node));
+        }
+        if self.language.setting("objects") == Some("shared") {
+            return Err(refusal(
+                node,
+                "other names can hold the object that this line changes",
+            ));
+        }
+        let mut place = self.place(from)?;
+        place.value = self.field(node, &place.value, &name)?;
+        place.path.push(escaped(&name));
+        Ok(place)
+    }
+
+    pub(super) fn shaped(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        subject: &Value,
+        found: &mut Vec<(&'t str, Value)>,
+    ) -> Outcome<Option<String>> {
+        let ty = if form.kind == "case" {
+            node
+        } else {
+            form.part("type").ok_or_else(|| self.unknown(node))?
+        };
+        let (name, variant) = match self.syntax.form(ty) {
+            Some(form) if form.kind == "case" => {
+                let (Some(ty), Some(name)) = (form.part("type"), form.part("name")) else {
+                    return Err(self.unknown(node));
+                };
+                (self.syntax.text(ty), Some(self.syntax.text(name)))
+            }
+            _ => (self.syntax.text(ty), None),
+        };
+        let ty = self.known(node, name)?;
+        self.same(node, &subject.ty, &ty)?;
+        let Type::Shape(shape) = &ty else {
+            return Err(self.unknown(node));
+        };
+        let shape = Rc::clone(shape);
+        let own = typed(&shape.name);
+        let (fields, whole, test) = match variant {
+            None if shape.record => (shape.fields(), subject.text.clone(), None),
+            Some(variant) => {
+                let held = shape.variant(variant).ok_or_else(|| self.unknown(node))?;
+                (
+                    held.fields.as_slice(),
+                    format!("({own}.get{variant} {})", subject.text),
+                    Some(format!("({own}.is{variant} {})", subject.text)),
+                )
+            }
+            None => return Err(self.unknown(node)),
+        };
+        let mut tests: Vec<String> = test.into_iter().collect();
+        let mut items: Vec<Node<'t>> = form.all("item").collect();
+        let open = items.last().is_some_and(|last| {
+            self.syntax
+                .form(*last)
+                .is_some_and(|form| form.kind == "rest")
+        });
+        if open {
+            items.pop();
+        }
+        let positional = form.kind != "case" && form.part("entry").is_none();
+        if positional && !open && form.part("rest").is_none() && items.len() != fields.len() {
+            return Err(self.unknown(node));
+        }
+        let mut parts = Vec::new();
+        for (at, item) in items.into_iter().enumerate() {
+            parts.push((at, Some(item), None));
+        }
+        for entry in form.all("entry") {
+            let entry = self.syntax.plain(entry);
+            let form = self.syntax.form(entry).ok_or_else(|| self.unknown(entry))?;
+            let name = form.part("name").map(|name| self.syntax.text(name));
+            let name = name.ok_or_else(|| self.unknown(entry))?;
+            let at = fields
+                .iter()
+                .position(|(held, _)| held == name)
+                .ok_or_else(|| self.unknown(entry))?;
+            parts.push((at, form.part("value"), Some(name)));
+        }
+        for (at, inner, name) in parts {
+            let (field, ty) = fields.get(at).ok_or_else(|| self.unknown(node))?;
+            let text = if shape.record {
+                format!("{whole}.{}", escaped(field))
+            } else {
+                super::types::projection(&whole, at, fields.len())
+            };
+            let value = Value {
+                text,
+                ty: ty.clone(),
+            };
+            match (inner, name) {
+                (Some(inner), _) => tests.extend(self.pattern(inner, &value, found)?),
+                (None, Some(name)) => self.found(node, name, &value, found)?,
+                (None, None) => return Err(self.unknown(node)),
+            }
+        }
+        Ok((!tests.is_empty()).then(|| format!("({})", tests.join(" && "))))
+    }
+}
