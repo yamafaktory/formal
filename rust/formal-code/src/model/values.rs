@@ -851,6 +851,9 @@ impl<'t> Translator<'_, 't> {
             let values = self.values(arguments)?;
             return self.library(node, &key, &values, arguments);
         }
+        if let Some(value) = self.looped(node, receiver, name, arguments)? {
+            return Ok(Some(value));
+        }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let open = self.open.len();
         let value = match self.value(receiver) {

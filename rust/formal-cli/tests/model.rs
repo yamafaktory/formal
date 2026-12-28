@@ -900,6 +900,39 @@ fn taken_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
+fn stepped_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "both_sums" => {
+            let (items, other) = (octets(&x[0]), octets(&x[1]));
+            Box::new(move || json!(reached::both_sums(&items, &other)))
+        }
+        "numbered_large" => {
+            let (items, n) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(reached::numbered_large(&items, n)))
+        }
+        "first_met" => {
+            let (items, n) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(reached::first_met(&items, n)))
+        }
+        "has_twice" => {
+            let items = octets(x);
+            Box::new(move || json!(reached::has_twice(&items)))
+        }
+        "rising" => {
+            let items = octets(x);
+            Box::new(move || {
+                let (held, last, counted) = reached::rising(&items);
+                json!([held, [last, counted]])
+            })
+        }
+        "shared_out" => {
+            let items = octets(x);
+            Box::new(move || in_list(|| json!(reached::shared_out(&items))))
+        }
+        _ => return None,
+    })
+}
+
 fn reached_run(function: &str, x: &Value) -> Option<Run> {
     Some(match function {
         "first_large" => {
@@ -943,7 +976,8 @@ fn reached_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 17] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 18] = [
+    stepped_run,
     reached_run,
     taken_run,
     letters_run,

@@ -385,7 +385,7 @@ impl<'t> Translator<'_, 't> {
         Ok(Closure { text, stops })
     }
 
-    fn changed_inside(&self, node: Node<'t>, body: Node<'t>) -> Outcome<Vec<&'t str>> {
+    pub(super) fn changed_inside(&self, node: Node<'t>, body: Node<'t>) -> Outcome<Vec<&'t str>> {
         let mut changed = Vec::new();
         self.syntax.within(body, &mut |form| {
             changed.extend(self.assigned(form));
@@ -401,6 +401,14 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn runs_whole(&self, node: Node<'t>) -> bool {
+        self.runs_whole_but(node, None)
+    }
+
+    pub(super) fn runs_forward(&self, node: Node<'t>) -> bool {
+        self.runs_whole_but(node, Some("rev"))
+    }
+
+    fn runs_whole_but(&self, node: Node<'t>, turn: Option<&str>) -> bool {
         let lazy = &self.syntax.language.lazy;
         let mut below = node;
         while let Some(above) = below.parent() {
@@ -420,7 +428,7 @@ impl<'t> Translator<'_, 't> {
                     if is(&lazy.whole) {
                         return true;
                     }
-                    if !is(&lazy.later) {
+                    if !is(&lazy.later) || (turn.is_some() && turn == name) {
                         return false;
                     }
                 }

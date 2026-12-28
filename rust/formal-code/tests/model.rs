@@ -1120,11 +1120,11 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
             moved,
         ),
         (
-            "fn f(v: &[i64]) -> usize { let mut c = 0; v.iter().filter(|n| { c += 1; **n > c }).count() }",
+            "fn f(v: &[i64]) -> usize { let mut c = 0; v.iter().filter(|n| { c += 1; **n > c }).rev().count() }",
             around,
         ),
         (
-            "fn f(v: &[i64]) -> i64 { let mut c = 0; v.iter().map(|n| { up(&mut c); *n }).count(); c }\nfn up(n: &mut i64) { *n = 1; }",
+            "fn f(v: &[i64]) -> Vec<(usize, i64)> { let mut c = 0; v.iter().map(|n| { c += 1; *n / c }).enumerate().rev().collect() }",
             around,
         ),
         (
@@ -2322,7 +2322,9 @@ fn a_lazy_chain_that_formal_cannot_follow_is_refused() {
     for source in [
         "fn f(x: &[u8]) -> Option<(usize, u8)> { x.iter().map(|i| 9 / i).enumerate().find(|(_, i)| *i > 2) }",
         "fn f(x: &[u8]) -> Option<usize> { x.iter().map(|i| 9 / i).position(|i| i > 2) }",
-        "fn f(x: &[u8]) -> Option<u8> { let mut n = 0; x.iter().map(|i| { n += 1; i / n }).find(|i| *i > 2) }",
+        "fn f(x: &[u8]) -> Option<usize> { let mut n = 0; x.iter().map(|i| { n += 1; i / n }).position(|i| i > 2) }",
+        "fn f(x: &[u8]) -> bool { let mut n = 0; x.iter().any(|i| { n += 1; if n > 3 { return true; } *i > 2 }) }",
+        "fn f(x: Vec<u8>) -> usize { let mut x = x; x.iter().for_each(|i| x.push(*i)); x.len() }",
         "fn f(x: &[u8]) -> Option<u8> { let mut it = x.iter().map(|i| 9 / i); it.next(); it.next() }",
         "enum E { A, B }\nfn f(x: Option<E>) -> E { x.unwrap_or_default() }",
     ] {

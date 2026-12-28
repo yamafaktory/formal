@@ -811,3 +811,27 @@ function = "flattened"
 [[case]]
 file = "reached/code.rs"
 function = "defaults"
+
+[[case]]
+file = "reached/code.rs"
+function = "both_sums"
+
+[[case]]
+file = "reached/code.rs"
+function = "numbered_large"
+
+[[case]]
+file = "reached/code.rs"
+function = "first_met"
+
+[[case]]
+file = "reached/code.rs"
+function = "has_twice"
+
+[[case]]
+file = "reached/code.rs"
+function = "rising"
+
+[[case]]
+file = "reached/code.rs"
+function = "shared_out"

@@ -108,4 +108,191 @@ impl<'t> Translator<'_, 't> {
         let ty = self.lean_type(item);
         Ok((format!("(fun ({one} : {ty}) => {text})"), next))
     }
+
+    fn changes_around(&self, step: Node<'t>) -> bool {
+        let body = self.syntax.form(self.syntax.plain(step));
+        let body = body.and_then(|form| form.part("body"));
+        body.is_some_and(|body| self.changed_inside(step, body).is_err())
+    }
+
+    pub(super) fn looped(
+        &mut self,
+        node: Node<'t>,
+        receiver: Node<'t>,
+        name: &str,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Option<Value>> {
+        let builds = matches!(name, "map" | "filter" | "filter_map");
+        if !self.checked() || !(builds || reaches(name) || name == "for_each") {
+            return Ok(None);
+        }
+        let mut steps: Vec<(&str, Node<'t>)> = match arguments {
+            [] if name == "next" => Vec::new(),
+            [only] if name != "next" && self.is_closure(*only) => vec![(name, *only)],
+            _ => return Ok(None),
+        };
+        let mut base = self.syntax.plain(receiver);
+        while let Some((held, step, before)) = self.step_of(base) {
+            steps.push((held, step));
+            base = self.syntax.plain(before);
+        }
+        let changing = steps.iter().any(|(_, step)| self.changes_around(*step));
+        if !(changing || name == "for_each") || (builds && !self.runs_forward(node)) {
+            return Ok(None);
+        }
+        let mut hidden = false;
+        self.syntax.within(base, &mut |form| {
+            let body = form.part("body").filter(|_| form.kind == "closure");
+            hidden |= body.is_some_and(|body| self.changed_inside(node, body).is_err());
+        });
+        let mut walked = Vec::new();
+        self.leaves(base, &mut walked);
+        for (_, step) in &steps {
+            self.syntax.within(*step, &mut |form| {
+                hidden |= matches!(form.kind, "return" | "attempt");
+                let mut changed = self.assigned(form);
+                changed.extend(self.lends(form));
+                hidden |= changed.iter().any(|name| walked.contains(name));
+            });
+        }
+        if hidden {
+            return Ok(None);
+        }
+        let base = self.value(base)?;
+        let base = self.unrolled(base);
+        let Type::List(item) = self.types.head(&base.ty) else {
+            return Ok(None);
+        };
+        steps.reverse();
+        self.in_a_loop(node, name, &base.text, *item, &steps)
+            .map(Some)
+    }
+
+    fn in_a_loop(
+        &mut self,
+        node: Node<'t>,
+        name: &str,
+        base: &str,
+        item: Type,
+        steps: &[(&str, Node<'t>)],
+    ) -> Outcome<Value> {
+        let answer = self.types.open();
+        let (start, ty) = match name {
+            "for_each" => ("()", Type::Unit),
+            "any" => ("false", Type::Bool),
+            "all" => ("true", Type::Bool),
+            "map" | "filter" | "filter_map" => ("[]", Type::List(Box::new(answer.clone()))),
+            _ => ("none", Type::Option(Box::new(answer.clone()))),
+        };
+        let (out, held) = (self.fresh(), self.fresh());
+        let kind = self.lean_type(&ty);
+        if name != "for_each" {
+            self.line(format!("let mut {out} : {kind} := {start}"));
+        }
+        self.line(format!("for {held} in {base} do"));
+        self.frame.depth += 1;
+        self.frame.loops += 1;
+        self.frame.labels.push(None);
+        let switched = std::mem::take(&mut self.frame.switched);
+        let mut value = Value {
+            text: held,
+            ty: item,
+        };
+        for (step, closure) in steps {
+            value = self.staged(*closure, step, value)?;
+        }
+        if name != "for_each" && !matches!(name, "any" | "all") {
+            self.same(node, &value.ty, &answer)?;
+        }
+        match name {
+            "for_each" => {}
+            "any" => self.stops_with(&format!("{out} := true")),
+            "all" => self.stops_with(&format!("{out} := false")),
+            "map" | "filter" | "filter_map" => {
+                self.line(format!("{out} := ({out} ++ [{}])", value.text));
+            }
+            _ => self.stops_with(&format!("{out} := (some {})", value.text)),
+        }
+        self.close(None, false);
+        self.frame.switched = switched;
+        self.frame.labels.pop();
+        self.frame.loops -= 1;
+        self.frame.depth -= 1;
+        let text = if name == "for_each" { "()" } else { &out };
+        Ok(Value {
+            text: text.to_string(),
+            ty,
+        })
+    }
+
+    fn stops_with(&mut self, line: &str) {
+        self.line(line.to_string());
+        self.line("break".to_string());
+    }
+
+    fn passes_over(&mut self, test: &str) {
+        self.line(format!("if {test} then"));
+        self.frame.depth += 1;
+        self.line("continue".to_string());
+        self.frame.depth -= 1;
+    }
+
+    fn staged(&mut self, node: Node<'t>, name: &str, item: Value) -> Outcome<Value> {
+        let closure = self.syntax.plain(node);
+        let form = self.syntax.form(closure);
+        let form = form.filter(|form| form.kind == "closure");
+        let form = form.ok_or_else(|| self.unknown(node))?;
+        let body = form.part("body").ok_or_else(|| self.unknown(node))?;
+        let parameters = form
+            .part("parameters")
+            .map_or_else(Vec::new, Syntax::children);
+        let ([parameter], None) = (parameters.as_slice(), form.part("result")) else {
+            return Err(self.unknown(node));
+        };
+        let mut pattern = *parameter;
+        if let Some(held) = self.syntax.form(pattern)
+            && held.kind == "parameter"
+        {
+            let inner = held.part("name").or(held.part("pattern"));
+            let (Some(inner), Some(ty)) = (inner, held.part("type")) else {
+                return Err(self.unknown(node));
+            };
+            let ty = self.ty(ty)?;
+            self.same(node, &item.ty, &ty)?;
+            pattern = inner;
+        }
+        if !self.mutable(pattern).is_empty() {
+            return Err(self.unknown(node));
+        }
+        let kept = self.frame.scope.len();
+        self.unpack(node, pattern, item.clone(), None)?;
+        let wanted = name != "for_each";
+        let value = self.inside(body, wanted)?;
+        let answer = match value {
+            Some(value) if value.ty == Type::Never => return Err(self.unknown(node)),
+            Some(value) => value,
+            None if wanted => return Err(self.unknown(node)),
+            None => super::translate::unit(),
+        };
+        let answer = if wanted { self.fixed(&answer) } else { answer };
+        self.frame.scope.truncate(kept);
+        Ok(match name {
+            "filter" | "find" | "any" | "all" => {
+                self.same(node, &answer.ty, &Type::Bool)?;
+                let sign = if name == "all" { "" } else { "!" };
+                self.passes_over(&format!("({sign}{})", answer.text));
+                item
+            }
+            "filter_map" | "find_map" => {
+                let inner = self.types.open();
+                self.same(node, &answer.ty, &Type::Option(Box::new(inner.clone())))?;
+                self.passes_over(&format!("(Option.isNone {})", answer.text));
+                Value {
+                    text: format!("(Option.getD {} default)", answer.text),
+                    ty: inner,
+                }
+            }
+            _ => answer,
+        })
+    }
 }
