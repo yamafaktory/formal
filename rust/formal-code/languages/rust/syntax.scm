@@ -56,10 +56,10 @@
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MAX") (#set! is "high"))
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MIN") (#set! is "low"))
 
-((call_expression function: (field_expression value: (_) @length.value field: (_) @_name) arguments: (arguments . "(" . ")" .)) @length (#eq? @_name "len"))
-((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .)) @group (#any-of? @_name "iter" "copied" "clone"))
+((call_expression function: (field_expression value: (_) @length.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @length (#eq? @_name "len"))
+((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @group (#any-of? @_name "iter" "copied" "clone"))
 ((call_expression function: (field_expression value: (_) @unwrap.value field: (_) @_name) arguments: (_) @_seen) @unwrap (#any-of? @_name "unwrap" "expect"))
-((call_expression function: (field_expression value: (_) @absolute.value field: (_) @_name) arguments: (arguments . "(" . ")" .)) @absolute (#eq? @_name "abs"))
+((call_expression function: (field_expression value: (_) @absolute.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @absolute (#eq? @_name "abs"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "min") (#set! operator "min"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "max") (#set! operator "max"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "wrapping_add") (#set! operator "add") (#set! overflow "wrap"))

@@ -85,7 +85,10 @@ impl<'s, 't> Translator<'s, 't> {
             return Err(Refusal {
                 line: None,
                 what: match functions.len() {
-                    0 => format!("{file} has no plain function `{name}`"),
+                    0 => self.absent(self.syntax.root, name).map_or_else(
+                        || format!("{file} has no function `{name}`"),
+                        |why| format!("formal cannot translate `{name}`: {why}"),
+                    ),
                     many => format!("{file} has {many} functions named `{name}`"),
                 },
             });
@@ -133,6 +136,21 @@ impl<'s, 't> Translator<'s, 't> {
         for child in Syntax::children(node) {
             self.named(kind, child, name, found);
         }
+    }
+
+    fn absent(&self, node: Node<'t>, name: &str) -> Option<String> {
+        let named = |part: &str| {
+            node.child_by_field_name(part)
+                .is_some_and(|held| self.syntax.text(held) == name)
+        };
+        if named("name") && node.child_by_field_name("body").is_some() {
+            return Some(self.syntax.reason_within(node).unwrap_or_else(|| {
+                "formal does not translate this kind of function yet".to_string()
+            }));
+        }
+        Syntax::children(node)
+            .into_iter()
+            .find_map(|child| self.absent(child, name))
     }
 
     fn name_of(&self, node: Node<'t>) -> Outcome<Node<'t>> {
@@ -678,9 +696,9 @@ impl<'s, 't> Translator<'s, 't> {
         };
         let name = self.syntax.text(name);
         let (items, ty) = match (form.part("from"), form.part("to"), form.part("value")) {
-            (Some(from), Some(to), _) => {
+            (from, Some(to), _) => {
                 self.steady(node, name, to, body)?;
-                self.range(node, Some(from), to)?
+                self.range(node, from, to)?
             }
             (_, _, Some(value)) => {
                 let value = self.syntax.plain(value);

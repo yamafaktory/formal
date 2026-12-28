@@ -118,6 +118,8 @@ mod tests {
                 .refused
                 .values()
                 .flatten()
+                .chain(&language.outside)
+                .chain(&language.later)
                 .map(String::as_str)
                 .collect();
             let (named, words) = kinds(grammar);

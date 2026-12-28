@@ -119,6 +119,18 @@ impl<'t> Syntax<'t> {
         })
     }
 
+    pub(super) fn reason_within(&self, node: Node<'t>) -> Option<String> {
+        let mut cursor = node.walk();
+        node.children(&mut cursor)
+            .filter(|child| node.child_by_field_name("body") != Some(*child))
+            .find_map(|child| {
+                self.language
+                    .reason(child.kind())
+                    .or_else(|| self.reason(child))
+                    .map(str::to_string)
+            })
+    }
+
     pub(super) fn text(&self, node: Node<'t>) -> &'t str {
         self.source.get(node.byte_range()).unwrap_or_default()
     }
