@@ -1,0 +1,50 @@
+((module) @language
+  (#set! overflow "none") (#set! integer "int") (#set! index "end") (#set! scope "function")
+  (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
+  (#set! "//" "divide.floor") (#set! "%" "remainder.floor")
+  (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
+  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "and" "and") (#set! "or" "or"))
+
+(function_definition !type_parameters name: (_) @function.name parameters: (_) @function.parameters
+  return_type: (_)? @function.result body: (_) @function.body) @function
+(typed_parameter . (identifier) @parameter.name type: (_) @parameter.type) @parameter
+(module (expression_statement (assignment left: (identifier) @constant.name type: (_)? @constant.type right: (_) @constant.value) @constant))
+
+((type (identifier) @_name) @type (#any-of? @_name "int" "bool"))
+((type (none)) @type (#set! is "unit"))
+((type (generic_type (identifier) @_name (type_parameter . (_) @list_type.item .))) @list_type (#any-of? @_name "list" "List" "Sequence"))
+
+(expression_statement (string)) @skip
+(pass_statement) @skip
+(expression_statement (_) @group.value) @group
+(block) @block
+(assignment left: (identifier) @assign.name type: (_)? @assign.type right: (_) @assign.value) @assign
+(augmented_assignment left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
+(if_statement condition: (_) @if.condition consequence: (_) @if.then alternative: (_)* @if.else) @if
+(elif_clause condition: (_) @elif.condition consequence: (_) @elif.then) @elif
+(else_clause body: (_) @group.value) @group
+(conditional_expression . (_) @if.then . (_) @if.condition . (_) @if.else .) @if
+(return_statement (_)? @return.value) @return
+(for_statement left: (identifier) @each.name right: (_) @each.value body: (_) @each.body !alternative) @each
+((call function: (identifier) @range.builtin arguments: (argument_list . (_) @range.to .)) @range (#eq? @range.builtin "range"))
+((call function: (identifier) @range.builtin arguments: (argument_list . (_) @range.from . (_) @range.to .)) @range (#eq? @range.builtin "range"))
+(break_statement) @break
+(continue_statement) @continue
+(raise_statement) @stop
+
+(parenthesized_expression (_) @group.value) @group
+(unary_operator operator: "-" argument: (_) @negate.value) @negate
+(not_operator argument: (_) @not.value) @not
+(binary_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
+(boolean_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
+(comparison_operator . (_) @binary.left . operators: _ @binary.operator . (_) @binary.right .) @binary
+(subscript value: (_) @item.value subscript: (_) @item.at) @item
+(identifier) @name
+(integer) @number
+(true) @true
+(false) @false
+((call function: (identifier) @length.builtin arguments: (argument_list . (_) @length.value .)) @length (#eq? @length.builtin "len"))
+((call function: (identifier) @absolute.builtin arguments: (argument_list . (_) @absolute.value .)) @absolute (#eq? @absolute.builtin "abs"))
+((call function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "min") (#set! operator "min"))
+((call function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "max") (#set! operator "max"))
+(call function: (identifier) @call.name arguments: (_) @call.arguments) @call

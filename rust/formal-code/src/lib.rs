@@ -1,6 +1,8 @@
 //! What formal reads from the code a spec describes: its functions, the uses between them and
 //! their constants, through the tree-sitter grammar of the language.
 
+pub mod model;
+
 use std::{
     collections::BTreeSet,
     ops::Range,

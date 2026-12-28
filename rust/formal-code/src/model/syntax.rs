@@ -1,0 +1,122 @@
+//! The forms of a file, as the query of its language names them.
+
+use std::collections::HashMap;
+
+use streaming_iterator::StreamingIterator;
+use tree_sitter::{
+    Node,
+    Query,
+    QueryCursor,
+    Tree,
+};
+
+pub(super) struct Form<'t> {
+    pub(super) kind: &'static str,
+    parts: Vec<(&'static str, Node<'t>)>,
+    settings: Vec<(&'static str, &'static str)>,
+    pattern: usize,
+}
+
+impl<'t> Form<'t> {
+    pub(super) fn part(&self, name: &str) -> Option<Node<'t>> {
+        self.all(name).next()
+    }
+
+    pub(super) fn all(&self, name: &str) -> impl Iterator<Item = Node<'t>> {
+        self.parts
+            .iter()
+            .filter(move |(part, _)| *part == name)
+            .map(|(_, node)| *node)
+    }
+
+    pub(super) fn setting(&self, name: &str) -> Option<&'static str> {
+        self.settings
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| *value)
+    }
+}
+
+pub(super) struct Syntax<'t> {
+    forms: HashMap<usize, Form<'t>>,
+    source: &'t str,
+    pub(super) root: Node<'t>,
+}
+
+impl<'t> Syntax<'t> {
+    pub(super) fn read(tree: &'t Tree, query: &'static Query, source: &'t str) -> Self {
+        let names = query.capture_names();
+        let mut forms: HashMap<usize, Form<'t>> = HashMap::new();
+        let mut cursor = QueryCursor::new();
+        let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
+        while let Some(found) = matches.next() {
+            let mut whole = None;
+            let mut parts = Vec::new();
+            for capture in found.captures {
+                let name = names[capture.index as usize];
+                if let Some((_, part)) = name.split_once('.') {
+                    parts.push((part, capture.node));
+                } else if !name.starts_with('_') {
+                    whole = Some((name, capture.node));
+                }
+            }
+            let Some((kind, node)) = whole else { continue };
+            let form = Form {
+                kind,
+                parts,
+                settings: query
+                    .property_settings(found.pattern_index)
+                    .iter()
+                    .filter_map(|set| Some((&*set.key, set.value.as_deref()?)))
+                    .collect(),
+                pattern: found.pattern_index,
+            };
+            let better = forms.get(&node.id()).is_none_or(|held| {
+                (form.pattern, held.parts.len()) < (held.pattern, form.parts.len())
+            });
+            if better {
+                forms.insert(node.id(), form);
+            }
+        }
+        Self {
+            forms,
+            source,
+            root: tree.root_node(),
+        }
+    }
+
+    pub(super) fn form(&self, node: Node<'t>) -> Option<&Form<'t>> {
+        self.forms.get(&node.id())
+    }
+
+    pub(super) fn text(&self, node: Node<'t>) -> &'t str {
+        self.source.get(node.byte_range()).unwrap_or_default()
+    }
+
+    pub(super) fn plain(&self, node: Node<'t>) -> Node<'t> {
+        let mut node = node;
+        while let Some(form) = self.form(node) {
+            match form.part("value") {
+                Some(inner) if form.kind == "group" => node = inner,
+                _ => break,
+            }
+        }
+        node
+    }
+
+    pub(super) fn children(node: Node<'t>) -> Vec<Node<'t>> {
+        let mut cursor = node.walk();
+        node.named_children(&mut cursor)
+            .filter(|child| !child.is_extra())
+            .collect()
+    }
+
+    pub(super) fn within(&self, node: Node<'t>, visit: &mut impl FnMut(&Form<'t>)) {
+        if let Some(form) = self.form(node) {
+            visit(form);
+        }
+        for child in Self::children(node) {
+            self.within(child, visit);
+        }
+    }
+}
