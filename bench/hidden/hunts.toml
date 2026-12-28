@@ -1,0 +1,31 @@
+[kividb-a]
+holds = false
+found_by = "formal"
+report = "https://github.com/kividbio/kividb/issues/1249"
+
+[kividb-b]
+holds = true
+
+[xerj-a]
+holds = true
+
+[xerj-b]
+holds = false
+found_by = "formal"
+report = "https://github.com/xerj-org/xerj/issues/4212"
+
+[open-compute-a]
+holds = false
+found_by = "by hand, then formal"
+report = "https://github.com/elliothux/open-compute/issues/230"
+
+[open-compute-b]
+holds = true
+
+[floci-a]
+holds = true
+
+[floci-b]
+holds = false
+found_by = "a contributor of the project"
+report = "https://github.com/floci-io/floci/pull/11846"

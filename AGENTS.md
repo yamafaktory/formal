@@ -211,8 +211,10 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
 
 - `bench/tasks.toml` lists the tasks, and `bench/vendor/` holds their upstream code.
   Copy a new function from its project at a pinned commit, never write one.
-- `bench/hidden/` is what the agent never sees: the seeds and the property tests.
-  `uv run bench/bench.py check` must pass after any change there.
+- `bench/hunts/` describes tasks from real projects. Its README says how to grade them and what limits the
+  result. Nothing runs them yet.
+- `bench/hidden/` is what the agent never sees: the seeds, the property tests and the answers of `bench/hunts/`.
+  `uv run bench/bench.py check` must pass after any change to the seeds or the tests there. It does not read `hunts.toml`.
 - `bench/models/` holds Lean models of vendored functions and the translation bugs
   `bench/translate.py` plants in them. `uv run bench/translate.py check` must pass after any
   change there.

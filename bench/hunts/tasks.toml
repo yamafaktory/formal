@@ -1,0 +1,51 @@
+[[task]]
+id = "kividb-a"
+project = "kividbio/kividb"
+commit = "2abf750eba65eaf4d771cf5c615aa43a8134deef"
+docs = ["https://redis.io/docs/latest/commands/ts.del/", "https://redis.io/docs/latest/commands/ts.createrule/"]
+scope = "one time series without a retention, and one series that a compaction rule fills from it, under any sequence of `TS.ADD` and `TS.DEL` on the first series. The rule exists before the first sample, and its aggregation is `sum`, `min`, `max` or `count`."
+rule = "After each command, each closed bucket of the compacted series equals the aggregate of the samples that remain in the first series for that bucket, and a closed bucket with no samples left is absent. A bucket is closed while the first series holds a sample in a later bucket."
+
+[[task]]
+id = "kividb-b"
+same_as = "kividb-a"
+commit = "e8de6b79bbd47da33ac5a1dc507758c9350b9f0a"
+
+[[task]]
+id = "xerj-a"
+project = "xerj-org/xerj"
+commit = "aaaebb6d45e61eed8086aac099945d7e6f276c65"
+docs = ["https://www.elastic.co/guide/en/elasticsearch/reference/8.13/optimistic-concurrency-control.html", "https://www.elastic.co/guide/en/elasticsearch/reference/8.13/docs-index_.html"]
+scope = "one document, under any sequence of index and create requests. An index request carries both `if_seq_no` and `if_primary_term`, or neither. A create request carries neither. No request carries `version` or `version_type`."
+rule = "A request whose `if_seq_no` is not the sequence number of the last change to the document fails with status 409 and changes nothing."
+
+[[task]]
+id = "xerj-b"
+same_as = "xerj-a"
+scope = "one document, under any sequence of index and update requests. Each request carries both `if_seq_no` and `if_primary_term`, or neither. No request carries `version` or `version_type`."
+
+[[task]]
+id = "open-compute-a"
+project = "elliothux/open-compute"
+commit = "d964dd1433e0693b9a8748ef4c5cb4e0539766fa"
+docs = ["https://developers.cloudflare.com/queues/configuration/javascript-apis/", "https://developers.cloudflare.com/queues/configuration/batching-retries/"]
+scope = "one queue with one consumer and a dead letter queue, under any sequence of sends with or without a delay, pauses, and stops and starts of `ocd` while no handler runs"
+rule = "`attempts` is 1 on the first delivery of a message to the consumer and grows by 1 on each later one. A message whose handler always fails goes to the dead letter queue after `max_retries + 1` deliveries."
+
+[[task]]
+id = "open-compute-b"
+same_as = "open-compute-a"
+scope = "one message, sent without a delay to one queue with one consumer and a dead letter queue, while `ocd` runs without a stop. The handler throws, calls `retry()` or rejects a `waitUntil()` promise."
+
+[[task]]
+id = "floci-a"
+project = "floci-io/floci"
+commit = "d0adfd31bd3bbc6bf33a84d2fc0a7a178cdb4629"
+docs = ["https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.UpdateExpressions.html"]
+scope = "one item that holds one list, under any sequence of `UpdateItem` requests that use `SET` and `REMOVE` on elements of the list"
+rule = "Each action of an update expression reads the item and its list indexes as they were before the request."
+
+[[task]]
+id = "floci-b"
+same_as = "floci-a"
+commit = "89a0646cd0220818953b239bc066207a0e1f8d7d"

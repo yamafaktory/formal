@@ -298,6 +298,11 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 
 [`ic3syn/`](ic3syn/README.md) holds models of 29 distributed protocols, and says which ones **formal** proves alone.
 
+## Bugs of real projects
+
+`hunts/` describes eight tasks from four real projects, half of them with a real bug. Nothing runs them yet.
+[hunts/README.md](hunts/README.md) says how to grade them and what limits the result.
+
 ## Models chosen before any run
 
 [`held_out/`](held_out/README.md) holds twenty models that were chosen before any run, to test a change of the learner or of the search for a measure on them.
