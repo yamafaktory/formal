@@ -1289,8 +1289,6 @@ fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
 fn a_generic_type_an_array_and_a_macro_mean_only_what_the_code_says() {
     let bound = "only when its bound allows one use";
     for (source, why) in [
-        ("fn f<T>(x: T) -> T { x }", bound),
-        ("fn f<T: Ord>(x: T, y: T) -> bool { x > y }", bound),
         (
             "fn f<T: AsRef<str> + Ord>(x: T, y: T) -> bool { x > y }",
             bound,
@@ -1655,5 +1653,66 @@ fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
         let written = model("a.rs", source, "f", None);
         let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
         assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_generic_function_is_copied_for_the_types_of_each_call() {
+    for (source, why) in [
+        (
+            "fn g<T>(x: T, n: u8) -> u8 { if n == 0 { 0 } else { g(Some(x), n - 1) } }\nfn f(n: u8) -> u8 { g(n, n) }",
+            "calls itself",
+        ),
+        (
+            "fn g<T>() -> u8 { 3 }\nfn f(n: u8) -> u8 { g() }",
+            "the type `T` of this call",
+        ),
+        (
+            "fn g<T: Default>(x: T) -> T { x }\nfn f(n: u8) -> u8 { g(n) }",
+            "only when its bound",
+        ),
+        (
+            "#[derive(Clone)]\nstruct S { n: u8 }\nimpl S { fn clone(&self) -> S { S { n: 0 } } }\nfn g<T: Clone>(x: T) -> T { x.clone() }\nfn f(n: u8) -> u8 { g(S { n }).n }",
+            "a function `clone` of its own",
+        ),
+        (
+            "struct S { n: u8 }\nfn g<T: PartialEq>(x: T, y: T) -> bool { x == y }\nfn f(n: u8) -> bool { g(S { n }, S { n }) }",
+            "",
+        ),
+        (
+            "trait Ord { fn cmp(&self) -> u8; }\nfn f<T: Ord>(x: T) -> T { x }",
+            "a meaning of its own",
+        ),
+        ("struct T { n: u8 }\nfn f<T>(x: T) -> T { x }", ""),
+        (
+            "fn f<T>(x: T) -> T where u8: Copy { x }",
+            "only when its bound",
+        ),
+        (
+            "fn g<T>(x: T) -> T { x }\nfn f(v: Vec<i64>) -> Vec<i64> { v.into_iter().map(g).collect() }",
+            "only when its bound",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        (
+            "fn f<T: Ord>(x: T, y: T) -> bool { x > y }",
+            "f, with T = i64 -/",
+        ),
+        (
+            "fn g<T: Ord>(x: T, y: T) -> bool { x > y }\nfn f(a: u8, b: char) -> bool { g(a, 3) && g(b, 'a') && g(a, 4) }",
+            "def g'2 ",
+        ),
+        (
+            "fn g<'a, T>(x: &'a T) -> &'a T { x }\nfn f(a: u8) -> u8 { *g(&a) }",
+            "def g'1 ",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+        assert!(!written.contains("def g'3 "), "{source}\n{written}");
     }
 }

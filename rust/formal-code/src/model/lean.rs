@@ -72,7 +72,7 @@ const KEYWORDS: [&str; 44] = [
 pub(super) fn escaped(name: &str) -> String {
     let plain = name
         .chars()
-        .all(|letter| letter.is_ascii_alphanumeric() || letter == '_');
+        .all(|letter| letter.is_ascii_alphanumeric() || "_'".contains(letter));
     if plain && !KEYWORDS.contains(&name) && name != "_" {
         name.to_string()
     } else {

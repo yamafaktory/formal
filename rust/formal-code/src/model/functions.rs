@@ -6,6 +6,7 @@ use tree_sitter::Node;
 
 use super::{
     Refusal,
+    generic::Instance,
     lean::{
         Definition,
         escaped,
@@ -170,7 +171,7 @@ impl<'t> Translator<'_, 't> {
         self.need(node, "name")
     }
 
-    fn signature(&mut self, node: Node<'t>) -> Outcome<Signature<'t>> {
+    pub(super) fn signature(&mut self, node: Node<'t>) -> Outcome<Signature<'t>> {
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let mut parameters = Vec::new();
         let lists = form
@@ -288,9 +289,27 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    pub(super) fn function(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
+    pub(super) fn lean_name(
+        &self,
+        name: &str,
+        node: Node<'t>,
+        instance: Option<&Instance<'t>>,
+    ) -> String {
+        let plain = self.whole(node, name).replace('.', "_");
+        match instance {
+            Some(instance) => format!("{plain}'{}", instance.at + 1),
+            None => plain,
+        }
+    }
+
+    pub(super) fn function(
+        &mut self,
+        name: &'t str,
+        node: Node<'t>,
+        instance: Option<Instance<'t>>,
+    ) -> Outcome<()> {
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(node));
-        let done = self.function_here(name, node);
+        let done = self.function_here(name, node, instance);
         self.from = from;
         done
     }
@@ -354,9 +373,15 @@ impl<'t> Translator<'_, 't> {
             .any(|child| self.buries(child))
     }
 
-    fn function_here(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
-        let lean = self.whole(node, name).replace('.', "_");
-        if self.open.contains(&lean) {
+    fn function_here(
+        &mut self,
+        name: &'t str,
+        node: Node<'t>,
+        instance: Option<Instance<'t>>,
+    ) -> Outcome<()> {
+        let lean = self.lean_name(name, node, instance.as_ref());
+        let plain = |lean: &str| lean.split('\'').next().map(str::to_string);
+        if self.open.iter().any(|open| plain(open) == plain(&lean)) {
             return Err(endless(node, name));
         }
         self.settled_home(node, &format!("{lean} "))?;
@@ -367,8 +392,10 @@ impl<'t> Translator<'_, 't> {
             return Err(refusal(node, &why));
         }
         let owner = self.owner(node).map(|owner| self.ty(owner)).transpose()?;
-        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
-        let generics = self.generics(node, form)?;
+        let generics = match instance {
+            Some(instance) => instance.generics,
+            None => self.generics(node)?,
+        };
         let generics = std::mem::replace(&mut self.generics, generics);
         let before = std::mem::replace(&mut self.frame.owner, owner.clone());
         let signature = self.signature(node);

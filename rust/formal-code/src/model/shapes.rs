@@ -135,6 +135,13 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.syntax.altered(name, *own) {
             return Err(refusal(*own, &why));
         }
+        let mut skipped = self.syntax.language.skipped.iter();
+        if let Some(word) = skipped.find(|word| !self.owned(Some(name), word).is_empty()) {
+            return Err(refusal(
+                *own,
+                &format!("`{name}` has a function `{word}` of its own"),
+            ));
+        }
         let form = self.syntax.form(*own).ok_or_else(|| self.unknown(*own))?;
         self.open.push(name.to_string());
         let scope = std::mem::take(&mut self.frame.scope);

@@ -192,6 +192,23 @@ impl Types {
 }
 
 impl Type {
+    pub(super) fn shape_names(&self, names: &mut Vec<String>) {
+        match self {
+            Type::Shape(shape) => names.push(shape.name.clone()),
+            Type::Option(inner)
+            | Type::List(inner)
+            | Type::Array(inner, _)
+            | Type::Set(inner, _)
+            | Type::Named(_, inner) => inner.shape_names(names),
+            Type::Result(a, b) | Type::Map(a, b, _) => {
+                a.shape_names(names);
+                b.shape_names(names);
+            }
+            Type::Tuple(parts) => parts.iter().for_each(|part| part.shape_names(names)),
+            _ => {}
+        }
+    }
+
     pub(super) fn lean(&self) -> String {
         match self {
             Self::Int(_) => "Int".to_string(),

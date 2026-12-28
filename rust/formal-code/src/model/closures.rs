@@ -70,7 +70,7 @@ impl<'t> Translator<'_, 't> {
         takes: &[Type],
         gives: &Type,
     ) -> Outcome<Closure> {
-        let done = self.translated(node, name, function)?;
+        let done = self.translated(node, name, function, None)?;
         if !done.lent.is_empty() || !done.longer.is_empty() || done.parameters.len() != takes.len()
         {
             return Err(self.unknown(node));

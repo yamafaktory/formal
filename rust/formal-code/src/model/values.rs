@@ -5,6 +5,7 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    generic::Instance,
     lean::escaped,
     lent::Done,
     syntax::{
@@ -890,8 +891,9 @@ impl<'t> Translator<'_, 't> {
         node: Node<'t>,
         name: &'t str,
         function: Node<'t>,
+        instance: Option<Instance<'t>>,
     ) -> Outcome<Rc<Done>> {
-        let lean = self.whole(function, name).replace('.', "_");
+        let lean = self.lean_name(name, function, instance.as_ref());
         self.settled_home(function, &format!("{lean} "))?;
         if let Some(running) = self.frame.running.clone()
             && running.name == lean
@@ -902,7 +904,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(running);
         }
         if !self.done.iter().any(|held| held.name == lean) {
-            self.function(name, function)?;
+            self.function(name, function, instance)?;
         }
         let done = self.done.iter().find(|held| held.name == lean);
         done.map(Rc::clone).ok_or_else(|| self.unknown(node))
@@ -977,7 +979,7 @@ impl<'t> Translator<'_, 't> {
         if let Some(own) = own {
             values.insert(0, own);
         }
-        let done = self.translated(node, name, *function)?;
+        let done = self.copied_for(node, name, *function, &values)?;
         let parameters = &done.parameters;
         let given = |at: &usize| arguments.get(*at).copied();
         let wanted: Vec<Node<'t>> = done.lent.iter().filter_map(given).collect();

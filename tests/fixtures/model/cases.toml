@@ -479,3 +479,19 @@ function = "raised"
 [[case]]
 file = "again/code.rs"
 function = "spread"
+
+[[case]]
+file = "broad/code.rs"
+function = "best"
+
+[[case]]
+file = "broad/code.rs"
+function = "places"
+
+[[case]]
+file = "broad/code.rs"
+function = "shorter"
+
+[[case]]
+file = "broad/code.rs"
+function = "count_of"

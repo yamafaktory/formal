@@ -90,6 +90,10 @@ pub(super) struct Language {
     #[serde(default)]
     pub(super) plain_bounds: Vec<String>,
     #[serde(default)]
+    pub(super) free_bounds: Vec<String>,
+    #[serde(default)]
+    pub(super) skipped: Vec<String>,
+    #[serde(default)]
     pub(super) changing: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub(super) lazy: Lazy,

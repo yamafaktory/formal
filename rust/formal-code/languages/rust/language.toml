@@ -9,6 +9,8 @@ quiet = ["attribute_item"]
 erased = ["lifetime", "lifetime_parameter", "use_bounds"]
 hollow = ["type_parameters", "type_arguments", "for_lifetimes", "where_predicate", "where_clause", "trait_bounds"]
 plain_bounds = ["?Sized", "Copy", "Clone", "Debug", "fmt::Debug", "Send", "Sync", "Sized"]
+skipped = ["clone", "cloned", "copied", "deref", "deref_mut", "into_iter", "iter"]
+free_bounds = ["PartialEq", "Eq", "PartialOrd", "Ord", "Hash"]
 standard = ["std", "core", "alloc"]
 
 [modules]

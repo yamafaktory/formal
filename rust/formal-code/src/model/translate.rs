@@ -77,6 +77,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) definitions: Vec<Definition>,
     pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) recursive: Vec<String>,
+    pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
+    pub(super) chosen: Vec<String>,
     pub(super) closures: Vec<(Node<'t>, Vec<Held<'t>>)>,
     pub(super) frame: Frame<'t>,
 }
@@ -149,6 +151,8 @@ impl<'s, 't> Translator<'s, 't> {
             definitions: Vec::new(),
             generics: Vec::new(),
             recursive: Vec::new(),
+            instances: Vec::new(),
+            chosen: Vec::new(),
             closures: Vec::new(),
             frame: Frame::new(Vec::new(), Type::Unit),
         })
@@ -197,10 +201,15 @@ impl<'s, 't> Translator<'s, 't> {
             });
         };
         let whole = self.whole(*node, own);
-        self.function(self.syntax.text(self.name_of(*node)?), *node)?;
+        self.function(self.syntax.text(self.name_of(*node)?), *node, None)?;
+        let chosen = self
+            .chosen
+            .iter()
+            .map(|name| format!(", with {name} = i64"));
+        let chosen: String = chosen.collect();
         spec(
             &namespace(&whole),
-            &format!("{file} {whole}"),
+            &format!("{file} {whole}{chosen}"),
             &self.definitions,
             &self.shapes,
             &self.read,
