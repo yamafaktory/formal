@@ -2575,12 +2575,11 @@ fn strict(source: &str) -> Result<String, Refusal> {
 }
 
 #[test]
-fn a_call_outside_the_file_that_could_change_a_value_of_the_code_is_refused() {
+fn a_call_outside_the_file_that_could_change_a_value_of_the_code_never_leaves_it_as_it_was() {
     let sources = [
         "fn f(v: &mut Vec<u8>) { other::sort(v); }",
         "fn f() -> u8 { let mut n = 1u8; other::set(&mut n); n }",
         "fn f() -> u8 { let mut n = 1u8; other::run(|| n = 2); n }",
-        "fn f(n: u8) -> u8 { if n > 3 { std::process::exit(1) } n }",
         "fn f(s: &str) -> usize { let mut t = s.to_string(); t.weird(); t.len() }",
         "struct S { n: u8 }\nfn f(s: &mut S) -> u8 { other::set(s); s.n }",
         "struct S { n: u8 }\nfn f(s: &mut S) -> u8 { other::set(&mut s.n); s.n }",
@@ -2598,11 +2597,23 @@ fn a_call_outside_the_file_that_could_change_a_value_of_the_code_is_refused() {
     ];
     let mut taken = Vec::new();
     for source in sources {
-        if let Ok(model) = open(source, "f") {
+        if let Ok(model) = open(source, "f")
+            && !overwrites(&model)
+        {
             taken.push(format!("{source}\n{model}"));
         }
     }
     assert!(taken.is_empty(), "{}", taken.join("\n\n"));
+}
+
+fn overwrites(model: &str) -> bool {
+    model.lines().any(|line| {
+        let line = line.trim();
+        let set = line.split_once(" := v'");
+        set.is_some_and(|(name, from)| {
+            !name.contains(' ') && name != "outside'" && from.contains('.')
+        })
+    })
 }
 
 #[test]
@@ -2645,7 +2656,9 @@ fn a_function_given_to_outside_code_shows_all_that_it_reads() {
         "fn f(v: &mut Vec<u8>) -> usize { let g = || v.clear(); other::run(g); v.len() }",
     ];
     for source in refused {
-        if let Ok(model) = open(source, "f") {
+        if let Ok(model) = open(source, "f")
+            && !overwrites(&model)
+        {
             panic!("{source}\n{model}");
         }
     }
@@ -2653,7 +2666,7 @@ fn a_function_given_to_outside_code_shows_all_that_it_reads() {
 
 #[test]
 fn a_helper_that_formal_cannot_translate_is_one_that_it_knows_nothing_about() {
-    let odd = "let p = async { 3 };";
+    let odd = "hidden!();";
     let cases = [
         (
             format!("fn g(x: u8) -> u8 {{ {odd} x }}\nfn f(x: u8) -> u8 {{ g(x) }}"),
@@ -2710,7 +2723,71 @@ fn a_helper_that_formal_cannot_translate_is_one_that_it_knows_nothing_about() {
         format!("fn f(x: u8) -> u8 {{ {odd} x }}"),
     ];
     for source in &refused {
-        if let Ok(model) = open(source, "f") {
+        if let Ok(model) = open(source, "f")
+            && !overwrites(&model)
+        {
+            panic!("{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_part_that_formal_cannot_translate_gets_what_it_reads_and_changes_what_it_can() {
+    let cases = [
+        (
+            "fn f(n: u8) -> u8 { let k = n / 2; let z = async { k }; k + 1 }",
+            "(f_line_1 outside' k)",
+        ),
+        (
+            "fn f(n: u8) -> u8 { if n > 3 { std::process::exit(1) } n }",
+            "v'1 ← (f_line_1 outside')",
+        ),
+        (
+            "struct K<'a> { v: &'a mut Vec<u8> }\nfn f(k: &K) -> usize { hidden(k); k.v.len() }",
+            "structure K where\n  v : mut_Vec_u8",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>) -> usize { v.select_nth_unstable(1); v.len() }",
+            "v := v'1.2",
+        ),
+        (
+            "fn g(v: &mut Vec<u8>) -> &mut u8 { &mut v[0] }\nfn f(v: &mut Vec<u8>) -> usize { *g(v) = 3; v.len() }",
+            "v := v'1.2",
+        ),
+        (
+            "fn f(v: Vec<u8>) -> Vec<u8> { let mut w = v; w.select_nth_unstable(1); let u = w; u }",
+            "w := v'1.2",
+        ),
+    ];
+    for (source, held) in cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(model.contains("Nothing here says how"), "{source}\n{model}");
+        assert!(strict(source).is_err(), "{source}");
+    }
+    let g = "fn g(n: &mut u8) -> &mut u8 { n }\n";
+    let refused = [
+        "fn f(n: u8) -> bool { let mut k = n; let t = async { k = 3; }; k == 3 }".to_string(),
+        format!("{g}fn f(n: u8) -> u8 {{ let mut k = n; let p = g(&mut k); *p = 3; k }}"),
+        format!("{g}fn f(n: u8) -> u8 {{ let mut k = n; let p = {{ g(&mut k) }}; *p = 3; k }}"),
+        format!(
+            "{g}fn f(n: u8) -> u8 {{ let mut k = n; let p = if n > 1 {{ g(&mut k) }} else {{ return 1 }}; *p = 3; k }}"
+        ),
+        "fn f(n: u8) -> u8 { let mut k = n; let p = &mut k; let z = async { *p = 3; }; k }"
+            .to_string(),
+        "fn f(n: u8) -> u8 { hidden!(n); n }".to_string(),
+        "fn f(n: u8) -> u8 { let g = |x: u8| async { x }; let z = g(n); n }".to_string(),
+        "fn f(o: &mut Vec<u8>) -> usize { let i = o.weird_mut(); i.clear(); o.len() }".to_string(),
+        "fn f(o: &mut Vec<u8>) -> usize { if let Some(x) = o.weird_mut() { *x = 3; } o.len() }"
+            .to_string(),
+        "fn f(o: &mut Vec<u8>) -> usize { for x in o.weird_mut() { *x = 3; } o.len() }".to_string(),
+        "struct S { n: u8 }\nfn f(s: &mut S) -> u8 { let r = s.weird(); r.push(3); s.n }"
+            .to_string(),
+    ];
+    for source in &refused {
+        if let Ok(model) = open(source, "f")
+            && !overwrites(&model)
+        {
             panic!("{source}\n{model}");
         }
     }

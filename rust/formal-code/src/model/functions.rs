@@ -127,6 +127,16 @@ impl<'t> Translator<'_, 't> {
         names
     }
 
+    fn every_name(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
+        if node.kind() == "identifier" {
+            names.push(self.syntax.text(node));
+        }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            self.every_name(child, names);
+        }
+    }
+
     pub(super) fn leaves(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
         if self
             .syntax
@@ -484,6 +494,16 @@ impl<'t> Translator<'_, 't> {
             .collect()
     }
 
+    fn all_changes(&self, node: Node<'t>, signature: &Signature<'t>) -> Vec<&'t str> {
+        let written = self.reach.written.borrow();
+        let known = signature.parameters.iter().map(|(name, _)| *name);
+        let mut found = known.collect::<Vec<_>>();
+        self.every_name(signature.body, &mut found);
+        found.retain(|name| written.contains(&(node.id(), (*name).to_string())));
+        found.extend(self.changes(signature.body, &signature.parameters));
+        found
+    }
+
     fn function_here(
         &mut self,
         name: &'t str,
@@ -517,7 +537,7 @@ impl<'t> Translator<'_, 't> {
         if self.needs_count(node) {
             lent.push(COUNT);
         }
-        let mut changed = self.changes(signature.body, &signature.parameters);
+        let mut changed = self.all_changes(node, &signature);
         changed.extend(&lent);
         let free = self.free(node, &lent);
         let locals = self.locals(signature.body);

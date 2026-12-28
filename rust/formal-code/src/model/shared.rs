@@ -159,6 +159,139 @@ impl<'t> Writers<'t> {
         }
     }
 
+    pub(super) fn changed(
+        &self,
+        syntax: &Syntax<'t>,
+        node: Node<'t>,
+        lent: &[&'t str],
+    ) -> Option<Vec<&'t str>> {
+        let mut function = node;
+        while function.kind() != "function_item" {
+            function = function.parent()?;
+        }
+        let mut open = HashSet::new();
+        mutable(syntax, function, &mut open);
+        let mut inner = Self(HashSet::new());
+        inner.bound(syntax, node);
+        let mut changed = Vec::new();
+        let mut rest = vec![node];
+        while let Some(held) = rest.pop() {
+            rest.extend(children(held));
+            let name = syntax.text(held);
+            let is_name = matches!(held.kind(), "identifier" | "self");
+            let carrier = self.0.contains(name);
+            if !is_name || inner.0.contains(name) || !(carrier || open.contains(name)) {
+                continue;
+            }
+            if can_change(syntax, held, node, carrier) {
+                if carrier && !lent.contains(&name) {
+                    return None;
+                }
+                changed.push(name);
+            }
+        }
+        Some(changed)
+    }
+
+    pub(super) fn strangers(
+        syntax: &Syntax<'t>,
+        node: Node<'t>,
+        known: impl Fn(&str) -> bool,
+    ) -> bool {
+        let mut function = node;
+        while function.kind() != "function_item" {
+            let Some(outer) = function.parent() else {
+                return true;
+            };
+            function = outer;
+        }
+        let mut names = Self(HashSet::new());
+        names.bound(syntax, function);
+        let mut inner = Self(HashSet::new());
+        inner.bound(syntax, node);
+        let mut words = syntax
+            .text(node)
+            .split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        words.any(|word| names.0.contains(word) && !inner.0.contains(word) && !known(word))
+    }
+
+    pub(super) fn names(syntax: &Syntax<'t>, pattern: Node<'t>) -> Vec<&'t str> {
+        let mut held = Self(HashSet::new());
+        held.name(syntax, pattern);
+        let mut names: Vec<&str> = held.0.into_iter().collect();
+        names
+            .retain(|name| name.starts_with(|letter: char| letter.is_lowercase() || letter == '_'));
+        names.sort_unstable();
+        names
+    }
+
+    fn bound(&mut self, syntax: &Syntax<'t>, node: Node<'t>) {
+        for name in ["pattern", "parameters"] {
+            if let Some(pattern) = node.child_by_field_name(name) {
+                self.name(syntax, pattern);
+            }
+        }
+        for child in children(node) {
+            self.bound(syntax, child);
+        }
+    }
+
+    pub(super) fn is_read(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> bool {
+        let mut below = node;
+        while let Some(above) = below.parent() {
+            match above.kind() {
+                "let_declaration" | "let_condition" => {
+                    let Some(pattern) = above.child_by_field_name("pattern") else {
+                        return false;
+                    };
+                    return Self::only_read(syntax, pattern, function);
+                }
+                "if_expression" | "while_expression"
+                    if above.child_by_field_name("condition") == Some(below) =>
+                {
+                    return true;
+                }
+                "parenthesized_expression"
+                | "try_expression"
+                | "await_expression"
+                | "block"
+                | "else_clause"
+                | "if_expression" => below = above,
+                "binary_expression"
+                | "type_cast_expression"
+                | "expression_statement"
+                | "function_item"
+                | "return_expression" => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    pub(super) fn only_read(syntax: &Syntax<'t>, pattern: Node<'t>, function: Node<'t>) -> bool {
+        let mut held = Self(HashSet::new());
+        held.name(syntax, pattern);
+        !held.writes_in(syntax, function)
+    }
+
+    fn writes_in(&self, syntax: &Syntax<'t>, node: Node<'t>) -> bool {
+        let is_name = matches!(node.kind(), "identifier" | "self");
+        let is_bound = node.parent().is_some_and(|above| {
+            above.child_by_field_name("pattern") == Some(node)
+                || matches!(
+                    above.kind(),
+                    "tuple_struct_pattern" | "tuple_pattern" | "reference_pattern" | "mut_pattern"
+                )
+        });
+        is_name
+            && !is_bound
+            && self.0.contains(syntax.text(node))
+            && can_change(syntax, node, node, true)
+            || children(node)
+                .into_iter()
+                .any(|child| self.writes_in(syntax, child))
+    }
+
     pub(super) fn carries(&self, syntax: &Syntax<'t>, node: Node<'t>) -> bool {
         match node.kind() {
             "identifier" | "self" | "shorthand_field_identifier" => {
@@ -189,6 +322,68 @@ impl<'t> Writers<'t> {
                 .any(|child| self.carries(syntax, child)),
         }
     }
+}
+
+fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
+    let mut cursor = node.walk();
+    let marked = node
+        .children(&mut cursor)
+        .any(|child| child.kind() == "mutable_specifier");
+    if marked && node.kind() != "reference_expression" && node.kind() != "reference_type" {
+        let mut names = Writers(HashSet::new());
+        names.name(syntax, node.child_by_field_name("pattern").unwrap_or(node));
+        found.extend(names.0);
+    }
+    for child in children(node) {
+        mutable(syntax, child, found);
+    }
+}
+
+fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: bool) -> bool {
+    let mut below = name;
+    while let Some(above) = below.parent() {
+        let part = |name: &str| above.child_by_field_name(name);
+        match above.kind() {
+            "field_expression" => {
+                let call = above.parent().filter(|call| {
+                    call.kind() == "call_expression"
+                        && call.child_by_field_name("function") == Some(above)
+                });
+                if call.is_some() {
+                    let method = part("field").map_or("", |name| syntax.text(name));
+                    return !READS.contains(&method);
+                }
+            }
+            "index_expression" => {
+                if above.named_child(0) != Some(below) {
+                    return false;
+                }
+            }
+            "unary_expression" => {
+                if !syntax.text(above).starts_with('*') {
+                    return false;
+                }
+            }
+            "parenthesized_expression" | "try_expression" => {}
+            "reference_expression" => {
+                return syntax.text(above)[1..].trim_start().starts_with("mut ");
+            }
+            "assignment_expression" | "compound_assignment_expr" => {
+                return part("left") == Some(below) || carrier && below == name;
+            }
+            "binary_expression" | "type_cast_expression" | "range_expression" => return false,
+            "token_tree" => return true,
+            "match_expression" | "let_condition" | "let_declaration" | "for_expression" => {
+                return carrier && below == name || syntax.text(above).contains("ref mut ");
+            }
+            _ => return carrier && below == name,
+        }
+        if below == whole {
+            return carrier && below == name;
+        }
+        below = above;
+    }
+    true
 }
 
 pub(super) fn never_stops(syntax: &Syntax<'_>, node: Node<'_>) -> bool {

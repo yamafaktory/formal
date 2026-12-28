@@ -98,6 +98,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) awaited: Vec<usize>,
     pub(super) reach: Reach,
     pub(super) given: HashMap<usize, Value>,
+    pub(super) blamed: Option<(usize, Refusal)>,
     pub(super) hopeless: HashMap<(usize, usize, usize), Refusal>,
     pub(super) answers: Vec<Call<'t>>,
     pub(super) foreigners: Vec<Foreign>,
@@ -195,6 +196,7 @@ impl<'s, 't> Translator<'s, 't> {
             awaited: Vec::new(),
             reach,
             given: HashMap::new(),
+            blamed: None,
             hopeless: HashMap::new(),
             answers: Vec::new(),
             foreigners: Vec::new(),
@@ -212,7 +214,16 @@ impl<'s, 't> Translator<'s, 't> {
         })
     }
 
-    pub(super) fn spec(mut self, file: &str, name: &str) -> Outcome<String> {
+    pub(super) fn spec(
+        mut self,
+        file: &str,
+        name: &str,
+    ) -> (Outcome<String>, Option<(usize, Refusal)>) {
+        let written = self.whole_spec(file, name);
+        (written, self.blamed)
+    }
+
+    fn whole_spec(&mut self, file: &str, name: &str) -> Outcome<String> {
         let own = name.rsplit(['.', ':', '#']).next().unwrap_or(name);
         let above = name[..name.len() - own.len()].split(['.', ':', '#']);
         let above: Vec<&str> = above.filter(|word| !word.is_empty()).collect();
@@ -347,11 +358,7 @@ impl<'s, 't> Translator<'s, 't> {
             .or_else(|why| self.outside_type(self.syntax.plain(node)).ok_or(why))
             .or_else(|why| {
                 let text = self.syntax.text(node).trim_start_matches('&').trim();
-                let writes = text.starts_with("mut ")
-                    || text.contains('&') && text.contains("mut ")
-                    || text.starts_with('\'') && text.contains(" mut ");
-                let found = (!writes).then(|| self.stands_outside(text));
-                found.flatten().ok_or(why)
+                self.stands_outside(text).ok_or(why)
             })
     }
 

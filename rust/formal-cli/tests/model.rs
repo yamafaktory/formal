@@ -1641,6 +1641,10 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
         let (n, v) = (fitted(&x[0]), array(&x[1]));
         return Some(Box::new(move || json!(waited(awaited::one_by_one(n, v)))));
     }
+    let own = ["kept_futures", "both", "tried", "downward", "copied"];
+    if !own.contains(&function) {
+        return None;
+    }
     let n = fitted(x);
     Some(match function {
         "kept_futures" => Box::new(move || json!(waited(awaited::kept_futures(n)))),

@@ -1,0 +1,216 @@
+//! One part of a function that formal cannot translate, as an answer that nothing is known about.
+//! The answer gets each value that the part reads, and each variable that the part can change gets
+//! an unknown value.
+
+use std::collections::HashSet;
+
+use tree_sitter::Node;
+
+use super::{
+    Refusal,
+    outside::WITH,
+    shared::Writers,
+    syntax::Syntax,
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+    },
+    types::{
+        Type,
+        projection,
+    },
+};
+
+const SAFE: [&str; 24] = [
+    "anyhow",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "concat",
+    "debug",
+    "debug_assert",
+    "debug_assert_eq",
+    "env",
+    "eprintln",
+    "error",
+    "format",
+    "include_str",
+    "info",
+    "json",
+    "matches",
+    "panic",
+    "println",
+    "todo",
+    "trace",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "warn",
+];
+
+fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
+    let mut inside = looped;
+    match node.kind() {
+        "return_expression" | "try_expression" | "yield_expression" => return true,
+        "break_expression" | "continue_expression" => {
+            let mut cursor = node.walk();
+            let labelled = node
+                .children(&mut cursor)
+                .any(|child| child.kind() == "label");
+            return labelled || !looped;
+        }
+        "loop_expression" | "while_expression" | "for_expression" => inside = true,
+        "macro_invocation" => {
+            let name = node.child_by_field_name("macro");
+            let name = name.map_or("", |name| syntax.text(name));
+            let name = name.rsplit("::").next().unwrap_or(name);
+            let text = syntax.text(node);
+            let leaves = ["?", "return", "break", "continue", "&mut", "await"];
+            return !SAFE.contains(&name) || leaves.iter().any(|word| text.contains(word));
+        }
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .any(|child| exits(syntax, child, inside))
+}
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn blamed_on(&mut self, node: Node<'t>, why: &Refusal) {
+        let inner = self
+            .blamed
+            .as_ref()
+            .is_some_and(|(at, held)| held == why && !self.reach.hopeless.borrow().contains(at));
+        if !inner {
+            self.blamed = Some((node.id(), why.clone()));
+        }
+    }
+
+    pub(super) fn left_blank(
+        &mut self,
+        node: Node<'t>,
+        why: &Refusal,
+        wanted: bool,
+    ) -> Outcome<Option<Value>> {
+        let found = self.stands_in(node, why, wanted);
+        if let Ok(None) = found {
+            self.reach.hopeless.borrow_mut().insert(node.id());
+            return Err(why.clone());
+        }
+        found.map(|found| found.filter(|_| wanted))
+    }
+
+    fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
+        if exits(self.syntax, node, false) || node.kind() == "closure_expression" {
+            return Ok(None);
+        }
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let Some(function) = around.find(|node| node.kind() == "function_item") else {
+            return Ok(None);
+        };
+        let holders = Writers::of(self.syntax, function);
+        let Some(changed) = holders.changed(self.syntax, node, &self.frame.lent) else {
+            return Ok(None);
+        };
+        if wanted && !changed.is_empty() && !Writers::is_read(self.syntax, node, function) {
+            return Ok(None);
+        }
+        let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
+        if Writers::strangers(self.syntax, node, known) {
+            return Ok(None);
+        }
+        let mut names = Vec::new();
+        if node.kind() == "let_declaration" {
+            let Some(pattern) = node.child_by_field_name("pattern") else {
+                return Ok(None);
+            };
+            if !changed.is_empty() && !Writers::only_read(self.syntax, pattern, function) {
+                return Ok(None);
+            }
+            names = Writers::names(self.syntax, pattern);
+        }
+        let text = self.syntax.text(node);
+        let words: HashSet<&str> = text
+            .split(|letter: char| !letter.is_alphanumeric() && letter != '_')
+            .collect();
+        let mut seen = HashSet::new();
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        for held in self.frame.scope.iter().rev() {
+            if held.name == super::outside::COUNT
+                || !words.contains(held.name)
+                || !seen.insert(held.name)
+            {
+                continue;
+            }
+            let bound = self
+                .frame
+                .pointers
+                .iter()
+                .any(|(name, _)| *name == held.text);
+            if bound || matches!(self.types.head(&held.ty), Type::Function(_)) {
+                return Ok(None);
+            }
+            let value = Value {
+                text: held.text.clone(),
+                ty: held.ty.clone(),
+            };
+            if changed.contains(&held.name) {
+                writes.push((held.name, value.clone()));
+            }
+            reads.push(value);
+        }
+        self.declared_mutable(writes.iter().map(|(name, _)| *name), why)?;
+        let answer = if wanted {
+            self.types.open()
+        } else {
+            Type::Unit
+        };
+        let mut parts = vec![answer.clone()];
+        parts.extend(names.iter().map(|_| self.types.open()));
+        parts.extend(writes.iter().map(|(_, value)| value.ty.clone()));
+        let count = parts.len();
+        let types = parts.clone();
+        let gives = match parts.as_slice() {
+            [only] => only.clone(),
+            _ => Type::Tuple(parts),
+        };
+        let name = self.open.last().cloned().unwrap_or_default();
+        let row = node.start_position().row + 1;
+        let column = node.start_position().column + 1;
+        let whole = format!(
+            "{name} line {row}{WITH}the code at {row}:{column}: {}",
+            why.what
+        );
+        let found = self.asked_with(node, whole, &reads, gives, !writes.is_empty())?;
+        for (at, (_, value)) in writes.iter().enumerate() {
+            let part = projection(&found.text, at + 1 + names.len(), count);
+            self.line(format!("{} := {part}", value.text));
+        }
+        for (at, name) in names.iter().enumerate() {
+            let value = Value {
+                text: projection(&found.text, at + 1, count),
+                ty: types[at + 1].clone(),
+            };
+            self.introduce(name, &value);
+        }
+        let text = if count > 1 {
+            projection(&found.text, 0, count)
+        } else {
+            found.text
+        };
+        Ok(Some(Value { text, ty: answer }))
+    }
+
+    fn declared_mutable(&self, names: impl Iterator<Item = &'t str>, why: &Refusal) -> Outcome<()> {
+        let mut missing = false;
+        for name in names {
+            if !self.frame.changed.contains(&name) {
+                let place = (self.frame.function, name.to_string());
+                missing |= self.reach.written.borrow_mut().insert(place);
+            }
+        }
+        if missing { Err(why.clone()) } else { Ok(()) }
+    }
+}

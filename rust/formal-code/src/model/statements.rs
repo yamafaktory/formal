@@ -66,12 +66,29 @@ impl<'s, 't> Translator<'s, 't> {
 
     pub(super) fn last(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let node = self.syntax.plain(node);
+        if !self.reach.open {
+            return self.own_last(node, wanted);
+        }
+        let blank = self.reach.blanks.borrow().get(&node.id()).cloned();
+        if let Some(why) = blank
+            && !self.reach.hopeless.borrow().contains(&node.id())
+        {
+            return self.left_blank(node, &why, wanted);
+        }
+        let found = self.last_here(node, wanted);
+        if let Err(why) = &found {
+            self.blamed_on(node, why);
+        }
+        found
+    }
+
+    fn last_here(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let form = self.syntax.form(node);
         let known = form.is_some_and(|form| !matches!(form.kind, "update" | "assign"));
-        if self.reach.open && wanted && form.is_none() {
+        if wanted && form.is_none() {
             return self.value(node).map(Some);
         }
-        if !self.reach.open || wanted || known {
+        if wanted || known {
             return self.own_last(node, wanted);
         }
         let saved = self.clone();

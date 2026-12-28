@@ -3,7 +3,10 @@
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fmt::Write,
     rc::Rc,
 };
@@ -11,6 +14,7 @@ use std::{
 use tree_sitter::Node;
 
 use super::{
+    Refusal,
     lean::escaped,
     modules::ORDERS,
     passed::is_function,
@@ -31,6 +35,7 @@ use super::{
     },
     types::{
         Type,
+        projection,
         width_of,
     },
 };
@@ -60,7 +65,7 @@ const MARKS: [(&str, &str); 11] = [
     ("%", "rem"),
 ];
 
-const WITH: &str = " with ";
+pub(super) const WITH: &str = " with ";
 
 const FLOATS: [&str; 2] = ["f32", "f64"];
 
@@ -105,6 +110,18 @@ const LEAVES: [&str; 5] = [
 pub(super) struct Reach {
     pub(super) open: bool,
     pub(super) callers: Rc<RefCell<HashSet<usize>>>,
+    pub(super) blanks: Rc<RefCell<HashMap<usize, Refusal>>>,
+    pub(super) hopeless: Rc<RefCell<HashSet<usize>>>,
+    pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
+}
+
+impl Reach {
+    pub(super) fn size(&self) -> usize {
+        self.callers.borrow().len()
+            + self.blanks.borrow().len()
+            + self.hopeless.borrow().len()
+            + self.written.borrow().len()
+    }
 }
 
 #[derive(Clone)]
@@ -115,6 +132,7 @@ pub(super) struct Call<'t> {
     takes: Vec<Type>,
     gives: Type,
     stops: bool,
+    changes: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -149,6 +167,19 @@ pub(super) fn fitted(ty: &Type, value: &str, depth: usize) -> Option<String> {
         Type::Option(inner) => format!("(Option.map (fun {item} => {}) {value})", inside(inner)?),
         Type::List(inner) => format!("(List.map (fun {item} => {}) {value})", inside(inner)?),
         Type::Named(_, inner) => fitted(inner, value, depth)?,
+        Type::Tuple(parts) => {
+            let texts = parts.iter().enumerate().map(|(at, ty)| {
+                let part = projection(value, at, parts.len());
+                let kept = fitted(ty, &part, depth);
+                (kept.is_some(), kept.unwrap_or(part))
+            });
+            let texts: Vec<(bool, String)> = texts.collect();
+            if !texts.iter().any(|(kept, _)| *kept) {
+                return None;
+            }
+            let texts: Vec<String> = texts.into_iter().map(|(_, text)| text).collect();
+            format!("({})", texts.join(", "))
+        }
         _ => return None,
     })
 }
@@ -500,11 +531,13 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn captured(&self, closure: Node<'t>) -> Outcome<Vec<Value>> {
+        let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
+        let strange = Writers::strangers(self.syntax, closure, known);
         let changes = self.changes_around(closure) && !self.calls_outside(closure);
         let body = self.syntax.form(self.syntax.plain(closure));
         let body = body.and_then(|form| form.part("body"));
         let writes = body.is_some_and(|body| self.changed_inside(closure, body).is_err());
-        if changes || writes || self.can_write(closure) {
+        if strange || changes || writes || self.can_write(closure) {
             return Err(refusal(
                 closure,
                 "formal cannot tell when code outside the file calls this function",
@@ -613,6 +646,7 @@ impl<'t> Translator<'_, 't> {
             takes: values.iter().map(|value| value.ty.clone()).collect(),
             gives: gives.clone(),
             stops,
+            changes: false,
         });
         let texts: Vec<String> = values
             .iter()
@@ -633,6 +667,20 @@ impl<'t> Translator<'_, 't> {
             Value { text, ty: gives }
         };
         self.line(format!("{COUNT} := {COUNT} + 1"));
+        Ok(answer)
+    }
+
+    pub(super) fn asked_with(
+        &mut self,
+        node: Node<'t>,
+        whole: String,
+        values: &[Value],
+        gives: Type,
+        changes: bool,
+    ) -> Outcome<Value> {
+        let at = self.answers.len();
+        let answer = self.asked(node, whole, values, Some(gives), true)?;
+        self.answers[at].changes = changes;
         Ok(answer)
     }
 
@@ -1015,11 +1063,19 @@ impl<'t> Translator<'_, 't> {
                     .settled(ty, self.integer)
                     .ok_or_else(|| refusal(call.node, "formal cannot tell the type of each value"))
             };
+            let gives = settled(&call.gives)?;
+            if call.changes && gives.is_linked() {
+                self.reach.hopeless.borrow_mut().insert(call.node.id());
+                return Err(refusal(
+                    call.node,
+                    "code that formal cannot translate can keep a reference to what it changes",
+                ));
+            }
             let mut found = Foreign {
                 whole: call.whole,
                 name: escaped(&call.name),
                 takes: call.takes.iter().map(settled).collect::<Outcome<_>>()?,
-                gives: settled(&call.gives)?,
+                gives,
                 stops: call.stops,
             };
             while self

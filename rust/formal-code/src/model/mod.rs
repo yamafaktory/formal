@@ -14,6 +14,7 @@ use tree_sitter::{
 };
 
 mod bits;
+mod blanks;
 mod build;
 mod circles;
 mod closures;
@@ -171,6 +172,7 @@ pub fn project(file: &Path, text: &str) -> Vec<Part> {
 }
 
 const ROUNDS: usize = 64;
+const ROOM: usize = 400;
 
 fn placed(
     mut refusal: Refusal,
@@ -352,13 +354,23 @@ fn settled(
     (file, name): (&str, &str),
 ) -> Result<String, Refusal> {
     loop {
-        let known = reach.callers.borrow().len();
+        let known = reach.size();
         let mut translator = Translator::new(syntax, reach.clone())?;
         if conditioned {
             translator.chosen.push(BUILD.to_string());
         }
-        let written = translator.spec(file, name);
-        if written.is_ok() || reach.callers.borrow().len() == known {
+        let (written, blamed) = translator.spec(file, name);
+        let Err(why) = &written else {
+            return written;
+        };
+        if let Some((node, held)) = blamed
+            && reach.open
+            && reach.size() == known
+            && held == *why
+        {
+            reach.blanks.borrow_mut().insert(node, held);
+        }
+        if reach.size() == known || known > ROOM {
             return written;
         }
     }

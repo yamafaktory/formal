@@ -283,6 +283,21 @@ impl Type {
         }
     }
 
+    pub(super) fn is_linked(&self) -> bool {
+        match self {
+            Self::Int(_) | Self::Bool | Self::Char | Self::Text(_) | Self::Unit => false,
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Set(inner, _)
+            | Self::Named(_, inner) => inner.is_linked(),
+            Self::Result(a, b) | Self::Map(a, b, _) => a.is_linked() || b.is_linked(),
+            Self::Tuple(parts) => parts.iter().any(Self::is_linked),
+            Self::Outside(name) => !name.ends_with("Error"),
+            _ => true,
+        }
+    }
+
     pub(super) fn lean(&self) -> String {
         match self {
             Self::Itself(name) => typed(name),

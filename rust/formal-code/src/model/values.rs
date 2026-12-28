@@ -93,6 +93,13 @@ impl<'t> Translator<'_, 't> {
         if let Some(value) = self.given.get(&node.id()) {
             return Ok(value.clone());
         }
+        let blank = self.reach.blanks.borrow().get(&node.id()).cloned();
+        if let Some(why) = blank
+            && !self.reach.hopeless.borrow().contains(&node.id())
+        {
+            let found = self.left_blank(node, &why, true)?;
+            return found.ok_or(why);
+        }
         let place = (node.id(), self.frame.scope.len(), self.given.len());
         if let Some(why) = self.hopeless.get(&place) {
             return Err(why.clone());
@@ -106,6 +113,7 @@ impl<'t> Translator<'_, 't> {
             }
             let found = self.outside_value(node).ok().flatten().ok_or(why);
             if let Err(why) = &found {
+                self.blamed_on(node, why);
                 self.hopeless.insert(place, why.clone());
             }
             found
@@ -114,7 +122,12 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn back_to(&mut self, saved: Self) {
         let hopeless = std::mem::take(&mut self.hopeless);
-        *self = Self { hopeless, ..saved };
+        let blamed = self.blamed.take();
+        *self = Self {
+            blamed,
+            hopeless,
+            ..saved
+        };
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm for each form")]
@@ -1161,9 +1174,12 @@ impl<'t> Translator<'_, 't> {
         }
         if !self.done.iter().any(|held| held.name == lean) {
             let saved = self.reach.open.then(|| self.clone());
-            let known = self.reach.callers.borrow().len();
+            let known = self.reach.size();
             if let Err(why) = self.function(name, function, instance.clone()) {
-                let grown = self.reach.callers.borrow().len() > known;
+                let blamed = self.blamed.as_ref().filter(|(_, held)| *held == why);
+                let narrower =
+                    blamed.is_some_and(|(node, _)| !self.reach.blanks.borrow().contains_key(node));
+                let grown = narrower || self.reach.size() > known;
                 let Some(saved) = saved.filter(|_| !grown) else {
                     return Err(why);
                 };
