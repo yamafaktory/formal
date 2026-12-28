@@ -236,6 +236,11 @@ impl<'t> Translator<'_, 't> {
                 let (value, wanted) = (part("value")?, part("type")?);
                 let value = self.value(value)?;
                 let ty = self.cast_type(wanted)?;
+                if form.setting("is") == Some("from")
+                    && let Some(function) = self.turning(&value.ty, &ty)
+                {
+                    return self.turned_by(node, function, value);
+                }
                 self.cast_to(node, value, ty)
             }
             "absolute" => {
@@ -820,6 +825,9 @@ impl<'t> Translator<'_, 't> {
         if let Some(value) = self.default_value(node, ty, name, arguments)? {
             return Ok(Some(value));
         }
+        if let Some(value) = self.made_from(node, ty, name, arguments)? {
+            return Ok(Some(value));
+        }
         let key = format!("{}::{name}", self.syntax.text(ty));
         if self.declares(self.syntax.text(ty)) || !self.knows(&key) {
             return Ok(None);
@@ -855,8 +863,12 @@ impl<'t> Translator<'_, 't> {
             let values = self.values(arguments)?;
             return self.library(node, &key, &values, arguments);
         }
-        if let Some(value) = self.looped(node, receiver, name, arguments)? {
-            return Ok(Some(value));
+        let early = match self.turned_to_aim(node, form, receiver, name)? {
+            None => self.looped(node, receiver, name, arguments)?,
+            found => found,
+        };
+        if early.is_some() {
+            return Ok(early);
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let open = self.open.len();

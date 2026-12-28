@@ -951,3 +951,19 @@ function = "ends_changed"
 [[case]]
 file = "through/code.rs"
 function = "drained"
+
+[[case]]
+file = "turned/code.rs"
+function = "lifted_up"
+
+[[case]]
+file = "turned/code.rs"
+function = "turned_into"
+
+[[case]]
+file = "turned/code.rs"
+function = "ignored"
+
+[[case]]
+file = "turned/code.rs"
+function = "method_first"

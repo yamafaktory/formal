@@ -239,6 +239,18 @@ impl<'t> Syntax<'t> {
         }
     }
 
+    fn is_method(&self, node: Node<'t>) -> bool {
+        let mut above = node.parent();
+        while let Some(held) = above {
+            match self.form(held).map(|form| form.kind) {
+                Some("owner") => return true,
+                Some("function" | "module") => return false,
+                _ => above = held.parent(),
+            }
+        }
+        false
+    }
+
     fn binds(&self, module: &Module, name: &str, skip: Option<&Import>) -> bool {
         let held = self.modules.imports.get(module).into_iter().flatten();
         let mut held = held.filter(|import| Some(*import) != skip);
@@ -274,7 +286,7 @@ impl<'t> Syntax<'t> {
         };
         let named = kinds.iter().flat_map(|kind| self.named(kind, name));
         let own: Vec<Node<'t>> = named
-            .filter(|node| self.module_of(*node) == module)
+            .filter(|node| self.module_of(*node) == module && !self.is_method(*node))
             .collect();
         let Some(steps) = steps.checked_sub(1).filter(|_| own.is_empty()) else {
             return own;

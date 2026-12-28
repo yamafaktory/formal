@@ -58,16 +58,38 @@ impl<'t> Translator<'_, 't> {
         self.types.unify(&made.ty, wanted).then_some(made)
     }
 
-    fn aim(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Type>> {
+    pub(super) fn aim(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Type>> {
         if let Some(wanted) = form.part("wanted") {
             return self.ty(wanted).map(Some);
         }
+        let mut around = Vec::new();
+        let Some(mut aim) = self.aim_around(node, &mut around)? else {
+            return Ok(None);
+        };
+        for kind in around.into_iter().rev() {
+            aim = match (kind, self.types.head(&aim)) {
+                ("some", Type::Option(inner))
+                | ("good", Type::Result(inner, _))
+                | ("bad", Type::Result(_, inner)) => *inner,
+                _ => return Ok(None),
+            };
+        }
+        Ok(Some(aim))
+    }
+
+    fn aim_around(
+        &mut self,
+        node: Node<'t>,
+        around: &mut Vec<&'static str>,
+    ) -> Outcome<Option<Type>> {
         let mut below = node;
         while let Some(above) = below.parent() {
             match self.syntax.form(above) {
+                None if above.kind() == "arguments" => {}
                 None => return Ok(None),
                 Some(form) => match form.kind {
                     "group" => {}
+                    kind @ ("some" | "good" | "bad") => around.push(kind),
                     "block" if Self::ends_with(above, below) => {}
                     "let" => return form.part("type").map(|ty| self.ty(ty)).transpose(),
                     "return" | "function" => return Ok(Some(self.frame.result.clone())),

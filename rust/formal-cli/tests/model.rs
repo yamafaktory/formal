@@ -147,6 +147,9 @@ mod through;
 #[path = "../../../tests/fixtures/model/traits/code.rs"]
 mod traits;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/turned/code.rs"]
+mod turned;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/wide/code.rs"]
 mod wide;
 
@@ -1217,7 +1220,45 @@ fn through_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 23] = [
+fn turned_run(function: &str, x: &Value) -> Option<Run> {
+    fn low(held: &turned::Low) -> Value {
+        match held {
+            turned::Low::Bad(n) => json!({"Bad": {"x0": n}}),
+            turned::Low::Short => json!("Short"),
+        }
+    }
+    fn high(held: &turned::High) -> Value {
+        match held {
+            turned::High::Low(held) => json!({"Low": {"x0": low(held)}}),
+            turned::High::Full => json!("Full"),
+        }
+    }
+    Some(match function {
+        "lifted_up" => {
+            let n = fitted(x);
+            Box::new(move || outcome(turned::lifted_up(n), |n| json!(n), |held| high(&held)))
+        }
+        "turned_into" => {
+            let n = fitted(x);
+            Box::new(move || {
+                let (held, half, wide) = turned::turned_into(n);
+                json!([high(&held), [half, wide]])
+            })
+        }
+        "ignored" => {
+            let n = fitted(x);
+            Box::new(move || json!(turned::ignored(n)))
+        }
+        "method_first" => {
+            let (n, by) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || outcome(turned::method_first(n, by), |n| json!(n), |held| low(&held)))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 24] = [
+    turned_run,
     through_run,
     snaked_run,
     given_run,
@@ -1600,8 +1641,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, through, snaked, given, fared,
-    failing, reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges,
+    again, basics, bits, bounds, broad, changes, closures, errors, turned, through, snaked, given,
+    fared, failing, reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges,
     searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases,
     pointers, printed, readings, structures, text, traits, wide
 );

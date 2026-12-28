@@ -297,9 +297,7 @@ impl<'t> Translator<'_, 't> {
             .form(closure)
             .ok_or_else(|| self.unknown(node))?;
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
-        let parameters = form
-            .part("parameters")
-            .map_or_else(Vec::new, Syntax::children);
+        let parameters = Syntax::taken(form);
         let mut leaves = form.part("result").is_some() || parameters.len() != arguments.len();
         self.syntax.within(body, &mut |form| {
             leaves |= matches!(form.kind, "return" | "attempt");
@@ -314,6 +312,9 @@ impl<'t> Translator<'_, 't> {
                 && form.kind == "parameter"
             {
                 pattern = form.part("name").ok_or_else(|| self.unknown(parameter))?;
+            }
+            if parameter.kind() == "_" && self.is_lent(*argument) {
+                continue;
             }
             if !self.is_lent(*argument) {
                 let value = self.value(*argument)?;

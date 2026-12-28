@@ -78,15 +78,24 @@ impl<'t> Translator<'_, 't> {
         let result = self.frame.result.clone();
         let other = Box::new(self.types.open());
         if let Type::Result(good, bad) = self.types.head(&value.ty) {
-            self.same(node, &result, &Type::Result(other, bad))?;
+            let turned = self.turns(&result, &bad);
+            if turned.is_none() {
+                self.same(node, &result, &Type::Result(other, bad.clone()))?;
+            }
             if value.text == WRITTEN {
                 return Ok(unit());
             }
             let value = self.fixed(&value);
             self.line(format!("if (Lang.isBad {}) then", value.text));
             self.frame.depth += 1;
-            let bad = format!("(Option.getD (Lang.bad {}) default)", value.text);
-            self.answer(node, &format!("(Lang.Result.error {bad})"))?;
+            let mut held = Value {
+                text: format!("(Option.getD (Lang.bad {}) default)", value.text),
+                ty: *bad,
+            };
+            if let Some(function) = turned {
+                held = self.turned_by(node, function, held)?;
+            }
+            self.answer(node, &format!("(Lang.Result.error {})", held.text))?;
             self.frame.depth -= 1;
             return Ok(Value {
                 text: format!("(Option.getD (Lang.good {}) default)", value.text),

@@ -282,6 +282,16 @@ impl<'t> Syntax<'t> {
         node
     }
 
+    pub(super) fn taken(form: &Form<'t>) -> Vec<Node<'t>> {
+        form.part("parameters").map_or_else(Vec::new, |held| {
+            let mut cursor = held.walk();
+            let children = held.children(&mut cursor);
+            children
+                .filter(|child| !child.is_extra() && (child.is_named() || child.kind() == "_"))
+                .collect()
+        })
+    }
+
     pub(super) fn children(node: Node<'t>) -> Vec<Node<'t>> {
         let mut cursor = node.walk();
         node.named_children(&mut cursor)

@@ -1077,7 +1077,6 @@ fn a_rust_result_is_translated_exactly_or_refused() {
         assert!(written.contains(wanted), "{source}\n{written}");
     }
     let accepted: Vec<&str> = [
-        "fn f(n: u8) -> Result<u8, E> { let m = h(n)?; Ok(m) }",
         "fn f(n: u8) -> Option<u8> { let m = g(n)?; Some(m) }",
         "fn f(n: Option<u8>) -> Result<u8, E> { let m = n?; Ok(m) }",
         "fn f(n: u8) -> Result<u8> { Ok(n) }",
@@ -2354,6 +2353,31 @@ fn a_function_that_a_call_receives_is_followed_or_refused() {
     let written = model("a.rs", &format!("{head}{source}"), "f", None).expect("a model");
     assert!(
         written.contains("(held'0'0 : Int)") || written.contains("held'0'0 : Int"),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_value_turns_into_another_type_only_through_what_the_code_writes() {
+    let head = "enum E { Low, High(u8) }\nstruct W { n: u8 }\nfn g(n: u8) -> Result<u8, u16> { if n > 9 { Err(3) } else { Ok(n) } }\n";
+    for source in [
+        "fn f(n: u8) -> Result<u8, E> { let m = g(n)?; Ok(m) }",
+        "impl W { fn from(n: u16) -> W { W { n: 1 } } }\nfn f(n: u8) -> Result<u8, W> { let m = g(n)?; Ok(m) }",
+        "fn f(n: u8) -> u8 { let m = n.into(); m }",
+        "fn f(n: u8) -> E { n.into() }",
+        "impl From<String> for W { fn from(s: String) -> W { W { n: 3 } } }\nstruct V { w: W }\nfn f(s: String) -> V { V { w: s.into() } }",
+        "trait Into { fn into(self) -> u64; }\nimpl Into for u8 { fn into(self) -> u64 { 7 } }\nfn f(n: u8) -> u64 { let m: u64 = n.into(); m }",
+    ] {
+        let source = format!("{head}{source}");
+        let refused = refusal("a.rs", &source, "f");
+        assert!(!refused.is_empty(), "{source}");
+    }
+    let source = "struct T { s: String }\nfn f(s: impl Into<String>) -> T { T { s: s.into() } }";
+    assert!(model("a.rs", source, "f", None).is_ok());
+    let source = "impl From<u16> for E { fn from(n: u16) -> E { E::Low } }\nimpl From<u8> for E { fn from(n: u8) -> E { E::High(n) } }\nfn f(n: u8) -> Result<u8, E> { let m = g(n)?; if m > 3 { return Err(m.into()); } Ok(m) }";
+    let written = model("a.rs", &format!("{head}{source}"), "f", None).expect("a model");
+    assert!(
+        written.contains("E_from'u16") && written.contains("E_from'u8"),
         "{written}"
     );
 }
