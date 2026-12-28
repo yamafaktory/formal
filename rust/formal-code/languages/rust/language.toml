@@ -1,9 +1,15 @@
 releases = "endoflife.date/rust"
-checked = "1.90"
+checked = "1.100"
 versions = ["2015", "2018", "2021", "2024"]
 words = ["_", "break", "const", "continue", "else", "false", "fn", "for", "if", "in", "let", "mut", "pub", "return", "static", "true"]
 outside = ["as", "attribute", "attribute_item", "block_comment", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "mod", "mod_item", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use", "use_as_clause", "use_declaration", "use_list", "use_wildcard", "visibility_modifier"]
 later = ["array_expression", "associated_type", "base_field_initializer", "bounded_type", "bracketed_type", "captured_pattern", "char_literal", "closure_expression", "closure_parameters", "const_block", "const_parameter", "crate", "declaration_list", "default", "enum", "enum_item", "enum_variant", "enum_variant_list", "escape_sequence", "field_declaration", "field_declaration_list", "field_identifier", "field_initializer", "field_initializer_list", "field_pattern", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_function", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "impl", "impl_item", "label", "let_chain", "let_condition", "lifetime_parameter", "match", "match_arm", "match_block", "match_expression", "match_pattern", "move", "mut_pattern", "negative_literal", "never_type", "or_pattern", "ordered_field_declaration_list", "qualified_type", "range_pattern", "raw_string_literal", "ref", "remaining_field_pattern", "removed_trait_bound", "scoped_type_identifier", "self", "self_parameter", "shorthand_field_identifier", "shorthand_field_initializer", "slice_pattern", "static_item", "string_content", "string_literal", "struct", "struct_expression", "struct_item", "struct_pattern", "super", "trait", "trait_bounds", "trait_item", "try", "try_block", "try_expression", "tuple_expression", "tuple_pattern", "tuple_struct_pattern", "tuple_type", "type_binding", "type_identifier", "type_item", "type_parameter", "unit_expression", "use_bounds", "where", "where_clause", "where_predicate"]
+
+[around]
+attribute_item = ["allow", "cold", "deny", "deprecated", "doc", "expect", "forbid", "inline", "must_use", "no_mangle", "rustfmt::skip", "track_caller", "warn"]
+
+[declared]
+"Cargo.toml" = '(?m)^\s*edition\s*=\s*"(\d{4})"'
 
 [refused]
 "code that runs at the same time or later" = ["async", "async_block", "await", "await_expression", "gen", "gen_block", "yield", "yield_expression"]

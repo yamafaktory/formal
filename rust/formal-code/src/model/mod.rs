@@ -1,11 +1,18 @@
 //! A Lean model of one function, from its source.
 
-use std::fmt;
+use std::{
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use tree_sitter::Parser;
 
 mod language;
 mod lean;
+mod names;
 mod syntax;
 mod translate;
 mod types;
@@ -45,6 +52,15 @@ impl fmt::Display for Refusal {
 #[must_use]
 pub fn modelled() -> Vec<&'static str> {
     FILES.iter().map(|files| files.name).collect()
+}
+
+/// The version of its language that the project of `file` declares, and the file that says so.
+/// `read` gives the text of a file, or nothing when there is none.
+#[must_use]
+pub fn declared(file: &Path, read: impl Fn(&Path) -> Option<String>) -> Option<(PathBuf, String)> {
+    load(grammar(file.to_str()?)?)?
+        .language
+        .declared(file, read)
 }
 
 /// The text of a Lean spec that models the function `name` of `source`, the text of `file`, as

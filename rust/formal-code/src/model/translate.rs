@@ -86,7 +86,14 @@ impl<'s, 't> Translator<'s, 't> {
                 line: None,
                 what: match functions.len() {
                     0 => self.absent(self.syntax.root, name).map_or_else(
-                        || format!("{file} has no function `{name}`"),
+                        || {
+                            let also = if self.syntax.root.has_error() {
+                                ", and formal cannot parse all of it"
+                            } else {
+                                ""
+                            };
+                            format!("{file} has no function `{name}`{also}")
+                        },
                         |why| format!("formal cannot translate `{name}`: {why}"),
                     ),
                     many => format!("{file} has {many} functions named `{name}`"),
@@ -213,6 +220,9 @@ impl<'s, 't> Translator<'s, 't> {
         }
         if node.has_error() {
             return Err(refusal(node, &format!("formal cannot parse `{name}`")));
+        }
+        if let Some(why) = self.syntax.altered(name, node) {
+            return Err(refusal(node, &why));
         }
         let signature = self.signature(node)?;
         let changed = self.changes(signature.body, &signature.parameters);
@@ -828,7 +838,11 @@ impl<'s, 't> Translator<'s, 't> {
                     &format!("the file gives `{name}` a meaning of its own"),
                 ))
             }
-            _ => Ok(()),
+            Some(name) => match self.syntax.rebound(name, None) {
+                Some(why) => Err(refusal(node, &why)),
+                None => Ok(()),
+            },
+            None => Ok(()),
         }
     }
 
@@ -1006,6 +1020,9 @@ impl<'s, 't> Translator<'s, 't> {
         if self.open.contains(&name) {
             return Err(self.unknown(node));
         }
+        if let Some(why) = self.syntax.altered(name, *constant) {
+            return Err(refusal(node, &why));
+        }
         let form = self
             .syntax
             .form(*constant)
@@ -1019,6 +1036,14 @@ impl<'s, 't> Translator<'s, 't> {
         let value = value?;
         if let Some(ty) = ty {
             self.same(*constant, &value.ty, &ty)?;
+        }
+        if self.syntax.dynamic()
+            && let Some(Type::List(_)) = self.types.settled(&value.ty, self.integer)
+        {
+            return Err(refusal(
+                node,
+                &format!("other code can change the list that `{name}` holds"),
+            ));
         }
         Ok(value)
     }

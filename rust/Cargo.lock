@@ -305,6 +305,7 @@ dependencies = [
 name = "formal-code"
 version = "3.35.4"
 dependencies = [
+ "regex",
  "serde",
  "streaming-iterator",
  "toml",

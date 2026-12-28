@@ -2,9 +2,14 @@
 
 use std::{
     collections::BTreeMap,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::OnceLock,
 };
 
+use regex::Regex;
 use serde::Deserialize;
 use tree_sitter::Query;
 
@@ -29,14 +34,26 @@ macro_rules! files {
 pub(super) const FILES: [Files; 3] = [files!("go"), files!("python"), files!("rust")];
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct Language {
+    #[cfg(test)]
     releases: Option<String>,
+    #[cfg(test)]
     checked: String,
     pub(super) versions: Vec<String>,
     pub(super) words: Vec<String>,
+    #[cfg(test)]
     outside: Vec<String>,
     later: Vec<String>,
+    declared: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(super) functions: Vec<String>,
+    #[serde(default)]
+    pub(super) reads: Vec<String>,
+    #[serde(default)]
+    pub(super) around: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub(super) binders: BTreeMap<String, String>,
     pub(super) refused: BTreeMap<String, Vec<String>>,
 }
 
@@ -54,6 +71,25 @@ impl Language {
             .iter()
             .find(|(_, kinds)| kinds.iter().any(|held| held == kind))
             .map(|(why, _)| why.as_str())
+    }
+
+    pub(super) fn declared(
+        &self,
+        file: &Path,
+        read: impl Fn(&Path) -> Option<String>,
+    ) -> Option<(PathBuf, String)> {
+        file.ancestors().skip(1).find_map(|folder| {
+            self.declared.iter().find_map(|(name, pattern)| {
+                let manifest = folder.join(name);
+                let version = Regex::new(pattern)
+                    .expect("a pattern that the tests compile")
+                    .captures(&read(&manifest)?)?
+                    .get(1)?
+                    .as_str()
+                    .to_string();
+                Some((manifest, version))
+            })
+        })
     }
 
     pub(super) fn age(&self, version: &str) -> Option<usize> {
@@ -120,14 +156,54 @@ mod tests {
                 files.name
             );
             assert!(!language.checked.is_empty() && !language.versions.is_empty());
+            for pattern in language.declared.values() {
+                Regex::new(pattern).expect("a pattern");
+            }
+            let (named, _) = kinds(grammar_of(files));
+            for kind in language
+                .around
+                .keys()
+                .chain(language.binders.keys())
+                .chain(&language.functions)
+            {
+                assert!(
+                    named.contains(kind.as_str()),
+                    "{}: no kind {kind}",
+                    files.name
+                );
+            }
+            for scope in language.binders.values() {
+                assert!(
+                    matches!(scope.as_str(), "file" | "module" | "all"),
+                    "{scope}"
+                );
+            }
+            let query = &load(grammar_of(files))
+                .expect("the files of the folder")
+                .query;
+            for pattern in 0..query.pattern_count() {
+                for setting in query.property_settings(pattern) {
+                    let bound = matches!(&*setting.key, "since" | "until");
+                    let version = setting.value.as_deref().unwrap_or_default();
+                    assert!(
+                        !bound || language.age(version).is_some(),
+                        "{}: {version}",
+                        files.name
+                    );
+                }
+            }
         }
     }
 
-    fn unsorted(files: &Files) -> Option<String> {
-        let grammar = GRAMMARS
+    fn grammar_of(files: &Files) -> usize {
+        GRAMMARS
             .iter()
             .position(|grammar| grammar.name == files.name)
-            .expect("a grammar for each folder");
+            .expect("a grammar for each folder")
+    }
+
+    fn unsorted(files: &Files) -> Option<String> {
+        let grammar = grammar_of(files);
         let language = &load(grammar).expect("the files of the folder").language;
         let mut sorted: BTreeSet<&str> = files
             .syntax

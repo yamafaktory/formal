@@ -191,7 +191,8 @@ pub(super) fn spec(
     text += &samples(&input, numbers);
     for (helper, definition) in SHARED {
         if body.contains(&format!("({helper} ")) {
-            text += &format!("{definition}\n");
+            text.push_str(definition);
+            text.push('\n');
         }
     }
     text += &widths(&body);
@@ -218,8 +219,9 @@ fn samples(input: &Type, numbers: &[i128]) -> String {
         add(width.high());
     }
     for number in numbers.iter().take(16) {
-        for near in [Some(*number), number.checked_sub(1), number.checked_add(1)] {
-            near.into_iter().for_each(|near| add(near.to_string()));
+        let near = [Some(*number), number.checked_sub(1), number.checked_add(1)];
+        for near in near.into_iter().flatten() {
+            add(near.to_string());
         }
     }
     format!("def Int.samples : List Int := [{}]\n\n", values.join(", "))

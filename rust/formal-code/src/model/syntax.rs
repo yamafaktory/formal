@@ -41,7 +41,7 @@ impl<'t> Form<'t> {
 
 pub(super) struct Syntax<'t> {
     forms: HashMap<usize, Form<'t>>,
-    language: &'t Language,
+    pub(super) language: &'t Language,
     source: &'t str,
     pub(super) root: Node<'t>,
 }
@@ -87,9 +87,13 @@ impl<'t> Syntax<'t> {
             let bound = |key: &str| form.setting(key).and_then(|version| language.age(version));
             let current = bound("since").is_none_or(|first| first <= age)
                 && bound("until").is_none_or(|last| age < last);
-            let whole =
-                matches!(kind, "language") || (kind == "block" || !strange(node, &seen, language));
-            if !current || !whole {
+            let sound = match kind {
+                "language" => true,
+                "block" => !node.has_error(),
+                "function" => !strange(node, &seen, language),
+                _ => !node.has_error() && !strange(node, &seen, language),
+            };
+            if !current || !sound {
                 continue;
             }
             let better = forms.get(&node.id()).is_none_or(|held| {
