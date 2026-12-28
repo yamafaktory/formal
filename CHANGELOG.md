@@ -2,6 +2,22 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.35.2
+
+### Fixed
+
+- The comparison of a state machine with its code no longer skips an action that leads to a known state. **formal** replayed one run for each state, so a wrong `reset` or restart could still give `✓ … matches`. Each listed action now gets a run in each state that the walk reaches before its last depth, up to 100,000 runs, the shortest first. The first check after the update walks each machine again.
+- The code of a machine gets more runs: up to 5.5 times as many on seven specs. When `--run` stops at its time limit, lower the `depth` of the spec, list fewer samples or raise `LEAN_TIMEOUT`.
+- `formal check` says `<n> runs of at most <k> actions` under a compared machine, and what those runs cover. It said `one run for each of <n> states`.
+
+### Added
+
+- `formal guide machines` asks for a `restart` action when the code keeps data.
+
+### Changed
+
+- The README and the website say that KiviDB fixed the bug that an agent found with **formal**.
+
 ## 3.35.1
 
 Nothing changes for a user. `bench/slean.md` compares **formal** on Lean with **formal** on slean, a Lean toolchain written in Rust. slean 1.25.0 is clearly faster in five of nine cases and needs several times the memory. **formal** does not use it.
