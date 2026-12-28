@@ -40,7 +40,7 @@ pub fn kind_of(n: u32) -> (u32, u32, Kind) {
     }
 }
 
-pub fn weighed(n: u32, m: u32) -> u32 {
+pub fn matched_pair(n: u32, m: u32) -> u32 {
     let of = |n: u32| kind_of(n).2;
     match (of(n), of(m)) {
         (Low, High) => 1,

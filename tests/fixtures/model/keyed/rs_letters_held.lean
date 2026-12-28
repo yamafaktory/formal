@@ -1,4 +1,4 @@
-namespace Letters
+namespace LettersHeld
 
 def Lang.size (text : List Char) : Nat := (text.map Char.utf8Size).sum
 
@@ -26,8 +26,8 @@ def Lang.withEntry {κ ν : Type} [Ord κ] : List (κ × ν) → κ → ν → L
 def Lang.lookupFor {κ ν : Type} [BEq κ] (xs : List (κ × ν)) (k : κ) (_ : ν) : Option ν :=
   xs.lookup k
 
-/-- code: code.rs letters -/
-def letters (input : List Char) : Option (List Char) := do
+/-- code: code.rs letters_held -/
+def letters_held (input : List Char) : Option (List Char) := do
   let text : List Char := input
   let held : (List Char) := (Lang.setOf text)
   let mut found : (List (Char × Int)) := []
@@ -49,8 +49,8 @@ def letters (input : List Char) : Option (List Char) := do
     pure ()
   return out
 
-def letters.inputs : List (List Char) := [[], ['a', '1']]
+def letters_held.inputs : List (List Char) := [[], ['a', '1']]
 
-def letters_never_stops : Prop := ∀ input : List Char, (letters input).isSome = true
+def letters_held_never_stops : Prop := ∀ input : List Char, (letters_held input).isSome = true
 
-end Letters
+end LettersHeld

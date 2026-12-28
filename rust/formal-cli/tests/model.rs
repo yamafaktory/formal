@@ -87,6 +87,9 @@ mod phrases;
 #[path = "../../../tests/fixtures/model/printed/code.rs"]
 mod printed;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/ranges/code.rs"]
+mod ranges;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/readings/code.rs"]
 mod readings;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -163,8 +166,10 @@ fn numbers(value: &Value) -> Vec<i64> {
         .collect()
 }
 
-fn fitted<T: TryFrom<i64>>(value: &Value) -> T {
-    let fitted = T::try_from(whole(value)).ok();
+fn fitted<T: TryFrom<i128>>(value: &Value) -> T {
+    let number = value.as_i64().map(i128::from);
+    let number = number.or_else(|| value.as_u64().map(i128::from));
+    let fitted = number.and_then(|number| T::try_from(number).ok());
     fitted.expect("a number that fits")
 }
 
@@ -307,9 +312,9 @@ fn keyed_run(function: &str, x: &Value) -> Option<Run> {
                 json!(keyed::priced(&held))
             })
         }
-        "letters" if x.is_string() => {
+        "letters_held" => {
             let text = words(x).to_string();
-            Box::new(move || json!(keyed::letters(&text)))
+            Box::new(move || json!(keyed::letters_held(&text)))
         }
         _ => return None,
     })
@@ -503,9 +508,9 @@ fn searches_run(function: &str, x: &Value) -> Option<Run> {
                 json!([low, [high, kind(held)]])
             })
         }
-        "weighed" => {
+        "matched_pair" => {
             let (n, m) = (fitted(&x[0]), fitted(&x[1]));
-            Box::new(move || json!(searches::weighed(n, m)))
+            Box::new(move || json!(searches::matched_pair(n, m)))
         }
         "searched_for" => {
             let (items, n) = (numbers(&x[0]), fitted(&x[1]));
@@ -536,15 +541,62 @@ fn searches_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
+fn ranges_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "part_for" => {
+            let n = fitted(x);
+            Box::new(move || json!(ranges::part_for(n)))
+        }
+        "cut_out" => {
+            let items = numbers(&x[0]);
+            let (from, to) = (fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || json!(ranges::cut_out(&items, from, to)))
+        }
+        "walked" => {
+            let (low, high) = (fitted(&x[0]), fitted(&x[1][0]));
+            let n = fitted(&x[1][1]);
+            Box::new(move || json!(ranges::walked(low, high, n)))
+        }
+        "widened" => {
+            let held = &x[0]["at"];
+            let span = ranges::Span {
+                at: fitted(&held["start"])..fitted(&held["end"]),
+                line: fitted(&x[0]["line"]),
+            };
+            let by = fitted(&x[1]);
+            Box::new(move || {
+                let span = ranges::widened(&span, by);
+                let at = json!({"start": span.at.start, "end": span.at.end});
+                json!({"at": at, "line": span.line})
+            })
+        }
+        "split_range" => {
+            let (low, high) = (fitted(&x["start"]), fitted(&x["end"]));
+            Box::new(move || {
+                let (first, last) = ranges::split_range(low..high);
+                let shown =
+                    |held: std::ops::Range<u32>| json!({"start": held.start, "end": held.end});
+                json!([shown(first), shown(last)])
+            })
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 8] = [
+    keyed_run,
+    again_run,
+    broad_run,
+    wide_run,
+    traits_run,
+    generic_run,
+    searches_run,
+    ranges_run,
+];
+
 fn within(function: &str, x: &Value) -> Option<Value> {
-    if let Some(run) = keyed_run(function, x)
-        .or_else(|| again_run(function, x))
-        .or_else(|| broad_run(function, x))
-        .or_else(|| wide_run(function, x))
-        .or_else(|| traits_run(function, x))
-        .or_else(|| generic_run(function, x))
-        .or_else(|| searches_run(function, x))
-    {
+    let mut runners = RUNNERS.iter();
+    if let Some(run) = runners.find_map(|held| held(function, x)) {
         return Some(caught(catch_unwind(run)));
     }
     let run: Run = match function {
@@ -899,7 +951,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, searches, generic, inner, keyed,
-    lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings,
-    structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, ranges, searches, generic,
+    inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed,
+    readings, structures, text, traits, wide
 );

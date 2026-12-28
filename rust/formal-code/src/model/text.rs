@@ -281,6 +281,9 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn length(&mut self, node: Node<'t>, value: &Value) -> Outcome<Value> {
+        if let Some(length) = self.of_range(node, value, "len", &[])? {
+            return Ok(length);
+        }
         let text = match self.types.head(&value.ty) {
             Type::Text(Units::Characters) if self.language.setting("size") == Some("bytes") => {
                 format!("(Int.ofNat (Lang.size {}))", value.text)
@@ -681,7 +684,9 @@ impl<'t> Translator<'_, 't> {
             "number" => self.types.number(),
             "amount" => {
                 let number = self.types.number();
-                self.types.unify(&item[0], &number);
+                if !self.types.unify(&item[0], &number) {
+                    return None;
+                }
                 item[0].clone()
             }
             "list" => Type::List(Box::new(item[0].clone())),

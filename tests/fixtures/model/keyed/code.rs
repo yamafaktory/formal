@@ -55,7 +55,7 @@ pub fn priced(names: &[&str]) -> i64 {
     sum * prices["a"]
 }
 
-pub fn letters(text: &str) -> String {
+pub fn letters_held(text: &str) -> String {
     let held = text.chars().collect::<BTreeSet<_>>();
     let mut found = BTreeMap::new();
     for (at, c) in text.char_indices() {

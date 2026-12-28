@@ -363,6 +363,12 @@ impl<'t> Translator<'_, 't> {
             }
             return Ok(ty);
         }
+        if self.is_range(text)
+            && let [item] = Syntax::children(arguments).as_slice()
+        {
+            let item = self.ty(*item)?;
+            return self.range_of(node, &item);
+        }
         let found = self.look(&["shortened"], text);
         let [own] = found.as_slice() else {
             return Err(self.unknown(node));

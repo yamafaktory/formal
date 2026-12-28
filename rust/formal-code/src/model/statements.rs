@@ -549,6 +549,7 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn items(&mut self, node: Node<'t>, form: &Form<'t>, list: &Value) -> Outcome<(String, Type)> {
+        let list = &self.unrolled(list.clone());
         let plain = list;
         if form.setting("over") == Some("index")
             && matches!(self.types.head(&list.ty), Type::Int(_) | Type::Open(_))

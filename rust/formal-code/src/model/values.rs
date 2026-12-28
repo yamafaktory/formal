@@ -125,6 +125,12 @@ impl<'t> Translator<'_, 't> {
             }
             "range" => {
                 self.builtin(node, form)?;
+                if self.checked()
+                    && self.is_kept(node)
+                    && let (Some(from), Some(to)) = (form.part("from"), form.part("to"))
+                {
+                    return self.kept_range(node, from, to);
+                }
                 let (text, ty) = self.range(node, form.part("from"), part("to")?)?;
                 Ok(Value {
                     text,
@@ -262,6 +268,9 @@ impl<'t> Translator<'_, 't> {
             "slice" => self.slice(node, form),
             "item" => {
                 let values = self.values(&[part("value")?, part("at")?])?;
+                if let Some(cut) = self.cut_by(node, &values[0], &values[1])? {
+                    return Ok(self.bind(&cut.text, cut.ty));
+                }
                 let item = self.types.open();
                 let head = self.types.head(&values[0].ty);
                 if let Type::Map(key, held, _) = head {
@@ -752,6 +761,34 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    fn received(
+        &mut self,
+        value: Value,
+        (kind, name): (&str, &str),
+        arguments: &[Node<'t>],
+    ) -> Outcome<Vec<Value>> {
+        let mut values = vec![value];
+        for argument in arguments {
+            if self.is_closure(*argument) {
+                values.push(super::translate::unit());
+                continue;
+            }
+            let at = self.frame.lines.len();
+            let mut value = self.value(*argument)?;
+            if kind == "list" && name != "get" {
+                value = self.unrolled(value);
+            }
+            values = values
+                .into_iter()
+                .rev()
+                .map(|before| self.keep(before, at))
+                .collect();
+            values.reverse();
+            values.push(value);
+        }
+        Ok(values)
+    }
+
     fn called(
         &mut self,
         node: Node<'t>,
@@ -786,6 +823,10 @@ impl<'t> Translator<'_, 't> {
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let value = self.value(receiver)?;
+        if let Some(answer) = self.of_range(node, &value, name, arguments)? {
+            return Ok(Some(answer));
+        }
+        let value = self.unrolled(value);
         let named = self.types.name(&value.ty).is_some();
         let Some(kind) = self.kind_of(&value).filter(|_| !named) else {
             if let Some(answer) = self.of_order(node, &value, name, arguments)? {
@@ -829,21 +870,14 @@ impl<'t> Translator<'_, 't> {
                 "formal does not follow an iterator that a call moves forward",
             ));
         }
-        let mut values = vec![value];
-        for argument in arguments {
-            if self.is_closure(*argument) {
-                values.push(super::translate::unit());
-                continue;
-            }
-            let at = self.frame.lines.len();
-            let value = self.value(*argument)?;
-            values = values
-                .into_iter()
-                .rev()
-                .map(|before| self.keep(before, at))
-                .collect();
-            values.reverse();
-            values.push(value);
+        let values = self.received(value, (kind, name), arguments)?;
+        if let ("get", [whole, range]) = (name, values.as_slice())
+            && let Some(cut) = self.cut_by(node, whole, range)?
+        {
+            return Ok(Some(Value {
+                text: cut.text,
+                ty: Type::Option(Box::new(cut.ty)),
+            }));
         }
         let answer = self.library(node, &key, &values, arguments)?;
         if let Some(answer) = &answer

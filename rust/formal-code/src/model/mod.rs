@@ -31,6 +31,7 @@ mod order;
 mod package;
 mod patterns;
 mod project;
+mod ranges;
 mod results;
 mod shapes;
 mod statements;
@@ -239,7 +240,7 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
         whole = text;
         tree = parser.parse(&whole, None).ok_or_else(failed)?;
     }
-    if !macros.is_empty() {
+    if !macros.is_empty() || language.modules.is_some() {
         let ends = whole.match_indices('\n').map(|(at, _)| at + 1);
         let ends: Vec<usize> = std::iter::once(0).chain(ends).collect();
         starts = rows.iter().map(|row| ends[*row]).collect();

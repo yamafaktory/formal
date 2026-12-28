@@ -446,7 +446,7 @@ function = "priced"
 
 [[case]]
 file = "keyed/code.rs"
-function = "letters"
+function = "letters_held"
 
 [[case]]
 file = "again/code.rs"
@@ -562,7 +562,7 @@ function = "kind_of"
 
 [[case]]
 file = "searches/code.rs"
-function = "weighed"
+function = "matched_pair"
 
 [[case]]
 file = "searches/code.rs"
@@ -579,3 +579,23 @@ function = "zeros"
 [[case]]
 file = "searches/code.rs"
 function = "both_ends"
+
+[[case]]
+file = "ranges/code.rs"
+function = "part_for"
+
+[[case]]
+file = "ranges/code.rs"
+function = "cut_out"
+
+[[case]]
+file = "ranges/code.rs"
+function = "walked"
+
+[[case]]
+file = "ranges/code.rs"
+function = "widened"
+
+[[case]]
+file = "ranges/code.rs"
+function = "split_range"

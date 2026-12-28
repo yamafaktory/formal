@@ -54,7 +54,7 @@ pub(super) fn erased<'b>(
         conditions(tree.root_node(), source, build, &mut found);
     }
     let mut calls = Vec::new();
-    if !macros.is_empty() {
+    if !macros.is_empty() || language.modules.is_some() {
         expanded(tree.root_node(), source, macros, &mut calls);
     }
     calls.retain(|call: &Call| {
@@ -135,6 +135,15 @@ fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) 
     }
 }
 
+fn open_range(call: Node<'_>) -> Option<(usize, usize)> {
+    let closure = call.child_by_field_name("function")?;
+    let body = closure.child_by_field_name("body")?;
+    let misread = call.kind() == "call_expression"
+        && closure.kind() == "closure_expression"
+        && body.kind() == "range_expression";
+    misread.then(|| (body.start_byte(), call.end_byte()))
+}
+
 fn expanded(node: Node<'_>, source: &str, macros: &[(&str, &str)], found: &mut Vec<Call>) {
     if node.kind() == "macro_invocation" {
         let text = &source[node.byte_range()];
@@ -158,6 +167,11 @@ fn expanded(node: Node<'_>, source: &str, macros: &[(&str, &str)], found: &mut V
                 });
             }
         }
+        return;
+    }
+    if let Some((start, end)) = open_range(node) {
+        let text = format!("{{{}}}", &source[start..end]);
+        found.push(Call { start, end, text });
         return;
     }
     let mut cursor = node.walk();

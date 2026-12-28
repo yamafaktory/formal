@@ -691,3 +691,11 @@ def Lang.searchedOrStop {α β : Type} (xs : List α) (less more : β → Bool)
 def Lang.searched {α β : Type} (xs : List α) (less more : β → Bool) (f : α → β) :
     Lang.Result Int Int :=
   (searchedOrStop xs less more fun x => some (f x)).getD (.error 0)
+
+def Lang.highest (xs : List Int) : Option Int := xs.foldl (fun held x => match held with
+  | some y => some (max y x)
+  | none => some x) none
+
+def Lang.lowest (xs : List Int) : Option Int := xs.foldl (fun held x => match held with
+  | some y => some (min y x)
+  | none => some x) none

@@ -1,6 +1,7 @@
 //! What formal writes a model from, what it refuses, and the version it reads a file as.
 
 use std::{
+    collections::HashSet,
     env,
     fs,
     path::Path,
@@ -379,7 +380,10 @@ fn each_recorded_model_is_what_formal_writes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/model");
     let cases = fs::read_to_string(root.join("cases.toml")).expect("the cases");
     let cases: Cases = toml::from_str(&cases).expect("a list of cases");
+    let mut names = HashSet::new();
     for Case { file, function } in cases.case {
+        let alone = !file.ends_with("code.rs") || names.insert(function.clone());
+        assert!(alone, "two Rust samples are named {function}");
         let source = fs::read_to_string(root.join(&file)).expect("the code");
         let (folder, code) = file.split_once('/').expect("a folder");
         let text = model(code, &source, &function, None).expect("a model");
@@ -1964,5 +1968,52 @@ fn a_case_named_alone_is_the_one_the_file_imports() {
         "use crate::a::G::*;\nfn f(n: i64) -> bool { use other::X; let x = X; x == X }",
     ] {
         assert!(in_crate(&files(source), "f").is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_kept_range_keeps_where_it_starts_and_ends() {
+    for (source, why) in [
+        (
+            "struct Range { start: usize, end: usize }\nfn f(n: usize) -> usize { let r = 0..n; r.end }",
+            "",
+        ),
+        (
+            "use std::ops::Range;\nfn f(r: Range<bool>) -> bool { r.start }",
+            "",
+        ),
+        ("fn f(n: u32) -> usize { let r = 0..n; r.len() }", ""),
+        (
+            "fn f(s: &[u8], n: u32) -> usize { let r = 0..n; s[r].len() }",
+            "",
+        ),
+        (
+            "fn f(n: usize) -> usize { let r = 0..n; r.step(); r.end }",
+            "",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, held) in [
+        (
+            "fn f(s: &[u8], n: usize) -> usize { let r = 4..n; s[r].len() }",
+            "Lang.cut ",
+        ),
+        (
+            "fn f(s: &str, n: usize) -> bool { let r = 4..n; s[r].is_empty() }",
+            "Lang.cutText ",
+        ),
+        (
+            "fn f(n: usize) -> usize { let r = 4..n; r.end }",
+            "Range.mk 4 n",
+        ),
+        (
+            "fn f(n: usize) -> usize { let mut total = 0; for i in 0..n { total += i; } total }",
+            "for v'1 in (Lang.range 0 n)",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None).expect(source);
+        assert!(written.contains(held), "{source}\n{written}");
     }
 }

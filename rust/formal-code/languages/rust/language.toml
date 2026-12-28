@@ -233,6 +233,8 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "list.chunks_exact" = ["wholeChunks list usize <- lists"]
 "list.binary_search_by" = ["searched list item>order -> place"]
 "list.next_back" = ["List.getLast? list -> item?"]
+"list.max" = ["highest list -> amount?"]
+"list.min" = ["lowest list -> amount?"]
 "list.first" = ["List.head? list -> item?"]
 "list.last" = ["List.getLast? list -> item?"]
 "text.lines" = ["lines text -> texts"]

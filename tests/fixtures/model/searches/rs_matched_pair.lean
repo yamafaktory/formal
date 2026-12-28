@@ -1,4 +1,4 @@
-namespace Weighed
+namespace MatchedPair
 
 def Int.samples : List Int := [0, 1, -1, 2, 4294967295, 3, 5, 4, 6, 8, 7, 9, 10, 11, 20, 19, 21, 30, 29, 31, 32, 40, 39, 41, 99, 98, 100]
 
@@ -136,8 +136,8 @@ def kind_of (input : Int) : Option (Int × Int × Kind) := do
     pure (v'13, (Option.getD v'18 4294967295), (Kind.Other 7))
   return v'19
 
-/-- code: code.rs weighed -/
-def weighed (input : Int × Int) : Option Int := do
+/-- code: code.rs matched_pair -/
+def matched_pair (input : Int × Int) : Option Int := do
   let n : Int := input.1
   let m : Int := input.2
   let v'21 := fun (v'1 : Int) => do
@@ -175,10 +175,10 @@ def weighed (input : Int × Int) : Option Int := do
     pure v'32
   return v'33
 
-def weighed.valid (input : Int × Int) : Bool := (u32 input.1).isSome && (u32 input.2).isSome
+def matched_pair.valid (input : Int × Int) : Bool := (u32 input.1).isSome && (u32 input.2).isSome
 
-def weighed.inputs : List (Int × Int) := [(0, 0), (1, 1)]
+def matched_pair.inputs : List (Int × Int) := [(0, 0), (1, 1)]
 
-def weighed_never_stops : Prop := ∀ input : Int × Int, weighed.valid input = true → (weighed input).isSome = true
+def matched_pair_never_stops : Prop := ∀ input : Int × Int, matched_pair.valid input = true → (matched_pair input).isSome = true
 
-end Weighed
+end MatchedPair
