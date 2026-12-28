@@ -88,7 +88,7 @@ impl<'t> Syntax<'t> {
         }
     }
 
-    fn mentions(&self, node: Node<'t>, name: &str) -> bool {
+    pub(super) fn mentions(&self, node: Node<'t>, name: &str) -> bool {
         if node.named_child_count() == 0 {
             return self.text(node) == name;
         }

@@ -42,6 +42,9 @@ mod again;
 #[path = "../../../tests/fixtures/model/asked/code.rs"]
 mod asked;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/awaited/code.rs"]
+mod awaited;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/basics/code.rs"]
 mod basics;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1628,7 +1631,34 @@ fn called_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 32] = [
+fn waited<T>(future: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread().build();
+    runtime.expect("a runtime").block_on(future)
+}
+
+fn awaited_run(function: &str, x: &Value) -> Option<Run> {
+    if function == "one_by_one" {
+        let (n, v) = (fitted(&x[0]), array(&x[1]));
+        return Some(Box::new(move || json!(waited(awaited::one_by_one(n, v)))));
+    }
+    let n = fitted(x);
+    Some(match function {
+        "kept_futures" => Box::new(move || json!(waited(awaited::kept_futures(n)))),
+        "both" => Box::new(move || json!(waited(awaited::both(n)))),
+        "tried" => Box::new(move || {
+            waited(awaited::tried(n)).map_or_else(
+                |bad| json!({"error": {"x0": bad}}),
+                |x| json!({"ok": {"x0": x}}),
+            )
+        }),
+        "downward" => Box::new(move || json!(waited(awaited::downward(n)))),
+        "copied" => Box::new(move || json!(waited(awaited::copied(n)))),
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 33] = [
+    awaited_run,
     called_run,
     expanded_run,
     counted_run,
@@ -2020,9 +2050,9 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, called, expanded, counted,
-    asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing, reached,
-    taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches, generic, inner,
-    keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings,
-    structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, awaited, called, expanded,
+    counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
+    reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
+    generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers,
+    printed, readings, structures, text, traits, wide
 );

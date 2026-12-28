@@ -16,6 +16,10 @@ use super::{
     },
     language::Language,
     macros::Expander,
+    waiting::{
+        awaited_block,
+        joined,
+    },
 };
 
 pub(super) const INNER: &str = "inner_attribute_item";
@@ -188,6 +192,11 @@ fn expanded(
             found.push(Call { start, end, text });
             return;
         }
+        if let Some(text) = joined(node, source) {
+            let end = node.end_byte();
+            found.push(Call { start, end, text });
+            return;
+        }
         for (name, call) in macros {
             let Some(rest) = text.strip_prefix(name) else {
                 continue;
@@ -209,7 +218,7 @@ fn expanded(
         }
         return;
     }
-    if let Some(text) = unbracketed(node, source) {
+    if let Some(text) = unbracketed(node, source).or_else(|| awaited_block(node, source)) {
         let (start, end) = (node.start_byte(), node.end_byte());
         found.push(Call { start, end, text });
         return;
@@ -292,7 +301,7 @@ fn chained(function: Node<'_>, source: &str) -> Option<[(usize, usize); 2]> {
     ])
 }
 
-fn returns(node: Node<'_>) -> bool {
+pub(super) fn returns(node: Node<'_>) -> bool {
     let mut cursor = node.walk();
     matches!(node.kind(), "return_expression" | "try_expression")
         || node.named_children(&mut cursor).any(returns)

@@ -222,6 +222,17 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
     Lexer { rest: text }.all(None)
 }
 
+pub(super) fn separated(text: &str) -> Option<Vec<String>> {
+    let held = tokens(text)?;
+    let parts = held.split(|token| token.kind == Kind::Mark && token.text == ",");
+    let parts = parts.filter(|part| !part.is_empty()).map(|part| {
+        let mut text = String::new();
+        write(part, &mut text);
+        text
+    });
+    Some(parts.collect())
+}
+
 fn write(tokens: &[Token], text: &mut String) {
     for token in tokens {
         let joined = text.ends_with(|letter: char| letter.is_alphanumeric() || letter == '_')

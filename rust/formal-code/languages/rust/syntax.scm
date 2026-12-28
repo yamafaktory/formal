@@ -9,7 +9,8 @@
 (function_item (visibility_modifier)? @_seen name: (_) @function.name type_parameters: (_)? @function.generic parameters: (_) @function.parameters
   return_type: (_)? @function.result (where_clause)? @function.generic body: (_) @function.body) @function
 ((function_item (visibility_modifier)? @_seen (function_modifiers) @_words name: (_) @function.name type_parameters: (_)? @function.generic parameters: (_) @function.parameters
-  return_type: (_)? @function.result (where_clause)? @function.generic body: (_) @function.body) @function (#eq? @_words "const"))
+  return_type: (_)? @function.result (where_clause)? @function.generic body: (_) @function.body) @function (#any-of? @_words "const" "async"))
+(await_expression (_) @await.value "await" @_seen) @await
 (use_declaration (visibility_modifier)? @_seen argument: (_) @uses.path) @uses
 (mod_item (visibility_modifier)? @_seen name: (_) @module.name body: (_)? @module.body) @module
 (parameter pattern: (identifier) @parameter.name type: (reference_type "&" @_seen (mutable_specifier) @parameter.changes type: (_) @parameter.type)) @parameter

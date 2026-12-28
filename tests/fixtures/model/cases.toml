@@ -1163,3 +1163,27 @@ function = "letters_of"
 [[case]]
 file = "called/code.rs"
 function = "digit_of"
+
+[[case]]
+file = "awaited/code.rs"
+function = "one_by_one"
+
+[[case]]
+file = "awaited/code.rs"
+function = "kept_futures"
+
+[[case]]
+file = "awaited/code.rs"
+function = "both"
+
+[[case]]
+file = "awaited/code.rs"
+function = "tried"
+
+[[case]]
+file = "awaited/code.rs"
+function = "downward"
+
+[[case]]
+file = "awaited/code.rs"
+function = "copied"

@@ -60,8 +60,8 @@ fn a_part_that_formal_does_not_know_is_never_left_out() {
     let cases = [
         (
             "a.rs",
-            "async fn f(x: i64) -> i64 { x }",
-            "same time or later",
+            "async fn g(x: i64) -> i64 { x }\nfn f(x: i64) -> bool { let y = g(x); true }",
+            "awaits it at once",
         ),
         (
             "a.rs",
@@ -2476,6 +2476,30 @@ fn a_macro_of_the_code_replaces_the_one_of_the_library() {
         "fn f(n: i64) -> i64 { 'a: { loop { if n > 3 { break; } break 'a 1; } } }",
     ] {
         let written = model("a.rs", source, "f", None);
+        assert!(
+            written.is_err(),
+            "{source}\n{}",
+            written.unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn a_future_counts_only_where_the_code_waits_for_it() {
+    let own = "async fn g(x: u8) -> u8 { x / 2 }\n";
+    for source in [
+        "async fn f(x: u8) -> u8 { g(x); x }",
+        "async fn f(x: u8) -> u8 { let y = g(x); if x > 3 { return 0; } y.await }",
+        "async fn f(x: u8) -> u8 { let y = g(x); if x > 3 { y.await } else { 1 } }",
+        "async fn f(x: u8) -> bool { let y = g(x); x > 3 && y.await > 3 }",
+        "async fn f(x: u8) -> u8 { let y = g(x); let y = 3; y }",
+        "async fn f(x: u8) -> u8 { tokio::spawn(g(x)).await.unwrap() }",
+        "async fn f(x: u8) -> u8 { tokio::select! { y = g(x) => y } }",
+        "async fn f(x: u8) -> Vec<u8> { [x].iter().map(|y| g(*y)).collect() }",
+        "async fn f(x: u8) -> u8 { let mut y = x; async move { y += 1; }.await; y }",
+        "async fn f(x: u8) -> u8 { h(x).await }\nfn h(x: u8) -> impl Future<Output = u8> { g(x) }",
+    ] {
+        let written = model("a.rs", &format!("{own}{source}"), "f", None);
         assert!(
             written.is_err(),
             "{source}\n{}",

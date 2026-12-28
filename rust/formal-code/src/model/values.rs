@@ -188,6 +188,19 @@ impl<'t> Translator<'_, 't> {
                 };
                 Ok(Value { text, ty })
             }
+            "await" => {
+                let call = self.syntax.started(part("value")?);
+                let value = self.value(call)?;
+                let kept = self.syntax.future(call);
+                let kept = kept.filter(|_| call.kind() == "identifier");
+                if !self.awaited.contains(&kept.unwrap_or(call).id()) {
+                    return Err(refusal(
+                        node,
+                        "formal follows a future only where the code awaits it at once",
+                    ));
+                }
+                Ok(value)
+            }
             "negate" => self.negate(node, form),
             "flip" => {
                 let value = self.value(part("value")?)?;
@@ -1096,6 +1109,15 @@ impl<'t> Translator<'_, 't> {
         function: Node<'t>,
         instance: Option<Instance<'t>>,
     ) -> Outcome<Rc<Done>> {
+        if self.syntax.is_later(function) {
+            if !self.syntax.is_awaited(node) {
+                return Err(refusal(
+                    node,
+                    "formal follows a future only where the code awaits it at once",
+                ));
+            }
+            self.awaited.push(node.id());
+        }
         let lean = self.lean_name(name, function, instance.as_ref());
         self.settled_home(function, &format!("{lean} "))?;
         if let Some(running) = self.frame.running.clone()
