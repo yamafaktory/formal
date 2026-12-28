@@ -516,7 +516,7 @@ fn a_text_that_formal_cannot_read_exactly_is_refused() {
         ),
         ("a.py", "def f(s: str, n: int) -> str:\n    return s * n\n"),
         ("a.rs", "fn f(s: &str) -> &str { &s[1..=2] }"),
-        ("a.rs", "fn f(s: &str) -> usize { b\"ab\".len() }"),
+        ("a.rs", "fn f(s: &str) -> usize { c\"ab\".count_bytes() }"),
         (
             "a.rs",
             "struct String { x: i64 }\nfn f(s: String) -> i64 { 1 }",

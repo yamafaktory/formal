@@ -97,10 +97,7 @@ impl<'t> Translator<'_, 't> {
             [_] => operator.is_some(),
             _ => false,
         };
-        let own = ["from_str", "try_from", name];
-        let own = own
-            .iter()
-            .any(|name| !self.syntax.named("function", name).is_empty());
+        let own = !self.syntax.named("function", name).is_empty();
         if !known || !self.checked() || own {
             return Ok(None);
         }

@@ -39,6 +39,9 @@ use serde_json::{
 #[path = "../../../tests/fixtures/model/again/code.rs"]
 mod again;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/asked/code.rs"]
+mod asked;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/basics/code.rs"]
 mod basics;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1394,7 +1397,60 @@ fn circles_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 28] = [
+fn asked_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "laid_on" => {
+            let rows: Vec<Vec<u8>> = x[0].as_array()?.iter().map(octets).collect();
+            let top = Some(&x[1][0]).filter(|top| !top.is_null()).map(fitted);
+            let n = fitted(&x[1][1]);
+            Box::new(move || {
+                let (done, rows, top) = asked::laid_on(rows, top, n);
+                json!([outcome(done, |()| json!({}), |why| json!(why)), [rows, top]])
+            })
+        }
+        "step_down" => {
+            let (mut v, i) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let found = asked::step_down(&mut v, i);
+                json!([found, v])
+            })
+        }
+        "hex_and_back" => {
+            let (input, size) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let input = input.try_into().expect("four");
+                let (written, text, same, word) = asked::hex_and_back(input, size);
+                let written = outcome(
+                    written,
+                    |n| json!(n),
+                    |fault| match fault {
+                        asked::Fault::Small => json!("Small"),
+                        asked::Fault::Odd(at, byte) => json!({"Odd": {"x0": at, "x1": byte}}),
+                    },
+                );
+                json!([written, [text, [same, word]]])
+            })
+        }
+        "byte_texts" => {
+            let (input, n) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (kind, item, same, line) = asked::byte_texts(&input, n);
+                json!([kind, [item, [same, line]]])
+            })
+        }
+        "named_input" => {
+            let (one, two, other) = (fitted(&x[0][0]), fitted(&x[0][1]), fitted(&x[1]));
+            Box::new(move || {
+                let (one, two, other) = asked::named_input((one, two), other);
+                json!([one, [two, other]])
+            })
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 29] = [
+    asked_run,
     circles_run,
     laid_run,
     blanks_run,
@@ -1782,8 +1838,9 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, circles, laid, blanks, spans,
-    turned, through, snaked, given, fared, failing, reached, taken, letters, finds, blanket, marks,
-    meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes,
-    passed, patterns, phrases, pointers, printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, asked, circles, laid, blanks,
+    spans, turned, through, snaked, given, fared, failing, reached, taken, letters, finds, blanket,
+    marks, meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named,
+    outcomes, passed, patterns, phrases, pointers, printed, readings, structures, text, traits,
+    wide
 );

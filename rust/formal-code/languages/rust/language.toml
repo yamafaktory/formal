@@ -175,6 +175,8 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "text.ends_with" = ["endsWith text text -> bool", "endsWithItem text char -> bool", "endsWhere text char>bool -> bool"]
 "text.contains" = ["holds text text -> bool", "List.contains text char -> bool", "anyOf text char>bool -> bool"]
 "list.contains" = ["List.contains list item -> bool"]
+"list.strip_prefix" = ["withoutStart list list -> list?"]
+"list.strip_suffix" = ["withoutEnd list list -> list?"]
 "list.starts_with" = ["startsWith list list -> bool"]
 "list.ends_with" = ["endsWith list list -> bool"]
 "list.to_vec" = ["same list -> list"]

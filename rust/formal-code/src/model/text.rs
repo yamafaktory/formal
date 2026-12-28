@@ -149,6 +149,18 @@ impl Written {
         bytes
     }
 
+    fn numbered(&self) -> Option<Value> {
+        let units = self.units.iter().map(|unit| match unit {
+            Unit::Char(letter) => u8::try_from(*letter).ok(),
+            Unit::Byte(byte) => Some(*byte),
+        });
+        let numbers: Option<Vec<String>> = units.map(|unit| Some(unit?.to_string())).collect();
+        Some(Value {
+            text: format!("[{}]", numbers?.join(", ")),
+            ty: Type::Array(Box::new(Type::Int("u8")), self.units.len()),
+        })
+    }
+
     fn letters(&self) -> String {
         self.units
             .iter()
@@ -239,6 +251,9 @@ impl<'t> Translator<'_, 't> {
         for part in parts {
             let written = self.written_text(part)?;
             if written.bytes {
+                if self.checked() {
+                    return written.numbered().ok_or_else(|| self.unknown(node));
+                }
                 return Err(refusal(
                     part,
                     "formal does not translate a text of bytes yet",

@@ -334,7 +334,10 @@ impl Definition {
             self.signature(suffix),
             self.result.lean()
         );
-        for (at, (name, ty)) in self.parameters.iter().enumerate() {
+        let parameters = self.parameters.iter().enumerate();
+        let (last, first): (Vec<_>, Vec<_>) =
+            parameters.partition(|(_, (name, _))| name == "input");
+        for (at, (name, ty)) in first.into_iter().chain(last) {
             let value = projection("input", at, self.parameters.len());
             let word = if self.changed.contains(name) {
                 "let mut"

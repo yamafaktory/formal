@@ -1039,3 +1039,23 @@ function = "rule_sums"
 [[case]]
 file = "circles/code.rs"
 function = "rule_walks"
+
+[[case]]
+file = "asked/code.rs"
+function = "laid_on"
+
+[[case]]
+file = "asked/code.rs"
+function = "step_down"
+
+[[case]]
+file = "asked/code.rs"
+function = "hex_and_back"
+
+[[case]]
+file = "asked/code.rs"
+function = "byte_texts"
+
+[[case]]
+file = "asked/code.rs"
+function = "named_input"

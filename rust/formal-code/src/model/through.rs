@@ -37,6 +37,8 @@ pub(super) const POINTING: [&str; 7] = [
 
 const ENTRIES: [&str; 3] = ["or_default", "or_insert", "or_insert_with"];
 
+const REASONS: [&str; 2] = ["ok_or", "ok_or_else"];
+
 #[derive(Clone)]
 pub(super) struct Reference<'t> {
     text: String,
@@ -153,6 +155,11 @@ impl<'t> Translator<'_, 't> {
             Some(form) if form.kind == "unwrap" => form
                 .part("value")
                 .is_some_and(|value| self.call_named(value, &POINTING).is_some()),
+            Some(form) if form.kind == "attempt" => form.part("value").is_some_and(|value| {
+                let reasoned = self.call_named(value, &REASONS);
+                let option = reasoned.map_or(value, |(_, option)| option);
+                self.call_named(option, &POINTING).is_some()
+            }),
             Some(form) if matches!(form.kind, "get" | "part" | "item") => {
                 form.part("value").is_some_and(|value| self.points(value))
             }
@@ -288,14 +295,26 @@ impl<'t> Translator<'_, 't> {
             return self.entry_place(node, name, entry).map(Some);
         }
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
-        let inner = form.part("value").filter(|_| form.kind == "unwrap");
-        let Some(inner) = inner else {
+        let attempted = form.kind == "attempt";
+        let inner = form.part("value");
+        let Some(inner) = inner.filter(|_| attempted || form.kind == "unwrap") else {
             return Ok(None);
         };
-        let Some((option, mut place)) = self.option_place(inner)? else {
+        let reasoned = self.call_named(inner, &REASONS).filter(|_| attempted);
+        let option = reasoned.map_or(inner, |(_, option)| option);
+        let Some((option, mut place)) = self.option_place(option)? else {
             return Err(self.unknown(node));
         };
-        place.value = self.bind(&option.text, place.value.ty.clone());
+        place.value = if attempted {
+            let tried = match reasoned {
+                Some((name, _)) => self.reasoned(inner, name, option)?,
+                None => option,
+            };
+            let value = self.attempted(node, &tried)?;
+            self.fixed(&value)
+        } else {
+            self.bind(&option.text, place.value.ty.clone())
+        };
         let text = place.value.text.clone();
         if let Some(Step::Item { held, .. } | Step::Entry { held, .. } | Step::Held(held)) =
             place.path.last_mut()
@@ -303,6 +322,18 @@ impl<'t> Translator<'_, 't> {
             *held = text;
         }
         Ok(Some(place))
+    }
+
+    fn reasoned(&mut self, node: Node<'t>, name: &str, option: Value) -> Outcome<Value> {
+        let other = self.argument(node).ok_or_else(|| self.unknown(node))?;
+        let made = if name == "ok_or" {
+            let other = self.value(other)?;
+            self.library(node, "option.ok_or", &[option, other], &[])?
+        } else {
+            let values = [option, super::translate::unit()];
+            self.library(node, "option.ok_or_else", &values, &[other])?
+        };
+        made.ok_or_else(|| self.unknown(node))
     }
 
     fn entry_place(&mut self, node: Node<'t>, name: &str, entry: Node<'t>) -> Outcome<Place<'t>> {

@@ -75,6 +75,10 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn attempt(&mut self, node: Node<'t>, value: Node<'t>) -> Outcome<Value> {
         let value = self.value(value)?;
+        self.attempted(node, &value)
+    }
+
+    pub(super) fn attempted(&mut self, node: Node<'t>, value: &Value) -> Outcome<Value> {
         let result = self.frame.result.clone();
         let other = Box::new(self.types.open());
         if let Type::Result(good, bad) = self.types.head(&value.ty) {
@@ -85,7 +89,7 @@ impl<'t> Translator<'_, 't> {
             if value.text == WRITTEN {
                 return Ok(unit());
             }
-            let value = self.fixed(&value);
+            let value = self.fixed(value);
             self.line(format!("if (Lang.isBad {}) then", value.text));
             self.frame.depth += 1;
             let mut held = Value {
@@ -105,7 +109,7 @@ impl<'t> Translator<'_, 't> {
         let item = self.types.open();
         self.same(node, &value.ty, &Type::Option(Box::new(item.clone())))?;
         self.same(node, &result, &Type::Option(other))?;
-        let value = self.fixed(&value);
+        let value = self.fixed(value);
         self.line(format!("if (Option.isNone {}) then", value.text));
         self.frame.depth += 1;
         self.answer(node, "none")?;

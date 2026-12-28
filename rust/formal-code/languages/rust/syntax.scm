@@ -78,8 +78,8 @@
 ((let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type !value) @let (#set! is "later"))
 (assignment_expression left: (identifier) @assign.name right: (_) @assign.value) @assign
 (assignment_expression left: (unary_expression "*" @_seen . [(identifier) (self)] @assign.name) right: (_) @assign.value) @assign
-(assignment_expression left: (unary_expression "*" @_seen . (call_expression) @assign.place) right: (_) @assign.value) @assign
-(compound_assignment_expr left: (unary_expression "*" @_seen . (call_expression) @update.place) operator: _ @update.operator right: (_) @update.value) @update
+(assignment_expression left: (unary_expression "*" @_seen . [(call_expression) (try_expression)] @assign.place) right: (_) @assign.value) @assign
+(compound_assignment_expr left: (unary_expression "*" @_seen . [(call_expression) (try_expression)] @update.place) operator: _ @update.operator right: (_) @update.value) @update
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
 (compound_assignment_expr left: (unary_expression "*" @_seen . [(identifier) (self)] @update.name) operator: _ @update.operator right: (_) @update.value) @update
 (unit_expression) @skip
@@ -119,7 +119,7 @@
 ((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
 ((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
 ((call_expression function: (field_expression value: [(field_expression) (index_expression) (call_expression)] @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
-((call_expression function: (field_expression value: [(field_expression) (index_expression) (call_expression)] @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
+((call_expression function: (field_expression value: [(field_expression) (index_expression) (call_expression) (try_expression)] @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
 ((call_expression function: (identifier) @_name arguments: (arguments . [(string_literal) (raw_string_literal)] @written.text ("," . (_) @written.item)*)) @written (#eq? @_name "format_"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @writes.place . "," . [(string_literal) (raw_string_literal)] @writes.text ("," . (_) @writes.item)*)) @writes (#eq? @_name "write_"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @writes.place . "," . [(string_literal) (raw_string_literal)] @writes.text ("," . (_) @writes.item)*)) @writes (#eq? @_name "writeln_") (#set! end "line"))
