@@ -41,6 +41,7 @@ fn model_with(
             file: file.clone(),
             text: text.clone(),
             module: Vec::new(),
+            features: None,
         })
         .collect();
     model_of(&parts, name, version)
@@ -883,6 +884,7 @@ fn in_crate(files: &[(&str, &str)], name: &str) -> Result<String, Refusal> {
             file: format!("{module}.rs"),
             text: (*text).to_string(),
             module: module.split("::").map(str::to_string).collect(),
+            features: None,
         })
         .collect();
     model_of(&parts, name, None)
@@ -927,9 +929,9 @@ fn a_rust_name_is_the_one_that_its_module_imports() {
         "use other::String;\nfn f(s: String) -> String { s }",
         "use crate::a::T;\nuse crate::b;\nfn f(t: T, u: b::T) -> i64 { t.x }",
         "use crate::a::g;\nfn f(n: i64) -> i64 { g(crate::b::g(n)) }",
-        "#[cfg(unix)]\nuse crate::a::g;\n#[cfg(not(unix))]\nuse crate::b::g;\nfn f(n: i64) -> i64 { g(n) }",
+        "#[cfg(some_name)]\nuse crate::a::g;\n#[cfg(not(some_name))]\nuse crate::b::g;\nfn f(n: i64) -> i64 { g(n) }",
         "mod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { h(n) }",
-        "#[cfg(unix)]\nmod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
+        "#[cfg(some_name)]\nmod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
         "fn f(n: i64) -> i64 { n + STEP }",
     ] {
         let written = in_crate(&own(text), "f");
@@ -1019,10 +1021,10 @@ fn an_attribute_that_can_change_the_code_is_refused() {
     for text in [
         "#[cfg_attr(unix, path = \"b.rs\")]\nfn f(n: i64) -> i64 { n }",
         "#[cfg_attr(unix, cfg(test))]\nfn f(n: i64) -> i64 { n }",
-        "#[cfg(unix)]\nfn f(n: i64) -> i64 { n }",
-        "struct P { #[cfg(unix)] x: i64, y: i64 }\nfn f(p: P) -> i64 { p.y }",
-        "fn f(n: i64) -> i64 { #[cfg(unix)] return 3; n }",
-        "fn f(n: i64) -> i64 { match n { #[cfg(unix)] 3 => 1, _ => 2 } }",
+        "#[cfg(some_name)]\nfn f(n: i64) -> i64 { n }",
+        "struct P { #[cfg(some_name)] x: i64, y: i64 }\nfn f(p: P) -> i64 { p.y }",
+        "fn f(n: i64) -> i64 { #[cfg(some_name)] return 3; n }",
+        "fn f(n: i64) -> i64 { match n { #[cfg(some_name)] 3 => 1, _ => 2 } }",
         "#[instrument]\nfn f(n: i64) -> i64 { n }",
     ] {
         assert!(model("a.rs", text, "f", None).is_err(), "{text}");
@@ -1841,5 +1843,95 @@ fn a_generic_structure_holds_only_the_types_that_the_code_gives_it() {
     ] {
         let refused = refusal("a.rs", source, "f");
         assert!(refused.contains(why), "{source}\n{refused}");
+    }
+}
+
+#[test]
+fn a_condition_on_the_build_is_the_one_of_the_default_build() {
+    for (source, why) in [
+        (
+            "#[cfg(feature = \"x\")]\nfn g() -> u8 { 3 }\nfn f() -> u8 { g() }",
+            "can change what `g` means",
+        ),
+        (
+            "#[cfg(windows)]\nfn g() -> u8 { 3 }\nfn f() -> u8 { g() }",
+            "",
+        ),
+        (
+            "#[cfg(some_name)]\nfn g() -> u8 { 3 }\nfn f() -> u8 { g() }",
+            "can change what `g` means",
+        ),
+        (
+            "#[cfg_attr(unix, path = \"b.rs\")]\nfn g() -> u8 { 3 }\nfn f() -> u8 { g() }",
+            "can change what `g` means",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    let source = "#[cfg(target_os = \"macos\")]\nfn g() -> u8 { 3 }\n#[cfg(not(target_os = \"macos\"))]\nfn g() -> u8 { 4 }\nstruct S { #[cfg(windows)] a: u8, b: u8 }\nfn f(s: S) -> u8 { #[cfg(test)] { return 1; } match s.b { #[cfg(windows)] 1 => 5, #[cfg(unix)] 1 => g(), n => n } }";
+    let written = model("a.rs", source, "f", None).expect("a model");
+    assert!(
+        written.contains("with the default features on Linux x86-64 -/"),
+        "{written}"
+    );
+    assert!(written.contains("return 4"), "{written}");
+    for gone in ["return 3", "return 1", "a : Int", "pure 5"] {
+        assert!(!written.contains(gone), "{gone}\n{written}");
+    }
+}
+
+#[test]
+fn a_known_condition_picks_the_code_that_the_default_build_holds() {
+    let files = |own: &'static str| {
+        [
+            ("k::own", own),
+            ("k", "pub mod a;\npub mod b;\n"),
+            ("k::a", "pub fn g(n: i64) -> i64 { n * 3 }\n"),
+            ("k::b", "pub fn g(n: i64) -> i64 { n - 1 }\n"),
+        ]
+    };
+    for (source, held, gone) in [
+        (
+            "#[cfg(unix)]\nuse crate::a::g;\n#[cfg(not(unix))]\nuse crate::b::g;\nfn f(n: i64) -> i64 { g(n) }",
+            "n * 3",
+            "n - 1",
+        ),
+        (
+            "#[cfg(not(unix))]\nuse crate::a::g;\n#[cfg(unix)]\nuse crate::b::g;\nfn f(n: i64) -> i64 { g(n) }",
+            "n - 1",
+            "n * 3",
+        ),
+        (
+            "#[cfg(unix)]\nmod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
+            "n + 9",
+            "n * 3",
+        ),
+        (
+            "fn f(n: i64) -> i64 { #[cfg(windows)] return n - 5; n + 9 }",
+            "n + 9",
+            "n - 5",
+        ),
+        (
+            "fn f(n: i64) -> i64 { match n { #[cfg(windows)] 3 => n - 5, _ => n + 9 } }",
+            "n + 9",
+            "n - 5",
+        ),
+    ] {
+        let written = in_crate(&files(source), "f").expect("a model");
+        assert!(written.contains(held), "{source}\n{written}");
+        assert!(!written.contains(gone), "{source}\n{written}");
+    }
+    for source in [
+        "#![cfg(windows)]\nfn f(n: i64) -> i64 { n }",
+        "#![cfg(some_name)]\nstruct S { n: i64 }\nfn f(n: i64) -> i64 { n }",
+        "#![no_implicit_prelude]\nfn f(n: i64) -> i64 { n }",
+        "mod inner { #![cfg(windows)] pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
+        "fn f(n: i64) -> i64 { #![cfg(windows)] n }",
+        "fn f(n: i64) -> i64 { let m = { #![cfg(windows)] n }; m }",
+        "#[cfg(windows)]\nfn f(n: i64) -> i64 { n }",
+        "#[cfg(windows)]\nmod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
+    ] {
+        assert!(in_crate(&files(source), "f").is_err(), "{source}");
     }
 }

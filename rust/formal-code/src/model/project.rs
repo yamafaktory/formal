@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use super::{
     Part,
+    build::default_features,
     language::Language,
 };
 
@@ -81,6 +82,7 @@ impl Layout {
             file: String::new(),
             text: text.to_string(),
             module: Vec::new(),
+            features: self.manifest(home).as_ref().map(default_features),
         };
         let mut parts = vec![own];
         let mut waiting = vec![home.to_path_buf()];
@@ -126,7 +128,13 @@ impl Layout {
                     && let Ok(text) = fs::read_to_string(&path)
                 {
                     let file = path.display().to_string();
-                    parts.push(Part { file, text, module });
+                    let features = first.then(|| default_features(&manifest));
+                    parts.push(Part {
+                        file,
+                        text,
+                        module,
+                        features,
+                    });
                 }
             }
         }

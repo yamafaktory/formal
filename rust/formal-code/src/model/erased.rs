@@ -8,7 +8,16 @@ use tree_sitter::{
     Tree,
 };
 
-use super::language::Language;
+use super::{
+    build::{
+        Build,
+        Kept,
+        subject,
+    },
+    language::Language,
+};
+
+pub(super) const INNER: &str = "inner_attribute_item";
 
 type Macros<'l> = Vec<(&'l str, &'l str)>;
 
@@ -32,14 +41,18 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
         .collect()
 }
 
-pub(super) fn erased(
+pub(super) fn erased<'b>(
     tree: &Tree,
     language: &Language,
     source: &str,
     macros: &[(&str, &str)],
+    build: &dyn Fn(usize) -> Build<'b>,
 ) -> Option<String> {
     let mut found = Vec::new();
     gather(tree.root_node(), language, source, &mut found);
+    if language.modules.is_some() {
+        conditions(tree.root_node(), source, build, &mut found);
+    }
     let mut calls = Vec::new();
     if !macros.is_empty() {
         expanded(tree.root_node(), source, macros, &mut calls);
@@ -150,6 +163,49 @@ fn expanded(node: Node<'_>, source: &str, macros: &[(&str, &str)], found: &mut V
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         expanded(child, source, macros, found);
+    }
+}
+
+pub(super) fn conditioned<'b>(
+    node: Node<'_>,
+    source: &str,
+    build: &dyn Fn(usize) -> Build<'b>,
+) -> bool {
+    if matches!(node.kind(), "attribute_item" | INNER) {
+        let text = &source[node.byte_range()];
+        let kept = build(node.start_position().row).keeps(text);
+        return (text.contains("feature") || text.contains("target"))
+            && matches!(kept, Some(Kept::All | Kept::None));
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .any(|child| conditioned(child, source, build))
+}
+
+fn conditions<'b>(
+    node: Node<'_>,
+    source: &str,
+    build: &dyn Fn(usize) -> Build<'b>,
+    found: &mut Vec<(usize, usize)>,
+) {
+    if matches!(node.kind(), "attribute_item" | INNER) {
+        let kept = build(node.start_position().row).keeps(&source[node.byte_range()]);
+        match kept {
+            Some(Kept::All) => found.push((node.start_byte(), node.end_byte())),
+            Some(Kept::None) if node.kind() != INNER => {
+                if let Some(subject) = subject(node) {
+                    let comma = subject.next_sibling().filter(|next| next.kind() == ",");
+                    let end = comma.map_or(subject.end_byte(), |comma| comma.end_byte());
+                    found.push((node.start_byte().min(subject.start_byte()), end));
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        conditions(child, source, build, found);
     }
 }
 

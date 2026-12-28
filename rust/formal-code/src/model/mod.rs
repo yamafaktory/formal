@@ -11,6 +11,7 @@ use std::{
 use tree_sitter::Parser;
 
 mod bits;
+mod build;
 mod closures;
 mod erased;
 mod faults;
@@ -41,7 +42,12 @@ mod types;
 mod values;
 mod written;
 
+use build::{
+    BUILD,
+    Build,
+};
 use erased::{
+    conditioned,
     erased,
     usable,
 };
@@ -104,6 +110,8 @@ pub struct Part {
     pub text: String,
     /// The path of its module, from the name of its crate.
     pub module: Vec<String>,
+    /// The features that the default build of its crate turns on, when formal knows them.
+    pub features: Option<Vec<String>>,
 }
 
 /// `file`, which holds `text`, then each other file of its project that it can name.
@@ -114,6 +122,7 @@ pub fn project(file: &Path, text: &str) -> Vec<Part> {
         file: shown.clone(),
         text: text.to_string(),
         module: Vec::new(),
+        features: None,
     };
     let (Some(loaded), Ok(whole)) = (grammar(&shown).and_then(load), file.canonicalize()) else {
         return vec![own];
@@ -132,8 +141,34 @@ pub fn project(file: &Path, text: &str) -> Vec<Part> {
         file,
         text,
         module: Vec::new(),
+        features: None,
     });
     std::iter::once(own).chain(others).collect()
+}
+
+fn placed(
+    mut refusal: Refusal,
+    package: &[Part],
+    macros: &[(&str, &str)],
+    whole: &str,
+    starts: &[usize],
+) -> Refusal {
+    for (name, call) in macros.iter().filter(|(_, call)| *call != "match") {
+        refusal.what = refusal
+            .what
+            .replace(&format!("{call}("), &format!("{name}("));
+    }
+    let lines = |end: usize| whole[..end].matches('\n').count();
+    let line = refusal.line.unwrap_or_default();
+    let part = starts.partition_point(|start| lines(*start) < line);
+    match part.checked_sub(1) {
+        Some(at) => Refusal {
+            file: Some(package[at].file.clone()),
+            line: Some(line - lines(starts[at])),
+            ..refusal
+        },
+        None => refusal,
+    }
 }
 
 /// The text of a Lean spec that models the function `name` of the first of `parts`, as `version`
@@ -194,7 +229,13 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
         .map(|start| whole[..*start].matches('\n').count())
         .collect();
     let macros = usable(&tree, language, &whole);
-    while let Some(text) = erased(&tree, language, &whole, &macros) {
+    let build = |row: usize| Build {
+        features: parts[rows.partition_point(|start| *start <= row)]
+            .features
+            .as_deref(),
+    };
+    let conditioned = language.modules.is_some() && conditioned(tree.root_node(), &whole, &build);
+    while let Some(text) = erased(&tree, language, &whole, &macros, &build) {
         whole = text;
         tree = parser.parse(&whole, None).ok_or_else(failed)?;
     }
@@ -222,23 +263,11 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
         starts.clone(),
         modules,
     );
-    let written = Translator::new(&syntax).and_then(|translator| translator.spec(file, name));
-    written.map_err(|mut refusal| {
-        for (name, call) in macros.iter().filter(|(_, call)| *call != "match") {
-            refusal.what = refusal
-                .what
-                .replace(&format!("{call}("), &format!("{name}("));
+    let written = Translator::new(&syntax).and_then(|mut translator| {
+        if conditioned {
+            translator.chosen.push(BUILD.to_string());
         }
-        let lines = |end: usize| whole[..end].matches('\n').count();
-        let line = refusal.line.unwrap_or_default();
-        let part = starts.partition_point(|start| lines(*start) < line);
-        match part.checked_sub(1) {
-            Some(at) => Refusal {
-                file: Some(package[at].file.clone()),
-                line: Some(line - lines(starts[at])),
-                ..refusal
-            },
-            None => refusal,
-        }
-    })
+        translator.spec(file, name)
+    });
+    written.map_err(|refusal| placed(refusal, package, &macros, &whole, &starts))
 }

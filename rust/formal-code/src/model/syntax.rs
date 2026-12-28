@@ -11,6 +11,7 @@ use tree_sitter::{
 };
 
 use super::{
+    erased::INNER,
     language::Language,
     modules::{
         Module,
@@ -73,9 +74,23 @@ pub(super) struct Syntax<'t> {
     source: &'t str,
     pub(super) root: Node<'t>,
     starts: Vec<usize>,
+    inner: Vec<Node<'t>>,
     names: Names<'t>,
     pub(super) binders: Vec<Binder<'t>>,
     pub(super) modules: Modules,
+}
+
+fn inner_attributes(root: Node<'_>) -> Vec<Node<'_>> {
+    let mut found = Vec::new();
+    let mut waiting = vec![root];
+    while let Some(node) = waiting.pop() {
+        if node.kind() == INNER {
+            found.push(node);
+        }
+        let mut cursor = node.walk();
+        waiting.extend(node.named_children(&mut cursor));
+    }
+    found
 }
 
 impl<'t> Syntax<'t> {
@@ -157,6 +172,7 @@ impl<'t> Syntax<'t> {
             source,
             root: tree.root_node(),
             starts,
+            inner: Vec::new(),
             names: HashMap::new(),
             binders: Vec::new(),
             modules: Modules::default(),
@@ -164,6 +180,7 @@ impl<'t> Syntax<'t> {
         let mut names = HashMap::new();
         syntax.index(syntax.root, &mut names);
         syntax.names = names;
+        syntax.inner = inner_attributes(syntax.root);
         if !language.binders.is_empty() {
             let mut binders = Vec::new();
             syntax.gather(syntax.root, false, &mut binders);
@@ -199,6 +216,17 @@ impl<'t> Syntax<'t> {
     pub(super) fn part(&self, node: Node<'t>) -> usize {
         self.starts
             .partition_point(|start| *start <= node.start_byte())
+    }
+
+    pub(super) fn attributes_around(&self, own: Node<'t>) -> impl Iterator<Item = Node<'t>> + '_ {
+        let part = self.part(own);
+        self.inner.iter().copied().filter(move |node| {
+            let holder = node.parent().unwrap_or(*node);
+            let within = |inner: Node<'t>, outer: Node<'t>| {
+                outer.start_byte() <= inner.start_byte() && inner.end_byte() <= outer.end_byte()
+            };
+            self.part(*node) == part && (within(own, holder) || within(*node, own))
+        })
     }
 
     pub(super) fn first(&self, node: Node<'t>) -> bool {

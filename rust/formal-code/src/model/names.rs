@@ -22,7 +22,7 @@ impl<'t> Syntax<'t> {
             }
             above = node.parent();
         }
-        for node in self.beside(own) {
+        for node in self.beside(own).chain(self.attributes_around(own)) {
             let text = self.text(node);
             if !self.language.harmless(node.kind(), text) {
                 return Some(format!("`{text}` can change what `{name}` means"));

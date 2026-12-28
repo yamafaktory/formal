@@ -1,0 +1,187 @@
+//! What a condition on the build says: for Linux on x86-64, without tests, with the default features.
+
+use tree_sitter::Node;
+
+pub(super) const BUILD: &str = "the default features on Linux x86-64";
+
+const TARGET: [(&str, &str); 8] = [
+    ("target_os", "linux"),
+    ("target_arch", "x86_64"),
+    ("target_family", "unix"),
+    ("target_env", "gnu"),
+    ("target_vendor", "unknown"),
+    ("target_endian", "little"),
+    ("target_pointer_width", "64"),
+    ("panic", "unwind"),
+];
+
+/// The part of the code that a condition decides about.
+pub(super) enum Kept {
+    All,
+    None,
+    Unknown,
+}
+
+pub(super) struct Build<'f> {
+    pub(super) features: Option<&'f [String]>,
+}
+
+fn parts(text: &str) -> Vec<&str> {
+    let (mut depth, mut quoted, mut start) = (0, false, 0);
+    let mut found = Vec::new();
+    for (at, letter) in text.char_indices() {
+        match letter {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth -= 1,
+            ',' if !quoted && depth == 0 => {
+                found.push(text[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(text[start..].trim());
+    found.retain(|part| !part.is_empty());
+    found
+}
+
+impl Build<'_> {
+    pub(super) fn holds(&self, text: &str) -> Option<bool> {
+        let text = text.trim();
+        if let Some((name, inner)) = text.split_once('(')
+            && let Some(inner) = inner.strip_suffix(')')
+        {
+            let held = parts(inner).into_iter().map(|part| self.holds(part));
+            let held: Vec<Option<bool>> = held.collect();
+            return match (name.trim(), held.as_slice()) {
+                ("not", [only]) => only.map(|held| !held),
+                ("all", held) if held.contains(&Some(false)) => Some(false),
+                ("any", held) if held.contains(&Some(true)) => Some(true),
+                ("all", held) => (!held.contains(&None)).then_some(true),
+                ("any", held) => (!held.contains(&None)).then_some(false),
+                _ => None,
+            };
+        }
+        let Some((name, value)) = text.split_once('=') else {
+            return match text {
+                "unix" | "debug_assertions" | "overflow_checks" | "true" => Some(true),
+                "windows" | "test" | "doc" | "doctest" | "docsrs" | "miri" | "false" => Some(false),
+                _ => None,
+            };
+        };
+        let value = value.trim().strip_prefix('"')?.strip_suffix('"')?;
+        match name.trim() {
+            "feature" => self
+                .features
+                .map(|held| held.iter().any(|held| held == value)),
+            "target_feature" => Some(matches!(value, "fxsr" | "sse" | "sse2")),
+            "target_has_atomic" => Some(matches!(value, "8" | "16" | "32" | "64" | "ptr")),
+            name => {
+                let (_, own) = TARGET.iter().find(|(held, _)| *held == name)?;
+                Some(*own == value)
+            }
+        }
+    }
+
+    pub(super) fn keeps(&self, attribute: &str) -> Option<Kept> {
+        let inner = attribute
+            .trim()
+            .strip_prefix('#')?
+            .trim_start_matches('!')
+            .trim()
+            .strip_prefix('[')?
+            .strip_suffix(']')?
+            .trim();
+        let (name, rest) = inner.split_once('(')?;
+        let rest = rest.strip_suffix(')')?;
+        let known = |held: Option<bool>, yes, no| match held {
+            Some(true) => yes,
+            Some(false) => no,
+            None => Kept::Unknown,
+        };
+        match name.trim() {
+            "cfg" => Some(known(self.holds(rest), Kept::All, Kept::None)),
+            "cfg_attr" => {
+                let held = self.holds(parts(rest).first()?);
+                Some(known(held, Kept::Unknown, Kept::All))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The code that the attribute `node` is about.
+pub(super) fn subject(node: Node<'_>) -> Option<Node<'_>> {
+    let above = node.parent()?;
+    if above.kind() == "match_arm" {
+        return Some(above);
+    }
+    let mut next = node.next_named_sibling()?;
+    while next.is_extra() || next.kind() == node.kind() {
+        next = next.next_named_sibling()?;
+    }
+    Some(next)
+}
+
+pub(super) fn default_features(manifest: &toml::Table) -> Vec<String> {
+    let table = manifest.get("features").and_then(toml::Value::as_table);
+    let mut found: Vec<String> = Vec::new();
+    let mut waiting = vec!["default".to_string()];
+    while let Some(name) = waiting.pop() {
+        if name.contains(':') || name.contains('/') || found.contains(&name) {
+            continue;
+        }
+        let wanted = table.and_then(|table| table.get(&name)?.as_array());
+        let wanted = wanted.into_iter().flatten();
+        waiting.extend(wanted.filter_map(|held| Some(held.as_str()?.to_string())));
+        found.push(name);
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_condition_holds_when_the_default_build_for_linux_holds_it() {
+        let features = ["default", "std", "alloc"].map(String::from);
+        let build = Build {
+            features: Some(&features),
+        };
+        for (text, holds) in [
+            ("test", Some(false)),
+            ("not(test)", Some(true)),
+            ("feature = \"std\"", Some(true)),
+            ("feature = \"no-panic\"", Some(false)),
+            ("any(feature = \"alloc\", test)", Some(true)),
+            (
+                "all(feature = \"std\", any(target_arch = \"x86_64\", target_arch = \"aarch64\"))",
+                Some(true),
+            ),
+            ("target_arch = \"aarch64\"", Some(false)),
+            ("not(no_alloc)", None),
+            ("all(no_alloc, windows)", Some(false)),
+            ("any(no_alloc, unix)", Some(true)),
+            ("any(no_alloc, windows)", None),
+            ("version(\"1.2\")", None),
+            ("target_feature = \"avx2\"", Some(false)),
+            ("target_abi = \"\"", None),
+        ] {
+            assert_eq!(build.holds(text), holds, "{text}");
+        }
+        let unknown = Build { features: None };
+        assert_eq!(unknown.holds("feature = \"std\""), None);
+        assert_eq!(unknown.holds("unix"), Some(true));
+    }
+
+    #[test]
+    fn a_default_feature_brings_the_features_it_names() {
+        let manifest = "[features]\ndefault = [\"std\"]\nstd = [\"alloc\", \"dep:x\", \"y/z\"]\nalloc = []\nextra = []\n";
+        let mut found = default_features(&manifest.parse().expect("a manifest"));
+        found.sort();
+        assert_eq!(found, ["alloc", "default", "std"]);
+        assert_eq!(default_features(&toml::Table::new()), ["default"]);
+    }
+}

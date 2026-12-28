@@ -5,7 +5,7 @@ words = ["_", "ref", "super", "use", "mod", "break", "const", "continue", "else"
 outside = ["attribute", "attribute_item", "block_comment", "closure_parameters", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use_as_clause", "use_list", "use_wildcard", "visibility_modifier"]
 later = ["associated_type", "bounded_type", "bracketed_type", "const_parameter", "crate", "default", "enum_variant_list", "escape_sequence", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "lifetime_parameter", "move", "never_type", "qualified_type", "removed_trait_bound", "string_content", "trait_bounds", "try", "try_block", "type_binding", "use_bounds", "where", "where_predicate"]
 
-quiet = ["attribute_item"]
+quiet = ["attribute_item", "inner_attribute_item"]
 erased = ["lifetime", "lifetime_parameter", "use_bounds"]
 hollow = ["type_parameters", "type_arguments", "for_lifetimes", "where_predicate", "where_clause", "trait_bounds"]
 plain_bounds = ["?Sized", "Copy", "Clone", "Debug", "fmt::Debug", "Send", "Sync", "Sized"]
@@ -155,6 +155,7 @@ index = "mod"
 
 [around]
 attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "derive(", "doc(", "expect(", "forbid(", "inline", "inline(", "must_use", "must_use(", "must_use =", "deprecated =", "doc =", "doc_cfg(", "default", "no_mangle", "non_exhaustive", "repr(", "rustfmt::skip", "serde(", "track_caller", "warn("]
+inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(", "doc =", "expect(", "feature(", "forbid(", "no_main", "no_std", "recursion_limit =", "warn("]
 
 [declared]
 "Cargo.toml" = '(?m)^\s*edition\s*=\s*"(\d{4})"'
