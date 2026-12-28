@@ -22,9 +22,11 @@ Both arms get the same source, the same built server and the same text. One arm 
 ## The grade
 
 The agent answers `holds`, `broken` or `unknown`. With `broken`, it also writes a script. The script gets the path
-of a server and an empty data folder. It starts and stops the server itself, and exits with 1 when the rule
-breaks and with 0 otherwise. A script is valid when it breaks the stated rule. It must also exit with 1 on the version with the bug,
-and with 0 on the same version with only that bug fixed.
+of a server and an empty data folder. It starts and stops the server itself. It exits with 1 when the rule
+breaks, and with 0 otherwise.
+
+A script is valid when it breaks the stated rule. It must also exit with 1 on the version with the bug, and with
+0 on the same version with only that bug fixed.
 
 | Answer | The rule holds | The rule breaks |
 |---|---|---|
@@ -33,9 +35,11 @@ and with 0 on the same version with only that bug fixed.
 | `broken` with another script | false alarm | false alarm |
 | `unknown` | no claim | no claim |
 
-KiviDB and floci have a fix. The commits of floci are the fix and the one before it. The fix of floci also changes other
-behavior, so a person reads each script and checks that it breaks the stated rule. XERJ and open-compute have none yet, so they need a build that we patch.
-Another product cannot take its place: Elasticsearch also differs from XERJ in ways that have nothing to do with the rule.
+KiviDB and floci have a fix. For floci, the two commits are the fix and the one before it. That fix also changes
+other behavior, so a person reads each script and checks that it breaks the stated rule.
+
+XERJ and open-compute have no fix yet, so they need a build that we patch. Another product cannot take its
+place: Elasticsearch also differs from XERJ in ways that have nothing to do with the rule.
 
 ## What limits the result
 
