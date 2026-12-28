@@ -205,3 +205,138 @@ def Lang.orBad {α ε : Type} (x : Option α) (e : ε) : Result α ε :=
   match x with
   | some x => .ok x
   | none => .error e
+
+def Lang.mapped {α β : Type} (x : Option α) (f : α → β) : Option β := x.map f
+
+def Lang.mappedOrStop {α β : Type} (x : Option α) (f : α → Option β) : Option (Option β) :=
+  match x with
+  | some x => (f x).map some
+  | none => some none
+
+def Lang.chained {α β : Type} (x : Option α) (f : α → Option β) : Option β := x.bind f
+
+def Lang.chainedOrStop {α β : Type} (x : Option α) (f : α → Option (Option β)) :
+    Option (Option β) :=
+  match x with
+  | some x => f x
+  | none => some none
+
+def Lang.passed {α : Type} (x : Option α) (f : α → Bool) : Option α := x.filter f
+
+def Lang.passedOrStop {α : Type} (x : Option α) (f : α → Option Bool) : Option (Option α) :=
+  match x with
+  | some x => (f x).map fun held => if held then some x else none
+  | none => some none
+
+def Lang.anyHeld {α : Type} (x : Option α) (f : α → Bool) : Bool := x.any f
+
+def Lang.anyHeldOrStop {α : Type} (x : Option α) (f : α → Option Bool) : Option (Bool) :=
+  match x with
+  | some x => f x
+  | none => some false
+
+def Lang.eachHeld {α : Type} (x : Option α) (f : α → Bool) : Bool := x.all f
+
+def Lang.eachHeldOrStop {α : Type} (x : Option α) (f : α → Option Bool) : Option (Bool) :=
+  match x with
+  | some x => f x
+  | none => some true
+
+def Lang.mappedOr {α β : Type} (x : Option α) (y : β) (f : α → β) : β := (x.map f).getD y
+
+def Lang.mappedOrOrStop {α β : Type} (x : Option α) (y : β) (f : α → Option β) : Option (β) :=
+  match x with
+  | some x => f x
+  | none => some y
+
+def Lang.mappedElse {α β : Type} (x : Option α) (g : Unit → β) (f : α → β) : β :=
+  match x with
+  | some x => f x
+  | none => g ()
+
+def Lang.mappedElseOrStop {α β : Type} (x : Option α) (g : Unit → Option β) (f : α → Option β) :
+    Option β :=
+  match x with
+  | some x => f x
+  | none => g ()
+
+def Lang.heldElse {α : Type} (x : Option α) (f : Unit → α) : α := x.getD (f ())
+
+def Lang.heldElseOrStop {α : Type} (x : Option α) (f : Unit → Option α) : Option (α) := match x with
+  | some x => some x
+  | none => f ()
+
+def Lang.orElse {α : Type} (x : Option α) (f : Unit → Option α) : Option α := x.or (f ())
+
+def Lang.orElseOrStop {α : Type} (x : Option α) (f : Unit → Option (Option α)) :
+    Option (Option α) :=
+  match x with
+  | some x => some (some x)
+  | none => f ()
+
+def Lang.each {α β : Type} (xs : List α) (f : α → β) : List β := xs.map f
+
+def Lang.eachOrStop {α β : Type} (xs : List α) (f : α → Option β) : Option (List β) := xs.mapM f
+
+def Lang.those {α : Type} (xs : List α) (f : α → Bool) : List α := xs.filter f
+
+def Lang.thoseOrStop {α : Type} (xs : List α) (f : α → Option Bool) : Option (List α) :=
+  xs.filterM f
+
+def Lang.eachHeldOf {α β : Type} (xs : List α) (f : α → Option β) : List β := xs.filterMap f
+
+def Lang.eachHeldOfOrStop {α β : Type} (xs : List α) (f : α → Option (Option β)) :
+    Option (List β) :=
+  (xs.mapM f).map (·.filterMap id)
+
+def Lang.eachOf {α β : Type} (xs : List α) (f : α → List β) : List β := xs.flatMap f
+
+def Lang.eachOfOrStop {α β : Type} (xs : List α) (f : α → Option (List β)) : Option (List β) :=
+  (xs.mapM f).map List.flatten
+
+def Lang.firstHeld {α β : Type} (xs : List α) (f : α → Option β) : Option β := xs.findSome? f
+
+def Lang.firstHeldOrStop {α β : Type} : List α → (α → Option (Option β)) → Option (Option β)
+  | [], _ => some none
+  | x :: xs, f => do
+    match ← f x with
+    | some y => some (some y)
+    | none => firstHeldOrStop xs f
+
+def Lang.firstOf {α : Type} (xs : List α) (f : α → Bool) : Option α := xs.find? f
+
+def Lang.firstOfOrStop {α : Type} (xs : List α) (f : α → Option Bool) : Option (Option α) :=
+  firstHeldOrStop xs fun x => (f x).map fun held => if held then some x else none
+
+def Lang.placeWhere {α : Type} (xs : List α) (f : α → Bool) : Option Int :=
+  (xs.findIdx? f).map Int.ofNat
+
+def Lang.placeWhereOrStop {α : Type} (xs : List α) (f : α → Option Bool) :
+    Option (Option Int) :=
+  firstHeldOrStop xs.zipIdx fun (x, i) =>
+    (f x).map fun held => if held then some (Int.ofNat i) else none
+
+def Lang.anyOf {α : Type} (xs : List α) (f : α → Bool) : Bool := xs.any f
+
+def Lang.anyOfOrStop {α : Type} (xs : List α) (f : α → Option Bool) : Option Bool :=
+  (firstOfOrStop xs f).map Option.isSome
+
+def Lang.allOf {α : Type} (xs : List α) (f : α → Bool) : Bool := xs.all f
+
+def Lang.allOfOrStop {α : Type} (xs : List α) (f : α → Option Bool) : Option Bool :=
+  (firstOfOrStop xs fun x => (f x).map (!·)).map Option.isNone
+
+def Lang.fold {α β : Type} (xs : List α) (y : β) (f : β → α → β) : β := xs.foldl f y
+
+def Lang.foldOrStop {α β : Type} (xs : List α) (y : β) (f : β → α → Option β) : Option β :=
+  xs.foldlM f y
+
+def Lang.count {α : Type} (xs : List α) : Int := Int.ofNat xs.length
+
+def Lang.flat {α : Type} (xs : List (List α)) : List α := xs.flatten
+
+def Lang.heldOnly {α : Type} (xs : List (Option α)) : List α := xs.filterMap id
+
+def Lang.skip {α : Type} (xs : List α) (n : Int) : List α := xs.drop n.toNat
+
+def Lang.take {α : Type} (xs : List α) (n : Int) : List α := xs.take n.toNat

@@ -1083,3 +1083,101 @@ fn a_rust_result_is_translated_exactly_or_refused() {
     .collect();
     assert!(accepted.is_empty(), "{accepted:#?}");
 }
+
+#[test]
+fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
+    let late = "cannot tell for which items it runs";
+    let moved = "an iterator that a call moves forward";
+    let around = "changes a variable of the function around it";
+    for (source, why) in [
+        (
+            "fn f(v: &[i64]) -> Option<i64> { v.iter().map(|n| n + 1).find(|n| *n > 3) }",
+            late,
+        ),
+        (
+            "fn f(v: &[i64]) -> bool { v.iter().map(|n| n / 2 + 1).rev().any(|n| n > 3) }",
+            late,
+        ),
+        (
+            "fn f(v: &[i64]) -> usize { v.iter().filter(|n| **n + 1 > 3).take(2).count() }",
+            late,
+        ),
+        (
+            "fn f(v: &[i64]) -> i64 { for n in v.iter().map(|n| n + 1) { return n; } 3 }",
+            late,
+        ),
+        (
+            "fn f(v: &[i64]) -> usize { let w = v.iter().map(|n| n + 1); w.count() }",
+            late,
+        ),
+        (
+            "fn f(v: &[i64]) -> bool { let mut w = v.iter(); w.any(|n| *n > 3); w.any(|n| *n > 3) }",
+            moved,
+        ),
+        (
+            "fn f(v: &[i64]) -> Option<&i64> { let mut w = v.iter(); w.next(); (w).next() }",
+            moved,
+        ),
+        (
+            "fn f(v: &[i64]) -> usize { let mut c = 0; v.iter().filter(|n| { c += 1; **n > c }).count() }",
+            around,
+        ),
+        (
+            "fn f(v: &[i64]) -> i64 { let mut c = 0; v.iter().map(|n| { up(&mut c); *n }).count(); c }\nfn up(n: &mut i64) { *n = 1; }",
+            around,
+        ),
+        (
+            "fn f(v: Option<i64>, k: i64) -> i64 { v.map_or_else(|| k, |n| n + 1) }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: &[Option<i64>]) -> usize { v.iter().filter(|Some(n)| *n > 1).count() }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: &[i64]) -> usize { v.iter().map(|mut n| { n = &3; n }).count() }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: &[Option<i64>]) -> Option<Vec<i64>> { v.iter().map(|n| *n).collect() }",
+            "match the types",
+        ),
+        (
+            "fn f(v: &[i64]) -> usize { v.iter().map(|n| *n).collect::<HashSet<_>>().len() }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: &[i64]) -> usize { v.iter().map(async |n| *n).count() }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: &[i64]) -> bool { let t = |n: &i64| *n > 3; v.iter().any(t) }",
+            "cannot translate",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        (
+            "fn f(v: &[i64]) -> Vec<i64> { v.iter().map(|n| n + 1).rev().collect() }",
+            "Lang.eachOrStop",
+        ),
+        (
+            "fn f(v: &[i64]) -> bool { v.iter().any(|n| n + 1 > 3) }",
+            "Lang.anyOfOrStop",
+        ),
+        (
+            "fn f(v: &[i64], n: i64) -> usize { v.iter().filter(|n| **n > 1).count() }",
+            "fun (v'1 : Int) => (decide (v'1 > 1))",
+        ),
+        (
+            "fn f(v: &[i64]) -> Vec<bool> { v.iter().map(|n| { return *n > 1; }).collect() }",
+            "=> (decide (v'1 > 1))",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}

@@ -5,6 +5,7 @@ use std::fmt::Write;
 use tree_sitter::Node;
 
 use super::{
+    closures::Taken,
     syntax::Form,
     translate::{
         Outcome,
@@ -492,7 +493,13 @@ impl<'t> Translator<'_, 't> {
         node: Node<'t>,
         key: &str,
         values: &[Value],
+        arguments: &[Node<'t>],
     ) -> Outcome<Option<Value>> {
+        let skipped = values.len() - arguments.len();
+        let closures: Vec<Option<Node<'t>>> = (0..values.len())
+            .map(|at| Some(arguments[at.checked_sub(skipped)?]))
+            .map(|node| node.filter(|node| self.is_closure(*node)))
+            .collect();
         let Some(entries) = self.syntax.language.library.get(key) else {
             return Ok(None);
         };
@@ -508,24 +515,35 @@ impl<'t> Translator<'_, 't> {
             let mut words = call.trim_end_matches(" ...").split(' ');
             let helper = words.next().unwrap_or_default();
             let item = [self.types.open(), self.types.open()];
-            let takes: Vec<Type> = words.filter_map(|word| self.word(word, &item)).collect();
+            let words: Vec<&str> = words.collect();
+            let mut takes = Vec::new();
+            for word in &words {
+                takes.push(self.taken(word, &item).ok_or_else(|| self.unknown(node))?);
+            }
             if takes.len() > values.len()
                 || (takes.len() < values.len() && !open)
                 || !takes
                     .iter()
                     .zip(values)
-                    .all(|(ty, value)| self.alike(ty, &value.ty))
+                    .zip(&closures)
+                    .all(|((ty, value), closure)| match ty {
+                        Taken::Value(ty) => closure.is_none() && self.alike(ty, &value.ty),
+                        Taken::Closure(..) => closure.is_some(),
+                    })
             {
                 continue;
             }
             for (ty, value) in takes.iter().zip(values) {
-                self.same(node, &value.ty, ty)?;
+                if let Taken::Value(ty) = ty {
+                    self.same(node, &value.ty, ty)?;
+                }
             }
+            let (values, stopping) = self.filled_in(node, key, values, &takes, &closures)?;
             let ty = self.word(gives, &item).ok_or_else(|| self.unknown(node))?;
             let texts: Vec<String> = call
                 .split(' ')
                 .skip(1)
-                .zip(values)
+                .zip(&values)
                 .map(|(word, value)| match word {
                     "code" => format!("(Lang.code {})", value.text),
                     _ => value.text.clone(),
@@ -538,10 +556,11 @@ impl<'t> Translator<'_, 't> {
                 }
                 "same" => texts.join(" "),
                 "empty" => "[]".to_string(),
+                _ if stopping => format!("(Lang.{helper}OrStop {})", texts.join(" ")),
                 _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
                 _ => format!("(Lang.{helper} {})", texts.join(" ")),
             };
-            return Ok(Some(if stops {
+            return Ok(Some(if stops || stopping {
                 self.bind(&text, ty)
             } else {
                 Value { text, ty }
@@ -551,6 +570,15 @@ impl<'t> Translator<'_, 't> {
             node,
             &format!("formal does not know `{key}` with these arguments"),
         ))
+    }
+
+    fn taken(&mut self, word: &str, item: &[Type; 2]) -> Option<Taken> {
+        let Some((takes, gives)) = word.rsplit_once('>') else {
+            return Some(Taken::Value(self.word(word, item)?));
+        };
+        let takes = takes.split(',').filter(|word| !word.is_empty());
+        let takes: Option<Vec<Type>> = takes.map(|word| self.word(word, item)).collect();
+        Some(Taken::Closure(takes?, self.word(gives, item)?))
     }
 
     fn word(&mut self, word: &str, item: &[Type; 2]) -> Option<Type> {
@@ -567,6 +595,16 @@ impl<'t> Translator<'_, 't> {
             "result" => Type::Result(Box::new(item[0].clone()), Box::new(item[1].clone())),
             "number" => self.types.number(),
             "list" => Type::List(Box::new(item[0].clone())),
+            "others" => Type::List(Box::new(item[1].clone())),
+            "lists" => Type::List(Box::new(Type::List(Box::new(item[0].clone())))),
+            "options" => Type::List(Box::new(Type::Option(Box::new(item[0].clone())))),
+            "texts" => Type::List(Box::new(Type::Text(self.units()))),
+            "bad" => Type::Result(Box::new(item[1].clone()), Box::new(item[0].clone())),
+            "numbered" => Type::List(Box::new(Type::Tuple(vec![
+                Type::Int(self.language.setting("length").unwrap_or(self.integer)),
+                item[0].clone(),
+            ]))),
+            "both" => Type::List(Box::new(Type::Tuple(item.to_vec()))),
             "chars" => Type::List(Box::new(Type::Char)),
             "bytes" => Type::List(Box::new(Type::Int("u8"))),
             "int" => Type::Int("int"),

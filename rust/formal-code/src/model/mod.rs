@@ -11,6 +11,7 @@ use std::{
 use tree_sitter::Parser;
 
 mod bits;
+mod closures;
 mod erased;
 mod faults;
 mod functions;

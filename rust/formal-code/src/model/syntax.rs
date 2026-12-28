@@ -37,6 +37,10 @@ impl<'t> Form<'t> {
             .map(|(_, node)| *node)
     }
 
+    pub(super) fn is_place(&self) -> bool {
+        matches!(self.kind, "name" | "get" | "part" | "item")
+    }
+
     pub(super) fn setting(&self, name: &str) -> Option<&'static str> {
         self.settings
             .iter()

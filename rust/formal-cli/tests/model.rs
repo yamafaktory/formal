@@ -45,6 +45,9 @@ mod bits;
 #[path = "../../../tests/fixtures/model/changes/code.rs"]
 mod changes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/closures/code.rs"]
+mod closures;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/lists/code.rs"]
 mod lists;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -220,8 +223,26 @@ fn changing(function: &str, x: &Value) -> Option<Value> {
     })
 }
 
+fn over(function: &str, x: &Value) -> Option<Value> {
+    if function == "chosen" {
+        let (held, k) = (x[0].as_i64(), whole(&x[1]));
+        return Some(caught(catch_unwind(|| json!(closures::chosen(held, k)))));
+    }
+    let run: fn(&[i64], i64) -> Value = match function {
+        "kept" => |xs, k| json!(closures::kept(xs, k)),
+        "searched" => |xs, k| json!(closures::searched(xs, k)),
+        "located" => |xs, k| json!(closures::located(xs, k)),
+        "signs" => |xs, k| json!(closures::signs(xs, k)),
+        "trail" => |xs, k| json!(closures::trail(xs, k)),
+        "total" => |xs, k| json!(closures::total(xs, k)),
+        _ => return None,
+    };
+    let (xs, k) = (numbers(&x[0]), whole(&x[1]));
+    Some(caught(catch_unwind(|| run(&xs, k))))
+}
+
 fn rust(function: &str, x: &Value) -> Value {
-    if let Some(answer) = changing(function, x) {
+    if let Some(answer) = changing(function, x).or_else(|| over(function, x)) {
         return answer;
     }
     match function {
@@ -437,5 +458,6 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, changes, errors, lists, named, patterns, outcomes, pointers, structures, text
+    basics, bits, changes, closures, errors, lists, named, patterns, outcomes, pointers,
+    structures, text
 );

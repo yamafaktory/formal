@@ -596,7 +596,7 @@ impl<'t> Translator<'_, 't> {
                 return Ok(None);
             }
             let values = self.values(arguments)?;
-            return self.library(node, &key, &values);
+            return self.library(node, &key, &values, arguments);
         }
         let Some(receiver) = form.part("receiver") else {
             let own = !self.functions(name).is_empty()
@@ -609,7 +609,7 @@ impl<'t> Translator<'_, 't> {
                 return Err(refusal(node, &why));
             }
             let values = self.values(arguments)?;
-            return self.library(node, name, &values);
+            return self.library(node, name, &values, arguments);
         };
         let held = self.syntax.text(receiver);
         if self.find(held).is_none()
@@ -621,7 +621,7 @@ impl<'t> Translator<'_, 't> {
                 return Err(refusal(node, &format!("formal does not know `{key}`")));
             }
             let values = self.values(arguments)?;
-            return self.library(node, &key, &values);
+            return self.library(node, &key, &values, arguments);
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let value = self.value(receiver)?;
@@ -635,8 +635,18 @@ impl<'t> Translator<'_, 't> {
         if !self.knows(&key) {
             return Err(refusal(node, &format!("formal does not know `{key}`")));
         }
+        if kind == "list" && self.moves(receiver, name) {
+            return Err(refusal(
+                node,
+                "formal does not follow an iterator that a call moves forward",
+            ));
+        }
         let mut values = vec![value];
         for argument in arguments {
+            if self.is_closure(*argument) {
+                values.push(super::translate::unit());
+                continue;
+            }
             let at = self.frame.lines.len();
             let value = self.value(*argument)?;
             values = values
@@ -647,7 +657,7 @@ impl<'t> Translator<'_, 't> {
             values.reverse();
             values.push(value);
         }
-        self.library(node, &key, &values)
+        self.library(node, &key, &values, arguments)
     }
 
     fn knows(&self, key: &str) -> bool {

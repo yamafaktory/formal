@@ -240,7 +240,12 @@ impl<'t> Translator<'_, 't> {
         free
     }
 
-    fn whole_body(&mut self, node: Node<'t>, body: Node<'t>, result: &Type) -> Outcome<()> {
+    pub(super) fn whole_body(
+        &mut self,
+        node: Node<'t>,
+        body: Node<'t>,
+        result: &Type,
+    ) -> Outcome<()> {
         let value = self.body(body)?;
         match value {
             Some(value) if value.ty == Type::Never => {}

@@ -93,7 +93,7 @@
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MIN") (#set! is "low"))
 
 ((call_expression function: (field_expression value: (_) @length.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @length (#eq? @_name "len"))
-((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @group (#any-of? @_name "iter" "copied" "clone"))
+((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @group (#any-of? @_name "iter" "copied" "clone" "cloned" "into_iter"))
 ((call_expression function: (field_expression value: (_) @unwrap.value field: (_) @_name) arguments: (_) @_seen) @unwrap (#any-of? @_name "unwrap" "expect"))
 ((call_expression function: (field_expression value: (_) @absolute.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @absolute (#eq? @_name "abs"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "min") (#set! operator "min"))
@@ -152,3 +152,6 @@
 (char_literal) @character
 (array_expression . "[" . (_)? @list.item ("," . (_) @list.item)* !length) @list
 (array_expression (_) @list.item ";" @_seen length: (_) @list.times) @list
+(closure_expression parameters: (_) @closure.parameters return_type: (_)? @closure.result body: (_) @closure.body) @closure
+((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (_) @_type) arguments: (_) @call.arguments) @call (#eq? @call.name "collect") (#match? @_type "^<Vec<"))
+(reference_pattern "&" @_seen (_) @group.value) @group

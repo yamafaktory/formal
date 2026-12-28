@@ -267,3 +267,31 @@ function = "either"
 [[case]]
 file = "outcomes/code.rs"
 function = "count"
+
+[[case]]
+file = "closures/code.rs"
+function = "kept"
+
+[[case]]
+file = "closures/code.rs"
+function = "searched"
+
+[[case]]
+file = "closures/code.rs"
+function = "located"
+
+[[case]]
+file = "closures/code.rs"
+function = "signs"
+
+[[case]]
+file = "closures/code.rs"
+function = "trail"
+
+[[case]]
+file = "closures/code.rs"
+function = "total"
+
+[[case]]
+file = "closures/code.rs"
+function = "chosen"

@@ -37,6 +37,15 @@ macro_rules! files {
 
 pub(super) const FILES: [Files; 3] = [files!("go"), files!("python"), files!("rust")];
 
+/// The calls on a list whose items are made only when something asks for them.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub(super) struct Lazy {
+    pub(super) later: Vec<String>,
+    pub(super) whole: Vec<String>,
+    pub(super) moving: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct Language {
@@ -72,6 +81,8 @@ pub(super) struct Language {
     pub(super) constants: BTreeMap<String, String>,
     #[serde(default)]
     pub(super) library: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub(super) lazy: Lazy,
     pub(super) refused: BTreeMap<String, Vec<String>>,
 }
 

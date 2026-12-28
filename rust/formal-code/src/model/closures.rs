@@ -1,0 +1,224 @@
+//! A function written in place, such as the test that a filter takes.
+
+use tree_sitter::Node;
+
+use super::{
+    syntax::{
+        Form,
+        Syntax,
+    },
+    translate::{
+        Frame,
+        Held,
+        Outcome,
+        Translator,
+        Value,
+        refusal,
+    },
+    types::Type,
+};
+
+pub(super) enum Taken {
+    Value(Type),
+    Closure(Vec<Type>, Type),
+}
+
+struct Closure {
+    text: String,
+    stops: bool,
+}
+
+fn can_stop(line: &str) -> bool {
+    line == "none" || line.contains('←') && !line.contains("← if ")
+}
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn is_closure(&self, node: Node<'t>) -> bool {
+        let form = self.syntax.form(self.syntax.plain(node));
+        form.is_some_and(|form| form.kind == "closure")
+    }
+
+    pub(super) fn filled_in(
+        &mut self,
+        node: Node<'t>,
+        key: &str,
+        values: &[Value],
+        takes: &[Taken],
+        closures: &[Option<Node<'t>>],
+    ) -> Outcome<(Vec<Value>, bool)> {
+        let at = self.frame.lines.len();
+        let mut values = values.to_vec();
+        let mut stops = Vec::new();
+        for (order, (ty, closure)) in takes.iter().zip(closures).enumerate() {
+            if let (Taken::Closure(takes, gives), Some(closure)) = (ty, closure) {
+                let made = self.closure(*closure, takes, gives)?;
+                values[order].text = made.text;
+                stops.push(made.stops);
+            }
+        }
+        if self.frame.lines.len() > at {
+            for (value, closure) in values.iter_mut().zip(closures) {
+                if closure.is_none() {
+                    *value = self.keep(value.clone(), at);
+                }
+            }
+        }
+        let stopping = stops.contains(&true);
+        if stopping && stops.contains(&false) {
+            return Err(self.unknown(node));
+        }
+        let late = key.strip_prefix("list.").is_some_and(|name| {
+            let later = &self.syntax.language.lazy.later;
+            later.iter().any(|held| held == name)
+        });
+        if stopping && late && !self.runs_whole(node) {
+            return Err(refusal(
+                node,
+                "this function in place can stop the program, and formal cannot tell for which items it runs",
+            ));
+        }
+        Ok((values, stopping))
+    }
+
+    fn closure(&mut self, node: Node<'t>, takes: &[Type], gives: &Type) -> Outcome<Closure> {
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
+        let body = form.part("body").ok_or_else(|| self.unknown(node))?;
+        let parameters = form
+            .part("parameters")
+            .map_or_else(Vec::new, Syntax::children);
+        if parameters.len() != takes.len() {
+            return Err(self.unknown(node));
+        }
+        if let Some(ty) = form.part("result") {
+            let ty = self.ty(ty)?;
+            self.same(node, &ty, gives)?;
+        }
+        let changed = self.changed_inside(node, body)?;
+        let mut names = Vec::new();
+        let mut found = Vec::new();
+        for (parameter, ty) in parameters.into_iter().zip(takes) {
+            let name = self.fresh();
+            let value = Value {
+                text: name.clone(),
+                ty: ty.clone(),
+            };
+            let mut pattern = parameter;
+            if let Some(held) = self.syntax.form(parameter)
+                && held.kind == "parameter"
+            {
+                let (Some(inner), Some(held)) = (held.part("name"), held.part("type")) else {
+                    return Err(self.unknown(parameter));
+                };
+                let held = self.ty(held)?;
+                self.same(parameter, ty, &held)?;
+                pattern = inner;
+            }
+            if !self.mutable(pattern).is_empty()
+                || self.pattern(pattern, &value, &mut found)?.is_some()
+            {
+                return Err(self.unknown(parameter));
+            }
+            names.push(format!("({name} : {})", self.lean_type(ty)));
+        }
+        let scope = std::mem::take(&mut self.frame.scope);
+        let kept = scope.len();
+        let mut frame = Frame::new(scope, gives.clone());
+        frame.owner.clone_from(&self.frame.owner);
+        frame.changed = changed;
+        let fixed = self.checked();
+        frame
+            .scope
+            .extend(found.into_iter().map(|(name, value)| Held {
+                name,
+                ty: value.ty,
+                text: value.text,
+                fixed,
+            }));
+        let outer = std::mem::replace(&mut self.frame, frame);
+        let done = self.whole_body(node, body, gives);
+        let mut inner = std::mem::replace(&mut self.frame, outer);
+        inner.scope.truncate(kept);
+        self.frame.scope = inner.scope;
+        done?;
+        let names = if names.is_empty() {
+            "(_ : Unit)".to_string()
+        } else {
+            names.join(" ")
+        };
+        if let [(_, line)] = inner.lines.as_slice()
+            && let Some(value) = line.strip_prefix("return ")
+        {
+            return Ok(Closure {
+                text: format!("(fun {names} => {value})"),
+                stops: false,
+            });
+        }
+        let stops = inner.lines.iter().any(|(_, line)| can_stop(line));
+        let start = if stops { "do" } else { "Id.run do" };
+        let text = self.fresh();
+        self.line(format!("let {text} := fun {names} => {start}"));
+        let depth = self.frame.depth + 1;
+        let lines = inner.lines.into_iter();
+        self.frame
+            .lines
+            .extend(lines.map(|(at, line)| (depth + at, line)));
+        Ok(Closure { text, stops })
+    }
+
+    fn changed_inside(&self, node: Node<'t>, body: Node<'t>) -> Outcome<Vec<&'t str>> {
+        let mut changed = Vec::new();
+        self.syntax.within(body, &mut |form| {
+            changed.extend(self.assigned(form));
+            changed.extend(self.lends(form));
+        });
+        if changed.iter().any(|name| self.find(name).is_some()) {
+            return Err(refusal(
+                node,
+                "this function in place changes a variable of the function around it",
+            ));
+        }
+        Ok(changed)
+    }
+
+    fn runs_whole(&self, node: Node<'t>) -> bool {
+        let lazy = &self.syntax.language.lazy;
+        let mut below = node;
+        while let Some(above) = below.parent() {
+            match self.syntax.form(above) {
+                None => {}
+                Some(form) if matches!(form.kind, "group" | "get") => {}
+                Some(form) if form.kind == "call" => {
+                    let inside = form.part("receiver").is_some_and(|receiver| {
+                        receiver.start_byte() <= node.start_byte()
+                            && node.end_byte() <= receiver.end_byte()
+                    });
+                    let name = form.part("name").map(|name| self.syntax.text(name));
+                    let is = |held: &[String]| held.iter().any(|held| Some(held.as_str()) == name);
+                    if !inside || is(&lazy.whole) {
+                        return inside;
+                    }
+                    if !is(&lazy.later) {
+                        return false;
+                    }
+                }
+                Some(_) => return false,
+            }
+            below = above;
+        }
+        false
+    }
+
+    pub(super) fn moves(&self, receiver: Node<'t>, name: &str) -> bool {
+        let mut node = receiver;
+        while let Some(form) = self.syntax.form(node)
+            && form.kind == "group"
+            && !self.syntax.text(node).ends_with("()")
+            && let Some(inner) = form.part("value")
+        {
+            node = inner;
+        }
+        let moving = &self.syntax.language.lazy.moving;
+        moving.iter().any(|held| held == name) && self.syntax.form(node).is_some_and(Form::is_place)
+    }
+}
