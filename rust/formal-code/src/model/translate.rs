@@ -43,6 +43,7 @@ pub(super) struct Frame<'t> {
     pub(super) owner: Option<Type>,
     pub(super) locals: Vec<&'t str>,
     pub(super) changed: Vec<&'t str>,
+    pub(super) results: Vec<&'t str>,
 }
 
 pub(super) struct Translator<'s, 't> {
@@ -83,6 +84,7 @@ impl<'t> Frame<'t> {
             owner: None,
             locals: Vec::new(),
             changed: Vec::new(),
+            results: Vec::new(),
         }
     }
 }
@@ -207,6 +209,7 @@ impl<'s, 't> Translator<'s, 't> {
                 "bool" => Type::Bool,
                 "text" => Type::Text(self.units()),
                 "char" => Type::Char,
+                "fault" => self.fault(),
                 "unit" => Type::Unit,
                 "int" => Type::Int("int"),
                 name => match width_of(name) {
@@ -215,6 +218,18 @@ impl<'s, 't> Translator<'s, 't> {
                 },
             },
             "list_type" => Type::List(Box::new(self.ty(item.ok_or_else(|| self.unknown(node))?)?)),
+            "results" => {
+                let mut types = Vec::new();
+                for item in form.all("item") {
+                    let form = self.syntax.form(item).ok_or_else(|| self.unknown(item))?;
+                    let ty = self.ty(form.part("type").ok_or_else(|| self.unknown(item))?)?;
+                    types.extend(form.all("name").map(|_| ty.clone()));
+                }
+                match types.as_slice() {
+                    [only] => only.clone(),
+                    _ => Type::Tuple(types),
+                }
+            }
             "tuple_type" => {
                 let items: Vec<Node<'t>> = form.all("item").collect();
                 let items: Outcome<Vec<Type>> =

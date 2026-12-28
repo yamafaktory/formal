@@ -511,11 +511,13 @@ impl<'t> Translator<'_, 't> {
                     None => return Err(self.unknown(node)),
                 },
             };
-            let mut words = call.split(' ');
+            let open = call.ends_with(" ...");
+            let mut words = call.trim_end_matches(" ...").split(' ');
             let helper = words.next().unwrap_or_default();
             let item = self.types.open();
             let takes: Vec<Type> = words.filter_map(|word| self.word(word, &item)).collect();
-            if takes.len() != values.len()
+            if takes.len() > values.len()
+                || (takes.len() < values.len() && !open)
                 || !takes
                     .iter()
                     .zip(values)
@@ -537,6 +539,10 @@ impl<'t> Translator<'_, 't> {
                 })
                 .collect();
             let text = match helper {
+                "raised" => {
+                    self.texts.retain(|text| !texts.contains(text));
+                    return Ok(Some(self.raised()));
+                }
                 "same" => texts.join(" "),
                 "empty" => "[]".to_string(),
                 _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
@@ -562,6 +568,7 @@ impl<'t> Translator<'_, 't> {
             "text" => Type::Text(self.units()),
             "char" | "code" => Type::Char,
             "bool" => Type::Bool,
+            "fault" => self.fault(),
             "item" => item.clone(),
             "number" => self.types.number(),
             "list" => Type::List(Box::new(item.clone())),

@@ -191,3 +191,15 @@ function = "last"
 [[case]]
 file = "text/code.py"
 function = "picked"
+
+[[case]]
+file = "errors/code.go"
+function = "Digit"
+
+[[case]]
+file = "errors/code.go"
+function = "Number"
+
+[[case]]
+file = "errors/code.go"
+function = "Check"

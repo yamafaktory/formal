@@ -286,6 +286,9 @@ impl<'t> Translator<'_, 't> {
         let name = self.syntax.text(name);
         let held = self.syntax.text(from);
         if let Some(value) = self.outer(node) {
+            if value == "fault" {
+                return Ok(self.raised());
+            }
             let value = value.to_string();
             self.read.extend(value.parse::<i128>());
             return Ok(Value {

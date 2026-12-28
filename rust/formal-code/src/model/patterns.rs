@@ -390,6 +390,9 @@ impl<'t> Translator<'_, 't> {
         value: &Value,
         found: &mut Found<'t>,
     ) -> Outcome<()> {
+        if name == "_" && !self.hoists() {
+            return Ok(());
+        }
         if found.iter().any(|(held, _)| *held == name) {
             return Err(self.unknown(node));
         }

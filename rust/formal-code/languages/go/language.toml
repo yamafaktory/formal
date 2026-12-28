@@ -9,6 +9,8 @@ later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fa
 "go.mod" = '(?m)^go\s+(\d+\.\d+)'
 
 [constants]
+"io.EOF" = "fault"
+"io.ErrUnexpectedEOF" = "fault"
 "unicode/utf8.RuneError" = "65533"
 "unicode/utf8.RuneSelf" = "128"
 "unicode/utf8.MaxRune" = "1114111"
@@ -30,6 +32,8 @@ later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fa
 "math.MaxUint" = "18446744073709551615"
 
 [library]
+"errors.New" = ["raised text -> fault"]
+"fmt.Errorf" = ["raised text ... -> fault"]
 "strings.HasPrefix" = ["startsWith text text -> bool"]
 "strings.HasSuffix" = ["endsWith text text -> bool"]
 "strings.Contains" = ["holds text text -> bool"]

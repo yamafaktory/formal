@@ -540,3 +540,19 @@ fn the_escapes_of_a_text_keep_their_meaning() {
         assert!(written.contains(text), "{source}\n{written}");
     }
 }
+
+#[test]
+fn an_error_that_formal_cannot_follow_is_refused() {
+    let head = "package p\nimport \"errors\"\nvar ErrA = errors.New(\"a\")\n";
+    let accepted: Vec<&str> = [
+        "func f(err error) bool { return err == ErrA }",
+        "func f(err error) string { return err.Error() }",
+        "func f(err error) bool { return errors.Is(err, ErrA) }",
+        "func g() { ErrA = nil }\nfunc f() error { return ErrA }",
+        "func f() (n int, err error) {\n\tdefer func() { err = nil }()\n\treturn 1, ErrA\n}",
+    ]
+    .into_iter()
+    .filter(|source| model("a.go", &format!("{head}{source}\n"), "f", None).is_ok())
+    .collect();
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}

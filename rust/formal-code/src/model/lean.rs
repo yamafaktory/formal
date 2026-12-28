@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use super::{
+    faults::FAULT,
     helpers::needed,
     shapes::Shape,
     types::{
@@ -108,6 +109,9 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
                 let _ = writeln!(text, "  {} : {}", escaped(name), bare(&ty.lean()));
             }
         } else {
+            if shape.name == FAULT {
+                text.push_str("/-- An error of the code, without its text. -/\n");
+            }
             let _ = writeln!(text, "inductive {own} where");
             for variant in &shape.variants {
                 let _ = write!(text, "  | {}", escaped(&variant.name));

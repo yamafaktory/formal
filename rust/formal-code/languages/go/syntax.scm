@@ -32,6 +32,7 @@
 ((type_identifier) @type (#eq? @type "uint64") (#set! is "u64"))
 ((type_identifier) @type (#eq? @type "bool"))
 ((type_identifier) @type (#eq? @type "string") (#set! is "text"))
+((type_identifier) @type (#eq? @type "error") (#set! is "fault"))
 (type_identifier) @name
 (slice_type element: (_) @list_type.item) @list_type
 (pointer_type "*" @_seen (_) @option_type.item) @option_type
@@ -114,3 +115,6 @@
 (slice_expression operand: (_) @slice.value start: (_)? @slice.from end: (_)? @slice.to !capacity) @slice
 (composite_literal type: (slice_type) @list.type body: (literal_value . "{" . (literal_element)? @list.item ("," . (literal_element) @list.item)*)) @list
 (literal_element (_) @group.value) @group
+(function_declaration result: (parameter_list . (parameter_declaration name: (_)) @results.item ("," . (parameter_declaration name: (_)) @results.item)*) @results)
+(method_declaration result: (parameter_list . (parameter_declaration name: (_)) @results.item ("," . (parameter_declaration name: (_)) @results.item)*) @results)
+((var_spec . name: (identifier) @sentinel.name type: (_)? @_seen value: (expression_list . (call_expression function: (selector_expression operand: (identifier) @_from field: (_) @_name)) @_seen .)) @sentinel (#any-of? @_from "errors" "fmt") (#any-of? @_name "New" "Errorf"))

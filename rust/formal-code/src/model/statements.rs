@@ -77,11 +77,23 @@ impl<'s, 't> Translator<'s, 't> {
             "match" => self.matched(node, form, wanted),
             "each" => self.each(node, form).map(|()| None),
             "return" => {
-                let value = match form.part("value") {
-                    Some(value) => self.value(value)?,
-                    None => unit(),
-                };
                 let result = self.frame.result.clone();
+                let value = match form.part("value") {
+                    Some(value) => self.expected(value, &result)?,
+                    None if self.frame.results.is_empty() => unit(),
+                    None => {
+                        let mut texts = Vec::new();
+                        for name in self.frame.results.clone() {
+                            texts.push(self.variable(node, name)?.text);
+                        }
+                        let text = match texts.as_slice() {
+                            [only] => only.clone(),
+                            _ => format!("({})", texts.join(", ")),
+                        };
+                        let ty = result.clone();
+                        Value { text, ty }
+                    }
+                };
                 self.same(node, &value.ty, &result)?;
                 self.line(format!("return {}", value.text));
                 Ok(Some(never()))
@@ -114,8 +126,10 @@ impl<'s, 't> Translator<'s, 't> {
             }
             _ => return Err(self.unknown(node)),
         };
+        let mut value = value;
         if let Some(ty) = form.part("type") {
             let ty = self.ty(ty)?;
+            value = self.coerced(value, &ty);
             self.same(node, &value.ty, &ty)?;
         } else if form.part("value").is_some_and(|value| self.is_rune(value)) {
             self.same(node, &value.ty, &Type::Int("i32"))?;
@@ -189,11 +203,15 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn set(&mut self, node: Node<'t>, name: &'t str, value: &Value) -> Outcome<()> {
+        if name == "_" && !self.hoists() {
+            return Ok(());
+        }
         if self.hoists() && self.find(name).is_none() {
             self.introduce(name, value);
             return Ok(());
         }
         let held = self.variable(node, name)?;
+        let value = self.coerced(value.clone(), &held.ty);
         self.same(node, &value.ty, &held.ty)?;
         self.line(format!("{} := {}", held.text, value.text));
         Ok(())

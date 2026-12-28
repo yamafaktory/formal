@@ -17,6 +17,7 @@ use super::{
         Outcome,
         Signature,
         Translator,
+        Value,
         refusal,
     },
     types::{
@@ -185,6 +186,34 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    fn results(&self, node: Node<'t>) -> Vec<&'t str> {
+        self.syntax
+            .form(node)
+            .and_then(|form| form.part("result"))
+            .and_then(|result| self.syntax.form(result))
+            .filter(|form| form.kind == "results")
+            .into_iter()
+            .flat_map(|form| form.all("item"))
+            .filter_map(|item| self.syntax.form(item))
+            .flat_map(|form| form.all("name"))
+            .map(|name| self.syntax.text(name))
+            .collect()
+    }
+
+    fn begin(&mut self, node: Node<'t>, named: &[&'t str], result: &Type) -> Outcome<()> {
+        let types = match self.types.head(result) {
+            Type::Tuple(types) if named.len() > 1 => types,
+            _ => vec![result.clone()],
+        };
+        for (name, ty) in named.iter().zip(types) {
+            if *name != "_" {
+                let text = ty.zero().ok_or_else(|| self.unknown(node))?;
+                self.introduce(name, &Value { text, ty });
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn function(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
         let lean = self.whole(node, name).replace('.', "_");
         if self.open.contains(&lean) {
@@ -207,6 +236,7 @@ impl<'t> Translator<'_, 't> {
         let signature = self.signature(node);
         self.frame.owner = before;
         let signature = signature?;
+        let named = self.results(node);
         let changed = self.changes(signature.body, &signature.parameters);
         let locals = self.locals(signature.body);
         let parameters: Vec<(&'t str, Type)> = signature
@@ -228,10 +258,12 @@ impl<'t> Translator<'_, 't> {
             owner,
             locals,
             changed,
+            results: named.clone(),
             ..Frame::new(scope.collect(), result.clone())
         };
         let saved = std::mem::replace(&mut self.frame, frame);
         self.open.push(lean.clone());
+        self.begin(node, &named, &result)?;
         let value = self.body(signature.body)?;
         match value {
             Some(value) if value.ty == Type::Never => {}

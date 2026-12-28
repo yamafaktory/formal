@@ -378,6 +378,11 @@ impl<'t> Translator<'_, 't> {
         }
         let mut found = Vec::new();
         self.named("constant", self.syntax.root, name, &mut found);
+        if found.is_empty()
+            && let Some(value) = self.sentinel(node, name)?
+        {
+            return Ok(value);
+        }
         let [constant] = found.as_slice() else {
             return Err(refusal(
                 node,
@@ -733,6 +738,11 @@ impl<'t> Translator<'_, 't> {
             };
             values.insert(0, own);
         }
+        let values: Vec<Value> = values
+            .into_iter()
+            .zip(&parameters)
+            .map(|(value, ty)| self.coerced(value, ty))
+            .collect();
         for (value, ty) in values.iter().zip(&parameters) {
             self.same(node, &value.ty, ty)?;
         }

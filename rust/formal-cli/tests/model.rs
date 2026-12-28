@@ -323,4 +323,4 @@ macro_rules! folders {
     };
 }
 
-folders!(basics, bits, patterns, pointers, structures, text);
+folders!(basics, bits, errors, patterns, pointers, structures, text);
