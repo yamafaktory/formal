@@ -63,6 +63,9 @@ mod generic;
 #[path = "../../../tests/fixtures/model/inner/code.rs"]
 mod inner;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/kept/code.rs"]
+mod kept;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/keyed/code.rs"]
 mod keyed;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -613,7 +616,55 @@ fn memory_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 9] = [
+fn kept_run(function: &str, x: &Value) -> Option<Run> {
+    let task = |held: &Value| kept::Task {
+        name: words(&held["name"]).to_string(),
+        rank: whole(&held["rank"]),
+        after: (!held["after"].is_null()).then(|| fitted(&held["after"])),
+    };
+    let shown =
+        |held: &kept::Task| json!({"name": held.name, "rank": held.rank, "after": held.after});
+    let fault = |held: kept::Fault| match held {
+        kept::Fault::Missing(rank) => json!({"Missing": {"x0": rank}}),
+        kept::Fault::TooLong { size } => json!({"TooLong": {"size": size}}),
+    };
+    Some(match function {
+        "left_over" => {
+            let (items, low) = (numbers(&x[0]), whole(&x[1]));
+            Box::new(move || json!(kept::left_over(&items, low)))
+        }
+        "ranked" => {
+            let tasks: Vec<kept::Task> = x.as_array()?.iter().map(task).collect();
+            Box::new(move || kept::ranked(&tasks).iter().map(shown).collect())
+        }
+        "sides" => {
+            let (items, n) = (numbers(&x[0]), whole(&x[1]));
+            Box::new(move || {
+                let (low, high, places) = kept::sides(&items, n);
+                json!([low, [high, places]])
+            })
+        }
+        "every_nth" => {
+            let (items, n) = (numbers(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(kept::every_nth(&items, n)))
+        }
+        "first_seen" => {
+            let (task, n) = (task(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (first, held, length) = kept::first_seen(&task, n);
+                json!([first, [held, length]])
+            })
+        }
+        "checked_name" => {
+            let (task, most) = (task(&x[0]), fitted(&x[1]));
+            Box::new(move || result(kept::checked_name(&task, most), fault))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 10] = [
+    kept_run,
     memory_run,
     keyed_run,
     again_run,
@@ -982,7 +1033,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, memory, ranges, searches,
+    again, basics, bits, bounds, broad, changes, closures, errors, kept, memory, ranges, searches,
     generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers,
     printed, readings, structures, text, traits, wide
 );

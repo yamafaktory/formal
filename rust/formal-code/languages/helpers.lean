@@ -703,3 +703,14 @@ def Lang.lowest (xs : List Int) : Option Int := xs.foldl (fun held x => match he
 def Lang.lesser (a b : Int) : Int := min a b
 
 def Lang.greater (a b : Int) : Int := max a b
+
+def Lang.divided {α : Type} (xs : List α) (f : α → Bool) : List α × List α := xs.partition f
+
+def Lang.everyNth {α : Type} (xs : List α) (n : Int) : Option (List α) :=
+  if n ≤ 0 then none
+  else some ((xs.zipIdx.filter fun (_, i) => i % n.toNat == 0).map (·.1))
+
+def Lang.sortedBy {α : Type} (xs : List α) (f : α → Int) : List α :=
+  xs.mergeSort fun a b => decide (f a ≤ f b)
+
+def Lang.filledOr {α : Type} (x : Option α) (y : α) : Option α := some (x.getD y)

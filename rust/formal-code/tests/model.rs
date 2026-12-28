@@ -2090,3 +2090,42 @@ fn a_value_taken_out_of_its_place_leaves_the_right_one() {
         );
     }
 }
+
+#[test]
+fn a_change_through_a_kept_reference_is_refused() {
+    for (source, why) in [
+        (
+            "fn f(x: Option<u8>) -> Option<u8> { let mut x = x; let r = x.get_or_insert(3); *r = 5; x }",
+            "",
+        ),
+        (
+            "fn f(x: Option<u8>) -> Option<u8> { let mut x = x; *x.get_or_insert(3) += 1; x }",
+            "",
+        ),
+        (
+            "fn f(x: &[u8]) -> usize { let mut x = x.to_vec(); x.sort_by_key(|n| 10 / *n); x.len() }",
+            "would stop",
+        ),
+        (
+            "fn f(x: &[u8]) -> usize { let mut x = x.to_vec(); let mut n = 0; x.retain(|m| { n += 1; *m > n }); x.len() }",
+            "",
+        ),
+        (
+            "enum E { A, B }\nfn f(x: Option<u8>) -> E { x.map_or_default(|n| E::A) }",
+            "default value",
+        ),
+        (
+            "#[derive(Debug)]\nenum E { #[error(\"no\")] A(#[from] G), B }\nstruct G { n: u8 }\nfn g(n: u8) -> Result<u8, G> { Err(G { n }) }\nfn f(n: u8) -> Result<u8, E> { let m = g(n)?; Ok(m) }",
+            "match the types",
+        ),
+        (
+            "#[derive(Debug)]\nenum E { #[error(\"no\")] A, B }\nfn f(e: E) -> String { e.to_string() }",
+            "",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    let source = "#[derive(Debug)]\nenum E { #[error(\"no {0}\")] A(u8), B }\nfn f(n: u8) -> Result<u8, E> { if n > 3 { return Err(E::A(n)); } Ok(n) }";
+    assert!(model("a.rs", source, "f", None).is_ok());
+}

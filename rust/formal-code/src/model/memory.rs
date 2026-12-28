@@ -74,6 +74,23 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    pub(super) fn or_blank(
+        &mut self,
+        node: Node<'t>,
+        held: Value,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Value> {
+        let held = self.library(node, "option.map", &[held, unit()], arguments)?;
+        let held = held.ok_or_else(|| self.unknown(node))?;
+        let item = self.types.open();
+        self.same(node, &held.ty, &Type::Option(Box::new(item.clone())))?;
+        let blank = self.blank(node, &item)?;
+        Ok(Value {
+            text: format!("(Option.getD {} {})", held.text, blank.text),
+            ty: item,
+        })
+    }
+
     fn blank_text(&self, ty: &Type) -> Option<String> {
         Some(match self.types.head(ty) {
             Type::Int(_) => "0".to_string(),

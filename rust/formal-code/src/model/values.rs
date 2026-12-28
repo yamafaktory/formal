@@ -764,7 +764,7 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    fn received(
+    pub(super) fn received(
         &mut self,
         value: Value,
         (kind, name): (&str, &str),

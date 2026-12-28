@@ -68,6 +68,9 @@ impl<'t> Translator<'_, 't> {
                 );
                 Ok(Some(self.bind(&text, *item)))
             }
+            ("map_or_default", [_], Type::Option(_)) if self.checked() => {
+                self.or_blank(node, value.clone(), arguments).map(Some)
+            }
             ("cmp" | "partial_cmp", [other], _) if self.checked() => {
                 let ty = self.order(node)?;
                 let first = self.held(value.clone());

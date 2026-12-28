@@ -611,3 +611,27 @@ function = "fed"
 [[case]]
 file = "memory/code.rs"
 function = "exchanged"
+
+[[case]]
+file = "kept/code.rs"
+function = "left_over"
+
+[[case]]
+file = "kept/code.rs"
+function = "ranked"
+
+[[case]]
+file = "kept/code.rs"
+function = "sides"
+
+[[case]]
+file = "kept/code.rs"
+function = "every_nth"
+
+[[case]]
+file = "kept/code.rs"
+function = "first_seen"
+
+[[case]]
+file = "kept/code.rs"
+function = "checked_name"

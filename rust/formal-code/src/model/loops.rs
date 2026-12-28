@@ -76,9 +76,8 @@ impl<'t> Translator<'_, 't> {
         let [change, answer @ ..] = entries.map_or(&[][..], Vec::as_slice) else {
             return Err(self.unknown(node));
         };
-        let mut nodes = vec![receiver];
-        nodes.extend(arguments);
-        let mut values = self.values(&nodes)?;
+        let first = self.value(receiver)?;
+        let mut values = self.received(first, ("", ""), arguments)?;
         let place = self.place(receiver)?;
         self.changeable(node, place.name)?;
         for value in &mut values {
