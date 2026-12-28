@@ -4,6 +4,7 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 import time
 
 import pytest
@@ -126,6 +127,15 @@ def launched(tmp_path, monkeypatch, once, runs=4, jobs=1):
         only=["kividb-a"], arms=["alone"], runs=runs, jobs=jobs, model="m", effort=None, out=str(tmp_path)))
 
 
+def interrupted(tmp_path, monkeypatch, once):
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(SystemExit):
+            launched(tmp_path, monkeypatch, once)
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
 def test_a_run_that_fails_loses_no_other_run(tmp_path, monkeypatch):
     def once(task, arm, number, setup, out):
         if number == 1:
@@ -146,9 +156,24 @@ def test_an_interrupt_starts_no_further_run(tmp_path, monkeypatch):
             time.sleep(0.5)
         return {"task": task.id, "arm": arm, "run": number, "grade": "right"}
 
-    with pytest.raises(SystemExit):
-        launched(tmp_path, monkeypatch, once)
+    interrupted(tmp_path, monkeypatch, once)
     assert started == [1, 2]
+
+
+def test_an_interrupt_stops_a_run_that_still_prepares_its_files(tmp_path, monkeypatch):
+    ended = threading.Event()
+
+    def once(task, arm, number, setup, out):
+        try:
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.5)
+            bench.agent(["touch", str(tmp_path / "paid")], tmp_path)
+        finally:
+            ended.set()
+
+    interrupted(tmp_path, monkeypatch, once)
+    assert ended.wait(10)
+    assert not (tmp_path / "paid").exists()
 
 
 def test_a_new_run_never_takes_the_number_of_a_recorded_one(tmp_path, monkeypatch):
@@ -168,7 +193,7 @@ def test_the_kept_files_leave_out_a_pipe(tmp_path):
     (tmp_path / "work").mkdir()
     (tmp_path / "work" / "answer.json").write_text("{}")
     os.mkfifo(tmp_path / "work" / "pipe")
-    hunt.keep(tmp_path / "work", tmp_path / "kept")
+    bench.keep(tmp_path / "work", tmp_path / "kept")
     assert os.listdir(tmp_path / "kept") == ["answer.json"]
 
 

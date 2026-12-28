@@ -8,7 +8,6 @@ import os
 import re
 import shutil
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -258,17 +257,6 @@ def read_answer(path: Path) -> tuple[str | None, str | None]:
     return (answer if answer in ANSWERS else None), (evidence if isinstance(evidence, str) else None)
 
 
-def keep(agent: Path, kept: Path) -> None:
-    def left_out(folder: str, names: list[str]) -> set[str]:
-        special = {
-            name for name in names
-            if stat.S_IFMT((Path(folder) / name).lstat().st_mode) not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK)
-        }
-        return special | {"home", ".lake", "source", "server", "bin"} & set(names)
-
-    shutil.copytree(agent, kept, symlinks=True, ignore=left_out)
-
-
 def run_once(task: Task, arm: str, number: int, setup: bench.Setup, out: Path) -> dict:
     truth, every = truths()[task.id], tasks()
     kept = out / "runs" / task.id / arm / str(number)
@@ -284,7 +272,7 @@ def run_once(task: Task, arm: str, number: int, setup: bench.Setup, out: Path) -
             outcome, errors = bench.agent(command(task, arm, setup, run, gate), work, TIME_LIMIT)
         finally:
             egress.close()
-        keep(run / "agent", kept / "agent")
+        bench.keep(run / "agent", kept / "agent", "source", "server", "bin")
         (kept / "claude.jsonl").write_text(outcome.output)
         (kept / "claude.stderr").write_text(errors)
         spent = bench.usage(outcome.output)

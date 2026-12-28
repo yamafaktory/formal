@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,7 @@ GRADES = ("right", "wrong verified", "wrong refuted", "no claim", "error")
 PATH = "/usr/local/bin:/usr/bin"
 RUNNING: set[subprocess.Popen] = set()
 RUNNING_LOCK = threading.Lock()
+STOPPED = threading.Event()
 
 TASK = """\
 Check one function against one property, and back your verdict with Lean 4.
@@ -349,8 +351,10 @@ def start(run: Path) -> None:
 
 
 def spawn(argv: list[str], **options) -> subprocess.Popen:
-    process = subprocess.Popen(argv, start_new_session=True, **options)
     with RUNNING_LOCK:
+        if STOPPED.is_set():
+            raise InterruptedError("the script stops")
+        process = subprocess.Popen(argv, start_new_session=True, **options)
         RUNNING.add(process)
     return process
 
@@ -365,6 +369,7 @@ def stop(process: subprocess.Popen) -> None:
 
 def stop_all() -> None:
     with RUNNING_LOCK:
+        STOPPED.set()
         running = list(RUNNING)
     for process in running:
         stop(process)
@@ -386,6 +391,17 @@ def agent(argv: list[str], work: Path, limit: float | None = None) -> tuple[Outc
     return Outcome(output, None if timed_out else process.returncode, timed_out, seconds), errors
 
 
+def keep(source: Path, kept: Path, *skipped: str) -> None:
+    def left_out(folder: str, names: list[str]) -> set[str]:
+        special = {
+            name for name in names
+            if stat.S_IFMT((Path(folder) / name).lstat().st_mode) not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK)
+        }
+        return special | {"home", ".lake", *skipped} & set(names)
+
+    shutil.copytree(source, kept, symlinks=True, ignore=left_out)
+
+
 def run_once(task: Task, seed: dict | None, arm: str, number: int, setup: Setup, out: Path) -> dict:
     kept = out / "runs" / task.id / arm / str(number)
     shutil.rmtree(kept, ignore_errors=True)
@@ -396,7 +412,7 @@ def run_once(task: Task, seed: dict | None, arm: str, number: int, setup: Setup,
         prepare(task, seed, work)
         outcome, errors = agent(command(task, arm, setup.model, setup.effort, run), work)
         result = record(task, arm, number, setup, seed is None, outcome, work / "answer.json")
-        shutil.copytree(run / "agent", kept / "agent", symlinks=True, ignore=shutil.ignore_patterns("home", ".lake"))
+        keep(run / "agent", kept / "agent")
         (kept / "claude.jsonl").write_text(outcome.output)
         (kept / "claude.stderr").write_text(errors)
     return result
@@ -493,6 +509,7 @@ def launch(chosen: list, arguments: argparse.Namespace, out: Path, once: Callabl
             taken = [entry["run"] for entry in done if entry["task"] == task.id and entry["arm"] == arm]
             first = 1 + max(taken, default=0)
             plan += [(task, arm, number) for number in range(first, first + arguments.runs)]
+    STOPPED.clear()
     pool = ThreadPoolExecutor(arguments.jobs)
     try:
         with (out / "records.jsonl").open("a") as log:

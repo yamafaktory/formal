@@ -85,7 +85,7 @@ place: Elasticsearch also differs from XERJ in ways that have nothing to do with
 
 | Task | What we compared |
 |---|---|
-| `kividb-b` | 12,000 random sequences. It never breaks the rule, and neither does Redis 8.12. `kividb-a` breaks it in 3,184. This is `../hidden/hunts/kividb-a.py` with `SEQUENCES = 12000` |
+| `kividb-b` | 12,000 random sequences. It never breaks the rule, and neither does Redis 8.12. `kividb-a` breaks it in 3,184. `../hidden/hunts/kividb-a.py` with `SEQUENCES = 12000` gives both numbers of KiviDB |
 | `xerj-a` | 75 sequences of at most three requests, the same on Elasticsearch 8.13.4 |
 | `open-compute-b` | 144 cases with a dead letter queue, the same on Miniflare |
 | `floci-a` | nothing yet at this commit |
