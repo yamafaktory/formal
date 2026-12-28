@@ -62,6 +62,10 @@ impl<'s, 't> Translator<'s, 't> {
     pub(super) fn last(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let node = self.syntax.plain(node);
         let Some(form) = self.syntax.form(node) else {
+            let language = self.syntax.language;
+            if language.harmless(node.kind(), self.syntax.text(node)) {
+                return Ok(None);
+            }
             return Err(self.unknown(node));
         };
         match form.kind {

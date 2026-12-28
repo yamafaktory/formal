@@ -129,6 +129,9 @@ mod readings;
 #[path = "../../../tests/fixtures/model/searches/code.rs"]
 mod searches;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/snaked/code.rs"]
+mod snaked;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/structures/code.rs"]
 mod structures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1175,7 +1178,18 @@ fn given_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 21] = [
+fn snaked_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "snaked" => {
+            let text = words(x).to_string();
+            Box::new(move || json!(snaked::snaked(&text)))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 22] = [
+    snaked_run,
     given_run,
     fared_run,
     failing_run,
@@ -1556,8 +1570,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, given, fared, failing, reached,
-    taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches, generic, inner,
-    keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings,
-    structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, snaked, given, fared, failing,
+    reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
+    generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers,
+    printed, readings, structures, text, traits, wide
 );

@@ -535,7 +535,13 @@ impl<'t> Translator<'_, 't> {
             }
             above = held.parent();
         }
-        Err(self.unknown(node))
+        let whole = self.syntax.text(self.syntax.root);
+        match self.frame.owner.clone() {
+            Some(owner) if name == "Owned" && self.checked() && !whole.contains("type Owned") => {
+                Ok(owner)
+            }
+            _ => Err(self.unknown(node)),
+        }
     }
 
     pub(super) fn array(&mut self, node: Node<'t>, item: Type, length: Node<'t>) -> Outcome<Type> {
