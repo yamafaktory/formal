@@ -5,6 +5,7 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    lean::escaped,
     lent::Done,
     syntax::{
         Form,
@@ -12,6 +13,7 @@ use super::{
     },
     translate::{
         Outcome,
+        Signature,
         Translator,
         Value,
         refusal,
@@ -26,6 +28,14 @@ const ONE_USE: &str =
 pub(super) struct Instance<'t> {
     pub(super) at: usize,
     pub(super) generics: Vec<(&'t str, Type)>,
+}
+
+pub(super) struct Copy<'t> {
+    node: Node<'t>,
+    name: &'t str,
+    function: Node<'t>,
+    body: Node<'t>,
+    generics: Vec<(&'t str, Type)>,
 }
 
 fn split(text: &str, mark: char) -> Vec<&str> {
@@ -84,7 +94,9 @@ impl<'t> Translator<'_, 't> {
     fn declared(&self, node: Node<'t>) -> Outcome<Vec<(&'t str, String)>> {
         let mut found: Vec<(&'t str, String)> = Vec::new();
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
-        for part in form.all("generic") {
+        let around = self.around(node).and_then(|held| self.syntax.form(held));
+        let around = around.into_iter().flat_map(|form| form.all("generic"));
+        for part in around.chain(form.all("generic")) {
             let text = self.syntax.text(part).trim();
             let extra = text.strip_prefix("where");
             let text = extra.unwrap_or(text).trim();
@@ -112,6 +124,36 @@ impl<'t> Translator<'_, 't> {
             }
         }
         Ok(found)
+    }
+
+    fn around(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let mut above = node.parent();
+        while let Some(held) = above {
+            match self.syntax.form(held) {
+                Some(form) if form.kind == "owner" => return Some(held),
+                Some(form) if form.kind == "function" => return None,
+                _ => above = held.parent(),
+            }
+        }
+        None
+    }
+
+    pub(super) fn parameters(&self, node: Node<'t>) -> Outcome<Vec<(&'t str, Type)>> {
+        let declared = self.declared(node)?.into_iter();
+        Ok(declared
+            .map(|(name, _)| (name, Type::Parameter(name.into())))
+            .collect())
+    }
+
+    pub(super) fn owner_type(&mut self, function: Node<'t>) -> Outcome<Option<Type>> {
+        let Some(owner) = self.owner(function) else {
+            return Ok(None);
+        };
+        let whole = self
+            .around(function)
+            .and_then(|held| self.syntax.form(held));
+        let whole = whole.and_then(|form| form.part("whole"));
+        self.ty(whole.unwrap_or(owner)).map(Some)
     }
 
     fn is_free(&self, bounds: &str) -> bool {
@@ -145,20 +187,142 @@ impl<'t> Translator<'_, 't> {
         function: Node<'t>,
         values: &[Value],
     ) -> Outcome<Rc<Done>> {
-        let instance = self.instance(node, function, values)?;
-        self.translated(node, name, function, instance)
+        let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
+        let copy = self.copy(node, name, function, values);
+        self.from = from;
+        let Some((copy, signature)) = copy? else {
+            return self.translated(node, name, function, None);
+        };
+        if copy.generics.iter().all(|(_, ty)| self.is_settled(ty)) {
+            let instance = self.settled_copy(&copy)?;
+            return self.translated(node, name, function, Some(instance));
+        }
+        let parameters: Option<Vec<Type>> = signature
+            .parameters
+            .iter()
+            .map(|(_, ty)| ty.clone())
+            .collect();
+        let lent = self.lent_names(function);
+        let mut places = signature.parameters.iter().enumerate();
+        let lent = places
+            .by_ref()
+            .filter(|(_, (name, _))| lent.contains(name))
+            .map(|(at, _)| at)
+            .collect();
+        self.copies.push(copy);
+        Ok(Rc::new(Done {
+            name: format!("⟬{}⟭", self.copies.len() - 1),
+            parameters: parameters.ok_or_else(|| self.unknown(node))?,
+            result: signature.result.unwrap_or(Type::Unit),
+            longer: Vec::new(),
+            lent,
+        }))
     }
 
-    fn instance(
+    fn is_settled(&self, ty: &Type) -> bool {
+        const LATER: &str = "later";
+        self.types.kept(ty, LATER).is_some_and(|ty| {
+            let mut widths = Vec::new();
+            ty.widths(&mut widths);
+            !widths.contains(&LATER)
+        })
+    }
+
+    pub(super) fn settle_copies(
+        &mut self,
+        from: usize,
+        lines: &mut [(usize, String)],
+    ) -> Outcome<()> {
+        for (at, copy) in self.copies.split_off(from).into_iter().enumerate() {
+            let instance = self.settled_copy(&copy)?;
+            let done = self.translated(copy.node, copy.name, copy.function, Some(instance))?;
+            if !done.longer.is_empty() {
+                return Err(self.unknown(copy.node));
+            }
+            let mark = format!("«⟬{}⟭»", from + at);
+            for (_, line) in &mut *lines {
+                *line = line.replace(&mark, &escaped(&done.name));
+            }
+        }
+        Ok(())
+    }
+
+    fn copy(
         &mut self,
         node: Node<'t>,
+        name: &'t str,
         function: Node<'t>,
         values: &[Value],
-    ) -> Outcome<Option<Instance<'t>>> {
-        let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
-        let found = self.instance_here(node, function, values);
-        self.from = from;
-        found
+    ) -> Outcome<Option<(Copy<'t>, Signature<'t>)>> {
+        let mut generics = Vec::new();
+        let mut free = false;
+        for (name, bounds) in self.declared(function)? {
+            let ty = if self.is_free(&bounds) {
+                free = true;
+                self.types.open()
+            } else {
+                self.stand_in(function, &bounds)?
+            };
+            generics.push((name, ty));
+        }
+        if !free {
+            return Ok(None);
+        }
+        let before = std::mem::replace(&mut self.generics, generics.clone());
+        let owner = self.owner_type(function)?;
+        let owner = std::mem::replace(&mut self.frame.owner, owner);
+        let signature = self.signature(function);
+        self.generics = before;
+        self.frame.owner = owner;
+        let signature = signature?;
+        for (value, (_, ty)) in values.iter().zip(&signature.parameters) {
+            if let Some(ty) = ty {
+                self.types.unify(&value.ty, ty);
+            }
+        }
+        let copy = Copy {
+            node,
+            name,
+            function,
+            body: signature.body,
+            generics,
+        };
+        Ok(Some((copy, signature)))
+    }
+
+    fn settled_copy(&mut self, copy: &Copy<'t>) -> Outcome<Instance<'t>> {
+        let mut generics = Vec::new();
+        for (name, ty) in &copy.generics {
+            let ty = self.types.kept(ty, self.integer).ok_or_else(|| {
+                refusal(
+                    copy.node,
+                    &format!("formal cannot tell the type `{name}` of this call"),
+                )
+            })?;
+            generics.push((*name, ty));
+        }
+        let mut shapes = Vec::new();
+        for (_, ty) in &generics {
+            ty.shape_names(&mut shapes);
+        }
+        let mut called = Vec::new();
+        self.syntax.within(copy.body, &mut |form| {
+            if form.part("receiver").is_some() {
+                called.extend(form.part("name").map(|name| self.syntax.text(name)));
+            }
+        });
+        for name in called {
+            if shapes
+                .iter()
+                .any(|shape| !self.owned(Some(shape), name).is_empty())
+            {
+                return Err(refusal(
+                    copy.node,
+                    &format!("the type of this call has a function `{name}` of its own"),
+                ));
+            }
+        }
+        Ok(self.numbered(copy.function, generics))
     }
 
     pub(super) fn numbered(
@@ -177,78 +341,29 @@ impl<'t> Translator<'_, 't> {
         Instance { at, generics }
     }
 
-    fn instance_here(
-        &mut self,
-        node: Node<'t>,
-        function: Node<'t>,
-        values: &[Value],
-    ) -> Outcome<Option<Instance<'t>>> {
-        let mut generics = Vec::new();
-        let mut free = false;
-        for (name, bounds) in self.declared(function)? {
-            let ty = if self.is_free(&bounds) {
-                free = true;
-                self.types.open()
-            } else {
-                self.stand_in(function, &bounds)?
-            };
-            generics.push((name, ty));
-        }
-        if !free {
-            return Ok(None);
-        }
-        let owner = self
-            .owner(function)
-            .map(|owner| self.ty(owner))
-            .transpose()?;
-        let before = std::mem::replace(&mut self.generics, generics.clone());
-        let owner = std::mem::replace(&mut self.frame.owner, owner);
-        let signature = self.signature(function);
-        self.generics = before;
-        self.frame.owner = owner;
-        let signature = signature?;
-        for (value, (_, ty)) in values.iter().zip(&signature.parameters) {
-            if let Some(ty) = ty {
-                self.types.unify(&value.ty, ty);
-            }
-        }
-        for (name, ty) in &mut generics {
-            *ty = self.types.kept(ty, self.integer).ok_or_else(|| {
-                refusal(
-                    node,
-                    &format!("formal cannot tell the type `{name}` of this call"),
-                )
-            })?;
-        }
-        let mut shapes = Vec::new();
-        for (_, ty) in &generics {
-            ty.shape_names(&mut shapes);
-        }
-        let mut called = Vec::new();
-        self.syntax.within(signature.body, &mut |form| {
-            if form.part("receiver").is_some() {
-                called.extend(form.part("name").map(|name| self.syntax.text(name)));
-            }
-        });
-        for name in called {
-            if shapes
-                .iter()
-                .any(|shape| !self.owned(Some(shape), name).is_empty())
-            {
-                return Err(refusal(
-                    node,
-                    &format!("the type of this call has a function `{name}` of its own"),
-                ));
-            }
-        }
-        Ok(Some(self.numbered(function, generics)))
-    }
-
     pub(super) fn applied_type(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
         };
-        let found = self.look(&["shortened"], self.syntax.text(name));
+        let text = self.syntax.text(name);
+        if !self.look(&["record", "choice"], text).is_empty() {
+            let mut types = Vec::new();
+            for argument in Syntax::children(arguments) {
+                types.push(self.ty(argument)?);
+            }
+            let ty = self.known(node, text)?;
+            let Type::Shape(shape) = &ty else {
+                return Err(self.unknown(node));
+            };
+            if shape.arguments.len() != types.len() {
+                return Err(self.unknown(node));
+            }
+            for (open, ty) in shape.arguments.iter().zip(&types) {
+                self.same(node, open, ty)?;
+            }
+            return Ok(ty);
+        }
+        let found = self.look(&["shortened"], text);
         let [own] = found.as_slice() else {
             return Err(self.unknown(node));
         };

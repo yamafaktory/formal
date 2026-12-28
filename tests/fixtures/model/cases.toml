@@ -539,3 +539,19 @@ function = "bumped"
 [[case]]
 file = "traits/code.rs"
 function = "Tall::twice"
+
+[[case]]
+file = "generic/code.rs"
+function = "parted_status"
+
+[[case]]
+file = "generic/code.rs"
+function = "settled"
+
+[[case]]
+file = "generic/code.rs"
+function = "swapped"
+
+[[case]]
+file = "generic/code.rs"
+function = "stacked"

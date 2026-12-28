@@ -68,6 +68,7 @@ const NAMED: [&str; 10] = [
 
 pub(super) struct Syntax<'t> {
     forms: HashMap<usize, Form<'t>>,
+    calls: HashMap<usize, Form<'t>>,
     pub(super) language: &'t Language,
     source: &'t str,
     pub(super) root: Node<'t>,
@@ -89,6 +90,7 @@ impl<'t> Syntax<'t> {
     ) -> Self {
         let names = query.capture_names();
         let mut forms: HashMap<usize, Form<'t>> = HashMap::new();
+        let mut calls: HashMap<usize, Form<'t>> = HashMap::new();
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
         while let Some(found) = matches.next() {
@@ -139,12 +141,18 @@ impl<'t> Syntax<'t> {
             let better = forms.get(&node.id()).is_none_or(|held| {
                 (form.pattern, held.parts.len()) < (held.pattern, form.parts.len())
             });
-            if better {
-                forms.insert(node.id(), form);
+            let before = if better {
+                forms.insert(node.id(), form)
+            } else {
+                Some(form)
+            };
+            if let Some(before) = before.filter(|form| form.kind == "call") {
+                calls.insert(node.id(), before);
             }
         }
         let mut syntax = Self {
             forms,
+            calls,
             language,
             source,
             root: tree.root_node(),
@@ -199,6 +207,10 @@ impl<'t> Syntax<'t> {
 
     pub(super) fn form(&self, node: Node<'t>) -> Option<&Form<'t>> {
         self.forms.get(&node.id())
+    }
+
+    pub(super) fn own_call(&self, node: Node<'t>) -> Option<&Form<'t>> {
+        self.calls.get(&node.id())
     }
 
     pub(super) fn reason(&self, node: Node<'t>) -> Option<&str> {

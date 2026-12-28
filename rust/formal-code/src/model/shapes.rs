@@ -30,6 +30,8 @@ pub(super) struct Shape {
     pub(super) ordered: bool,
     pub(super) variants: Vec<Variant>,
     pub(super) hidden: Vec<String>,
+    pub(super) parameters: Vec<String>,
+    pub(super) arguments: Vec<Type>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -39,6 +41,34 @@ pub(super) struct Variant {
 }
 
 impl Shape {
+    pub(super) fn with_types(
+        &self,
+        change: &mut dyn FnMut(&Type) -> Option<Type>,
+    ) -> Option<Shape> {
+        let mut variants = Vec::new();
+        for variant in &self.variants {
+            let mut fields = Vec::new();
+            for (name, ty) in &variant.fields {
+                fields.push((name.clone(), change(ty)?));
+            }
+            variants.push(Variant {
+                name: variant.name.clone(),
+                fields,
+            });
+        }
+        let arguments = self.arguments.iter().map(change).collect::<Option<_>>()?;
+        Some(Shape {
+            name: self.name.clone(),
+            record: self.record,
+            equal: self.equal,
+            ordered: self.ordered,
+            variants,
+            hidden: self.hidden.clone(),
+            parameters: self.parameters.clone(),
+            arguments,
+        })
+    }
+
     pub(super) fn fields(&self) -> &[(String, Type)] {
         match self.variants.as_slice() {
             [only] if self.record => &only.fields,
@@ -133,7 +163,8 @@ impl<'t> Translator<'_, 't> {
             .text(own_name.ok_or_else(|| self.unknown(*own))?);
         self.settled_home(*own, name)?;
         if let Some((_, ty)) = self.shapes.iter().find(|(held, _)| held == name) {
-            return Ok(ty.clone());
+            let ty = ty.clone();
+            return Ok(self.opened(&ty));
         }
         if self.open.iter().any(|held| held == name) {
             return Err(refusal(*own, &format!("`{name}` holds itself")));
@@ -155,7 +186,12 @@ impl<'t> Translator<'_, 't> {
         self.open.push(name.to_string());
         let scope = std::mem::take(&mut self.frame.scope);
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(*own));
-        let generics = std::mem::take(&mut self.generics);
+        let parameters = if matches!(form.kind, "record" | "choice") {
+            self.parameters(*own)?
+        } else {
+            Vec::new()
+        };
+        let generics = std::mem::replace(&mut self.generics, parameters);
         let ty = match form.kind {
             "alias" => form
                 .part("type")
@@ -173,7 +209,15 @@ impl<'t> Translator<'_, 't> {
         self.open.pop();
         let ty = ty?;
         self.shapes.push((name.to_string(), ty.clone()));
-        Ok(ty)
+        Ok(self.opened(&ty))
+    }
+
+    fn opened(&mut self, ty: &Type) -> Type {
+        let Type::Shape(shape) = ty else {
+            return ty.clone();
+        };
+        let types: Vec<Type> = shape.parameters.iter().map(|_| self.types.open()).collect();
+        ty.filled(&shape.parameters, &types)
     }
 
     fn shape(&mut self, name: &str, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {
@@ -237,6 +281,12 @@ impl<'t> Translator<'_, 't> {
             ordered,
             variants,
             hidden,
+            arguments: self.generics.iter().map(|(_, ty)| ty.clone()).collect(),
+            parameters: self
+                .generics
+                .iter()
+                .map(|(name, _)| (*name).to_string())
+                .collect(),
         })))
     }
 
@@ -681,7 +731,13 @@ impl<'t> Translator<'_, 't> {
         }
         let own = typed(&shape.name);
         let text = match variant {
-            Some(variant) if texts.is_empty() => format!("{own}.{}", escaped(variant)),
+            Some(variant) if texts.is_empty() && shape.arguments.is_empty() => {
+                format!("{own}.{}", escaped(variant))
+            }
+            Some(variant) if texts.is_empty() => {
+                let held = self.lean_type(&ty);
+                format!("({own}.{} : {held})", escaped(variant))
+            }
             Some(variant) => format!("({own}.{} {})", escaped(variant), texts.join(" ")),
             None => {
                 let texts: Vec<String> = fields
@@ -689,7 +745,12 @@ impl<'t> Translator<'_, 't> {
                     .zip(texts)
                     .map(|((name, _), text)| format!("{} := {text}", escaped(name)))
                     .collect();
-                format!("({{ {} }} : {own})", texts.join(", "))
+                let held = if shape.arguments.is_empty() {
+                    own
+                } else {
+                    self.lean_type(&ty)
+                };
+                format!("({{ {} }} : {held})", texts.join(", "))
             }
         };
         Ok(Value { text, ty })

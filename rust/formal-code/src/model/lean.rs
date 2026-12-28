@@ -97,6 +97,7 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
     for (_, ty) in types {
         let Type::Shape(shape) = ty else { continue };
         let own = typed(&shape.name);
+        let given = joined(&shape.parameters, |name| format!(" ({name} : Type)"));
         if shape.record {
             if !shape.hidden.is_empty() {
                 let _ = writeln!(
@@ -105,7 +106,7 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
                     shape.hidden.join(", ")
                 );
             }
-            let _ = writeln!(text, "structure {own} where");
+            let _ = writeln!(text, "structure {own}{given} where");
             for (name, ty) in shape.fields() {
                 let _ = writeln!(text, "  {} : {}", escaped(name), bare(&ty.lean()));
             }
@@ -113,7 +114,7 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
             if shape.name == FAULT {
                 text.push_str("/-- An error of the code, without its text. -/\n");
             }
-            let _ = writeln!(text, "inductive {own} where");
+            let _ = writeln!(text, "inductive {own}{given} where");
             for variant in &shape.variants {
                 let _ = write!(text, "  | {}", escaped(&variant.name));
                 for (name, ty) in &variant.fields {
@@ -131,8 +132,16 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
     text
 }
 
+fn joined(names: &[String], each: impl Fn(&String) -> String) -> String {
+    names.iter().map(each).collect::<Vec<_>>().concat()
+}
+
 fn readers(body: &str, shape: &Shape, own: &str) -> String {
     let mut text = String::new();
+    let names = &shape.parameters;
+    let whole = [&[own.to_string()], names.as_slice()].concat().join(" ");
+    let takes = joined(names, |name| format!(" {{{name} : Type}}"));
+    let filled = takes.clone() + &joined(names, |name| format!(" [Inhabited {name}]"));
     for variant in shape.variants.iter().filter(|_| !shape.record) {
         let (name, plain) = (escaped(&variant.name), &variant.name);
         let other = if shape.variants.len() > 1 {
@@ -145,7 +154,7 @@ fn readers(body: &str, shape: &Shape, own: &str) -> String {
             let end = if other.is_empty() { "" } else { "false" };
             let _ = writeln!(
                 text,
-                "def {own}.is{plain} : {own} → Bool\n  | .{name}{blanks} => true{other}{end}\n"
+                "def {own}.is{plain}{takes} : {whole} → Bool\n  | .{name}{blanks} => true{other}{end}\n"
             );
         }
         if body.contains(&format!("({own}.get{plain} ")) {
@@ -160,7 +169,7 @@ fn readers(body: &str, shape: &Shape, own: &str) -> String {
             let end = if other.is_empty() { "" } else { "default" };
             let _ = writeln!(
                 text,
-                "def {own}.get{plain} : {own} → {}\n  | .{name} {} => ({}){other}{end}\n",
+                "def {own}.get{plain}{filled} : {whole} → {}\n  | .{name} {} => ({}){other}{end}\n",
                 bare(&result),
                 names.join(" "),
                 names.join(", ")
@@ -171,6 +180,11 @@ fn readers(body: &str, shape: &Shape, own: &str) -> String {
 }
 
 fn limits(shape: &Shape, own: &str) -> String {
+    let names = &shape.parameters;
+    let whole = [&[own.to_string()], names.as_slice()].concat().join(" ");
+    let tests = joined(names, |name| {
+        format!(" {{{name} : Type}} (fits{name} : {name} → Bool)")
+    });
     let all = |parts: Vec<String>| {
         if parts.is_empty() {
             "true".to_string()
@@ -182,11 +196,11 @@ fn limits(shape: &Shape, own: &str) -> String {
         let parts = shape.fields().iter();
         let parts = parts.filter_map(|(name, ty)| ty.fits(&format!("p.{}", escaped(name)), 0));
         return format!(
-            "def {own}.fits (p : {own}) : Bool := {}\n\n",
+            "def {own}.fits{tests} (p : {whole}) : Bool := {}\n\n",
             all(parts.collect())
         );
     }
-    let mut text = format!("def {own}.fits : {own} → Bool\n");
+    let mut text = format!("def {own}.fits{tests} : {whole} → Bool\n");
     for variant in &shape.variants {
         let names: Vec<String> = (0..variant.fields.len())
             .map(|at| format!("y{at}"))

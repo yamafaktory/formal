@@ -70,7 +70,10 @@ impl<'s, 't> Translator<'s, 't> {
             "block" => self.block(node, wanted),
             "let" => self.declare(node, form).map(|()| None),
             "assign" => self.assign(node, form).map(|()| None),
-            "update" => self.update(node, form).map(|()| None),
+            "update" => match self.own_method(node)? {
+                Some(value) => Ok(wanted.then_some(value)),
+                None => self.update(node, form).map(|()| None),
+            },
             "discard" => {
                 let value = form.part("value").ok_or_else(|| self.unknown(node))?;
                 self.last(value, false)

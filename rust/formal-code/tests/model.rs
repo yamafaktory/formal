@@ -338,7 +338,7 @@ fn a_structure_is_translated_exactly_or_refused() {
         ("a.py", "class C(Enum):\n    A = 1\n    B = 1\ndef f(c: C) -> bool:\n    return c == C.B\n".to_string()),
         ("a.py", "class C(IntEnum):\n    A = 1\ndef f(c: C) -> bool:\n    return c == C.A\n".to_string()),
         ("a.rs", "struct P { x: i64 }\nfn f(p: P, q: P) -> bool { p == q }".to_string()),
-        ("a.rs", "struct P<T> { x: T }\nfn f(p: P<i64>) -> i64 { p.x }".to_string()),
+        ("a.rs", "struct P<const N: usize> { x: i64 }\nfn f(p: P<3>) -> i64 { p.x }".to_string()),
         ("a.rs", "union P { x: i64 }\nfn f(p: P) -> i64 { p.x }".to_string()),
         ("a.rs", "struct P { x: i64 }\nimpl A for P { fn n(&self) -> i64 { 1 } }\nimpl B for P { fn n(&self) -> i64 { 2 } }\nfn f(p: P) -> i64 { p.n() }".to_string()),
         ("a.go", "package p\ntype P struct { X int }\nfunc f(p *P) int { p.X = 1; return p.X }\n".to_string()),
@@ -517,10 +517,6 @@ fn a_text_that_formal_cannot_read_exactly_is_refused() {
             "struct String { x: i64 }\nfn f(s: String) -> i64 { 1 }",
         ),
         ("a.rs", "fn f(s: &str) -> String { s.to_uppercase() }"),
-        (
-            "a.rs",
-            "struct S { n: i64 }\nimpl S { fn push(self, x: i64) -> i64 { x } }\nfn f(s: S) -> i64 { s.push(1); s.n }",
-        ),
     ];
     let accepted: Vec<&str> = refused
         .into_iter()
@@ -1706,6 +1702,14 @@ fn a_generic_function_is_copied_for_the_types_of_each_call() {
             "def g'2 ",
         ),
         (
+            "struct S { n: i64 }\nimpl S { fn push(self, x: i64) -> i64 { x } }\nfn f(s: S) -> i64 { s.push(1) }",
+            "← S_push (s, 1)",
+        ),
+        (
+            "fn g<T>(x: T) -> T { x }\nfn f(n: u8) -> bool { let a = g(3); a == n }",
+            "def g'1 ",
+        ),
+        (
             "fn g<'a, T>(x: &'a T) -> &'a T { x }\nfn f(a: u8) -> u8 { *g(&a) }",
             "def g'1 ",
         ),
@@ -1805,4 +1809,37 @@ fn a_function_of_a_trait_is_the_one_that_the_language_would_run() {
         written.contains("B::b, with Self = u8 -/") || written.contains("B.b, with Self = u8 -/"),
         "{written}"
     );
+}
+
+#[test]
+fn a_generic_structure_holds_only_the_types_that_the_code_gives_it() {
+    for (source, why) in [
+        (
+            "struct P<T> { x: T }\nimpl P<u8> { fn g(&self) -> u8 { self.x } }\nfn f(n: u16) -> u8 { P { x: n }.g() }",
+            "",
+        ),
+        (
+            "struct P<T> { x: T }\nimpl P<u8> { fn g(&self) -> u8 { 1 } }\nimpl P<u16> { fn g(&self) -> u8 { 2 } }\nfn f(n: u16) -> u8 { P { x: n }.g() }",
+            "one plain function",
+        ),
+        (
+            "struct P<T> { x: T, y: T }\nfn f(n: u16, m: u8) -> u16 { P { x: n, y: m }.x }",
+            "match the types",
+        ),
+        (
+            "enum S<T> { A(T), B }\nfn f(n: u16) -> bool { let s = S::B; match s { S::A(_) => true, S::B => false } }",
+            "",
+        ),
+        (
+            "struct P<T> { x: T }\nimpl<T> P<T> { fn max(&mut self, n: T) -> u8 { self.x = n; 1 } }\nfn f(n: u16) -> u16 { let mut p = P { x: n }; p.max(3); p.x }",
+            "",
+        ),
+        (
+            "struct P<T> { x: Vec<P<T>>, y: T }\nfn f(p: P<u8>) -> usize { p.x.len() }",
+            "field `x`",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
 }

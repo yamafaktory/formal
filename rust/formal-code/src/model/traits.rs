@@ -117,6 +117,38 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    pub(super) fn own_method(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
+        let syntax = self.syntax;
+        let Some(form) = syntax.own_call(node).filter(|_| self.checked()) else {
+            return Ok(None);
+        };
+        let (Some(receiver), Some(name)) = (form.part("receiver"), form.part("name")) else {
+            return Ok(None);
+        };
+        let name = syntax.text(name);
+        let functions = syntax.named("function", name);
+        if !functions
+            .iter()
+            .any(|function| self.owner(*function).is_some())
+        {
+            return Ok(None);
+        }
+        let (lines, fresh) = (self.frame.lines.len(), self.fresh);
+        let ty = self.value(receiver)?.ty;
+        self.frame.lines.truncate(lines);
+        self.fresh = fresh;
+        let owner = self.types.name(&ty);
+        let own = self.owned(owner.as_deref(), name);
+        let ([function], Some(_)) = (own.as_slice(), owner) else {
+            return Ok(None);
+        };
+        let followed = syntax.form(node).is_some_and(|form| form.kind == "update");
+        if !followed && self.lent_names(*function).contains(&"self") {
+            return Err(self.unknown(node));
+        }
+        self.call(node, form).map(Some)
+    }
+
     pub(super) fn with_self(&mut self, function: Node<'t>, ty: &Type) -> Outcome<Instance<'t>> {
         let ty = self
             .types

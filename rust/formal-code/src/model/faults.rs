@@ -35,6 +35,8 @@ impl<'t> Translator<'_, 't> {
                 fields: Vec::new(),
             }],
             hidden: Vec::new(),
+            parameters: Vec::new(),
+            arguments: Vec::new(),
         }));
         if !self.shapes.iter().any(|(_, held)| *held == ty) {
             self.shapes.push((String::new(), ty.clone()));

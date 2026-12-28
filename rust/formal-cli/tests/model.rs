@@ -57,6 +57,9 @@ mod changes;
 #[path = "../../../tests/fixtures/model/closures/code.rs"]
 mod closures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/generic/code.rs"]
+mod generic;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/inner/code.rs"]
 mod inner;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -454,12 +457,42 @@ fn traits_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
+fn generic_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "parted_status" => {
+            let n = fitted(x);
+            Box::new(move || match generic::parted_status(n) {
+                generic::Status::Done(held) => json!({"Done": {"x0": held.to_string()}}),
+                generic::Status::Part => json!("Part"),
+            })
+        }
+        "settled" => {
+            let n = fitted(x);
+            Box::new(move || json!(generic::settled(n)))
+        }
+        "swapped" => {
+            let pair = generic::Pair {
+                a: fitted(&x[0]["a"]),
+                b: fitted(&x[0]["b"]),
+            };
+            let letter = words(&x[1]).chars().next().expect("a letter");
+            Box::new(move || json!(generic::swapped(pair.clone(), letter)))
+        }
+        "stacked" => {
+            let (items, text) = (numbers(&x[0]), words(&x[1]).to_string());
+            Box::new(move || json!(generic::stacked(&items, &text)))
+        }
+        _ => return None,
+    })
+}
+
 fn within(function: &str, x: &Value) -> Option<Value> {
     if let Some(run) = keyed_run(function, x)
         .or_else(|| again_run(function, x))
         .or_else(|| broad_run(function, x))
         .or_else(|| wide_run(function, x))
         .or_else(|| traits_run(function, x))
+        .or_else(|| generic_run(function, x))
     {
         return Some(caught(catch_unwind(run)));
     }
@@ -815,7 +848,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, inner, keyed, lists, loops,
-    named, outcomes, passed, patterns, phrases, pointers, printed, readings, structures, text,
-    traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, generic, inner, keyed, lists,
+    loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings, structures,
+    text, traits, wide
 );

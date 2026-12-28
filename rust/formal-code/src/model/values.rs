@@ -83,6 +83,9 @@ impl<'t> Translator<'_, 't> {
         let Some(form) = self.syntax.form(node) else {
             return Err(self.unknown(node));
         };
+        if let Some(value) = self.own_method(node)? {
+            return Ok(value);
+        }
         self.builtin(node, form)?;
         let part = |name: &str| form.part(name).ok_or_else(|| self.unknown(node));
         match form.kind {
@@ -441,7 +444,8 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn owned_constant(&self, owner: &str, name: &str) -> Option<Node<'t>> {
-        let own = self.frame.owner.as_ref().map(Type::lean);
+        let own = self.frame.owner.as_ref();
+        let own = own.and_then(|own| self.types.name(own));
         let owner = match own {
             Some(own) if self.language.setting("self") == Some(owner) => own,
             _ => owner.to_string(),
@@ -993,7 +997,7 @@ impl<'t> Translator<'_, 't> {
         self.give_back(node, done, arguments, &answer)
     }
 
-    fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+    pub(super) fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
         };
@@ -1035,7 +1039,7 @@ impl<'t> Translator<'_, 't> {
             {
                 return self.build(node, text, Some(name), &arguments);
             }
-            Some(ty.lean())
+            Some(self.types.name(&ty).unwrap_or_default())
         } else if let Some(receiver) = form.part("receiver") {
             let (owner, value) = self.receiver(node, receiver, name)?;
             if value.is_none() {

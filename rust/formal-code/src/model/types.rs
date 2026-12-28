@@ -38,6 +38,7 @@ pub(super) enum Type {
     Named(Rc<str>, Box<Type>),
     Opaque(&'static str),
     Function(usize),
+    Parameter(Rc<str>),
     Open(usize),
 }
 
@@ -164,6 +165,11 @@ impl Types {
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| self.unify(a, b))
             }
+            (Type::Shape(a), Type::Shape(b)) if a.name == b.name && !a.arguments.is_empty() => {
+                let pairs = a.arguments.iter().zip(&b.arguments);
+                a.arguments.len() == b.arguments.len()
+                    && pairs.clone().all(|(a, b)| self.unify(a, b))
+            }
             (a, b) => a == b,
         }
     }
@@ -176,10 +182,18 @@ impl Types {
     }
 
     pub(super) fn kept(&self, ty: &Type, integer: &'static str) -> Option<Type> {
-        let inside = |ty: &Type| Some(Box::new(self.kept(ty, integer)?));
-        Some(match self.reach(ty) {
-            Type::Open(at) if self.numbers[*at] => Type::Int(integer),
-            Type::Open(_) => return None,
+        match self.reach(ty) {
+            Type::Open(at) if self.numbers[*at] => Some(Type::Int(integer)),
+            Type::Open(_) => None,
+            known => known.with_parts(&mut |part| self.kept(part, integer)),
+        }
+    }
+}
+
+impl Type {
+    pub(super) fn with_parts(&self, change: &mut dyn FnMut(&Type) -> Option<Type>) -> Option<Type> {
+        let mut inside = |ty: &Type| Some(Box::new(change(ty)?));
+        Some(match self {
             Type::Option(inner) => Type::Option(inside(inner)?),
             Type::Result(good, bad) => Type::Result(inside(good)?, inside(bad)?),
             Type::List(inner) => Type::List(inside(inner)?),
@@ -187,21 +201,29 @@ impl Types {
             Type::Set(inner, order) => Type::Set(inside(inner)?, *order),
             Type::Map(key, held, order) => Type::Map(inside(key)?, inside(held)?, *order),
             Type::Named(name, inner) => Type::Named(Rc::clone(name), inside(inner)?),
-            Type::Tuple(parts) => Type::Tuple(
-                parts
-                    .iter()
-                    .map(|part| self.kept(part, integer))
-                    .collect::<Option<_>>()?,
-            ),
+            Type::Tuple(parts) => Type::Tuple(parts.iter().map(change).collect::<Option<_>>()?),
+            Type::Shape(shape) if !shape.arguments.is_empty() => {
+                Type::Shape(Rc::new(shape.with_types(change)?))
+            }
             known => known.clone(),
         })
     }
-}
 
-impl Type {
+    pub(super) fn filled(&self, names: &[String], types: &[Type]) -> Type {
+        if let Type::Parameter(own) = self {
+            let at = names.iter().position(|name| **name == **own);
+            return at.map_or_else(|| self.clone(), |at| types[at].clone());
+        }
+        let filled = self.with_parts(&mut |part| Some(part.filled(names, types)));
+        filled.unwrap_or_else(|| self.clone())
+    }
+
     pub(super) fn shape_names(&self, names: &mut Vec<String>) {
         match self {
-            Type::Shape(shape) => names.push(shape.name.clone()),
+            Type::Shape(shape) => {
+                names.push(shape.name.clone());
+                shape.arguments.iter().for_each(|ty| ty.shape_names(names));
+            }
             Type::Option(inner)
             | Type::List(inner)
             | Type::Array(inner, _)
@@ -236,7 +258,12 @@ impl Type {
                 let parts: Vec<String> = parts.iter().map(Self::lean).collect();
                 format!("({})", parts.join(" × "))
             }
-            Self::Shape(shape) => typed(&shape.name),
+            Self::Shape(shape) if shape.arguments.is_empty() => typed(&shape.name),
+            Self::Shape(shape) => {
+                let types: Vec<String> = shape.arguments.iter().map(Self::lean).collect();
+                format!("({} {})", typed(&shape.name), types.join(" "))
+            }
+            Self::Parameter(name) => name.to_string(),
             Self::Named(_, inner) => inner.lean(),
         }
     }
@@ -295,6 +322,22 @@ impl Type {
                     .collect();
                 (!parts.is_empty()).then(|| parts.join(" && "))
             }
+            Self::Parameter(name) => Some(format!("(fits{name} {value})")),
+            Self::Shape(shape) if !shape.arguments.is_empty() => {
+                let item = format!("x{depth}");
+                let types = shape.arguments.iter();
+                let tests: Vec<String> = types
+                    .map(|ty| match ty.fits(&item, depth + 1) {
+                        Some(test) => format!("(fun {item} => {test})"),
+                        None => "(fun _ => true)".to_string(),
+                    })
+                    .collect();
+                Some(format!(
+                    "({}.fits {} {value})",
+                    typed(&shape.name),
+                    tests.join(" ")
+                ))
+            }
             Self::Shape(shape) => self
                 .bounded()
                 .then(|| format!("({}.fits {value})", typed(&shape.name))),
@@ -312,7 +355,8 @@ impl Type {
 
     pub(super) fn sized(&self) -> bool {
         match self {
-            Self::Array(..) | Self::Set(..) | Self::Map(..) => true,
+            Self::Array(..) | Self::Set(..) | Self::Map(..) | Self::Parameter(_) => true,
+            Self::Shape(shape) if !shape.arguments.is_empty() => true,
             Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.sized(),
             Self::Result(good, bad) => good.sized() || bad.sized(),
             Self::Tuple(parts) => parts.iter().any(Self::sized),

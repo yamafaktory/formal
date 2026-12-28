@@ -20,12 +20,18 @@
 (self) @name
 (impl_item !type_parameters trait: (_) @owner.trait "for" @_seen type: [(type_identifier) (primitive_type) (array_type) (tuple_type)] @owner.name body: (_) @_body) @owner
 (impl_item !type_parameters !trait type: (type_identifier) @owner.name body: (_) @_body) @owner
+(impl_item type_parameters: (_)? @owner.generic !trait type: (generic_type type: (type_identifier) @owner.name) @owner.whole (where_clause)? @owner.generic body: (_) @_body) @owner
+(impl_item type_parameters: (_)? @owner.generic trait: (_) @owner.trait "for" @_seen type: (generic_type type: (type_identifier) @owner.name) @owner.whole (where_clause)? @owner.generic body: (_) @_body) @owner
 ((trait_item !type_parameters name: (_) @unlike.name) @unlike (#set! is "trait"))
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (field_declaration_list) @record.body) @record
+(struct_item (visibility_modifier)? @_seen name: (_) @record.name type_parameters: (_) @record.generic (where_clause)? @record.generic body: (field_declaration_list) @record.body) @record
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name) @record
+(struct_item (visibility_modifier)? @_seen name: (_) @record.name type_parameters: (_) @record.generic (where_clause)? @record.generic) @record
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (ordered_field_declaration_list (visibility_modifier)? @_seen . type: (_) @record.item ("," . (visibility_modifier)? @_seen . type: (_) @record.item)*)) @record
+(struct_item (visibility_modifier)? @_seen name: (_) @record.name type_parameters: (_) @record.generic (where_clause)? @record.generic body: (ordered_field_declaration_list (visibility_modifier)? @_seen . type: (_) @record.item ("," . (visibility_modifier)? @_seen . type: (_) @record.item)*)) @record
 (field_declaration (visibility_modifier)? @_seen name: (_) @field.name type: (_) @field.type) @field
 (enum_item (visibility_modifier)? @_seen !type_parameters name: (_) @choice.name body: (_) @choice.body) @choice
+(enum_item (visibility_modifier)? @_seen name: (_) @choice.name type_parameters: (_) @choice.generic (where_clause)? @choice.generic body: (_) @choice.body) @choice
 (enum_variant name: (_) @variant.name value: (_)? @_seen) @variant
 (enum_variant name: (_) @variant.name body: (field_declaration_list) @variant.body) @variant
 (enum_variant name: (_) @variant.name body: (ordered_field_declaration_list . type: (_) @variant.item ("," . type: (_) @variant.item)*)) @variant

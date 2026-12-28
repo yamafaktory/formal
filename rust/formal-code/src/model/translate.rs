@@ -80,6 +80,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) recursive: Vec<String>,
     pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
     pub(super) chosen: Vec<String>,
+    pub(super) copies: Vec<super::generic::Copy<'t>>,
     pub(super) closures: Vec<(Node<'t>, Vec<Held<'t>>)>,
     pub(super) frame: Frame<'t>,
 }
@@ -155,6 +156,7 @@ impl<'s, 't> Translator<'s, 't> {
             recursive: Vec::new(),
             instances: Vec::new(),
             chosen: Vec::new(),
+            copies: Vec::new(),
             closures: Vec::new(),
             frame: Frame::new(Vec::new(), Type::Unit),
         })

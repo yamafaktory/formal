@@ -39,6 +39,8 @@ impl<'t> Translator<'_, 't> {
             ordered: false,
             variants: ["Less", "Equal", "Greater"].map(variant).into(),
             hidden: Vec::new(),
+            parameters: Vec::new(),
+            arguments: Vec::new(),
         }));
         if !self.shapes.iter().any(|(_, held)| *held == ty) {
             self.shapes.push((ORDER.to_string(), ty.clone()));

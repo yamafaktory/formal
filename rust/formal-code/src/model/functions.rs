@@ -395,9 +395,9 @@ impl<'t> Translator<'_, 't> {
         if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == "Self") {
             return Ok(Some(ty.clone()));
         }
-        match self.owner(node) {
-            Some(owner) => self.ty(owner).map(Some),
+        match self.owner_type(node)? {
             None => self.chosen_self(node),
+            owner => Ok(owner),
         }
     }
 
@@ -456,12 +456,15 @@ impl<'t> Translator<'_, 't> {
             ..Frame::new(scope.collect(), result.clone())
         };
         let saved = std::mem::replace(&mut self.frame, frame);
+        let copies = self.copies.len();
         self.open.push(lean.clone());
         self.frame.running = self.running(&lean, &parameters, &result, &lent);
         self.begin(node, &named, &result)?;
         self.inner_body(node, signature.body, &result)?;
         self.generics = generics;
         let longer = self.settle_lists(signature.body, &parameters)?;
+        let mut lines = std::mem::take(&mut self.frame.lines);
+        self.settle_copies(copies, &mut lines)?;
         self.open.pop();
         let settle = |types: &Types, at: Node<'t>, what: &str, ty: &Type, integer| {
             types
@@ -481,7 +484,6 @@ impl<'t> Translator<'_, 't> {
         }
         let result = settle(&self.types, node, "the result", &result, self.integer)?;
         let frame = std::mem::replace(&mut self.frame, saved);
-        let mut lines = frame.lines;
         for (_, line) in &mut lines {
             *line = self.rendered(line, node)?;
         }
