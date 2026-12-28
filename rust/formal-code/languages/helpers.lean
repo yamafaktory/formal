@@ -447,6 +447,12 @@ def Lang.swapped {α : Type} (xs : List α) (i j : Int) : Option (List α) := do
   let y ← item xs j
   some ((xs.set i.toNat y).set j.toNat x)
 
+def Lang.putBack {α : Type} (xs : List α) (at' : Int) (ys : List α) : List α :=
+  xs.take at'.toNat ++ ys ++ xs.drop (at'.toNat + ys.length)
+
+def Lang.sameLength {α : Type} (xs ys : List α) : Option (List α) :=
+  if xs.length = ys.length then some ys else none
+
 def Lang.filledWith {α : Type} (xs : List α) (x : α) : List α := xs.map fun _ => x
 
 def Lang.sorted (xs : List Int) : List Int := xs.mergeSort

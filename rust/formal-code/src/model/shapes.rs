@@ -89,6 +89,7 @@ pub(super) enum Step {
     Field(String),
     Item { at: String, held: String },
     Entry { key: String, held: String },
+    Slice { from: String, held: String },
     Held(String),
 }
 
@@ -127,6 +128,10 @@ fn changed(root: &str, path: &[Step], value: &str) -> String {
         Some((Step::Entry { key, held }, rest)) => {
             let value = changed(held, rest, value);
             format!("(Lang.withEntry {from} {key} {value})")
+        }
+        Some((Step::Slice { from: at, held }, rest)) => {
+            let value = changed(held, rest, value);
+            format!("(Lang.putBack {from} {at} {value})")
         }
         Some((Step::Held(held), rest)) => format!("(some {})", changed(held, rest, value)),
         _ => value.to_string(),
@@ -809,6 +814,9 @@ impl<'t> Translator<'_, 't> {
         }
         if form.kind == "item" {
             return self.item_place(node, form);
+        }
+        if form.kind == "slice" && self.checked() {
+            return self.slice_place(node, form);
         }
         if let Some(place) = self.reference_place(node)? {
             return Ok(place);

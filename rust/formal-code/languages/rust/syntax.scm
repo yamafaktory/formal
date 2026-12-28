@@ -197,7 +197,7 @@
 (char_literal) @character
 ((array_expression !length) @list (#set! every "item"))
 (array_expression . "[" . (_) @list.item . ";" @_seen length: (_) @list.times) @list
-(closure_expression parameters: (_) @closure.parameters return_type: (_)? @closure.result body: (_) @closure.body) @closure
+(closure_expression "move"? @_seen parameters: (_) @closure.parameters return_type: (_)? @closure.result body: (_) @closure.body) @closure
 (reference_pattern "&" @_seen (_) @group.value) @group
 (while_expression (label)? @forever.label condition: (_) @forever.condition body: (_) @forever.body) @forever
 (loop_expression (label)? @forever.label body: (_) @forever.body) @forever

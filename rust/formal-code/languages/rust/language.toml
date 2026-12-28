@@ -3,7 +3,7 @@ checked = "1.100"
 versions = ["2015", "2018", "2021", "2024"]
 words = ["_", "ref", "super", "use", "mod", "break", "const", "continue", "else", "false", "fn", "for", "if", "in", "let", "loop", "while", "mut", "pub", "return", "static", "true", "match", "(", ")", "{", "}", "[", "]", ",", ";", ":", "->", "=", "=>", ".", "::", "struct", "enum", "impl", "type", "\"", "'", "#"]
 outside = ["attribute", "attribute_item", "block_comment", "closure_parameters", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use_as_clause", "use_list", "use_wildcard", "visibility_modifier"]
-later = ["associated_type", "bounded_type", "bracketed_type", "const_parameter", "crate", "default", "enum_variant_list", "escape_sequence", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "lifetime_parameter", "move", "never_type", "qualified_type", "removed_trait_bound", "string_content", "trait_bounds", "try", "try_block", "type_binding", "use_bounds", "where", "where_predicate"]
+later = ["associated_type", "bounded_type", "bracketed_type", "const_parameter", "crate", "default", "enum_variant_list", "escape_sequence", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "lifetime_parameter", "never_type", "qualified_type", "removed_trait_bound", "string_content", "trait_bounds", "try", "try_block", "type_binding", "use_bounds", "where", "where_predicate"]
 
 quiet = ["attribute_item", "inner_attribute_item"]
 erased = ["lifetime", "lifetime_parameter", "use_bounds"]
@@ -417,6 +417,8 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "list.insert" = ["inserted list usize item <- list"]
 "list.swap" = ["swapped list usize usize <- list"]
 "list.fill" = ["filledWith list item -> list"]
+"list.copy_from_slice" = ["sameLength list list <- list"]
+"list.clone_from_slice" = ["sameLength list list <- list"]
 "list.sort" = ["sorted numbers -> numbers"]
 "list.sort_unstable" = ["sorted numbers -> numbers"]
 "list.dedup" = ["withoutRepeats list -> list"]

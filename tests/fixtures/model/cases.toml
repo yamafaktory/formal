@@ -967,3 +967,15 @@ function = "ignored"
 [[case]]
 file = "turned/code.rs"
 function = "method_first"
+
+[[case]]
+file = "spans/code.rs"
+function = "painted"
+
+[[case]]
+file = "spans/code.rs"
+function = "copied_in"
+
+[[case]]
+file = "spans/code.rs"
+function = "moved_names"

@@ -60,7 +60,9 @@ impl<'t> Translator<'_, 't> {
         let mut held = self.syntax.language.changing.keys();
         form.kind == "call"
             && receiver.is_some_and(|node| {
-                self.points(node) || self.syntax.form(node).is_some_and(Form::is_place)
+                self.points(node)
+                    || self.is_slice(node)
+                    || self.syntax.form(node).is_some_and(Form::is_place)
             })
             && held.any(|key| key.rsplit('.').next() == name)
     }
@@ -76,7 +78,7 @@ impl<'t> Translator<'_, 't> {
         let [change, answer @ ..] = entries.map_or(&[][..], Vec::as_slice) else {
             return Err(self.unknown(node));
         };
-        let (mut values, place) = if self.points(receiver) {
+        let (mut values, place) = if self.points(receiver) || self.is_slice(receiver) {
             let place = self.place(receiver)?;
             let values = self.received(place.value.clone(), ("", ""), arguments)?;
             (values, place)

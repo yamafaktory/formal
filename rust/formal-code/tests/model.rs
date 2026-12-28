@@ -2381,3 +2381,17 @@ fn a_value_turns_into_another_type_only_through_what_the_code_writes() {
         "{written}"
     );
 }
+
+#[test]
+fn a_part_of_a_list_and_a_moving_closure_change_only_what_they_own() {
+    for source in [
+        "fn f(x: &[u8]) -> (Vec<u8>, u8) { let mut n = 0; let v = x.iter().map(move |i| { n += 1; *i / 2 + n }).collect(); (v, n) }",
+        "fn f(x: &[u8]) -> Vec<u8> { let x = x.to_vec(); let y = &mut x[1..]; y[0] = 1; x }",
+        "fn f(x: &mut [u8]) { let mut y = &mut x[1..]; y = &mut x[2..]; y[0] = 1; }",
+        "fn f(s: String) -> String { let mut s = s; s[1..].make_ascii_uppercase(); s }",
+        "fn f(x: &[u8]) -> Vec<u8> { let mut x = x.to_vec(); let (a, b) = x.split_at_mut(1); a[0] = b[0]; x }",
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(!refused.is_empty(), "{source}");
+    }
+}

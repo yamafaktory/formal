@@ -160,6 +160,40 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    pub(super) fn is_slice(&self, node: Node<'t>) -> bool {
+        let form = self.syntax.form(self.syntax.plain(node));
+        self.checked() && form.is_some_and(|form| form.kind == "slice")
+    }
+
+    pub(super) fn slice_place(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Place<'t>> {
+        let from = form.part("value").ok_or_else(|| self.unknown(node))?;
+        let mut place = self.place(from)?;
+        if !matches!(self.types.head(&place.value.ty), Type::List(_)) {
+            return Err(self.unknown(node));
+        }
+        let whole = self.held(place.value);
+        let mut ends = Vec::new();
+        for end in ["from", "to"] {
+            let end = form.part(end).map(|end| self.value(end)).transpose()?;
+            if let Some(end) = &end {
+                self.integer(node, end)?;
+            }
+            ends.push(end.map(|end| self.held(end).text));
+        }
+        let low = ends[0].take().unwrap_or_else(|| "0".to_string());
+        let high = match ends[1].take() {
+            Some(high) => high,
+            None => self.length(node, &whole)?.text,
+        };
+        let found = format!("(Lang.cut {} {low} {high})", whole.text);
+        place.value = self.bind(&found, whole.ty);
+        place.path.push(Step::Slice {
+            from: low,
+            held: place.value.text.clone(),
+        });
+        Ok(place)
+    }
+
     fn option_place(&mut self, node: Node<'t>) -> Outcome<Option<(Value, Place<'t>)>> {
         let node = self.syntax.plain(node);
         let Some(form) = self.syntax.form(node) else {

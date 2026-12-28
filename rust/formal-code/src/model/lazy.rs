@@ -177,6 +177,10 @@ impl<'t> Translator<'_, 't> {
         let Type::List(item) = self.types.head(&base.ty) else {
             return Ok(None);
         };
+        let keeps = |(_, step): &(&str, Node<'t>)| self.syntax.text(*step).starts_with("move");
+        if changing && steps.iter().any(keeps) {
+            return Ok(None);
+        }
         steps.reverse();
         self.in_a_loop(node, name, &base.text, *item, &steps)
             .map(Some)

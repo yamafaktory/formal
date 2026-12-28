@@ -132,6 +132,9 @@ mod searches;
 #[path = "../../../tests/fixtures/model/snaked/code.rs"]
 mod snaked;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/spans/code.rs"]
+mod spans;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/structures/code.rs"]
 mod structures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1257,7 +1260,30 @@ fn turned_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 24] = [
+fn spans_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "painted" => {
+            let (items, from, to) = (octets(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || json!(spans::painted(&items, from, to)))
+        }
+        "copied_in" => {
+            let (items, part, at) = (octets(&x[0]), octets(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || json!(spans::copied_in(&items, &part, at)))
+        }
+        "moved_names" => {
+            let all = |held: &Value| -> Vec<String> {
+                let held = held.as_array().into_iter().flatten();
+                held.map(|text| words(text).to_string()).collect()
+            };
+            let (names, ends, scope) = (all(&x[0]), all(&x[1][0]), words(&x[1][1]).to_string());
+            Box::new(move || json!(spans::moved_names(&names, &ends, &scope)))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 25] = [
+    spans_run,
     turned_run,
     through_run,
     snaked_run,
@@ -1641,8 +1667,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, turned, through, snaked, given,
-    fared, failing, reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges,
-    searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases,
-    pointers, printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, spans, turned, through, snaked,
+    given, fared, failing, reached, taken, letters, finds, blanket, marks, meters, kept, memory,
+    ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns,
+    phrases, pointers, printed, readings, structures, text, traits, wide
 );

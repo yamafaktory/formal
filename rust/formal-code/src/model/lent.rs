@@ -89,6 +89,7 @@ impl<'t> Translator<'_, 't> {
         match form.kind {
             "name" => Some(self.syntax.text(node)),
             "get" | "part" | "item" | "lent" => self.root(form.part("value")?),
+            "slice" if self.checked() => self.root(form.part("value")?),
             _ => None,
         }
     }
