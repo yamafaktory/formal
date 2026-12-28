@@ -48,6 +48,8 @@ pub(super) struct Translator<'s, 't> {
     loops: usize,
     open: Vec<&'t str>,
     done: Vec<(&'t str, Vec<Type>, Type)>,
+    changed: Vec<&'t str>,
+    read: Vec<i128>,
     definitions: Vec<Definition>,
 }
 
@@ -71,6 +73,8 @@ impl<'s, 't> Translator<'s, 't> {
             loops: 0,
             open: Vec::new(),
             done: Vec::new(),
+            changed: Vec::new(),
+            read: Vec::new(),
             definitions: Vec::new(),
         })
     }
@@ -91,8 +95,26 @@ impl<'s, 't> Translator<'s, 't> {
             &namespace(name),
             &format!("{file} {name}"),
             &self.definitions,
+            &self.read,
         )
         .ok_or_else(|| refusal(*node, "formal translated nothing"))
+    }
+
+    fn changes(&self, body: Node<'t>, parameters: &[(&'t str, Option<Type>)]) -> Vec<&'t str> {
+        let hoists = self.language.setting("scope") == Some("function");
+        let mut set: Vec<&'t str> = parameters.iter().map(|(name, _)| *name).collect();
+        let mut changed: Vec<&'t str> = Vec::new();
+        self.syntax.within(body, &mut |form| {
+            let Some(name) = form.part("name").map(|name| self.syntax.text(name)) else {
+                return;
+            };
+            match form.kind {
+                "assign" if hoists && !set.contains(&name) => set.push(name),
+                "assign" | "update" => changed.push(name),
+                _ => {}
+            }
+        });
+        changed
     }
 
     fn functions(&self, name: &str) -> Vec<Node<'t>> {
@@ -165,7 +187,7 @@ impl<'s, 't> Translator<'s, 't> {
             ));
         }
         let signature = self.signature(node)?;
-        let typed = signature.result.is_some();
+        let changed = self.changes(signature.body, &signature.parameters);
         let parameters: Vec<(&'t str, Type)> = signature
             .parameters
             .into_iter()
@@ -182,6 +204,7 @@ impl<'s, 't> Translator<'s, 't> {
             std::mem::replace(&mut self.result, result.clone()),
             std::mem::take(&mut self.depth),
             std::mem::take(&mut self.loops),
+            std::mem::replace(&mut self.changed, changed),
         );
         self.open.push(name);
         let value = self.body(signature.body)?;
@@ -215,13 +238,20 @@ impl<'s, 't> Translator<'s, 't> {
             )?;
             settled.push((escaped(name), ty));
         }
-        let _ = typed;
         let result = settle(&self.types, node, "the result", &result, self.integer)?;
         let mut lines = std::mem::take(&mut self.lines);
         for (_, line) in &mut lines {
             *line = self.rendered(line, node)?;
         }
-        (self.lines, self.scope, self.result, self.depth, self.loops) = saved;
+        let changed = self.changed.iter().map(|name| escaped(name)).collect();
+        (
+            self.lines,
+            self.scope,
+            self.result,
+            self.depth,
+            self.loops,
+            self.changed,
+        ) = saved;
         self.done.push((
             name,
             settled.iter().map(|(_, ty)| ty.clone()).collect(),
@@ -232,6 +262,7 @@ impl<'s, 't> Translator<'s, 't> {
             parameters: settled,
             result,
             lines,
+            changed,
         });
         Ok(())
     }
@@ -417,11 +448,12 @@ impl<'s, 't> Translator<'s, 't> {
 
     fn introduce(&mut self, name: &'t str, value: &Value) {
         let ty = self.lean_type(&value.ty);
-        self.line(format!(
-            "let mut {} : {ty} := {}",
-            escaped(name),
-            value.text
-        ));
+        let word = if self.changed.contains(&name) {
+            "let mut"
+        } else {
+            "let"
+        };
+        self.line(format!("{word} {} : {ty} := {}", escaped(name), value.text));
         self.scope.push((name, value.ty.clone()));
     }
 
@@ -914,6 +946,7 @@ impl<'s, 't> Translator<'s, 't> {
             .unwrap_or(digits.len());
         let (digits, suffix) = digits.split_at(end);
         let value = u128::from_str_radix(digits, radix).map_err(|_| self.unknown(node))?;
+        self.read.extend(i128::try_from(value));
         let old = radix == 10 && digits.len() > 1 && digits.starts_with('0');
         let ty = match width_of(suffix) {
             Some(width) => Type::Int(width.name),
@@ -1041,7 +1074,12 @@ impl<'s, 't> Translator<'s, 't> {
                     "floor" => ("Int.fdiv", "Int.fmod"),
                     _ => return Err(self.unknown(node)),
                 };
-                let by = self.bind(&format!("(nonzero {b})"), right.ty.clone());
+                let constant = b.parse::<u128>().is_ok_and(|value| value > 0);
+                let by = if constant {
+                    right.clone()
+                } else {
+                    self.bind(&format!("(nonzero {b})"), right.ty.clone())
+                };
                 let quotient =
                     self.fitted(overflow, &format!("({divide} {a} {})", by.text), &left.ty);
                 match kind {

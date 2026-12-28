@@ -46,14 +46,14 @@ pub(super) fn width_of(name: &str) -> Option<&'static Width> {
 impl Width {
     pub(super) fn low(&self) -> String {
         if self.signed {
-            format!("(-2 ^ {})", self.bits - 1)
+            format!("(-{})", 1u128 << (self.bits - 1))
         } else {
             "0".to_string()
         }
     }
 
     pub(super) fn high(&self) -> String {
-        format!("(2 ^ {} - 1)", self.bits - u32::from(self.signed))
+        (u128::MAX >> (128 - self.bits + u32::from(self.signed))).to_string()
     }
 }
 
@@ -82,14 +82,6 @@ impl Types {
                 .as_ref()
                 .map_or_else(|| ty.clone(), |known| self.head(known)),
             _ => ty.clone(),
-        }
-    }
-
-    pub(super) fn is_number(&self, ty: &Type) -> bool {
-        match self.head(ty) {
-            Type::Int(_) => true,
-            Type::Open(at) => self.numbers[at],
-            _ => false,
         }
     }
 
@@ -169,6 +161,15 @@ impl Type {
                 (!parts.is_empty()).then(|| parts.join(" && "))
             }
             _ => None,
+        }
+    }
+
+    pub(super) fn widths(&self, found: &mut Vec<&'static str>) {
+        match self {
+            Self::Int(name) if !found.contains(name) => found.push(name),
+            Self::Option(inner) | Self::List(inner) => inner.widths(found),
+            Self::Tuple(parts) => parts.iter().for_each(|part| part.widths(found)),
+            _ => {}
         }
     }
 

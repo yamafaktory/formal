@@ -13,6 +13,7 @@ pub(super) struct Definition {
     pub(super) parameters: Vec<(String, Type)>,
     pub(super) result: Type,
     pub(super) lines: Vec<(usize, String)>,
+    pub(super) changed: Vec<String>,
 }
 
 const SHARED: [(&str, &str); 3] = [
@@ -26,7 +27,7 @@ const SHARED: [(&str, &str); 3] = [
     ),
     (
         "range",
-        "def range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + i\n",
+        "def range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i\n",
     ),
 ];
 
@@ -113,7 +114,12 @@ impl Definition {
         );
         for (at, (name, ty)) in self.parameters.iter().enumerate() {
             let value = projection("input", at, self.parameters.len());
-            let _ = writeln!(text, "  let mut {name} : {} := {value}", bare(&ty.lean()));
+            let word = if self.changed.contains(name) {
+                "let mut"
+            } else {
+                "let"
+            };
+            let _ = writeln!(text, "  {word} {name} : {} := {value}", bare(&ty.lean()));
         }
         for (depth, line) in &self.lines {
             let _ = writeln!(text, "{}{line}", "  ".repeat(depth + 1));
@@ -128,7 +134,12 @@ fn bare(ty: &str) -> &str {
         .unwrap_or(ty)
 }
 
-pub(super) fn spec(namespace: &str, code: &str, definitions: &[Definition]) -> Option<String> {
+pub(super) fn spec(
+    namespace: &str,
+    code: &str,
+    definitions: &[Definition],
+    numbers: &[i128],
+) -> Option<String> {
     let (entry, others) = definitions.split_last()?;
     let mut body = String::new();
     for definition in others {
@@ -177,6 +188,7 @@ pub(super) fn spec(namespace: &str, code: &str, definitions: &[Definition]) -> O
         bare(&input.lean())
     );
     let mut text = format!("namespace {namespace}\n\n");
+    text += &samples(&input, numbers);
     for (helper, definition) in SHARED {
         if body.contains(&format!("({helper} ")) {
             text += &format!("{definition}\n");
@@ -184,6 +196,33 @@ pub(super) fn spec(namespace: &str, code: &str, definitions: &[Definition]) -> O
     }
     text += &widths(&body);
     Some(format!("{text}{body}end {namespace}\n"))
+}
+
+fn samples(input: &Type, numbers: &[i128]) -> String {
+    let mut widths = Vec::new();
+    input.widths(&mut widths);
+    if widths.is_empty() {
+        return String::new();
+    }
+    let mut values: Vec<String> = Vec::new();
+    let mut add = |value: String| {
+        if !values.contains(&value) {
+            values.push(value);
+        }
+    };
+    for number in [0, 1, -1, 2] {
+        add(number.to_string());
+    }
+    for width in widths.into_iter().filter_map(width_of) {
+        add(width.low().trim_matches(['(', ')']).to_string());
+        add(width.high());
+    }
+    for number in numbers.iter().take(16) {
+        for near in [Some(*number), number.checked_sub(1), number.checked_add(1)] {
+            near.into_iter().for_each(|near| add(near.to_string()));
+        }
+    }
+    format!("def Int.samples : List Int := [{}]\n\n", values.join(", "))
 }
 
 fn widths(body: &str) -> String {
