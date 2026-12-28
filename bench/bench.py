@@ -6,12 +6,14 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +37,7 @@ GRADES = ("right", "wrong verified", "wrong refuted", "no claim", "error")
 PATH = "/usr/local/bin:/usr/bin"
 RUNNING: set[subprocess.Popen] = set()
 RUNNING_LOCK = threading.Lock()
+STOPPED = threading.Event()
 
 TASK = """\
 Check one function against one property, and back your verdict with Lean 4.
@@ -160,15 +163,16 @@ def agent_sandbox(run: Path, arm: str) -> list[str]:
     return confined(environment, binds) + ["--chdir", str(agent / "work")]
 
 
-def command(task: Task, arm: str, model: str, effort: str | None, run: Path) -> list[str]:
-    agent = [
-        CLAUDE, "-p", prompt(task, arm, run / "agent" / "lean"), "--safe-mode",
-        "--no-session-persistence", "--output-format", "stream-json", "--verbose",
-        "--model", model, "--tools", TOOLS, "--dangerously-skip-permissions",
+def claude(text: str, model: str, effort: str | None) -> list[str]:
+    argv = [
+        CLAUDE, "-p", text, "--safe-mode", "--no-session-persistence", "--output-format", "stream-json",
+        "--verbose", "--model", model, "--tools", TOOLS, "--dangerously-skip-permissions",
     ]
-    if effort is not None:
-        agent += ["--effort", effort]
-    return agent_sandbox(run, arm) + agent
+    return argv + (["--effort", effort] if effort is not None else [])
+
+
+def command(task: Task, arm: str, model: str, effort: str | None, run: Path) -> list[str]:
+    return agent_sandbox(run, arm) + claude(prompt(task, arm, run / "agent" / "lean"), model, effort)
 
 
 def hidden_test(task: Task, work: Path) -> list[str]:
@@ -347,8 +351,10 @@ def start(run: Path) -> None:
 
 
 def spawn(argv: list[str], **options) -> subprocess.Popen:
-    process = subprocess.Popen(argv, start_new_session=True, **options)
     with RUNNING_LOCK:
+        if STOPPED.is_set():
+            raise InterruptedError("the script stops")
+        process = subprocess.Popen(argv, start_new_session=True, **options)
         RUNNING.add(process)
     return process
 
@@ -363,13 +369,14 @@ def stop(process: subprocess.Popen) -> None:
 
 def stop_all() -> None:
     with RUNNING_LOCK:
+        STOPPED.set()
         running = list(RUNNING)
     for process in running:
         stop(process)
 
 
 def agent(argv: list[str], work: Path, limit: float | None = None) -> tuple[Outcome, str]:
-    process = spawn(argv, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    process = spawn(argv, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     started = time.monotonic()
     try:
         output, errors = process.communicate(timeout=TIME_LIMIT if limit is None else limit)
@@ -384,6 +391,17 @@ def agent(argv: list[str], work: Path, limit: float | None = None) -> tuple[Outc
     return Outcome(output, None if timed_out else process.returncode, timed_out, seconds), errors
 
 
+def keep(source: Path, kept: Path, *skipped: str) -> None:
+    def left_out(folder: str, names: list[str]) -> set[str]:
+        special = {
+            name for name in names
+            if stat.S_IFMT((Path(folder) / name).lstat().st_mode) not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK)
+        }
+        return special | {"home", ".lake", *skipped} & set(names)
+
+    shutil.copytree(source, kept, symlinks=True, ignore=left_out)
+
+
 def run_once(task: Task, seed: dict | None, arm: str, number: int, setup: Setup, out: Path) -> dict:
     kept = out / "runs" / task.id / arm / str(number)
     shutil.rmtree(kept, ignore_errors=True)
@@ -394,7 +412,7 @@ def run_once(task: Task, seed: dict | None, arm: str, number: int, setup: Setup,
         prepare(task, seed, work)
         outcome, errors = agent(command(task, arm, setup.model, setup.effort, run), work)
         result = record(task, arm, number, setup, seed is None, outcome, work / "answer.json")
-        shutil.copytree(run / "agent", kept / "agent", symlinks=True, ignore=shutil.ignore_patterns("home", ".lake"))
+        keep(run / "agent", kept / "agent")
         (kept / "claude.jsonl").write_text(outcome.output)
         (kept / "claude.stderr").write_text(errors)
     return result
@@ -459,6 +477,10 @@ def output_of(argv: list[str], cwd: Path = ROOT) -> str:
     return subprocess.run(argv, cwd=cwd, capture_output=True, text=True).stdout.strip()
 
 
+def build() -> None:
+    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "formal-cli"], cwd=ROOT / "rust", check=True)
+
+
 def setup_of(model: str, effort: str | None) -> Setup:
     dirty = output_of(["git", "status", "--porcelain", "--", "bench"]) != ""
     return Setup(
@@ -479,6 +501,36 @@ def check(arguments: argparse.Namespace) -> None:
     print("every hidden test passes on its original code and fails on its seeded code")
 
 
+def launch(chosen: list, arguments: argparse.Namespace, out: Path, once: Callable[..., dict]) -> None:
+    done = records(out)
+    plan = []
+    for task in chosen:
+        for arm in arguments.arms:
+            taken = [entry["run"] for entry in done if entry["task"] == task.id and entry["arm"] == arm]
+            first = 1 + max(taken, default=0)
+            plan += [(task, arm, number) for number in range(first, first + arguments.runs)]
+    STOPPED.clear()
+    pool = ThreadPoolExecutor(arguments.jobs)
+    try:
+        with (out / "records.jsonl").open("a") as log:
+            jobs = {pool.submit(once, *each): each for each in plan}
+            for job in as_completed(jobs):
+                task, arm, number = jobs[job]
+                try:
+                    entry = job.result()
+                except (OSError, ValueError, subprocess.SubprocessError) as failure:
+                    print(f"{task.id:18} {arm:6} #{number} not recorded: {failure}")
+                    continue
+                log.write(json.dumps(entry) + "\n")
+                log.flush()
+                print(f"{task.id:18} {arm:6} #{number} {entry['grade']}", flush=True)
+    except KeyboardInterrupt:
+        pool.shutdown(wait=False, cancel_futures=True)
+        stop_all()
+        sys.exit("interrupted: the runs in progress are stopped and not recorded")
+    pool.shutdown()
+
+
 def run(arguments: argparse.Namespace) -> None:
     out = Path(arguments.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -486,37 +538,13 @@ def run(arguments: argparse.Namespace) -> None:
     found = verify(chosen)
     if found:
         sys.exit("\n".join([*found, "the hidden tests disagree with the seeds: run check"]))
-    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "formal-cli"], cwd=ROOT / "rust", check=True)
+    build()
     setup = setup_of(arguments.model, arguments.effort)
     planted = seeds()
-    done = records(out)
-    plan = []
-    for task in chosen:
-        for arm in arguments.arms:
-            first = 1 + sum(1 for entry in done if entry["task"] == task.id and entry["arm"] == arm)
-            plan += [(task, arm, number) for number in range(first, first + arguments.runs)]
-    pool = ThreadPoolExecutor(arguments.jobs)
-    try:
-        with (out / "records.jsonl").open("a") as log:
-            jobs = {
-                pool.submit(run_once, task, planted.get(task.id), arm, number, setup, out): (task, arm, number)
-                for task, arm, number in plan
-            }
-            for job in as_completed(jobs):
-                task, arm, number = jobs[job]
-                try:
-                    entry = job.result()
-                except (OSError, subprocess.SubprocessError) as failure:
-                    print(f"{task.id:18} {arm:6} #{number} not run: {failure}")
-                    continue
-                log.write(json.dumps(entry) + "\n")
-                log.flush()
-                print(f"{task.id:18} {arm:6} #{number} {entry['grade']}")
-    except KeyboardInterrupt:
-        pool.shutdown(wait=False, cancel_futures=True)
-        stop_all()
-        sys.exit("interrupted: the runs in progress are stopped and not recorded")
-    pool.shutdown()
+    launch(
+        chosen, arguments, out,
+        lambda task, arm, number: run_once(task, planted.get(task.id), arm, number, setup, out),
+    )
 
 
 def cell(value) -> str:

@@ -2,6 +2,7 @@
 holds = false
 found_by = "formal"
 report = "https://github.com/kividbio/kividb/issues/1249"
+without = "kividb-b"
 
 [kividb-b]
 holds = true
@@ -29,3 +30,4 @@ holds = true
 holds = false
 found_by = "a contributor of the project"
 report = "https://github.com/floci-io/floci/pull/11846"
+without = "floci-a"
