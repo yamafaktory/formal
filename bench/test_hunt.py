@@ -1,5 +1,10 @@
+import argparse
+import json
+import os
 import shutil
+import signal
 import subprocess
+import time
 
 import pytest
 
@@ -110,3 +115,63 @@ def test_the_sealed_agent_reaches_no_other_host(tmp_path, monkeypatch):
     egress.close()
     assert "reached" not in done.stdout and done.stdout.count("closed") == 2, done.stdout + done.stderr
     assert egress.refused == {"CONNECT github.com:443 HTTP/1.1"}
+
+
+def launched(tmp_path, monkeypatch, once, runs=4, jobs=1):
+    monkeypatch.setattr(hunt, "problems", lambda picked: [])
+    monkeypatch.setattr(bench, "build", lambda: None)
+    monkeypatch.setattr(bench, "setup_of", lambda model, effort: None)
+    monkeypatch.setattr(hunt, "run_once", once)
+    hunt.run(argparse.Namespace(
+        only=["kividb-a"], arms=["alone"], runs=runs, jobs=jobs, model="m", effort=None, out=str(tmp_path)))
+
+
+def test_a_run_that_fails_loses_no_other_run(tmp_path, monkeypatch):
+    def once(task, arm, number, setup, out):
+        if number == 1:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        return {"task": task.id, "arm": arm, "run": number, "grade": "right"}
+
+    launched(tmp_path, monkeypatch, once)
+    assert sorted(entry["run"] for entry in bench.records(tmp_path)) == [2, 3, 4]
+
+
+def test_an_interrupt_starts_no_further_run(tmp_path, monkeypatch):
+    started = []
+
+    def once(task, arm, number, setup, out):
+        started.append(number)
+        if number == 2:
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.5)
+        return {"task": task.id, "arm": arm, "run": number, "grade": "right"}
+
+    with pytest.raises(SystemExit):
+        launched(tmp_path, monkeypatch, once)
+    assert started == [1, 2]
+
+
+def test_a_new_run_never_takes_the_number_of_a_recorded_one(tmp_path, monkeypatch):
+    entry = {"task": "kividb-a", "arm": "alone", "run": 2, "grade": "right"}
+    (tmp_path / "records.jsonl").write_text(json.dumps(entry) + "\n")
+    numbers = []
+
+    def once(task, arm, number, setup, out):
+        numbers.append(number)
+        return {**entry, "run": number}
+
+    launched(tmp_path, monkeypatch, once, runs=1)
+    assert numbers == [3]
+
+
+def test_the_kept_files_leave_out_a_pipe(tmp_path):
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "answer.json").write_text("{}")
+    os.mkfifo(tmp_path / "work" / "pipe")
+    hunt.keep(tmp_path / "work", tmp_path / "kept")
+    assert os.listdir(tmp_path / "kept") == ["answer.json"]
+
+
+def test_output_that_is_not_text_does_not_end_a_run(tmp_path):
+    outcome, _ = bench.agent(["printf", "\\377ok"], tmp_path)
+    assert outcome.output.endswith("ok")

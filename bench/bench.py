@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -160,15 +161,16 @@ def agent_sandbox(run: Path, arm: str) -> list[str]:
     return confined(environment, binds) + ["--chdir", str(agent / "work")]
 
 
-def command(task: Task, arm: str, model: str, effort: str | None, run: Path) -> list[str]:
-    agent = [
-        CLAUDE, "-p", prompt(task, arm, run / "agent" / "lean"), "--safe-mode",
-        "--no-session-persistence", "--output-format", "stream-json", "--verbose",
-        "--model", model, "--tools", TOOLS, "--dangerously-skip-permissions",
+def claude(text: str, model: str, effort: str | None) -> list[str]:
+    argv = [
+        CLAUDE, "-p", text, "--safe-mode", "--no-session-persistence", "--output-format", "stream-json",
+        "--verbose", "--model", model, "--tools", TOOLS, "--dangerously-skip-permissions",
     ]
-    if effort is not None:
-        agent += ["--effort", effort]
-    return agent_sandbox(run, arm) + agent
+    return argv + (["--effort", effort] if effort is not None else [])
+
+
+def command(task: Task, arm: str, model: str, effort: str | None, run: Path) -> list[str]:
+    return agent_sandbox(run, arm) + claude(prompt(task, arm, run / "agent" / "lean"), model, effort)
 
 
 def hidden_test(task: Task, work: Path) -> list[str]:
@@ -369,7 +371,7 @@ def stop_all() -> None:
 
 
 def agent(argv: list[str], work: Path, limit: float | None = None) -> tuple[Outcome, str]:
-    process = spawn(argv, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    process = spawn(argv, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     started = time.monotonic()
     try:
         output, errors = process.communicate(timeout=TIME_LIMIT if limit is None else limit)
@@ -459,6 +461,10 @@ def output_of(argv: list[str], cwd: Path = ROOT) -> str:
     return subprocess.run(argv, cwd=cwd, capture_output=True, text=True).stdout.strip()
 
 
+def build() -> None:
+    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "formal-cli"], cwd=ROOT / "rust", check=True)
+
+
 def setup_of(model: str, effort: str | None) -> Setup:
     dirty = output_of(["git", "status", "--porcelain", "--", "bench"]) != ""
     return Setup(
@@ -479,6 +485,35 @@ def check(arguments: argparse.Namespace) -> None:
     print("every hidden test passes on its original code and fails on its seeded code")
 
 
+def launch(chosen: list, arguments: argparse.Namespace, out: Path, once: Callable[..., dict]) -> None:
+    done = records(out)
+    plan = []
+    for task in chosen:
+        for arm in arguments.arms:
+            taken = [entry["run"] for entry in done if entry["task"] == task.id and entry["arm"] == arm]
+            first = 1 + max(taken, default=0)
+            plan += [(task, arm, number) for number in range(first, first + arguments.runs)]
+    pool = ThreadPoolExecutor(arguments.jobs)
+    try:
+        with (out / "records.jsonl").open("a") as log:
+            jobs = {pool.submit(once, *each): each for each in plan}
+            for job in as_completed(jobs):
+                task, arm, number = jobs[job]
+                try:
+                    entry = job.result()
+                except (OSError, ValueError, subprocess.SubprocessError) as failure:
+                    print(f"{task.id:18} {arm:6} #{number} not recorded: {failure}")
+                    continue
+                log.write(json.dumps(entry) + "\n")
+                log.flush()
+                print(f"{task.id:18} {arm:6} #{number} {entry['grade']}", flush=True)
+    except KeyboardInterrupt:
+        pool.shutdown(wait=False, cancel_futures=True)
+        stop_all()
+        sys.exit("interrupted: the runs in progress are stopped and not recorded")
+    pool.shutdown()
+
+
 def run(arguments: argparse.Namespace) -> None:
     out = Path(arguments.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -486,37 +521,13 @@ def run(arguments: argparse.Namespace) -> None:
     found = verify(chosen)
     if found:
         sys.exit("\n".join([*found, "the hidden tests disagree with the seeds: run check"]))
-    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "formal-cli"], cwd=ROOT / "rust", check=True)
+    build()
     setup = setup_of(arguments.model, arguments.effort)
     planted = seeds()
-    done = records(out)
-    plan = []
-    for task in chosen:
-        for arm in arguments.arms:
-            first = 1 + sum(1 for entry in done if entry["task"] == task.id and entry["arm"] == arm)
-            plan += [(task, arm, number) for number in range(first, first + arguments.runs)]
-    pool = ThreadPoolExecutor(arguments.jobs)
-    try:
-        with (out / "records.jsonl").open("a") as log:
-            jobs = {
-                pool.submit(run_once, task, planted.get(task.id), arm, number, setup, out): (task, arm, number)
-                for task, arm, number in plan
-            }
-            for job in as_completed(jobs):
-                task, arm, number = jobs[job]
-                try:
-                    entry = job.result()
-                except (OSError, subprocess.SubprocessError) as failure:
-                    print(f"{task.id:18} {arm:6} #{number} not run: {failure}")
-                    continue
-                log.write(json.dumps(entry) + "\n")
-                log.flush()
-                print(f"{task.id:18} {arm:6} #{number} {entry['grade']}")
-    except KeyboardInterrupt:
-        pool.shutdown(wait=False, cancel_futures=True)
-        stop_all()
-        sys.exit("interrupted: the runs in progress are stopped and not recorded")
-    pool.shutdown()
+    launch(
+        chosen, arguments, out,
+        lambda task, arm, number: run_once(task, planted.get(task.id), arm, number, setup, out),
+    )
 
 
 def cell(value) -> str:

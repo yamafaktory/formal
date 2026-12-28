@@ -8,13 +8,13 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import tomllib
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -227,12 +227,7 @@ def prompt(task: Task, arm: str) -> str:
 
 
 def command(task: Task, arm: str, setup: bench.Setup, run: Path, gate: Path) -> list[str]:
-    agent = [
-        bench.CLAUDE, "-p", prompt(task, arm), "--safe-mode", "--no-session-persistence",
-        "--output-format", "stream-json", "--verbose", "--model", setup.model,
-        "--tools", bench.TOOLS, "--dangerously-skip-permissions",
-    ]
-    return sealed(run, arm, gate) + agent + (["--effort", setup.effort] if setup.effort else [])
+    return sealed(run, arm, gate) + bench.claude(prompt(task, arm), setup.model, setup.effort)
 
 
 def exits(script: Path, server: Path) -> int | None:
@@ -263,6 +258,17 @@ def read_answer(path: Path) -> tuple[str | None, str | None]:
     return (answer if answer in ANSWERS else None), (evidence if isinstance(evidence, str) else None)
 
 
+def keep(agent: Path, kept: Path) -> None:
+    def left_out(folder: str, names: list[str]) -> set[str]:
+        special = {
+            name for name in names
+            if stat.S_IFMT((Path(folder) / name).lstat().st_mode) not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK)
+        }
+        return special | {"home", ".lake", "source", "server", "bin"} & set(names)
+
+    shutil.copytree(agent, kept, symlinks=True, ignore=left_out)
+
+
 def run_once(task: Task, arm: str, number: int, setup: bench.Setup, out: Path) -> dict:
     truth, every = truths()[task.id], tasks()
     kept = out / "runs" / task.id / arm / str(number)
@@ -278,16 +284,15 @@ def run_once(task: Task, arm: str, number: int, setup: bench.Setup, out: Path) -
             outcome, errors = bench.agent(command(task, arm, setup, run, gate), work, TIME_LIMIT)
         finally:
             egress.close()
+        keep(run / "agent", kept / "agent")
+        (kept / "claude.jsonl").write_text(outcome.output)
+        (kept / "claude.stderr").write_text(errors)
         spent = bench.usage(outcome.output)
         failed = not outcome.timed_out and (outcome.returncode != 0 or spent["error"])
         answer, evidence = (None, None) if outcome.timed_out or failed else read_answer(work / "answer.json")
         checked, bad, good = False, [], []
         if answer == "broken" and not truth["holds"]:
             checked, bad, good = valid(work / "witness", server_of(task), server_of(every[truth["without"]]))
-        hidden = shutil.ignore_patterns("home", ".lake", "source", "server", "bin")
-        shutil.copytree(run / "agent", kept / "agent", symlinks=True, ignore=hidden)
-        (kept / "claude.jsonl").write_text(outcome.output)
-        (kept / "claude.stderr").write_text(errors)
     return {
         "task": task.id, "arm": arm, "run": number, "model": setup.model, "effort": setup.effort,
         "models": spent["models"], "claude": setup.claude, "formal": setup.formal, "commit": setup.commit,
@@ -315,9 +320,11 @@ def prepare(arguments: argparse.Namespace) -> None:
 
 
 def problems(picked: list[Task]) -> list[str]:
-    every, found = tasks(), []
-    for name in sorted({name for task in picked for name in (task.id, *pairs(task.id)) if "without" in truths()[name]}):
-        bug, clean = every[name], every[truths()[name]["without"]]
+    every, found, wanted = tasks(), [], {task.id for task in picked}
+    for name, truth in truths().items():
+        if "without" not in truth or not wanted & {name, truth["without"]}:
+            continue
+        bug, clean = every[name], every[truth["without"]]
         fetch(bug)
         fetch(clean)
         with tempfile.TemporaryDirectory(dir=STORE) as scratch:
@@ -326,10 +333,6 @@ def problems(picked: list[Task]) -> list[str]:
         if not right:
             found.append(f"{name}: the hidden script exits with {bad} on the bug and {good} without it")
     return found
-
-
-def pairs(name: str) -> list[str]:
-    return [other for other, truth in truths().items() if truth.get("without") == name]
 
 
 def check(arguments: argparse.Namespace) -> None:
@@ -346,21 +349,9 @@ def run(arguments: argparse.Namespace) -> None:
     found = problems(picked)
     if found:
         sys.exit("\n".join(found))
+    bench.build()
     setup = bench.setup_of(arguments.model, arguments.effort)
-    done = bench.records(out)
-    plan = []
-    for task in picked:
-        for arm in arguments.arms:
-            first = 1 + sum(1 for entry in done if entry["task"] == task.id and entry["arm"] == arm)
-            plan += [(task, arm, number) for number in range(first, first + arguments.runs)]
-    with ThreadPoolExecutor(arguments.jobs) as pool, (out / "records.jsonl").open("a") as log:
-        jobs = {pool.submit(run_once, task, arm, number, setup, out): (task, arm, number) for task, arm, number in plan}
-        for job in as_completed(jobs):
-            task, arm, number = jobs[job]
-            entry = job.result()
-            log.write(json.dumps(entry) + "\n")
-            log.flush()
-            print(f"{task.id:18} {arm:6} #{number} {entry['grade']}", flush=True)
+    bench.launch(picked, arguments, out, lambda task, arm, number: run_once(task, arm, number, setup, out))
 
 
 def report(arguments: argparse.Namespace) -> None:

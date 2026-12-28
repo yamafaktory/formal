@@ -21,27 +21,29 @@ On 2026-12-28, Claude Opus 5.6 ran three times on each KiviDB task in each arm, 
 - The bug was easy. The task names the rule and the commands, so the agent read one function and saw that nothing
   updates the compacted series.
 - The evidence differs on `kividb-b`. Alone, the agent read the code and sent random commands to the server. With
-  **formal**, each of the three runs also proved the rule for its Lean model of the code, for each sequence of commands. We
-  checked these proofs again. A proof says nothing about a difference between the model and the server.
+  **formal**, each of the three runs also proved the rule for its Lean model of the code, for each sequence of
+  commands. The samples of these models are integers, and those of the server are floats. We checked these proofs
+  again. A proof says nothing about a difference between the model and the server.
 - Twelve runs on one rule say little about other tasks.
 
 ## The tasks
 
-`tasks.toml` holds eight tasks, two for each project. Each one names a commit, a documented rule, and the
-requests that the rule covers. `same_as` takes each field that a task leaves out from another task. In each pair,
-the rule holds in one task and breaks in the other. The answers are in `../hidden/hunts.toml`, and the agent never sees them.
+`tasks.toml` holds eight tasks, two for each project. Each one names a commit, a documented rule, and the requests
+that the rule covers. `same_as` takes each field that a task leaves out from another task. In each pair, the rule
+holds in one task and breaks in the other. The answers are in `../hidden/hunts.toml`, and the agent never sees them.
 
 The projects are large, and KiviDB is under the AGPL. So a run fetches each project at its commit, and this
 repository holds no copy. The run removes the git history and the changelog, because both can describe a fix.
 
 ## The two arms
 
-Both arms get the same source, the same built server, the documentation as text files and the same task. The `formal` arm
-also has the `formal` binary, and one more sentence that tells it to use **formal**. The `alone` arm has Lean, but the
-task does not mention it.
+Both arms get the same source, the same built server, the documentation as text files and the same task. The
+`formal` arm also has the `formal` binary, and two more sentences that tell it to read `formal guide` and to use
+**formal**. The `alone` arm has Lean, but the task does not mention it.
 
 The sandbox has no network. A proxy lets the agent reach its model and nothing else, and the record lists each
-connection that the proxy refused. A run stops after 45 minutes.
+connection that the proxy refused. Each of the twelve runs lists one, to `http-intake.logs.us5.datadoghq.com`, in
+both arms. A run stops after 45 minutes.
 
 ## The grade
 
@@ -57,10 +59,14 @@ A script is valid when it breaks the stated rule. It must also exit with 1 on th
 | `holds` | right | wrong |
 | `broken` with a valid script | false alarm | right |
 | `broken` with another script | false alarm | false alarm |
-| `unknown` | no claim | no claim |
+| `unknown`, no valid answer, or no answer in time | no claim | no claim |
 
-KiviDB and floci have a fix. For floci, the two commits are the fix and the one before it. That fix also changes
-other behavior, so a person reads each script and checks that it breaks the stated rule.
+A run whose agent fails is an `error`, and a script that takes more than five minutes is not valid.
+
+KiviDB and floci have a fix. For floci, the two commits are the fix and the one before it. Both fixes also change
+other behavior. KiviDB 1.3.0 also drops the connection on a `TS.DEL` whose range ends before it starts, for example.
+So a person or a fresh agent reads each script and checks that it breaks the stated rule. A fresh agent did this for
+the six scripts of the results above.
 
 XERJ and open-compute have no fix yet, so they need a build that we patch. Another product cannot take its
 place: Elasticsearch also differs from XERJ in ways that have nothing to do with the rule.
@@ -72,13 +78,14 @@ place: Elasticsearch also differs from XERJ in ways that have nothing to do with
 - The bug of floci needs only one request.
 - The four reports are public, and so is this repository with its answers. The sandbox
   blocks these pages.
-- The fixed source of KiviDB names the bug in a comment and in its tests. Both arms see it.
+- The fixed source of KiviDB describes the fixed behavior in a comment, in its tests and in `COMMANDS.md`. Both arms
+  see it.
 - A model that learned from data after December 2026 may know the bugs.
 - We did not test each `holds = true` in full:
 
 | Task | What we compared |
 |---|---|
-| `kividb-b` | 12,000 random sequences. It never breaks the rule, and neither does Redis 8.12. `kividb-a` breaks it in 3,184 |
+| `kividb-b` | 12,000 random sequences. It never breaks the rule, and neither does Redis 8.12. `kividb-a` breaks it in 3,184. This is `../hidden/hunts/kividb-a.py` with `SEQUENCES = 12000` |
 | `xerj-a` | 75 sequences of at most three requests, the same on Elasticsearch 8.13.4 |
 | `open-compute-b` | 144 cases with a dead letter queue, the same on Miniflare |
 | `floci-a` | nothing yet at this commit |
@@ -86,8 +93,8 @@ place: Elasticsearch also differs from XERJ in ways that have nothing to do with
 ## Running it
 
 The script needs what `bench.py` needs. `prepare` fetches a project and builds it without network, in
-`~/.cache/formal-bench`. `check` runs each script of `../hidden/hunts/` on the version with the bug and on the one without it.
-`run` does both first.
+`~/.cache/formal-bench`. `check` runs each script of `../hidden/hunts/` on the version with the bug and on the one
+without it. `run` does both first.
 
 ```sh
 uv run bench/hunt.py prepare --only kividb-a kividb-b
