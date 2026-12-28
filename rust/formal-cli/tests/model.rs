@@ -75,6 +75,9 @@ mod kept;
 #[path = "../../../tests/fixtures/model/keyed/code.rs"]
 mod keyed;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/letters/code.rs"]
+mod letters;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/lists/code.rs"]
 mod lists;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -819,7 +822,39 @@ fn finds_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 14] = [
+fn letters_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "folded" | "title" | "slug" | "extended_text" => {
+            let text = words(x).to_string();
+            let function = function.to_string();
+            Box::new(move || match function.as_str() {
+                "folded" => json!(letters::folded(&text)),
+                "title" => json!(letters::title(&text)),
+                "extended_text" => json!(letters::extended_text(&text)),
+                _ => json!(letters::slug(&text)),
+            })
+        }
+        "same_name" => {
+            let (first, second) = (words(&x[0]).to_string(), words(&x[1]).to_string());
+            Box::new(move || json!(letters::same_name(&first, &second)))
+        }
+        "kinds" => {
+            let letter = words(x).chars().next()?;
+            Box::new(move || {
+                let held = letters::kinds(letter);
+                json!([held.0, [held.1, [held.2, [held.3, held.4]]]])
+            })
+        }
+        "greek" => {
+            let kind = fitted(x);
+            Box::new(move || json!(letters::greek(kind)))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 15] = [
+    letters_run,
     finds_run,
     blanket_run,
     marks_run,
@@ -1193,7 +1228,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, finds, blanket, marks, meters,
-    kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed,
-    patterns, phrases, pointers, printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, letters, finds, blanket, marks,
+    meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes,
+    passed, patterns, phrases, pointers, printed, readings, structures, text, traits, wide
 );

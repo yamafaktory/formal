@@ -521,7 +521,6 @@ fn a_text_that_formal_cannot_read_exactly_is_refused() {
             "a.rs",
             "struct String { x: i64 }\nfn f(s: String) -> i64 { 1 }",
         ),
-        ("a.rs", "fn f(s: &str) -> String { s.to_uppercase() }"),
     ];
     let accepted: Vec<&str> = refused
         .into_iter()
@@ -2239,4 +2238,17 @@ fn a_room_or_a_blanket_function_that_formal_cannot_follow_is_refused() {
         let refused = refusal("a.rs", &source, "f");
         assert!(refused.contains(why), "{source}\n{refused}");
     }
+}
+
+#[test]
+fn a_model_that_changes_the_case_of_letters_follows_the_tables_of_rust() {
+    let source = "fn f(s: &str) -> String { s.to_uppercase() }";
+    let written = model("a.rs", source, "f", None).expect("a model");
+    assert!(
+        written.starts_with("import Formal.Unicode\n\nnamespace F\n"),
+        "{written}"
+    );
+    assert!(written.contains("(Formal.Unicode.upper s)"), "{written}");
+    let plain = model("a.rs", "fn f(s: &str) -> bool { s.is_empty() }", "f", None);
+    assert!(plain.expect("a model").starts_with("namespace F\n"));
 }

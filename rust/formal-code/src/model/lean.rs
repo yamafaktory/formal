@@ -22,6 +22,7 @@ pub(super) struct Definition {
     pub(super) recursive: bool,
 }
 
+const UNICODE: &str = "Formal.Unicode.";
 const KEYWORDS: [&str; 44] = [
     "abbrev",
     "at",
@@ -342,7 +343,12 @@ pub(super) fn spec(
         bare(&input.lean())
     );
     let body = shapes(&body, types) + &body;
-    let mut text = format!("namespace {namespace}\n\n");
+    let import = if body.contains(UNICODE) {
+        "import Formal.Unicode\n\n"
+    } else {
+        ""
+    };
+    let mut text = format!("{import}namespace {namespace}\n\n");
     text += &samples(&input, numbers);
     text += &needed(&body);
     text += &widths(&body);

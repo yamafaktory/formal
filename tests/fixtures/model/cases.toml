@@ -743,3 +743,31 @@ function = "bare_sides"
 [[case]]
 file = "finds/code.rs"
 function = "counted_parts"
+
+[[case]]
+file = "letters/code.rs"
+function = "folded"
+
+[[case]]
+file = "letters/code.rs"
+function = "same_name"
+
+[[case]]
+file = "letters/code.rs"
+function = "kinds"
+
+[[case]]
+file = "letters/code.rs"
+function = "title"
+
+[[case]]
+file = "letters/code.rs"
+function = "slug"
+
+[[case]]
+file = "letters/code.rs"
+function = "greek"
+
+[[case]]
+file = "letters/code.rs"
+function = "extended_text"

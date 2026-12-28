@@ -797,3 +797,5 @@ def Lang.splitBackUpTo (text : List Char) (n : Int) (part : List Char) : List (L
 
 def Lang.splitBackUpToWhere (text : List Char) (n : Int) (f : Char → Bool) : List (List Char) :=
   (splitUpToWhere text.reverse n f).map List.reverse
+
+def Lang.withTexts (text : List Char) (more : List (List Char)) : List Char := text ++ more.flatten
