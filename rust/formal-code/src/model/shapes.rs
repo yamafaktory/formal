@@ -99,7 +99,7 @@ fn changed(root: &str, path: &[Step], value: &str) -> String {
 }
 
 impl<'t> Translator<'_, 't> {
-    fn declaration(&self, name: &str) -> Vec<Node<'t>> {
+    pub(super) fn declaration(&self, name: &str) -> Vec<Node<'t>> {
         self.look(&["record", "choice", "alias"], name)
     }
 

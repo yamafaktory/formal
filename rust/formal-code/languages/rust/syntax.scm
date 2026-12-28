@@ -18,7 +18,9 @@
 (self_parameter "&"? @_seen (self) @_self) @receiver
 (self_parameter . (mutable_specifier) @receiver.own . (self) @_self) @receiver
 (self) @name
-(impl_item !type_parameters trait: (_)? @_seen "for"? @_seen type: (type_identifier) @owner.name body: (_) @_body) @owner
+(impl_item !type_parameters trait: (_) @owner.trait "for" @_seen type: [(type_identifier) (primitive_type) (array_type) (tuple_type)] @owner.name body: (_) @_body) @owner
+(impl_item !type_parameters !trait type: (type_identifier) @owner.name body: (_) @_body) @owner
+((trait_item !type_parameters name: (_) @unlike.name) @unlike (#set! is "trait"))
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (field_declaration_list) @record.body) @record
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name) @record
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (ordered_field_declaration_list (visibility_modifier)? @_seen . type: (_) @record.item ("," . (visibility_modifier)? @_seen . type: (_) @record.item)*)) @record
@@ -66,9 +68,9 @@
 (block) @block
 (let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
 (assignment_expression left: (identifier) @assign.name right: (_) @assign.value) @assign
-(assignment_expression left: (unary_expression "*" @_seen . (identifier) @assign.name) right: (_) @assign.value) @assign
+(assignment_expression left: (unary_expression "*" @_seen . [(identifier) (self)] @assign.name) right: (_) @assign.value) @assign
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
-(compound_assignment_expr left: (unary_expression "*" @_seen . (identifier) @update.name) operator: _ @update.operator right: (_) @update.value) @update
+(compound_assignment_expr left: (unary_expression "*" @_seen . [(identifier) (self)] @update.name) operator: _ @update.operator right: (_) @update.value) @update
 (unit_expression) @skip
 (if_expression condition: (_) @if.condition consequence: (_) @if.then alternative: (else_clause (_) @if.else)? ) @if
 (return_expression (_)? @return.value) @return

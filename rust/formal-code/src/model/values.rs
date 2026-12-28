@@ -955,6 +955,44 @@ impl<'t> Translator<'_, 't> {
         done.map(Rc::clone).ok_or_else(|| self.unknown(node))
     }
 
+    pub(super) fn run(
+        &mut self,
+        node: Node<'t>,
+        done: &Done,
+        arguments: &[Node<'t>],
+        values: Vec<Value>,
+        lent: &[Node<'t>],
+        skipped: usize,
+    ) -> Outcome<Value> {
+        let parameters = &done.parameters;
+        let given = |at: &usize| arguments.get(*at).copied();
+        let wanted: Vec<Node<'t>> = done.lent.iter().filter_map(given).collect();
+        if let Some(extra) = lent.iter().find(|node| !wanted.contains(node)) {
+            return Err(self.unknown(*extra));
+        }
+        if parameters.len() != values.len() {
+            return Err(self.unknown(node));
+        }
+        for at in done.longer.clone() {
+            let list = at.checked_sub(skipped).and_then(|at| arguments.get(at));
+            let list = *list.ok_or_else(|| self.unknown(node))?;
+            self.extendable(node, list)?;
+            self.extending.push((node.id(), list));
+        }
+        let values: Vec<Value> = values
+            .into_iter()
+            .zip(parameters)
+            .map(|(value, ty)| self.coerced(value, ty))
+            .collect();
+        for (value, ty) in values.iter().zip(parameters) {
+            self.same(node, &value.ty, ty)?;
+        }
+        let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
+        let action = format!("{} ({})", escaped(&done.name), texts.join(", "));
+        let answer = self.bind(&action, done.gives());
+        self.give_back(node, done, arguments, &answer)
+    }
+
     fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
@@ -966,6 +1004,11 @@ impl<'t> Translator<'_, 't> {
             && let Some(Type::Function(at)) = self.find(name).map(|held| held.ty)
         {
             return self.run_closure(node, at, &arguments);
+        }
+        if let Some(receiver) = form.part("receiver")
+            && let Some(value) = self.call_of_trait(node, name, receiver, &arguments)?
+        {
+            return Ok(value);
         }
         if let Some(value) = self.called(node, form, name, &arguments)? {
             let Some(wanted) = form.part("wanted") else {
@@ -1025,36 +1068,10 @@ impl<'t> Translator<'_, 't> {
             values.insert(0, own);
         }
         let done = self.copied_for(node, name, *function, &values)?;
-        let parameters = &done.parameters;
-        let given = |at: &usize| arguments.get(*at).copied();
-        let wanted: Vec<Node<'t>> = done.lent.iter().filter_map(given).collect();
-        if let Some(extra) = lent.iter().find(|node| !wanted.contains(node)) {
-            return Err(self.unknown(*extra));
-        }
-        if parameters.len() != values.len() {
-            return Err(self.unknown(node));
-        }
-        for at in done.longer.clone() {
-            let list = at.checked_sub(skipped).and_then(|at| arguments.get(at));
-            let list = *list.ok_or_else(|| self.unknown(node))?;
-            self.extendable(node, list)?;
-            self.extending.push((node.id(), list));
-        }
         if form.part("receiver").is_some() && self.pointers() {
             let own = values.remove(0);
-            values.insert(0, self.as_receiver(own, &parameters[0]));
+            values.insert(0, self.as_receiver(own, &done.parameters[0]));
         }
-        let values: Vec<Value> = values
-            .into_iter()
-            .zip(parameters)
-            .map(|(value, ty)| self.coerced(value, ty))
-            .collect();
-        for (value, ty) in values.iter().zip(parameters) {
-            self.same(node, &value.ty, ty)?;
-        }
-        let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
-        let action = format!("{} ({})", escaped(&done.name), texts.join(", "));
-        let answer = self.bind(&action, done.gives());
-        self.give_back(node, &done, &arguments, &answer)
+        self.run(node, &done, &arguments, values, &lent, skipped)
     }
 }

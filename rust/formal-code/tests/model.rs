@@ -1754,3 +1754,55 @@ fn a_label_a_part_of_a_list_and_an_order_mean_only_what_the_code_says() {
         assert!(refused.contains(why), "{source}\n{refused}");
     }
 }
+
+#[test]
+fn a_function_of_a_trait_is_the_one_that_the_language_would_run() {
+    let library = "the library of the language may have";
+    for (source, why) in [
+        (
+            "trait B { fn trim_ascii(&self) -> usize { 3 } }\nimpl B for str {}\nfn f(s: &str) -> usize { s.trim_ascii() }",
+            library,
+        ),
+        (
+            "trait B { fn len(&self) -> usize; }\nimpl B for u8 { fn len(&self) -> usize { 3 } }\nfn f(n: u8) -> usize { n.len() }",
+            "",
+        ),
+        (
+            "trait B { fn count(&self) -> usize; }\nimpl B for [u8] { fn count(&self) -> usize { 3 } }\nfn f(n: &[u8]) -> usize { n.count() }",
+            library,
+        ),
+        (
+            "trait B { fn b(&self) -> usize { 3 } }\nfn f(s: &str) -> usize { s.b() }",
+            "",
+        ),
+        (
+            "trait B { fn b(&self) -> usize { 3 } }\ntrait C { fn b(&self) -> usize { 4 } }\nimpl B for u8 {}\nimpl C for u8 {}\nfn f(n: u8) -> usize { n.b() }",
+            "one plain function",
+        ),
+        (
+            "trait B { fn b(&self) -> usize { 3 } }\nimpl<T: Copy> B for T {}\nfn f(n: u8) -> usize { n.b() }",
+            "",
+        ),
+        (
+            "trait B { fn f(&self) -> usize { 3 } }",
+            "no type in this code",
+        ),
+        (
+            "trait AsRef<T> { fn a(&self) -> usize; }\nfn f<T: AsRef<str>>(x: T) -> usize { x.as_ref().len() }",
+            "a meaning of its own",
+        ),
+        (
+            "trait Ord { fn a(&self) -> usize; }\nfn f<T: Ord>(x: T) -> T { x }",
+            "a meaning of its own",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    let source = "trait B { fn b(&self) -> usize { 3 } }\nimpl B for u8 {}\nimpl B for str {}\n";
+    let written = model("a.rs", source, "B::b", None).expect("a model");
+    assert!(
+        written.contains("B::b, with Self = u8 -/") || written.contains("B.b, with Self = u8 -/"),
+        "{written}"
+    );
+}

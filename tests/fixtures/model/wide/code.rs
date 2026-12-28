@@ -41,7 +41,7 @@ pub fn split(xs: &[i64]) -> (i64, Vec<i64>) {
     }
 }
 
-pub fn ends(xs: [u8; 4]) -> u8 {
+pub fn outer(xs: [u8; 4]) -> u8 {
     let [a, .., b] = xs;
     a ^ b
 }

@@ -168,8 +168,9 @@ impl<'s, 't> Translator<'s, 't> {
         functions.retain(|node| self.syntax.first(*node));
         if !owner.is_empty() {
             functions.retain(|node| {
-                self.owner(*node)
-                    .is_none_or(|held| self.syntax.text(held) == owner)
+                let held = self.owner(*node).map(|held| self.syntax.text(held));
+                held.or(self.default_of(*node))
+                    .is_none_or(|held| held == owner)
             });
         }
         let [node] = functions.as_slice() else {
@@ -204,10 +205,7 @@ impl<'s, 't> Translator<'s, 't> {
         };
         let whole = self.whole(*node, own);
         self.function(self.syntax.text(self.name_of(*node)?), *node, None)?;
-        let chosen = self
-            .chosen
-            .iter()
-            .map(|name| format!(", with {name} = i64"));
+        let chosen = self.chosen.iter().map(|held| format!(", with {held}"));
         let chosen: String = chosen.collect();
         spec(
             &namespace(&whole),

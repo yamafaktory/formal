@@ -43,7 +43,7 @@ pub fn columns(n: i32, name: &str) -> String {
     )
 }
 
-pub fn middle(xs: &[i64], from: usize, to: usize) -> Option<i64> {
+pub fn ranged(xs: &[i64], from: usize, to: usize) -> Option<i64> {
     let held = xs.get(from..to)?;
     let last = xs.get(1..)?;
     let first = xs.get(..to)?;

@@ -128,7 +128,7 @@ impl<'t> Translator<'_, 't> {
         let mut generics = Vec::new();
         for (name, bounds) in self.declared(node)? {
             let ty = if root && self.is_free(&bounds) {
-                self.chosen.push(name.to_string());
+                self.chosen.push(format!("{name} = i64"));
                 Type::Int("i64")
             } else {
                 self.stand_in(node, &bounds)?
@@ -159,6 +159,22 @@ impl<'t> Translator<'_, 't> {
         let found = self.instance_here(node, function, values);
         self.from = from;
         found
+    }
+
+    pub(super) fn numbered(
+        &mut self,
+        function: Node<'t>,
+        generics: Vec<(&'t str, Type)>,
+    ) -> Instance<'t> {
+        let known = self
+            .instances
+            .iter()
+            .position(|(held, types)| *held == function.id() && *types == generics);
+        let at = known.unwrap_or_else(|| {
+            self.instances.push((function.id(), generics.clone()));
+            self.instances.len() - 1
+        });
+        Instance { at, generics }
     }
 
     fn instance_here(
@@ -225,15 +241,7 @@ impl<'t> Translator<'_, 't> {
                 ));
             }
         }
-        let known = self
-            .instances
-            .iter()
-            .position(|(held, types)| *held == function.id() && *types == generics);
-        let at = known.unwrap_or_else(|| {
-            self.instances.push((function.id(), generics.clone()));
-            self.instances.len() - 1
-        });
-        Ok(Some(Instance { at, generics }))
+        Ok(Some(self.numbered(function, generics)))
     }
 
     pub(super) fn applied_type(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {

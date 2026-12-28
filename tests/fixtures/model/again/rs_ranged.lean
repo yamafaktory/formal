@@ -1,4 +1,4 @@
-namespace Middle
+namespace Ranged
 
 def Int.samples : List Int := [0, 1, -1, 2, -9223372036854775808, 9223372036854775807, 18446744073709551615, 100, 99, 101, 10, 9, 11]
 
@@ -11,7 +11,7 @@ def i64.wrap (n : Int) : Int := (n - (-9223372036854775808)) % 2 ^ 64 + (-922337
 
 def usize (n : Int) : Option Int := if 0 ≤ n ∧ n ≤ 18446744073709551615 then some n else none
 
-def middle.run (input : (List Int) × Int × Int) : Option (Option Int) := do
+def ranged.run (input : (List Int) × Int × Int) : Option (Option Int) := do
   let xs : List Int := input.1
   let «from» : Int := input.2.1
   let to : Int := input.2.2
@@ -33,13 +33,13 @@ def middle.run (input : (List Int) × Int × Int) : Option (Option Int) := do
   let v'7 ← (i64 (v'6 + (i64.wrap (Int.ofNat (List.length first)))))
   return (some v'7)
 
-/-- code: code.rs middle -/
-def middle (input : (List Int) × Int × Int) : List (Option Int) := (middle.run input).toList
+/-- code: code.rs ranged -/
+def ranged (input : (List Int) × Int × Int) : List (Option Int) := (ranged.run input).toList
 
-def middle.valid (input : (List Int) × Int × Int) : Bool := input.1.all (fun x0 => (i64 x0).isSome) && (usize input.2.1).isSome && (usize input.2.2).isSome
+def ranged.valid (input : (List Int) × Int × Int) : Bool := input.1.all (fun x0 => (i64 x0).isSome) && (usize input.2.1).isSome && (usize input.2.2).isSome
 
-def middle.inputs : List ((List Int) × Int × Int) := [([0], 0, 0), ([1], 1, 1)]
+def ranged.inputs : List ((List Int) × Int × Int) := [([0], 0, 0), ([1], 1, 1)]
 
-def middle_never_stops : Prop := ∀ input : (List Int) × Int × Int, middle.valid input = true → (middle.run input).isSome = true
+def ranged_never_stops : Prop := ∀ input : (List Int) × Int × Int, ranged.valid input = true → (ranged.run input).isSome = true
 
-end Middle
+end Ranged

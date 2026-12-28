@@ -94,6 +94,8 @@ pub(super) struct Language {
     #[serde(default)]
     pub(super) skipped: Vec<String>,
     #[serde(default)]
+    library_names: String,
+    #[serde(default)]
     pub(super) changing: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub(super) lazy: Lazy,
@@ -106,6 +108,12 @@ pub(super) struct Loaded {
 }
 
 impl Language {
+    pub(super) fn has_in_library(&self, name: &str) -> bool {
+        self.library_names
+            .split_whitespace()
+            .any(|held| held == name)
+    }
+
     pub(super) fn reason(&self, kind: &str) -> Option<&str> {
         if self.later.iter().any(|held| held == kind) {
             return Some("formal does not translate this part of the language yet");

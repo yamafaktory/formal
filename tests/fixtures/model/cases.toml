@@ -466,7 +466,7 @@ function = "columns"
 
 [[case]]
 file = "again/code.rs"
-function = "middle"
+function = "ranged"
 
 [[case]]
 file = "again/code.rs"
@@ -510,7 +510,7 @@ function = "split"
 
 [[case]]
 file = "wide/code.rs"
-function = "ends"
+function = "outer"
 
 [[case]]
 file = "wide/code.rs"
@@ -523,3 +523,19 @@ function = "deeper"
 [[case]]
 file = "wide/code.rs"
 function = "compared"
+
+[[case]]
+file = "traits/code.rs"
+function = "heights"
+
+[[case]]
+file = "traits/code.rs"
+function = "summed"
+
+[[case]]
+file = "traits/code.rs"
+function = "bumped"
+
+[[case]]
+file = "traits/code.rs"
+function = "Tall::twice"

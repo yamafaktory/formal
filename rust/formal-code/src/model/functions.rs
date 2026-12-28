@@ -46,8 +46,19 @@ fn endless(node: Node<'_>, name: &str) -> Refusal {
 impl<'t> Translator<'_, 't> {
     pub(super) fn whole(&self, function: Node<'t>, name: &str) -> String {
         match self.owner(function) {
-            Some(owner) => format!("{}.{name}", self.syntax.text(owner)),
-            None => name.to_string(),
+            Some(owner) => {
+                let owner = self
+                    .syntax
+                    .text(owner)
+                    .replace('[', "list_")
+                    .replace(']', "");
+                let plain = |letter: char| letter.is_alphanumeric() || letter == '_';
+                format!("{}.{name}", owner.replace(|letter| !plain(letter), "_"))
+            }
+            None => match self.default_of(function) {
+                Some(owner) => format!("{owner}.{name}"),
+                None => name.to_string(),
+            },
         }
     }
 
@@ -380,6 +391,16 @@ impl<'t> Translator<'_, 't> {
             .any(|child| self.buries(child))
     }
 
+    fn owner_here(&mut self, node: Node<'t>) -> Outcome<Option<Type>> {
+        if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == "Self") {
+            return Ok(Some(ty.clone()));
+        }
+        match self.owner(node) {
+            Some(owner) => self.ty(owner).map(Some),
+            None => self.chosen_self(node),
+        }
+    }
+
     fn function_here(
         &mut self,
         name: &'t str,
@@ -398,12 +419,12 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.syntax.altered(name, node) {
             return Err(refusal(node, &why));
         }
-        let owner = self.owner(node).map(|owner| self.ty(owner)).transpose()?;
         let generics = match instance {
             Some(instance) => instance.generics,
             None => self.generics(node)?,
         };
         let generics = std::mem::replace(&mut self.generics, generics);
+        let owner = self.owner_here(node)?;
         let before = std::mem::replace(&mut self.frame.owner, owner.clone());
         let signature = self.signature(node);
         self.frame.owner = before;

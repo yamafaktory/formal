@@ -35,6 +35,7 @@ mod shapes;
 mod statements;
 mod syntax;
 mod text;
+mod traits;
 mod translate;
 mod types;
 mod values;
