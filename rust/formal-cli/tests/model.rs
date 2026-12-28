@@ -27,6 +27,8 @@ use std::{
 
 const WORKERS: usize = 4;
 
+static TURN: Mutex<()> = Mutex::new(());
+
 use formal_lean::paths::Paths;
 use serde_json::{
     Value,
@@ -361,8 +363,10 @@ fn compared(file: &str, function: &str) -> Option<String> {
     let spec = format!("{end}_{}.lean", function.replace("::", "_"));
     fs::copy(root().join(folder).join(&spec), dir.join(&spec)).expect("the spec");
     fs::copy(root().join(file), dir.join(code)).expect("the code");
-    check(dir, &spec, &["--inputs", "inputs.json"]);
-    let inputs = fs::read_to_string(dir.join("inputs.json")).expect("the inputs");
+    let said = check(dir, &spec, &["--inputs", "inputs.json"]);
+    let Ok(inputs) = fs::read_to_string(dir.join("inputs.json")) else {
+        return Some(format!("{file} {function} has no inputs\n{said}"));
+    };
     let answers = answers(dir, file, function, &inputs);
     fs::write(dir.join("answers.json"), answers).expect("writable");
     let said = check(dir, &spec, &["--answers", "answers.json"]);
@@ -394,6 +398,7 @@ fn each_model_gives_the_answers_of_the_code(folder: &str) {
     assert!(!cases.is_empty(), "no case in {folder}");
     let next = AtomicUsize::new(0);
     let wrong = Mutex::new(Vec::new());
+    let turn = TURN.lock().expect("no folder panics in its turn");
     thread::scope(|scope| {
         for _ in 0..WORKERS {
             scope.spawn(|| {
@@ -405,6 +410,7 @@ fn each_model_gives_the_answers_of_the_code(folder: &str) {
             });
         }
     });
+    drop(turn);
     let wrong = wrong.into_inner().expect("no worker panics");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
