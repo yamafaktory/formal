@@ -132,6 +132,11 @@ impl<'t> Syntax<'t> {
         }
     }
 
+    pub(super) fn imports_from(&self, module: &str) -> bool {
+        let mut held = self.modules.imports.values().flatten();
+        held.any(|import| import.path.iter().any(|word| word == module))
+    }
+
     fn import(&self, module: &Module, name: &str, skip: Option<&Import>) -> Option<&Import> {
         let held = self.modules.imports.get(module)?.iter();
         let mut held = held.filter(|import| import.name == name && Some(*import) != skip);

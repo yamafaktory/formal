@@ -14,7 +14,7 @@ def picked (input : (Option Int) × (Option Int)) : Option Int := do
     pure (decide (n > 9))
   else
     pure false
-  let v'7 ← if v'2 then
+  let v'7 : Int ← if v'2 then
     let n : Int := (Option.getD v'1.1 default)
     pure n
   else
@@ -23,16 +23,16 @@ def picked (input : (Option Int) × (Option Int)) : Option Int := do
       pure (decide (n > 9))
     else
       pure false
-    let v'6 ← if v'3 then
+    let v'6 : Int ← if v'3 then
       let n : Int := (Option.getD v'1.2 default)
       pure n
     else
-      let v'5 ← if ((Option.isSome v'1.1) && (Option.isSome v'1.2)) then
+      let v'5 : Int ← if ((Option.isSome v'1.1) && (Option.isSome v'1.2)) then
         let a : Int := (Option.getD v'1.1 default)
         let b : Int := (Option.getD v'1.2 default)
         pure (max a b)
       else
-        let v'4 ← if (((Option.isSome v'1.1)) || ((Option.isSome v'1.2))) then
+        let v'4 : Int ← if (((Option.isSome v'1.1)) || ((Option.isSome v'1.2))) then
           pure 1
         else
           pure 0

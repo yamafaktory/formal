@@ -48,7 +48,8 @@ impl<'t> Translator<'_, 't> {
         let language = &self.syntax.language;
         let own = format!("{kind}.{name}");
         let own = language.library.contains_key(&own) || language.changing.contains_key(&own);
-        if !language.library.contains_key(&format!("list.{name}")) {
+        let summed = matches!(name, "sum" | "product");
+        if !summed && !language.library.contains_key(&format!("list.{name}")) {
             return Ok((kind, value));
         }
         if let ("option", false, Type::Option(item)) = (kind, own, self.types.head(&value.ty)) {

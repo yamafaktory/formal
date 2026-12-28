@@ -32,7 +32,7 @@ def balanced (input : List Char) : Option (Bool × Int) := do
         pure ()
       else
         if ((c == ')') || (c == ']')) then
-          let v'4 ← if (c == ')') then
+          let v'4 : Char ← if (c == ')') then
             pure '('
           else
             pure '['

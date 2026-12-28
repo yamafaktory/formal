@@ -9,10 +9,10 @@ def u8 (n : Int) : Option Int := if 0 ≤ n ∧ n ≤ 255 then some n else none
 /-- code: code.rs quoted -/
 def quoted (input : Int) : Option Bool := do
   let c : Int := input
-  let v'2 ← if (c == 39) then
+  let v'2 : Bool ← if (c == 39) then
     pure false
   else
-    let v'1 ← if (c == 92) then
+    let v'1 : Bool ← if (c == 92) then
       pure false
     else
       pure (Lang.isAscii c)

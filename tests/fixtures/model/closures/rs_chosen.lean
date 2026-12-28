@@ -4,6 +4,8 @@ def Int.samples : List Int := [0, 1, -1, 2, -9223372036854775808, 92233720368547
 
 def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
+def Lang.mapped {α β : Type} (x : Option α) (f : α → β) : Option β := x.map f
+
 def Lang.mappedOrStop {α β : Type} (x : Option α) (f : α → Option β) : Option (Option β) :=
   match x with
   | some x => (f x).map some
@@ -20,20 +22,13 @@ def Lang.anyHeldOrStop {α : Type} (x : Option α) (f : α → Option Bool) : Op
 
 def Lang.eachHeld {α : Type} (x : Option α) (f : α → Bool) : Bool := x.all f
 
-def Lang.mappedOrOrStop {α β : Type} (x : Option α) (y : β) (f : α → Option β) : Option (β) :=
-  match x with
-  | some x => f x
-  | none => some y
+def Lang.mappedOr {α β : Type} (x : Option α) (y : β) (f : α → β) : β := (x.map f).getD y
 
 def Lang.heldElseOrStop {α : Type} (x : Option α) (f : Unit → Option α) : Option (α) := match x with
   | some x => some x
   | none => f ()
 
-def Lang.orElseOrStop {α : Type} (x : Option α) (f : Unit → Option (Option α)) :
-    Option (Option α) :=
-  match x with
-  | some x => some (some x)
-  | none => f ()
+def Lang.orElse {α : Type} (x : Option α) (f : Unit → Option α) : Option α := x.or (f ())
 
 def i64 (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223372036854775807 then some n else none
 
@@ -55,29 +50,14 @@ def chosen (input : (Option Int) × Int) : Option (Int × Bool) := do
     let v'12 ← (i64 (Int.tdiv v'10 v'11))
     return v'12
   let v'15 ← (Lang.mappedOrStop v'14 v'13)
-  let v'21 := fun (_ : Unit) => do
-    let v'19 : (Option Int) := x
-    let v'18 := fun (v'16 : Int) => do
-      let v'17 ← (i64 (Int.tdiv v'16 5))
-      return (Int.tmod v'16 5)
-    let v'20 ← (Lang.mappedOrStop v'19 v'18)
-    return v'20
-  let v'22 ← (Lang.orElseOrStop v'15 v'21)
-  let v'24 := fun (_ : Unit) => do
-    let v'23 ← (i64 (k + 1))
-    return v'23
-  let v'25 ← (Lang.heldElseOrStop v'22 v'24)
-  let held : Int := v'25
-  let v'33 : Int := held
-  let v'30 : Int := k
-  let v'29 : (Option Int) := x
-  let v'28 := fun (v'26 : Int) => do
-    let v'27 ← (i64 (Int.tdiv v'26 2))
-    return v'27
-  let v'31 ← (Lang.mappedOrOrStop v'29 v'30 v'28)
-  let v'32 ← (i64 (Int.tdiv v'31 2))
-  let v'34 ← (i64 (v'33 + v'32))
-  return (v'34, far)
+  let v'19 : (Option Int) := (Lang.orElse v'15 (fun (_ : Unit) => (Lang.mapped x (fun (v'16 : Int) => (Int.tmod v'16 5)))))
+  let v'18 := fun (_ : Unit) => do
+    let v'17 ← (i64 (k + 1))
+    return v'17
+  let v'20 ← (Lang.heldElseOrStop v'19 v'18)
+  let held : Int := v'20
+  let v'22 ← (i64 (held + (Int.tdiv (Lang.mappedOr x k (fun (v'21 : Int) => (Int.tdiv v'21 2))) 2)))
+  return (v'22, far)
 
 def chosen.valid (input : (Option Int) × Int) : Bool := input.1.all (fun x0 => (i64 x0).isSome) && (i64 input.2).isSome
 

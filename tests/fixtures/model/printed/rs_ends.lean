@@ -17,8 +17,6 @@ def Lang.lastAndRest {α : Type} (xs : List α) : Option (α × List α) :=
 
 def i64 (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223372036854775807 then some n else none
 
-def usize (n : Int) : Option Int := if 0 ≤ n ∧ n ≤ 18446744073709551615 then some n else none
-
 def ends.run (input : List Int) : Option (Option Int) := do
   let xs : List Int := input
   let v'1 : (Option (Int × (List Int))) := (Lang.firstAndRest xs)
@@ -33,17 +31,15 @@ def ends.run (input : List Int) : Option (Option Int) := do
   let v'4 : (Int × (List Int)) := (Option.getD v'3 default)
   let last : Int := v'4.1
   let middle : (List Int) := v'4.2
-  let v'6 : (List Int) := middle
-  let v'5 ← (usize (Int.tdiv (Int.ofNat (List.length middle)) 2))
-  let v'7 ← (Lang.splitList v'6 v'5)
-  let left : (List Int) := v'7.1
-  let right : (List Int) := v'7.2
+  let v'5 ← (Lang.splitList middle (Int.tdiv (Int.ofNat (List.length middle)) 2))
+  let left : (List Int) := v'5.1
+  let right : (List Int) := v'5.2
   let more : Bool := ((Int.ofNat (List.length (Lang.repeated left 2))) == (Int.ofNat (List.length right)))
-  let v'8 ← if more then
+  let v'6 : Int ← if more then
     pure first
   else
     pure last
-  return (some v'8)
+  return (some v'6)
 
 /-- code: code.rs ends -/
 def ends (input : List Int) : List (Option Int) := (ends.run input).toList

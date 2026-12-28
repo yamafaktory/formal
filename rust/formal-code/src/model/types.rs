@@ -120,6 +120,13 @@ impl Types {
         }
     }
 
+    pub(super) fn size(&self, ty: &Type) -> Option<usize> {
+        match self.reach(ty) {
+            Type::Array(_, size) => Some(*size),
+            _ => None,
+        }
+    }
+
     pub(super) fn name(&self, ty: &Type) -> Option<String> {
         match self.reach(ty) {
             Type::Named(name, _) => Some(name.to_string()),

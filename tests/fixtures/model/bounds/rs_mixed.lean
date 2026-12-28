@@ -27,10 +27,9 @@ def mixed (input : (List Int) × Int) : Option (List Int) := do
     let v'3 ← (Lang.item state'1 item)
     state'1 := (List.set state'1 (Int.toNat item) (Lang.oneBits v'3 n))
     pure ()
-  let v'4 ← (u8 (Int.tdiv n 4))
-  let v'5 : Int := (usize.wrap (Int.tmod n 4))
-  let v'6 ← (Lang.item state'1 v'5)
-  state'1 := (List.set state'1 (Int.toNat v'5) 9)
+  let v'4 : Int := (usize.wrap (Int.tmod n 4))
+  let v'5 ← (Lang.item state'1 v'4)
+  state'1 := (List.set state'1 (Int.toNat v'4) 9)
   return state'1
 
 def mixed.valid (input : (List Int) × Int) : Bool := input.1.length == 3 && input.1.all (fun x0 => (u8 x0).isSome) && (u8 input.2).isSome

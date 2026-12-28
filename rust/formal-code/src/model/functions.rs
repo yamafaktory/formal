@@ -200,6 +200,13 @@ impl<'t> Translator<'_, 't> {
                     _ => return Err(self.unknown(child)),
                 };
                 for name in names {
+                    if self
+                        .syntax
+                        .form(name)
+                        .is_none_or(|form| form.kind != "name")
+                    {
+                        return Err(self.unknown(name));
+                    }
                     let ty = ty.map(|ty| self.ty(ty)).transpose()?;
                     parameters.push((self.syntax.text(name), ty));
                 }

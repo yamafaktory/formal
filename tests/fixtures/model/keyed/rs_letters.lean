@@ -26,8 +26,6 @@ def Lang.withEntry {κ ν : Type} [Ord κ] : List (κ × ν) → κ → ν → L
 def Lang.lookupFor {κ ν : Type} [BEq κ] (xs : List (κ × ν)) (k : κ) (_ : ν) : Option ν :=
   xs.lookup k
 
-def usize (n : Int) : Option Int := if 0 ≤ n ∧ n ≤ 18446744073709551615 then some n else none
-
 /-- code: code.rs letters -/
 def letters (input : List Char) : Option (List Char) := do
   let text : List Char := input
@@ -45,12 +43,7 @@ def letters (input : List Char) : Option (List Char) := do
   for v'5 in found do
     let c : Char := v'5.1
     let «at» : Int := v'5.2
-    let v'7 ← if (List.contains held c) then
-      let v'6 ← (usize (Int.tdiv «at» 2))
-      pure ((Int.tmod «at» 2) == 0)
-    else
-      pure false
-    if v'7 then
+    if ((List.contains held c) && ((Int.tmod «at» 2) == 0)) then
       out := (out ++ [c])
       pure ()
     pure ()

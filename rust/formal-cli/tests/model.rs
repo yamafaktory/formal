@@ -92,6 +92,9 @@ mod structures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/text/code.rs"]
 mod text;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/wide/code.rs"]
+mod wide;
 
 use changes::Meter;
 use outcomes::Wrong;
@@ -381,10 +384,52 @@ fn broad_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
+fn wide_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "reached" => {
+            let n = size(x);
+            Box::new(move || result(wide::reached(n), |bad| json!(bad)))
+        }
+        "totals" | "ends" => {
+            let xs = numbers(x).into_iter();
+            let xs: Vec<u8> = xs.map(|n| u8::try_from(n).expect("8 bits")).collect();
+            if function == "totals" {
+                Box::new(move || json!(wide::totals(&xs)))
+            } else {
+                let xs = xs.try_into().expect("4 numbers");
+                Box::new(move || json!(wide::ends(xs)))
+            }
+        }
+        "split" => {
+            let xs = numbers(x);
+            Box::new(move || json!(wide::split(&xs)))
+        }
+        "jumps" => {
+            let (xs, n) = (numbers(&x[0]), whole(&x[1]));
+            Box::new(move || json!(wide::jumps(&xs, n)))
+        }
+        "deeper" => {
+            let n = fitted(x);
+            Box::new(move || json!(wide::deeper(n)))
+        }
+        "compared" => {
+            let (a, b) = (fitted(&x[0]), fitted(&x[1][0]));
+            let left = words(&x[1][1][0]).to_string();
+            let right = words(&x[1][1][1]).to_string();
+            Box::new(move || {
+                let (order, least, size) = wide::compared(a, b, &left, &right);
+                json!([format!("{order:?}"), [least, size]])
+            })
+        }
+        _ => return None,
+    })
+}
+
 fn within(function: &str, x: &Value) -> Option<Value> {
     if let Some(run) = keyed_run(function, x)
         .or_else(|| again_run(function, x))
         .or_else(|| broad_run(function, x))
+        .or_else(|| wide_run(function, x))
     {
         return Some(caught(catch_unwind(run)));
     }
@@ -741,5 +786,6 @@ macro_rules! folders {
 
 folders!(
     again, basics, broad, bits, bounds, changes, closures, errors, inner, keyed, lists, loops,
-    named, patterns, phrases, outcomes, passed, pointers, printed, readings, structures, text
+    named, patterns, phrases, outcomes, passed, pointers, printed, readings, structures, text,
+    wide
 );

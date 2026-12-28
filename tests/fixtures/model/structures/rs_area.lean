@@ -91,8 +91,8 @@ def area (input : Point × Shape) : Option Int := do
   r := { r with p.x := 3 }
   let v'1 ← (i64 (r.n + 1))
   r := { r with n := v'1 }
-  let v'16 ← if ((Shape.isRound s)) then
-    let v'3 ← if t.x1 then
+  let v'15 : Int ← if ((Shape.isRound s)) then
+    let v'3 : Int ← if t.x1 then
       pure t.x0
     else
       let v'2 ← (i64 (r.p.x + r.n))
@@ -104,38 +104,37 @@ def area (input : Point × Shape) : Option Int := do
       pure (decide (w > 3))
     else
       pure false
-    let v'15 ← if v'4 then
+    let v'14 : Int ← if v'4 then
       let w : Int := (Shape.getBox s).1
-      let v'5 ← (i64 (Int.tdiv w 2))
-      pure v'5
+      pure (Int.tdiv w 2)
     else
-      let v'14 ← if ((Shape.isBox s) && ((Shape.getBox s).1 == 1)) then
+      let v'13 : Int ← if ((Shape.isBox s) && ((Shape.getBox s).1 == 1)) then
         let h : Int := (Shape.getBox s).2
         pure h
       else
-        let v'13 ← if ((Shape.isLine s) && (((Shape.getLine s).2.x == 3))) then
+        let v'12 : Int ← if ((Shape.isLine s) && (((Shape.getLine s).2.x == 3))) then
           let a : Int := (Shape.getLine s).1
           pure a
         else
-          let v'12 ← if ((Shape.isLine s)) then
-            let v'6 ← Point_norm (q, x)
-            pure v'6
+          let v'11 : Int ← if ((Shape.isLine s)) then
+            let v'5 ← Point_norm (q, x)
+            pure v'5
           else
-            let v'11 ← if ((Shape.isOne s)) then
+            let v'10 : Int ← if ((Shape.isOne s)) then
               let v : Int := (Shape.getOne s)
               pure (i64.wrap v)
             else
-              let v'7 ← Point_norm (p, 3)
-              let v'8 ← (i64 (Int.tdiv v'7 2))
-              let v'9 ← Point_new (3)
-              let v'10 ← (i64 (v'8 + v'9.x))
-              pure v'10
-            pure v'11
-          pure v'12
-        pure v'13
-      pure v'14
-    pure v'15
-  return v'16
+              let v'6 ← Point_norm (p, 3)
+              let v'8 : Int := (Int.tdiv v'6 2)
+              let v'7 ← Point_new (3)
+              let v'9 ← (i64 (v'8 + v'7.x))
+              pure v'9
+            pure v'10
+          pure v'11
+        pure v'12
+      pure v'13
+    pure v'14
+  return v'15
 
 def area.valid (input : Point × Shape) : Bool := (Point.fits input.1) && (Shape.fits input.2)
 

@@ -21,14 +21,14 @@ def trail (input : (List Int) × Int) : Option (List Int) := do
   let k : Int := input.2
   let v'4 : (List (Int × Int)) := (Lang.skip (Lang.numbered xs) 1)
   let v'3 := fun (v'1 : (Int × Int)) => Id.run do
-    let v'2 ← if (v'1.1 == 2) then
+    let v'2 : (Option Int) ← if (v'1.1 == 2) then
       pure none
     else
       pure (some v'1.2)
     return v'2
   let v'8 : (List (Int × Int)) := (List.zip (List.append (Lang.eachHeldOf v'4 v'3) (Lang.take (List.reverse xs) 2)) xs)
   let v'7 := fun (v'5 : (Int × Int)) => Id.run do
-    let v'6 ← if (v'5.1 == v'5.2) then
+    let v'6 : (List Int) ← if (v'5.1 == v'5.2) then
       pure [v'5.1, v'5.1]
     else
       pure [v'5.1, k]

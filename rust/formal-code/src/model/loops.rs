@@ -20,9 +20,9 @@ pub(super) const FOREVER: &str = "Lang.Forever.forever";
 impl<'t> Translator<'_, 't> {
     pub(super) fn forever(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Value>> {
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
+        self.enter(node, form, body)?;
         self.line(format!("for _ in {FOREVER} do"));
         self.frame.depth += 1;
-        self.frame.loops += 1;
         let switched = std::mem::take(&mut self.frame.switched);
         let kept = self.frame.scope.len();
         let condition = form.part("condition");
@@ -40,12 +40,13 @@ impl<'t> Translator<'_, 't> {
         };
         self.frame.scope.truncate(kept);
         self.close(value.as_ref(), false);
-        self.frame.loops -= 1;
         self.frame.switched = switched;
         self.frame.depth -= 1;
+        self.leave(body);
         let mut ends = condition.is_some();
-        self.syntax
-            .within(body, &mut |form| ends |= form.kind == "break");
+        self.syntax.within(body, &mut |form| {
+            ends |= form.kind == "break" || form.part("label").is_some();
+        });
         if ends {
             return Ok(None);
         }

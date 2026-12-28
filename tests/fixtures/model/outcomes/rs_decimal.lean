@@ -36,7 +36,7 @@ def Wrong.fits : Wrong → Bool
 
 def digit (input : Int) : Option (Lang.Result Int Wrong) := do
   let byte : Int := input
-  let v'4 ← if (Lang.digit byte) then
+  let v'4 : (Lang.Result Int Wrong) ← if (Lang.digit byte) then
     let v'3 ← (u8 (byte - 48))
     pure (Lang.Result.ok v'3)
   else

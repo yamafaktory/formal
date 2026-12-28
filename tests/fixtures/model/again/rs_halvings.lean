@@ -11,13 +11,11 @@ def halvings (input : Int) : Option Int := do
   let n : Int := input
   if (decide (n < 2)) then
     return 0
-  let v'1 ← (u64 (Int.tdiv n 2))
-  let v'2 ← halvings (v'1)
-  let mut more : Int := v'2
-  let v'3 ← (u64 (Int.tdiv n 2))
+  let v'1 ← halvings ((Int.tdiv n 2))
+  let mut more : Int := v'1
   if ((Int.tmod n 2) == 1) then
-    let v'4 ← (u32 (more + 1))
-    more := v'4
+    let v'2 ← (u32 (more + 1))
+    more := v'2
     pure ()
   return more
 partial_fixpoint

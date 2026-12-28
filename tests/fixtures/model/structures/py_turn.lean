@@ -30,7 +30,7 @@ def turn (input : Color × Int) : Option Color := do
     if v'1 then
       return Color.BLUE
     pure ()
-  let v'2 ← if (n == 0) then
+  let v'2 : Color ← if (n == 0) then
     pure Color.RED
   else
     pure c

@@ -15,7 +15,7 @@ def attempt.run (input : (Option Int) × Int) : Option (Option Int) := do
   if (Option.isNone v'2) then
     return none
   let w : Int := (Option.getD v'2 default)
-  let v'3 ← if (w == 3) then
+  let v'3 : (Option Int) ← if (w == 3) then
     pure none
   else
     pure (some w)

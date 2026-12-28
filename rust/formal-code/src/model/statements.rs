@@ -131,8 +131,7 @@ impl<'s, 't> Translator<'s, 't> {
             "break" | "continue"
                 if self.frame.loops > 0 && !(self.frame.switched && form.kind == "break") =>
             {
-                self.line(form.kind.to_string());
-                Ok(Some(never()))
+                self.jump(node, form)
             }
             _ => {
                 let value = self.value(node)?;
@@ -452,12 +451,13 @@ impl<'s, 't> Translator<'s, 't> {
         };
         self.same(node, &first.ty, &second.ty)?;
         let name = self.fresh();
-        self.frame.lines[head].1 = format!("let {name} ← if {test} then");
         let ty = if first.ty == Type::Never {
             second.ty
         } else {
             first.ty
         };
+        let own = self.lean_type(&ty);
+        self.frame.lines[head].1 = format!("let {name} : {own} ← if {test} then");
         Ok(Some(Value { text: name, ty }))
     }
 
@@ -504,9 +504,9 @@ impl<'s, 't> Translator<'s, 't> {
         };
         self.fresh += 1;
         let held = format!("v'{}", self.fresh);
+        self.enter(node, form, body)?;
         self.line(format!("for {held} in {items} do"));
         self.frame.depth += 1;
-        self.frame.loops += 1;
         let switched = std::mem::take(&mut self.frame.switched);
         let kept = self.frame.scope.len();
         let index = index.or((form.setting("over") == Some("index")).then_some("_"));
@@ -539,9 +539,9 @@ impl<'s, 't> Translator<'s, 't> {
         let value = self.inside(body, false)?;
         self.frame.scope.truncate(kept);
         self.close(value.as_ref(), false);
-        self.frame.loops -= 1;
         self.frame.switched = switched;
         self.frame.depth -= 1;
+        self.leave(body);
         Ok(())
     }
 

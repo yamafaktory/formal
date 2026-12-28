@@ -30,12 +30,12 @@ def u32.wrap (n : Int) : Int := (n - 0) % 2 ^ 32 + 0
 def score (input : Char × (List Char)) : Option Int := do
   let c : Char := input.1
   let name : List Char := input.2
-  let v'4 ← if ((decide (c ≥ 'a')) && (decide (c ≤ 'f'))) then
+  let v'4 : Int ← if ((decide (c ≥ 'a')) && (decide (c ≤ 'f'))) then
     let v'1 ← (u32 ((u32.wrap (Lang.code c)) - (u32.wrap (Lang.code 'a'))))
     let v'2 ← (u32 (10 + v'1))
     pure v'2
   else
-    let v'3 ← if ((c == '\'') || (c == 'é')) then
+    let v'3 : Int ← if ((c == '\'') || (c == 'é')) then
       pure 1
     else
       pure 0
@@ -52,7 +52,7 @@ def score (input : Char × (List Char)) : Option Int := do
     let v'7 ← (Lang.item bytes 2)
     let v'9 ← (u32 (v'8 + (u32.wrap v'7)))
     return v'9
-  let v'11 ← if (decide (name < ("m".toList))) then
+  let v'11 : Int ← if (decide (name < ("m".toList))) then
     pure base
   else
     let v'10 ← (u32 (base + (u32.wrap (Int.ofNat (Lang.size name)))))

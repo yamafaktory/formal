@@ -61,20 +61,20 @@ def turn (input : Shape × Int) : Option Shape := do
   let k : Int := input.2
   let v'1 ← Point_new (4)
   let p : Point := v'1
-  let v'6 ← if ((Shape.isRound s)) then
+  let v'6 : Shape ← if ((Shape.isRound s)) then
     pure (Shape.One k)
   else
-    let v'5 ← if ((Shape.isOne s) && ((Shape.getOne s) == 1)) then
+    let v'5 : Shape ← if ((Shape.isOne s) && ((Shape.getOne s) == 1)) then
       let v'2 ← Point_mix (p, ({ x := 2, y := k } : Point))
       pure (Shape.Line 9 v'2)
     else
-      let v'4 ← if ((Shape.isBox s)) then
+      let v'4 : Shape ← if ((Shape.isBox s)) then
         let w : Int := (Shape.getBox s).1
         let h : Int := (Shape.getBox s).2
         pure (Shape.Box h w)
       else
         let other : Shape := s
-        let v'3 ← if (other == (Shape.One 2)) then
+        let v'3 : Shape ← if (other == (Shape.One 2)) then
           pure Shape.Round
         else
           pure other

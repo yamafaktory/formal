@@ -9,8 +9,7 @@ def midpoint (input : Int × Int) : Option Int := do
   let low : Int := input.1
   let high : Int := input.2
   let v'1 ← (i32 (low + high))
-  let v'2 ← (i32 (Int.tdiv v'1 2))
-  return v'2
+  return (Int.tdiv v'1 2)
 
 def midpoint.valid (input : Int × Int) : Bool := (i32 input.1).isSome && (i32 input.2).isSome
 

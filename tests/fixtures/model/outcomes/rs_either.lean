@@ -41,7 +41,7 @@ def Wrong.fits : Wrong → Bool
 
 def digit (input : Int) : Option (Lang.Result Int Wrong) := do
   let byte : Int := input
-  let v'4 ← if (Lang.digit byte) then
+  let v'4 : (Lang.Result Int Wrong) ← if (Lang.digit byte) then
     let v'3 ← (u8 (byte - 48))
     pure (Lang.Result.ok v'3)
   else
@@ -52,7 +52,7 @@ def digit (input : Int) : Option (Lang.Result Int Wrong) := do
 def either (input : (Lang.Result Int Int) × (Option Int)) : Option (Lang.Result Int Bool) := do
   let held : Lang.Result Int Int := input.1
   let other : Option Int := input.2
-  let v'9 ← if ((Lang.isGood held) && ((Option.getD (Lang.good held) default) == 3)) then
+  let v'9 : (Lang.Result Int Bool) ← if ((Lang.isGood held) && ((Option.getD (Lang.good held) default) == 3)) then
     pure (Lang.Result.error true)
   else
     let v'1 ← if (Lang.isGood held) then
@@ -60,12 +60,12 @@ def either (input : (Lang.Result Int Int) × (Option Int)) : Option (Lang.Result
       pure (decide (n > 5))
     else
       pure false
-    let v'8 ← if v'1 then
+    let v'8 : (Lang.Result Int Bool) ← if v'1 then
       let n : Int := (Option.getD (Lang.good held) default)
       let v'2 ← (i8 (n - 1))
       pure (Lang.Result.ok v'2)
     else
-      let v'7 ← if (Lang.isGood held) then
+      let v'7 : (Lang.Result Int Bool) ← if (Lang.isGood held) then
         pure (Lang.orBad other false)
       else
         let n : Int := (Option.getD (Lang.bad held) default)

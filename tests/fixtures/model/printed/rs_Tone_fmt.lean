@@ -48,7 +48,7 @@ def Tone_fmt (input : Tone × (List Char)) : Option ((Lang.Result Unit Unit) × 
   let mut f : List Char := input.2
   let v'1 ← if ((Tone.isLow self)) then
     let n : Int := (Tone.getLow self)
-    let v'2 ← if (((decide (n ≥ 0)) && (decide (n ≤ 9))) || (n == 20)) then
+    let v'2 : Bool ← if (((decide (n ≥ 0)) && (decide (n ≤ 9))) || (n == 20)) then
       pure true
     else
       pure false

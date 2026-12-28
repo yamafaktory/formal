@@ -47,6 +47,7 @@ pub(super) struct Frame<'t> {
     pub(super) scope: Vec<Held<'t>>,
     pub(super) result: Type,
     pub(super) loops: usize,
+    pub(super) labels: Vec<Option<(&'t str, String)>>,
     pub(super) switched: bool,
     pub(super) owner: Option<Type>,
     pub(super) locals: Vec<&'t str>,
@@ -102,6 +103,7 @@ impl<'t> Frame<'t> {
             scope,
             result,
             loops: 0,
+            labels: Vec::new(),
             switched: false,
             owner: None,
             locals: Vec::new(),
@@ -265,6 +267,12 @@ impl<'s, 't> Translator<'s, 't> {
         {
             return self.linked(node, name);
         }
+        if own.contains("::")
+            && form.kind != "case"
+            && !self.syntax.named("module", first).is_empty()
+        {
+            return Err(self.unknown(node));
+        }
         if !matches!(form.kind, "name" | "case" | "applied")
             && form.setting("is").is_none_or(|is| is != "named")
             && self.declares(first)
@@ -284,6 +292,7 @@ impl<'s, 't> Translator<'s, 't> {
                 "unread" => Type::Opaque(UNREAD),
                 "unwritten" => Type::Opaque(UNWRITTEN),
                 "wrote" => wrote(),
+                "order" => return self.order(node),
                 "int" => Type::Int("int"),
                 name => match width_of(name) {
                     Some(width) => Type::Int(width.name),

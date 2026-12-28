@@ -43,7 +43,7 @@ def host.run (input : List Char) : Option (Option (List Char)) := do
     return none
   let rest : (List Char) := (Option.getD v'1 default)
   let v'2 : (Option Int) := (Lang.bytePlaceOf rest '/')
-  let v'6 ← if (Option.isSome v'2) then
+  let v'6 : (Option (List Char)) ← if (Option.isSome v'2) then
     let «at» : Int := (Option.getD v'2 default)
     let v'3 ← (Lang.cutText rest 0 «at»)
     pure (some v'3)
@@ -52,7 +52,7 @@ def host.run (input : List Char) : Option (Option (List Char)) := do
       pure (List.isEmpty rest)
     else
       pure false
-    let v'5 ← if v'4 then
+    let v'5 : (Option (List Char)) ← if v'4 then
       pure none
     else
       pure (some (Lang.trim rest))

@@ -48,7 +48,7 @@ def capped (input : (List Int) × Int) : Option Int := do
     if (decide (out > cap)) then
       return cap
     pure ()
-  let v'10 ← if (out != 7) then
+  let v'10 : Int ← if (out != 7) then
     pure out
   else
     let v'9 ← (Lang.item xs (if (-1) < 0 then (-1) + Int.ofNat (List.length xs) else (-1)))

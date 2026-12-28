@@ -284,7 +284,7 @@ fn a_pattern_is_translated_exactly_or_refused() {
         ),
         (
             "a.rs",
-            "fn f(x: &mut i64) -> i64 { match x { ref y => 1 } }",
+            "fn f(x: &mut i64) -> i64 { match x { ref mut y => { *y = 3; 1 } } }",
         ),
         (
             "a.go",
@@ -1198,7 +1198,7 @@ fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
             "cannot translate",
         ),
         (
-            "fn f(v: Vec<i64>) -> i64 { 'a: while v.len() > 1 { break 'a; } 3 }",
+            "fn f(v: Vec<i64>) -> i64 { 'a: while v.len() > 1 { 'a: loop { break 'a; } } 3 }",
             "cannot translate",
         ),
         (
@@ -1714,5 +1714,43 @@ fn a_generic_function_is_copied_for_the_types_of_each_call() {
         let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
         assert!(written.contains(wanted), "{source}\n{written}");
         assert!(!written.contains("def g'3 "), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_label_a_part_of_a_list_and_an_order_mean_only_what_the_code_says() {
+    for (source, why) in [
+        (
+            "mod result { pub struct Result<T, E> { a: T, b: E } }\nfn f(x: result::Result<i64, i64>) -> i64 { 3 }",
+            "",
+        ),
+        (
+            "use std::sync::atomic::Ordering;\nfn f(x: Ordering) -> i64 { 3 }",
+            "",
+        ),
+        (
+            "enum Ordering { Less }\nfn f(a: u8, b: u8) -> bool { a.cmp(&b).is_lt() }",
+            "",
+        ),
+        ("static mut N: i64 = 3;\nfn f() -> i64 { N }", ""),
+        (
+            "static N: std::cell::Cell<i64> = std::cell::Cell::new(3);\nfn f() -> i64 { N.get() }",
+            "",
+        ),
+        (
+            "struct S { n: u8 }\nimpl S { fn cmp(&self, o: &S) -> u8 { 3 } }\nfn f(a: u8) -> bool { S { n: a }.cmp(&S { n: 1 }).is_lt() }",
+            "",
+        ),
+        (
+            "#[derive(PartialEq, PartialOrd)]\nstruct S { n: u8 }\nimpl S { fn max(&self) -> u8 { 3 } }\nfn f((a, b): (u8, u8)) -> u8 { a }",
+            "",
+        ),
+        (
+            "fn f(x: std::collections::HashSet<i8>) -> i8 { x.into_iter().sum() }",
+            "changes from run to run",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
     }
 }

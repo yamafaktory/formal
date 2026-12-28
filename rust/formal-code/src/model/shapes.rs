@@ -115,6 +115,15 @@ impl<'t> Translator<'_, 't> {
             return owner.ok_or_else(|| self.unknown(node));
         }
         let found = self.declaration(name);
+        let order = [
+            "Ordering",
+            "cmp::Ordering",
+            "std::cmp::Ordering",
+            "core::cmp::Ordering",
+        ];
+        if found.is_empty() && self.checked() && order.contains(&name) {
+            return self.order(node);
+        }
         let [own] = found.as_slice() else {
             return Err(self.unknown(node));
         };

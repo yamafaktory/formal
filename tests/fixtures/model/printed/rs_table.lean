@@ -33,7 +33,7 @@ def table (input : (List Int) × Int) : Option (List Char) := do
   for v'1 in (Lang.numbered xs) do
     let «at» : Int := v'1.1
     let x : Int := v'1.2
-    let v'2 ← if ((decide (x ≥ (-9223372036854775808))) && (decide (x ≤ (-1)))) then
+    let v'2 : Bool ← if ((decide (x ≥ (-9223372036854775808))) && (decide (x ≤ (-1)))) then
       pure true
     else
       pure false
@@ -41,12 +41,10 @@ def table (input : (List Int) × Int) : Option (List Char) := do
       continue
     held := (held ++ ((Lang.decimal «at») ++ (":".toList) ++ (Lang.decimal x)))
     let v'3 ← Lang.good (Lang.Result.ok () : Lang.Result Unit Unit)
-    let v'5 : (List Char) := ("-".toList)
-    let v'4 ← (u8 (Int.tdiv wide 4))
-    held := (held ++ (Lang.repeated v'5 (usize.wrap (Int.tmod wide 4))))
+    held := (held ++ (Lang.repeated ("-".toList) (usize.wrap (Int.tmod wide 4))))
     pure ()
   held := (held ++ ([] : List Char) ++ ("\n".toList))
-  let v'6 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
+  let v'4 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
   return held
 
 def table.valid (input : (List Int) × Int) : Bool := input.1.all (fun x0 => (i64 x0).isSome) && (u8 input.2).isSome

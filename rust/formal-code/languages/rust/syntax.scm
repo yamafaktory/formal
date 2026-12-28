@@ -34,9 +34,16 @@
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "fmt::Formatter" "std::fmt::Formatter" "core::fmt::Formatter") (#set! is "text"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "fmt::Result" "std::fmt::Result" "core::fmt::Result") (#set! is "wrote"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "fmt::Error" "std::fmt::Error" "core::fmt::Error") (#set! is "unwritten"))
+((generic_type type: (scoped_type_identifier) @_name type_arguments: (type_arguments "<" @_seen . (_) @result_type.item . "," . (_) @result_type.error . ">" @_seen)) @result_type (#any-of? @_name "result::Result" "std::result::Result" "core::result::Result"))
+((generic_type type: (scoped_type_identifier) @_name type_arguments: (type_arguments "<" @_seen . (_) @option_type.item . ">" @_seen)) @option_type (#any-of? @_name "option::Option" "std::option::Option" "core::option::Option"))
+((generic_type type: (scoped_type_identifier) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#any-of? @_name "vec::Vec" "std::vec::Vec" "alloc::vec::Vec"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "string::String" "std::string::String" "alloc::string::String") (#set! is "text"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#any-of? @type "cmp::Ordering" "std::cmp::Ordering" "core::cmp::Ordering") (#set! is "order"))
+((type_identifier) @type (#eq? @type "Ordering") (#set! is "order"))
 ((generic_type type: (_) @group.value type_arguments: (type_arguments "<" @_seen . ">" @_seen)) @group)
 ((type_identifier) @type (#eq? @type "String") (#set! is "text"))
 (type_identifier) @name
+(static_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
 (const_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
 
 ((primitive_type) @type (#any-of? @type "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "bool"))
@@ -45,10 +52,10 @@
 (reference_type "&" @_seen type: (_) @group.value) @group
 (array_type element: (_) @list_type.item !length) @list_type
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#eq? @_name "Vec"))
-((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#eq? @_name "BTreeSet") (#set! order "kept"))
-((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#eq? @_name "HashSet"))
-((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#eq? @_name "BTreeMap") (#set! order "kept"))
-((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#eq? @_name "HashMap"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#any-of? @_name "BTreeSet" "collections::BTreeSet" "std::collections::BTreeSet") (#set! order "kept"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#any-of? @_name "HashSet" "collections::HashSet" "std::collections::HashSet"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#any-of? @_name "BTreeMap" "collections::BTreeMap" "std::collections::BTreeMap") (#set! order "kept"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#any-of? @_name "HashMap" "collections::HashMap" "std::collections::HashMap"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @boxed.item . ">" @_seen)) @boxed (#any-of? @_name "Box" "Rc" "Arc"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @result_type.item . "," . (_) @result_type.error . ">" @_seen)) @result_type (#eq? @_name "Result"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @option_type.item . ">" @_seen)) @option_type (#eq? @_name "Option"))
@@ -65,13 +72,13 @@
 (unit_expression) @skip
 (if_expression condition: (_) @if.condition consequence: (_) @if.then alternative: (else_clause (_) @if.else)? ) @if
 (return_expression (_)? @return.value) @return
-((for_expression pattern: (tuple_pattern . [(identifier) "_"] @each.index . [(identifier) "_"] @each.name .)
+((for_expression (label)? @each.label pattern: (tuple_pattern . [(identifier) "_"] @each.index . [(identifier) "_"] @each.name .)
   value: (call_expression function: (field_expression value: (_) @each.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) body: (_) @each.body) @each (#eq? @_name "enumerate"))
-(for_expression pattern: (identifier) @each.name value: (_) @each.value body: (_) @each.body) @each
-(for_expression pattern: (reference_pattern "&" @_seen (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
+(for_expression (label)? @each.label pattern: (identifier) @each.name value: (_) @each.value body: (_) @each.body) @each
+(for_expression (label)? @each.label pattern: (reference_pattern "&" @_seen (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
 (range_expression . (_) @range.from . ".." @_seen . (_) @range.to .) @range
-(break_expression . "break" .) @break
-(continue_expression . "continue" .) @continue
+(break_expression . "break" . (label)? @break.label .) @break
+(continue_expression . "continue" . (label)? @continue.label .) @continue
 ((macro_invocation macro: (_) @_name "!" @_seen (token_tree) @_seen) @stop (#any-of? @_name "panic" "unreachable" "unimplemented" "todo"))
 
 (parenthesized_expression (_) @group.value) @group
@@ -144,7 +151,7 @@
 ((range_pattern left: (_)? @between.from ".." @_seen right: (_)? @between.to) @between (#set! end "open"))
 (let_condition pattern: (_) @test.pattern value: (_) @test.value) @test
 ((let_chain (_) @chain.item ("&&" @_seen (_) @chain.item)+) @chain (#set! since "2024"))
-(let_declaration pattern: [(tuple_pattern) (tuple_struct_pattern) (struct_pattern) (reference_pattern) "_"] @let.pattern type: (_)? @let.type value: (_) @let.value alternative: (_)? @let.else) @let
+(let_declaration pattern: [(tuple_pattern) (tuple_struct_pattern) (struct_pattern) (reference_pattern) (slice_pattern) "_"] @let.pattern type: (_)? @let.type value: (_) @let.value alternative: (_)? @let.else) @let
 (assignment_expression left: (tuple_expression) @assign.pattern right: (_) @assign.value) @assign
 (tuple_expression (_) @tuple.item ("," (_) @tuple.item)+) @tuple
 (tuple_type (_) @tuple_type.item ("," (_) @tuple_type.item)+) @tuple_type
@@ -177,14 +184,20 @@
 (array_expression . "[" . (_) @list.item . ";" @_seen length: (_) @list.times) @list
 (closure_expression parameters: (_) @closure.parameters return_type: (_)? @closure.result body: (_) @closure.body) @closure
 (reference_pattern "&" @_seen (_) @group.value) @group
-(while_expression condition: (_) @forever.condition body: (_) @forever.body) @forever
-(loop_expression body: (_) @forever.body) @forever
+(while_expression (label)? @forever.label condition: (_) @forever.condition body: (_) @forever.body) @forever
+(loop_expression (label)? @forever.label body: (_) @forever.body) @forever
 (type_item (visibility_modifier)? @_seen name: (_) @shortened.name type_parameters: (type_parameters (type_parameter . name: (_) .)) @shortened.generic type: (_) @shortened.type) @shortened
 (generic_type type: (_) @applied.name type_arguments: (_) @applied.arguments) @applied
 (array_type element: (_) @array_type.item length: (_) @array_type.length) @array_type
 (abstract_type "impl" @_seen trait: (_) @stands.bound) @stands
 ([(trait_item name: (_) @unlike.name) (struct_item name: (_) @unlike.name) (enum_item name: (_) @unlike.name) (union_item name: (_) @unlike.name) (type_item name: (_) @unlike.name)] @unlike)
-(for_expression pattern: [(tuple_pattern) (reference_pattern) (tuple_struct_pattern) (struct_pattern)] @each.pattern value: (_) @each.value body: (_) @each.body) @each
-((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (type_arguments "<" @_seen . (_) @call.wanted . ">" @_seen)) arguments: (_) @call.arguments) @call (#eq? @call.name "collect"))
+(for_expression (label)? @each.label pattern: [(tuple_pattern) (reference_pattern) (tuple_struct_pattern) (struct_pattern) (slice_pattern)] @each.pattern value: (_) @each.value body: (_) @each.body) @each
+((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (type_arguments "<" @_seen . (_) @call.wanted . ">" @_seen)) arguments: (_) @call.arguments) @call (#any-of? @call.name "collect" "sum" "product"))
 (range_expression . (_) @range.from . ".." @_seen .) @range
 (range_expression . ".." @_seen . (_) @range.to .) @range
+(scoped_identifier path: (_) @case.type name: (identifier) @case.name) @case
+(const_block body: (_) @group.value) @group
+(or_pattern . "|" @_seen . (_) @group.value .) @group
+(ref_pattern "ref" @_seen . (identifier) @group.value) @group
+(parameter pattern: [(tuple_pattern) (reference_pattern)] @parameter.name type: (_) @parameter.type) @parameter
+(slice_pattern . "[" @_seen . [(_) "_"]? @parts.item ("," @_seen . [(_) "_"] @parts.item)* "]" @_seen .) @parts

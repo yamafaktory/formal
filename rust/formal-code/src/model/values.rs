@@ -302,6 +302,13 @@ impl<'t> Translator<'_, 't> {
             "case" => {
                 let (ty, name) = (part("type")?, part("name")?);
                 let owner = self.syntax.text(ty);
+                let path = format!("{owner}::{}", self.syntax.text(name));
+                if let [constant] = self.look(&["constant"], &path).as_slice()
+                    && self.syntax.has_modules()
+                    && self.owner(*constant).is_none()
+                {
+                    return self.constant_value(node, self.syntax.text(name), *constant);
+                }
                 if let Some(constant) = self.owned_constant(owner, self.syntax.text(name)) {
                     let ty = self.known(ty, owner)?;
                     let before = self.frame.owner.replace(ty);
@@ -523,7 +530,12 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn before(&mut self, node: Node<'t>, first: &Value, second: &Value) -> Outcome<String> {
+    pub(super) fn before(
+        &mut self,
+        node: Node<'t>,
+        first: &Value,
+        second: &Value,
+    ) -> Outcome<String> {
         let parts: Vec<(String, Type)> = match self.types.head(&first.ty) {
             Type::Tuple(types) => {
                 let count = types.len();
@@ -563,6 +575,44 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(node));
         }
         Ok(text)
+    }
+
+    fn divided(
+        &mut self,
+        node: Node<'t>,
+        operator: &str,
+        overflow: &str,
+        left: &Value,
+        right: &Value,
+    ) -> Outcome<Value> {
+        let (a, b) = (&left.text, &right.text);
+        let plain = |text: String| Value {
+            text,
+            ty: left.ty.clone(),
+        };
+        let (kind, way) = operator.split_once('.').ok_or_else(|| self.unknown(node))?;
+        let (divide, remain) = match way {
+            "truncate" => ("Int.tdiv", "Int.tmod"),
+            "floor" => ("Int.fdiv", "Int.fmod"),
+            _ => return Err(self.unknown(node)),
+        };
+        let constant = b.parse::<u128>().is_ok_and(|value| value > 0);
+        let by = if constant {
+            right.clone()
+        } else {
+            self.bind(&format!("(Lang.nonzero {b})"), right.ty.clone())
+        };
+        let quotient = format!("({divide} {a} {})", by.text);
+        let quotient = if constant {
+            plain(quotient)
+        } else {
+            self.fitted(overflow, &quotient, &left.ty)
+        };
+        match kind {
+            "divide" => Ok(quotient),
+            "remainder" => Ok(plain(format!("({remain} {a} {})", by.text))),
+            _ => Err(self.unknown(node)),
+        }
     }
 
     pub(super) fn operate(
@@ -650,25 +700,7 @@ impl<'t> Translator<'_, 't> {
             "subtract" => self.fitted(overflow, &format!("({a} - {b})"), &left.ty),
             "multiply" => self.fitted(overflow, &format!("({a} * {b})"), &left.ty),
             _ => {
-                let (kind, way) = operator.split_once('.').ok_or_else(|| self.unknown(node))?;
-                let (divide, remain) = match way {
-                    "truncate" => ("Int.tdiv", "Int.tmod"),
-                    "floor" => ("Int.fdiv", "Int.fmod"),
-                    _ => return Err(self.unknown(node)),
-                };
-                let constant = b.parse::<u128>().is_ok_and(|value| value > 0);
-                let by = if constant {
-                    right.clone()
-                } else {
-                    self.bind(&format!("(Lang.nonzero {b})"), right.ty.clone())
-                };
-                let quotient =
-                    self.fitted(overflow, &format!("({divide} {a} {})", by.text), &left.ty);
-                match kind {
-                    "divide" => quotient,
-                    "remainder" => plain(format!("({remain} {a} {})", by.text)),
-                    _ => return Err(self.unknown(node)),
-                }
+                return self.divided(node, operator, overflow, left, right);
             }
         })
     }
@@ -741,15 +773,7 @@ impl<'t> Translator<'_, 't> {
             let values = self.values(arguments)?;
             return self.library(node, name, &values, arguments);
         };
-        let held = self.syntax.text(receiver);
-        if self.find(held).is_none()
-            && !self.frame.locals.contains(&held)
-            && let Some(path) = self.imported(node, held)
-        {
-            let key = format!("{path}.{name}");
-            if !self.knows(&key) {
-                return Err(refusal(node, &format!("formal does not know `{key}`")));
-            }
+        if let Some(key) = self.of_import(node, receiver, name)? {
             let values = self.values(arguments)?;
             return self.library(node, &key, &values, arguments);
         }
@@ -757,6 +781,9 @@ impl<'t> Translator<'_, 't> {
         let value = self.value(receiver)?;
         let named = self.types.name(&value.ty).is_some();
         let Some(kind) = self.kind_of(&value).filter(|_| !named) else {
+            if let Some(answer) = self.of_order(node, &value, name, arguments)? {
+                return Ok(Some(answer));
+            }
             self.frame.lines.truncate(lines);
             self.fresh = fresh;
             return Ok(None);
@@ -782,6 +809,9 @@ impl<'t> Translator<'_, 't> {
                 .is_some_and(|form| form.kind == "range")
         {
             return self.part_of(*range, value).map(Some);
+        }
+        if let Some(value) = self.reckoned(node, &value, name, arguments)? {
+            return Ok(Some(value));
         }
         if !self.knows(&key) {
             return Err(refusal(node, &format!("formal does not know `{key}`")));
@@ -815,6 +845,21 @@ impl<'t> Translator<'_, 't> {
             self.in_turn(node, &values[0])?;
         }
         Ok(answer)
+    }
+
+    fn of_import(&self, node: Node<'t>, receiver: Node<'t>, name: &str) -> Outcome<Option<String>> {
+        let held = self.syntax.text(receiver);
+        if self.find(held).is_some() || self.frame.locals.contains(&held) {
+            return Ok(None);
+        }
+        let Some(path) = self.imported(node, held) else {
+            return Ok(None);
+        };
+        let key = format!("{path}.{name}");
+        if !self.knows(&key) {
+            return Err(refusal(node, &format!("formal does not know `{key}`")));
+        }
+        Ok(Some(key))
     }
 
     fn knows(&self, key: &str) -> bool {

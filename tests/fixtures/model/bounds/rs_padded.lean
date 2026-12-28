@@ -25,9 +25,7 @@ def padded (input : (List Char) × Int) : Option (List Char) := do
   let size : Int := input.2
   let mut held : (List Char) := text
   for _ in Lang.Forever.forever do
-    let v'2 : Int := (Int.ofNat (Lang.size held))
-    let v'1 ← (u8 (Int.tdiv size 9))
-    if (decide (v'2 < (usize.wrap (Int.tmod size 9)))) then
+    if (decide ((Int.ofNat (Lang.size held)) < (usize.wrap (Int.tmod size 9)))) then
       held := (held ++ ['.'])
       pure ()
     else

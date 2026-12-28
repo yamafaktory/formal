@@ -20,7 +20,6 @@ def i64 (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223
 
 def even (input : Int) : Option Bool := do
   let n : Int := input
-  let v'2 ← (i64 (Int.tdiv n 2))
   return ((Int.tmod n 2) == 0)
 
 /-- code: code.rs paired -/
@@ -32,23 +31,23 @@ def paired (input : (List Int) × Int) : Option Int := do
     let «at» : Int := v'1.1
     let x : Int := v'1.2.1
     let y : Int := v'1.2.2
-    let v'4 ← if (decide («at» > 2)) then
-      let v'3 ← even (x)
-      pure v'3
+    let v'3 ← if (decide («at» > 2)) then
+      let v'2 ← even (x)
+      pure v'2
     else
       pure false
-    if v'4 then
-      let v'5 ← (i64 (x * k))
-      let v'6 ← (i64 (sum + v'5))
-      sum := v'6
+    if v'3 then
+      let v'4 ← (i64 (x * k))
+      let v'5 ← (i64 (sum + v'4))
+      sum := v'5
       pure ()
-    let v'7 ← (i64 (sum - y))
-    sum := v'7
+    let v'6 ← (i64 (sum - y))
+    sum := v'6
     pure ()
-  for v'8 in (Lang.placed ("a1b22".toList)) do
-    let c : Char := v'8.2
-    let v'9 ← (i64 (sum + (if (Lang.digit (Lang.code c)) then 1 else 0)))
-    sum := v'9
+  for v'7 in (Lang.placed ("a1b22".toList)) do
+    let c : Char := v'7.2
+    let v'8 ← (i64 (sum + (if (Lang.digit (Lang.code c)) then 1 else 0)))
+    sum := v'8
     pure ()
   return sum
 

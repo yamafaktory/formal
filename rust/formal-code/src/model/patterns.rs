@@ -386,6 +386,7 @@ impl<'t> Translator<'_, 't> {
                 }
                 Ok((!always).then(|| format!("({})", tests.join(" || "))))
             }
+            "parts" => self.listed(node, form, subject, found),
             "between" => {
                 let end = if form.setting("end") == Some("open") {
                     "less"
@@ -406,6 +407,73 @@ impl<'t> Translator<'_, 't> {
             }
             _ => Err(self.unknown(node)),
         }
+    }
+
+    fn listed(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        subject: &Value,
+        found: &mut Found<'t>,
+    ) -> Outcome<Option<String>> {
+        let items: Vec<Node<'t>> = form.all("item").collect();
+        let item = self.types.open();
+        self.same(node, &subject.ty, &Type::List(Box::new(item.clone())))?;
+        let rest = |node: &Node<'t>| -> Option<Option<Node<'t>>> {
+            let form = self.syntax.form(*node)?;
+            match form.kind {
+                "rest" => Some(None),
+                "as" => {
+                    let inner = self.syntax.form(form.part("value")?)?;
+                    (inner.kind == "rest").then(|| form.part("name"))
+                }
+                _ => None,
+            }
+        };
+        let open: Vec<(usize, Option<Node<'t>>)> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| Some((at, rest(item)?)))
+            .collect();
+        let whole = &subject.text;
+        let count = items.len();
+        let (least, sign) = match open.as_slice() {
+            [] => (count, "=="),
+            [_] => (count - 1, "≥"),
+            _ => return Err(self.unknown(node)),
+        };
+        let mut tests = Vec::new();
+        let size = self.types.size(&subject.ty);
+        if !size.is_some_and(|size| size == least || (size > least && sign != "==")) {
+            tests.push(match sign {
+                "==" => format!("({whole}.length == {least})"),
+                _ => format!("(decide ({whole}.length ≥ {least}))"),
+            });
+        }
+        let gap = open.first().map(|(at, _)| *at);
+        for (at, held) in items.iter().enumerate() {
+            if gap == Some(at) {
+                continue;
+            }
+            let place = if gap.is_some_and(|gap| at > gap) {
+                format!("{whole}.length - {}", count - at)
+            } else {
+                at.to_string()
+            };
+            let value = Value {
+                text: format!("({whole}[{place}]!)"),
+                ty: item.clone(),
+            };
+            tests.extend(self.pattern(*held, &value, found)?);
+        }
+        if let Some((at, Some(name))) = open.first() {
+            let value = Value {
+                text: format!("(({whole}.drop {at}).take ({whole}.length - {least}))"),
+                ty: Type::List(Box::new(item)),
+            };
+            self.found(node, self.syntax.text(*name), &value, found)?;
+        }
+        Ok((!tests.is_empty()).then(|| format!("({})", tests.join(" && "))))
     }
 
     fn equals(&mut self, node: Node<'t>, subject: &Value) -> Outcome<String> {

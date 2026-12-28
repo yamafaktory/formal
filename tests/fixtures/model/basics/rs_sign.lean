@@ -7,10 +7,10 @@ def i64 (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223
 /-- code: code.rs sign -/
 def sign (input : Int) : Option Int := do
   let x : Int := input
-  let v'2 ← if (decide (x < 0)) then
+  let v'2 : Int ← if (decide (x < 0)) then
     pure (-1)
   else
-    let v'1 ← if (x == 0) then
+    let v'1 : Int ← if (x == 0) then
       pure 0
     else
       pure 1

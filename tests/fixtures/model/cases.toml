@@ -495,3 +495,31 @@ function = "shorter"
 [[case]]
 file = "broad/code.rs"
 function = "count_of"
+
+[[case]]
+file = "wide/code.rs"
+function = "reached"
+
+[[case]]
+file = "wide/code.rs"
+function = "totals"
+
+[[case]]
+file = "wide/code.rs"
+function = "split"
+
+[[case]]
+file = "wide/code.rs"
+function = "ends"
+
+[[case]]
+file = "wide/code.rs"
+function = "jumps"
+
+[[case]]
+file = "wide/code.rs"
+function = "deeper"
+
+[[case]]
+file = "wide/code.rs"
+function = "compared"

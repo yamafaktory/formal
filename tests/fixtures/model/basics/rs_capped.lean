@@ -15,10 +15,10 @@ def i64.wrap (n : Int) : Int := (n - (-9223372036854775808)) % 2 ^ 64 + (-922337
 
 def sign (input : Int) : Option Int := do
   let x : Int := input
-  let v'10 ← if (decide (x < 0)) then
+  let v'10 : Int ← if (decide (x < 0)) then
     pure (-1)
   else
-    let v'9 ← if (x == 0) then
+    let v'9 : Int ← if (x == 0) then
       pure 0
     else
       pure 1
@@ -50,7 +50,7 @@ def capped.run (input : (List Int) × Int) : Option (Option Int) := do
     if (decide (out > cap)) then
       return none
     pure ()
-  let v'15 ← if (out != 7) then
+  let v'15 : Int ← if (out != 7) then
     pure out
   else
     let v'14 ← (Lang.item xs 0)

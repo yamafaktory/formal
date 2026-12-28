@@ -14,11 +14,9 @@ def u32 (n : Int) : Option Int := if 0 ≤ n ∧ n ≤ 4294967295 then some n el
 /-- code: code.rs halved -/
 def halved (input : Int) : Option (Lang.Result Int (List Char)) := do
   let n : Int := input
-  let v'1 ← (u32 (Int.tdiv n 2))
   if ((Int.tmod n 2) == 1) then
     return (Lang.Result.error ((Lang.decimal n) ++ (" is odd".toList)))
-  let v'2 ← (u32 (Int.tdiv n 2))
-  return (Lang.Result.ok v'2)
+  return (Lang.Result.ok (Int.tdiv n 2))
 
 def halved.valid (input : Int) : Bool := (u32 input).isSome
 
