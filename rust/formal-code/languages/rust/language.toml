@@ -409,6 +409,10 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "Into<String>" = "text"
 "AsRef<[u8]>" = "bytes"
 "Into<Vec<u8>>" = "bytes"
+"FromIterator<char>" = "text"
+"iter::FromIterator<char>" = "text"
+"std::iter::FromIterator<char>" = "text"
+"core::iter::FromIterator<char>" = "text"
 
 [lazy]
 later = ["map", "filter", "filter_map", "flat_map", "enumerate", "chain", "rev", "flatten"]

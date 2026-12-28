@@ -78,6 +78,9 @@ mod loops;
 #[path = "../../../tests/fixtures/model/memory/code.rs"]
 mod memory;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/meters/code.rs"]
+mod meters;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/outcomes/code.rs"]
 mod outcomes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -663,7 +666,46 @@ fn kept_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 10] = [
+fn meters_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "largest" => {
+            let (meter, more) = (
+                meters::Low {
+                    n: fitted(&x[0]["n"]),
+                },
+                fitted(&x[1]),
+            );
+            Box::new(move || json!(meters::largest(&meter, more)))
+        }
+        "measured" => {
+            let (n, on) = (fitted(&x[0]), x[1] == json!(true));
+            Box::new(move || {
+                let (first, second, last) = meters::measured(n, on);
+                json!([first, [second, last]])
+            })
+        }
+        "letters_in" => {
+            let held: Vec<String> = x
+                .as_array()?
+                .iter()
+                .map(|word| words(word).to_string())
+                .collect();
+            Box::new(move || json!(meters::letters_in(held.iter().map(String::as_str))))
+        }
+        "split_letters" => {
+            let text = words(x).to_string();
+            Box::new(move || json!(meters::split_letters(&text)))
+        }
+        "agrees" => {
+            let (first, second) = (octets(&x[0]), octets(&x[1]));
+            Box::new(move || json!([meters::agrees(first.clone(), second.clone())]))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 11] = [
+    meters_run,
     kept_run,
     memory_run,
     keyed_run,
@@ -1033,7 +1075,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, kept, memory, ranges, searches,
-    generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers,
-    printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, meters, kept, memory, ranges,
+    searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases,
+    pointers, printed, readings, structures, text, traits, wide
 );

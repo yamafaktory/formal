@@ -635,3 +635,23 @@ function = "first_seen"
 [[case]]
 file = "kept/code.rs"
 function = "checked_name"
+
+[[case]]
+file = "meters/code.rs"
+function = "largest"
+
+[[case]]
+file = "meters/code.rs"
+function = "measured"
+
+[[case]]
+file = "meters/code.rs"
+function = "letters_in"
+
+[[case]]
+file = "meters/code.rs"
+function = "split_letters"
+
+[[case]]
+file = "meters/code.rs"
+function = "agrees"

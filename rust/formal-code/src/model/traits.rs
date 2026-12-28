@@ -62,16 +62,20 @@ impl<'t> Translator<'_, 't> {
         let Some(name) = self.default_of(node) else {
             return Ok(None);
         };
-        let types = self.types_of(name);
+        self.first_of(node, "Self", name).map(Some)
+    }
+
+    pub(super) fn first_of(&mut self, node: Node<'t>, name: &str, held: &str) -> Outcome<Type> {
+        let types = self.types_of(held);
         let Some((at, ty)) = types.first() else {
             return Err(refusal(
                 node,
-                &format!("formal finds no type in this code that `{name}` is written for"),
+                &format!("formal finds no type in this code that `{held}` is written for"),
             ));
         };
         let text = self.syntax.text(*at);
-        self.chosen.push(format!("Self = {text}"));
-        Ok(Some(ty.clone()))
+        self.chosen.push(format!("{name} = {text}"));
+        Ok(ty.clone())
     }
 
     pub(super) fn of_trait(

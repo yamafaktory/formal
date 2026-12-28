@@ -2159,3 +2159,43 @@ fn a_name_can_say_which_function_it_means() {
     let refused = refusal("a.rs", source, "T::fmt");
     assert!(refused.ends_with("T.Display.fmt, T.Debug.fmt"), "{refused}");
 }
+
+#[test]
+fn a_bound_of_the_crate_uses_the_functions_of_that_trait() {
+    let both = "trait M { fn a(&self) -> u8; fn b(&self) -> u8 { 5 } }\ntrait O { fn b(&self) -> u8; }\nstruct S { n: u8 }\n";
+    for (rest, why) in [
+        (
+            "impl M for S { fn a(&self) -> u8 { 1 } }\nimpl S { fn b(&self) -> u8 { 9 } }\nfn f<T: M>(t: T) -> u8 { t.b() }",
+            "of its own",
+        ),
+        (
+            "impl M for S { fn a(&self) -> u8 { 1 } }\nimpl O for S { fn b(&self) -> u8 { 9 } }\nfn f<T: M>(t: T) -> u8 { t.b() }",
+            "of its own",
+        ),
+        (
+            "impl M for S { fn a(&self) -> u8 { 1 } }\nimpl S { fn b(&self) -> u8 { 9 } }\nfn g<T: M>(t: T) -> u8 { t.b() }\nfn f(n: u8) -> u8 { g(S { n }) }",
+            "of its own",
+        ),
+        ("fn f<T: M>(t: T) -> u8 { t.a() }", "no type in this code"),
+        ("fn f<T: other::M>(t: T) -> u8 { t.a() }", ""),
+        (
+            "impl M for S { fn a(&self) -> u8 { 1 } }\nfn f<T: M + O>(t: T) -> u8 { t.a() }",
+            "a meaning of its own",
+        ),
+        (
+            "fn f<T: IntoIterator<Item = S>>(t: T) -> u8 { 3 }",
+            "allows one use",
+        ),
+    ] {
+        let refused = refusal("a.rs", &format!("{both}{rest}"), "f");
+        assert!(refused.contains(why), "{rest}\n{refused}");
+    }
+    let source = format!(
+        "{both}impl M for S {{ fn a(&self) -> u8 {{ self.n }} }}\nfn f<T: M>(t: T) -> u8 {{ t.a() / t.b() }}"
+    );
+    let written = model("a.rs", &source, "f", None).expect("a model");
+    assert!(
+        written.contains("/-- code: a.rs f, with T = S -/"),
+        "{written}"
+    );
+}

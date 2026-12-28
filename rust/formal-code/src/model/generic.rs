@@ -7,6 +7,7 @@ use tree_sitter::Node;
 use super::{
     lean::escaped,
     lent::Done,
+    modules::Module,
     syntax::{
         Form,
         Syntax,
@@ -18,9 +19,21 @@ use super::{
         Value,
         refusal,
     },
-    types::Type,
+    types::{
+        Type,
+        width_of,
+    },
 };
 
+const ITERATORS: [&str; 7] = [
+    "IntoIterator",
+    "Iterator",
+    "std::iter::IntoIterator",
+    "std::iter::Iterator",
+    "core::iter::IntoIterator",
+    "core::iter::Iterator",
+    "iter::IntoIterator",
+];
 const ONE_USE: &str =
     "formal models a generic type only when its bound allows one use, such as `AsRef<str>`";
 
@@ -84,6 +97,12 @@ impl<'t> Translator<'_, 't> {
             [only] => self.syntax.language.stands.get(only),
             _ => None,
         };
+        if known.is_none()
+            && let [only] = self.bounds(bounds).as_slice()
+            && let Some(item) = self.item_of(only)
+        {
+            return Ok(Type::List(Box::new(item)));
+        }
         match known.map(String::as_str) {
             Some("text") => Ok(Type::Text(self.units())),
             Some("bytes") => Ok(Type::List(Box::new(Type::Int("u8")))),
@@ -156,6 +175,53 @@ impl<'t> Translator<'_, 't> {
         self.ty(whole.unwrap_or(owner)).map(Some)
     }
 
+    fn item_of(&self, bound: &str) -> Option<Type> {
+        let inner = ITERATORS
+            .iter()
+            .find_map(|name| bound.strip_prefix(name)?.strip_prefix("<Item="))?;
+        let inner = inner.strip_suffix('>')?;
+        let word = inner.strip_prefix('&').unwrap_or(inner);
+        let known = |word: &str| {
+            let held = self.generics.iter().find(|(name, _)| *name == word);
+            match word {
+                _ if held.is_some() => held.map(|(_, ty)| ty.clone()),
+                "str" | "String" => Some(Type::Text(self.units())),
+                "char" => Some(Type::Char),
+                "bool" => Some(Type::Bool),
+                _ => width_of(word).map(|width| Type::Int(width.name)),
+            }
+        };
+        if !word.starts_with('\'') {
+            return known(word);
+        }
+        let ends = word.char_indices().skip(2).map(|(at, _)| &word[at..]);
+        let found: Vec<Type> = ends.filter_map(known).collect();
+        match found.as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        }
+    }
+
+    fn own_trait(&self, bounds: &str) -> Option<String> {
+        self.own_trait_in(&self.from, bounds)
+    }
+
+    fn own_trait_in(&self, from: &Module, bounds: &str) -> Option<String> {
+        let free = &self.syntax.language.free_bounds;
+        let held = self.bounds(bounds);
+        let mut held = held.into_iter().filter(|bound| !free.contains(bound));
+        let only = held.next().filter(|_| held.next().is_none())?;
+        let found = self.syntax.items(&["unlike"], from, &only);
+        let [found] = found.as_slice() else {
+            return None;
+        };
+        let form = self.syntax.form(*found)?;
+        let name = form
+            .part("name")
+            .filter(|_| form.setting("is") == Some("trait"));
+        name.map(|name| self.syntax.text(name).to_string())
+    }
+
     fn is_free(&self, bounds: &str) -> bool {
         let free = &self.syntax.language.free_bounds;
         self.bounds(bounds).iter().all(|bound| {
@@ -167,15 +233,23 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn generics(&mut self, node: Node<'t>) -> Outcome<Vec<(&'t str, Type)>> {
         let root = self.open.is_empty();
+        let kept = self.generics.len();
         let mut generics = Vec::new();
         for (name, bounds) in self.declared(node)? {
             let ty = if root && self.is_free(&bounds) {
                 self.chosen.push(format!("{name} = i64"));
                 Type::Int("i64")
+            } else if let Some(held) = self.own_trait(&bounds).filter(|_| root) {
+                self.first_of(node, name, &held)?
             } else {
                 self.stand_in(node, &bounds)?
             };
-            generics.push((name, ty));
+            generics.push((name, ty.clone()));
+            self.generics.push((name, ty));
+        }
+        self.generics.truncate(kept);
+        if root && let Some(body) = self.syntax.form(node).and_then(|form| form.part("body")) {
+            self.no_clash(node, node, body, &generics)?;
         }
         Ok(generics)
     }
@@ -257,7 +331,7 @@ impl<'t> Translator<'_, 't> {
         let mut generics = Vec::new();
         let mut free = false;
         for (name, bounds) in self.declared(function)? {
-            let ty = if self.is_free(&bounds) {
+            let ty = if self.is_free(&bounds) || self.own_trait(&bounds).is_some() {
                 free = true;
                 self.types.open()
             } else {
@@ -290,6 +364,48 @@ impl<'t> Translator<'_, 't> {
         Ok(Some((copy, signature)))
     }
 
+    fn no_clash(
+        &self,
+        node: Node<'t>,
+        function: Node<'t>,
+        body: Node<'t>,
+        generics: &[(&'t str, Type)],
+    ) -> Outcome<()> {
+        let from = self.syntax.module_of(function);
+        let mut traits = Vec::new();
+        for (_, bounds) in self.declared(function)? {
+            traits.extend(self.own_trait_in(&from, &bounds));
+        }
+        let mut shapes = Vec::new();
+        for (_, ty) in generics {
+            ty.shape_names(&mut shapes);
+        }
+        let mut called = Vec::new();
+        self.syntax.within(body, &mut |form| {
+            if form.part("receiver").is_some() {
+                called.extend(form.part("name").map(|name| self.syntax.text(name)));
+            }
+        });
+        for name in called {
+            let mut held = shapes
+                .iter()
+                .flat_map(|shape| self.owned(Some(shape), name));
+            if held.any(|own| !self.trait_of(own).is_some_and(|own| traits.contains(&own))) {
+                return Err(refusal(
+                    node,
+                    &format!("the type of this call has a function `{name}` of its own"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn trait_of(&self, function: Node<'t>) -> Option<String> {
+        let form = self.syntax.form(self.around(function)?)?;
+        let name = self.syntax.text(form.part("trait")?);
+        Some(name.rsplit("::").next().unwrap_or(name).to_string())
+    }
+
     fn settled_copy(&mut self, copy: &Copy<'t>) -> Outcome<Instance<'t>> {
         let mut generics = Vec::new();
         for (name, ty) in &copy.generics {
@@ -301,27 +417,7 @@ impl<'t> Translator<'_, 't> {
             })?;
             generics.push((*name, ty));
         }
-        let mut shapes = Vec::new();
-        for (_, ty) in &generics {
-            ty.shape_names(&mut shapes);
-        }
-        let mut called = Vec::new();
-        self.syntax.within(copy.body, &mut |form| {
-            if form.part("receiver").is_some() {
-                called.extend(form.part("name").map(|name| self.syntax.text(name)));
-            }
-        });
-        for name in called {
-            if shapes
-                .iter()
-                .any(|shape| !self.owned(Some(shape), name).is_empty())
-            {
-                return Err(refusal(
-                    copy.node,
-                    &format!("the type of this call has a function `{name}` of its own"),
-                ));
-            }
-        }
+        self.no_clash(copy.node, copy.function, copy.body, &generics)?;
         Ok(self.numbered(copy.function, generics))
     }
 
