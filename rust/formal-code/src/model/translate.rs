@@ -1,5 +1,7 @@
 //! The translation of the forms of a function into the lines of a Lean `do` block.
 
+use std::collections::HashMap;
+
 use tree_sitter::Node;
 
 use super::{
@@ -9,6 +11,7 @@ use super::{
         spec,
     },
     lists::Owed,
+    modules::Module,
     syntax::{
         Form,
         Syntax,
@@ -59,6 +62,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) open: Vec<String>,
     pub(super) shapes: Vec<(String, Type)>,
     pub(super) done: Vec<(String, Vec<Type>, Type)>,
+    pub(super) from: Module,
+    pub(super) homes: HashMap<String, usize>,
     pub(super) longer: Vec<(String, Vec<usize>)>,
     pub(super) extending: Vec<(usize, Node<'t>)>,
     pub(super) new: Vec<usize>,
@@ -113,6 +118,8 @@ impl<'s, 't> Translator<'s, 't> {
             open: Vec::new(),
             shapes: Vec::new(),
             done: Vec::new(),
+            from: syntax.module_of(syntax.root),
+            homes: HashMap::new(),
             longer: Vec::new(),
             extending: Vec::new(),
             new: Vec::new(),
@@ -127,7 +134,7 @@ impl<'s, 't> Translator<'s, 't> {
         let own = name.rsplit(['.', ':', '#']).next().unwrap_or(name);
         let owner = name[..name.len() - own.len()].trim_end_matches(['.', ':', '#']);
         let owner = owner.rsplit(['.', ':', '#']).next().unwrap_or(owner);
-        let mut functions = self.functions(own);
+        let mut functions = self.syntax.named("function", own);
         functions.retain(|node| self.syntax.first(*node));
         if !owner.is_empty() {
             functions.retain(|node| {
@@ -210,7 +217,7 @@ impl<'s, 't> Translator<'s, 't> {
             .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
             .next()
             .unwrap_or_default();
-        if form.kind != "name"
+        if !matches!(form.kind, "name" | "case")
             && form.setting("is").is_none_or(|is| is != "named")
             && self.declares(first)
         {
@@ -250,6 +257,9 @@ impl<'s, 't> Translator<'s, 't> {
                 let items: Outcome<Vec<Type>> =
                     items.into_iter().map(|item| self.ty(item)).collect();
                 Type::Tuple(items?)
+            }
+            "case" if self.syntax.has_modules() => {
+                return self.known(node, self.syntax.text(node));
             }
             "option_type" => {
                 Type::Option(Box::new(self.ty(item.ok_or_else(|| self.unknown(node))?)?))

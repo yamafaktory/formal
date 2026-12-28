@@ -383,7 +383,7 @@ impl<'t> Translator<'_, 't> {
                 &format!("`{name}` may have no value yet here"),
             ));
         }
-        let found = self.syntax.named("constant", name);
+        let found = self.look(&["constant"], name);
         if found.is_empty()
             && let Some(value) = self.sentinel(node, name)?
         {
@@ -710,6 +710,25 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    fn as_receiver(&mut self, own: Value, parameter: &Type) -> Value {
+        let wanted = matches!(self.types.head(parameter), Type::Option(_));
+        let held = matches!(self.types.head(&own.ty), Type::Option(_));
+        match (held, wanted) {
+            (true, false) => self.pointed(own),
+            (false, true) => Value {
+                text: format!("(some {})", own.text),
+                ty: Type::Option(Box::new(own.ty)),
+            },
+            _ => own,
+        }
+    }
+
+    fn in_module(&self, form: &Form<'t>, name: &str) -> Option<Vec<Node<'t>>> {
+        let path = self.syntax.text(form.part("type")?);
+        let found = self.look(&["function"], &format!("{path}::{name}"));
+        (self.syntax.has_modules() && !found.is_empty()).then_some(found)
+    }
+
     fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
@@ -720,7 +739,10 @@ impl<'t> Translator<'_, 't> {
             return Ok(value);
         }
         let mut own = None;
-        let owner = if let Some(ty) = form.part("type") {
+        let module = self.in_module(form, name);
+        let owner = if module.is_some() {
+            None
+        } else if let Some(ty) = form.part("type") {
             let text = self.syntax.text(ty);
             let ty = self.known(ty, text)?;
             if let Type::Shape(shape) = &ty
@@ -748,7 +770,10 @@ impl<'t> Translator<'_, 't> {
             }
             None
         };
-        let functions = self.owned(owner.as_deref(), name);
+        let functions = match module {
+            Some(functions) => functions,
+            None => self.owned(owner.as_deref(), name),
+        };
         let [function] = functions.as_slice() else {
             return Err(refusal(
                 node,
@@ -761,6 +786,7 @@ impl<'t> Translator<'_, 't> {
             values.insert(0, own);
         }
         let lean = self.whole(*function, name).replace('.', "_");
+        self.settled_home(*function, &format!("{lean} "))?;
         if !self.done.iter().any(|(held, _, _)| *held == lean) {
             self.function(name, *function)?;
         }
@@ -781,17 +807,7 @@ impl<'t> Translator<'_, 't> {
         }
         if form.part("receiver").is_some() && self.pointers() {
             let own = values.remove(0);
-            let wanted = matches!(self.types.head(&parameters[0]), Type::Option(_));
-            let held = matches!(self.types.head(&own.ty), Type::Option(_));
-            let own = match (held, wanted) {
-                (true, false) => self.pointed(own),
-                (false, true) => Value {
-                    text: format!("(some {})", own.text),
-                    ty: Type::Option(Box::new(own.ty)),
-                },
-                _ => own,
-            };
-            values.insert(0, own);
+            values.insert(0, self.as_receiver(own, &parameters[0]));
         }
         let values: Vec<Value> = values
             .into_iter()

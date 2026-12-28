@@ -1,0 +1,250 @@
+//! What a name refers to, in a language where each file is a module and imports its names.
+
+use std::collections::HashMap;
+
+use tree_sitter::Node;
+
+use super::syntax::Syntax;
+
+const STEPS: usize = 8;
+
+pub(super) type Module = Vec<String>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Import {
+    path: Vec<String>,
+    name: String,
+}
+
+#[derive(Default)]
+pub(super) struct Modules {
+    pub(super) files: Vec<Module>,
+    imports: HashMap<Module, Vec<Import>>,
+}
+
+fn imports(text: &str) -> Vec<Import> {
+    let mut found = Vec::new();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    branch(&text, &[], &mut found);
+    found
+}
+
+fn branch(text: &str, above: &[String], found: &mut Vec<Import>) {
+    let words = |path: &str| -> Vec<String> {
+        let words = path.split("::").map(str::trim);
+        let words = words.filter(|word| !word.is_empty()).map(str::to_string);
+        above.iter().cloned().chain(words).collect()
+    };
+    if let Some((path, rest)) = text.split_once('{') {
+        let path = words(path);
+        let inner = rest.trim_end().strip_suffix('}').unwrap_or(rest);
+        let mut depth = 0;
+        let parts = inner.split(|letter| {
+            depth += i32::from(letter == '{') - i32::from(letter == '}');
+            letter == ',' && depth == 0
+        });
+        for part in parts.filter(|part| !part.trim().is_empty()) {
+            branch(part, &path, found);
+        }
+        return;
+    }
+    let (path, name) = match text.split_once(" as ") {
+        Some((path, name)) => (path, Some(name.trim().to_string())),
+        None => (text, None),
+    };
+    let mut path = words(path);
+    if path.len() > 1 && path.last().is_some_and(|word| word == "self") {
+        path.pop();
+    }
+    if let Some(name) = name.or(path.last().cloned()) {
+        found.push(Import { path, name });
+    }
+}
+
+impl<'t> Syntax<'t> {
+    pub(super) fn has_modules(&self) -> bool {
+        !self.modules.files.is_empty()
+    }
+
+    pub(super) fn module_of(&self, node: Node<'t>) -> Module {
+        let mut inner = Vec::new();
+        let mut above = node.parent();
+        while let Some(node) = above {
+            if let Some(form) = self.form(node)
+                && form.kind == "module"
+            {
+                inner.extend(form.part("name").map(|name| self.text(name).to_string()));
+            }
+            above = node.parent();
+        }
+        inner.reverse();
+        let own = self.modules.files.get(self.part(node));
+        let mut module = own.cloned().unwrap_or_default();
+        module.extend(inner);
+        module
+    }
+
+    pub(super) fn read_imports(&mut self, files: Vec<Module>) {
+        self.modules.files = files;
+        let mut uses = Vec::new();
+        self.uses(self.root, &mut uses);
+        for node in uses {
+            let module = self.module_of(node);
+            let path = self.form(node).and_then(|form| form.part("path"));
+            let found = path.map_or_else(Vec::new, |path| imports(self.text(path)));
+            self.modules
+                .imports
+                .entry(module)
+                .or_default()
+                .extend(found);
+        }
+    }
+
+    fn uses(&self, node: Node<'t>, found: &mut Vec<Node<'t>>) {
+        if self.form(node).is_some_and(|form| form.kind == "uses") {
+            found.push(node);
+        }
+        for child in Self::children(node) {
+            self.uses(child, found);
+        }
+    }
+
+    fn import(&self, module: &Module, name: &str, skip: Option<&Import>) -> Option<&Import> {
+        let held = self.modules.imports.get(module)?.iter();
+        let mut held = held.filter(|import| import.name == name && Some(*import) != skip);
+        let first = held.next()?;
+        held.all(|other| other == first).then_some(first)
+    }
+
+    fn child(&self, module: &Module, name: &str) -> Option<Module> {
+        let declared = self.named("module", name).into_iter();
+        let declared: Vec<Node<'t>> = declared
+            .filter(|node| self.module_of(*node) == *module)
+            .collect();
+        let [own] = declared.as_slice() else {
+            return None;
+        };
+        self.altered(name, *own).is_none().then(|| {
+            let mut child = module.clone();
+            child.push(name.to_string());
+            child
+        })
+    }
+
+    fn library(&self, name: &str) -> Option<Module> {
+        let mut files = self.modules.files.iter();
+        let found = files.any(|file| file.first().is_some_and(|first| first == name));
+        found.then(|| vec![name.to_string()])
+    }
+
+    fn module(
+        &self,
+        from: &Module,
+        path: &[String],
+        skip: Option<&Import>,
+        steps: usize,
+    ) -> Option<Module> {
+        let mut at = from.clone();
+        for (place, word) in path.iter().enumerate() {
+            at = match word.as_str() {
+                "crate" if place == 0 => vec![from.first()?.clone()],
+                "self" if place == 0 => at,
+                "super" => {
+                    at.pop();
+                    (!at.is_empty()).then_some(at)?
+                }
+                _ => {
+                    let skip = skip.filter(|_| place == 0);
+                    let import = self.import(&at, word, skip);
+                    if let Some(child) = self.child(&at, word) {
+                        child
+                    } else if let (Some(import), Some(steps)) = (import, steps.checked_sub(1)) {
+                        self.module(&at, &import.path, Some(import), steps)?
+                    } else {
+                        self.library(word).filter(|_| place == 0)?
+                    }
+                }
+            };
+        }
+        Some(at)
+    }
+
+    pub(super) fn items(&self, kinds: &[&str], from: &Module, path: &str) -> Vec<Node<'t>> {
+        let path: Vec<String> = path
+            .split("::")
+            .map(|word| word.trim().to_string())
+            .collect();
+        self.reached(kinds, from, &path, None, STEPS)
+    }
+
+    fn reached(
+        &self,
+        kinds: &[&str],
+        from: &Module,
+        path: &[String],
+        skip: Option<&Import>,
+        steps: usize,
+    ) -> Vec<Node<'t>> {
+        let Some((name, above)) = path.split_last() else {
+            return Vec::new();
+        };
+        let Some(module) = self.module(from, above, skip, steps) else {
+            return Vec::new();
+        };
+        let named = kinds.iter().flat_map(|kind| self.named(kind, name));
+        let own: Vec<Node<'t>> = named
+            .filter(|node| self.module_of(*node) == module)
+            .collect();
+        let Some(steps) = steps.checked_sub(1).filter(|_| own.is_empty()) else {
+            return own;
+        };
+        if let Some(import) = self.import(&module, name, skip) {
+            return self.reached(kinds, &module, &import.path, Some(import), steps);
+        }
+        let mut found: Vec<Node<'t>> = Vec::new();
+        for import in self.modules.imports.get(&module).into_iter().flatten() {
+            if import.name == "*" && Some(import) != skip {
+                let mut path = import.path.clone();
+                path.pop();
+                path.push(name.clone());
+                found.extend(self.reached(kinds, &module, &path, Some(import), steps));
+            }
+        }
+        found.dedup_by_key(|node| node.id());
+        found
+    }
+
+    pub(super) fn foreign(&self, from: &Module, name: &str) -> bool {
+        let first = name.split("::").next().unwrap_or(name);
+        let held = self.modules.imports.get(from).into_iter().flatten();
+        let mut held = held.filter(|import| import.name == first);
+        held.any(|import| {
+            let root = import.path.first().map_or("", String::as_str);
+            !self.language.standard.iter().any(|held| held == root)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_name_of_an_import_keeps_its_path() {
+        let text = "crate::a::{\n    self, b::C as D,\n    e::{f, *},\n}";
+        let found: Vec<(String, String)> = imports(text)
+            .into_iter()
+            .map(|import| (import.path.join("::"), import.name))
+            .collect();
+        let wanted = [
+            ("crate::a", "a"),
+            ("crate::a::b::C", "D"),
+            ("crate::a::e::f", "f"),
+            ("crate::a::e::*", "*"),
+        ];
+        assert_eq!(
+            found,
+            wanted.map(|(path, name)| (path.to_string(), name.to_string()))
+        );
+    }
+}

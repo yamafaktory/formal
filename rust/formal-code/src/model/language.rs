@@ -13,7 +13,10 @@ use regex::Regex;
 use serde::Deserialize;
 use tree_sitter::Query;
 
-use super::package::Package;
+use super::{
+    package::Package,
+    project::Layout,
+};
 use crate::GRAMMARS;
 
 pub(super) struct Files {
@@ -48,6 +51,9 @@ pub(super) struct Language {
     later: Vec<String>,
     declared: BTreeMap<String, String>,
     package: Option<Package>,
+    pub(super) modules: Option<Layout>,
+    #[serde(default)]
+    pub(super) standard: Vec<String>,
     #[serde(default)]
     pub(super) functions: Vec<String>,
     #[serde(default)]

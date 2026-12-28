@@ -10,6 +10,8 @@
   return_type: (_)? @function.result body: (_) @function.body) @function
 ((function_item (visibility_modifier)? @_seen (function_modifiers) @_words !type_parameters name: (_) @function.name parameters: (_) @function.parameters
   return_type: (_)? @function.result body: (_) @function.body) @function (#eq? @_words "const"))
+(use_declaration (visibility_modifier)? @_seen argument: (_) @uses.path) @uses
+(mod_item (visibility_modifier)? @_seen name: (_) @module.name body: (_)? @module.body) @module
 (parameter (mutable_specifier)? @_seen pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter
 (self_parameter "&"? @_seen (self) @_self) @receiver
 (self_parameter (mutable_specifier) @_seen . (self) @_self) @receiver
@@ -122,8 +124,8 @@
 (field_initializer field: (field_identifier) @entry.name value: (_) @entry.value) @entry
 (shorthand_field_initializer (identifier) @entry.name) @entry
 (scoped_identifier path: (identifier) @case.type name: (identifier) @case.name) @case
-(scoped_type_identifier path: (identifier) @case.type name: (type_identifier) @case.name) @case
-(call_expression function: (scoped_identifier path: (identifier) @call.type name: (identifier) @call.name) arguments: (_) @call.arguments) @call
+(scoped_type_identifier path: (_) @case.type name: (type_identifier) @case.name) @case
+(call_expression function: (scoped_identifier path: (_) @call.type name: (identifier) @call.name) arguments: (_) @call.arguments) @call
 (call_expression function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) arguments: (_) @call.arguments) @call
 (assignment_expression left: [(field_expression) (index_expression)] @assign.place right: (_) @assign.value) @assign
 (compound_assignment_expr left: [(field_expression) (index_expression)] @update.place operator: _ @update.operator right: (_) @update.value) @update

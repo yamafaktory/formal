@@ -10,7 +10,13 @@ use tree_sitter::{
     Tree,
 };
 
-use super::language::Language;
+use super::{
+    language::Language,
+    modules::{
+        Module,
+        Modules,
+    },
+};
 
 pub(super) struct Form<'t> {
     pub(super) kind: &'static str,
@@ -41,8 +47,8 @@ impl<'t> Form<'t> {
 
 type Names<'t> = HashMap<&'t str, Vec<(&'static str, Node<'t>)>>;
 
-const NAMED: [&str; 7] = [
-    "alias", "choice", "constant", "function", "imports", "record", "sentinel",
+const NAMED: [&str; 8] = [
+    "alias", "choice", "constant", "function", "imports", "module", "record", "sentinel",
 ];
 
 pub(super) struct Syntax<'t> {
@@ -52,6 +58,7 @@ pub(super) struct Syntax<'t> {
     pub(super) root: Node<'t>,
     starts: Vec<usize>,
     names: Names<'t>,
+    pub(super) modules: Modules,
 }
 
 impl<'t> Syntax<'t> {
@@ -62,6 +69,7 @@ impl<'t> Syntax<'t> {
         age: usize,
         source: &'t str,
         starts: Vec<usize>,
+        modules: Vec<Module>,
     ) -> Self {
         let names = query.capture_names();
         let mut forms: HashMap<usize, Form<'t>> = HashMap::new();
@@ -119,10 +127,14 @@ impl<'t> Syntax<'t> {
             root: tree.root_node(),
             starts,
             names: HashMap::new(),
+            modules: Modules::default(),
         };
         let mut names = HashMap::new();
         syntax.index(syntax.root, &mut names);
         syntax.names = names;
+        if !modules.is_empty() {
+            syntax.read_imports(modules);
+        }
         syntax
     }
 

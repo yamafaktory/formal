@@ -103,11 +103,32 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn defines(&self, name: &str) -> bool {
-        !self.syntax.named("constant", name).is_empty()
+        !self.look(&["constant"], name).is_empty()
     }
 
     pub(super) fn functions(&self, name: &str) -> Vec<Node<'t>> {
-        self.syntax.named("function", name)
+        self.look(&["function"], name)
+    }
+
+    pub(super) fn look(&self, kinds: &[&str], name: &str) -> Vec<Node<'t>> {
+        if self.syntax.has_modules() {
+            self.syntax.items(kinds, &self.from, name)
+        } else {
+            let found = kinds.iter().flat_map(|kind| self.syntax.named(kind, name));
+            found.collect()
+        }
+    }
+
+    pub(super) fn settled_home(&mut self, node: Node<'t>, name: &str) -> Outcome<()> {
+        let home = *self.homes.entry(name.to_string()).or_insert(node.id());
+        if home == node.id() {
+            Ok(())
+        } else {
+            Err(refusal(
+                node,
+                &format!("formal cannot put two things named `{name}` in one model"),
+            ))
+        }
     }
 
     pub(super) fn absent(&self, node: Node<'t>, name: &str) -> Option<String> {
@@ -207,6 +228,13 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn function(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
+        let from = std::mem::replace(&mut self.from, self.syntax.module_of(node));
+        let done = self.function_here(name, node);
+        self.from = from;
+        done
+    }
+
+    fn function_here(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
         let lean = self.whole(node, name).replace('.', "_");
         if self.open.contains(&lean) {
             return Err(refusal(
@@ -214,6 +242,7 @@ impl<'t> Translator<'_, 't> {
                 &format!("`{name}` calls itself, and formal cannot show that it ends"),
             ));
         }
+        self.settled_home(node, &format!("{lean} "))?;
         if node.has_error() {
             return Err(refusal(node, &format!("formal cannot parse `{name}`")));
         }

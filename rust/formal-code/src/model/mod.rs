@@ -17,9 +17,11 @@ mod helpers;
 mod language;
 mod lean;
 mod lists;
+mod modules;
 mod names;
 mod package;
 mod patterns;
+mod project;
 mod shapes;
 mod statements;
 mod syntax;
@@ -78,43 +80,68 @@ pub fn declared(file: &Path, read: impl Fn(&Path) -> Option<String>) -> Option<(
         .declared(file, read)
 }
 
-/// The language that formal writes a model of `file` from.
-#[must_use]
-pub fn language_of(file: &str) -> Option<&'static str> {
-    let index = grammar(file)?;
-    load(index).map(|_| GRAMMARS[index].name)
+/// One file that a model can read, with the module it holds in a language that has modules.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Part {
+    /// The path of the file, as a refusal names it.
+    pub file: String,
+    /// What the file holds.
+    pub text: String,
+    /// The path of its module, from the name of its crate.
+    pub module: Vec<String>,
 }
 
-/// Whether `other` belongs to the package of `file`, so that a function of `file` can name what
-/// `other` holds. Each comes with its text.
+/// `file`, which holds `text`, then each other file of its project that it can name.
 #[must_use]
-pub fn together(file: &str, text: &str, other: &str, other_text: &str) -> bool {
-    let index = grammar(file);
-    let Some(loaded) = index.filter(|_| index == grammar(other)).and_then(load) else {
-        return false;
+pub fn project(file: &Path, text: &str) -> Vec<Part> {
+    let shown = file.display().to_string();
+    let own = Part {
+        file: shown.clone(),
+        text: text.to_string(),
+        module: Vec::new(),
     };
-    let own = loaded.language.package(file, text);
-    file != other && own.is_some() && own == loaded.language.package(other, other_text)
+    let (Some(loaded), Ok(whole)) = (grammar(&shown).and_then(load), file.canonicalize()) else {
+        return vec![own];
+    };
+    let end = file
+        .extension()
+        .and_then(|end| end.to_str())
+        .unwrap_or_default();
+    if let Some(layout) = &loaded.language.modules {
+        let mut parts = layout.parts(&whole, text, end).unwrap_or(vec![own]);
+        parts[0].file = shown;
+        return parts;
+    }
+    let others = project::neighbours(&loaded.language, &whole, text).into_iter();
+    let others = others.map(|(file, text)| Part {
+        file,
+        text,
+        module: Vec::new(),
+    });
+    std::iter::once(own).chain(others).collect()
 }
 
-/// The text of a Lean spec that models the function `name` of `source`, the text of `file`, as
-/// `version` of its language reads it, or the newest one that formal knows. `package` holds the
-/// other files of its package, each with its text.
+/// The text of a Lean spec that models the function `name` of the first of `parts`, as `version`
+/// of its language reads it, or the newest one that formal knows. The function can use what the
+/// other parts hold.
 ///
 /// # Errors
 ///
 /// A [`Refusal`] when formal cannot translate the function exactly.
-pub fn model(
-    file: &str,
-    source: &str,
-    package: &[(String, String)],
-    name: &str,
-    version: Option<&str>,
-) -> Result<String, Refusal> {
+pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
     let refuse = |what: String| Refusal {
         file: None,
         line: None,
         what,
+    };
+    let Some((
+        Part {
+            file, text: source, ..
+        },
+        package,
+    )) = parts.split_first()
+    else {
+        return Err(refuse("formal needs a file".to_string()));
     };
     let (grammar, loaded) = grammar(file)
         .and_then(|index| Some((&GRAMMARS[index], load(index)?)))
@@ -135,9 +162,9 @@ pub fn model(
         })?,
         None => language.versions.len() - 1,
     };
-    let mut whole = source.to_string();
+    let mut whole = source.clone();
     let mut starts = Vec::new();
-    for (_, text) in package {
+    for Part { text, .. } in package {
         whole.push('\n');
         starts.push(whole.len());
         whole += text;
@@ -148,7 +175,25 @@ pub fn model(
         .ok()
         .and_then(|()| parser.parse(&whole, None))
         .ok_or_else(|| refuse(format!("formal could not parse {file}")))?;
-    let syntax = Syntax::read(&tree, &loaded.query, language, age, &whole, starts.clone());
+    let modules = match loaded.language.modules {
+        Some(_) => {
+            let root = |part: &Part| match part.module.as_slice() {
+                [] => vec!["crate".to_string()],
+                held => held.to_vec(),
+            };
+            parts.iter().map(root).collect()
+        }
+        None => Vec::new(),
+    };
+    let syntax = Syntax::read(
+        &tree,
+        &loaded.query,
+        language,
+        age,
+        &whole,
+        starts.clone(),
+        modules,
+    );
     let written = Translator::new(&syntax).and_then(|translator| translator.spec(file, name));
     written.map_err(|refusal| {
         let lines = |end: usize| whole[..end].matches('\n').count();
@@ -156,7 +201,7 @@ pub fn model(
         let part = starts.partition_point(|start| lines(*start) < line);
         match part.checked_sub(1) {
             Some(at) => Refusal {
-                file: Some(package[at].0.clone()),
+                file: Some(package[at].file.clone()),
                 line: Some(line - lines(starts[at])),
                 ..refusal
             },

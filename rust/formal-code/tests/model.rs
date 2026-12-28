@@ -7,14 +7,43 @@ use std::{
 };
 
 use formal_code::model::{
+    Part,
     Refusal,
     declared,
     model as model_of,
-    together,
+    project,
 };
 
 fn model(file: &str, source: &str, name: &str, version: Option<&str>) -> Result<String, Refusal> {
-    model_of(file, source, &[], name, version)
+    model_with(file, source, &[], name, version)
+}
+
+fn together(file: &str, text: &str, other: &str, other_text: &str) -> bool {
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join(file);
+    std::fs::write(&file, text).expect("a file");
+    std::fs::write(folder.path().join(other), other_text).expect("a file");
+    project(&file, text).len() == 2
+}
+
+fn model_with(
+    file: &str,
+    source: &str,
+    others: &[(String, String)],
+    name: &str,
+    version: Option<&str>,
+) -> Result<String, Refusal> {
+    let own = [(file.to_string(), source.to_string())];
+    let parts: Vec<Part> = own
+        .iter()
+        .chain(others)
+        .map(|(file, text)| Part {
+            file: file.clone(),
+            text: text.clone(),
+            module: Vec::new(),
+        })
+        .collect();
+    model_of(&parts, name, version)
 }
 
 fn refusal(file: &str, source: &str, name: &str) -> String {
@@ -572,7 +601,7 @@ fn a_go_function_reads_the_other_files_of_its_package() {
             .enumerate()
             .map(|(at, text)| (format!("{at}.go"), (*text).to_string()))
             .collect();
-        model_of("a.go", own, &others, name, None)
+        model_with("a.go", own, &others, name, None)
     };
     let text = read(&["package p\n", other], "f").expect("a model");
     assert!(
@@ -590,7 +619,7 @@ fn a_go_function_reads_the_other_files_of_its_package() {
     let own_min = "package p\n\nfunc min(a, b int) int { return a }\n";
     let small = "package p\n\nfunc f(a int) int { return min(a, 3) }\n";
     let others = [("b.go".to_string(), own_min.to_string())];
-    let why = model_of("a.go", small, &others, "f", None).expect_err("no model");
+    let why = model_with("a.go", small, &others, "f", None).expect_err("no model");
     assert!(why.what.contains("`min` a meaning of its own"), "{why}");
     assert!(together("a.go", own, "b.go", other));
     assert!(!together("a.go", own, "b_test.go", other));
@@ -605,7 +634,7 @@ fn a_go_import_counts_only_in_its_own_file() {
         "b.go".to_string(),
         "package p\n\nimport \"strings\"\n".to_string(),
     )];
-    assert!(model_of("a.go", own, &others, "f", None).is_err());
+    assert!(model_with("a.go", own, &others, "f", None).is_err());
 }
 
 #[test]
@@ -856,3 +885,64 @@ const SHARED: &[(&str, &str)] = &[
         "package p\ntype B []int\nfunc f(ys []int) int {\n\txs := B(ys)\n\txs[0] = 2\n\treturn ys[0]\n}\n",
     ),
 ];
+
+fn in_crate(files: &[(&str, &str)], name: &str) -> Result<String, Refusal> {
+    let parts: Vec<Part> = files
+        .iter()
+        .map(|(module, text)| Part {
+            file: format!("{module}.rs"),
+            text: (*text).to_string(),
+            module: module.split("::").map(str::to_string).collect(),
+        })
+        .collect();
+    model_of(&parts, name, None)
+}
+
+#[test]
+fn a_rust_name_is_the_one_that_its_module_imports() {
+    let root = ("k", "pub mod a;\npub mod b;\npub mod c;\n");
+    let a = (
+        "k::a",
+        "pub struct T { pub x: i64 }\nimpl T { pub fn n(&self) -> i64 { self.x + STEP } }\nconst STEP: i64 = 3;\npub fn g(n: i64) -> i64 { n * STEP }\n",
+    );
+    let b = (
+        "k::b",
+        "pub struct T { pub y: bool }\nimpl T { pub fn n(&self) -> bool { self.y } }\npub fn g(n: i64) -> i64 { n - 1 }\nconst STEP: i64 = 4;\n",
+    );
+    let c = (
+        "k::c",
+        "pub use super::a::{T as U, g};\npub use crate::b::*;\n",
+    );
+    let own = |text: &'static str| [("k::own", text), root, a, b, c];
+    for (text, wanted) in [
+        ("use crate::a::T;\nfn f(t: T) -> i64 { t.n() }", "x : Int"),
+        ("use crate::b::T;\nfn f(t: T) -> bool { t.n() }", "y : Bool"),
+        ("use super::a;\nfn f(t: a::T) -> i64 { a::g(t.x) }", "* 3"),
+        ("fn f(n: i64) -> i64 { crate::b::g(n) }", "- 1"),
+        ("use crate::c::g;\nfn f(n: i64) -> i64 { g(n) }", "* 3"),
+        ("use crate::c::*;\nfn f(t: T) -> bool { t.y }", "y : Bool"),
+        ("use crate::a::g as h;\nfn f(n: i64) -> i64 { h(n) }", "* 3"),
+        (
+            "mod inner { pub fn g(n: i64) -> i64 { n + 9 } }\nuse crate::a::g;\nfn f(n: i64) -> i64 { g(n) }",
+            "* 3",
+        ),
+    ] {
+        let written = in_crate(&own(text), "f").unwrap_or_else(|why| panic!("{text}: {why}"));
+        assert!(written.contains(wanted), "{text}\n{written}");
+    }
+    for text in [
+        "fn f(t: T) -> i64 { t.x }",
+        "use other::T;\nfn f(t: T) -> i64 { t.x }",
+        "use other::a;\nfn f(n: i64) -> i64 { a::g(n) }",
+        "use other::String;\nfn f(s: String) -> String { s }",
+        "use crate::a::T;\nuse crate::b;\nfn f(t: T, u: b::T) -> i64 { t.x }",
+        "use crate::a::g;\nfn f(n: i64) -> i64 { g(crate::b::g(n)) }",
+        "#[cfg(unix)]\nuse crate::a::g;\n#[cfg(not(unix))]\nuse crate::b::g;\nfn f(n: i64) -> i64 { g(n) }",
+        "mod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { h(n) }",
+        "#[cfg(unix)]\nmod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
+        "fn f(n: i64) -> i64 { n + STEP }",
+    ] {
+        let written = in_crate(&own(text), "f");
+        assert!(written.is_err(), "{text}\n{written:?}");
+    }
+}

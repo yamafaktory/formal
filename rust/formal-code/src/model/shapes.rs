@@ -99,13 +99,11 @@ fn changed(root: &str, path: &[Step], value: &str) -> String {
 
 impl<'t> Translator<'_, 't> {
     fn declaration(&self, name: &str) -> Vec<Node<'t>> {
-        let kinds = ["record", "choice", "alias"];
-        let found = kinds.map(|kind| self.syntax.named(kind, name));
-        found.concat()
+        self.look(&["record", "choice", "alias"], name)
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
-        !self.declaration(name).is_empty()
+        !self.declaration(name).is_empty() || self.syntax.foreign(&self.from, name)
     }
 
     pub(super) fn known(&mut self, node: Node<'t>, name: &str) -> Outcome<Type> {
@@ -113,13 +111,18 @@ impl<'t> Translator<'_, 't> {
             let owner = self.frame.owner.clone();
             return owner.ok_or_else(|| self.unknown(node));
         }
-        if let Some((_, ty)) = self.shapes.iter().find(|(held, _)| held == name) {
-            return Ok(ty.clone());
-        }
         let found = self.declaration(name);
         let [own] = found.as_slice() else {
             return Err(self.unknown(node));
         };
+        let own_name = self.syntax.form(*own).and_then(|form| form.part("name"));
+        let name = self
+            .syntax
+            .text(own_name.ok_or_else(|| self.unknown(*own))?);
+        self.settled_home(*own, name)?;
+        if let Some((_, ty)) = self.shapes.iter().find(|(held, _)| held == name) {
+            return Ok(ty.clone());
+        }
         if self.open.iter().any(|held| held == name) {
             return Err(refusal(*own, &format!("`{name}` holds itself")));
         }
@@ -132,6 +135,7 @@ impl<'t> Translator<'_, 't> {
         let form = self.syntax.form(*own).ok_or_else(|| self.unknown(*own))?;
         self.open.push(name.to_string());
         let scope = std::mem::take(&mut self.frame.scope);
+        let from = std::mem::replace(&mut self.from, self.syntax.module_of(*own));
         let ty = match form.kind {
             "alias" => form
                 .part("type")
@@ -144,6 +148,7 @@ impl<'t> Translator<'_, 't> {
             _ => self.shape(name, *own, form),
         };
         self.frame.scope = scope;
+        self.from = from;
         self.open.pop();
         let ty = ty?;
         self.shapes.push((name.to_string(), ty.clone()));
@@ -300,9 +305,29 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn owned(&self, owner: Option<&str>, name: &str) -> Vec<Node<'t>> {
-        self.functions(name)
-            .into_iter()
-            .filter(|node| self.owner(*node).map(|held| self.syntax.text(held)) == owner)
+        let modules = self.syntax.has_modules();
+        let (true, Some(owner)) = (modules, owner) else {
+            return self
+                .functions(name)
+                .into_iter()
+                .filter(|node| self.owner(*node).map(|held| self.syntax.text(held)) == owner)
+                .collect();
+        };
+        let home = self.homes.get(owner);
+        let kinds = ["record", "choice", "alias"];
+        let methods = self.syntax.named("function", name).into_iter();
+        methods
+            .filter(|node| {
+                let held = self.owner(*node).map(|held| self.syntax.text(held));
+                let from = self.syntax.module_of(*node);
+                held.is_some_and(|held| {
+                    let types = self.syntax.items(&kinds, &from, held);
+                    match types.as_slice() {
+                        [ty] => Some(&ty.id()) == home,
+                        _ => false,
+                    }
+                })
+            })
             .collect()
     }
 
