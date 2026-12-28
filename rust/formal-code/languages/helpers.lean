@@ -714,3 +714,10 @@ def Lang.sortedBy {α : Type} (xs : List α) (f : α → Int) : List α :=
   xs.mergeSort fun a b => decide (f a ≤ f b)
 
 def Lang.filledOr {α : Type} (x : Option α) (y : α) : Option α := some (x.getD y)
+
+def Lang.emptyFor {α : Type} (_ : Int) : List α := []
+
+def Lang.repeatedText (text : List Char) (n : Int) : Option (List Char) :=
+  if Int.ofNat (Lang.size text) * n ≤ 9223372036854775807 then
+    some (if text.isEmpty then [] else (List.replicate n.toNat text).flatten)
+  else none

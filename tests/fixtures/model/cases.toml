@@ -679,3 +679,23 @@ function = "summed_late"
 [[case]]
 file = "marks/code.rs"
 function = "widths"
+
+[[case]]
+file = "blanket/code.rs"
+function = "T::shout"
+
+[[case]]
+file = "blanket/code.rs"
+function = "T::sum8"
+
+[[case]]
+file = "blanket/code.rs"
+function = "echoed"
+
+[[case]]
+file = "blanket/code.rs"
+function = "doubled_all"
+
+[[case]]
+file = "blanket/code.rs"
+function = "sizes"

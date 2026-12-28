@@ -14,7 +14,10 @@ use super::{
         Value,
         refusal,
     },
-    types::Type,
+    types::{
+        Type,
+        width_of,
+    },
 };
 
 pub(super) enum Taken {
@@ -25,6 +28,10 @@ pub(super) enum Taken {
 struct Closure {
     text: String,
     stops: bool,
+}
+
+fn is_length(key: &str) -> bool {
+    matches!(key, "text.len" | "list.len")
 }
 
 fn can_stop(line: &str) -> bool {
@@ -162,12 +169,24 @@ impl<'t> Translator<'_, 't> {
         }
         let kind = match ty {
             "str" | "String" => "text",
+            "Vec" => "list",
+            "Option" => "option",
+            ty if width_of(ty).is_some() => "integer",
             other => other,
         };
         let held = &self.syntax.language.library;
-        [format!("{ty}::{name}"), format!("{kind}.{name}")]
-            .into_iter()
-            .find(|key| held.contains_key(key))
+        let keys = [
+            format!("{ty}::{name}"),
+            format!("{ty}.{name}"),
+            format!("{kind}.{name}"),
+            match (kind, name) {
+                ("integer", "max" | "min") => format!("cmp::{name}"),
+                _ => String::new(),
+            },
+        ];
+        let sized = name == "len" && self.checked() && matches!(kind, "text" | "list");
+        keys.into_iter()
+            .find(|key| held.contains_key(key) || (sized && is_length(key)))
     }
 
     fn known_closure(
@@ -177,33 +196,31 @@ impl<'t> Translator<'_, 't> {
         takes: &[Type],
         gives: &Type,
     ) -> Outcome<Closure> {
-        let [ty] = takes else {
-            if !takes.is_empty() {
-                return Err(self.unknown(node));
-            }
-            let answer = self.library(node, key, &[], &[])?;
-            let answer = answer.ok_or_else(|| self.unknown(node))?;
-            self.same(node, &answer.ty, gives)?;
-            return Ok(Closure {
-                text: format!("(fun (_ : Unit) => {})", answer.text),
-                stops: false,
+        let mut names = Vec::new();
+        let mut values = Vec::new();
+        for ty in takes {
+            let text = self.fresh();
+            names.push(format!("({text} : {})", self.lean_type(ty)));
+            values.push(Value {
+                text,
+                ty: ty.clone(),
             });
-        };
-        let name = self.fresh();
-        let value = Value {
-            text: name.clone(),
-            ty: ty.clone(),
-        };
+        }
+        if names.is_empty() {
+            names.push("(_ : Unit)".to_string());
+        }
         let at = self.frame.lines.len();
-        let answer = self.library(node, key, &[value], &[])?;
+        let answer = match values.as_slice() {
+            [value] if is_length(key) => Some(self.length(node, value)?),
+            _ => self.library(node, key, &values, &[])?,
+        };
         let answer = answer.ok_or_else(|| self.unknown(node))?;
         if self.frame.lines.len() > at {
             return Err(self.unknown(node));
         }
         self.same(node, &answer.ty, gives)?;
-        let ty = self.lean_type(ty);
         Ok(Closure {
-            text: format!("(fun ({name} : {ty}) => {})", answer.text),
+            text: format!("(fun {} => {})", names.join(" "), answer.text),
             stops: false,
         })
     }

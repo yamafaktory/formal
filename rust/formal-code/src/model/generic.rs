@@ -145,7 +145,7 @@ impl<'t> Translator<'_, 't> {
         Ok(found)
     }
 
-    fn around(&self, node: Node<'t>) -> Option<Node<'t>> {
+    pub(super) fn around(&self, node: Node<'t>) -> Option<Node<'t>> {
         let mut above = node.parent();
         while let Some(held) = above {
             match self.syntax.form(held) {

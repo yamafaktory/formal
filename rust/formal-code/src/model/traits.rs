@@ -29,9 +29,17 @@ impl<'t> Translator<'_, 't> {
         None
     }
 
+    fn is_blanket(&self, function: Node<'t>) -> bool {
+        let around = self
+            .around(function)
+            .and_then(|held| self.syntax.form(held));
+        around.is_some_and(|form| form.setting("is") == Some("blanket"))
+    }
+
     fn owners(&self, node: Node<'t>, found: &mut Vec<(&'t str, Node<'t>)>) {
         if let Some(form) = self.syntax.form(node)
             && form.kind == "owner"
+            && form.setting("is") != Some("blanket")
             && let (Some(held), Some(name)) = (form.part("trait"), form.part("name"))
         {
             let held = self.syntax.text(held);
@@ -97,6 +105,11 @@ impl<'t> Translator<'_, 't> {
                 if types.iter().any(|(_, held)| self.types.head(held) == head) {
                     given.push((function, true));
                 }
+            } else if self.is_blanket(function) {
+                return Err(refusal(
+                    node,
+                    &format!("`{name}` is written for every type that a bound allows"),
+                ));
             } else if plain && let Some(owner) = self.owner(function) {
                 let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
                 let owner = self.ty(owner);

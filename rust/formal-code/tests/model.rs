@@ -2223,3 +2223,20 @@ fn a_size_that_formal_cannot_work_out_is_refused() {
         refusal("a.rs", source, "f");
     }
 }
+
+#[test]
+fn a_room_or_a_blanket_function_that_formal_cannot_follow_is_refused() {
+    let blanket =
+        "trait D { fn d(&self) -> u8; }\nimpl<T: AsRef<str>> D for T { fn d(&self) -> u8 { 3 } }\n";
+    for (source, why) in [
+        ("fn f(n: usize) -> Vec<u8> { Vec::with_capacity(n) }".to_string(), "comes from a length"),
+        ("fn f(n: usize) -> String { String::with_capacity(n) }".to_string(), "comes from a length"),
+        ("fn f(x: &[u8], n: usize) -> Vec<u8> { x.repeat(n) }".to_string(), "comes from a length"),
+        (format!("{blanket}fn f(x: &str) -> u8 {{ x.d() }}"), "every type that a bound allows"),
+        (format!("{blanket}struct T {{ n: u8 }}\nfn f(t: T) -> u8 {{ t.d() }}"), ""),
+        ("struct String { n: u8 }\nimpl String { fn len(self) -> usize { 3 } }\nfn f(x: Option<String>) -> usize { x.map_or(0, String::len) }".to_string(), ""),
+    ] {
+        let refused = refusal("a.rs", &source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+}

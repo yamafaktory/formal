@@ -5,6 +5,8 @@ def Int.samples : List Int := [0, 1, -1, 2, -9223372036854775808, 92233720368547
 def Lang.numbered {α : Type} (xs : List α) : List (Int × α) :=
   xs.zipIdx.map fun (x, i) => (Int.ofNat i, x)
 
+def Lang.size (text : List Char) : Nat := (text.map Char.utf8Size).sum
+
 def Lang.decimal (n : Int) : List Char := (toString n).toList
 
 inductive Lang.Result (α ε : Type) where
@@ -16,8 +18,10 @@ def Lang.good {α ε : Type} : Result α ε → Option α
   | .ok x => some x
   | .error _ => none
 
-def Lang.repeated {α : Type} (xs : List α) (n : Int) : List α :=
-  (List.replicate n.toNat xs).flatten
+def Lang.repeatedText (text : List Char) (n : Int) : Option (List Char) :=
+  if Int.ofNat (Lang.size text) * n ≤ 9223372036854775807 then
+    some (if text.isEmpty then [] else (List.replicate n.toNat text).flatten)
+  else none
 
 def i64 (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223372036854775807 then some n else none
 
@@ -41,10 +45,11 @@ def table (input : (List Int) × Int) : Option (List Char) := do
       continue
     held := (held ++ ((Lang.decimal «at») ++ (":".toList) ++ (Lang.decimal x)))
     let v'3 ← Lang.good (Lang.Result.ok () : Lang.Result Unit Unit)
-    held := (held ++ (Lang.repeated ("-".toList) (usize.wrap (Int.tmod wide 4))))
+    let v'4 ← (Lang.repeatedText ("-".toList) (usize.wrap (Int.tmod wide 4)))
+    held := (held ++ v'4)
     pure ()
   held := (held ++ ([] : List Char) ++ ("\n".toList))
-  let v'4 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
+  let v'5 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
   return held
 
 def table.valid (input : (List Int) × Int) : Bool := input.1.all (fun x0 => (i64 x0).isSome) && (u8 input.2).isSome

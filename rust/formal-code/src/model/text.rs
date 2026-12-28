@@ -203,6 +203,8 @@ pub(super) fn of_letters(text: &str) -> String {
     }
 }
 
+const ROOMY: [&str; 3] = ["list.repeat", "String::with_capacity", "Vec::with_capacity"];
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn units(&self) -> Units {
         if self.language.setting("text") == Some("bytes") {
@@ -546,6 +548,17 @@ impl<'t> Translator<'_, 't> {
         let Some(entries) = self.syntax.language.library.get(key) else {
             return Ok(None);
         };
+        if ROOMY.contains(&key)
+            && self.checked()
+            && !arguments
+                .last()
+                .is_some_and(|size| self.settled_size(*size))
+        {
+            return Err(refusal(
+                node,
+                "formal needs a size here that is a number or comes from a length",
+            ));
+        }
         self.applied(node, key, entries, values, arguments)
             .map(Some)
     }
