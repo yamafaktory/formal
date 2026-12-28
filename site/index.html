@@ -65,7 +65,7 @@ formal setup</code></pre>
 <section class="intro">
   <p>Your agent writes the specification and its proofs in Lean. <b>formal</b> does the rest, with no model and no API key. It searches for counterexamples, explores the reachable states, writes the proofs it can and has Lean check each one.</p>
   <p><b>formal</b> trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your agent writes.</p>
-  <p>With <b>formal</b>, an agent found <a href="https://github.com/kividbio/kividb/issues/1249">a bug in KiviDB</a>, a database compatible with Redis. A KiviDB developer confirmed the bug and plans a fix.</p>
+  <p>With <b>formal</b>, an agent found <a href="https://github.com/kividbio/kividb/issues/1249">a bug in KiviDB</a>, a database compatible with Redis. A KiviDB developer confirmed the bug and fixed it.</p>
 </section>
 
 <section class="demo" id="refuted">
@@ -165,6 +165,7 @@ end Ring</code></pre>
     <h2>Bounded exploration of state machines</h2>
     <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
     <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
+    <p>A <code>code:</code> line on <code>step</code> compares the machine with the code. The code gets a run for each action in each state that a shorter run reaches, up to 100,000 runs. So a restart, or a command that the model refuses, reaches the code too.</p>
     <details class="more">
 <summary>How far the walk goes</summary>
 <p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. A spec sets its own native limit with <code>def states : Nat</code>. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 12&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
@@ -441,6 +442,7 @@ end Live</code></pre>
       <li>Gabriela Moreira, “Specify with Quint, prove with Lean”, <a href="https://quint.sh/posts/quint-and-lean">quint.sh</a>.</li>
       <li>Quint, “Model-based testing”, <a href="https://quint.sh/docs/model-based-testing">quint.sh</a>.</li>
       <li>George Pîrlea, Vladimir Gladshtein, Elad Kinsbruner, Qiyuan Zhao and Ilya Sergey, “Veil: A Framework for Automated and Interactive Verification of Transition Systems”, CAV 2025, <a href="https://doi.org/10.1007/978-3-031-98682-6_2">doi:10.1007/978-3-031-98682-6_2</a>. It has no arXiv version.</li>
+      <li>Ilya Kokorin, Evgeny Chernatskiy and Vitaly Aksenov, “Model-based Testing of Practical Distributed Systems in Actor Model”, <a href="https://arxiv.org/abs/2512.08698">arXiv:2512.08698</a>. The runs that compare a machine with its code follow it.</li>
       <li>Weining Cao, Guangyuan Wu, Yuan Yao, Hengfeng Wei, Taolue Chen and Xiaoxing Ma, “Synthesizing Inductive Invariants for Distributed Protocols via IC3 and Large Language Models”, <a href="https://arxiv.org/abs/2605.24619">arXiv:2605.24619</a>.</li>
       <li>William Schultz, Ian Dardik and Stavros Tripakis, “Plain and Simple Inductive Invariant Inference for Distributed Protocols in TLA+”, FMCAD 2022, <a href="https://arxiv.org/abs/2205.06360">arXiv:2205.06360</a>.</li>
       <li>Aman Goel and Karem A. Sakallah, “On Symmetry and Quantification: A New Approach to Verify Distributed Protocols”, NFM 2021, <a href="https://arxiv.org/abs/2103.14831">arXiv:2103.14831</a>.</li>
