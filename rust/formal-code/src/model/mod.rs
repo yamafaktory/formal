@@ -17,6 +17,7 @@ mod helpers;
 mod language;
 mod lean;
 mod names;
+mod package;
 mod patterns;
 mod shapes;
 mod statements;

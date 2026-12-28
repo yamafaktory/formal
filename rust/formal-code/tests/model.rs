@@ -314,7 +314,6 @@ fn a_structure_is_translated_exactly_or_refused() {
         ("a.rs", "union P { x: i64 }\nfn f(p: P) -> i64 { p.x }".to_string()),
         ("a.rs", "struct P { x: i64 }\nimpl A for P { fn n(&self) -> i64 { 1 } }\nimpl B for P { fn n(&self) -> i64 { 2 } }\nfn f(p: P) -> i64 { p.n() }".to_string()),
         ("a.go", "package p\ntype P struct { X int }\nfunc f(p *P) int { p.X = 1; return p.X }\n".to_string()),
-        ("a.go", "package p\ntype Q struct { X int }\ntype P struct { Q }\nfunc f(p P) int { return p.X }\n".to_string()),
     ];
     let wrong: Vec<&String> = refused
         .iter()
@@ -607,4 +606,45 @@ fn a_go_import_counts_only_in_its_own_file() {
         "package p\n\nimport \"strings\"\n".to_string(),
     )];
     assert!(model_of("a.go", own, &others, "f", None).is_err());
+}
+
+#[test]
+fn a_name_that_two_embedded_types_could_hold_is_refused() {
+    let head = "package p\nimport \"sync\"\ntype A struct { N int }\ntype B struct { A }\n";
+    let refused = [
+        "type T struct { sync.Mutex; B }\nfunc f(t T) int { return t.N }",
+        "type T struct { M map[int]int; B }\ntype U struct { T }\nfunc f(u U) int { return u.M }",
+        "type C struct { N int }\ntype T struct { A; C }\nfunc f(t T) int { return t.N }",
+        "type K int\ntype L K\nfunc (k K) up() K { return k + 1 }\nfunc f(l L) K { return l.up() }",
+        "type T struct { *B }\nfunc f(t T) int { t.N = 3; return t.N }",
+        "func f(b []byte) bool { return b == nil }",
+        "func g() []byte { return nil }\nfunc f() bool { return g() == nil }",
+        "func f(b []byte) bool { return nil != b }",
+    ];
+    let accepted: Vec<&str> = refused
+        .into_iter()
+        .filter(|source| model("a.go", &format!("{head}{source}\n"), "f", None).is_ok())
+        .collect();
+    assert!(accepted.is_empty(), "{accepted:#?}");
+    for source in [
+        "type T struct { sync.Mutex; A }\nfunc f(t T) int { return t.N }",
+        "type T struct { B; N bool }\nfunc f(t T) bool { return t.N }",
+    ] {
+        let written = model("a.go", &format!("{head}{source}\n"), "f", None);
+        assert!(written.is_ok(), "{source}: {written:?}");
+    }
+}
+
+#[test]
+fn a_go_file_of_another_platform_stays_out() {
+    let own = "package p\n";
+    assert!(together("a.go", own, "b_linux.go", own));
+    assert!(!together("a.go", own, "b_windows.go", own));
+    assert!(!together(
+        "a.go",
+        own,
+        "b.go",
+        "//go:build !linux\n\npackage p\n"
+    ));
+    assert!(!together("a_windows.go", own, "b.go", own));
 }

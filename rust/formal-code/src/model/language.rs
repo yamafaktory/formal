@@ -13,6 +13,7 @@ use regex::Regex;
 use serde::Deserialize;
 use tree_sitter::Query;
 
+use super::package::Package;
 use crate::GRAMMARS;
 
 pub(super) struct Files {
@@ -46,7 +47,7 @@ pub(super) struct Language {
     outside: Vec<String>,
     later: Vec<String>,
     declared: BTreeMap<String, String>,
-    pub(super) package: Option<Package>,
+    package: Option<Package>,
     #[serde(default)]
     pub(super) functions: Vec<String>,
     #[serde(default)]
@@ -60,12 +61,6 @@ pub(super) struct Language {
     #[serde(default)]
     pub(super) library: BTreeMap<String, Vec<String>>,
     pub(super) refused: BTreeMap<String, Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct Package {
-    name: String,
-    skip: String,
 }
 
 pub(super) struct Loaded {
@@ -104,11 +99,7 @@ impl Language {
     }
 
     pub(super) fn package<'s>(&self, file: &str, text: &'s str) -> Option<&'s str> {
-        let package = self.package.as_ref()?;
-        let name = Regex::new(&package.name).expect("a pattern that the tests compile");
-        (!file.ends_with(&package.skip))
-            .then(|| name.captures(text)?.get(1).map(|name| name.as_str()))
-            .flatten()
+        self.package.as_ref()?.name_in(file, text)
     }
 
     pub(super) fn age(&self, version: &str) -> Option<usize> {

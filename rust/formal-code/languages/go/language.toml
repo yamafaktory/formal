@@ -3,7 +3,7 @@ checked = "1.27"
 versions = ["1.18", "1.19", "1.20", "1.21", "1.22", "1.23", "1.24", "1.25", "1.26", "1.27"]
 words = ["break", "const", "continue", "else", "for", "func", "if", "package", "range", "return", "var", "switch", "case", "default", "(", ")", "{", "}", "[", "]", ",", ";", ":", "=", ":=", ".", "\n", "type", "struct", "\"", "`", "'"]
 outside = ["comment", "const_declaration", "dot", "empty_statement", "import", "import_declaration", "import_spec", "import_spec_list", "package_clause", "package_identifier", "parameter_list"]
-later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fallthrough_statement", "field_identifier", "float_literal", "func_literal", "function_type", "generic_type", "imaginary_literal", "implicit_length_array_type", "interpreted_string_literal_content", "map", "map_type", "negated_type", "parenthesized_type", "qualified_type", "raw_string_literal_content", "type_arguments", "type_constraint", "type_declaration", "type_elem", "type_instantiation_expression", "type_parameter_declaration", "type_parameter_list", "var_spec_list", "variadic_argument", "variadic_parameter_declaration"]
+later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fallthrough_statement", "field_identifier", "float_literal", "func_literal", "function_type", "generic_type", "imaginary_literal", "implicit_length_array_type", "interpreted_string_literal_content", "map", "map_type", "negated_type", "parenthesized_type", "raw_string_literal_content", "type_arguments", "type_constraint", "type_declaration", "type_elem", "type_instantiation_expression", "type_parameter_declaration", "type_parameter_list", "var_spec_list", "variadic_argument", "variadic_parameter_declaration"]
 
 [declared]
 "go.mod" = '(?m)^go\s+(\d+\.\d+)'
@@ -54,6 +54,9 @@ later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fa
 [package]
 name = '(?m)^package\s+(\w+)'
 skip = "_test.go"
+condition = '(?m)^//go:build (.+)$'
+target = ["linux", "amd64", "unix", "gc", "cgo"]
+places = ["aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "nacl", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos", "386", "amd64", "amd64p32", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle", "ppc", "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64", "wasm"]
 
 [refused]
 "code that runs at the same time or later" = ["chan", "channel_type", "communication_case", "defer", "defer_statement", "go", "go_statement", "receive_statement", "select", "select_statement", "send_statement"]

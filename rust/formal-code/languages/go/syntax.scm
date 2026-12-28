@@ -4,7 +4,7 @@
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
   (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor") (#set! "&^" "bits.without") (#set! shift "fill") (#set! constants "exact")
-  (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero") (#set! pointers "option") (#set! text "bytes") (#set! escapes "octal") (#set! "string" "text")
+  (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero") (#set! pointers "option") (#set! embedded "promoted") (#set! text "bytes") (#set! escapes "octal") (#set! "string" "text")
   (#set! "int" "isize") (#set! "int8" "i8") (#set! "int16" "i16") (#set! "int32" "i32") (#set! "rune" "i32") (#set! "int64" "i64")
   (#set! "uint" "usize") (#set! "uint8" "u8") (#set! "byte" "u8") (#set! "uint16" "u16") (#set! "uint32" "u32") (#set! "uint64" "u64"))
 
@@ -13,9 +13,11 @@
 (method_declaration receiver: (_) @function.receiver name: (_) @function.name parameters: (_) @function.parameters
   result: (_)? @function.result body: (_) @function.body) @function
 (type_spec !type_parameters name: (_) @record.name type: (struct_type (field_declaration_list) @record.body)) @record
-(type_spec !type_parameters name: (_) @alias.name type: (type_identifier) @alias.type) @alias
+((type_spec !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias (#set! named "own"))
 (type_alias !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
 (field_declaration name: (_) @field.name ("," name: (_) @field.name)* type: (_) @field.type) @field
+(field_declaration . "*"? @embedded.pointer . type: (type_identifier) @embedded.name) @embedded
+(field_declaration . "*"? @embedded.pointer . type: (qualified_type name: (_) @embedded.name) @embedded.outside) @embedded
 (parameter_declaration name: (identifier) @parameter.name ("," name: (identifier) @parameter.name)* type: (_) @parameter.type) @parameter
 (const_spec name: (identifier) @constant.name type: (_)? @constant.type value: (expression_list . (_) @constant.value .)) @constant
 ((const_spec . name: (identifier) @constant.name .) @constant (#set! repeats "previous"))

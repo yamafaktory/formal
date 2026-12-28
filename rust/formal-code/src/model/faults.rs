@@ -46,6 +46,15 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn coerced(&mut self, value: Value, wanted: &Type) -> Value {
+        if value.text == "none"
+            && self.pointers()
+            && matches!(self.types.head(wanted), Type::List(_))
+        {
+            return Value {
+                text: "[]".to_string(),
+                ty: wanted.clone(),
+            };
+        }
         let named = |ty: &Type| match ty {
             Type::Shape(shape) => Some(shape.name == FAULT),
             _ => None,

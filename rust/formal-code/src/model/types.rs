@@ -31,6 +31,7 @@ pub(super) enum Type {
     List(Box<Type>),
     Tuple(Vec<Type>),
     Shape(Rc<Shape>),
+    Named(Rc<str>, Box<Type>),
     Open(usize),
 }
 
@@ -96,12 +97,27 @@ impl Types {
         Type::Open(self.known.len() - 1)
     }
 
-    pub(super) fn head(&self, ty: &Type) -> Type {
+    fn reach<'s>(&'s self, ty: &'s Type) -> &'s Type {
         match ty {
             Type::Open(at) => self.known[*at]
                 .as_ref()
-                .map_or_else(|| ty.clone(), |known| self.head(known)),
-            _ => ty.clone(),
+                .map_or(ty, |known| self.reach(known)),
+            _ => ty,
+        }
+    }
+
+    pub(super) fn head(&self, ty: &Type) -> Type {
+        match self.reach(ty) {
+            Type::Named(_, inner) => self.head(inner),
+            held => held.clone(),
+        }
+    }
+
+    pub(super) fn name(&self, ty: &Type) -> Option<String> {
+        match self.reach(ty) {
+            Type::Named(name, _) => Some(name.to_string()),
+            Type::Shape(shape) => Some(shape.name.clone()),
+            _ => None,
         }
     }
 
@@ -119,7 +135,9 @@ impl Types {
                 if self.numbers[at] && !matches!(other, Type::Int(_)) {
                     return false;
                 }
-                self.known[at] = Some(other);
+                let first = matches!(self.reach(left), Type::Open(_));
+                let held = self.reach(if first { right } else { left }).clone();
+                self.known[at] = Some(held);
                 true
             }
             (Type::Option(a), Type::Option(b)) | (Type::List(a), Type::List(b)) => {
@@ -133,18 +151,27 @@ impl Types {
     }
 
     pub(super) fn settled(&self, ty: &Type, integer: &'static str) -> Option<Type> {
-        Some(match self.head(ty) {
-            Type::Open(at) if self.numbers[at] => Type::Int(integer),
+        Some(match self.kept(ty, integer)? {
+            Type::Named(_, inner) => *inner,
+            known => known,
+        })
+    }
+
+    pub(super) fn kept(&self, ty: &Type, integer: &'static str) -> Option<Type> {
+        let inside = |ty: &Type| Some(Box::new(self.kept(ty, integer)?));
+        Some(match self.reach(ty) {
+            Type::Open(at) if self.numbers[*at] => Type::Int(integer),
             Type::Open(_) => return None,
-            Type::Option(inner) => Type::Option(Box::new(self.settled(&inner, integer)?)),
-            Type::List(inner) => Type::List(Box::new(self.settled(&inner, integer)?)),
+            Type::Option(inner) => Type::Option(inside(inner)?),
+            Type::List(inner) => Type::List(inside(inner)?),
+            Type::Named(name, inner) => Type::Named(Rc::clone(name), inside(inner)?),
             Type::Tuple(parts) => Type::Tuple(
                 parts
                     .iter()
-                    .map(|part| self.settled(part, integer))
+                    .map(|part| self.kept(part, integer))
                     .collect::<Option<_>>()?,
             ),
-            known => known,
+            known => known.clone(),
         })
     }
 }
@@ -165,12 +192,14 @@ impl Type {
                 format!("({})", parts.join(" × "))
             }
             Self::Shape(shape) => typed(&shape.name),
+            Self::Named(_, inner) => inner.lean(),
         }
     }
 
     pub(super) fn fits(&self, value: &str, depth: usize) -> Option<String> {
         match self {
             Self::Int(name) if width_of(name).is_some() => Some(format!("({name} {value}).isSome")),
+            Self::Named(_, inner) => inner.fits(value, depth),
             Self::Text(Units::Bytes) => Some(format!(
                 "{value}.all (fun x{depth} => (u8 x{depth}).isSome)"
             )),
@@ -202,7 +231,7 @@ impl Type {
 
     pub(super) fn equal(&self) -> bool {
         match self {
-            Self::Option(inner) | Self::List(inner) => inner.equal(),
+            Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.equal(),
             Self::Tuple(parts) => parts.iter().all(Self::equal),
             Self::Shape(shape) => {
                 shape.equal
@@ -218,7 +247,7 @@ impl Type {
 
     pub(super) fn hidden(&self) -> Option<&str> {
         match self {
-            Self::Option(inner) | Self::List(inner) => inner.hidden(),
+            Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.hidden(),
             Self::Tuple(parts) => parts.iter().find_map(Self::hidden),
             Self::Shape(shape) => shape.hidden.first().map(String::as_str).or_else(|| {
                 let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
@@ -232,6 +261,7 @@ impl Type {
         Some(match self {
             Self::Int(_) => "0".to_string(),
             Self::Bool => "false".to_string(),
+            Self::Named(_, inner) => return inner.zero(),
             Self::List(_) | Self::Text(_) => "[]".to_string(),
             Self::Option(_) => "none".to_string(),
             Self::Shape(shape) if shape.record => {
@@ -247,7 +277,9 @@ impl Type {
         match self {
             Self::Int(name) if !found.contains(name) => found.push(name),
             Self::Text(Units::Bytes) if !found.contains(&"u8") => found.push("u8"),
-            Self::Option(inner) | Self::List(inner) => inner.widths(found),
+            Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => {
+                inner.widths(found);
+            }
             Self::Tuple(parts) => parts.iter().for_each(|part| part.widths(found)),
             Self::Shape(shape) => shape
                 .variants
@@ -267,6 +299,7 @@ impl Type {
             Self::Text(Units::Characters) => "['a', '1']".to_string(),
             Self::Char => format!("'{}'", if number == 0 { 'a' } else { '1' }),
             Self::Bool => (number > 0).to_string(),
+            Self::Named(_, inner) => inner.sample(number, text),
             Self::Option(inner) => format!("some {}", inner.sample(number, text)),
             Self::List(inner) => format!("[{}]", inner.sample(number, text)),
             Self::Tuple(parts) => {

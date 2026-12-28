@@ -203,3 +203,19 @@ function = "Number"
 [[case]]
 file = "errors/code.go"
 function = "Check"
+
+[[case]]
+file = "named/code.go"
+function = "Celsius.Warmer"
+
+[[case]]
+file = "named/code.go"
+function = "IsZero"
+
+[[case]]
+file = "named/code.go"
+function = "Frame.Room"
+
+[[case]]
+file = "named/code.go"
+function = "Fill"

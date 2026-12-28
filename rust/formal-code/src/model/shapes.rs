@@ -107,7 +107,11 @@ impl<'t> Translator<'_, 't> {
             "alias" => form
                 .part("type")
                 .ok_or_else(|| self.unknown(*own))
-                .and_then(|ty| self.ty(ty)),
+                .and_then(|ty| self.ty(ty))
+                .map(|ty| match form.setting("named") {
+                    Some(_) => Type::Named(name.into(), Box::new(ty)),
+                    None => ty,
+                }),
             _ => self.shape(name, *own, form),
         };
         self.frame.scope = scope;
@@ -204,6 +208,22 @@ impl<'t> Translator<'_, 't> {
         for item in form.part("body").map_or_else(Vec::new, Syntax::children) {
             let item = self.syntax.plain(item);
             let form = self.syntax.form(item).ok_or_else(|| self.unknown(item))?;
+            if form.kind == "embedded" {
+                let name = form.part("name").ok_or_else(|| self.unknown(item))?;
+                let own = self.syntax.text(name).to_string();
+                let ty = match form.part("outside") {
+                    Some(_) => None,
+                    None => self.ty(name).ok(),
+                };
+                let pointer = form.part("pointer").is_some();
+                match (ty, hidden.as_deref_mut()) {
+                    (Some(ty), _) if pointer => fields.push((own, Type::Option(Box::new(ty)))),
+                    (Some(ty), _) => fields.push((own, ty)),
+                    (None, Some(hidden)) => hidden.push(own),
+                    (None, None) => return Err(self.unknown(item)),
+                }
+                continue;
+            }
             if form.kind != "field" {
                 self.member(item, form)?;
                 continue;
@@ -310,7 +330,92 @@ impl<'t> Translator<'_, 't> {
         }
         let value = self.value(from)?;
         let value = self.pointed(value);
+        let value = self.promoted(node, value, name)?;
         self.field(node, &value, name)
+    }
+
+    pub(super) fn holds(&self, ty: &Type, name: &str) -> bool {
+        let owner = self.types.name(ty);
+        let field = match self.types.head(ty) {
+            Type::Shape(shape) => {
+                let hidden = shape.hidden.iter().any(|held| held == name);
+                hidden || shape.fields().iter().any(|(held, _)| held == name)
+            }
+            _ => false,
+        };
+        field || !self.owned(owner.as_deref(), name).is_empty()
+    }
+
+    pub(super) fn promoted(&mut self, node: Node<'t>, value: Value, name: &str) -> Outcome<Value> {
+        if self.language.setting("embedded") != Some("promoted") || self.holds(&value.ty, name) {
+            return Ok(value);
+        }
+        let mut level = vec![(Vec::new(), value.ty.clone())];
+        while !level.is_empty() {
+            let mut below = Vec::new();
+            let mut unknown = None;
+            for (path, ty) in &level {
+                let owner = self.types.name(ty);
+                let (known, hidden) = self.embedded(owner.as_deref(), ty);
+                unknown = unknown.or(hidden);
+                below.extend(known.into_iter().map(|(field, ty)| {
+                    let mut path = path.clone();
+                    path.push(field);
+                    (path, ty)
+                }));
+            }
+            let mut found = below.iter().filter(|(_, ty)| self.holds(ty, name));
+            match (found.next(), found.next(), unknown) {
+                (Some((path, _)), None, _) => {
+                    let path = path.clone();
+                    let mut value = value;
+                    for field in path {
+                        value = self.field(node, &value, &field)?;
+                        value = self.pointed(value);
+                    }
+                    return Ok(value);
+                }
+                (Some(_), Some(_), _) => return Err(self.unknown(node)),
+                (None, _, Some(field)) => {
+                    return Err(refusal(
+                        node,
+                        &format!("formal cannot model the type of the field `{field}`"),
+                    ));
+                }
+                (None, _, None) => level = below,
+            }
+        }
+        Ok(value)
+    }
+
+    fn embedded(&self, owner: Option<&str>, ty: &Type) -> (Vec<(String, Type)>, Option<String>) {
+        let Type::Shape(shape) = self.types.head(ty) else {
+            return (Vec::new(), None);
+        };
+        let mut names = Vec::new();
+        for node in owner.map_or_else(Vec::new, |owner| self.syntax.named("record", owner)) {
+            let body = self.syntax.form(node).and_then(|form| form.part("body"));
+            for item in body.map_or_else(Vec::new, Syntax::children) {
+                let form = self.syntax.form(item);
+                let form = form.filter(|form| form.kind == "embedded");
+                names.extend(form.and_then(|form| form.part("name")));
+            }
+        }
+        let names: Vec<&str> = names
+            .into_iter()
+            .map(|name| self.syntax.text(name))
+            .collect();
+        let fields = shape.fields().iter();
+        let known = fields
+            .filter(|(name, _)| names.contains(&name.as_str()))
+            .map(|(name, ty)| match self.types.head(ty) {
+                Type::Option(inner) => (name.clone(), *inner),
+                _ => (name.clone(), ty.clone()),
+            })
+            .collect();
+        let hidden = shape.hidden.iter();
+        let mut hidden = hidden.filter(|name| names.contains(&name.as_str()));
+        (known, hidden.next().cloned())
     }
 
     pub(super) fn pointed(&mut self, value: Value) -> Value {
@@ -443,10 +548,21 @@ impl<'t> Translator<'_, 't> {
         entries: &[Node<'t>],
     ) -> Outcome<Value> {
         let ty = self.known(node, name)?;
-        let Type::Shape(shape) = &ty else {
+        if let (Type::Named(..), Type::List(item)) = (&ty, self.types.head(&ty)) {
+            let mut texts = Vec::new();
+            for (name, value) in self.entries(entries)? {
+                if name.is_some() {
+                    return Err(self.unknown(node));
+                }
+                self.same(node, &value.ty, &item)?;
+                texts.push(value.text);
+            }
+            let text = format!("[{}]", texts.join(", "));
+            return Ok(Value { text, ty });
+        }
+        let Type::Shape(shape) = self.types.head(&ty) else {
             return Err(self.unknown(node));
         };
-        let shape = Rc::clone(shape);
         let fields = match variant {
             Some(variant) => shape.variant(variant).map(|held| held.fields.as_slice()),
             None => shape.record.then(|| shape.fields()),
@@ -467,6 +583,7 @@ impl<'t> Translator<'_, 't> {
             let Some(at) = at.filter(|at| given.get(*at).is_some_and(Option::is_none)) else {
                 return Err(self.unknown(node));
             };
+            let value = self.coerced(value, &fields[at].1);
             self.same(node, &value.ty, &fields[at].1)?;
             given[at] = Some(value);
         }

@@ -131,7 +131,7 @@ impl<'t> Translator<'_, 't> {
             }
             "bound" => {
                 let ty = self.cast_type(part("type")?)?;
-                let Type::Int(name) = ty else {
+                let Type::Int(name) = self.types.head(&ty) else {
                     return Err(self.unknown(node));
                 };
                 let width = width_of(name).ok_or_else(|| self.unknown(node))?;
@@ -623,7 +623,8 @@ impl<'t> Translator<'_, 't> {
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let value = self.value(receiver)?;
-        let Some(kind) = self.kind_of(&value) else {
+        let named = self.types.name(&value.ty).is_some();
+        let Some(kind) = self.kind_of(&value).filter(|_| !named) else {
             self.frame.lines.truncate(lines);
             self.fresh = fresh;
             return Ok(None);
@@ -651,6 +652,52 @@ impl<'t> Translator<'_, 't> {
         self.syntax.language.library.contains_key(key)
     }
 
+    fn receiver(
+        &mut self,
+        node: Node<'t>,
+        receiver: Node<'t>,
+        name: &str,
+    ) -> Outcome<(String, Option<Value>)> {
+        let (lines, fresh) = (self.frame.lines.len(), self.fresh);
+        let value = self.value(receiver)?;
+        let held = match self.types.head(&value.ty) {
+            Type::Option(item) if self.pointers() => *item,
+            _ => value.ty.clone(),
+        };
+        let (ty, own) = if self.holds(&held, name) {
+            self.frame.lines.truncate(lines);
+            self.fresh = fresh;
+            (held, None)
+        } else {
+            let value = self.pointed(value);
+            let own = self.promoted(node, value, name)?;
+            (own.ty.clone(), Some(own))
+        };
+        let owner = self.types.name(&ty).ok_or_else(|| self.unknown(node))?;
+        Ok((owner, own))
+    }
+
+    fn of_type(&mut self, node: Node<'t>, name: &str, arguments: &[Node<'t>]) -> Outcome<Value> {
+        let ty = self.known(node, name)?;
+        let head = self.types.head(&ty);
+        let named = matches!(ty, Type::Named(..));
+        match (&head, arguments) {
+            (Type::Int(_), [value]) => {
+                let value = self.value(*value)?;
+                self.integer(node, &value)?;
+                let text = format!("({}.wrap {})", self.width(&head), value.text);
+                Ok(Value { text, ty })
+            }
+            (_, [value]) if named => {
+                let value = self.value(*value)?;
+                self.same(node, &value.ty, &ty)?;
+                Ok(Value { ty, ..value })
+            }
+            (Type::Shape(_), _) => self.build(node, name, None, arguments),
+            _ => Err(self.unknown(node)),
+        }
+    }
+
     fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
@@ -660,6 +707,7 @@ impl<'t> Translator<'_, 't> {
         if let Some(value) = self.called(node, form, name, &arguments)? {
             return Ok(value);
         }
+        let mut own = None;
         let owner = if let Some(ty) = form.part("type") {
             let text = self.syntax.text(ty);
             let ty = self.known(ty, text)?;
@@ -673,28 +721,18 @@ impl<'t> Translator<'_, 't> {
             }
             Some(ty.lean())
         } else if let Some(receiver) = form.part("receiver") {
-            let value = self.value(receiver)?;
-            arguments.insert(0, receiver);
-            match self.types.head(&value.ty) {
-                ty @ Type::Shape(_) => Some(ty.lean()),
-                Type::Option(item) if self.pointers() => Some(self.types.head(&item).lean()),
-                _ => return Err(self.unknown(node)),
+            let (owner, value) = self.receiver(node, receiver, name)?;
+            if value.is_none() {
+                arguments.insert(0, receiver);
             }
+            own = value;
+            Some(owner)
         } else {
             if self.find(name).is_some() || self.frame.locals.contains(&name) {
                 return Err(self.unknown(node));
             }
             if self.functions(name).is_empty() && self.declares(name) {
-                return match (self.known(node, name)?, arguments.as_slice()) {
-                    (Type::Shape(_), _) => self.build(node, name, None, &arguments),
-                    (ty @ Type::Int(_), [value]) => {
-                        let value = self.value(*value)?;
-                        self.integer(node, &value)?;
-                        let text = format!("({}.wrap {})", self.width(&ty), value.text);
-                        Ok(Value { text, ty })
-                    }
-                    _ => Err(self.unknown(node)),
-                };
+                return self.of_type(node, name, &arguments);
             }
             None
         };
@@ -706,6 +744,9 @@ impl<'t> Translator<'_, 't> {
             ));
         };
         let mut values = self.values(&arguments)?;
+        if let Some(own) = own {
+            values.insert(0, own);
+        }
         let lean = self.whole(*function, name).replace('.', "_");
         if !self.done.iter().any(|(held, _, _)| *held == lean) {
             self.function(name, *function)?;
@@ -720,7 +761,7 @@ impl<'t> Translator<'_, 't> {
         }
         if form.part("receiver").is_some() && self.pointers() {
             let own = values.remove(0);
-            let wanted = matches!(parameters[0], Type::Option(_));
+            let wanted = matches!(self.types.head(&parameters[0]), Type::Option(_));
             let held = matches!(self.types.head(&own.ty), Type::Option(_));
             let own = match (held, wanted) {
                 (true, false) => self.pointed(own),

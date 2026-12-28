@@ -265,7 +265,7 @@ impl<'t> Translator<'_, 't> {
         self.open.pop();
         let settle = |types: &Types, at: Node<'t>, what: &str, ty: &Type, integer| {
             types
-                .settled(ty, integer)
+                .kept(ty, integer)
                 .ok_or_else(|| refusal(at, &format!("formal cannot tell the type of {what}")))
         };
         let mut settled = Vec::new();
