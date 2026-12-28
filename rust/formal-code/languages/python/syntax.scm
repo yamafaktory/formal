@@ -14,7 +14,7 @@
 ((type (none)) @type (#set! is "unit"))
 ((type (generic_type (identifier) @_name (type_parameter . (_) @list_type.item .))) @list_type (#any-of? @_name "list" "List" "Sequence"))
 
-(expression_statement (string)) @skip
+(expression_statement (string) @_seen) @skip
 (pass_statement) @skip
 (expression_statement (_) @group.value) @group
 (block) @block
@@ -30,7 +30,7 @@
 ((call function: (identifier) @range.builtin arguments: (argument_list . (_) @range.from . (_) @range.to .)) @range (#eq? @range.builtin "range"))
 (break_statement) @break
 (continue_statement) @continue
-(raise_statement) @stop
+(raise_statement (_)* @_seen) @stop
 
 (parenthesized_expression (_) @group.value) @group
 (unary_operator operator: "-" argument: (_) @negate.value) @negate

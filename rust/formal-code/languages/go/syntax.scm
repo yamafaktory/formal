@@ -46,7 +46,7 @@
 ((for_statement (range_clause left: (expression_list . (identifier) @_index . (identifier) @each.name .) right: (_) @each.value) body: (_) @each.body) @each (#eq? @_index "_"))
 (break_statement . "break" .) @break
 (continue_statement . "continue" .) @continue
-((expression_statement (call_expression function: (identifier) @stop.builtin)) @stop (#eq? @stop.builtin "panic"))
+((expression_statement (call_expression function: (identifier) @stop.builtin arguments: (_) @_seen)) @stop (#eq? @stop.builtin "panic"))
 (expression_statement (_) @discard.value) @discard
 
 (parenthesized_expression (_) @group.value) @group
@@ -59,7 +59,8 @@
 (true) @true
 (false) @false
 ((call_expression function: (identifier) @length.builtin arguments: (argument_list . (_) @length.value .)) @length (#eq? @length.builtin "len"))
-((call_expression function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "min") (#set! operator "min"))
-((call_expression function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "max") (#set! operator "max"))
+((call_expression function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "min") (#set! operator "min") (#set! since "1.21"))
+((call_expression function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "max") (#set! operator "max") (#set! since "1.21"))
 ((call_expression function: (identifier) @cast.type arguments: (argument_list . (_) @cast.value .)) @cast (#any-of? @cast.type "int" "int8" "int16" "int32" "int64" "uint" "uint8" "uint16" "uint32" "uint64" "byte" "rune"))
 (call_expression function: (identifier) @call.name arguments: (_) @call.arguments) @call
+((for_statement (range_clause left: (expression_list . (identifier) @each.name .) right: (int_literal) @each.to) body: (_) @each.body) @each (#set! since "1.22"))

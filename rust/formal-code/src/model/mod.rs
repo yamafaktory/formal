@@ -1,20 +1,19 @@
 //! A Lean model of one function, from its source.
 
-use std::{
-    fmt,
-    sync::OnceLock,
-};
+use std::fmt;
 
-use tree_sitter::{
-    Parser,
-    Query,
-};
+use tree_sitter::Parser;
 
+mod language;
 mod lean;
 mod syntax;
 mod translate;
 mod types;
 
+use language::{
+    FILES,
+    load,
+};
 use syntax::Syntax;
 use translate::Translator;
 
@@ -23,12 +22,6 @@ use crate::{
     bare,
     grammar,
 };
-
-const QUERIES: [(&str, &str); 3] = [
-    ("go", include_str!("../../queries/model/go.scm")),
-    ("python", include_str!("../../queries/model/python.scm")),
-    ("rust", include_str!("../../queries/model/rust.scm")),
-];
 
 /// Why formal wrote no model of a function.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -51,45 +44,47 @@ impl fmt::Display for Refusal {
 /// The languages formal can write a model from.
 #[must_use]
 pub fn modelled() -> Vec<&'static str> {
-    QUERIES.iter().map(|(name, _)| *name).collect()
+    FILES.iter().map(|files| files.name).collect()
 }
 
-/// The text of a Lean spec that models the function `name` of `source`, the text of `file`.
+/// The text of a Lean spec that models the function `name` of `source`, the text of `file`, as
+/// `version` of its language reads it, or the newest one that formal knows.
 ///
 /// # Errors
 ///
 /// A [`Refusal`] when formal cannot translate the function exactly.
-pub fn model(file: &str, source: &str, name: &str) -> Result<String, Refusal> {
+pub fn model(
+    file: &str,
+    source: &str,
+    name: &str,
+    version: Option<&str>,
+) -> Result<String, Refusal> {
     let refuse = |what: String| Refusal { line: None, what };
-    let index = grammar(file)
-        .filter(|index| position(*index).is_some())
+    let (grammar, loaded) = grammar(file)
+        .and_then(|index| Some((&GRAMMARS[index], load(index)?)))
         .ok_or_else(|| {
             refuse(format!(
                 "formal writes a model from {}, and {file} is none of them",
                 modelled().join(", ")
             ))
         })?;
+    let language = &loaded.language;
+    let age = match version {
+        Some(version) => language.age(version).ok_or_else(|| {
+            refuse(format!(
+                "formal knows {} {}, and not {version}",
+                grammar.name,
+                language.versions.join(", ")
+            ))
+        })?,
+        None => language.versions.len() - 1,
+    };
     let mut parser = Parser::new();
     let tree = parser
-        .set_language(&(GRAMMARS[index].language)())
+        .set_language(&(grammar.language)())
         .ok()
         .and_then(|()| parser.parse(source, None))
         .ok_or_else(|| refuse(format!("formal could not parse {file}")))?;
-    let syntax = Syntax::read(&tree, query(index), source);
+    let syntax = Syntax::read(&tree, &loaded.query, language, age, source);
     Translator::new(&syntax)?.spec(file, bare(name))
-}
-
-fn position(index: usize) -> Option<usize> {
-    QUERIES
-        .iter()
-        .position(|(name, _)| *name == GRAMMARS[index].name)
-}
-
-fn query(index: usize) -> &'static Query {
-    static COMPILED: [OnceLock<Query>; QUERIES.len()] = [const { OnceLock::new() }; QUERIES.len()];
-    let at = position(index).expect("the caller checked that the language has a query");
-    COMPILED[at].get_or_init(|| {
-        Query::new(&(GRAMMARS[index].language)(), QUERIES[at].1)
-            .unwrap_or_else(|error| panic!("queries/model/{}.scm: {error}", QUERIES[at].0))
-    })
 }

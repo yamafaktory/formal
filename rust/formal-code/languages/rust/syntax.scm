@@ -5,10 +5,12 @@
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
   (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "&&" "and") (#set! "||" "or") (#set! "!" "not"))
 
-(function_item !type_parameters name: (_) @function.name parameters: (_) @function.parameters
+(function_item (visibility_modifier)? @_seen !type_parameters name: (_) @function.name parameters: (_) @function.parameters
   return_type: (_)? @function.result body: (_) @function.body) @function
-(parameter pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter
-(const_item name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
+((function_item (visibility_modifier)? @_seen (function_modifiers) @_words !type_parameters name: (_) @function.name parameters: (_) @function.parameters
+  return_type: (_)? @function.result body: (_) @function.body) @function (#eq? @_words "const"))
+(parameter (mutable_specifier)? @_seen pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter
+(const_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
 
 ((primitive_type) @type (#any-of? @type "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "bool"))
 ((unit_type) @type (#set! is "unit"))
@@ -23,7 +25,7 @@
 (expression_statement (_) @group.value) @group
 (empty_statement) @skip
 (block) @block
-(let_declaration pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
+(let_declaration (mutable_specifier)? @_seen pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
 (assignment_expression left: (identifier) @assign.name right: (_) @assign.value) @assign
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
 (if_expression condition: (_) @if.condition consequence: (_) @if.then alternative: (else_clause (_) @if.else)? ) @if
@@ -33,7 +35,7 @@
 (range_expression . (_) @range.from ".." . (_) @range.to .) @range
 (break_expression . "break" .) @break
 (continue_expression . "continue" .) @continue
-((macro_invocation macro: (_) @_name) @stop (#any-of? @_name "panic" "unreachable" "unimplemented" "todo"))
+((macro_invocation macro: (_) @_name (token_tree) @_seen) @stop (#any-of? @_name "panic" "unreachable" "unimplemented" "todo"))
 
 (parenthesized_expression (_) @group.value) @group
 (reference_expression (mutable_specifier)) @unknown
@@ -56,7 +58,7 @@
 
 ((call_expression function: (field_expression value: (_) @length.value field: (_) @_name) arguments: (arguments . "(" . ")" .)) @length (#eq? @_name "len"))
 ((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .)) @group (#any-of? @_name "iter" "copied" "clone"))
-((call_expression function: (field_expression value: (_) @unwrap.value field: (_) @_name)) @unwrap (#any-of? @_name "unwrap" "expect"))
+((call_expression function: (field_expression value: (_) @unwrap.value field: (_) @_name) arguments: (_) @_seen) @unwrap (#any-of? @_name "unwrap" "expect"))
 ((call_expression function: (field_expression value: (_) @absolute.value field: (_) @_name) arguments: (arguments . "(" . ")" .)) @absolute (#eq? @_name "abs"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "min") (#set! operator "min"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "max") (#set! operator "max"))

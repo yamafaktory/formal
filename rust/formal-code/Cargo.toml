@@ -9,6 +9,8 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+serde = { workspace = true }
+toml = { workspace = true }
 streaming-iterator = "0.1.9"
 tree-sitter = "0.26.3"
 tree-sitter-c = "0.24.2"
@@ -37,7 +39,6 @@ tree-sitter-zig = "1.1.2"
 
 [dev-dependencies]
 serde = { workspace = true }
-toml = { workspace = true }
 
 [lints]
 workspace = true

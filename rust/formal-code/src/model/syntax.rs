@@ -10,6 +10,8 @@ use tree_sitter::{
     Tree,
 };
 
+use super::language::Language;
+
 pub(super) struct Form<'t> {
     pub(super) kind: &'static str,
     parts: Vec<(&'static str, Node<'t>)>,
@@ -39,12 +41,19 @@ impl<'t> Form<'t> {
 
 pub(super) struct Syntax<'t> {
     forms: HashMap<usize, Form<'t>>,
+    language: &'t Language,
     source: &'t str,
     pub(super) root: Node<'t>,
 }
 
 impl<'t> Syntax<'t> {
-    pub(super) fn read(tree: &'t Tree, query: &'static Query, source: &'t str) -> Self {
+    pub(super) fn read(
+        tree: &'t Tree,
+        query: &'static Query,
+        language: &'t Language,
+        age: usize,
+        source: &'t str,
+    ) -> Self {
         let names = query.capture_names();
         let mut forms: HashMap<usize, Form<'t>> = HashMap::new();
         let mut cursor = QueryCursor::new();
@@ -52,8 +61,12 @@ impl<'t> Syntax<'t> {
         while let Some(found) = matches.next() {
             let mut whole = None;
             let mut parts = Vec::new();
+            let mut seen = Vec::new();
             for capture in found.captures {
                 let name = names[capture.index as usize];
+                if name.contains('.') || name.starts_with('_') {
+                    seen.push(capture.node);
+                }
                 if let Some((_, part)) = name.split_once('.') {
                     parts.push((part, capture.node));
                 } else if !name.starts_with('_') {
@@ -71,6 +84,14 @@ impl<'t> Syntax<'t> {
                     .collect(),
                 pattern: found.pattern_index,
             };
+            let bound = |key: &str| form.setting(key).and_then(|version| language.age(version));
+            let current = bound("since").is_none_or(|first| first <= age)
+                && bound("until").is_none_or(|last| age < last);
+            let whole =
+                matches!(kind, "language") || (kind == "block" || !strange(node, &seen, language));
+            if !current || !whole {
+                continue;
+            }
             let better = forms.get(&node.id()).is_none_or(|held| {
                 (form.pattern, held.parts.len()) < (held.pattern, form.parts.len())
             });
@@ -80,6 +101,7 @@ impl<'t> Syntax<'t> {
         }
         Self {
             forms,
+            language,
             source,
             root: tree.root_node(),
         }
@@ -87,6 +109,14 @@ impl<'t> Syntax<'t> {
 
     pub(super) fn form(&self, node: Node<'t>) -> Option<&Form<'t>> {
         self.forms.get(&node.id())
+    }
+
+    pub(super) fn reason(&self, node: Node<'t>) -> Option<&str> {
+        let mut cursor = node.walk();
+        self.language.reason(node.kind()).or_else(|| {
+            node.children(&mut cursor)
+                .find_map(|child| self.language.reason(child.kind()))
+        })
     }
 
     pub(super) fn text(&self, node: Node<'t>) -> &'t str {
@@ -119,4 +149,22 @@ impl<'t> Syntax<'t> {
             self.within(child, visit);
         }
     }
+}
+
+fn strange(node: Node<'_>, seen: &[Node<'_>], language: &Language) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|child| {
+        if child.is_extra() || seen.contains(&child) {
+            return false;
+        }
+        if !child.is_named() {
+            let kind = child.kind();
+            return kind.starts_with(|letter: char| letter.is_alphabetic() || letter == '_')
+                && !language.words.iter().any(|word| word == kind);
+        }
+        let holds = |held: &Node<'_>| {
+            child.start_byte() <= held.start_byte() && held.end_byte() <= child.end_byte()
+        };
+        !seen.iter().any(holds) || strange(child, seen, language)
+    })
 }

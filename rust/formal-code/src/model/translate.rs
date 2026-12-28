@@ -151,7 +151,14 @@ impl<'s, 't> Translator<'s, 't> {
         let first = text.lines().next().unwrap_or_default();
         let short: String = first.chars().take(60).collect();
         let more = if short.len() < text.len() { "…" } else { "" };
-        refusal(node, &format!("formal cannot translate `{short}{more}`"))
+        let why = self
+            .syntax
+            .reason(node)
+            .map_or_else(String::new, |why| format!(": {why}"));
+        refusal(
+            node,
+            &format!("formal cannot translate `{short}{more}`{why}"),
+        )
     }
 
     fn signature(&mut self, node: Node<'t>) -> Outcome<Signature<'t>> {
@@ -185,6 +192,9 @@ impl<'s, 't> Translator<'s, 't> {
                 node,
                 &format!("`{name}` calls itself, and formal cannot show that it ends"),
             ));
+        }
+        if node.has_error() {
+            return Err(refusal(node, &format!("formal cannot parse `{name}`")));
         }
         let signature = self.signature(node)?;
         let changed = self.changes(signature.body, &signature.parameters);

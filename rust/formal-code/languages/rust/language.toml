@@ -1,0 +1,12 @@
+versions = ["2015", "2018", "2021", "2024"]
+words = ["_", "break", "const", "continue", "else", "false", "fn", "for", "if", "in", "let", "mut", "pub", "return", "static", "true"]
+outside = ["as", "attribute", "attribute_item", "block_comment", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "mod", "mod_item", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use", "use_as_clause", "use_declaration", "use_list", "use_wildcard", "visibility_modifier"]
+later = []
+
+[refused]
+"code that runs at the same time or later" = ["async", "async_block", "await", "await_expression", "gen", "gen_block", "yield", "yield_expression"]
+"memory outside the rules of the language" = ["pointer_type", "raw", "ref_pattern", "union", "union_item", "unsafe", "unsafe_block"]
+"code of another language" = ["extern", "extern_crate_declaration", "extern_modifier", "foreign_mod_item", "variadic_parameter"]
+"macros, which formal cannot expand" = ["block", "expr", "expr_2021", "fragment_specifier", "ident", "item", "lifetime", "literal", "macro_definition", "macro_rule", "macro_rules!", "meta", "metavariable", "pat", "pat_param", "path", "stmt", "token_binding_pattern", "token_repetition", "token_repetition_pattern", "token_tree", "token_tree_pattern", "tt", "ty", "vis"]
+"a value whose type is only known when the program runs" = ["abstract_type", "dyn", "dynamic_type"]
+"a loop with no bound that formal can see" = ["loop", "loop_expression", "while", "while_expression"]
