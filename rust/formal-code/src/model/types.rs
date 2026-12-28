@@ -35,6 +35,7 @@ pub(super) enum Type {
     Shape(Rc<Shape>),
     Named(Rc<str>, Box<Type>),
     Opaque(&'static str),
+    Function(usize),
     Open(usize),
 }
 
@@ -191,7 +192,9 @@ impl Type {
             Self::Char => "Char".to_string(),
             Self::Text(Units::Bytes) => "(List Int)".to_string(),
             Self::Text(Units::Characters) => "(List Char)".to_string(),
-            Self::Unit | Self::Never | Self::Opaque(_) | Self::Open(_) => "Unit".to_string(),
+            Self::Unit | Self::Never | Self::Opaque(_) | Self::Function(_) | Self::Open(_) => {
+                "Unit".to_string()
+            }
             Self::Option(inner) => format!("(Option {})", inner.lean()),
             Self::Result(good, bad) => format!("(Lang.Result {} {})", good.lean(), bad.lean()),
             Self::List(inner) | Self::Array(inner, _) => format!("(List {})", inner.lean()),
@@ -289,7 +292,7 @@ impl Type {
                         .flat_map(|variant| &variant.fields)
                         .all(|(_, ty)| ty.equal())
             }
-            Self::Opaque(_) => false,
+            Self::Opaque(_) | Self::Function(_) => false,
             _ => true,
         }
     }

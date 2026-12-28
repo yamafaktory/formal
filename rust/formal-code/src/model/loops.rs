@@ -88,8 +88,8 @@ impl<'t> Translator<'_, 't> {
             [] => unit(),
             entries => self.applied(node, key, entries, &values, arguments)?,
         };
-        let change = std::slice::from_ref(change);
-        let changed = self.applied(node, key, change, &values, arguments)?;
+        let change: Vec<String> = change.split(" | ").map(str::to_string).collect();
+        let changed = self.applied(node, key, &change, &values, arguments)?;
         self.same(node, &changed.ty, &place.value.ty)?;
         let answer = if answer.ty == Type::Unit || answer.text == WRITTEN {
             answer

@@ -6,6 +6,7 @@ use tree_sitter::Node;
 
 use super::{
     closures::Taken,
+    helpers::defined,
     syntax::Form,
     translate::{
         Outcome,
@@ -584,6 +585,12 @@ impl<'t> Translator<'_, 't> {
                 "same" => texts.join(" "),
                 "wrote" => WRITTEN.to_string(),
                 "empty" => "[]".to_string(),
+                _ if stopping && !defined(&format!("{helper}OrStop")) => {
+                    return Err(refusal(
+                        node,
+                        "formal cannot tell when this function in place would stop the program",
+                    ));
+                }
                 _ if stopping => format!("(Lang.{helper}OrStop {})", texts.join(" ")),
                 _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
                 _ => format!("(Lang.{helper} {})", texts.join(" ")),

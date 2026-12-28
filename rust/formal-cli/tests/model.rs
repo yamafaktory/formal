@@ -63,6 +63,9 @@ mod loops;
 #[path = "../../../tests/fixtures/model/outcomes/code.rs"]
 mod outcomes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/passed/code.rs"]
+mod passed;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/patterns/code.rs"]
 mod patterns;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -363,6 +366,7 @@ fn over(function: &str, x: &Value) -> Option<Value> {
         "letters" => Some(|a, b| json!(phrases::letters(a, b))),
         "label" => return Some(json!(phrases::label(words(&x[0]), whole(&x[1])))),
         "balanced" => return Some(json!(loops::balanced(words(x)))),
+        "parted" => return Some(json!(passed::parted(words(x)))),
         "runs" => return Some(json!(loops::runs(words(x)))),
         "gcd" => return Some(json!(loops::gcd(fitted(&x[0]), fitted(&x[1])))),
         "digits" => return Some(json!(loops::digits(fitted(&x[0]), fitted(&x[1])))),
@@ -378,6 +382,8 @@ fn over(function: &str, x: &Value) -> Option<Value> {
         "located" => |xs, k| json!(closures::located(xs, k)),
         "signs" => |xs, k| json!(closures::signs(xs, k)),
         "trail" => |xs, k| json!(closures::trail(xs, k)),
+        "mapped" => |xs, k| json!(passed::mapped(xs, k)),
+        "paired" => |xs, k| json!(passed::paired(xs, k)),
         "edited" => |xs, k| json!(loops::edited(xs, k)),
         "total" => |xs, k| json!(closures::total(xs, k)),
         _ => return None,
@@ -604,5 +610,5 @@ macro_rules! folders {
 
 folders!(
     basics, bits, bounds, changes, closures, errors, inner, lists, loops, named, patterns, phrases,
-    outcomes, pointers, printed, readings, structures, text
+    outcomes, passed, pointers, printed, readings, structures, text
 );

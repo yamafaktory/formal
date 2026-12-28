@@ -66,6 +66,9 @@ impl<'t> Translator<'_, 't> {
                 if matches!(form.kind, "each" | "bind") {
                     let names = form.part("name").into_iter().chain(form.part("index"));
                     found.extend(names.map(|name| self.syntax.text(name)));
+                    if let Some(pattern) = form.part("pattern") {
+                        self.leaves(pattern, &mut found);
+                    }
                 }
             });
         }

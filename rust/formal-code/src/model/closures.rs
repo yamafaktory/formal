@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    lean::escaped,
     loops::FOREVER,
     syntax::{
         Form,
@@ -37,7 +38,122 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn is_closure(&self, node: Node<'t>) -> bool {
         let node = self.syntax.plain(node);
         let form = self.syntax.form(node);
-        form.is_some_and(|form| form.kind == "closure") || self.known_function(node).is_some()
+        form.is_some_and(|form| form.kind == "closure")
+            || self.known_function(node).is_some()
+            || self.held_closure(node).is_some()
+            || self.own_function(node).is_some()
+    }
+
+    fn held_closure(&self, node: Node<'t>) -> Option<usize> {
+        let form = self.syntax.form(node).filter(|form| form.kind == "name");
+        match form.and_then(|_| self.find(self.syntax.text(node)))?.ty {
+            Type::Function(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    fn own_function(&self, node: Node<'t>) -> Option<(&'t str, Node<'t>)> {
+        self.syntax
+            .form(node)
+            .filter(|form| form.kind == "name" && self.syntax.has_modules())?;
+        let name = self.syntax.text(node);
+        if self.find(name).is_some() || self.frame.locals.contains(&name) {
+            return None;
+        }
+        match self.functions(name).as_slice() {
+            [only] => Some((name, *only)),
+            _ => None,
+        }
+    }
+
+    fn own_closure(
+        &mut self,
+        node: Node<'t>,
+        (name, function): (&'t str, Node<'t>),
+        takes: &[Type],
+        gives: &Type,
+    ) -> Outcome<Closure> {
+        let done = self.translated(node, name, function)?;
+        if !done.lent.is_empty() || !done.longer.is_empty() || done.parameters.len() != takes.len()
+        {
+            return Err(self.unknown(node));
+        }
+        let mut names = Vec::new();
+        let mut heads = Vec::new();
+        for (wanted, ty) in done.parameters.iter().zip(takes) {
+            self.same(node, ty, wanted)?;
+            let name = self.fresh();
+            heads.push(format!("({name} : {})", self.lean_type(ty)));
+            names.push(name);
+        }
+        self.same(node, &done.gives(), gives)?;
+        if heads.is_empty() {
+            heads.push("(_ : Unit)".to_string());
+        }
+        Ok(Closure {
+            text: format!(
+                "(fun {} => {} ({}))",
+                heads.join(" "),
+                escaped(&done.name),
+                names.join(", ")
+            ),
+            stops: true,
+        })
+    }
+
+    pub(super) fn name_closure(
+        &mut self,
+        node: Node<'t>,
+        name: &'t str,
+        value: Node<'t>,
+    ) -> Outcome<()> {
+        if self.frame.changed.contains(&name) {
+            return Err(self.unknown(node));
+        }
+        self.closures.push((value, self.frame.scope.clone()));
+        self.frame.scope.push(Held {
+            name,
+            ty: Type::Function(self.closures.len() - 1),
+            text: "()".to_string(),
+            fixed: true,
+        });
+        Ok(())
+    }
+
+    fn closure_at(&mut self, at: usize, takes: &[Type], gives: &Type) -> Outcome<Closure> {
+        let (node, scope) = self.closures[at].clone();
+        let own = std::mem::replace(&mut self.frame.scope, scope);
+        let made = self.closure(node, takes, gives);
+        self.frame.scope = own;
+        made
+    }
+
+    pub(super) fn run_closure(
+        &mut self,
+        node: Node<'t>,
+        at: usize,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Value> {
+        let values = self.values(arguments)?;
+        let values: Vec<Value> = values.into_iter().map(|value| self.held(value)).collect();
+        let takes: Vec<Type> = values.iter().map(|value| value.ty.clone()).collect();
+        let gives = self.types.open();
+        let made = self.closure_at(at, &takes, &gives)?;
+        if self.types.settled(&gives, self.integer).is_none() {
+            return Err(self.unknown(node));
+        }
+        let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
+        let texts = if texts.is_empty() {
+            "()".to_string()
+        } else {
+            texts.join(" ")
+        };
+        let text = format!("({} {texts})", made.text);
+        Ok(if made.stops {
+            self.bind(&text, gives)
+        } else {
+            Value { text, ty: gives }
+        })
     }
 
     fn known_function(&self, node: Node<'t>) -> Option<String> {
@@ -51,12 +167,10 @@ impl<'t> Translator<'_, 't> {
             "str" | "String" => "text",
             other => other,
         };
-        let key = format!("{kind}.{name}");
-        self.syntax
-            .language
-            .library
-            .contains_key(&key)
-            .then_some(key)
+        let held = &self.syntax.language.library;
+        [format!("{ty}::{name}"), format!("{kind}.{name}")]
+            .into_iter()
+            .find(|key| held.contains_key(key))
     }
 
     fn known_closure(
@@ -67,7 +181,16 @@ impl<'t> Translator<'_, 't> {
         gives: &Type,
     ) -> Outcome<Closure> {
         let [ty] = takes else {
-            return Err(self.unknown(node));
+            if !takes.is_empty() {
+                return Err(self.unknown(node));
+            }
+            let answer = self.library(node, key, &[], &[])?;
+            let answer = answer.ok_or_else(|| self.unknown(node))?;
+            self.same(node, &answer.ty, gives)?;
+            return Ok(Closure {
+                text: format!("(fun (_ : Unit) => {})", answer.text),
+                stops: false,
+            });
         };
         let name = self.fresh();
         let value = Value {
@@ -134,6 +257,12 @@ impl<'t> Translator<'_, 't> {
         let node = self.syntax.plain(node);
         if let Some(key) = self.known_function(node) {
             return self.known_closure(node, &key, takes, gives);
+        }
+        if let Some(at) = self.held_closure(node) {
+            return self.closure_at(at, takes, gives);
+        }
+        if let Some(own) = self.own_function(node) {
+            return self.own_closure(node, own, takes, gives);
         }
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
@@ -248,8 +377,11 @@ impl<'t> Translator<'_, 't> {
                     });
                     let name = form.part("name").map(|name| self.syntax.text(name));
                     let is = |held: &[String]| held.iter().any(|held| Some(held.as_str()) == name);
-                    if !inside || is(&lazy.whole) {
-                        return inside;
+                    if !inside {
+                        return is(&lazy.drains);
+                    }
+                    if is(&lazy.whole) {
+                        return true;
                     }
                     if !is(&lazy.later) {
                         return false;

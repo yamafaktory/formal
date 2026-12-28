@@ -75,9 +75,11 @@ pub(super) struct Translator<'s, 't> {
     pub(super) texts: Vec<String>,
     pub(super) definitions: Vec<Definition>,
     pub(super) generics: Vec<(&'t str, Type)>,
+    pub(super) closures: Vec<(Node<'t>, Vec<Held<'t>>)>,
     pub(super) frame: Frame<'t>,
 }
 
+#[derive(Clone)]
 pub(super) struct Held<'t> {
     pub(super) name: &'t str,
     pub(super) ty: Type,
@@ -143,6 +145,7 @@ impl<'s, 't> Translator<'s, 't> {
             texts: Vec::new(),
             definitions: Vec::new(),
             generics: Vec::new(),
+            closures: Vec::new(),
             frame: Frame::new(Vec::new(), Type::Unit),
         })
     }

@@ -1154,10 +1154,6 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
             "fn f(v: &[i64]) -> usize { v.iter().map(async |n| *n).count() }",
             "cannot translate",
         ),
-        (
-            "fn f(v: &[i64]) -> bool { let t = |n: &i64| *n > 3; v.iter().any(t) }",
-            "cannot translate",
-        ),
     ] {
         let refused = refusal("a.rs", source, "f");
         assert!(refused.contains(why), "{source}\n{refused}");
@@ -1170,6 +1166,10 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
         (
             "fn f(v: &[i64]) -> bool { v.iter().any(|n| n + 1 > 3) }",
             "Lang.anyOfOrStop",
+        ),
+        (
+            "fn f(v: &[i64]) -> bool { let t = |n: &i64| *n > 3; v.iter().any(t) }",
+            "=> (decide (v'1 > 3))",
         ),
         (
             "fn f(v: &[i64], n: i64) -> usize { v.iter().filter(|n| **n > 1).count() }",
@@ -1481,4 +1481,55 @@ fn a_macro_that_formal_rewrites_keeps_its_meaning_and_its_lines() {
     let source = "fn f(n: i64, m: i64) -> bool { matches!((n, m), (1, k) | (k, 2) if k > n) }";
     let written = model("a.rs", source, "f", None).unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(written.matches("let k : Int").count(), 4, "{written}");
+}
+
+#[test]
+fn a_closure_with_a_name_keeps_what_it_held_when_it_was_written() {
+    for (source, why) in [
+        (
+            "fn f(n: i64) -> i64 { let g = |m| m + n; let h = g; h(1) }",
+            "cannot translate",
+        ),
+        (
+            "fn f(n: i64) -> i64 { let mut c = 0; let mut g = |m: i64| { c += m; c }; g(n) }",
+            "around it",
+        ),
+        (
+            "fn g(n: i64) -> i64 { n }\nfn f(v: &[i64]) -> i64 { let w = v.iter().copied().map(g); 3 }",
+            "for which items",
+        ),
+        (
+            "fn g(n: &mut i64) { *n = 1; }\nfn f(v: &mut [i64]) { v.iter_mut().for_each(g) }",
+            "",
+        ),
+        (
+            "fn f(v: &[(i64, i64)]) -> i64 { for (mut a, b) in v.iter().copied() { a += b; } 3 }",
+            "cannot translate",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        (
+            "fn f(n: i64) -> bool { let k = n; let g = |m: i64| m > k; let k = 7; g(k) }",
+            "> k))) k'",
+        ),
+        (
+            "fn g(n: i64) -> i64 { n }\nfn f(n: i64) -> bool { { let g = |m: i64| m > n; g(1); } g(n) == 1 }",
+            "g (n)",
+        ),
+        (
+            "fn f(o: Option<i64>, v: &[i64]) -> Vec<i64> { o.into_iter().chain(v.iter().copied()).collect() }",
+            "Option.toList o",
+        ),
+        (
+            "fn f(o: Option<i64>) -> Option<i64> { o.iter().map(|n| *n).next() }",
+            "List.head?",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
 }

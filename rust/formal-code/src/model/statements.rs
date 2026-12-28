@@ -142,6 +142,14 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn declare(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
+        if let (Some(name), Some(value)) = (form.part("name"), form.part("value"))
+            && self
+                .syntax
+                .form(value)
+                .is_some_and(|form| form.kind == "closure")
+        {
+            return self.name_closure(node, self.syntax.text(name), value);
+        }
         let value = match (form.part("value"), form.part("type")) {
             (Some(value), _) => self.value(value)?,
             (None, Some(ty)) if self.language.setting("missing") == Some("zero") => {
@@ -462,10 +470,15 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn each(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
-        let (Some(name), Some(body)) = (form.part("name"), form.part("body")) else {
+        let Some(body) = form.part("body") else {
             return Err(self.unknown(node));
         };
-        let name = self.syntax.text(name);
+        let pattern = form.part("pattern");
+        let name = match form.part("name") {
+            Some(name) => self.syntax.text(name),
+            None if pattern.is_some() => "_",
+            None => return Err(self.unknown(node)),
+        };
         let index = form.part("index").map(|index| self.syntax.text(index));
         self.builtin(node, form)?;
         let (items, ty) = match (form.part("from"), form.part("to"), form.part("value")) {
@@ -515,6 +528,11 @@ impl<'s, 't> Translator<'s, 't> {
                     }
                 }
             }
+        } else if let Some(pattern) = pattern {
+            if !self.mutable(pattern).is_empty() {
+                return Err(self.unknown(pattern));
+            }
+            self.unpack(node, pattern, Value { text: held, ty }, None)?;
         } else if name != "_" {
             self.introduce(name, &Value { text: held, ty });
         }

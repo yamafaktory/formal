@@ -6,6 +6,7 @@ use tree_sitter::Node;
 
 use super::{
     lean::escaped,
+    lent::Done,
     syntax::{
         Form,
         Syntax,
@@ -388,6 +389,9 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn of_name(&mut self, node: Node<'t>, name: &str) -> Outcome<Value> {
         if let Some(held) = self.find(name) {
+            if matches!(held.ty, Type::Function(_)) {
+                return Err(self.unknown(node));
+            }
             return Ok(held);
         }
         if self.frame.locals.contains(&name) {
@@ -654,6 +658,22 @@ impl<'t> Translator<'_, 't> {
             self.fresh = fresh;
             return Ok(None);
         };
+        let mut kind = kind;
+        let mut value = value;
+        let known = |own: &Self, key: &str| {
+            own.knows(key) || own.syntax.language.changing.contains_key(key)
+        };
+        if kind == "option"
+            && !known(self, &format!("option.{name}"))
+            && self.knows(&format!("list.{name}"))
+            && let Type::Option(item) = self.types.head(&value.ty)
+        {
+            kind = "list";
+            value = Value {
+                text: format!("(Option.toList {})", value.text),
+                ty: Type::List(item),
+            };
+        }
         let key = format!("{kind}.{name}");
         if self.is_changing(form) && self.syntax.language.changing.contains_key(&key) {
             self.frame.lines.truncate(lines);
@@ -764,12 +784,33 @@ impl<'t> Translator<'_, 't> {
         (self.syntax.has_modules() && !found.is_empty()).then_some(found)
     }
 
+    pub(super) fn translated(
+        &mut self,
+        node: Node<'t>,
+        name: &'t str,
+        function: Node<'t>,
+    ) -> Outcome<Rc<Done>> {
+        let lean = self.whole(function, name).replace('.', "_");
+        self.settled_home(function, &format!("{lean} "))?;
+        if !self.done.iter().any(|held| held.name == lean) {
+            self.function(name, function)?;
+        }
+        let done = self.done.iter().find(|held| held.name == lean);
+        done.map(Rc::clone).ok_or_else(|| self.unknown(node))
+    }
+
     fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
         };
         let name = self.syntax.text(name);
         let mut arguments = Syntax::children(arguments);
+        if form.part("type").is_none()
+            && form.part("receiver").is_none()
+            && let Some(Type::Function(at)) = self.find(name).map(|held| held.ty)
+        {
+            return self.run_closure(node, at, &arguments);
+        }
         if let Some(value) = self.called(node, form, name, &arguments)? {
             if form.setting("gives") != Some("text") {
                 return Ok(value);
@@ -827,13 +868,7 @@ impl<'t> Translator<'_, 't> {
         if let Some(own) = own {
             values.insert(0, own);
         }
-        let lean = self.whole(*function, name).replace('.', "_");
-        self.settled_home(*function, &format!("{lean} "))?;
-        if !self.done.iter().any(|held| held.name == lean) {
-            self.function(name, *function)?;
-        }
-        let done = self.done.iter().find(|held| held.name == lean);
-        let done = Rc::clone(done.ok_or_else(|| self.unknown(node))?);
+        let done = self.translated(node, name, *function)?;
         let parameters = &done.parameters;
         let given = |at: &usize| arguments.get(*at).copied();
         let wanted: Vec<Node<'t>> = done.lent.iter().filter_map(given).collect();
@@ -862,7 +897,7 @@ impl<'t> Translator<'_, 't> {
             self.same(node, &value.ty, ty)?;
         }
         let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
-        let action = format!("{} ({})", escaped(&lean), texts.join(", "));
+        let action = format!("{} ({})", escaped(&done.name), texts.join(", "));
         let answer = self.bind(&action, done.gives());
         self.give_back(node, &done, &arguments, &answer)
     }

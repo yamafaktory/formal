@@ -415,3 +415,15 @@ function = "climbed"
 [[case]]
 file = "inner/code.rs"
 function = "level"
+
+[[case]]
+file = "passed/code.rs"
+function = "mapped"
+
+[[case]]
+file = "passed/code.rs"
+function = "paired"
+
+[[case]]
+file = "passed/code.rs"
+function = "parted"

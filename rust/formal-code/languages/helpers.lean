@@ -520,3 +520,17 @@ def Lang.lastAndRest {α : Type} (xs : List α) : Option (α × List α) :=
   xs.getLast?.map fun x => (x, xs.dropLast)
 
 def Lang.splitBackAt (text : List Char) (c : Char) : List (List Char) := (splitAt text [c]).reverse
+
+def Lang.placeOfCharOrStop (text : List Char) (f : Char → Option Bool) : Option (Option Int) := do
+  let mut before : Nat := 0
+  for c in text do
+    if ← f c then return some (Int.ofNat before)
+    before := before + c.utf8Size
+  return none
+
+def Lang.startsWhereOrStop (text : List Char) (f : Char → Option Bool) : Option Bool :=
+  match text with
+  | [] => some false
+  | c :: _ => f c
+
+def Lang.withHeld {α : Type} (xs : List α) (x : Option α) : List α := xs ++ x.toList

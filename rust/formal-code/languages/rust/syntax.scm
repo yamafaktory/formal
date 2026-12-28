@@ -181,3 +181,4 @@
 (array_type element: (_) @array_type.item length: (_) @array_type.length) @array_type
 (abstract_type "impl" @_seen trait: (_) @stands.bound) @stands
 ([(trait_item name: (_) @unlike.name) (struct_item name: (_) @unlike.name) (enum_item name: (_) @unlike.name) (union_item name: (_) @unlike.name) (type_item name: (_) @unlike.name)] @unlike)
+(for_expression pattern: [(tuple_pattern) (reference_pattern) (tuple_struct_pattern) (struct_pattern)] @each.pattern value: (_) @each.value body: (_) @each.body) @each

@@ -6,6 +6,10 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|letter: char| !(letter.is_alphanumeric() || matches!(letter, '_' | '.')))
 }
 
+pub(super) fn defined(name: &str) -> bool {
+    HELPERS.contains(&format!("def Lang.{name} "))
+}
+
 pub(super) fn needed(body: &str) -> String {
     let blocks: Vec<(&str, &str)> = HELPERS
         .split("\n\n")

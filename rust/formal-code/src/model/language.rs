@@ -43,6 +43,8 @@ pub(super) const FILES: [Files; 3] = [files!("go"), files!("python"), files!("ru
 pub(super) struct Lazy {
     pub(super) later: Vec<String>,
     pub(super) whole: Vec<String>,
+    #[serde(default)]
+    pub(super) drains: Vec<String>,
     pub(super) moving: Vec<String>,
 }
 
