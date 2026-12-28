@@ -442,7 +442,7 @@ impl<'t> Translator<'_, 't> {
             .any(|child| self.buries(child))
     }
 
-    fn owner_here(&mut self, node: Node<'t>) -> Outcome<Option<Type>> {
+    pub(super) fn owner_here(&mut self, node: Node<'t>) -> Outcome<Option<Type>> {
         if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == "Self") {
             return Ok(Some(ty.clone()));
         }

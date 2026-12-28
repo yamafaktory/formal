@@ -66,6 +66,25 @@ impl<'s, 't> Translator<'s, 't> {
 
     pub(super) fn last(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let node = self.syntax.plain(node);
+        let form = self.syntax.form(node);
+        let known = form.is_some_and(|form| !matches!(form.kind, "update" | "assign"));
+        if self.reach.open && wanted && form.is_none() {
+            return self.value(node).map(Some);
+        }
+        if !self.reach.open || wanted || known {
+            return self.own_last(node, wanted);
+        }
+        let saved = self.clone();
+        self.own_last(node, wanted).or_else(|why| {
+            self.back_to(saved);
+            match self.outside_step(node) {
+                Ok(true) => Ok(None),
+                _ => Err(why),
+            }
+        })
+    }
+
+    fn own_last(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let Some(form) = self.syntax.form(node) else {
             let language = self.syntax.language;
             if language.harmless(node.kind(), self.syntax.text(node)) {

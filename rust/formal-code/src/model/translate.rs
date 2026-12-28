@@ -9,6 +9,7 @@ use tree_sitter::Node;
 
 use super::{
     Refusal,
+    holes::Hole,
     labels::Slot,
     lean::{
         Definition,
@@ -100,6 +101,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) hopeless: HashMap<(usize, usize, usize), Refusal>,
     pub(super) answers: Vec<Call<'t>>,
     pub(super) foreigners: Vec<Foreign>,
+    pub(super) holes: Vec<Hole>,
     pub(super) outer_types: Vec<(String, String)>,
     pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) recursive: Vec<String>,
@@ -196,6 +198,7 @@ impl<'s, 't> Translator<'s, 't> {
             hopeless: HashMap::new(),
             answers: Vec::new(),
             foreigners: Vec::new(),
+            holes: Vec::new(),
             outer_types: Vec::new(),
             generics: Vec::new(),
             recursive: Vec::new(),
@@ -273,7 +276,7 @@ impl<'s, 't> Translator<'s, 't> {
             &namespace(&whole),
             &format!("{file} {whole}{chosen}"),
             (&self.tables, &self.definitions),
-            (&self.outer_types, &self.foreigners),
+            (&self.outer_types, &self.foreigners, &self.holes),
             &self.shapes,
             &self.read,
             &self.texts,
@@ -342,6 +345,14 @@ impl<'s, 't> Translator<'s, 't> {
     pub(super) fn ty(&mut self, node: Node<'t>) -> Outcome<Type> {
         self.own_type(node)
             .or_else(|why| self.outside_type(self.syntax.plain(node)).ok_or(why))
+            .or_else(|why| {
+                let text = self.syntax.text(node).trim_start_matches('&').trim();
+                let writes = text.starts_with("mut ")
+                    || text.contains('&') && text.contains("mut ")
+                    || text.starts_with('\'') && text.contains(" mut ");
+                let found = (!writes).then(|| self.stands_outside(text));
+                found.flatten().ok_or(why)
+            })
     }
 
     fn own_type(&mut self, node: Node<'t>) -> Outcome<Type> {

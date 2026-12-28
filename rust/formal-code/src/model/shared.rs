@@ -2,7 +2,10 @@
 
 use std::collections::HashSet;
 
-use tree_sitter::Node;
+use tree_sitter::{
+    Node,
+    Tree,
+};
 
 use super::syntax::Syntax;
 
@@ -25,6 +28,53 @@ const READS: [&str; 13] = [
 fn children(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
     node.named_children(&mut cursor).collect()
+}
+
+pub(super) fn trusted(tree: &Tree, whole: &str) -> Option<String> {
+    let mut found = Vec::new();
+    let mut left = vec![tree.root_node()];
+    while let Some(node) = left.pop() {
+        if node.kind() == "unsafe" {
+            found.push((node.byte_range(), " ".repeat(node.byte_range().len())));
+        }
+        if node.kind() == "macro_invocation"
+            && let Some(text) = left_early(node, whole)
+        {
+            found.push((node.byte_range(), text));
+            continue;
+        }
+        let mut cursor = node.walk();
+        left.extend(node.children(&mut cursor));
+    }
+    found.sort_by_key(|(range, _)| range.start);
+    let mut text = whole.to_string();
+    for (range, new) in found.iter().rev() {
+        text.replace_range(range.clone(), new);
+    }
+    (!found.is_empty()).then_some(text)
+}
+
+fn left_early(node: Node<'_>, whole: &str) -> Option<String> {
+    let path = &whole[node.child_by_field_name("macro")?.byte_range()];
+    let name = path.rsplit("::").next().unwrap_or(path);
+    if !["bail", "ensure"].contains(&name) || whole.contains(&format!("macro_rules! {name}")) {
+        return None;
+    }
+    let tokens = children(node)
+        .into_iter()
+        .find(|child| child.kind() == "token_tree")?;
+    let inner = tokens.start_byte() + 1..tokens.end_byte() - 1;
+    if name == "bail" {
+        return Some(format!("return Err(anyhow!({}))", &whole[inner]));
+    }
+    let mut cursor = tokens.walk();
+    let comma = tokens
+        .children(&mut cursor)
+        .find(|child| child.kind() == ",");
+    let end = comma.map_or(inner.end, |comma| comma.start_byte());
+    let rest = comma.map_or("", |comma| &whole[comma.end_byte()..inner.end]);
+    let test = &whole[inner.start..end];
+    Some(format!("if !({test}) {{ return Err(anyhow!({rest})); }}"))
 }
 
 pub(super) struct Writers<'t>(HashSet<&'t str>);
@@ -115,10 +165,7 @@ impl<'t> Writers<'t> {
                 self.0.contains(syntax.text(node))
             }
             "reference_expression" => syntax.text(node)[1..].trim_start().starts_with("mut "),
-            "unary_expression"
-            | "binary_expression"
-            | "index_expression"
-            | "type_cast_expression" => false,
+            "unary_expression" | "binary_expression" | "index_expression" => false,
             "field_expression" => node.child_by_field_name("value").is_some_and(|value| {
                 value.kind() != "self"
                     && value.kind() != "identifier"
@@ -142,4 +189,39 @@ impl<'t> Writers<'t> {
                 .any(|child| self.carries(syntax, child)),
         }
     }
+}
+
+pub(super) fn never_stops(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
+    let quiet = match node.kind() {
+        "closure_expression"
+        | "closure_parameters"
+        | "identifier"
+        | "self"
+        | "field_identifier"
+        | "field_expression"
+        | "reference_expression"
+        | "parenthesized_expression"
+        | "tuple_expression"
+        | "tuple_pattern"
+        | "reference_pattern"
+        | "integer_literal"
+        | "boolean_literal"
+        | "string_literal"
+        | "string_content"
+        | "char_literal"
+        | "arguments" => true,
+        "unary_expression" => !syntax.text(node).starts_with('-'),
+        "binary_expression" => node.child_by_field_name("operator").is_some_and(|mark| {
+            ["==", "!=", "<", "<=", ">", ">=", "&&", "||"].contains(&mark.kind())
+        }),
+        "call_expression" => node
+            .child_by_field_name("function")
+            .and_then(|name| name.child_by_field_name("field"))
+            .is_some_and(|name| READS.contains(&syntax.text(name))),
+        _ => false,
+    };
+    quiet
+        && children(node)
+            .into_iter()
+            .all(|child| never_stops(syntax, child))
 }

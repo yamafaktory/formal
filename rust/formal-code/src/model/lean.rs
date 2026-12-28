@@ -9,6 +9,10 @@ use super::{
         lemmas,
         needed,
     },
+    holes::{
+        Hole,
+        holes,
+    },
     outside::{
         Foreign,
         declarations,
@@ -542,7 +546,7 @@ pub(super) fn spec(
     namespace: &str,
     code: &str,
     (tables, definitions): (&[Table], &[Definition]),
-    (outer, foreigners): (&[(String, String)], &[Foreign]),
+    (outer, foreigners, unknown): (&[(String, String)], &[Foreign], &[Hole]),
     types: &[(String, Type)],
     numbers: &[i128],
     texts: &[String],
@@ -555,10 +559,10 @@ pub(super) fn spec(
     for definition in others {
         body += &(definition.render("", "") + "\n");
     }
-    let doc = if outer.is_empty() && foreigners.is_empty() {
+    let doc = if outer.is_empty() && foreigners.is_empty() && unknown.is_empty() {
         format!("/-- code: {code} -/\n")
     } else {
-        format!("/-- A model of {code}. It calls or holds what no file here does. -/\n")
+        format!("/-- A model of {code}. It calls or holds what formal knows nothing about. -/\n")
     };
     if matches!(entry.result, Type::Option(_)) {
         body += &(entry.render(".run", "") + "\n");
@@ -619,7 +623,11 @@ pub(super) fn spec(
         name.trim_matches(['«', '»']),
         bare(&input.lean())
     );
-    let body = declarations(outer) + &shapes(&body, types) + &functions(foreigners) + &body;
+    let body = declarations(outer)
+        + &shapes(&body, types)
+        + &functions(foreigners)
+        + &holes(unknown)
+        + &body;
     let helpers = needed(&body);
     let lemmas = if body.contains("\npartial_fixpoint\n") {
         lemmas(&helpers)

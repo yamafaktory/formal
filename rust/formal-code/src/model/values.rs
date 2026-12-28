@@ -102,16 +102,19 @@ impl<'t> Translator<'_, 't> {
         let saved = nested.then(|| self.clone());
         self.own_value(node).or_else(|why| {
             if let Some(saved) = saved {
-                let hopeless = std::mem::take(&mut self.hopeless);
-                *self = Self { hopeless, ..saved };
+                self.back_to(saved);
             }
-            let found = self.outside_value(node);
-            let found = found.and_then(|found| found.ok_or(why));
+            let found = self.outside_value(node).ok().flatten().ok_or(why);
             if let Err(why) = &found {
                 self.hopeless.insert(place, why.clone());
             }
             found
         })
+    }
+
+    pub(super) fn back_to(&mut self, saved: Self) {
+        let hopeless = std::mem::take(&mut self.hopeless);
+        *self = Self { hopeless, ..saved };
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm for each form")]
@@ -1157,7 +1160,16 @@ impl<'t> Translator<'_, 't> {
             return Ok(running);
         }
         if !self.done.iter().any(|held| held.name == lean) {
-            self.function(name, function, instance)?;
+            let saved = self.reach.open.then(|| self.clone());
+            let known = self.reach.callers.borrow().len();
+            if let Err(why) = self.function(name, function, instance.clone()) {
+                let grown = self.reach.callers.borrow().len() > known;
+                let Some(saved) = saved.filter(|_| !grown) else {
+                    return Err(why);
+                };
+                self.back_to(saved);
+                self.hole(name, function, instance, why)?;
+            }
         }
         let done = self.done.iter().find(|held| held.name == lean);
         done.map(Rc::clone).ok_or_else(|| self.unknown(node))
@@ -1206,14 +1218,13 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
-        let (lines, fresh) = (self.frame.lines.len(), self.fresh);
-        let value = match self.call_made(node, form) {
-            Err(why) if self.reach.open => {
-                self.frame.lines.truncate(lines);
-                self.fresh = fresh;
+        let saved = self.reach.open.then(|| self.clone());
+        let value = match (self.call_made(node, form), saved) {
+            (Err(why), Some(saved)) => {
+                self.back_to(saved);
                 return self.outside_call(node, form)?.ok_or(why);
             }
-            value => value?,
+            (value, _) => value?,
         };
         if let Some(ty) = form.part("type")
             && self.is_applied(ty)

@@ -23,6 +23,7 @@ mod faults;
 mod functions;
 mod generic;
 mod helpers;
+mod holes;
 mod labels;
 mod language;
 mod late;
@@ -77,6 +78,7 @@ use language::{
 };
 use macros::Expander;
 use outside::Reach;
+use shared::trusted;
 use syntax::Syntax;
 use translate::Translator;
 
@@ -303,6 +305,10 @@ fn modelled_as(
             .as_deref(),
     };
     let conditioned = language.modules.is_some() && conditioned(tree.root_node(), &whole, &build);
+    if open && let Some(text) = trusted(&tree, &whole) {
+        whole = text;
+        tree = parser.parse(&whole, None).ok_or_else(failed)?;
+    }
     let mut round = 0;
     while let Some(text) = rewritten(&tree, language, &whole, (&macros, &rows, round), &build) {
         round += 1;

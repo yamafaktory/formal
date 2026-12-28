@@ -2616,3 +2616,102 @@ fn an_open_model_is_the_strict_one_when_nothing_is_outside() {
         assert_eq!(strict, open(source, "f").expect(source), "{source}");
     }
 }
+
+#[test]
+fn a_function_given_to_outside_code_shows_all_that_it_reads() {
+    let cases = [
+        (
+            "fn f(n: u8, s: &str) -> u8 { let mut k = 1u8; k = n / 2; other::run(1, |x| x == k) }",
+            "(other_run outside' 1 k)",
+        ),
+        (
+            "fn f(n: u8, s: &str) -> u8 { other::run(|| format!(\"{n}\")) }",
+            "← (other_run outside' n)",
+        ),
+        (
+            "fn f(n: u8, s: &str) -> u8 { other::run(|| n + 1) }",
+            "← (other_run outside' n)",
+        ),
+    ];
+    for (source, held) in cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    let refused = [
+        "fn f(n: u8) -> u8 { let mut k = n; other::run(|x| k = x); k }",
+        "fn f(v: &mut Vec<u8>) -> u8 { other::run(|x| v.push(x)) }",
+        "fn f(v: &mut Vec<u8>) -> u8 { other::run(|x| other::set(v)) }",
+        "fn f(n: u8) -> u8 { let g = |x: u8| x / n; other::run(|x| g(x)) }",
+        "fn f(v: &mut Vec<u8>) -> usize { let g = || v.clear(); other::run(g); v.len() }",
+    ];
+    for source in refused {
+        if let Ok(model) = open(source, "f") {
+            panic!("{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_helper_that_formal_cannot_translate_is_one_that_it_knows_nothing_about() {
+    let odd = "let p = async { 3 };";
+    let cases = [
+        (
+            format!("fn g(x: u8) -> u8 {{ {odd} x }}\nfn f(x: u8) -> u8 {{ g(x) }}"),
+            "opaque g.any (n : Int) (x0 : Int) : Option (Int)",
+        ),
+        (
+            format!(
+                "fn g(v: &mut Vec<u8>, k: u8) {{ {odd} v.push(k); }}\nfn f(v: &mut Vec<u8>) -> usize {{ g(v, 3); v.len() }}"
+            ),
+            "v := v'1.1",
+        ),
+        (
+            format!(
+                "struct S {{ n: u8 }}\nimpl S {{ fn g(&mut self) -> bool {{ {odd} self.n = 3; true }} }}\nfn f(s: &mut S) -> u8 {{ s.g(); s.n }}"
+            ),
+            "s := v'1.2.1",
+        ),
+    ];
+    for (source, held) in &cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(
+            model.contains("formal could not translate it: line"),
+            "{source}\n{model}"
+        );
+        assert!(!model.contains("/-- code: "), "{source}\n{model}");
+        assert!(strict(source).is_err(), "{source}");
+    }
+    let refused = [
+        format!(
+            "struct K<'a> {{ v: &'a mut Vec<u8> }}\nimpl<'a> K<'a> {{ fn new(v: &'a mut Vec<u8>) -> Self {{ {odd} K {{ v }} }} fn go(&mut self) {{ {odd} self.v.clear(); }} }}\nfn f(v: &mut Vec<u8>) -> usize {{ let mut k = K::new(v); k.go(); v.len() }}"
+        ),
+        format!(
+            "struct K<'a> {{ v: &'a mut Vec<u8> }}\nimpl K<'_> {{ fn go(&mut self) {{ {odd} self.v.clear(); }} }}\nfn g(v: &mut Vec<u8>) -> K {{ {odd} K {{ v }} }}\nfn f(v: &mut Vec<u8>) -> usize {{ let mut k = g(v); k.go(); v.len() }}"
+        ),
+        format!(
+            "struct K<'a> {{ v: &'a mut Vec<u8> }}\nimpl K<'_> {{ fn go(&mut self) {{ {odd} self.v.clear(); }} }}\nfn f(v: &mut Vec<u8>) -> usize {{ let mut k = K {{ v }}; k.go(); v.len() }}"
+        ),
+        format!(
+            "struct K<'a> {{ v: &'a mut Vec<u8> }}\nimpl K<'_> {{ fn go(&mut self) {{ {odd} self.v.clear(); }} }}\nfn f(k: &mut K) -> usize {{ k.go(); k.v.len() }}"
+        ),
+        format!(
+            "fn g(v: &mut Vec<u8>) -> other::Drain<u8> {{ {odd} v.drain(..) }}\nfn f(v: &mut Vec<u8>) -> usize {{ let k = g(v); drop(k); v.len() }}"
+        ),
+        format!(
+            "fn g(v: &mut Vec<u8>) -> &mut u8 {{ {odd} &mut v[0] }}\nfn f(v: &mut Vec<u8>) -> usize {{ *g(v) = 3; v.len() }}"
+        ),
+        format!(
+            "struct K<'a> {{ v: &'a mut Vec<u8> }}\nfn g<'a>(v: &'a mut Vec<u8>) -> K<'a> {{ {odd} K {{ v }} }}\nfn f(v: &mut Vec<u8>) -> usize {{ let k = g(v); k.v.clear(); v.len() }}"
+        ),
+        format!(
+            "fn g(h: impl FnMut(u8)) {{ {odd} h(3); }}\nfn f(x: u8) -> u8 {{ let mut n = x; g(|k| n = k); n }}"
+        ),
+        format!("fn f(x: u8) -> u8 {{ {odd} x }}"),
+    ];
+    for source in &refused {
+        if let Ok(model) = open(source, "f") {
+            panic!("{source}\n{model}");
+        }
+    }
+}

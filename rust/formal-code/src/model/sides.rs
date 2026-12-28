@@ -158,7 +158,7 @@ impl<'t> Translator<'_, 't> {
         self.fork(node, &test, &mut yes, Some(&mut no), true)
     }
 
-    fn calls_outside(&self, step: Node<'t>) -> bool {
+    pub(super) fn calls_outside(&self, step: Node<'t>) -> bool {
         let body = self.syntax.form(self.syntax.plain(step));
         let body = body.and_then(|form| form.part("body"));
         self.callable(step).is_some()

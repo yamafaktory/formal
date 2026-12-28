@@ -15,7 +15,10 @@ use super::{
     modules::ORDERS,
     passed::is_function,
     patterns::Found,
-    shared::Writers,
+    shared::{
+        Writers,
+        never_stops,
+    },
     syntax::{
         Form,
         Syntax,
@@ -57,6 +60,37 @@ const MARKS: [(&str, &str); 11] = [
     ("%", "rem"),
 ];
 
+const WITH: &str = " with ";
+
+const FLOATS: [&str; 2] = ["f32", "f64"];
+
+const MACROS: [(&[&str], &str); 7] = [
+    (
+        &[
+            "concat",
+            "env",
+            "file",
+            "format",
+            "format_args",
+            "include_str",
+            "module_path",
+            "stringify",
+        ],
+        "text",
+    ),
+    (&["include_bytes"], "bytes"),
+    (&["cfg", "is_x86_feature_detected"], "truth"),
+    (&["column", "line"], "number"),
+    (
+        &[
+            "debug", "eprint", "eprintln", "error", "info", "print", "println", "trace", "warn",
+        ],
+        "nothing",
+    ),
+    (&["json"], "value"),
+    (&["anyhow", "eyre", "option_env"], "unknown"),
+];
+
 const PRELUDE: [&str; 6] = ["Box", "Option", "Result", "String", "Vec", "str"];
 
 const LEAVES: [&str; 5] = [
@@ -93,7 +127,9 @@ pub(super) struct Foreign {
 }
 
 fn plain(text: &str) -> String {
-    let text = text.replace("()", " answer ");
+    let (head, more) = text.split_once(WITH).unwrap_or((text, ""));
+    let answers = more.matches("()").count();
+    let text = format!("{head}{}", "()".repeat(answers)).replace("()", " answer ");
     let mut name = String::new();
     for letter in text.chars() {
         if letter.is_ascii_alphanumeric() {
@@ -105,7 +141,7 @@ fn plain(text: &str) -> String {
     name.trim_matches('_').to_string()
 }
 
-fn fitted(ty: &Type, value: &str, depth: usize) -> Option<String> {
+pub(super) fn fitted(ty: &Type, value: &str, depth: usize) -> Option<String> {
     let item = format!("y{depth}");
     let inside = |ty: &Type| fitted(ty, &item, depth + 1);
     Some(match ty {
@@ -237,6 +273,10 @@ impl<'t> Translator<'_, 't> {
             node.kind(),
             "type_identifier" | "scoped_type_identifier" | "generic_type"
         );
+        let plain = node.kind() == "pointer_type" || FLOATS.contains(&text);
+        if self.reach.open && plain {
+            return Some(self.foreign_type(text));
+        }
         if self.reach.open && node.kind() == "dynamic_type" {
             return Some(self.foreign_type(text));
         }
@@ -269,7 +309,9 @@ impl<'t> Translator<'_, 't> {
         let name = found.map(|(name, _)| name.clone());
         let name = name.unwrap_or_else(|| {
             let mut name = escaped(&plain(&whole));
-            while self.outer_types.iter().any(|(held, _)| *held == name) {
+            while self.outer_types.iter().any(|(held, _)| *held == name)
+                || self.foreigners.iter().any(|held| held.name == name)
+            {
                 name.push('\'');
             }
             self.outer_types.push((name.clone(), whole));
@@ -389,7 +431,10 @@ impl<'t> Translator<'_, 't> {
             let values = self.values(&values.map_or_else(Vec::new, Syntax::children))?;
             return self.call_unknown(node, function, values).map(Some);
         }
-        let Some(called) = self.outside_name(node, form)? else {
+        if let Some(value) = self.explained(node, form)? {
+            return Ok(Some(value));
+        }
+        let Ok(Some(called)) = self.outside_name(node, form) else {
             return Ok(None);
         };
         let last = called.whole.rsplit("::").next().unwrap_or_default();
@@ -405,10 +450,23 @@ impl<'t> Translator<'_, 't> {
         {
             let items = self.outside_items(node, value.clone())?;
             let receiver = self.syntax.plain(receiver).id();
+            let before = self.clone();
             self.given.insert(receiver, items);
             let answer = self.call(node, form);
             self.given.remove(&receiver);
-            return answer.map(Some);
+            match answer {
+                Ok(answer) => return Ok(Some(answer)),
+                Err(_) => self.back_to(before),
+            }
+        }
+        let mut stops = called.stops;
+        let mut whole = called.whole;
+        let closures = arguments
+            .iter()
+            .any(|argument| self.is_closure(*argument) && self.callable(*argument).is_none());
+        let text = self.syntax.text(node);
+        if closures || text.contains("::<") || !self.generics.is_empty() {
+            whole = self.here(node, &whole);
         }
         let mut values: Vec<Value> = called.receiver.into_iter().collect();
         for argument in arguments {
@@ -417,11 +475,10 @@ impl<'t> Translator<'_, 't> {
                 .form(argument)
                 .filter(|form| form.kind == "lent");
             let inner = lent.and_then(|form| form.part("value"));
-            if self.is_closure(argument) {
-                return Err(refusal(
-                    argument,
-                    "formal cannot tell when code outside the file calls this function",
-                ));
+            if self.is_closure(argument) && self.callable(argument).is_none() {
+                values.extend(self.captured(argument)?);
+                stops |= !never_stops(self.syntax, self.syntax.plain(argument));
+                continue;
             }
             let value = self.value(inner.unwrap_or(argument))?;
             let head = self.types.head(&value.ty);
@@ -435,11 +492,97 @@ impl<'t> Translator<'_, 't> {
             }
             values.push(value);
         }
-        let answer = self.asked(node, called.whole, &values, called.gives, called.stops)?;
+        let answer = self.asked(node, whole, &values, called.gives, stops)?;
         if self.syntax.is_awaited(node) {
             self.awaited.push(node.id());
         }
         Ok(Some(answer))
+    }
+
+    fn captured(&self, closure: Node<'t>) -> Outcome<Vec<Value>> {
+        let changes = self.changes_around(closure) && !self.calls_outside(closure);
+        let body = self.syntax.form(self.syntax.plain(closure));
+        let body = body.and_then(|form| form.part("body"));
+        let writes = body.is_some_and(|body| self.changed_inside(closure, body).is_err());
+        if changes || writes || self.can_write(closure) {
+            return Err(refusal(
+                closure,
+                "formal cannot tell when code outside the file calls this function",
+            ));
+        }
+        let text = self.syntax.text(closure);
+        let words: HashSet<&str> = text
+            .split(|letter: char| !letter.is_alphanumeric() && letter != '_')
+            .collect();
+        let mut seen = HashSet::new();
+        let mut values = Vec::new();
+        for held in self.frame.scope.iter().rev() {
+            if held.name == COUNT || !words.contains(held.name) || !seen.insert(held.name) {
+                continue;
+            }
+            if matches!(self.types.head(&held.ty), Type::Function(_)) {
+                return Err(refusal(
+                    closure,
+                    "formal cannot tell when code outside the file calls this function",
+                ));
+            }
+            values.push(Value {
+                text: held.text.clone(),
+                ty: held.ty.clone(),
+            });
+        }
+        Ok(values)
+    }
+
+    fn explained(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Value>> {
+        let words = ["context", "with_context", "wrap_err", "wrap_err_with"];
+        let (Some(name), Some(receiver), Some(arguments)) = (
+            form.part("name"),
+            form.part("receiver"),
+            form.part("arguments"),
+        ) else {
+            return Ok(None);
+        };
+        let word = self.syntax.text(name);
+        if !words.contains(&word) || !self.syntax.named("function", word).is_empty() {
+            return Ok(None);
+        }
+        let value = self.value(receiver)?;
+        let value = self.fixed(&value);
+        let held = &value.text;
+        let (good, kept, missing) = match self.types.head(&value.ty) {
+            Type::Result(good, _) => (
+                good,
+                format!("(Option.getD (Lang.good {held}) default)"),
+                format!("(Lang.isBad {held})"),
+            ),
+            Type::Option(good) => (
+                good,
+                format!("(Option.getD {held} default)"),
+                format!("(Option.isNone {held})"),
+            ),
+            _ => return Ok(None),
+        };
+        let bad = match self.types.head(&self.frame.result.clone()) {
+            Type::Result(_, bad) if matches!(self.types.head(&bad), Type::Outside(_)) => *bad,
+            _ => self.foreign_type("anyhow::Error"),
+        };
+        let mut given = self.captured(arguments)?;
+        if let Type::Result(_, cause) = self.types.head(&value.ty) {
+            given.push(Value {
+                text: format!("(Option.getD (Lang.bad {held}) default)"),
+                ty: *cause,
+            });
+        }
+        let whole = self.here(node, word);
+        let why = self.asked(node, whole, &given, Some(bad.clone()), false)?;
+        Ok(Some(Value {
+            text: format!(
+                "(if {missing} then (Lang.Result.error {}) else (Lang.Result.ok {kept}))",
+                why.text
+            ),
+            ty: Type::Result(good, Box::new(bad)),
+        }))
     }
 
     fn can_write(&self, node: Node<'t>) -> bool {
@@ -512,10 +655,41 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn outside_value(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
+        match node.kind() {
+            "macro_invocation" => return self.outside_macro(node),
+            "float_literal" => {
+                let text = self.syntax.text(node);
+                let ty = FLOATS.iter().find(|ty| text.ends_with(**ty));
+                let ty = self.foreign_type(ty.unwrap_or(&"f64"));
+                let whole = format!("the number {text}");
+                return self.asked(node, whole, &[], Some(ty), false).map(Some);
+            }
+            "call_expression" => return self.outside_method(node),
+            _ => {}
+        }
         let Some(form) = self.syntax.form(node) else {
             return Ok(None);
         };
         match form.kind {
+            "cast" | "negate" => {
+                let Some(value) = form.part("value") else {
+                    return Ok(None);
+                };
+                let value = self.value(value)?;
+                let owner = self.outer_owner(node, &value)?;
+                let (whole, ty) = match form.part("type") {
+                    Some(ty) => (format!("as {}", self.syntax.text(ty)), self.ty(ty)?),
+                    None => (
+                        format!("{} neg", owner.as_deref().unwrap_or_default()),
+                        value.ty.clone(),
+                    ),
+                };
+                let outside = matches!(self.types.head(&ty), Type::Outside(_));
+                if owner.is_none() && !outside {
+                    return Ok(None);
+                }
+                self.asked(node, whole, &[value], Some(ty), false).map(Some)
+            }
             "binary" => {
                 let (Some(left), Some(right), Some(mark)) =
                     (form.part("left"), form.part("right"), form.part("operator"))
@@ -537,14 +711,14 @@ impl<'t> Translator<'_, 't> {
                     return Ok(None);
                 };
                 let tests = ["eq", "ne", "lt", "le", "gt", "ge"].contains(word);
-                self.asked(
-                    node,
-                    format!("{owner}::{word}"),
-                    &values,
-                    tests.then_some(Type::Bool),
-                    false,
-                )
-                .map(Some)
+                let float = FLOATS.contains(&owner.as_str());
+                let gives = if tests {
+                    Some(Type::Bool)
+                } else {
+                    float.then(|| self.foreign_type(&owner))
+                };
+                self.asked(node, format!("{owner}::{word}"), &values, gives, false)
+                    .map(Some)
             }
             "get" | "part" => {
                 let (Some(value), Some(name)) =
@@ -569,6 +743,125 @@ impl<'t> Translator<'_, 't> {
             }
             _ => Ok(None),
         }
+    }
+
+    pub(super) fn wraps(&mut self, result: &Type, bad: &Type) -> Option<Type> {
+        let Type::Result(_, wanted) = self.types.head(result) else {
+            return None;
+        };
+        let bad = self.types.head(bad);
+        let wanted = self.types.head(&wanted);
+        let outside = matches!(wanted, Type::Outside(_));
+        (outside && !matches!(bad, Type::Open(_)) && bad != wanted).then_some(wanted)
+    }
+
+    pub(super) fn asked_from(&mut self, node: Node<'t>, held: Value, ty: Type) -> Outcome<Value> {
+        let made = Value {
+            text: held.text,
+            ty: ty.clone(),
+        };
+        let owner = self.outer_owner(node, &made)?.unwrap_or_default();
+        let value = Value {
+            text: made.text,
+            ty: held.ty,
+        };
+        self.asked(node, format!("{owner}::from"), &[value], Some(ty), false)
+    }
+
+    fn here(&self, node: Node<'t>, whole: &str) -> String {
+        let place = node.start_position();
+        let function = self.open.last().map_or("", String::as_str);
+        format!(
+            "{whole}{WITH}the code of `{function}` at {}:{}",
+            place.row + 1,
+            place.column + 1
+        )
+    }
+
+    fn outside_macro(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
+        let name = node.child_by_field_name("macro");
+        let name = name.map_or("", |name| self.syntax.text(name));
+        let last = name.rsplit("::").next().unwrap_or(name);
+        let text = self.syntax.text(node);
+        let leaves = ["?", "return", "break", "continue", "&mut", "_mut(", "await"];
+        let Some((_, gives)) = MACROS
+            .iter()
+            .find(|(names, _)| names.contains(&last))
+            .filter(|_| !leaves.iter().any(|word| text.contains(word)))
+        else {
+            return Ok(None);
+        };
+        let gives = match *gives {
+            "text" => Some(Type::Text(self.units())),
+            "bytes" => Some(Type::List(Box::new(Type::Int("u8")))),
+            "truth" => Some(Type::Bool),
+            "number" => Some(Type::Int("u32")),
+            "nothing" => Some(Type::Unit),
+            "value" => Some(self.foreign_type("serde_json::Value")),
+            _ => None,
+        };
+        let values = self.captured(node)?;
+        let whole = self.here(node, &format!("{name}!"));
+        self.asked(node, whole, &values, gives, false).map(Some)
+    }
+
+    fn outside_method(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
+        let Some(function) = node.child_by_field_name("function") else {
+            return Ok(None);
+        };
+        let (Some(receiver), Some(name), Some(arguments)) = (
+            function.child_by_field_name("value"),
+            function.child_by_field_name("field"),
+            node.child_by_field_name("arguments"),
+        ) else {
+            return Ok(None);
+        };
+        let value = self.value(receiver)?;
+        let Some(owner) = self.outer_owner(node, &value)? else {
+            return Ok(None);
+        };
+        let name = self.syntax.text(name);
+        if !self.syntax.named("function", name).is_empty() {
+            return Ok(None);
+        }
+        let mut values = vec![value];
+        for argument in Syntax::children(arguments) {
+            if self.is_closure(argument) || self.can_write(argument) {
+                return Ok(None);
+            }
+            values.push(self.value(argument)?);
+        }
+        let stops = STOPS.contains(&name);
+        let whole = self.here(node, &format!("{owner}::{name}"));
+        self.asked(node, whole, &values, None, stops).map(Some)
+    }
+
+    pub(super) fn outside_step(&mut self, node: Node<'t>) -> Outcome<bool> {
+        if !matches!(
+            node.kind(),
+            "assignment_expression" | "compound_assignment_expr"
+        ) {
+            return self.outside_value(node).map(|found| found.is_some());
+        }
+        let left = node.child_by_field_name("left");
+        let right = node.child_by_field_name("right");
+        let (Some(left), Some(right)) = (left, right) else {
+            return Ok(false);
+        };
+        let base = match left.kind() {
+            "field_expression" => left.child_by_field_name("value"),
+            "index_expression" | "unary_expression" => left.named_child(0),
+            _ => None,
+        };
+        let Some(base) = base else {
+            return Ok(false);
+        };
+        let base = self.value(base)?;
+        if self.outer_owner(node, &base)?.is_none() || self.can_write(right) {
+            return Ok(false);
+        }
+        self.value(right)?;
+        Ok(true)
     }
 
     pub(super) fn outside_items(&mut self, node: Node<'t>, list: Value) -> Outcome<Value> {
@@ -733,6 +1026,7 @@ impl<'t> Translator<'_, 't> {
                 .foreigners
                 .iter()
                 .any(|held| held.name == found.name && *held != found)
+                || self.outer_types.iter().any(|(name, _)| *name == found.name)
             {
                 found.name.push('\'');
             }

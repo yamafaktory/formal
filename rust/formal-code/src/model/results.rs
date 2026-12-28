@@ -90,7 +90,8 @@ impl<'t> Translator<'_, 't> {
         }
         if let Type::Result(good, bad) = self.types.head(&value.ty) {
             let turned = self.turns(&result, &bad);
-            if turned.is_none() {
+            let wrapped = self.wraps(&result, &bad);
+            if turned.is_none() && wrapped.is_none() {
                 self.same(node, &result, &Type::Result(other, bad.clone()))?;
             }
             if value.text == WRITTEN {
@@ -105,6 +106,8 @@ impl<'t> Translator<'_, 't> {
             };
             if let Some(function) = turned {
                 held = self.turned_by(node, function, held)?;
+            } else if let Some(ty) = wrapped {
+                held = self.asked_from(node, held, ty)?;
             }
             self.answer(node, &format!("(Lang.Result.error {})", held.text))?;
             self.frame.depth -= 1;
