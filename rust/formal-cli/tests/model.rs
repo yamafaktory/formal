@@ -72,6 +72,9 @@ mod lists;
 #[path = "../../../tests/fixtures/model/loops/code.rs"]
 mod loops;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/memory/code.rs"]
+mod memory;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/outcomes/code.rs"]
 mod outcomes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -583,7 +586,35 @@ fn ranges_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 8] = [
+fn memory_run(function: &str, x: &Value) -> Option<Run> {
+    let options = |held: &memory::Options| json!({"strict": held.strict, "depth": held.depth, "name": held.name});
+    Some(match function {
+        "set_up" => {
+            let (name, depth) = (words(&x[0]).to_string(), fitted(&x[1]));
+            Box::new(move || options(&memory::set_up(&name, depth)))
+        }
+        "fed" => {
+            let bytes = octets(x);
+            Box::new(move || {
+                let (out, reader) = memory::fed(&bytes);
+                let held = json!({"options": options(&reader.options), "held": reader.held, "last": reader.last});
+                json!([out, held])
+            })
+        }
+        "exchanged" => {
+            let (a, b) = (whole(&x[0]), whole(&x[1][0]));
+            let items = numbers(&x[1][1]);
+            Box::new(move || {
+                let (low, high, kept) = memory::exchanged(a, b, &items);
+                json!([low, [high, kept]])
+            })
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 9] = [
+    memory_run,
     keyed_run,
     again_run,
     broad_run,
@@ -951,7 +982,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, ranges, searches, generic,
-    inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed,
-    readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, memory, ranges, searches,
+    generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers,
+    printed, readings, structures, text, traits, wide
 );

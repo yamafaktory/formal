@@ -699,3 +699,7 @@ def Lang.highest (xs : List Int) : Option Int := xs.foldl (fun held x => match h
 def Lang.lowest (xs : List Int) : Option Int := xs.foldl (fun held x => match held with
   | some y => some (min y x)
   | none => some x) none
+
+def Lang.lesser (a b : Int) : Int := min a b
+
+def Lang.greater (a b : Int) : Int := max a b

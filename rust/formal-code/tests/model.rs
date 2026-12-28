@@ -2017,3 +2017,71 @@ fn a_kept_range_keeps_where_it_starts_and_ends() {
         assert!(written.contains(held), "{source}\n{written}");
     }
 }
+
+#[test]
+fn a_value_taken_out_of_its_place_leaves_the_right_one() {
+    for (source, why) in [
+        (
+            "use std::mem;\nfn f(c: char) -> char { let mut c = c; mem::take(&mut c); c }",
+            "default value",
+        ),
+        (
+            "use std::mem;\nenum E { A, B }\nfn f(n: u8) -> u8 { let mut e = E::B; mem::take(&mut e); n }",
+            "default value",
+        ),
+        (
+            "use std::mem;\nstruct S { n: u8 }\nimpl Default for S { fn default() -> S { S { n: 7 } } }\nfn f(n: u8) -> u8 { let mut s = S { n }; mem::take(&mut s); s.n }",
+            "default value",
+        ),
+        (
+            "struct S { n: u8 }\nfn f(n: u8) -> u8 { S::default().n }",
+            "default value",
+        ),
+        (
+            "struct S { n: u8 }\nimpl S { fn a(&mut self) -> &mut Self { self.n = 1; self } }\nfn f(n: u8) -> u8 { let mut s = S { n }; s.a().n = 3; s.n }",
+            "",
+        ),
+        (
+            "struct S { n: u8 }\nimpl S { fn a(&mut self) -> &mut Self { self.n = 1; self } }\nfn f(n: u8) -> u8 { let mut s = S { n }; let t = s.a(); t.n = 3; s.n }",
+            "",
+        ),
+        (
+            "struct S { n: u8 }\nimpl S { fn a(&mut self, t: &mut Self) -> &mut Self { if self.n > 1 { return self; } self } }\nfn f(n: u8) -> u8 { let mut s = S { n }; s.a(&mut S { n }); s.n }",
+            "",
+        ),
+        (
+            "mod cmp { pub fn min(a: u8, b: u8) -> u8 { 9 } pub fn min(a: u8) -> u8 { a } }\nfn f(n: u8) -> u8 { cmp::min(n, 3) }",
+            "one plain function",
+        ),
+        (
+            "use std::mem;\nmod a { pub mod mem { } }\nfn f(n: u8) -> u8 { let mut n = n; mem::take(&mut n) }",
+            "",
+        ),
+        ("use other::min;\nfn f(n: u8) -> u8 { min(n, 3) }", ""),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    let own = "struct S { n: u8 }\nimpl S { fn default() -> S { S { n: 7 } } }\nfn f(n: u8) -> u8 { S::default().n }";
+    let written = model("a.rs", own, "f", None).expect("a model");
+    assert!(
+        written.contains("S.mk (7)") || written.contains("S_default"),
+        "{written}"
+    );
+    for (own, held) in [
+        (
+            "mod mem { pub fn take(n: &mut u8) -> u8 { *n = 5; 6 } }\nfn f(n: u8) -> u8 { let mut n = n; mem::take(&mut n); n }",
+            "take (",
+        ),
+        (
+            "mod cmp { pub fn min(a: u8, b: u8) -> u8 { a } }\nfn f(n: u8) -> u8 { cmp::min(n, 3) }",
+            "min (",
+        ),
+    ] {
+        let written = model("a.rs", own, "f", None).expect("a model");
+        assert!(
+            written.contains(held) && !written.contains("Lang.lesser"),
+            "{written}"
+        );
+    }
+}

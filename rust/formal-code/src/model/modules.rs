@@ -206,6 +206,23 @@ impl<'t> Syntax<'t> {
         Some(at)
     }
 
+    pub(super) fn is_own_module(&self, from: &Module, path: &str) -> bool {
+        let first = path.split("::").next().unwrap_or(path).trim().to_string();
+        let mut from = from.clone();
+        loop {
+            if self
+                .module(&from, std::slice::from_ref(&first), None, STEPS)
+                .is_some()
+            {
+                return true;
+            }
+            if from.last().is_none_or(|last| !last.starts_with(BODY)) {
+                return !self.named("module", &first).is_empty();
+            }
+            from.pop();
+        }
+    }
+
     pub(super) fn items(&self, kinds: &[&str], from: &Module, path: &str) -> Vec<Node<'t>> {
         let path: Vec<String> = path
             .split("::")

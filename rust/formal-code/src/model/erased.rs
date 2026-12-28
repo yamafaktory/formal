@@ -223,6 +223,36 @@ fn conditions<'b>(
     }
 }
 
+fn chained(function: Node<'_>, source: &str) -> Option<[(usize, usize); 2]> {
+    if function.kind() != "function_item" {
+        return None;
+    }
+    let result = function.child_by_field_name("return_type")?;
+    let words: Vec<&str> = source[result.byte_range()]
+        .trim_start_matches('&')
+        .split_whitespace()
+        .filter(|word| !word.starts_with('\''))
+        .collect();
+    let body = function.child_by_field_name("body")?;
+    let mut cursor = body.walk();
+    let last = body.named_children(&mut cursor).last()?;
+    let given = result.kind() == "reference_type" && words == ["mut", "Self"];
+    if !given || last.kind() != "self" || returns(body) {
+        return None;
+    }
+    let arrow = result.prev_sibling().filter(|arrow| arrow.kind() == "->")?;
+    Some([
+        (arrow.start_byte(), result.end_byte()),
+        (last.start_byte(), last.end_byte()),
+    ])
+}
+
+fn returns(node: Node<'_>) -> bool {
+    let mut cursor = node.walk();
+    matches!(node.kind(), "return_expression" | "try_expression")
+        || node.named_children(&mut cursor).any(returns)
+}
+
 fn gather(node: Node<'_>, language: &Language, source: &str, found: &mut Vec<(usize, usize)>) {
     let text = &source[node.byte_range()];
     let harmless = language.quiet.iter().any(|kind| kind == node.kind())
@@ -232,6 +262,7 @@ fn gather(node: Node<'_>, language: &Language, source: &str, found: &mut Vec<(us
         found.push((node.start_byte(), node.end_byte()));
         return;
     }
+    found.extend(chained(node, source).into_iter().flatten());
     let mut cursor = node.walk();
     let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
     for (at, child) in children.iter().enumerate() {

@@ -25,6 +25,7 @@ mod lent;
 mod lists;
 mod loops;
 mod maps;
+mod memory;
 mod modules;
 mod names;
 mod order;

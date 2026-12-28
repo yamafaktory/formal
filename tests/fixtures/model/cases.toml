@@ -599,3 +599,15 @@ function = "widened"
 [[case]]
 file = "ranges/code.rs"
 function = "split_range"
+
+[[case]]
+file = "memory/code.rs"
+function = "set_up"
+
+[[case]]
+file = "memory/code.rs"
+function = "fed"
+
+[[case]]
+file = "memory/code.rs"
+function = "exchanged"

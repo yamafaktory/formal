@@ -789,6 +789,31 @@ impl<'t> Translator<'_, 't> {
         Ok(values)
     }
 
+    fn called_on_type(
+        &mut self,
+        node: Node<'t>,
+        ty: Node<'t>,
+        name: &str,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Option<Value>> {
+        if self.syntax.has_modules() && self.syntax.is_own_module(&self.from, self.syntax.text(ty))
+        {
+            return Ok(None);
+        }
+        if let Some(value) = self.of_memory(node, ty, name, arguments)? {
+            return Ok(Some(value));
+        }
+        if let Some(value) = self.default_value(node, ty, name, arguments)? {
+            return Ok(Some(value));
+        }
+        let key = format!("{}::{name}", self.syntax.text(ty));
+        if self.declares(self.syntax.text(ty)) || !self.knows(&key) {
+            return Ok(None);
+        }
+        let values = self.values(arguments)?;
+        self.library(node, &key, &values, arguments)
+    }
+
     fn called(
         &mut self,
         node: Node<'t>,
@@ -797,12 +822,7 @@ impl<'t> Translator<'_, 't> {
         arguments: &[Node<'t>],
     ) -> Outcome<Option<Value>> {
         if let Some(ty) = form.part("type") {
-            let key = format!("{}::{name}", self.syntax.text(ty));
-            if self.declares(self.syntax.text(ty)) || !self.knows(&key) {
-                return Ok(None);
-            }
-            let values = self.values(arguments)?;
-            return self.library(node, &key, &values, arguments);
+            return self.called_on_type(node, ty, name, arguments);
         }
         let Some(receiver) = form.part("receiver") else {
             let own = !self.functions(name).is_empty()
