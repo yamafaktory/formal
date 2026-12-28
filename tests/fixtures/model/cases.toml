@@ -699,3 +699,47 @@ function = "doubled_all"
 [[case]]
 file = "blanket/code.rs"
 function = "sizes"
+
+[[case]]
+file = "finds/code.rs"
+function = "edges"
+
+[[case]]
+file = "finds/code.rs"
+function = "dashed"
+
+[[case]]
+file = "finds/code.rs"
+function = "spots"
+
+[[case]]
+file = "finds/code.rs"
+function = "last_spot"
+
+[[case]]
+file = "finds/code.rs"
+function = "few"
+
+[[case]]
+file = "finds/code.rs"
+function = "few_letters"
+
+[[case]]
+file = "finds/code.rs"
+function = "back"
+
+[[case]]
+file = "finds/code.rs"
+function = "ended"
+
+[[case]]
+file = "finds/code.rs"
+function = "halves_of"
+
+[[case]]
+file = "finds/code.rs"
+function = "bare_sides"
+
+[[case]]
+file = "finds/code.rs"
+function = "counted_parts"

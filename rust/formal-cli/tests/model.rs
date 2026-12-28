@@ -60,6 +60,9 @@ mod changes;
 #[path = "../../../tests/fixtures/model/closures/code.rs"]
 mod closures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/finds/code.rs"]
+mod finds;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/generic/code.rs"]
 mod generic;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -781,7 +784,43 @@ fn blanket_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 13] = [
+fn finds_run(function: &str, x: &Value) -> Option<Run> {
+    let text = words(if x.is_array() { &x[0] } else { x }).to_string();
+    let part = x[1].as_str().unwrap_or_default().to_string();
+    Some(match function {
+        "edges" => Box::new(move || {
+            let held = finds::edges(&text);
+            json!([held.0, [held.1, [held.2, held.3]]])
+        }),
+        "dashed" => Box::new(move || json!(finds::dashed(&text))),
+        "spots" => Box::new(move || json!(finds::spots(&text, &part))),
+        "last_spot" => Box::new(move || {
+            let (a, b, c) = finds::last_spot(&text, &part);
+            json!([a, [b, c]])
+        }),
+        "few" => {
+            let n = fitted(&x[1][1]);
+            let part = words(&x[1][0]).to_string();
+            Box::new(move || json!(finds::few(&text, &part, n)))
+        }
+        "few_letters" => {
+            let n = fitted(&x[1]);
+            Box::new(move || json!(finds::few_letters(&text, n)))
+        }
+        "back" => Box::new(move || json!(finds::back(&text, &part))),
+        "ended" => Box::new(move || json!(finds::ended(&text, &part))),
+        "halves_of" => Box::new(move || json!(finds::halves_of(&text))),
+        "bare_sides" => Box::new(move || {
+            let (a, b, c) = finds::bare_sides(&text);
+            json!([a, [b, c]])
+        }),
+        "counted_parts" => Box::new(move || json!(finds::counted_parts(&text, &part))),
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 14] = [
+    finds_run,
     blanket_run,
     marks_run,
     meters_run,
@@ -1154,7 +1193,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, blanket, marks, meters, kept,
-    memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed,
+    again, basics, bits, bounds, broad, changes, closures, errors, finds, blanket, marks, meters,
+    kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed,
     patterns, phrases, pointers, printed, readings, structures, text, traits, wide
 );

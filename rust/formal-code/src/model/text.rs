@@ -601,7 +601,7 @@ impl<'t> Translator<'_, 't> {
                     .zip(&closures)
                     .all(|((ty, value), closure)| match ty {
                         Taken::Value(ty) => closure.is_none() && self.alike(ty, &value.ty),
-                        Taken::Closure(..) => closure.is_some(),
+                        Taken::Closure(..) => closure.is_some() || self.is_test(key, ty, value),
                     })
             {
                 continue;
@@ -616,7 +616,8 @@ impl<'t> Translator<'_, 't> {
                     self.key(node, &key)?;
                 }
             }
-            let (values, stopping) = self.filled_in(node, key, values, &takes, &closures)?;
+            let values = self.tests_in(values, &takes, &closures);
+            let (values, stopping) = self.filled_in(node, key, &values, &takes, &closures)?;
             let ty = self.word(gives, &item).ok_or_else(|| self.unknown(node))?;
             let texts: Vec<String> = call
                 .split(' ')
@@ -663,6 +664,52 @@ impl<'t> Translator<'_, 't> {
         ))
     }
 
+    fn is_test(&self, key: &str, wanted: &Taken, value: &Value) -> bool {
+        let Taken::Closure(takes, Type::Bool) = wanted else {
+            return false;
+        };
+        let letter = matches!(takes.as_slice(), [Type::Char]);
+        letter && key.starts_with("text.") && self.letters_of(value).is_some()
+    }
+
+    fn tests_in(
+        &mut self,
+        values: &[Value],
+        takes: &[Taken],
+        closures: &[Option<Node<'t>>],
+    ) -> Vec<Value> {
+        let held = values.iter().zip(takes).zip(closures);
+        held.map(|((value, ty), closure)| match ty {
+            Taken::Closure(..) if closure.is_none() => self.test_of(value),
+            _ => value.clone(),
+        })
+        .collect()
+    }
+
+    fn letters_of(&self, value: &Value) -> Option<bool> {
+        match self.types.head(&value.ty) {
+            Type::Char => Some(false),
+            Type::List(item) => (self.types.head(&item) == Type::Char).then_some(true),
+            _ => None,
+        }
+    }
+
+    fn test_of(&mut self, value: &Value) -> Value {
+        let name = self.fresh();
+        let text = if self.letters_of(value) == Some(true) {
+            format!(
+                "(fun ({name} : Char) => (List.contains {} {name}))",
+                value.text
+            )
+        } else {
+            format!("(fun ({name} : Char) => ({} == {name}))", value.text)
+        };
+        Value {
+            text,
+            ty: value.ty.clone(),
+        }
+    }
+
     fn taken(&mut self, word: &str, item: &[Type; 2]) -> Option<Taken> {
         let Some((takes, gives)) = word.rsplit_once('>') else {
             return Some(Taken::Value(self.word(word, item)?));
@@ -706,6 +753,10 @@ impl<'t> Translator<'_, 't> {
             "others" => Type::List(Box::new(item[1].clone())),
             "lists" => Type::List(Box::new(Type::List(Box::new(item[0].clone())))),
             "options" => Type::List(Box::new(Type::Option(Box::new(item[0].clone())))),
+            "spots" => Type::List(Box::new(Type::Tuple(vec![
+                Type::Int("usize"),
+                Type::Text(self.units()),
+            ]))),
             "texts" => Type::List(Box::new(Type::Text(self.units()))),
             "bad" => Type::Result(Box::new(item[1].clone()), Box::new(item[0].clone())),
             "numbered" => Type::List(Box::new(Type::Tuple(vec![

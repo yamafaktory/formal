@@ -721,3 +721,79 @@ def Lang.repeatedText (text : List Char) (n : Int) : Option (List Char) :=
   if Int.ofNat (Lang.size text) * n ≤ 9223372036854775807 then
     some (if text.isEmpty then [] else (List.replicate n.toNat text).flatten)
   else none
+
+def Lang.endsWhere (text : List Char) (f : Char → Bool) : Bool := text.getLast?.any f
+
+def Lang.withoutStartWhere (text : List Char) (f : Char → Bool) : Option (List Char) :=
+  if startsWhere text f then some (text.drop 1) else none
+
+def Lang.withoutEndWhere (text : List Char) (f : Char → Bool) : Option (List Char) :=
+  if endsWhere text f then some text.dropLast else none
+
+def Lang.splitOnceWhere (text : List Char) (f : Char → Bool) : Option (List Char × List Char) :=
+  (text.findIdx? f).map fun n => (text.take n, text.drop (n + 1))
+
+def Lang.splitLastWhere (text : List Char) (f : Char → Bool) : Option (List Char × List Char) :=
+  (splitOnceWhere text.reverse f).map fun (b, a) => (a.reverse, b.reverse)
+
+def Lang.replacedWhere (text : List Char) (f : Char → Bool) (other : List Char) : List Char :=
+  joined (splitWhere text f) other
+
+def Lang.lastPlace (text part : List Char) : Option Int :=
+  (splitLast text part).map fun (before, _) => Int.ofNat (size before)
+
+def Lang.lastPlaceWhere (text : List Char) (f : Char → Bool) : Option Int :=
+  (splitLastWhere text f).map fun (before, _) => Int.ofNat (size before)
+
+def Lang.matchPlaces (text part : List Char) : List (Int × List Char) :=
+  ((splitAt text part).dropLast.foldl (init := ([], 0)) fun (found, passed) piece =>
+    let here := passed + size piece
+    (found ++ [(Int.ofNat here, part)], here + size part)).1
+
+def Lang.matchPlacesWhere (text : List Char) (f : Char → Bool) : List (Int × List Char) :=
+  (placed text).filterMap fun (n, c) => if f c then some (n, [c]) else none
+
+def Lang.matchesOf (text part : List Char) : List (List Char) :=
+  (matchPlaces text part).map (·.2)
+
+def Lang.matchesWhere (text : List Char) (f : Char → Bool) : List (List Char) :=
+  (text.filter f).map ([·])
+
+def Lang.splitAfter (text part : List Char) : List (List Char) :=
+  let parts := splitAt text part
+  parts.dropLast.map (· ++ part) ++ parts.getLast?.toList.filter (!·.isEmpty)
+
+def Lang.splitAfterWhere (text : List Char) (f : Char → Bool) : List (List Char) :=
+  text.foldr (init := []) fun c parts =>
+    if f c then [c] :: parts else
+      match parts with
+      | [] => [[c]]
+      | part :: parts => (c :: part) :: parts
+
+def Lang.splitUpTo (text : List Char) (n : Int) (part : List Char) : List (List Char) :=
+  let parts := splitAt text part
+  if n ≤ 0 then [] else if Int.ofNat parts.length ≤ n then parts else
+    parts.take (n.toNat - 1) ++ [joined (parts.drop (n.toNat - 1)) part]
+
+def Lang.splitUpToFrom (f : Char → Bool) : Nat → List Char → Int → List (List Char)
+  | 0, text, _ => [text]
+  | fuel + 1, text, n =>
+    if n ≤ 1 then [text] else
+      match splitOnceWhere text f with
+      | some (first, rest) => first :: splitUpToFrom f fuel rest (n - 1)
+      | none => [text]
+
+def Lang.splitUpToWhere (text : List Char) (n : Int) (f : Char → Bool) : List (List Char) :=
+  if n ≤ 0 then [] else splitUpToFrom f text.length text n
+
+def Lang.splitBack (text part : List Char) : List (List Char) :=
+  (splitAt text.reverse part.reverse).map List.reverse
+
+def Lang.splitBackWhere (text : List Char) (f : Char → Bool) : List (List Char) :=
+  (splitWhere text f).reverse
+
+def Lang.splitBackUpTo (text : List Char) (n : Int) (part : List Char) : List (List Char) :=
+  (splitUpTo text.reverse n part.reverse).map List.reverse
+
+def Lang.splitBackUpToWhere (text : List Char) (n : Int) (f : Char → Bool) : List (List Char) :=
+  (splitUpToWhere text.reverse n f).map List.reverse
