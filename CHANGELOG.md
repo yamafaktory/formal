@@ -2,6 +2,10 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.35.3
+
+Nothing changes for a user. `bench/hunts/` describes eight benchmark tasks from four real projects, half of them with a real bug. No agent ran on them yet.
+
 ## 3.35.2
 
 ### Fixed
