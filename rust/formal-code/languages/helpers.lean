@@ -805,3 +805,137 @@ def Lang.after {α β γ : Type} (f : α → Option (Option β)) (g : β → Opt
   match ← f x with
   | some y => g y
   | none => some none
+
+def Lang.allHeld {α : Type} : List (Option α) → Option (List α)
+  | [] => some []
+  | none :: _ => none
+  | some x :: xs => (allHeld xs).map (x :: ·)
+
+def Lang.allGood {α ε : Type} : List (Result α ε) → Result (List α) ε
+  | [] => .ok []
+  | .error e :: _ => .error e
+  | .ok x :: xs => match allGood xs with
+    | .ok ys => .ok (x :: ys)
+    | .error e => .error e
+
+def Lang.unlessBad {α ε : Type} (bad : Option ε) (x : α) : Result α ε :=
+  match bad with
+  | some e => .error e
+  | none => .ok x
+
+def Lang.andHeld {α β : Type} (x : Option α) (y : Option β) : Option β := x.bind fun _ => y
+
+def Lang.oneHeld {α : Type} : Option α → Option α → Option α
+  | some x, none => some x
+  | none, some y => some y
+  | _, _ => none
+
+def Lang.bothHeld {α β : Type} : Option α → Option β → Option (α × β)
+  | some x, some y => some (x, y)
+  | _, _ => none
+
+def Lang.turnedOut {α ε : Type} : Option (Result α ε) → Result (Option α) ε
+  | none => .ok none
+  | some (.ok x) => .ok (some x)
+  | some (.error e) => .error e
+
+def Lang.turnedIn {α ε : Type} : Result (Option α) ε → Option (Result α ε)
+  | .ok none => none
+  | .ok (some x) => some (.ok x)
+  | .error e => some (.error e)
+
+def Lang.orBadElse {α ε : Type} (x : Option α) (f : Unit → ε) : Result α ε :=
+  match x with
+  | some x => .ok x
+  | none => .error (f ())
+
+def Lang.orBadElseOrStop {α ε : Type} (x : Option α) (f : Unit → Option ε) :
+    Option (Result α ε) :=
+  match x with
+  | some x => some (.ok x)
+  | none => (f ()).map .error
+
+def Lang.mappedGood {α β ε : Type} (r : Result α ε) (f : α → β) : Result β ε :=
+  match r with
+  | .ok x => .ok (f x)
+  | .error e => .error e
+
+def Lang.mappedGoodOrStop {α β ε : Type} (r : Result α ε) (f : α → Option β) :
+    Option (Result β ε) :=
+  match r with
+  | .ok x => (f x).map .ok
+  | .error e => some (.error e)
+
+def Lang.mappedBad {α δ ε : Type} (r : Result α ε) (f : ε → δ) : Result α δ :=
+  match r with
+  | .ok x => .ok x
+  | .error e => .error (f e)
+
+def Lang.mappedBadOrStop {α δ ε : Type} (r : Result α ε) (f : ε → Option δ) :
+    Option (Result α δ) :=
+  match r with
+  | .ok x => some (.ok x)
+  | .error e => (f e).map .error
+
+def Lang.chainedGood {α β ε : Type} (r : Result α ε) (f : α → Result β ε) : Result β ε :=
+  match r with
+  | .ok x => f x
+  | .error e => .error e
+
+def Lang.chainedGoodOrStop {α β ε : Type} (r : Result α ε) (f : α → Option (Result β ε)) :
+    Option (Result β ε) :=
+  match r with
+  | .ok x => f x
+  | .error e => some (.error e)
+
+def Lang.chainedBad {α δ ε : Type} (r : Result α ε) (f : ε → Result α δ) : Result α δ :=
+  match r with
+  | .ok x => .ok x
+  | .error e => f e
+
+def Lang.chainedBadOrStop {α δ ε : Type} (r : Result α ε) (f : ε → Option (Result α δ)) :
+    Option (Result α δ) :=
+  match r with
+  | .ok x => some (.ok x)
+  | .error e => f e
+
+def Lang.goodMappedElse {α β ε : Type} (r : Result α ε) (g : ε → β) (f : α → β) : β :=
+  match r with
+  | .ok x => f x
+  | .error e => g e
+
+def Lang.goodMappedElseOrStop {α β ε : Type} (r : Result α ε) (g : ε → Option β)
+    (f : α → Option β) : Option (β) :=
+  match r with
+  | .ok x => f x
+  | .error e => g e
+
+def Lang.goodElse {α ε : Type} (r : Result α ε) (f : ε → α) : α := goodMappedElse r f id
+
+def Lang.goodElseOrStop {α ε : Type} (r : Result α ε) (f : ε → Option α) : Option (α) :=
+  goodMappedElseOrStop r f some
+
+def Lang.goodMappedOr {α β ε : Type} (r : Result α ε) (y : β) (f : α → β) : β :=
+  goodMappedElse r (fun _ => y) f
+
+def Lang.goodMappedOrOrStop {α β ε : Type} (r : Result α ε) (y : β) (f : α → Option β) :
+    Option (β) :=
+  goodMappedElseOrStop r (fun _ => some y) f
+
+def Lang.anyGood {α ε : Type} (r : Result α ε) (f : α → Bool) : Bool :=
+  goodMappedElse r (fun _ => false) f
+
+def Lang.anyGoodOrStop {α ε : Type} (r : Result α ε) (f : α → Option Bool) : Option (Bool) :=
+  goodMappedElseOrStop r (fun _ => some false) f
+
+def Lang.anyBad {α ε : Type} (r : Result α ε) (f : ε → Bool) : Bool :=
+  goodMappedElse r f fun _ => false
+
+def Lang.anyBadOrStop {α ε : Type} (r : Result α ε) (f : ε → Option Bool) : Option (Bool) :=
+  goodMappedElseOrStop r f fun _ => some false
+
+def Lang.andGood {α β ε : Type} (r : Result α ε) (s : Result β ε) : Result β ε :=
+  chainedGood r fun _ => s
+
+def Lang.orGood {α δ ε : Type} (r : Result α ε) (s : Result α δ) : Result α δ :=
+  chainedBad r fun _ => s

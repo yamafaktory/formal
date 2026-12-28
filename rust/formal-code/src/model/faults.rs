@@ -61,6 +61,11 @@ impl<'t> Translator<'_, 't> {
                 ty: wanted.clone(),
             };
         }
+        if self.checked()
+            && let Some(value) = self.all_of(&value, wanted)
+        {
+            return value;
+        }
         if let (Type::List(_), Type::Set(..) | Type::Map(..)) =
             (self.types.head(&value.ty), self.types.head(wanted))
         {

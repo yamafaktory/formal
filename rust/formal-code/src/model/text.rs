@@ -587,7 +587,7 @@ impl<'t> Translator<'_, 't> {
             let open = call.ends_with(" ...");
             let mut words = call.trim_end_matches(" ...").split(' ');
             let helper = words.next().unwrap_or_default();
-            let item = [self.types.open(), self.types.open()];
+            let item = std::array::from_fn(|_| self.types.open());
             let words: Vec<&str> = words.collect();
             let mut takes = Vec::new();
             for word in &words {
@@ -710,7 +710,7 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn taken(&mut self, word: &str, item: &[Type; 2]) -> Option<Taken> {
+    fn taken(&mut self, word: &str, item: &[Type; 3]) -> Option<Taken> {
         let Some((takes, gives)) = word.rsplit_once('>') else {
             return Some(Taken::Value(self.word(word, item)?));
         };
@@ -719,7 +719,11 @@ impl<'t> Translator<'_, 't> {
         Some(Taken::Closure(takes?, self.word(gives, item)?))
     }
 
-    fn word(&mut self, word: &str, item: &[Type; 2]) -> Option<Type> {
+    fn word(&mut self, word: &str, item: &[Type; 3]) -> Option<Type> {
+        if let Some((good, bad)) = word.split_once('~') {
+            let (good, bad) = (self.word(good, item)?, self.word(bad, item)?);
+            return Some(Type::Result(Box::new(good), Box::new(bad)));
+        }
         if let Some(inner) = word.strip_suffix('?') {
             return Some(Type::Option(Box::new(self.word(inner, item)?)));
         }
@@ -736,6 +740,7 @@ impl<'t> Translator<'_, 't> {
             "wrote" => wrote(),
             "item" => item[0].clone(),
             "other" => item[1].clone(),
+            "third" => item[2].clone(),
             "set" => Type::Set(Box::new(item[0].clone()), true),
             "hashset" => Type::Set(Box::new(item[0].clone()), false),
             "map" => Type::Map(Box::new(item[0].clone()), Box::new(item[1].clone()), true),
@@ -764,7 +769,7 @@ impl<'t> Translator<'_, 't> {
                 item[0].clone(),
             ]))),
             "placed" => Type::List(Box::new(Type::Tuple(vec![Type::Int("usize"), Type::Char]))),
-            "both" => Type::List(Box::new(Type::Tuple(item.to_vec()))),
+            "both" => Type::List(Box::new(Type::Tuple(item[..2].to_vec()))),
             "numbers" => Type::List(Box::new(self.types.number())),
             "chars" => Type::List(Box::new(Type::Char)),
             "bytes" => Type::List(Box::new(Type::Int("u8"))),

@@ -56,6 +56,7 @@ impl<'t> Translator<'_, 't> {
             || self.known_function(node).is_some()
             || self.held_closure(node).is_some()
             || self.own_function(node).is_some()
+            || self.maker(node).is_some()
     }
 
     fn held_closure(&self, node: Node<'t>) -> Option<usize> {
@@ -80,7 +81,7 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn own_closure(
+    pub(super) fn own_closure(
         &mut self,
         node: Node<'t>,
         (name, function): (&'t str, Node<'t>),
@@ -241,6 +242,23 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    fn lifted(&mut self, text: &str, takes: &[Type]) -> String {
+        if takes.is_empty() {
+            return format!("(fun (_ : Unit) => some ({text} ()))");
+        }
+        let names: Vec<String> = takes.iter().map(|_| self.fresh()).collect();
+        let heads: Vec<String> = names
+            .iter()
+            .zip(takes)
+            .map(|(name, ty)| format!("({name} : {})", self.lean_type(ty)))
+            .collect();
+        format!(
+            "(fun {} => some ({text} {}))",
+            heads.join(" "),
+            names.join(" ")
+        )
+    }
+
     pub(super) fn filled_in(
         &mut self,
         node: Node<'t>,
@@ -256,7 +274,7 @@ impl<'t> Translator<'_, 't> {
             if let (Taken::Closure(takes, gives), Some(closure)) = (ty, closure) {
                 let made = self.closure(*closure, takes, gives)?;
                 values[order].text = made.text;
-                stops.push(made.stops);
+                stops.push((order, takes.as_slice(), made.stops));
             }
         }
         if self.frame.lines.len() > at {
@@ -266,9 +284,11 @@ impl<'t> Translator<'_, 't> {
                 }
             }
         }
-        let stopping = stops.contains(&true);
-        if stopping && stops.contains(&false) {
-            return Err(self.unknown(node));
+        let stopping = stops.iter().any(|(.., stops)| *stops);
+        for (order, takes, stops) in stops {
+            if stopping && !stops {
+                values[order].text = self.lifted(&values[order].text, takes);
+            }
         }
         let late = key.strip_prefix("list.").is_some_and(|name| {
             let later = &self.syntax.language.lazy.later;
@@ -295,6 +315,9 @@ impl<'t> Translator<'_, 't> {
         }
         if let Some(own) = self.own_function(node) {
             return self.own_closure(node, own, takes, gives);
+        }
+        if let Some(maker) = self.maker(node) {
+            return self.made_by(node, &maker, takes, gives);
         }
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;

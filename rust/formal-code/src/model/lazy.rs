@@ -31,11 +31,7 @@ impl<'t> Translator<'_, 't> {
             [only] => vec![(name, *only)],
             _ => return Err(self.unknown(node)),
         };
-        let mut base = self.syntax.plain(receiver);
-        while let Some((held, step, before)) = self.step_of(base) {
-            steps.push((held, step));
-            base = self.syntax.plain(before);
-        }
+        let base = self.steps_before(receiver, &mut steps);
         let base = self.value(base)?;
         let base = self.unrolled(base);
         let Type::List(item) = self.types.head(&base.ty) else {
@@ -109,6 +105,43 @@ impl<'t> Translator<'_, 't> {
         Ok((format!("(fun ({one} : {ty}) => {text})"), next))
     }
 
+    pub(super) fn steps_before<'a>(
+        &self,
+        receiver: Node<'t>,
+        steps: &mut Vec<(&'a str, Node<'t>)>,
+    ) -> Node<'t> {
+        let mut base = self.syntax.plain(receiver);
+        while let Some((held, step, before)) = self.step_of(base) {
+            steps.push((held, step));
+            base = self.syntax.plain(before);
+        }
+        base
+    }
+
+    pub(super) fn follows(
+        &self,
+        node: Node<'t>,
+        base: Node<'t>,
+        steps: &[(&str, Node<'t>)],
+    ) -> bool {
+        let mut hidden = false;
+        self.syntax.within(base, &mut |form| {
+            let body = form.part("body").filter(|_| form.kind == "closure");
+            hidden |= body.is_some_and(|body| self.changed_inside(node, body).is_err());
+        });
+        let mut walked = Vec::new();
+        self.leaves(base, &mut walked);
+        for (_, step) in steps {
+            self.syntax.within(*step, &mut |form| {
+                hidden |= matches!(form.kind, "return" | "attempt");
+                let mut changed = self.assigned(form);
+                changed.extend(self.lends(form));
+                hidden |= changed.iter().any(|name| walked.contains(name));
+            });
+        }
+        !hidden
+    }
+
     fn changes_around(&self, step: Node<'t>) -> bool {
         let body = self.syntax.form(self.syntax.plain(step));
         let body = body.and_then(|form| form.part("body"));
@@ -131,31 +164,12 @@ impl<'t> Translator<'_, 't> {
             [only] if name != "next" && self.is_closure(*only) => vec![(name, *only)],
             _ => return Ok(None),
         };
-        let mut base = self.syntax.plain(receiver);
-        while let Some((held, step, before)) = self.step_of(base) {
-            steps.push((held, step));
-            base = self.syntax.plain(before);
-        }
+        let base = self.steps_before(receiver, &mut steps);
         let changing = steps.iter().any(|(_, step)| self.changes_around(*step));
         if !(changing || name == "for_each") || (builds && !self.runs_forward(node)) {
             return Ok(None);
         }
-        let mut hidden = false;
-        self.syntax.within(base, &mut |form| {
-            let body = form.part("body").filter(|_| form.kind == "closure");
-            hidden |= body.is_some_and(|body| self.changed_inside(node, body).is_err());
-        });
-        let mut walked = Vec::new();
-        self.leaves(base, &mut walked);
-        for (_, step) in &steps {
-            self.syntax.within(*step, &mut |form| {
-                hidden |= matches!(form.kind, "return" | "attempt");
-                let mut changed = self.assigned(form);
-                changed.extend(self.lends(form));
-                hidden |= changed.iter().any(|name| walked.contains(name));
-            });
-        }
-        if hidden {
+        if !self.follows(node, base, &steps) {
             return Ok(None);
         }
         let base = self.value(base)?;
@@ -189,11 +203,7 @@ impl<'t> Translator<'_, 't> {
         if name != "for_each" {
             self.line(format!("let mut {out} : {kind} := {start}"));
         }
-        self.line(format!("for {held} in {base} do"));
-        self.frame.depth += 1;
-        self.frame.loops += 1;
-        self.frame.labels.push(None);
-        let switched = std::mem::take(&mut self.frame.switched);
+        let switched = self.starts(&held, base);
         let mut value = Value {
             text: held,
             ty: item,
@@ -213,11 +223,7 @@ impl<'t> Translator<'_, 't> {
             }
             _ => self.stops_with(&format!("{out} := (some {})", value.text)),
         }
-        self.close(None, false);
-        self.frame.switched = switched;
-        self.frame.labels.pop();
-        self.frame.loops -= 1;
-        self.frame.depth -= 1;
+        self.finishes(switched);
         let text = if name == "for_each" { "()" } else { &out };
         Ok(Value {
             text: text.to_string(),
@@ -225,7 +231,23 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    fn stops_with(&mut self, line: &str) {
+    pub(super) fn starts(&mut self, held: &str, base: &str) -> bool {
+        self.line(format!("for {held} in {base} do"));
+        self.frame.depth += 1;
+        self.frame.loops += 1;
+        self.frame.labels.push(None);
+        std::mem::take(&mut self.frame.switched)
+    }
+
+    pub(super) fn finishes(&mut self, switched: bool) {
+        self.close(None, false);
+        self.frame.switched = switched;
+        self.frame.labels.pop();
+        self.frame.loops -= 1;
+        self.frame.depth -= 1;
+    }
+
+    pub(super) fn stops_with(&mut self, line: &str) {
         self.line(line.to_string());
         self.line("break".to_string());
     }
@@ -237,11 +259,20 @@ impl<'t> Translator<'_, 't> {
         self.frame.depth -= 1;
     }
 
-    fn staged(&mut self, node: Node<'t>, name: &str, item: Value) -> Outcome<Value> {
+    pub(super) fn staged(&mut self, node: Node<'t>, name: &str, item: Value) -> Outcome<Value> {
         let closure = self.syntax.plain(node);
         let form = self.syntax.form(closure);
-        let form = form.filter(|form| form.kind == "closure");
-        let form = form.ok_or_else(|| self.unknown(node))?;
+        let Some(form) = form.filter(|form| form.kind == "closure") else {
+            let answer = self.types.open();
+            let made = self.closure(node, std::slice::from_ref(&item.ty), &answer)?;
+            let text = format!("({} {})", made.text, item.text);
+            let answer = if made.stops {
+                self.bind(&text, answer)
+            } else {
+                self.fixed(&Value { text, ty: answer })
+            };
+            return self.passed(node, name, item, answer);
+        };
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
         let parameters = form
             .part("parameters")
@@ -276,6 +307,10 @@ impl<'t> Translator<'_, 't> {
         };
         let answer = if wanted { self.fixed(&answer) } else { answer };
         self.frame.scope.truncate(kept);
+        self.passed(node, name, item, answer)
+    }
+
+    fn passed(&mut self, node: Node<'t>, name: &str, item: Value, answer: Value) -> Outcome<Value> {
         Ok(match name {
             "filter" | "find" | "any" | "all" => {
                 self.same(node, &answer.ty, &Type::Bool)?;
@@ -286,11 +321,9 @@ impl<'t> Translator<'_, 't> {
             "filter_map" | "find_map" => {
                 let inner = self.types.open();
                 self.same(node, &answer.ty, &Type::Option(Box::new(inner.clone())))?;
-                self.passes_over(&format!("(Option.isNone {})", answer.text));
-                Value {
-                    text: format!("(Option.getD {} default)", answer.text),
-                    ty: inner,
-                }
+                let text = self.fresh();
+                self.line(format!("let some {text} := {} | continue", answer.text));
+                Value { text, ty: inner }
             }
             _ => answer,
         })

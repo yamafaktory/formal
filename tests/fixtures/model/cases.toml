@@ -835,3 +835,75 @@ function = "rising"
 [[case]]
 file = "reached/code.rs"
 function = "shared_out"
+
+[[case]]
+file = "failing/code.rs"
+function = "minted"
+
+[[case]]
+file = "failing/code.rs"
+function = "minted_all"
+
+[[case]]
+file = "failing/code.rs"
+function = "worth_of"
+
+[[case]]
+file = "failing/code.rs"
+function = "until_zero"
+
+[[case]]
+file = "failing/code.rs"
+function = "turned_small"
+
+[[case]]
+file = "failing/code.rs"
+function = "half_set"
+
+[[case]]
+file = "failing/code.rs"
+function = "whole_word"
+
+[[case]]
+file = "failing/code.rs"
+function = "checked_all"
+
+[[case]]
+file = "failing/code.rs"
+function = "worth_by"
+
+[[case]]
+file = "fared/code.rs"
+function = "even_half"
+
+[[case]]
+file = "fared/code.rs"
+function = "blamed"
+
+[[case]]
+file = "fared/code.rs"
+function = "told_apart"
+
+[[case]]
+file = "fared/code.rs"
+function = "weighed_out"
+
+[[case]]
+file = "fared/code.rs"
+function = "turned_over"
+
+[[case]]
+file = "fared/code.rs"
+function = "coupled"
+
+[[case]]
+file = "fared/code.rs"
+function = "boxed_up"
+
+[[case]]
+file = "fared/code.rs"
+function = "next_marks"
+
+[[case]]
+file = "fared/code.rs"
+function = "Mark::marks"

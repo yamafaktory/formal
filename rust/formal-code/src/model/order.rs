@@ -63,7 +63,7 @@ impl<'t> Translator<'_, 't> {
                 self.same(node, &item, &number)?;
                 let width = self.width(&item);
                 let text = format!(
-                    "(Lang.foldOrStop {} {start} (fun a b => {width} (a {sign} b)))",
+                    "(Lang.foldOrStop {} {start} (fun a b => ({width} (a {sign} b))))",
                     value.text
                 );
                 Ok(Some(self.bind(&text, *item)))

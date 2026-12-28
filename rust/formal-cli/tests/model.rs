@@ -60,6 +60,12 @@ mod changes;
 #[path = "../../../tests/fixtures/model/closures/code.rs"]
 mod closures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/failing/code.rs"]
+mod failing;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/fared/code.rs"]
+mod fared;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/finds/code.rs"]
 mod finds;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -976,7 +982,164 @@ fn reached_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 18] = [
+fn outcome<T, E>(
+    answer: Result<T, E>,
+    good: impl Fn(T) -> Value,
+    bad: impl Fn(E) -> Value,
+) -> Value {
+    match answer {
+        Ok(held) => json!({"ok": {"x0": good(held)}}),
+        Err(why) => json!({"error": {"x0": bad(why)}}),
+    }
+}
+
+fn plain<T>(held: T) -> Value
+where
+    Value: From<T>,
+{
+    Value::from(held)
+}
+
+fn failing_run(function: &str, x: &Value) -> Option<Run> {
+    fn coin(held: &failing::Coin) -> Value {
+        json!({"worth": held.worth})
+    }
+    fn coins(held: &[failing::Coin]) -> Value {
+        held.iter().map(coin).collect()
+    }
+    Some(match function {
+        "minted" => {
+            let n: u8 = fitted(x);
+            Box::new(move || outcome(failing::minted(&n), |held| coin(&held), plain))
+        }
+        "minted_all" => {
+            let items = octets(x);
+            Box::new(move || outcome(failing::minted_all(&items), |held| coins(&held), plain))
+        }
+        "worth_of" => {
+            let items = octets(x);
+            Box::new(move || outcome(failing::worth_of(&items), plain, plain))
+        }
+        "until_zero" => {
+            let items = octets(x);
+            Box::new(move || json!(failing::until_zero(&items)))
+        }
+        "turned_small" => {
+            let items = octets(x);
+            Box::new(move || outcome(failing::turned_small(&items), plain, plain))
+        }
+        "half_set" => {
+            let items = octets(x);
+            Box::new(move || in_list(|| json!(failing::half_set(&items))))
+        }
+        "whole_word" => {
+            let items: Vec<Option<char>> = x
+                .as_array()?
+                .iter()
+                .map(|held| held.as_str().and_then(|text| text.chars().next()))
+                .collect();
+            Box::new(move || in_list(|| json!(failing::whole_word(&items))))
+        }
+        "checked_all" => {
+            let items = octets(x);
+            Box::new(move || outcome(failing::checked_all(&items), |()| json!({}), plain))
+        }
+        "worth_by" => {
+            let items = octets(x);
+            Box::new(move || {
+                outcome(
+                    failing::worth_by(&items),
+                    |held| held.into_iter().map(|held| json!(held)).collect(),
+                    plain,
+                )
+            })
+        }
+        _ => return None,
+    })
+}
+
+fn fared_run(function: &str, x: &Value) -> Option<Run> {
+    fn fault(held: &fared::Fault) -> Value {
+        match held {
+            fared::Fault::Bad(n) => json!({"Bad": {"x0": n}}),
+            fared::Fault::Far => json!("Far"),
+        }
+    }
+    fn marks(held: &[fared::Mark]) -> Value {
+        held.iter().map(|mark| json!({"x0": mark.0})).collect()
+    }
+    fn byte(held: Result<u8, u8>) -> Value {
+        outcome(held, plain, plain)
+    }
+    fn some(x: &Value) -> Option<u8> {
+        (!x.is_null()).then(|| fitted(x))
+    }
+    Some(match function {
+        "even_half" => {
+            let n: u8 = fitted(x);
+            Box::new(move || byte(fared::even_half(n)))
+        }
+        "blamed" => {
+            let n: u8 = fitted(x);
+            Box::new(move || outcome(fared::blamed(n), plain, |why| fault(&why)))
+        }
+        "weighed_out" => {
+            let n: u8 = fitted(x);
+            Box::new(move || {
+                let (one, two, three) = fared::weighed_out(n);
+                json!([one, [two, three]])
+            })
+        }
+        "told_apart" => {
+            let (n, k) = (fitted(&x[0]), some(&x[1]));
+            Box::new(move || {
+                let (one, two, three) = fared::told_apart(n, k);
+                json!([byte(one), [byte(two), three]])
+            })
+        }
+        "turned_over" => {
+            let n = some(x);
+            Box::new(move || {
+                let (one, two) = fared::turned_over(n);
+                json!([outcome(one, |held| json!(held), plain), two.map(byte)])
+            })
+        }
+        "coupled" => {
+            let (n, k) = (some(&x[0]), some(&x[1]));
+            Box::new(move || {
+                let (one, two, three) = fared::coupled(n, k);
+                json!([one, [two, three]])
+            })
+        }
+        "boxed_up" => {
+            let items = octets(x);
+            Box::new(move || {
+                let (one, two) = fared::boxed_up(&items);
+                json!([one, two.iter().map(fault).collect::<Vec<_>>()])
+            })
+        }
+        "next_marks" => {
+            let items = x
+                .as_array()?
+                .iter()
+                .map(|held| fared::Mark(fitted(&held["x0"])));
+            let items: Vec<fared::Mark> = items.collect();
+            Box::new(move || json!(fared::next_marks(&items)))
+        }
+        "Mark::marks" => {
+            let items = octets(x);
+            Box::new(move || {
+                let (one, two) = fared::Mark::marks(&items);
+                json!([marks(&one), marks(&two)])
+            })
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 20] = [
+    fared_run,
+    failing_run,
     stepped_run,
     reached_run,
     taken_run,
@@ -1354,8 +1517,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, reached, taken, letters, finds,
-    blanket, marks, meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops,
-    named, outcomes, passed, patterns, phrases, pointers, printed, readings, structures, text,
-    traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, fared, failing, reached, taken,
+    letters, finds, blanket, marks, meters, kept, memory, ranges, searches, generic, inner, keyed,
+    lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings,
+    structures, text, traits, wide
 );

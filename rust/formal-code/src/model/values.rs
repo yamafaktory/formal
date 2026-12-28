@@ -1092,6 +1092,13 @@ impl<'t> Translator<'_, 't> {
         {
             return Ok(value);
         }
+        if name == "collect"
+            && self.checked()
+            && let Some(receiver) = form.part("receiver")
+            && let Some(value) = self.collected(node, form, receiver)?
+        {
+            return Ok(value);
+        }
         if let Some(value) = self.called(node, form, name, &arguments)? {
             let Some(wanted) = form.part("wanted") else {
                 return Ok(value);

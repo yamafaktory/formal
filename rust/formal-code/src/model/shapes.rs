@@ -77,7 +77,7 @@ impl Shape {
         }
     }
 
-    fn variant(&self, name: &str) -> Option<&Variant> {
+    pub(super) fn variant(&self, name: &str) -> Option<&Variant> {
         self.variants
             .iter()
             .find(|variant| !self.record && variant.name == name)
@@ -747,18 +747,32 @@ impl<'t> Translator<'_, 't> {
             };
             texts.push(value);
         }
+        let text = self.assembled(&ty, variant, texts);
+        Ok(Value { text, ty })
+    }
+
+    pub(super) fn assembled(
+        &mut self,
+        ty: &Type,
+        variant: Option<&str>,
+        texts: Vec<String>,
+    ) -> String {
+        let Type::Shape(shape) = self.types.head(ty) else {
+            return String::new();
+        };
         let own = typed(&shape.name);
-        let text = match variant {
+        match variant {
             Some(variant) if texts.is_empty() && shape.arguments.is_empty() => {
                 format!("{own}.{}", escaped(variant))
             }
             Some(variant) if texts.is_empty() => {
-                let held = self.lean_type(&ty);
+                let held = self.lean_type(ty);
                 format!("({own}.{} : {held})", escaped(variant))
             }
             Some(variant) => format!("({own}.{} {})", escaped(variant), texts.join(" ")),
             None => {
-                let texts: Vec<String> = fields
+                let texts: Vec<String> = shape
+                    .fields()
                     .iter()
                     .zip(texts)
                     .map(|((name, _), text)| format!("{} := {text}", escaped(name)))
@@ -766,12 +780,11 @@ impl<'t> Translator<'_, 't> {
                 let held = if shape.arguments.is_empty() {
                     own
                 } else {
-                    self.lean_type(&ty)
+                    self.lean_type(ty)
                 };
                 format!("({{ {} }} : {held})", texts.join(", "))
             }
-        };
-        Ok(Value { text, ty })
+        }
     }
 
     pub(super) fn place(&mut self, node: Node<'t>) -> Outcome<Place<'t>> {

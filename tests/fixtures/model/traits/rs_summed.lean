@@ -31,7 +31,7 @@ def list_u8_tall (input : List Int) : Option Int := do
     let v'3 ← u8_tall (v'1)
     return v'3
   let v'6 ← (Lang.eachOrStop v'5 v'4)
-  let v'7 ← (Lang.foldOrStop v'6 0 (fun a b => usize (a + b)))
+  let v'7 ← (Lang.foldOrStop v'6 0 (fun a b => (usize (a + b))))
   return v'7
 
 def Tall_twice'1 (input : List Int) : Option Int := do

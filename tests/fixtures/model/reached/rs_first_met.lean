@@ -22,9 +22,8 @@ def first_met (input : (List Int) × Int) : Option ((Option Int) × Int) := do
     else
       pure none
     let v'6 : (Option Int) := v'5
-    if (Option.isNone v'6) then
-      continue
-    v'1 := (some (Option.getD v'6 default))
+    let some v'7 := v'6 | continue
+    v'1 := (some v'7)
     break
     pure ()
   let found : (Option Int) := v'1

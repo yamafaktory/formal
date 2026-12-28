@@ -1068,6 +1068,10 @@ fn a_rust_result_is_translated_exactly_or_refused() {
             "fn f(n: u8) -> u8 { if let Err(E::High(k)) = g(n) { return k; } g(n).unwrap_or(4) }",
             "Lang.goodOr",
         ),
+        (
+            "fn f(n: u8) -> u8 { let r: Result<u8, E> = g(n); r.is_ok_and(|m| m > 1) as u8 }",
+            "Lang.anyGood",
+        ),
     ] {
         let written = model("a.rs", &format!("{head}{source}"), "f", None);
         let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
@@ -1081,7 +1085,7 @@ fn a_rust_result_is_translated_exactly_or_refused() {
         "fn f(n: u8) -> Result<u8, Box<dyn Error>> { let m = g(n)?; Ok(m) }",
         "type Result<T, X> = Option<T>;\nfn f(n: u8) -> Result<u8, E> { None }",
         "fn Ok(n: u8) -> Result<u8, E> { Err(E::Low) }\nfn f(n: u8) -> Result<u8, E> { Ok(n) }",
-        "fn f(n: u8) -> u8 { let r: Result<u8, E> = g(n); r.is_ok_and(|m| m > 1) as u8 }",
+        "fn f(n: u8) -> u8 { let r: Result<u8, E> = g(n); r.inspect_err(|_| ()).is_ok() as u8 }",
     ]
     .into_iter()
     .filter(|source| model("a.rs", &format!("{head}{source}"), "f", None).is_ok())
@@ -1128,10 +1132,6 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
             around,
         ),
         (
-            "fn f(v: Option<i64>, k: i64) -> i64 { v.map_or_else(|| k, |n| n + 1) }",
-            "cannot translate",
-        ),
-        (
             "fn f(v: &[Option<i64>]) -> usize { v.iter().filter(|Some(n)| *n > 1).count() }",
             "cannot translate",
         ),
@@ -1140,7 +1140,7 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
             "cannot translate",
         ),
         (
-            "fn f(v: &[Option<i64>]) -> Option<Vec<i64>> { v.iter().map(|n| *n).collect() }",
+            "fn f(v: &[Option<i64>]) -> Option<i64> { v.iter().map(|n| *n).sum() }",
             "match the types",
         ),
         (
@@ -2316,6 +2316,9 @@ fn a_parameter_that_is_a_pattern_is_taken_apart_first() {
 
 #[test]
 fn a_lazy_chain_that_formal_cannot_follow_is_refused() {
+    let source = "fn f(v: Option<i64>, k: i64) -> i64 { v.map_or_else(|| k, |n| n + 1) }";
+    let written = model("a.rs", source, "f", None).expect("a model");
+    assert!(written.contains("(fun (_ : Unit) => some ("), "{written}");
     let source = "fn f(v: &[i64]) -> Option<i64> { v.iter().map(|n| n + 1).find(|n| *n > 3) }";
     let written = model("a.rs", source, "f", None).expect("a model");
     assert!(written.contains("(Lang.after (fun"), "{written}");
@@ -2327,6 +2330,9 @@ fn a_lazy_chain_that_formal_cannot_follow_is_refused() {
         "fn f(x: Vec<u8>) -> usize { let mut x = x; x.iter().for_each(|i| x.push(*i)); x.len() }",
         "fn f(x: &[u8]) -> Option<u8> { let mut it = x.iter().map(|i| 9 / i); it.next(); it.next() }",
         "enum E { A, B }\nfn f(x: Option<E>) -> E { x.unwrap_or_default() }",
+        "fn f(x: &[u8]) -> (Option<Vec<u8>>, u8) { let v = x.iter().map(|i| if *i == 0 { None } else { Some(9 + i) }).collect(); (v, 1) }",
+        "fn f(x: &[u8]) -> Option<Vec<u8>> { x.iter().map(|i| if *i == 0 { None } else { Some(9 + i) }).rev().collect() }",
+        "fn f(x: &[u8]) -> Option<Vec<(usize, u8)>> { x.iter().map(|i| 9 + i).enumerate().map(|(n, i)| if i == 9 { None } else { Some((n, i)) }).collect() }",
     ] {
         refusal("a.rs", source, "f");
     }
