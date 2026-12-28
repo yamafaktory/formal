@@ -521,10 +521,10 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn array(&mut self, node: Node<'t>, item: Type, length: Node<'t>) -> Outcome<Type> {
-        let at = self.frame.lines.len();
-        let value = self.value(length)?;
-        let size = value.text.parse::<usize>().ok();
-        match size.filter(|_| self.frame.lines.len() == at) {
+        match self
+            .exact(length)
+            .and_then(|size| usize::try_from(size).ok())
+        {
             Some(size) => Ok(Type::Array(Box::new(item), size)),
             None => Err(self.unknown(node)),
         }

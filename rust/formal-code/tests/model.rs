@@ -2199,3 +2199,27 @@ fn a_bound_of_the_crate_uses_the_functions_of_that_trait() {
         "{written}"
     );
 }
+
+#[test]
+fn a_size_that_formal_cannot_work_out_is_refused() {
+    for source in [
+        "mod mem { pub fn size_of<T>() -> usize { 9 } }\nfn f() -> usize { mem::size_of::<u8>() }",
+        "fn size_of<T>() -> usize { 9 }\nfn f() -> usize { size_of::<u8>() }",
+        "struct S { n: u8 }\nfn f() -> usize { size_of::<S>() }",
+        "fn f() -> usize { size_of::<&u8>() }",
+        "type R = &'static u8;\nfn f() -> usize { size_of::<R>() }",
+        "fn g<T>(x: T) -> usize { size_of::<T>() }\nfn f(n: u8) -> usize { g(&n) }",
+        "use other::u8;\nfn f() -> usize { size_of::<u8>() }",
+        "struct u8 { a: u16 }\nfn f() -> usize { size_of::<u8>() }",
+        "fn f() -> usize { size_of::<Box<u8>>() }",
+        "const N: usize = 3 - 4;\nfn f(x: [u8; N]) -> u8 { x[0] }",
+        "const N: usize = 4 / 0;\nfn f(x: [u8; N]) -> u8 { x[0] }",
+        "const N: usize = N;\nfn f(x: [u8; N]) -> u8 { x[0] }",
+        "const fn n() -> usize { 3 }\nfn f(x: [u8; n()]) -> u8 { x[0] }",
+        "#[cfg(some_name)]\nconst N: usize = 3;\n#[cfg(not(some_name))]\nconst N: usize = 4;\nfn f(x: [u8; N]) -> u8 { x[0] }",
+        "fn f(n: u8) -> u8 { let mut n = n; let r; r = &mut n; *r = 3; n }",
+        "fn f(n: u8) -> u8 { let g; g = |m: u8| m / 2; g(n) }",
+    ] {
+        refusal("a.rs", source, "f");
+    }
+}

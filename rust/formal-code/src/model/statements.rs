@@ -152,6 +152,18 @@ impl<'s, 't> Translator<'s, 't> {
         {
             return self.name_closure(node, self.syntax.text(name), value);
         }
+        if form.setting("is") == Some("later") {
+            let name = form.part("name").ok_or_else(|| self.unknown(node))?;
+            let name = self.syntax.text(name);
+            let ty = match form.part("type") {
+                Some(ty) => self.ty(ty)?,
+                None => self.types.open(),
+            };
+            let text = "default".to_string();
+            self.introduce(name, &Value { text, ty });
+            self.loosen(name);
+            return Ok(());
+        }
         let value = match (form.part("value"), form.part("type")) {
             (Some(value), _) => self.value(value)?,
             (None, Some(ty)) if self.language.setting("missing") == Some("zero") => {

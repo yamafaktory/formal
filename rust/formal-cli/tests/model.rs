@@ -75,6 +75,9 @@ mod lists;
 #[path = "../../../tests/fixtures/model/loops/code.rs"]
 mod loops;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/marks/code.rs"]
+mod marks;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/memory/code.rs"]
 mod memory;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -704,7 +707,41 @@ fn meters_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 11] = [
+fn marks_run(function: &str, x: &Value) -> Option<Run> {
+    let held = |held: &Value| marks::Marks {
+        mask: std::array::from_fn(|at| fitted(&held["mask"][at])),
+    };
+    Some(match function {
+        "marked" => {
+            let (marks, byte) = (held(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(marks::marked(&marks, byte)))
+        }
+        "added" => {
+            let (marks, byte) = (held(&x[0]), fitted(&x[1]));
+            Box::new(move || json!({"mask": marks::added(&marks, byte).mask}))
+        }
+        "halved_late" => {
+            let (n, on) = (fitted(&x[0]), x[1] == json!(true));
+            Box::new(move || json!(marks::halved_late(n, on)))
+        }
+        "trimmed_late" => {
+            let (text, on) = (words(&x[0]).to_string(), x[1] == json!(true));
+            Box::new(move || json!(marks::trimmed_late(&text, on)))
+        }
+        "summed_late" => {
+            let (items, low) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(marks::summed_late(&items, low)))
+        }
+        "widths" => Box::new(|| {
+            let (a, b, c) = marks::widths();
+            json!([a, [b, c]])
+        }),
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 12] = [
+    marks_run,
     meters_run,
     kept_run,
     memory_run,
@@ -1075,7 +1112,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, meters, kept, memory, ranges,
-    searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases,
-    pointers, printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, marks, meters, kept, memory,
+    ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns,
+    phrases, pointers, printed, readings, structures, text, traits, wide
 );

@@ -655,3 +655,27 @@ function = "split_letters"
 [[case]]
 file = "meters/code.rs"
 function = "agrees"
+
+[[case]]
+file = "marks/code.rs"
+function = "marked"
+
+[[case]]
+file = "marks/code.rs"
+function = "added"
+
+[[case]]
+file = "marks/code.rs"
+function = "halved_late"
+
+[[case]]
+file = "marks/code.rs"
+function = "trimmed_late"
+
+[[case]]
+file = "marks/code.rs"
+function = "summed_late"
+
+[[case]]
+file = "marks/code.rs"
+function = "widths"

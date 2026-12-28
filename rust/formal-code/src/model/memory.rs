@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    syntax::Form,
     translate::{
         Outcome,
         Translator,
@@ -10,7 +11,10 @@ use super::{
         refusal,
         unit,
     },
-    types::Type,
+    types::{
+        Type,
+        width_of,
+    },
 };
 
 const MEMORY: [&str; 3] = ["mem", "std::mem", "core::mem"];
@@ -53,6 +57,106 @@ impl<'t> Translator<'_, 't> {
             return Ok(Some(unit()));
         }
         Ok(Some(old))
+    }
+
+    pub(super) fn exact(&mut self, node: Node<'t>) -> Option<u64> {
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node)?;
+        match form.kind {
+            "number" => {
+                let value = self.number(node).ok()?;
+                self.same(node, &value.ty, &Type::Int("usize")).ok()?;
+                value.text.parse().ok()
+            }
+            "binary" => {
+                let left = self.exact(form.part("left")?)?;
+                let right = self.exact(form.part("right")?)?;
+                match self.syntax.text(form.part("operator")?) {
+                    "+" => left.checked_add(right),
+                    "-" => left.checked_sub(right),
+                    "*" => left.checked_mul(right),
+                    "/" => left.checked_div(right),
+                    "%" => left.checked_rem(right),
+                    _ => None,
+                }
+            }
+            "size_of" => self.size_of(node, form).ok()?.text.parse().ok(),
+            "name" => self.exact_constant(node),
+            _ => None,
+        }
+    }
+
+    fn exact_constant(&mut self, node: Node<'t>) -> Option<u64> {
+        let name = self.syntax.text(node);
+        if self.find(name).is_some() || self.frame.locals.contains(&name) {
+            return None;
+        }
+        let found = self.look(&["constant"], name);
+        let [constant] = found.as_slice() else {
+            return None;
+        };
+        if self.syntax.altered(name, *constant).is_some() || self.open.iter().any(|own| own == name)
+        {
+            return None;
+        }
+        let form = self.syntax.form(*constant)?;
+        let from = std::mem::replace(&mut self.from, self.syntax.module_of(*constant));
+        self.open.push(name.to_string());
+        let size = form.part("type").and_then(|ty| self.ty(ty).ok());
+        let size = size.filter(|ty| matches!(ty, Type::Int("usize")));
+        let size = size.and_then(|_| self.exact(form.part("value")?));
+        self.open.pop();
+        self.from = from;
+        size
+    }
+
+    fn bytes_of(&mut self, node: Node<'t>) -> Option<u32> {
+        let mut node = node;
+        for _ in 0..8 {
+            let name = self.syntax.text(node);
+            let generic = self.generics.iter().any(|(held, _)| *held == name);
+            if generic || self.syntax.foreign(&self.from, name) {
+                return None;
+            }
+            let found = self.look(&["record", "choice", "alias", "unlike", "shortened"], name);
+            let own = match found.as_slice() {
+                [] => {
+                    return match name {
+                        "bool" => Some(1),
+                        "char" => Some(4),
+                        _ => width_of(name).map(|width| width.bits / 8),
+                    };
+                }
+                [own] => *own,
+                _ => return None,
+            };
+            if self.syntax.altered(name, own).is_some() {
+                return None;
+            }
+            let form = self.syntax.form(own).filter(|form| form.kind == "alias")?;
+            node = form.part("type")?;
+            self.from = self.syntax.module_of(own);
+        }
+        None
+    }
+
+    pub(super) fn size_of(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let name = form.part("name").map_or("", |name| self.syntax.text(name));
+        let own = name.split("::").next().unwrap_or(name);
+        if self.declares(own)
+            || !self.functions(own).is_empty()
+            || self.syntax.is_own_module(&self.from, own)
+        {
+            return Err(self.unknown(node));
+        }
+        let from = self.from.clone();
+        let size = form.part("type").and_then(|ty| self.bytes_of(ty));
+        self.from = from;
+        let size = size.ok_or_else(|| self.unknown(node))?;
+        Ok(Value {
+            text: size.to_string(),
+            ty: Type::Int("usize"),
+        })
     }
 
     fn put(&mut self, node: Node<'t>, at: Node<'t>, value: &Value) -> Outcome<()> {

@@ -264,6 +264,7 @@ impl<'t> Translator<'_, 't> {
             "list" => self.list(node, form),
             "extend" => self.extend(node, form),
             "filled" => self.filled(node, form),
+            "size_of" => self.size_of(node, form),
             "character" => self.character(node),
             "slice" => self.slice(node, form),
             "item" => {

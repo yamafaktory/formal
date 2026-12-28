@@ -73,6 +73,7 @@
 (empty_statement) @skip
 (block) @block
 (let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
+((let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type !value) @let (#set! is "later"))
 (assignment_expression left: (identifier) @assign.name right: (_) @assign.value) @assign
 (assignment_expression left: (unary_expression "*" @_seen . [(identifier) (self)] @assign.name) right: (_) @assign.value) @assign
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
@@ -128,6 +129,7 @@
 
 ((call_expression function: (field_expression value: (parenthesized_expression (range_expression . (_) @within.from . ".." @_seen . (_) @within.to .)) field: (_) @_name) arguments: (arguments . (_) @within.value .)) @within (#eq? @_name "contains") (#set! end "less"))
 ((call_expression function: (field_expression value: (parenthesized_expression (range_expression . (_) @within.from . "..=" @_seen . (_) @within.to .)) field: (_) @_name) arguments: (arguments . (_) @within.value .)) @within (#eq? @_name "contains"))
+((call_expression function: (generic_function function: [(identifier) (scoped_identifier)] @size_of.name type_arguments: (type_arguments "<" @_seen . (_) @size_of.type . ">" @_seen)) arguments: (arguments . "(" . ")" .) @_seen) @size_of (#any-of? @size_of.name "size_of" "mem::size_of" "std::mem::size_of" "core::mem::size_of"))
 ((call_expression function: (generic_function function: (field_expression value: (_) @parsed.receiver field: (_) @_name) type_arguments: (type_arguments "<" @_seen . (_) @parsed.type . ">" @_seen)) arguments: (arguments . "(" . ")" .) @_seen) @parsed (#eq? @_name "parse"))
 ((call_expression function: (field_expression value: (_) @length.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @length (#eq? @_name "len"))
 ((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @group (#any-of? @_name "iter" "copied" "clone" "cloned" "into_iter"))
