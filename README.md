@@ -13,7 +13,7 @@ walks state machines, and checks and writes proofs. No model, no API key.**
 agent writes.
 
 With **formal**, an agent found [a bug in KiviDB](https://github.com/kividbio/kividb/issues/1249), a database compatible with
-Redis. A KiviDB developer confirmed the bug and plans a fix. [The section below](#a-bug-found-in-kividb)
+Redis. A KiviDB developer confirmed the bug and fixed it. [The section below](#a-bug-found-in-kividb)
 tells how.
 
 Consider a function that applies a discount. One property states that, for every
@@ -763,15 +763,18 @@ skip the walk, never claim a bound. An invariant Lean cannot
 decide is left out of the check. Only a proof settles it.
 
 A `code:` line on `step` holds the code to the machine. The session lists `Bounded.run`
-under `compare`, with one trace of actions per state the bounded walk reached. The caller
-replays each trace on its code and sends the last state to `POST /session/{id}/compare`,
-and **formal** names the first trace where the code's state differs from the spec's. Actions
+under `compare`, with one trace of actions for each state the bounded walk reached. Each other
+action in a state that a shorter trace reaches gets a trace too. So a restart, or a command that
+the model refuses, still reaches the code. There are at most 100,000 traces, the shortest first.
+The caller replays each trace on its code and sends the last state to `POST /session/{id}/compare`, and **formal** names the first trace where the code's state differs from the spec's. Actions
 and states cross in Lean's derived JSON:
 
 ```json
 {
-  "inputs": [[], ["inc"], ["inc", "inc"]],
-  "answers": {"Bounded.run": [{"count": 0}, {"count": 1}, {"count": 2}]}
+  "inputs": [[], ["inc"], ["reset"], ["inc", "inc"], ["inc", "reset"],
+    ["inc", "inc", "inc"], ["inc", "inc", "reset"]],
+  "answers": {"Bounded.run": [{"count": 0}, {"count": 1}, {"count": 0}, {"count": 2}, {"count": 0},
+    {"count": 2}, {"count": 0}]}
 }
 ```
 
@@ -779,6 +782,10 @@ A structure crosses as an object of its fields, and text as a string. A construc
 no argument crosses as its name, one with named arguments as `{"add": {"n": 1}}`, one with
 one anonymous argument as `{"one": 1}`, and one with several as `{"two": [2, false]}`.
 `Option.none` crosses as `null`. A trace of `Char` actions crosses as a string.
+
+The choice of the traces follows section 4.1 of Ilya Kokorin, Evgeny Chernatskiy and Vitaly Aksenov,
+["Model-based Testing of Practical Distributed Systems in Actor Model"](https://arxiv.org/abs/2512.08698):
+the shortest path to a state, then one more action.
 
 A trace recorded from the real system is checked in the other direction. Each step holds an
 action and the state the system recorded after it, from `init`. Send the traces to
@@ -1218,8 +1225,8 @@ its function or property, and none of them fails the check.
   a positive numeral, or a sum on `Nat` with one.
 - **Lists of steps.** A function that takes a list of edits or actions gets few drawn lists, and a
   fault can need one order of them. `formal check` says so under the function. A state machine
-  adds one run of the code for each state that **formal** reaches. When two orders reach the same
-  state, only one of them runs, so keep the comparison on lists too.
+  adds a run of the code for each action in each state that a shorter run reaches. When two orders
+  reach the same state, they share the runs that go on from it, so keep the comparison on lists too.
 
 The `FormalMutate` module makes the mutants, and the same Lean run makes the lints, from the
 elaborated definition. The search of the mutants is a second run. Both run only when the
@@ -1298,8 +1305,8 @@ counted them in the values that a compaction rule computes from that series, suc
 The same model matched Redis 8.12.2 on all 2,638 sequences.
 
 The agent reported the bug as [kividb#1249](https://github.com/kividbio/kividb/issues/1249).
-A KiviDB developer confirmed it against the code and planned the fix for the release after 1.3.1. The issue
-was still open on 2026-12-27.
+A KiviDB developer confirmed it against the code, and merged the fix on 2026-12-27, in
+[kividb#1252](https://github.com/kividbio/kividb/pull/1252). It ships with the release after 1.3.1.
 
 This comparison is a test, not a proof: it covers only the sequences that **formal** ran.
 

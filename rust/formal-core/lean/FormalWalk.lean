@@ -66,7 +66,9 @@ def explore {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α 
 
 def traces {σ α : Type} [BEq σ] [Hashable σ] (init : σ) (step : σ → α → σ) (actions : List α)
     (depth budget : Nat) : List (List α) :=
-  (walk init step actions (fun _ => true) depth budget none).2.1.toList
+  let found := (walk init step actions (fun _ => true) depth budget none).2.1.toList
+  let before := found.filter (·.length < depth)
+  [] :: (before.flatMap fun trace => actions.map (trace ++ [·])).take (budget + 1)
 
 def report {α : Type} [Repr α] (mark id : String) : Option (List α) × Nat × Nat × Nat × Nat → String
   | (some trace, _, _, _, _) => s!"{mark} {id} falsified {reprStr trace}"

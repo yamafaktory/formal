@@ -156,6 +156,15 @@ Papers:
   E. Allen Emerson and Chin-Laung Lei, "Modalities for Model Checking: Branching Time Logic Strikes Back",
   Science of Computer Programming 8(3), 1987, https://doi.org/10.1016/0167-6423(87)90036-0. We know of no arXiv version.
 
+The runs that compare a machine with its code draw on two papers:
+
+- Ilya Kokorin, Evgeny Chernatskiy and Vitaly Aksenov, "Model-based Testing of Practical Distributed
+  Systems in Actor Model", https://arxiv.org/abs/2512.08698. formal takes the runs of its section 4.1,
+  the shortest path to a state and then one more action. Its actions include a crash and a restart.
+- Frits Vaandrager and Ivo Melse, "New Fault Domains for Conformance Testing of Finite State Machines",
+  CONCUR 2025, https://arxiv.org/abs/2410.19405. Its fault domains describe what such runs can miss: a
+  fault that needs more actions after the last one of a run.
+
 The MIT notice of tlaplus/Examples. The same text covers `Ticket` and `TicketNested`, with the line
 "Copyright (c) Microsoft Corporation":
 
