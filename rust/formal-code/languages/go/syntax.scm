@@ -4,7 +4,7 @@
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
   (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor") (#set! "&^" "bits.without") (#set! shift "fill") (#set! constants "exact")
-  (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero")
+  (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero") (#set! pointers "option")
   (#set! "int" "isize") (#set! "int8" "i8") (#set! "int16" "i16") (#set! "int32" "i32") (#set! "rune" "i32") (#set! "int64" "i64")
   (#set! "uint" "usize") (#set! "uint8" "u8") (#set! "byte" "u8") (#set! "uint16" "u16") (#set! "uint32" "u32") (#set! "uint64" "u64"))
 
@@ -33,6 +33,10 @@
 ((type_identifier) @type (#eq? @type "bool"))
 (type_identifier) @name
 (slice_type element: (_) @list_type.item) @list_type
+(pointer_type "*" @_seen (_) @option_type.item) @option_type
+(nil) @none
+(unary_expression operator: "*" @_seen operand: (_) @unwrap.value) @unwrap
+(unary_expression operator: "&" @_seen operand: (composite_literal) @some.value) @some
 
 (block (statement_list) @group.value) @group
 (block) @block

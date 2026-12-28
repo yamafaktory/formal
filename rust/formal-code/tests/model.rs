@@ -307,7 +307,7 @@ fn a_structure_is_translated_exactly_or_refused() {
         ("a.rs", "struct P<T> { x: T }\nfn f(p: P<i64>) -> i64 { p.x }".to_string()),
         ("a.rs", "union P { x: i64 }\nfn f(p: P) -> i64 { p.x }".to_string()),
         ("a.rs", "struct P { x: i64 }\nimpl A for P { fn n(&self) -> i64 { 1 } }\nimpl B for P { fn n(&self) -> i64 { 2 } }\nfn f(p: P) -> i64 { p.n() }".to_string()),
-        ("a.go", "package p\ntype P struct { X int }\nfunc f(p *P) int { return p.X }\n".to_string()),
+        ("a.go", "package p\ntype P struct { X int }\nfunc f(p *P) int { p.X = 1; return p.X }\n".to_string()),
         ("a.go", "package p\ntype Q struct { X int }\ntype P struct { Q }\nfunc f(p P) int { return p.X }\n".to_string()),
     ];
     let wrong: Vec<&String> = refused
@@ -392,4 +392,28 @@ fn a_go_constant_never_wraps() {
         text.contains("((Int.tdiv (1 * 2 ^ 70) 2) >>> 66)") && text.contains("(-0 - 1)"),
         "{text}"
     );
+}
+
+#[test]
+fn a_pointer_is_read_again_after_a_loop_changes_it() {
+    let source = "package p\n\ntype S struct{ A int }\n\nfunc f(p, q *S, n int) int {\n\tr := p\n\tt := r.A\n\tfor i := 0; i < n; i++ {\n\t\tt += r.A\n\t\tr = q\n\t}\n\treturn t + p.A + p.A\n}\n";
+    let text = model("a.go", source, "f", None).expect("a model");
+    assert_eq!(text.matches("← r\n").count(), 2, "{text}");
+    assert_eq!(text.matches("← p\n").count(), 1, "{text}");
+}
+
+#[test]
+fn what_a_pointer_hides_is_refused() {
+    let source = include_str!("../../../tests/fixtures/model/pointers/code.go");
+    for (name, why) in [
+        ("grow", "through a pointer"),
+        ("Grown", "through a pointer"),
+        ("last", "the type of the field `next`"),
+        ("same", "does not compare two pointers"),
+        ("copied", "the type of the field `Tag`"),
+        ("with", "cannot model the field `mu`"),
+    ] {
+        let refusal = model("code.go", source, name, None).expect_err(name);
+        assert!(refusal.what.contains(why), "{name}: {}", refusal.what);
+    }
 }

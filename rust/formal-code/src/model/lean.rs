@@ -134,6 +134,13 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
         let Type::Shape(shape) = ty else { continue };
         let own = typed(&shape.name);
         if shape.record {
+            if !shape.hidden.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "/-- Without {}: formal cannot model the type, and nothing here reads it. -/",
+                    shape.hidden.join(", ")
+                );
+            }
             let _ = writeln!(text, "structure {own} where");
             for (name, ty) in shape.fields() {
                 let _ = writeln!(text, "  {} : {}", escaped(name), bare(&ty.lean()));

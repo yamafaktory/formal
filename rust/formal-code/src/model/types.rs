@@ -202,11 +202,24 @@ impl Type {
         }
     }
 
+    pub(super) fn hidden(&self) -> Option<&str> {
+        match self {
+            Self::Option(inner) | Self::List(inner) => inner.hidden(),
+            Self::Tuple(parts) => parts.iter().find_map(Self::hidden),
+            Self::Shape(shape) => shape.hidden.first().map(String::as_str).or_else(|| {
+                let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                fields.find_map(|(_, ty)| ty.hidden())
+            }),
+            _ => None,
+        }
+    }
+
     pub(super) fn zero(&self) -> Option<String> {
         Some(match self {
             Self::Int(_) => "0".to_string(),
             Self::Bool => "false".to_string(),
             Self::List(_) => "[]".to_string(),
+            Self::Option(_) => "none".to_string(),
             Self::Shape(shape) if shape.record => {
                 let fields: Option<Vec<String>> =
                     shape.fields().iter().map(|(_, ty)| ty.zero()).collect();

@@ -236,6 +236,9 @@ impl<'t> Translator<'_, 't> {
                 let value = self.value(part("value")?)?;
                 let item = self.types.open();
                 self.same(node, &value.ty, &Type::Option(Box::new(item.clone())))?;
+                if self.pointers() {
+                    return Ok(self.pointed(value));
+                }
                 Ok(self.bind(&value.text, item))
             }
             "call" => self.call(node, form),
@@ -413,6 +416,19 @@ impl<'t> Translator<'_, 't> {
             ty: Type::Bool,
         };
         match operator {
+            "equal" | "different"
+                if self.pointers() && matches!(self.types.head(&left.ty), Type::Option(_)) =>
+            {
+                let ((pointer, "none") | ("none", pointer)) = (a.as_str(), b.as_str()) else {
+                    return Err(refusal(node, "formal does not compare two pointers"));
+                };
+                let test = if operator == "equal" {
+                    "isNone"
+                } else {
+                    "isSome"
+                };
+                return Ok(truth(format!("(Option.{test} {pointer})")));
+            }
             "equal" | "different" => {
                 self.equal(node, &left.ty)?;
                 let sign = if operator == "equal" { "==" } else { "!=" };
@@ -521,6 +537,7 @@ impl<'t> Translator<'_, 't> {
             arguments.insert(0, receiver);
             match self.types.head(&value.ty) {
                 ty @ Type::Shape(_) => Some(ty.lean()),
+                Type::Option(item) if self.pointers() => Some(self.types.head(&item).lean()),
                 _ => return Err(self.unknown(node)),
             }
         } else {
@@ -548,7 +565,7 @@ impl<'t> Translator<'_, 't> {
                 &format!("formal needs one plain function `{name}` in this file"),
             ));
         };
-        let values = self.values(&arguments)?;
+        let mut values = self.values(&arguments)?;
         let lean = self.whole(*function, name).replace('.', "_");
         if !self.done.iter().any(|(held, _, _)| *held == lean) {
             self.function(name, *function)?;
@@ -560,6 +577,20 @@ impl<'t> Translator<'_, 't> {
         };
         if parameters.len() != values.len() {
             return Err(self.unknown(node));
+        }
+        if form.part("receiver").is_some() && self.pointers() {
+            let own = values.remove(0);
+            let wanted = matches!(parameters[0], Type::Option(_));
+            let held = matches!(self.types.head(&own.ty), Type::Option(_));
+            let own = match (held, wanted) {
+                (true, false) => self.pointed(own),
+                (false, true) => Value {
+                    text: format!("(some {})", own.text),
+                    ty: Type::Option(Box::new(own.ty)),
+                },
+                _ => own,
+            };
+            values.insert(0, own);
         }
         for (value, ty) in values.iter().zip(&parameters) {
             self.same(node, &value.ty, ty)?;

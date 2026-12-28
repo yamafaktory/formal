@@ -28,6 +28,7 @@ pub(super) struct Shape {
     pub(super) record: bool,
     pub(super) equal: bool,
     pub(super) variants: Vec<Variant>,
+    pub(super) hidden: Vec<String>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -121,6 +122,7 @@ impl<'t> Translator<'_, 't> {
     fn shape(&mut self, name: &str, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {
         let record = form.kind == "record";
         let mut variants = Vec::new();
+        let mut hidden = Vec::new();
         let mut values = Vec::new();
         if record
             && self.language.setting("record") == Some("marked")
@@ -131,7 +133,7 @@ impl<'t> Translator<'_, 't> {
         if record {
             variants.push(Variant {
                 name: name.to_string(),
-                fields: self.fields(form)?,
+                fields: self.fields(form, Some(&mut hidden))?,
             });
         } else {
             for item in form.part("body").map_or_else(Vec::new, Syntax::children) {
@@ -149,7 +151,7 @@ impl<'t> Translator<'_, 't> {
                         }
                         variants.push(Variant {
                             name: self.syntax.text(name).to_string(),
-                            fields: self.fields(form)?,
+                            fields: self.fields(form, None)?,
                         });
                     }
                     _ => self.member(item, form)?,
@@ -174,6 +176,7 @@ impl<'t> Translator<'_, 't> {
             record,
             equal,
             variants,
+            hidden,
         })))
     }
 
@@ -191,7 +194,11 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn fields(&mut self, form: &Form<'t>) -> Outcome<Vec<(String, Type)>> {
+    fn fields(
+        &mut self,
+        form: &Form<'t>,
+        mut hidden: Option<&mut Vec<String>>,
+    ) -> Outcome<Vec<(String, Type)>> {
         let mut fields = Vec::new();
         for (at, item) in form.all("item").enumerate() {
             fields.push((format!("x{at}"), self.ty(item)?));
@@ -203,13 +210,18 @@ impl<'t> Translator<'_, 't> {
                 self.member(item, form)?;
                 continue;
             }
-            let ty = self.ty(form.part("type").ok_or_else(|| self.unknown(item))?)?;
+            let ty = self.ty(form.part("type").ok_or_else(|| self.unknown(item))?);
             let names: Vec<Node<'t>> = form.all("name").collect();
             if names.is_empty() {
                 return Err(self.unknown(item));
             }
-            for name in names {
-                fields.push((self.syntax.text(name).to_string(), ty.clone()));
+            let names = names
+                .into_iter()
+                .map(|name| self.syntax.text(name).to_string());
+            match (ty, hidden.as_deref_mut()) {
+                (Ok(ty), _) => fields.extend(names.map(|name| (name, ty.clone()))),
+                (Err(_), Some(hidden)) => hidden.extend(names),
+                (Err(why), None) => return Err(why),
             }
         }
         Ok(fields)
@@ -221,10 +233,12 @@ impl<'t> Translator<'_, 't> {
             .form(function)
             .and_then(|form| form.part("receiver"));
         if let Some(receiver) = receiver {
-            return Syntax::children(receiver)
+            let ty = Syntax::children(receiver)
                 .first()
                 .and_then(|child| self.syntax.form(*child))
-                .and_then(|form| form.part("type"));
+                .and_then(|form| form.part("type"))?;
+            let pointed = self.syntax.form(ty).and_then(|form| form.part("item"));
+            return pointed.or(Some(ty));
         }
         let mut above = function.parent();
         while let Some(node) = above {
@@ -247,6 +261,13 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn equal(&mut self, node: Node<'t>, ty: &Type) -> Outcome<()> {
         match self.types.settled(ty, self.integer) {
+            Some(ty) if ty.hidden().is_some() => {
+                let name = ty.hidden().unwrap_or_default();
+                Err(refusal(
+                    node,
+                    &format!("formal cannot model the type of the field `{name}`"),
+                ))
+            }
             Some(ty) if !ty.equal() => Err(refusal(
                 node,
                 &format!(
@@ -275,7 +296,52 @@ impl<'t> Translator<'_, 't> {
             return self.build(node, held, Some(name), &[]);
         }
         let value = self.value(from)?;
+        let value = self.pointed(value);
         self.field(node, &value, name)
+    }
+
+    pub(super) fn pointed(&mut self, value: Value) -> Value {
+        match self.types.head(&value.ty) {
+            Type::Option(item) if self.pointers() => match self.again(&value.text) {
+                Some(text) => Value { text, ty: *item },
+                None => self.bind(&value.text, *item),
+            },
+            _ => value,
+        }
+    }
+
+    fn again(&self, pointer: &str) -> Option<String> {
+        let root = pointer.split('.').next().unwrap_or(pointer);
+        let mutable = format!("let mut {root} ");
+        if self.frame.changed.iter().any(|name| escaped(name) == root)
+            || self
+                .frame
+                .lines
+                .iter()
+                .any(|(_, line)| line.starts_with(&mutable))
+        {
+            return None;
+        }
+        let mut depth = self.frame.depth;
+        for (at, line) in self.frame.lines.iter().rev() {
+            if *at > depth {
+                continue;
+            }
+            depth = *at;
+            let read = line
+                .strip_prefix("let ")
+                .and_then(|rest| rest.split_once(" ← "));
+            if let Some((name, from)) = read
+                && from == pointer
+            {
+                return Some(name.to_string());
+            }
+        }
+        None
+    }
+
+    pub(super) fn pointers(&self) -> bool {
+        self.language.setting("pointers") == Some("option")
     }
 
     fn field(&mut self, node: Node<'t>, value: &Value, name: &str) -> Outcome<Value> {
@@ -288,10 +354,16 @@ impl<'t> Translator<'_, 't> {
                 ty: ty.clone(),
             });
         }
-        Err(refusal(
-            node,
-            &format!("formal does not know the field `{name}` here"),
-        ))
+        let why = match &head {
+            Type::Option(_) if self.pointers() => {
+                "other code can see what this line changes through a pointer".to_string()
+            }
+            Type::Shape(shape) if shape.hidden.iter().any(|held| held == name) => {
+                format!("formal cannot model the type of the field `{name}`")
+            }
+            _ => format!("formal does not know the field `{name}` here"),
+        };
+        Err(refusal(node, &why))
     }
 
     pub(super) fn at(&mut self, node: Node<'t>, value: &Value, at: usize) -> Outcome<Value> {
@@ -368,6 +440,12 @@ impl<'t> Translator<'_, 't> {
         };
         let fields = fields.ok_or_else(|| self.unknown(node))?;
         let mut given: Vec<Option<Value>> = fields.iter().map(|_| None).collect();
+        if !shape.hidden.is_empty() {
+            return Err(refusal(
+                node,
+                &format!("formal cannot model the field `{}`", shape.hidden[0]),
+            ));
+        }
         for (at, (name, value)) in self.entries(entries)?.into_iter().enumerate() {
             let at = match name {
                 Some(name) => fields.iter().position(|(held, _)| *held == name),

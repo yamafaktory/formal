@@ -119,3 +119,19 @@ function = "shifted"
 [[case]]
 file = "bits/code.py"
 function = "either"
+
+[[case]]
+file = "pointers/code.go"
+function = "Span::Width"
+
+[[case]]
+file = "pointers/code.go"
+function = "Window::Free"
+
+[[case]]
+file = "pointers/code.go"
+function = "Window::Moved"
+
+[[case]]
+file = "pointers/code.go"
+function = "Nearest"
