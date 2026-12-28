@@ -120,6 +120,9 @@ mod searches;
 #[path = "../../../tests/fixtures/model/structures/code.rs"]
 mod structures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/taken/code.rs"]
+mod taken;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/text/code.rs"]
 mod text;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -857,7 +860,41 @@ fn letters_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 15] = [
+fn taken_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "second_word" => {
+            let (n, word) = (fitted(&x[0]), words(&x[1]).to_string());
+            Box::new(move || json!(taken::second_word((n, &word))))
+        }
+        "lowest" => {
+            let spot = taken::Spot {
+                x: fitted(&x[0]["x"]),
+                y: fitted(&x[0]["y"]),
+            };
+            let (n, pair) = (fitted(&x[1][0]), [fitted(&x[1][1][0]), fitted(&x[1][1][1])]);
+            Box::new(move || json!(taken::lowest(spot, n, pair)))
+        }
+        "first_of" => {
+            let held = (
+                fitted(&x[0][0]),
+                (fitted(&x[0][1][0]), x[0][1][1] == json!(true)),
+            );
+            let n = fitted(&x[1]);
+            Box::new(move || json!(taken::first_of(&held, n)))
+        }
+        "passed_on" => {
+            let (text, n) = (words(&x[0]).to_string(), fitted(&x[1]));
+            Box::new(move || {
+                let (size, low, first) = taken::passed_on(&text, n);
+                json!([size, [low, first]])
+            })
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 16] = [
+    taken_run,
     letters_run,
     finds_run,
     blanket_run,
@@ -1232,7 +1269,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, letters, finds, blanket, marks,
-    meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes,
-    passed, patterns, phrases, pointers, printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, taken, letters, finds, blanket,
+    marks, meters, kept, memory, ranges, searches, generic, inner, keyed, lists, loops, named,
+    outcomes, passed, patterns, phrases, pointers, printed, readings, structures, text, traits,
+    wide
 );

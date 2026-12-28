@@ -771,3 +771,19 @@ function = "greek"
 [[case]]
 file = "letters/code.rs"
 function = "extended_text"
+
+[[case]]
+file = "taken/code.rs"
+function = "second_word"
+
+[[case]]
+file = "taken/code.rs"
+function = "lowest"
+
+[[case]]
+file = "taken/code.rs"
+function = "first_of"
+
+[[case]]
+file = "taken/code.rs"
+function = "passed_on"

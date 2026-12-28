@@ -1751,10 +1751,6 @@ fn a_label_a_part_of_a_list_and_an_order_mean_only_what_the_code_says() {
             "",
         ),
         (
-            "#[derive(PartialEq, PartialOrd)]\nstruct S { n: u8 }\nimpl S { fn max(&self) -> u8 { 3 } }\nfn f((a, b): (u8, u8)) -> u8 { a }",
-            "",
-        ),
-        (
             "fn f(x: std::collections::HashSet<i8>) -> i8 { x.into_iter().sum() }",
             "changes from run to run",
         ),
@@ -2303,4 +2299,21 @@ fn an_own_clone_or_deref_is_refused_only_where_the_code_uses_it() {
     }
     let own = model("a.rs", types, "S::clone", None).expect("a model");
     assert!(own.contains("n := 0"), "{own}");
+}
+
+#[test]
+fn a_parameter_that_is_a_pattern_is_taken_apart_first() {
+    let source = "#[derive(PartialEq, PartialOrd)]\nstruct S { n: u8 }\nimpl S { fn max(&self) -> u8 { 3 } }\nfn f((a, b): (u8, u8)) -> u8 { a }";
+    let written = model("a.rs", source, "f", None).expect("a model");
+    assert!(
+        written.contains("let a : Int := first'.1") && written.contains("return a\n"),
+        "{written}"
+    );
+    for source in [
+        "fn f((mut a, b): (u8, u8)) -> u8 { a /= 2; a }",
+        "fn f((a, b): &mut (u8, u8)) -> u8 { *a = 3; *b }",
+        "fn f(&mut (ref mut a, b): &mut (u8, u8)) -> u8 { *a = 3; b }",
+    ] {
+        refusal("a.rs", source, "f");
+    }
 }

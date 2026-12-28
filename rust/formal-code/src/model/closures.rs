@@ -307,7 +307,8 @@ impl<'t> Translator<'_, 't> {
             if let Some(held) = self.syntax.form(parameter)
                 && held.kind == "parameter"
             {
-                let (Some(inner), Some(held)) = (held.part("name"), held.part("type")) else {
+                let inner = held.part("name").or(held.part("pattern"));
+                let (Some(inner), Some(held)) = (inner, held.part("type")) else {
                     return Err(self.unknown(parameter));
                 };
                 let held = self.ty(held)?;

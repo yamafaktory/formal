@@ -14,6 +14,7 @@
 (mod_item (visibility_modifier)? @_seen name: (_) @module.name body: (_)? @module.body) @module
 (parameter pattern: (identifier) @parameter.name type: (reference_type "&" @_seen (mutable_specifier) @parameter.changes type: (_) @parameter.type)) @parameter
 (parameter (mutable_specifier)? @parameter.own pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter
+(parameter pattern: [(tuple_pattern) (tuple_struct_pattern) (struct_pattern) (reference_pattern) (slice_pattern) "_"] @parameter.pattern type: (_) @parameter.type) @parameter
 (self_parameter "&" @_seen (mutable_specifier) @receiver.changes (self) @_self) @receiver
 (self_parameter "&"? @_seen (self) @_self) @receiver
 (self_parameter . (mutable_specifier) @receiver.own . (self) @_self) @receiver

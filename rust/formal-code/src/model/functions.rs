@@ -43,6 +43,10 @@ fn endless(node: Node<'_>, name: &str) -> Refusal {
     )
 }
 
+const PLACES: [&str; 8] = [
+    "first'", "second'", "third'", "fourth'", "fifth'", "sixth'", "seventh'", "eighth'",
+];
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn whole(&self, function: Node<'t>, name: &str) -> String {
         match self.owner(function) {
@@ -203,6 +207,13 @@ impl<'t> Translator<'_, 't> {
                     parameters.push((name, Some(owner)));
                     continue;
                 }
+                if let Some(form) = self.syntax.form(child)
+                    && let (Some(_), Some(ty)) = (form.part("pattern"), form.part("type"))
+                {
+                    let name = PLACES.get(at).ok_or_else(|| self.unknown(child))?;
+                    parameters.push((*name, Some(self.ty(ty)?)));
+                    continue;
+                }
                 let (names, ty) = match self.syntax.form(child) {
                     Some(held) if held.kind == "parameter" => {
                         (held.all("name").collect::<Vec<_>>(), held.part("type"))
@@ -228,6 +239,30 @@ impl<'t> Translator<'_, 't> {
             result: form.part("result").map(|ty| self.ty(ty)).transpose()?,
             body: form.part("body").ok_or_else(|| self.unknown(node))?,
         })
+    }
+
+    fn unpack_parameters(&mut self, node: Node<'t>) -> Outcome<()> {
+        let lists = self
+            .syntax
+            .form(node)
+            .and_then(|form| form.part("parameters"));
+        for (at, child) in lists
+            .map_or_else(Vec::new, Syntax::children)
+            .into_iter()
+            .enumerate()
+        {
+            let form = self.syntax.form(child);
+            let Some(pattern) = form.and_then(|form| form.part("pattern")) else {
+                continue;
+            };
+            if !self.mutable(pattern).is_empty() {
+                return Err(self.unknown(child));
+            }
+            let value = PLACES.get(at).and_then(|name| self.find(name));
+            let value = value.ok_or_else(|| self.unknown(child))?;
+            self.unpack(child, pattern, value, None)?;
+        }
+        Ok(())
     }
 
     fn results(&self, node: Node<'t>) -> Vec<&'t str> {
@@ -334,6 +369,7 @@ impl<'t> Translator<'_, 't> {
 
     fn inner_body(&mut self, node: Node<'t>, body: Node<'t>, result: &Type) -> Outcome<()> {
         self.bodies.push(body);
+        self.unpack_parameters(node)?;
         if self.syntax.has_modules() {
             if self.buries(node) {
                 return Err(refusal(
