@@ -1028,3 +1028,58 @@ fn an_attribute_that_can_change_the_code_is_refused() {
         assert!(model("a.rs", text, "f", None).is_err(), "{text}");
     }
 }
+
+#[test]
+fn a_rust_result_is_translated_exactly_or_refused() {
+    let head = "#[derive(PartialEq)]\nenum E { Low, High(u8) }\nstruct W;\nfn g(n: u8) -> Result<u8, E> { if n > 9 { Err(E::High(n)) } else { Ok(n) } }\nfn h(n: u8) -> Result<u8, u16> { if n > 9 { Err(3) } else { Ok(n) } }\nimpl From<u16> for E { fn from(n: u16) -> E { E::Low } }\n";
+    for (source, wanted) in [
+        (
+            "fn f(n: u8) -> Result<u8, E> { let m = g(n)?; Ok(m / 2) }",
+            "Lang.isBad",
+        ),
+        (
+            "fn f(n: u8) -> Result<(), E> { g(n)?; Ok(()) }",
+            "Lang.Result.ok ()",
+        ),
+        (
+            "fn f(n: u8) -> u8 { match g(n) { Ok(3) => 1, Ok(m) => m, Err(E::High(k)) => k, Err(_) => 0 } }",
+            "Lang.isGood",
+        ),
+        ("fn f(n: u8) -> u8 { g(n).unwrap() }", "← Lang.good"),
+        ("fn f(n: u8) -> bool { g(n) == Err(E::Low) }", "=="),
+        (
+            "fn f(n: Option<u8>) -> Result<u8, E> { n.ok_or(E::Low) }",
+            "Lang.orBad",
+        ),
+        (
+            "fn f(n: Result<u8, i16>) -> Option<u8> { let m = n.ok()?; Some(m) }",
+            "f.valid",
+        ),
+        (
+            "fn f(n: u8, k: &mut u8) -> Result<u8, E> { *k = 1; let m = g(n)?; *k = m; Ok(m) }",
+            "default)), k)",
+        ),
+        (
+            "fn f(n: u8) -> u8 { if let Err(E::High(k)) = g(n) { return k; } g(n).unwrap_or(4) }",
+            "Lang.goodOr",
+        ),
+    ] {
+        let written = model("a.rs", &format!("{head}{source}"), "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+    let accepted: Vec<&str> = [
+        "fn f(n: u8) -> Result<u8, E> { let m = h(n)?; Ok(m) }",
+        "fn f(n: u8) -> Option<u8> { let m = g(n)?; Some(m) }",
+        "fn f(n: Option<u8>) -> Result<u8, E> { let m = n?; Ok(m) }",
+        "fn f(n: u8) -> Result<u8> { Ok(n) }",
+        "fn f(n: u8) -> Result<u8, Box<dyn Error>> { let m = g(n)?; Ok(m) }",
+        "type Result<T, X> = Option<T>;\nfn f(n: u8) -> Result<u8, E> { None }",
+        "fn Ok(n: u8) -> Result<u8, E> { Err(E::Low) }\nfn f(n: u8) -> Result<u8, E> { Ok(n) }",
+        "fn f(n: u8) -> u8 { let r: Result<u8, E> = g(n); r.is_ok_and(|m| m > 1) as u8 }",
+    ]
+    .into_iter()
+    .filter(|source| model("a.rs", &format!("{head}{source}"), "f", None).is_ok())
+    .collect();
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}

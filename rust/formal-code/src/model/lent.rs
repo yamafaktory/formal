@@ -154,11 +154,10 @@ impl<'t> Translator<'_, 't> {
                 form.setting("is") != Some("read")
                     && form.part("value").is_some_and(|value| self.aliases(value))
             }
-            "if" | "elif" | "block" | "tuple" | "match" | "arm" | "some" | "discard" => {
-                Syntax::children(node)
-                    .into_iter()
-                    .any(|child| self.aliases(child))
-            }
+            "if" | "elif" | "block" | "tuple" | "match" | "arm" | "some" | "good" | "bad"
+            | "discard" => Syntax::children(node)
+                .into_iter()
+                .any(|child| self.aliases(child)),
             _ => false,
         }
     }

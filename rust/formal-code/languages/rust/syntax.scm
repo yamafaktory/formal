@@ -38,6 +38,7 @@
 (reference_type "&" @_seen type: (_) @group.value) @group
 (array_type element: (_) @list_type.item !length) @list_type
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#eq? @_name "Vec"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @result_type.item . "," . (_) @result_type.error . ">" @_seen)) @result_type (#eq? @_name "Result"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @option_type.item . ">" @_seen)) @option_type (#eq? @_name "Option"))
 
 (expression_statement (_) @discard.value ";") @discard
@@ -80,6 +81,8 @@
 (integer_literal) @number
 (boolean_literal "true") @true
 (boolean_literal "false") @false
+((call_expression function: (identifier) @good.builtin arguments: (arguments . (_) @good.value .)) @good (#eq? @good.builtin "Ok"))
+((call_expression function: (identifier) @bad.builtin arguments: (arguments . (_) @bad.value .)) @bad (#eq? @bad.builtin "Err"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @some.value .)) @some (#eq? @_name "Some"))
 ((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
 ((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
@@ -106,6 +109,8 @@
 
 (match_expression value: (_) @match.value body: (match_block (match_arm)+ @match.arm)) @match
 (match_arm pattern: (match_pattern . [(_) "_"] @arm.pattern condition: (_)? @arm.guard) value: (_) @arm.then) @arm
+((tuple_struct_pattern type: (identifier) @good.builtin . "(" . [(_) "_"] @good.value . ")") @good (#eq? @good.builtin "Ok"))
+((tuple_struct_pattern type: (identifier) @bad.builtin . "(" . [(_) "_"] @bad.value . ")") @bad (#eq? @bad.builtin "Err"))
 ((tuple_struct_pattern type: (identifier) @_name . "(" . [(_) "_"] @some.value . ")") @some (#eq? @_name "Some"))
 (tuple_pattern [(_) "_"] @tuple.item ("," [(_) "_"] @tuple.item)+) @tuple
 (or_pattern [(_) "_"] @either.item "|" @_seen [(_) "_"] @either.item) @either

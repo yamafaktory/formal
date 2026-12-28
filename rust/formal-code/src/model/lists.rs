@@ -73,6 +73,7 @@ impl<'t> Translator<'_, 't> {
         match self.types.head(ty) {
             Type::List(_) | Type::Open(_) => true,
             Type::Option(inner) => self.has_list(&inner),
+            Type::Result(good, bad) => self.has_list(&good) || self.has_list(&bad),
             Type::Tuple(parts) => parts.iter().any(|part| self.has_list(part)),
             Type::Shape(shape) => shape
                 .variants

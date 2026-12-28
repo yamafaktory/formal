@@ -28,6 +28,7 @@ pub(super) enum Type {
     Unit,
     Never,
     Option(Box<Type>),
+    Result(Box<Type>, Box<Type>),
     List(Box<Type>),
     Tuple(Vec<Type>),
     Shape(Rc<Shape>),
@@ -143,6 +144,7 @@ impl Types {
             (Type::Option(a), Type::Option(b)) | (Type::List(a), Type::List(b)) => {
                 self.unify(&a, &b)
             }
+            (Type::Result(a, c), Type::Result(b, d)) => self.unify(&a, &b) && self.unify(&c, &d),
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| self.unify(a, b))
             }
@@ -163,6 +165,7 @@ impl Types {
             Type::Open(at) if self.numbers[*at] => Type::Int(integer),
             Type::Open(_) => return None,
             Type::Option(inner) => Type::Option(inside(inner)?),
+            Type::Result(good, bad) => Type::Result(inside(good)?, inside(bad)?),
             Type::List(inner) => Type::List(inside(inner)?),
             Type::Named(name, inner) => Type::Named(Rc::clone(name), inside(inner)?),
             Type::Tuple(parts) => Type::Tuple(
@@ -186,6 +189,7 @@ impl Type {
             Self::Text(Units::Characters) => "(List Char)".to_string(),
             Self::Unit | Self::Never | Self::Open(_) => "Unit".to_string(),
             Self::Option(inner) => format!("(Option {})", inner.lean()),
+            Self::Result(good, bad) => format!("(Lang.Result {} {})", good.lean(), bad.lean()),
             Self::List(inner) => format!("(List {})", inner.lean()),
             Self::Tuple(parts) => {
                 let parts: Vec<String> = parts.iter().map(Self::lean).collect();
@@ -207,6 +211,17 @@ impl Type {
                 let item = format!("x{depth}");
                 let inner = inner.fits(&item, depth + 1)?;
                 Some(format!("{value}.all (fun {item} => {inner})"))
+            }
+            Self::Result(good, bad) => {
+                let item = format!("x{depth}");
+                let parts: Vec<String> = [("good", good), ("bad", bad)]
+                    .into_iter()
+                    .filter_map(|(side, ty)| {
+                        let inner = ty.fits(&item, depth + 1)?;
+                        Some(format!("(Lang.{side} {value}).all (fun {item} => {inner})"))
+                    })
+                    .collect();
+                (!parts.is_empty()).then(|| parts.join(" && "))
             }
             Self::Tuple(parts) => {
                 let parts: Vec<String> = parts
@@ -232,6 +247,7 @@ impl Type {
     pub(super) fn equal(&self) -> bool {
         match self {
             Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.equal(),
+            Self::Result(good, bad) => good.equal() && bad.equal(),
             Self::Tuple(parts) => parts.iter().all(Self::equal),
             Self::Shape(shape) => {
                 shape.equal
@@ -248,6 +264,7 @@ impl Type {
     pub(super) fn hidden(&self) -> Option<&str> {
         match self {
             Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.hidden(),
+            Self::Result(good, bad) => good.hidden().or_else(|| bad.hidden()),
             Self::Tuple(parts) => parts.iter().find_map(Self::hidden),
             Self::Shape(shape) => shape.hidden.first().map(String::as_str).or_else(|| {
                 let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
@@ -280,6 +297,10 @@ impl Type {
             Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => {
                 inner.widths(found);
             }
+            Self::Result(good, bad) => {
+                good.widths(found);
+                bad.widths(found);
+            }
             Self::Tuple(parts) => parts.iter().for_each(|part| part.widths(found)),
             Self::Shape(shape) => shape
                 .variants
@@ -301,6 +322,10 @@ impl Type {
             Self::Bool => (number > 0).to_string(),
             Self::Named(_, inner) => inner.sample(number, text),
             Self::Option(inner) => format!("some {}", inner.sample(number, text)),
+            Self::Result(_, bad) if number == 0 => {
+                format!("(Lang.Result.error {})", bad.sample(number, text))
+            }
+            Self::Result(good, _) => format!("(Lang.Result.ok {})", good.sample(number, text)),
             Self::List(inner) => format!("[{}]", inner.sample(number, text)),
             Self::Tuple(parts) => {
                 let mut held = String::from("(");

@@ -46,6 +46,9 @@ mod changes;
 #[path = "../../../tests/fixtures/model/lists/code.rs"]
 mod lists;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/outcomes/code.rs"]
+mod outcomes;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/patterns/code.rs"]
 mod patterns;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -56,6 +59,7 @@ mod structures;
 mod text;
 
 use changes::Meter;
+use outcomes::Wrong;
 use structures::{
     Point,
     Shape,
@@ -112,6 +116,30 @@ fn numbers(value: &Value) -> Vec<i64> {
         .collect()
 }
 
+fn fitted<T: TryFrom<i64>>(value: &Value) -> T {
+    let fitted = T::try_from(whole(value)).ok();
+    fitted.expect("a number that fits")
+}
+
+fn octets(value: &Value) -> Vec<u8> {
+    let bytes = value.as_array().expect("a list");
+    bytes.iter().map(fitted).collect()
+}
+
+fn result<T: Into<Value>, E>(held: Result<T, E>, bad: impl Fn(E) -> Value) -> Value {
+    match held {
+        Ok(good) => json!({"ok": {"x0": good.into()}}),
+        Err(error) => json!({"error": {"x0": bad(error)}}),
+    }
+}
+
+fn wrong(held: &Wrong) -> Value {
+    match held {
+        Wrong::Empty => json!("Empty"),
+        Wrong::Digit(byte) => json!({"Digit": {"x0": byte}}),
+    }
+}
+
 fn meter(value: &Value) -> Meter {
     Meter {
         total: small(&value["total"]),
@@ -135,8 +163,65 @@ fn listed(answer: Result<Option<i64>, Box<dyn std::any::Any + Send>>) -> Value {
     answer.map_or_else(|_| json!([]), |answer| json!([answer]))
 }
 
+fn caught(answer: std::thread::Result<Value>) -> Value {
+    answer.unwrap_or(Value::Null)
+}
+
+fn changing(function: &str, x: &Value) -> Option<Value> {
+    Some(match function {
+        "Meter::twice" => {
+            let (mut held, n) = (meter(&x[0]), small(&x[1]));
+            caught(catch_unwind(move || {
+                let answer = held.twice(n);
+                json!([answer, metered(&held)])
+            }))
+        }
+        "Meter::settle" => {
+            let (held, most) = (meter(&x[0]), small(&x[1]));
+            caught(catch_unwind(|| metered(&held.settle(most))))
+        }
+        "drain" => {
+            let (mut xs, mut n) = (numbers(&x[0]), small(&x[1]));
+            caught(catch_unwind(move || {
+                let answer = changes::drain(&mut xs, &mut n);
+                json!([answer, [xs, n]])
+            }))
+        }
+        "decimal" => {
+            let bytes = octets(x);
+            caught(catch_unwind(|| {
+                result(outcomes::decimal(&bytes), |held| wrong(&held))
+            }))
+        }
+        "either" => {
+            let held = &x[0];
+            let given = match held.get("ok") {
+                Some(good) => Ok(fitted(&good["x0"])),
+                None => Err(fitted(&held["error"]["x0"])),
+            };
+            let other = (!x[1].is_null()).then(|| fitted(&x[1]));
+            caught(catch_unwind(|| {
+                result(outcomes::either(given, other), |bad| json!(bad))
+            }))
+        }
+        "count" => {
+            let (mut bytes, mut seen) = (octets(&x[0]), fitted(&x[1]));
+            caught(catch_unwind(move || {
+                let answer = result(
+                    outcomes::count(&mut bytes, &mut seen).map(|()| Value::Null),
+                    |held| wrong(&held),
+                );
+                json!([answer, [bytes, seen]])
+            }))
+        }
+        _ => return None,
+    })
+}
+
 fn rust(function: &str, x: &Value) -> Value {
-    let caught = |answer: Result<Value, _>| answer.unwrap_or(Value::Null);
+    if let Some(answer) = changing(function, x) {
+        return answer;
+    }
     match function {
         "midpoint" => {
             let (low, high) = (small(&x[0]), small(&x[1]));
@@ -189,24 +274,6 @@ fn rust(function: &str, x: &Value) -> Value {
                 .collect();
             let n = size(&x[1]);
             caught(catch_unwind(|| json!(text::words(&list, n))))
-        }
-        "Meter::twice" => {
-            let (mut held, n) = (meter(&x[0]), small(&x[1]));
-            caught(catch_unwind(move || {
-                let answer = held.twice(n);
-                json!([answer, metered(&held)])
-            }))
-        }
-        "Meter::settle" => {
-            let (held, most) = (meter(&x[0]), small(&x[1]));
-            caught(catch_unwind(|| metered(&held.settle(most))))
-        }
-        "drain" => {
-            let (mut xs, mut n) = (numbers(&x[0]), small(&x[1]));
-            caught(catch_unwind(move || {
-                let answer = changes::drain(&mut xs, &mut n);
-                json!([answer, [xs, n]])
-            }))
         }
         "placed" => {
             let (xs, at) = (numbers(&x[0]), size(&x[1]));
@@ -364,5 +431,5 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, changes, errors, lists, named, patterns, pointers, structures, text
+    basics, bits, changes, errors, lists, named, patterns, outcomes, pointers, structures, text
 );

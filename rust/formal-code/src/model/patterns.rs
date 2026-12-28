@@ -306,20 +306,7 @@ impl<'t> Translator<'_, 't> {
                 self.found(node, self.syntax.text(name), subject, found)?;
                 self.pattern(inner, subject, found)
             }
-            "some" => {
-                let inner = form.part("value").ok_or_else(|| self.unknown(node))?;
-                let item = self.types.open();
-                self.same(node, &subject.ty, &Type::Option(Box::new(item.clone())))?;
-                let value = Value {
-                    text: format!("(Option.getD {whole} default)"),
-                    ty: item,
-                };
-                let test = format!("(Option.isSome {whole})");
-                Ok(Some(match self.pattern(inner, &value, found)? {
-                    Some(inner) => format!("({test} && {inner})"),
-                    None => test,
-                }))
-            }
+            "some" | "good" | "bad" => self.side(node, form, subject, found),
             "none" => {
                 let item = self.types.open();
                 self.same(node, &subject.ty, &Type::Option(Box::new(item)))?;

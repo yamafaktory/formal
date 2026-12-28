@@ -266,6 +266,11 @@ impl<'s, 't> Translator<'s, 't> {
             "case" if self.syntax.has_modules() => {
                 return self.known(node, self.syntax.text(node));
             }
+            "result_type" => {
+                let error = form.part("error").ok_or_else(|| self.unknown(node))?;
+                let good = self.ty(item.ok_or_else(|| self.unknown(node))?)?;
+                Type::Result(Box::new(good), Box::new(self.ty(error)?))
+            }
             "option_type" => {
                 Type::Option(Box::new(self.ty(item.ok_or_else(|| self.unknown(node))?)?))
             }

@@ -255,3 +255,15 @@ function = "Meter::settle"
 [[case]]
 file = "changes/code.rs"
 function = "drain"
+
+[[case]]
+file = "outcomes/code.rs"
+function = "decimal"
+
+[[case]]
+file = "outcomes/code.rs"
+function = "either"
+
+[[case]]
+file = "outcomes/code.rs"
+function = "count"

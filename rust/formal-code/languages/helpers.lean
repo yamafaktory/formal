@@ -181,3 +181,27 @@ def Lang.onlyCode : List Char → Option Int
   | _ => none
 
 def Lang.decimal (n : Int) : List Char := (toString n).toList
+
+inductive Lang.Result (α ε : Type) where
+  | ok (x0 : α)
+  | error (x0 : ε)
+  deriving DecidableEq, Repr, Inhabited
+
+def Lang.good {α ε : Type} : Result α ε → Option α
+  | .ok x => some x
+  | .error _ => none
+
+def Lang.bad {α ε : Type} : Result α ε → Option ε
+  | .ok _ => none
+  | .error x => some x
+
+def Lang.isGood {α ε : Type} (r : Result α ε) : Bool := (good r).isSome
+
+def Lang.isBad {α ε : Type} (r : Result α ε) : Bool := (bad r).isSome
+
+def Lang.goodOr {α ε : Type} (r : Result α ε) (x : α) : α := (good r).getD x
+
+def Lang.orBad {α ε : Type} (x : Option α) (e : ε) : Result α ε :=
+  match x with
+  | some x => .ok x
+  | none => .error e

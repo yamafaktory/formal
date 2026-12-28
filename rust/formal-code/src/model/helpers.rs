@@ -10,13 +10,18 @@ pub(super) fn needed(body: &str) -> String {
     let blocks: Vec<(&str, &str)> = HELPERS
         .split("\n\n")
         .filter_map(|block| {
-            let name = words(block.strip_prefix("def Lang.")?).next()?;
+            let own = block.strip_prefix("def Lang.");
+            let own = own.or_else(|| block.strip_prefix("inductive Lang."));
+            let name = words(own?).next()?;
             Some((name, block.trim_end()))
         })
         .collect();
     let mut wanted: Vec<bool> = blocks
         .iter()
-        .map(|(name, _)| words(body).any(|word| word.strip_prefix("Lang.") == Some(name)))
+        .map(|(name, _)| {
+            let mut words = words(body).filter_map(|word| word.strip_prefix("Lang."));
+            words.any(|word| word.split('.').next() == Some(name))
+        })
         .collect();
     for at in (0..blocks.len()).rev() {
         if wanted[at] {

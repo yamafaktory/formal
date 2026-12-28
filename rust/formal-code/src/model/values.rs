@@ -100,6 +100,7 @@ impl<'t> Translator<'_, 't> {
                     ty: Type::Option(Box::new(inner.ty)),
                 })
             }
+            "good" | "bad" => self.outcome(form, part("value")?),
             "name" => self.named_value(node),
             "tuple" => {
                 let items: Vec<Node<'t>> = form.all("item").collect();
@@ -122,23 +123,7 @@ impl<'t> Translator<'_, 't> {
                     _ => Err(self.unknown(node)),
                 }
             }
-            "attempt" => {
-                let value = self.value(part("value")?)?;
-                let item = self.types.open();
-                self.same(node, &value.ty, &Type::Option(Box::new(item.clone())))?;
-                let other = self.types.open();
-                let result = self.frame.result.clone();
-                self.same(node, &result, &Type::Option(Box::new(other)))?;
-                let value = self.fixed(&value);
-                self.line(format!("if (Option.isNone {}) then", value.text));
-                self.frame.depth += 1;
-                self.answer(node, "none")?;
-                self.frame.depth -= 1;
-                Ok(Value {
-                    text: format!("(Option.getD {} default)", value.text),
-                    ty: item,
-                })
-            }
+            "attempt" => self.attempt(node, part("value")?),
             "bound" => {
                 let ty = self.cast_type(part("type")?)?;
                 let Type::Int(name) = self.types.head(&ty) else {
@@ -270,6 +255,9 @@ impl<'t> Translator<'_, 't> {
             }
             "unwrap" => {
                 let value = self.value(part("value")?)?;
+                if let Type::Result(good, _) = self.types.head(&value.ty) {
+                    return Ok(self.bind(&format!("Lang.good {}", value.text), *good));
+                }
                 let item = self.types.open();
                 self.same(node, &value.ty, &Type::Option(Box::new(item.clone())))?;
                 if self.pointers() {

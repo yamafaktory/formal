@@ -1,0 +1,105 @@
+//! A result that is good or bad, and the early return of the bad one.
+
+use tree_sitter::Node;
+
+use super::{
+    syntax::Form,
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        unit,
+    },
+    types::Type,
+};
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn outcome(&mut self, form: &Form<'t>, inner: Node<'t>) -> Outcome<Value> {
+        let node = self.syntax.plain(inner);
+        let empty = self
+            .syntax
+            .form(node)
+            .is_some_and(|form| form.kind == "skip");
+        let inner = if empty { unit() } else { self.value(node)? };
+        let (other, own) = (Box::new(self.types.open()), Box::new(inner.ty));
+        let (side, ty) = match form.kind {
+            "good" => ("ok", Type::Result(own, other)),
+            _ => ("error", Type::Result(other, own)),
+        };
+        Ok(Value {
+            text: format!("(Lang.Result.{side} {})", inner.text),
+            ty,
+        })
+    }
+
+    pub(super) fn side(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        subject: &Value,
+        found: &mut Vec<(&'t str, Value)>,
+    ) -> Outcome<Option<String>> {
+        self.builtin(node, form)?;
+        let inner = form.part("value").ok_or_else(|| self.unknown(node))?;
+        let whole = &subject.text;
+        let (item, other) = (self.types.open(), Box::new(self.types.open()));
+        let own = Box::new(item.clone());
+        let (ty, test, held) = match form.kind {
+            "some" => (
+                Type::Option(own),
+                format!("(Option.isSome {whole})"),
+                whole.clone(),
+            ),
+            "good" => (
+                Type::Result(own, other),
+                format!("(Lang.isGood {whole})"),
+                format!("(Lang.good {whole})"),
+            ),
+            _ => (
+                Type::Result(other, own),
+                format!("(Lang.isBad {whole})"),
+                format!("(Lang.bad {whole})"),
+            ),
+        };
+        self.same(node, &subject.ty, &ty)?;
+        let value = Value {
+            text: format!("(Option.getD {held} default)"),
+            ty: item,
+        };
+        Ok(Some(match self.pattern(inner, &value, found)? {
+            Some(inner) => format!("({test} && {inner})"),
+            None => test,
+        }))
+    }
+
+    pub(super) fn attempt(&mut self, node: Node<'t>, value: Node<'t>) -> Outcome<Value> {
+        let value = self.value(value)?;
+        let result = self.frame.result.clone();
+        let other = Box::new(self.types.open());
+        if let Type::Result(good, bad) = self.types.head(&value.ty) {
+            self.same(node, &result, &Type::Result(other, bad))?;
+            let value = self.fixed(&value);
+            self.line(format!("if (Lang.isBad {}) then", value.text));
+            self.frame.depth += 1;
+            let bad = format!("(Option.getD (Lang.bad {}) default)", value.text);
+            self.answer(node, &format!("(Lang.Result.error {bad})"))?;
+            self.frame.depth -= 1;
+            return Ok(Value {
+                text: format!("(Option.getD (Lang.good {}) default)", value.text),
+                ty: *good,
+            });
+        }
+        let item = self.types.open();
+        self.same(node, &value.ty, &Type::Option(Box::new(item.clone())))?;
+        self.same(node, &result, &Type::Option(other))?;
+        let value = self.fixed(&value);
+        self.line(format!("if (Option.isNone {}) then", value.text));
+        self.frame.depth += 1;
+        self.answer(node, "none")?;
+        self.frame.depth -= 1;
+        Ok(Value {
+            text: format!("(Option.getD {} default)", value.text),
+            ty: item,
+        })
+    }
+}

@@ -507,7 +507,7 @@ impl<'t> Translator<'_, 't> {
             let open = call.ends_with(" ...");
             let mut words = call.trim_end_matches(" ...").split(' ');
             let helper = words.next().unwrap_or_default();
-            let item = self.types.open();
+            let item = [self.types.open(), self.types.open()];
             let takes: Vec<Type> = words.filter_map(|word| self.word(word, &item)).collect();
             if takes.len() > values.len()
                 || (takes.len() < values.len() && !open)
@@ -553,7 +553,7 @@ impl<'t> Translator<'_, 't> {
         ))
     }
 
-    fn word(&mut self, word: &str, item: &Type) -> Option<Type> {
+    fn word(&mut self, word: &str, item: &[Type; 2]) -> Option<Type> {
         if let Some(inner) = word.strip_suffix('?') {
             return Some(Type::Option(Box::new(self.word(inner, item)?)));
         }
@@ -562,9 +562,11 @@ impl<'t> Translator<'_, 't> {
             "char" | "code" => Type::Char,
             "bool" => Type::Bool,
             "fault" => self.fault(),
-            "item" => item.clone(),
+            "item" => item[0].clone(),
+            "other" => item[1].clone(),
+            "result" => Type::Result(Box::new(item[0].clone()), Box::new(item[1].clone())),
             "number" => self.types.number(),
-            "list" => Type::List(Box::new(item.clone())),
+            "list" => Type::List(Box::new(item[0].clone())),
             "chars" => Type::List(Box::new(Type::Char)),
             "bytes" => Type::List(Box::new(Type::Int("u8"))),
             "int" => Type::Int("int"),
@@ -577,6 +579,7 @@ impl<'t> Translator<'_, 't> {
             (Type::Open(_), _)
             | (_, Type::Open(_))
             | (Type::Option(_), Type::Option(_))
+            | (Type::Result(..), Type::Result(..))
             | (Type::List(_), Type::List(_)) => true,
             (wanted, held) => *wanted == held,
         }
@@ -588,6 +591,7 @@ impl<'t> Translator<'_, 't> {
             Type::Char => "char",
             Type::List(_) => "list",
             Type::Option(_) if !self.pointers() => "option",
+            Type::Result(..) => "result",
             Type::Int(name) => name,
             _ => return None,
         })
