@@ -58,7 +58,7 @@
 (unary_expression "-" @_seen . (_) @negate.value) @negate
 (unary_expression "!" @_seen . (_) @not.value) @not
 (binary_expression left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
-(type_cast_expression value: (_) @cast.value type: (_) @cast.type) @cast
+(type_cast_expression value: (_) @cast.value "as" @_seen type: (_) @cast.type) @cast
 (index_expression . (_) @item.value . (_) @item.at .) @item
 ((identifier) @none (#eq? @none "None"))
 (identifier) @name
@@ -98,7 +98,7 @@
 ((range_pattern left: (_)? @between.from ".." @_seen right: (_)? @between.to) @between (#set! end "open"))
 (let_condition pattern: (_) @test.pattern value: (_) @test.value) @test
 ((let_chain (_) @chain.item ("&&" @_seen (_) @chain.item)+) @chain (#set! since "2024"))
-(let_declaration pattern: [(tuple_pattern) (tuple_struct_pattern) "_"] @let.pattern type: (_)? @let.type value: (_) @let.value alternative: (_)? @let.else) @let
+(let_declaration pattern: [(tuple_pattern) (tuple_struct_pattern) (struct_pattern) "_"] @let.pattern type: (_)? @let.type value: (_) @let.value alternative: (_)? @let.else) @let
 (assignment_expression left: (tuple_expression) @assign.pattern right: (_) @assign.value) @assign
 (tuple_expression (_) @tuple.item ("," (_) @tuple.item)+) @tuple
 (tuple_type (_) @tuple_type.item ("," (_) @tuple_type.item)+) @tuple_type
@@ -106,7 +106,7 @@
 (try_expression (_) @attempt.value "?" @_seen) @attempt
 
 (field_expression value: (_) @get.value field: (field_identifier) @get.name) @get
-(struct_expression name: (_) @make.type body: (field_initializer_list [(field_initializer) (shorthand_field_initializer)]* @make.entry (base_field_initializer (_) @make.base)?)) @make
+(struct_expression name: (_) @make.type body: (field_initializer_list . "{" . [(field_initializer) (shorthand_field_initializer)]? @make.entry ("," . [(field_initializer) (shorthand_field_initializer)] @make.entry)* (base_field_initializer ".." @_seen (_) @make.base)?)) @make
 (field_initializer field: (field_identifier) @entry.name value: (_) @entry.value) @entry
 (shorthand_field_initializer (identifier) @entry.name) @entry
 (scoped_identifier path: (identifier) @case.type name: (identifier) @case.name) @case
@@ -115,8 +115,8 @@
 (call_expression function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) arguments: (_) @call.arguments) @call
 (assignment_expression left: (field_expression) @assign.place right: (_) @assign.value) @assign
 (compound_assignment_expr left: (field_expression) @update.place operator: _ @update.operator right: (_) @update.value) @update
-(struct_pattern type: (_) @shape.type (field_pattern)* @shape.entry (remaining_field_pattern)? @shape.rest) @shape
+(struct_pattern type: (_) @shape.type . "{" . (field_pattern)? @shape.entry ("," . (field_pattern) @shape.entry)* (remaining_field_pattern)? @shape.rest) @shape
 (field_pattern name: (shorthand_field_identifier) @entry.name) @entry
 (field_pattern name: (field_identifier) @entry.name pattern: [(_) "_"] @entry.value) @entry
 (tuple_struct_pattern type: (_) @shape.type . "(" . [(_) "_"] @shape.item ("," . [(_) "_"] @shape.item)*) @shape
-(remaining_field_pattern) @rest
+(remaining_field_pattern ".." @_seen) @rest

@@ -14,8 +14,8 @@
 (type_spec !type_parameters name: (_) @record.name type: (struct_type (field_declaration_list) @record.body)) @record
 (type_spec !type_parameters name: (_) @alias.name type: (type_identifier) @alias.type) @alias
 (type_alias !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
-(field_declaration name: (_)+ @field.name type: (_) @field.type) @field
-(parameter_declaration name: (identifier)+ @parameter.name type: (_) @parameter.type) @parameter
+(field_declaration name: (_) @field.name ("," name: (_) @field.name)* type: (_) @field.type) @field
+(parameter_declaration name: (identifier) @parameter.name ("," name: (identifier) @parameter.name)* type: (_) @parameter.type) @parameter
 (const_spec name: (identifier) @constant.name type: (_)? @constant.type value: (expression_list . (_) @constant.value .)) @constant
 
 ((type_identifier) @type (#eq? @type "int") (#set! is "isize"))
@@ -85,7 +85,7 @@
 
 (var_declaration (var_spec . name: (identifier) @let.name . type: (_) @let.type !value)) @let
 (selector_expression operand: (_) @get.value field: (_) @get.name) @get
-(composite_literal type: (type_identifier) @make.type body: (literal_value [(keyed_element) (literal_element)]* @make.entry)) @make
+(composite_literal type: (type_identifier) @make.type body: (literal_value . "{" . [(keyed_element) (literal_element)]? @make.entry ("," . [(keyed_element) (literal_element)] @make.entry)*)) @make
 (keyed_element key: (literal_element (identifier) @entry.name) value: (_) @entry.value) @entry
 (literal_element (_) @group.value) @group
 (call_expression function: (selector_expression operand: (_) @call.receiver field: (_) @call.name) arguments: (_) @call.arguments) @call

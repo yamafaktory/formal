@@ -59,6 +59,7 @@
 (case_pattern . "_" .) @any
 (case_pattern . "-" @_seen . (_) @negate.value .) @negate
 (case_pattern . (_) @group.value .) @group
+(class_pattern . (dotted_name (identifier) @class.name) @class)
 (dotted_name . (identifier) @bind.name .) @bind
 (union_pattern (_) @either.item ("|" @_seen (_) @either.item)+) @either
 (tuple_pattern (_) @tuple.item ("," (_) @tuple.item)+) @tuple
@@ -75,6 +76,6 @@
 (assignment left: (attribute) @assign.place !type right: (_) @assign.value) @assign
 (augmented_assignment left: (attribute) @update.place operator: _ @update.operator right: (_) @update.value) @update
 (dotted_name . (identifier) @case.type . (identifier) @case.name .) @case
-(class_pattern . (dotted_name) @shape.type (case_pattern (keyword_pattern))* @shape.entry) @shape
-(class_pattern . (dotted_name) @shape.type (case_pattern)* @shape.item) @shape
+(class_pattern . (dotted_name) @shape.type . "(" . (case_pattern (keyword_pattern)) @shape.entry ("," . (case_pattern (keyword_pattern)) @shape.entry)*) @shape
+(class_pattern . (dotted_name) @shape.type . "(" . (case_pattern)? @shape.item ("," . (case_pattern) @shape.item)*) @shape
 (keyword_pattern . (identifier) @entry.name . (_) @entry.value .) @entry

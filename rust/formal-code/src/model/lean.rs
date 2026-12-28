@@ -190,15 +190,16 @@ fn limits(shape: &Shape, own: &str) -> String {
     }
     let mut text = format!("def {own}.fits : {own} → Bool\n");
     for variant in &shape.variants {
-        let names: String = (0..variant.fields.len())
-            .map(|at| format!(" y{at}"))
+        let names: Vec<String> = (0..variant.fields.len())
+            .map(|at| format!("y{at}"))
             .collect();
         let parts = variant.fields.iter().enumerate();
         let parts = parts.filter_map(|(at, (_, ty))| ty.fits(&format!("y{at}"), 0));
         let _ = writeln!(
             text,
-            "  | .{}{names} => {}",
+            "  | .{} {} => {}",
             escaped(&variant.name),
+            names.join(" "),
             all(parts.collect())
         );
     }

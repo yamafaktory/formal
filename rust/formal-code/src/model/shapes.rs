@@ -134,7 +134,7 @@ impl<'t> Translator<'_, 't> {
                 fields: self.fields(form)?,
             });
         } else {
-            for item in form.part("body").map(Syntax::children).unwrap_or_default() {
+            for item in form.part("body").map_or_else(Vec::new, Syntax::children) {
                 let item = self.syntax.plain(item);
                 let form = self.syntax.form(item).ok_or_else(|| self.unknown(item))?;
                 match form.kind {
@@ -196,7 +196,7 @@ impl<'t> Translator<'_, 't> {
         for (at, item) in form.all("item").enumerate() {
             fields.push((format!("x{at}"), self.ty(item)?));
         }
-        for item in form.part("body").map(Syntax::children).unwrap_or_default() {
+        for item in form.part("body").map_or_else(Vec::new, Syntax::children) {
             let item = self.syntax.plain(item);
             let form = self.syntax.form(item).ok_or_else(|| self.unknown(item))?;
             if form.kind != "field" {
@@ -513,13 +513,13 @@ impl<'t> Translator<'_, 't> {
         }
         for (at, inner, name) in parts {
             let (field, ty) = fields.get(at).ok_or_else(|| self.unknown(node))?;
-            let text = if shape.record {
+            let whole = if shape.record {
                 format!("{whole}.{}", escaped(field))
             } else {
                 super::types::projection(&whole, at, fields.len())
             };
             let value = Value {
-                text,
+                text: whole,
                 ty: ty.clone(),
             };
             match (inner, name) {

@@ -471,7 +471,7 @@ impl<'s, 't> Translator<'s, 't> {
             .next()
             .unwrap_or_default();
         if form.kind != "name"
-            && !form.setting("is").is_some_and(|is| is == "named")
+            && form.setting("is").is_none_or(|is| is != "named")
             && self.declares(first)
         {
             return Err(refusal(
