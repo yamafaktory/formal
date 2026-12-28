@@ -51,6 +51,9 @@ mod changes;
 #[path = "../../../tests/fixtures/model/closures/code.rs"]
 mod closures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/inner/code.rs"]
+mod inner;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/lists/code.rs"]
 mod lists;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -292,6 +295,14 @@ fn within(function: &str, x: &Value) -> Option<Value> {
         "ends" => {
             let xs = numbers(x);
             Box::new(move || json!([printed::ends(&xs)]))
+        }
+        "climbed" => {
+            let n = whole(x);
+            Box::new(move || json!(inner::climbed(n)))
+        }
+        "level" => {
+            let n = whole(x);
+            Box::new(move || json!(inner::level(n)))
         }
         "port" => {
             let text = words(x).to_string();
@@ -592,6 +603,6 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, bounds, changes, closures, errors, lists, loops, named, patterns, phrases,
+    basics, bits, bounds, changes, closures, errors, inner, lists, loops, named, patterns, phrases,
     outcomes, pointers, printed, readings, structures, text
 );

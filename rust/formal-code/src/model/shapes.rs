@@ -298,10 +298,12 @@ impl<'t> Translator<'_, 't> {
         }
         let mut above = function.parent();
         while let Some(node) = above {
-            if let Some(form) = self.syntax.form(node)
-                && matches!(form.kind, "owner" | "record" | "choice")
-            {
-                return form.part("name");
+            match self.syntax.form(node) {
+                Some(form) if matches!(form.kind, "owner" | "record" | "choice") => {
+                    return form.part("name");
+                }
+                Some(form) if form.kind == "function" && self.syntax.has_modules() => return None,
+                _ => {}
             }
             above = node.parent();
         }

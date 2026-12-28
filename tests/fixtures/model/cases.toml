@@ -407,3 +407,11 @@ function = "halves"
 [[case]]
 file = "printed/code.rs"
 function = "ends"
+
+[[case]]
+file = "inner/code.rs"
+function = "climbed"
+
+[[case]]
+file = "inner/code.rs"
+function = "level"

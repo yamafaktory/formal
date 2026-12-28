@@ -1393,3 +1393,92 @@ fn a_read_number_a_linked_type_and_a_choice_of_patterns_are_followed_or_refused(
     let written = model("a.rs", source, "f", None).unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(written.matches("let n : Int").count(), 2, "{written}");
 }
+
+#[test]
+fn a_name_means_what_the_nearest_function_declares() {
+    let outer = "fn g(n: i64) -> i64 { n + 100 }\n";
+    for (source, why) in [
+        (
+            "fn f(n: i64) -> i64 { if n > 1 { fn g(n: i64) -> i64 { n } return g(n); } g(n) }",
+            "inner block",
+        ),
+        (
+            "fn f(n: i64) -> i64 { if n > 1 { use other::g; return g(n); } g(n) }",
+            "inner block",
+        ),
+        (
+            "fn f(n: i64) -> i64 { use other::g; g(n) }",
+            "cannot translate `g(n)`",
+        ),
+        (
+            "fn f(n: i64) -> i64 { use other::*; g(n) }",
+            "one plain function `g`",
+        ),
+        (
+            "fn f(n: i64) -> i64 { fn h(n: i64) -> i64 { g(n) } fn g(n: i64) -> i64 { f(n) } h(n) }",
+            "calls itself",
+        ),
+        (
+            "fn f(s: &str) -> i64 { struct String { n: i64 } let t: String = String { n: 1 }; t.n }",
+            "",
+        ),
+        (
+            "fn f(n: i64) -> i64 { macro_rules! assert { ($a:expr) => {}; } assert!(n > 3); n }",
+            "macros",
+        ),
+    ] {
+        let refused = refusal("a.rs", &format!("{outer}{source}"), "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        (
+            "fn f(n: i64) -> i64 { fn g(n: i64) -> i64 { n * 2 } g(n) }",
+            "n * 2",
+        ),
+        (
+            "fn f(n: i64) -> i64 { fn h(n: i64) -> i64 { g(n) } h(n) }",
+            "n + 100",
+        ),
+        (
+            "fn f(n: i64) -> i64 { fn h(n: i64) -> i64 { fn g(n: i64) -> i64 { n * 2 } g(n) } h(n) }",
+            "n * 2",
+        ),
+    ] {
+        let source = format!("{outer}{source}");
+        let written = model("a.rs", &source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_macro_that_formal_rewrites_keeps_its_meaning_and_its_lines() {
+    for (source, why) in [
+        (
+            "fn f(s: &[&str]) -> bool { matches!(s.first(), Some(\"a,b\")) && g(1) }",
+            "one plain function `g`",
+        ),
+        (
+            "fn f(n: i64) -> bool { matches!(\n    n,\n    1 | 2\n) &&\n g(n) }",
+            "line 5",
+        ),
+        (
+            "struct S { n: i64 }\nfn f(s: S, o: &mut S) { write!(o, \"{}\", s.n); }",
+            "",
+        ),
+        (
+            "fn f(o: &mut String, n: Option<i64>) { write!(o, \"{:?}\", n).unwrap(); }",
+            "write a value",
+        ),
+        (
+            "macro_rules! matches { ($a:expr, $b:pat) => { true }; }\nfn f(n: i64) -> bool { matches!(n, 1) }",
+            "matches!(",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    let source = "fn f(n: i64, m: i64) -> bool { matches!((n, m), (1, k) | (k, 2) if k > n) }";
+    let written = model("a.rs", source, "f", None).unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(written.matches("let k : Int").count(), 4, "{written}");
+}

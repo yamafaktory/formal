@@ -10,6 +10,19 @@ const STEPS: usize = 8;
 
 pub(super) type Module = Vec<String>;
 
+const BODY: &str = "fn ";
+pub(super) const BURIED: &str = "fn block";
+
+pub(super) fn body_of(function: Node<'_>) -> String {
+    format!("{BODY}{}", function.start_byte())
+}
+
+fn plain(module: &Module) -> Module {
+    let mut words = module.iter();
+    let held = words.by_ref().take_while(|word| !word.starts_with(BODY));
+    held.cloned().collect()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Import {
     path: Vec<String>,
@@ -68,14 +81,24 @@ impl<'t> Syntax<'t> {
 
     pub(super) fn module_of(&self, node: Node<'t>) -> Module {
         let mut inner = Vec::new();
-        let mut above = node.parent();
-        while let Some(node) = above {
-            if let Some(form) = self.form(node)
-                && form.kind == "module"
-            {
-                inner.extend(form.part("name").map(|name| self.text(name).to_string()));
+        let mut below = node;
+        let mut item = node;
+        while let Some(node) = below.parent() {
+            match self.form(node) {
+                Some(form) if form.kind == "module" => {
+                    inner.extend(form.part("name").map(|name| self.text(name).to_string()));
+                    item = node;
+                }
+                Some(form) if form.kind == "function" && self.has_modules() => {
+                    if item.parent() != form.part("body") {
+                        inner.push(BURIED.to_string());
+                    }
+                    inner.push(body_of(node));
+                    item = node;
+                }
+                _ => {}
             }
-            above = node.parent();
+            below = node;
         }
         inner.reverse();
         let own = self.modules.files.get(self.part(node));
@@ -148,8 +171,9 @@ impl<'t> Syntax<'t> {
         for (place, word) in path.iter().enumerate() {
             at = match word.as_str() {
                 "crate" if place == 0 => vec![from.first()?.clone()],
-                "self" if place == 0 => at,
+                "self" if place == 0 => plain(&at),
                 "super" => {
+                    at = plain(&at);
                     at.pop();
                     (!at.is_empty()).then_some(at)?
                 }
@@ -174,7 +198,20 @@ impl<'t> Syntax<'t> {
             .split("::")
             .map(|word| word.trim().to_string())
             .collect();
-        self.reached(kinds, from, &path, None, STEPS)
+        let mut from = from.clone();
+        loop {
+            let found = self.reached(kinds, &from, &path, None, STEPS);
+            let inside = from.last().is_some_and(|last| last.starts_with(BODY));
+            if !found.is_empty() || !inside || self.binds(&from, &path[0]) {
+                return found;
+            }
+            from.pop();
+        }
+    }
+
+    fn binds(&self, module: &Module, name: &str) -> bool {
+        let mut held = self.modules.imports.get(module).into_iter().flatten();
+        held.any(|import| import.name == name || import.name == "*")
     }
 
     fn reached(
@@ -216,7 +253,13 @@ impl<'t> Syntax<'t> {
 
     pub(super) fn foreign(&self, from: &Module, name: &str) -> bool {
         let first = name.split("::").next().unwrap_or(name);
-        let held = self.modules.imports.get(from).into_iter().flatten();
+        let scopes = (0..=from.len()).rev().map(|end| from[..end].to_vec());
+        let scopes = scopes.take_while(|scope| scope.len() >= plain(from).len());
+        let held: Vec<&Import> = scopes
+            .filter_map(|scope| self.modules.imports.get(&scope))
+            .flatten()
+            .collect();
+        let held = held.into_iter();
         let mut held = held.filter(|import| import.name == first);
         held.any(|import| {
             let root = import.path.first().map_or("", String::as_str);

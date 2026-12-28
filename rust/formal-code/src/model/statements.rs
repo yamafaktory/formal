@@ -65,7 +65,8 @@ impl<'s, 't> Translator<'s, 't> {
             return Err(self.unknown(node));
         };
         match form.kind {
-            "skip" | "constant" | "function" => Ok(None),
+            "skip" | "constant" | "function" | "uses" | "record" | "choice" | "alias"
+            | "unlike" => Ok(None),
             "block" => self.block(node, wanted),
             "let" => self.declare(node, form).map(|()| None),
             "assign" => self.assign(node, form).map(|()| None),

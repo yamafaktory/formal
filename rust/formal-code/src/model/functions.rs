@@ -10,6 +10,10 @@ use super::{
         escaped,
     },
     lent::Done,
+    modules::{
+        BURIED,
+        body_of,
+    },
     syntax::{
         Form,
         Syntax,
@@ -279,6 +283,37 @@ impl<'t> Translator<'_, 't> {
         done
     }
 
+    fn inner_body(&mut self, node: Node<'t>, body: Node<'t>, result: &Type) -> Outcome<()> {
+        if self.syntax.has_modules() {
+            if self.buries(node) {
+                return Err(refusal(
+                    node,
+                    "formal does not follow what the code declares in an inner block",
+                ));
+            }
+            self.from.push(body_of(node));
+        }
+        self.whole_body(node, body, result)
+    }
+
+    fn buries(&self, node: Node<'t>) -> bool {
+        let kinds = [
+            "function", "uses", "record", "choice", "alias", "constant", "module", "unlike",
+        ];
+        let own = self
+            .syntax
+            .form(node)
+            .is_some_and(|form| kinds.contains(&form.kind))
+            && self
+                .syntax
+                .module_of(node)
+                .iter()
+                .any(|word| word == BURIED);
+        own || Syntax::children(node)
+            .into_iter()
+            .any(|child| self.buries(child))
+    }
+
     fn function_here(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
         let lean = self.whole(node, name).replace('.', "_");
         if self.open.contains(&lean) {
@@ -334,7 +369,7 @@ impl<'t> Translator<'_, 't> {
         let saved = std::mem::replace(&mut self.frame, frame);
         self.open.push(lean.clone());
         self.begin(node, &named, &result)?;
-        self.whole_body(node, signature.body, &result)?;
+        self.inner_body(node, signature.body, &result)?;
         self.generics = generics;
         let longer = self.settle_lists(signature.body, &parameters)?;
         self.open.pop();

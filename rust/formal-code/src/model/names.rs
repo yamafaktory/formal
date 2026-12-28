@@ -2,16 +2,22 @@
 
 use tree_sitter::Node;
 
-use super::syntax::{
-    Binder,
-    Syntax,
+use super::{
+    modules::BURIED,
+    syntax::{
+        Binder,
+        Syntax,
+    },
 };
 
 impl<'t> Syntax<'t> {
     pub(super) fn altered(&self, name: &str, own: Node<'t>) -> Option<String> {
         let mut above = own.parent();
         while let Some(node) = above {
-            if self.form(node).is_some_and(|form| form.kind == "function") {
+            let buried = || self.module_of(own).iter().any(|word| word == BURIED);
+            if self.form(node).is_some_and(|form| form.kind == "function")
+                && (!self.has_modules() || buried())
+            {
                 return Some(format!("`{name}` is inside another function"));
             }
             above = node.parent();
