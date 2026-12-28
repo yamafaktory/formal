@@ -123,11 +123,11 @@ impl<'s, 't> Translator<'s, 't> {
                 self.absent(self.syntax.root, own).map_or_else(
                     || {
                         let also = if self.syntax.root.has_error() {
-                            ", and formal cannot parse all of it"
+                            ", and formal cannot parse all of the file"
                         } else {
                             ""
                         };
-                        format!("{file} has no function `{name}`{also}")
+                        format!("there is no function `{name}`{also}")
                     },
                     |why| format!("formal cannot translate `{name}`: {why}"),
                 )
@@ -137,7 +137,7 @@ impl<'s, 't> Translator<'s, 't> {
                     .map(|node| self.whole(*node, own))
                     .collect();
                 format!(
-                    "{file} has {} functions named `{own}`: {}",
+                    "the file has {} functions named `{own}`: {}",
                     functions.len(),
                     names.join(", ")
                 )

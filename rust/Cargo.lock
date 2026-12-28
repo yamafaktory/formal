@@ -291,6 +291,7 @@ name = "formal-cli"
 version = "3.35.4"
 dependencies = [
  "clap",
+ "formal-code",
  "formal-core",
  "formal-lean",
  "formal-server",

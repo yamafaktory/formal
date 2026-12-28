@@ -21,7 +21,7 @@ use super::{
     },
 };
 
-impl<'s, 't> Translator<'s, 't> {
+impl<'t> Translator<'_, 't> {
     pub(super) fn values(&mut self, nodes: &[Node<'t>]) -> Outcome<Vec<Value>> {
         let mut held: Vec<Value> = Vec::new();
         for node in nodes {

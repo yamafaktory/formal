@@ -1,6 +1,10 @@
 //! What formal writes a model from, what it refuses, and the version it reads a file as.
 
-use std::path::Path;
+use std::{
+    env,
+    fs,
+    path::Path,
+};
 
 use formal_code::model::{
     declared,
@@ -80,7 +84,7 @@ fn a_syntax_error_is_refused() {
         );
     }
     let method = "package p\ntype R struct{}\nfunc (r R) f[T any](n int) int { return n }\n";
-    assert!(refusal("a.go", method, "f").contains("cannot parse all of it"));
+    assert!(refusal("a.go", method, "f").contains("cannot parse all of the file"));
 }
 
 #[test]
@@ -322,5 +326,39 @@ fn a_method_is_found_by_its_type() {
         let text = model("a.rs", source, name, None).expect("a model");
         assert!(text.contains("structure P where"), "{text}");
         assert!(!text.contains("structure Q"), "{text}");
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Cases {
+    case: Vec<Case>,
+}
+
+#[derive(serde::Deserialize)]
+struct Case {
+    file: String,
+    function: String,
+}
+
+#[test]
+fn each_recorded_model_is_what_formal_writes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/model");
+    let cases = fs::read_to_string(root.join("cases.toml")).expect("the cases");
+    let cases: Cases = toml::from_str(&cases).expect("a list of cases");
+    for Case { file, function } in cases.case {
+        let source = fs::read_to_string(root.join(&file)).expect("the code");
+        let (folder, code) = file.split_once('/').expect("a folder");
+        let text = model(code, &source, &function, None).expect("a model");
+        let name = format!(
+            "{}_{}.lean",
+            code.trim_start_matches("code."),
+            function.replace("::", "_")
+        );
+        let recorded = root.join(folder).join(name);
+        if env::var_os("FORMAL_RECORD_MODELS").is_some() {
+            fs::write(&recorded, &text).expect("writable");
+        }
+        let held = fs::read_to_string(&recorded).unwrap_or_default();
+        assert_eq!(held, text, "{file} {function}");
     }
 }

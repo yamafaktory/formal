@@ -1,0 +1,89 @@
+# The functions that formal models from their source, and the specs it writes for them.
+
+[[case]]
+file = "basics/code.rs"
+function = "midpoint"
+
+[[case]]
+file = "basics/code.rs"
+function = "sign"
+
+[[case]]
+file = "basics/code.rs"
+function = "capped"
+
+[[case]]
+file = "basics/code.go"
+function = "sign"
+
+[[case]]
+file = "basics/code.go"
+function = "capped"
+
+[[case]]
+file = "basics/code.py"
+function = "sign"
+
+[[case]]
+file = "basics/code.py"
+function = "capped"
+
+[[case]]
+file = "patterns/code.rs"
+function = "grade"
+
+[[case]]
+file = "patterns/code.rs"
+function = "pair"
+
+[[case]]
+file = "patterns/code.rs"
+function = "attempt"
+
+[[case]]
+file = "patterns/code.go"
+function = "Kind"
+
+[[case]]
+file = "patterns/code.go"
+function = "Swap"
+
+[[case]]
+file = "patterns/code.go"
+function = "Three"
+
+[[case]]
+file = "patterns/code.py"
+function = "kind"
+
+[[case]]
+file = "patterns/code.py"
+function = "fib"
+
+[[case]]
+file = "patterns/code.py"
+function = "three"
+
+[[case]]
+file = "structures/code.rs"
+function = "area"
+
+[[case]]
+file = "structures/code.rs"
+function = "turn"
+
+[[case]]
+file = "structures/code.rs"
+function = "Point::norm"
+
+[[case]]
+file = "structures/code.go"
+function = "Move"
+
+[[case]]
+file = "structures/code.py"
+function = "move"
+
+[[case]]
+file = "structures/code.py"
+function = "turn"

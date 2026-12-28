@@ -37,6 +37,7 @@ use formal_server::AppState;
 mod approve;
 mod check;
 mod draft;
+mod model;
 mod setup;
 mod status;
 
@@ -125,6 +126,20 @@ enum Action {
             help = "Only say what Lean rejects in this unfinished proof file, theorem by theorem"
         )]
         draft: Option<PathBuf>,
+    },
+
+    /// Write a Lean spec that models one function, from its source code.
+    Model {
+        #[arg(help = "The source file, in Go, Python or Rust")]
+        file: PathBuf,
+        #[arg(help = "The function, such as `wrap`, or `Ring::wrap` for a method")]
+        function: String,
+        #[arg(
+            long,
+            value_name = "VERSION",
+            help = "The version of the language, or the edition for Rust. Without it, formal reads go.mod, Cargo.toml, pyproject.toml or .python-version, and otherwise takes the newest one it knows"
+        )]
+        language_version: Option<String>,
     },
 
     #[command(about = "Print how to use formal, for an agent to read")]
@@ -309,6 +324,11 @@ fn main() -> ExitCode {
                 second: second.as_deref(),
             },
         ),
+        Action::Model {
+            file,
+            function,
+            language_version,
+        } => model::run(&file, &function, language_version.as_deref()),
         Action::Guide { topic } => {
             let text = topic.as_deref().and_then(guide::topic);
             let text = text.as_deref().unwrap_or(SKILL).trim();

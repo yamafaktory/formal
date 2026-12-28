@@ -25,7 +25,7 @@ use super::{
     },
 };
 
-impl<'s, 't> Translator<'s, 't> {
+impl<'t> Translator<'_, 't> {
     pub(super) fn whole(&self, function: Node<'t>, name: &str) -> String {
         match self.owner(function) {
             Some(owner) => format!("{}.{name}", self.syntax.text(owner)),
