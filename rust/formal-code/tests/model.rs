@@ -648,3 +648,16 @@ fn a_go_file_of_another_platform_stays_out() {
     ));
     assert!(!together("a_windows.go", own, "b.go", own));
 }
+
+#[test]
+fn a_method_does_not_hide_a_builtin_function() {
+    let head = "package p\ntype T struct { N int }\n";
+    let method = format!(
+        "{head}func (t T) len() int {{ return t.N }}\nfunc f(s string) int {{ return len(s) }}\n"
+    );
+    assert!(model("a.go", &method, "f", None).is_ok());
+    let own = format!(
+        "{head}func len(s string) int {{ return 7 }}\nfunc f(s string) int {{ return len(s) }}\n"
+    );
+    assert!(model("a.go", &own, "f", None).is_err());
+}

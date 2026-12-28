@@ -47,7 +47,7 @@ impl<'t> Translator<'_, 't> {
             .map(|name| self.syntax.text(name))
         {
             Some(name)
-                if !self.functions(name).is_empty()
+                if !self.owned(None, name).is_empty()
                     || self.defines(name)
                     || self.find(name).is_some()
                     || self.frame.locals.contains(&name) =>
