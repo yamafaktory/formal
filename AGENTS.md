@@ -211,8 +211,8 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
 
 - `bench/tasks.toml` lists the tasks, and `bench/vendor/` holds their upstream code.
   Copy a new function from its project at a pinned commit, never write one.
-- `bench/hunts/` describes tasks from real projects. Its README says how to grade them and what limits the
-  result. Nothing runs them yet.
+- `bench/hunts/` describes tasks from real projects, and `bench/hunt.py` runs them. Its README holds the results and
+  what limits them. `uv run bench/hunt.py check` must pass after any change there or in `bench/hidden/hunts/`.
 - `bench/hidden/` is what the agent never sees: the seeds, the property tests and the answers of `bench/hunts/`.
   `uv run bench/bench.py check` must pass after any change to the seeds or the tests there. It does not read `hunts.toml`.
 - `bench/models/` holds Lean models of vendored functions and the translation bugs
@@ -237,7 +237,7 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   `uv run bench/claims.py check` must pass after any change there.
 - `bench/slean.py` compares formal on Lean with formal on slean, and `bench/slean.md` holds the result. slean is
   third party code, so run it only in the sandbox of that script.
-- `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_slean.py bench/test_translate.py bench/test_proofs.py` tests the scripts.
+- `uv run --with pytest pytest bench/test_bench.py bench/test_hunt.py bench/test_protocols.py bench/test_slean.py bench/test_translate.py bench/test_proofs.py` tests the scripts.
 
 ## Releases
 

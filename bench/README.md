@@ -300,8 +300,8 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 
 ## Bugs of real projects
 
-`hunts/` describes eight tasks from four real projects, half of them with a real bug. Nothing runs them yet.
-[hunts/README.md](hunts/README.md) says how to grade them and what limits the result.
+`hunts/` describes eight tasks from four real projects, half of them with a real bug. `hunt.py` runs the two of KiviDB.
+[hunts/README.md](hunts/README.md) holds the results, the grade and the limits.
 
 ## Models chosen before any run
 

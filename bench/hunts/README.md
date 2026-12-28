@@ -4,7 +4,26 @@ The first 20 functions of `../tasks.toml` were too easy: with and without **form
 times out of 60. These tasks come from large projects instead, and three of the four bugs show only after
 several steps. This is part of step 1 of [#290](https://github.com/yamafaktory/formal/issues/290).
 
-**No agent ran on these tasks yet, and no script runs them.** This folder holds the tasks and the method.
+`../hunt.py` runs the two tasks of KiviDB. The other six have no build in `projects.toml` yet.
+
+## Results
+
+On 2026-12-28, Claude Opus 5.6 ran three times on each KiviDB task in each arm, with **formal** 3.35.2.
+
+| Task | Arm | Right | Mean time | Total cost |
+|---|---|---|---|---|
+| `kividb-a`, the rule breaks | alone | 3 of 3 | 0.7 minutes | $1.58 |
+| `kividb-a`, the rule breaks | **formal** | 3 of 3 | 1.7 minutes | $2.03 |
+| `kividb-b`, the rule holds | alone | 3 of 3 | 4.2 minutes | $2.65 |
+| `kividb-b`, the rule holds | **formal** | 3 of 3 | 7.5 minutes | $5.06 |
+
+- **formal** did not make the agent right more often, and it cost 1.7 times as much.
+- The bug was easy. The task names the rule and the commands, so the agent read one function and saw that nothing
+  updates the compacted series.
+- The evidence differs on `kividb-b`. Alone, the agent read the code and sent random commands to the server. With
+  **formal**, each of the three runs also proved the rule for its Lean model of the code, for each sequence of commands. We
+  checked these proofs again. A proof says nothing about a difference between the model and the server.
+- Twelve runs on one rule say little about other tasks.
 
 ## The tasks
 
@@ -17,7 +36,12 @@ repository holds no copy. The run removes the git history and the changelog, bec
 
 ## The two arms
 
-Both arms get the same source, the same built server and the same text. One arm also has **formal**.
+Both arms get the same source, the same built server, the documentation as text files and the same task. The `formal` arm
+also has the `formal` binary, and one more sentence that tells it to use **formal**. The `alone` arm has Lean, but the
+task does not mention it.
+
+The sandbox has no network. A proxy lets the agent reach its model and nothing else, and the record lists each
+connection that the proxy refused. A run stops after 45 minutes.
 
 ## The grade
 
@@ -46,18 +70,33 @@ place: Elasticsearch also differs from XERJ in ways that have nothing to do with
 - **formal** found two of the four bugs, and a third one after a person saw it. These tasks favour the arm with
   **formal**. A contributor of floci found the fourth, but we met it during a hunt with **formal**. Report it apart.
 - The bug of floci needs only one request.
-- The four reports are public, and so is this repository with its answers. The agent needs the network for its
-  model. So the run must block these pages, or its log must show that the agent did not read them.
+- The four reports are public, and so is this repository with its answers. The sandbox
+  blocks these pages.
 - The fixed source of KiviDB names the bug in a comment and in its tests. Both arms see it.
 - A model that learned from data after December 2026 may know the bugs.
 - We did not test each `holds = true` in full:
 
 | Task | What we compared |
 |---|---|
-| `kividb-b` | nothing yet. Its pull request reports 12,000 random sequences without a difference from Redis 8.12.2 |
+| `kividb-b` | 12,000 random sequences. It never breaks the rule, and neither does Redis 8.12. `kividb-a` breaks it in 3,184 |
 | `xerj-a` | 75 sequences of at most three requests, the same on Elasticsearch 8.13.4 |
 | `open-compute-b` | 144 cases with a dead letter queue, the same on Miniflare |
 | `floci-a` | nothing yet at this commit |
+
+## Running it
+
+The script needs what `bench.py` needs. `prepare` fetches a project and builds it without network, in
+`~/.cache/formal-bench`. `check` runs each script of `../hidden/hunts/` on the version with the bug and on the one without it.
+`run` does both first.
+
+```sh
+uv run bench/hunt.py prepare --only kividb-a kividb-b
+uv run bench/hunt.py check
+uv run bench/hunt.py run --only kividb-a kividb-b --runs 3 --jobs 2
+uv run bench/hunt.py report
+```
+
+A run costs money. The twelve runs above cost $11.32.
 
 ## Papers
 
