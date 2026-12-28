@@ -269,6 +269,11 @@ impl<'t> Translator<'_, 't> {
                 return Err(self.unknown(node));
             }
         }
+        for variant in &mut variants {
+            for (_, ty) in &mut variant.fields {
+                *ty = self.types.resolved(ty);
+            }
+        }
         let derives = |word: &str| {
             self.syntax.beside(node).any(|held| {
                 let text = self.syntax.text(held);

@@ -35,6 +35,7 @@ const CLONING: [&str; 15] = [
     "vec",
 ];
 const POINTING: [&str; 3] = ["*", "as_deref", "as_deref_mut"];
+pub(super) const NO_DEFAULT: &str = "formal does not know the default value of this type";
 const MEMORY: [&str; 3] = ["mem", "std::mem", "core::mem"];
 
 impl<'t> Translator<'_, 't> {
@@ -61,13 +62,13 @@ impl<'t> Translator<'_, 't> {
         }
         let first = arguments[0];
         let new = if let Some(second) = arguments.get(1) {
-            let value = self.value(*second)?;
+            let value = self.read(*second)?;
             self.fixed(&value)
         } else {
-            let held = self.value(first)?;
+            let held = self.read(first)?;
             self.blank(node, &held.ty)?
         };
-        let old = self.value(first)?;
+        let old = self.read(first)?;
         let old = self.fixed(&old);
         self.put(node, first, &new)?;
         if name == "swap" {
@@ -211,6 +212,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn put(&mut self, node: Node<'t>, at: Node<'t>, value: &Value) -> Outcome<()> {
+        self.reads_twice(at)?;
         let place = self.place(at)?;
         self.changeable(node, place.name)?;
         self.same(node, &value.ty, &place.value.ty)?;
@@ -220,9 +222,14 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn blank(&mut self, node: Node<'t>, ty: &Type) -> Outcome<Value> {
-        let text = self
-            .blank_text(ty)
-            .ok_or_else(|| refusal(node, "formal does not know the default value of this type"))?;
+        let text = match self.blank_text(ty) {
+            Some(text) => text,
+            None if self.types.settled(ty, self.integer).is_none() => {
+                self.marked.push(ty.clone());
+                format!("⧼{}⧽", self.marked.len() - 1)
+            }
+            None => return Err(refusal(node, NO_DEFAULT)),
+        };
         Ok(Value {
             text: format!("({text} : {})", self.lean_type(ty)),
             ty: ty.clone(),
@@ -246,12 +253,14 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    fn blank_text(&self, ty: &Type) -> Option<String> {
+    pub(super) fn blank_text(&self, ty: &Type) -> Option<String> {
         Some(match self.types.head(ty) {
             Type::Int(_) => "0".to_string(),
             Type::Bool => "false".to_string(),
-            Type::List(_) if self.types.size(ty).is_none() => "[]".to_string(),
-            Type::Text(_) | Type::Set(..) | Type::Map(..) => "[]".to_string(),
+            Type::List(item) if let Some(size) = self.types.size(ty) => {
+                format!("(List.replicate {size} {})", self.blank_text(&item)?)
+            }
+            Type::List(_) | Type::Text(_) | Type::Set(..) | Type::Map(..) => "[]".to_string(),
             Type::Option(_) => "none".to_string(),
             Type::Tuple(parts) => {
                 let parts: Option<Vec<String>> =
@@ -291,10 +300,19 @@ impl<'t> Translator<'_, 't> {
         arguments: &[Node<'t>],
     ) -> Outcome<Option<Value>> {
         let from = self.syntax.text(ty);
-        if !self.checked() || name != "default" || !arguments.is_empty() || from == "Default" {
+        if !self.checked() || name != "default" || !arguments.is_empty() {
             return Ok(None);
         }
-        let owner = self.known(ty, from).ok();
+        if from == "Default" {
+            if self.declares(from) {
+                return Ok(None);
+            }
+            let open = self.types.open();
+            return self.blank(node, &open).map(Some);
+        }
+        let held = self.generics.iter().find(|(name, _)| *name == from);
+        let held = held.map(|(_, ty)| ty.clone());
+        let owner = held.or_else(|| self.named_type(ty).ok());
         let Some(owner) = owner else {
             return Ok(None);
         };

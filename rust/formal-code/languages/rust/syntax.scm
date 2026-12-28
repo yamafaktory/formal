@@ -87,7 +87,7 @@
 (return_expression (_)? @return.value) @return
 ((for_expression (label)? @each.label pattern: (tuple_pattern . [(identifier) "_"] @each.index . [(identifier) "_"] @each.name .)
   value: (call_expression function: (field_expression value: (_) @each.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) body: (_) @each.body) @each (#eq? @_name "enumerate"))
-(for_expression (label)? @each.label pattern: (identifier) @each.name value: (_) @each.value body: (_) @each.body) @each
+(for_expression (label)? @each.label pattern: [(identifier) "_"] @each.name value: (_) @each.value body: (_) @each.body) @each
 (for_expression (label)? @each.label pattern: (reference_pattern "&" @_seen (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
 (range_expression . (_) @range.from . ".." @_seen . (_) @range.to .) @range
 (break_expression . "break" . (label)? @break.label .) @break
@@ -202,7 +202,7 @@
 (while_expression (label)? @forever.label condition: (_) @forever.condition body: (_) @forever.body) @forever
 (loop_expression (label)? @forever.label body: (_) @forever.body) @forever
 (type_item (visibility_modifier)? @_seen name: (_) @shortened.name type_parameters: (type_parameters (type_parameter . name: (_) .)) @shortened.generic type: (_) @shortened.type) @shortened
-(generic_type type: (_) @applied.name type_arguments: (_) @applied.arguments) @applied
+(generic_type type: (_) @applied.name "::"? @_seen type_arguments: (_) @applied.arguments) @applied
 (array_type element: (_) @array_type.item length: (_) @array_type.length) @array_type
 (abstract_type "impl" @_seen trait: (_) @stands.bound) @stands
 ([(trait_item name: (_) @unlike.name) (struct_item name: (_) @unlike.name) (enum_item name: (_) @unlike.name) (union_item name: (_) @unlike.name) (type_item name: (_) @unlike.name)] @unlike)

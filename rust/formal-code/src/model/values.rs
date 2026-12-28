@@ -33,7 +33,7 @@ impl<'t> Translator<'_, 't> {
         let mut held: Vec<Value> = Vec::new();
         for node in nodes {
             let at = self.frame.lines.len();
-            let value = self.value(*node)?;
+            let value = self.read(*node)?;
             held = held
                 .into_iter()
                 .rev()
@@ -1092,6 +1092,20 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let value = self.call_made(node, form)?;
+        if let Some(ty) = form.part("type")
+            && self.is_applied(ty)
+        {
+            let ty = self.ty(ty)?;
+            let same = self.types.name(&ty) == self.types.name(&value.ty);
+            if !same || !self.types.unify(&value.ty, &ty) {
+                return Err(self.unknown(node));
+            }
+        }
+        Ok(value)
+    }
+
+    fn call_made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
         };
@@ -1136,7 +1150,7 @@ impl<'t> Translator<'_, 't> {
             None
         } else if let Some(ty) = form.part("type") {
             let text = self.syntax.text(ty);
-            let ty = self.known(ty, text)?;
+            let ty = self.named_type(ty)?;
             if let Type::Shape(shape) = &ty
                 && shape
                     .variants

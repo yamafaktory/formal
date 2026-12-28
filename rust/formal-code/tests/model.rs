@@ -1659,7 +1659,7 @@ fn a_generic_function_is_copied_for_the_types_of_each_call() {
             "the type `T` of this call",
         ),
         (
-            "fn g<T: Default>(x: T) -> T { x }\nfn f(n: u8) -> u8 { g(n) }",
+            "fn g<T: std::ops::Not>(x: T) -> T { x }\nfn f(n: u8) -> u8 { g(n) }",
             "only when its bound",
         ),
         (
@@ -1688,6 +1688,10 @@ fn a_generic_function_is_copied_for_the_types_of_each_call() {
         assert!(refused.contains(why), "{source}\n{refused}");
     }
     for (source, wanted) in [
+        (
+            "#[derive(Default)]\nstruct P<V> { v: V }\nfn f(n: u8) -> u64 { let p = P::<u8>::default(); (p.v + 250 + n) as u64 }",
+            "← (u8 (",
+        ),
         (
             "fn f<T: Ord>(x: T, y: T) -> bool { x > y }",
             "f, with T = i64 -/",
@@ -2393,5 +2397,30 @@ fn a_part_of_a_list_and_a_moving_closure_change_only_what_they_own() {
     ] {
         let refused = refusal("a.rs", source, "f");
         assert!(!refused.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn a_place_found_by_a_changing_call_is_read_once_or_refused() {
+    let head = "fn next(i: &mut usize) -> usize { *i += 1; *i }\nfn bump(n: &mut u8) { *n = 7; }\n";
+    for source in [
+        "fn f(x: Vec<u8>) -> Vec<u8> { let mut x = x; let mut i = 0; bump(&mut x[next(&mut i)]); x }",
+        "fn f(x: Vec<u8>) -> Vec<u8> { let mut x = x; let mut i = 0; std::mem::swap(&mut x[next(&mut i)], &mut 3); x }",
+        "fn f(x: Vec<u8>) -> u8 { let mut x = x; let mut i = 0; std::mem::replace(&mut x[next(&mut i)], 3) }",
+    ] {
+        let refused = refusal("a.rs", &format!("{head}{source}"), "f");
+        assert!(refused.contains("found by a call"), "{source}\n{refused}");
+    }
+    for source in [
+        "fn f(x: Vec<Vec<u8>>) -> Vec<Vec<u8>> { let mut x = x; let mut i = 0; x[next(&mut i)].push(1); x }",
+        "fn f(x: Vec<Vec<u8>>) -> Vec<Vec<u8>> { let mut x = x; let mut i = 0; x[next(&mut i)].reverse(); x }",
+        "fn f(x: Vec<u8>) -> Vec<u8> { let mut x = x; let mut i = 0; x[next(&mut i)] += 1; x }",
+    ] {
+        let written = model("a.rs", &format!("{head}{source}"), "f", None).expect("a model");
+        assert_eq!(
+            written.matches("← next (i)").count(),
+            1,
+            "{source}\n{written}"
+        );
     }
 }

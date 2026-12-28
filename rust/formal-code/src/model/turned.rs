@@ -12,8 +12,13 @@ use super::{
         Translator,
         Value,
     },
-    types::Type,
+    types::{
+        Type,
+        width_of,
+    },
 };
+
+const UNFIT: &str = "TryFromIntError";
 
 impl<'t> Translator<'_, 't> {
     fn is_from(&self, function: Node<'t>) -> bool {
@@ -156,6 +161,33 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    fn tried_from(
+        &mut self,
+        node: Node<'t>,
+        ty: Node<'t>,
+        argument: Node<'t>,
+    ) -> Outcome<Option<Value>> {
+        let functions = self.syntax.named("function", "try_from");
+        let width = width_of(self.syntax.text(ty)).filter(|_| functions.is_empty());
+        let Some(width) = width else {
+            return Ok(None);
+        };
+        let value = self.value(argument)?;
+        self.integer(node, &value)?;
+        Ok(Some(Value {
+            text: format!(
+                "(Lang.fitting {} {} {})",
+                width.low(),
+                width.high(),
+                value.text
+            ),
+            ty: Type::Result(
+                Box::new(Type::Int(width.name)),
+                Box::new(Type::Opaque(UNFIT)),
+            ),
+        }))
+    }
+
     pub(super) fn made_from(
         &mut self,
         node: Node<'t>,
@@ -163,9 +195,15 @@ impl<'t> Translator<'_, 't> {
         name: &str,
         arguments: &[Node<'t>],
     ) -> Outcome<Option<Value>> {
-        let ([argument], "from", true) = (arguments, name, self.checked()) else {
+        let ([argument], true) = (arguments, self.checked()) else {
             return Ok(None);
         };
+        if name == "try_from" {
+            return self.tried_from(node, ty, *argument);
+        }
+        if name != "from" {
+            return Ok(None);
+        }
         let functions = self.syntax.named("function", "from");
         if !functions.iter().any(|function| self.is_from(*function)) {
             return Ok(None);

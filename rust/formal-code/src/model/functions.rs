@@ -13,6 +13,7 @@ use super::{
     },
     lent::Done,
     loops::FOREVER,
+    memory::NO_DEFAULT,
     modules::{
         BURIED,
         body_of,
@@ -561,17 +562,21 @@ impl<'t> Translator<'_, 't> {
     fn rendered(&self, line: &str, node: Node<'t>) -> Outcome<String> {
         let mut text = String::new();
         let mut rest = line;
-        while let Some(at) = rest.find(['⟦', '⟪']) {
+        while let Some(at) = rest.find(['⟦', '⟪', '⧼']) {
             text += &rest[..at];
             let width = rest[at..].starts_with('⟦');
+            let blank = rest[at..].starts_with('⧼');
             let inner = &rest[at + '⟦'.len_utf8()..];
-            let end = inner.find(['⟧', '⟫']).unwrap_or(inner.len());
+            let end = inner.find(['⟧', '⟫', '⧽']).unwrap_or(inner.len());
             let ty = inner[..end]
                 .parse::<usize>()
                 .ok()
                 .and_then(|at| self.types.settled(&self.marked[at], self.integer))
                 .ok_or_else(|| refusal(node, "formal cannot tell the type of each value"))?;
             text += &match &ty {
+                ty if blank => self
+                    .blank_text(ty)
+                    .ok_or_else(|| refusal(node, NO_DEFAULT))?,
                 Type::Int(name) if width => (*name).to_string(),
                 _ => ty.lean(),
             };

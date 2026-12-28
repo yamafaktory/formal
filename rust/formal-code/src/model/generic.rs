@@ -455,6 +455,19 @@ impl<'t> Translator<'_, 't> {
         Instance { at, generics }
     }
 
+    pub(super) fn is_applied(&self, node: Node<'t>) -> bool {
+        let form = self.syntax.form(node);
+        form.is_some_and(|form| form.kind == "applied")
+    }
+
+    pub(super) fn named_type(&mut self, node: Node<'t>) -> Outcome<Type> {
+        if self.is_applied(node) {
+            self.ty(node)
+        } else {
+            self.known(node, self.syntax.text(node))
+        }
+    }
+
     pub(super) fn applied_type(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));

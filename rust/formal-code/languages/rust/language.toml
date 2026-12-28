@@ -144,7 +144,7 @@ write_i32 write_i64 write_i8 write_isize write_length_prefix write_str write_u12
 write_u32 write_u64 write_u8 write_usize write_vectored xor zero_pow2 zip zip_with
 """
 skipped = ["clone", "cloned", "copied", "deref", "deref_mut", "into_iter", "iter"]
-free_bounds = ["PartialEq", "Eq", "PartialOrd", "Ord", "Hash"]
+free_bounds = ["PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Default"]
 standard = ["std", "core", "alloc"]
 
 [modules]

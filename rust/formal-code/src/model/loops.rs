@@ -78,15 +78,8 @@ impl<'t> Translator<'_, 't> {
         let [change, answer @ ..] = entries.map_or(&[][..], Vec::as_slice) else {
             return Err(self.unknown(node));
         };
-        let (mut values, place) = if self.points(receiver) || self.is_slice(receiver) {
-            let place = self.place(receiver)?;
-            let values = self.received(place.value.clone(), ("", ""), arguments)?;
-            (values, place)
-        } else {
-            let first = self.value(receiver)?;
-            let values = self.received(first, ("", ""), arguments)?;
-            (values, self.place(receiver)?)
-        };
+        let place = self.place(receiver)?;
+        let mut values = self.received(place.value.clone(), ("", ""), arguments)?;
         self.changeable(node, place.name)?;
         for value in &mut values {
             *value = self.held(value.clone());

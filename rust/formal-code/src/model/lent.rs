@@ -188,9 +188,29 @@ impl<'t> Translator<'_, 't> {
             {
                 *argument = form.part("value").ok_or_else(|| self.unknown(node))?;
                 lent.push(*argument);
+            } else if self.points(*argument) {
+                lent.push(*argument);
             }
         }
         Ok(lent)
+    }
+
+    pub(super) fn reads_twice(&self, place: Node<'t>) -> Outcome<()> {
+        let mut found = false;
+        self.syntax.within(place, &mut |form| {
+            let name = form.part("name").map(|name| self.syntax.text(name));
+            let points = form.kind == "call" && name.is_some_and(|name| POINTING.contains(&name));
+            let mut names = self.assigned(form);
+            names.extend(self.lends(form));
+            found |= !points && !names.is_empty();
+        });
+        if found {
+            return Err(refusal(
+                place,
+                "the place that this call changes is found by a call that changes a value",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn give_back(
@@ -207,6 +227,7 @@ impl<'t> Translator<'_, 't> {
         let count = done.lent.len() + first;
         for (order, at) in done.lent.iter().enumerate() {
             let argument = *arguments.get(*at).ok_or_else(|| self.unknown(node))?;
+            self.reads_twice(argument)?;
             let place = self.place(argument)?;
             self.changeable(argument, place.name)?;
             let ty = done.parameters[*at].clone();

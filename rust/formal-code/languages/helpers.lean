@@ -506,6 +506,9 @@ def Lang.parsed (low high : Int) (s : List Char) : Lang.Result Int Unit :=
   | some n => if low ≤ n ∧ n ≤ high then .ok n else .error ()
   | none => .error ()
 
+def Lang.fitting (low high n : Int) : Lang.Result Int Unit :=
+  if low ≤ n ∧ n ≤ high then .ok n else .error ()
+
 def Lang.pushed (text : List Char) (c : Char) : List Char := text ++ [c]
 
 def Lang.repeated {α : Type} (xs : List α) (n : Int) : List α :=

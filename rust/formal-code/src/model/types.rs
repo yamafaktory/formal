@@ -181,6 +181,13 @@ impl Types {
         })
     }
 
+    pub(super) fn resolved(&self, ty: &Type) -> Type {
+        let known = self.reach(ty);
+        known
+            .with_parts(&mut |part| Some(self.resolved(part)))
+            .unwrap_or_else(|| known.clone())
+    }
+
     pub(super) fn kept(&self, ty: &Type, integer: &'static str) -> Option<Type> {
         match self.reach(ty) {
             Type::Open(at) if self.numbers[*at] => Some(Type::Int(integer)),

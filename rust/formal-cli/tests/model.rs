@@ -48,6 +48,9 @@ mod bits;
 #[path = "../../../tests/fixtures/model/blanket/code.rs"]
 mod blanket;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/blanks/code.rs"]
+mod blanks;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/bounds/code.rs"]
 mod bounds;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1282,7 +1285,39 @@ fn spans_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 25] = [
+fn blanks_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "tabled" => {
+            let held = x[0].as_array()?.iter();
+            let (keys, asked): (Vec<u32>, u32) = (held.map(fitted).collect(), fitted(&x[1]));
+            Box::new(move || {
+                let (value, used, fill, size) = blanks::tabled(&keys, asked);
+                json!([value, [used, [fill, size]]])
+            })
+        }
+        "fits_in" => {
+            let n = fitted(x);
+            Box::new(move || {
+                let (small, tested, whole) = blanks::fits_in(n);
+                json!([small, [tested, whole]])
+            })
+        }
+        "blanks_in" => {
+            let items = octets(&x[0]);
+            let held = x[1].as_array()?.iter();
+            let texts: Vec<String> = held.map(|text| words(text).to_string()).collect();
+            Box::new(move || json!(blanks::blanks_in(&items, &texts)))
+        }
+        "once_each" => {
+            let rows: Vec<Vec<u8>> = x.as_array()?.iter().map(octets).collect();
+            Box::new(move || json!(blanks::once_each(rows)))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 26] = [
+    blanks_run,
     spans_run,
     turned_run,
     through_run,
@@ -1667,8 +1702,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, spans, turned, through, snaked,
-    given, fared, failing, reached, taken, letters, finds, blanket, marks, meters, kept, memory,
-    ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns,
-    phrases, pointers, printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, blanks, spans, turned, through,
+    snaked, given, fared, failing, reached, taken, letters, finds, blanket, marks, meters, kept,
+    memory, ranges, searches, generic, inner, keyed, lists, loops, named, outcomes, passed,
+    patterns, phrases, pointers, printed, readings, structures, text, traits, wide
 );
