@@ -860,7 +860,7 @@ impl<'t> Translator<'_, 't> {
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let open = self.open.len();
-        let value = match self.value(receiver) {
+        let value = match self.read(receiver) {
             Err(why) if why.what == LATE && self.open.len() == open && reaches(name) => {
                 self.frame.lines.truncate(lines);
                 self.fresh = fresh;

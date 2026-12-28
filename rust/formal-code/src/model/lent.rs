@@ -7,6 +7,7 @@ use super::{
         Form,
         Syntax,
     },
+    through::POINTING,
     translate::{
         Outcome,
         Translator,
@@ -93,10 +94,19 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn lends(&self, form: &Form<'t>) -> Vec<&'t str> {
+        if form.kind == "lent" && self.checked() {
+            let inner = form.part("value").and_then(|node| self.root(node));
+            return inner.into_iter().collect();
+        }
         if form.kind != "call" || !self.checked() {
             return Vec::new();
         }
         let mut names = Vec::new();
+        if let (Some(receiver), Some(name)) = (form.part("receiver"), form.part("name"))
+            && POINTING.contains(&self.syntax.text(name))
+        {
+            names.extend(self.root(receiver));
+        }
         if self.is_changing(form) {
             names.extend(form.part("receiver").and_then(|node| self.root(node)));
         }
@@ -202,7 +212,7 @@ impl<'t> Translator<'_, 't> {
             self.same(node, &place.value.ty, &ty)?;
             let root = self.variable(node, place.name)?.text;
             let value = projection(&answer.text, first + order, count);
-            self.line(format!("{root} := {}", place.with(&root, &value)));
+            self.store(&root, &place.with(&root, &value));
         }
         Ok(if first == 0 {
             super::translate::unit()

@@ -215,7 +215,7 @@ impl<'t> Translator<'_, 't> {
         self.changeable(node, place.name)?;
         self.same(node, &value.ty, &place.value.ty)?;
         let root = self.variable(node, place.name)?.text;
-        self.line(format!("{root} := {}", place.with(&root, &value.text)));
+        self.store(&root, &place.with(&root, &value.text));
         Ok(())
     }
 

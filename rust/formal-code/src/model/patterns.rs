@@ -44,7 +44,7 @@ impl<'t> Translator<'_, 't> {
                         return Err(self.unknown(item));
                     };
                     if steps.is_empty() {
-                        let value = self.value(value)?;
+                        let value = self.pointed_value(value)?;
                         Step::Match(pattern, self.held(value))
                     } else {
                         Step::Let(pattern, value)
@@ -88,7 +88,7 @@ impl<'t> Translator<'_, 't> {
         match step {
             Step::Match(pattern, value) => self.pattern(*pattern, value, found),
             Step::Let(pattern, value) => {
-                let value = self.value(*value)?;
+                let value = self.pointed_value(*value)?;
                 let value = self.held(value);
                 self.pattern(*pattern, &value, found)
             }
@@ -143,7 +143,7 @@ impl<'t> Translator<'_, 't> {
         }
         let subject = match form.part("value") {
             Some(value) => {
-                let value = self.value(value)?;
+                let value = self.pointed_value(value)?;
                 Some(self.held(value))
             }
             None => None,

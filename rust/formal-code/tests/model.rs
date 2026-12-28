@@ -992,15 +992,14 @@ fn a_change_that_the_caller_sees_is_given_back() {
         "fn f(p: &mut P) -> i64 { let q = p; q.x = 1; q.x }",
         "fn f(n: &mut i64) -> i64 { let m = n; *m = 1; 2 }",
         "fn f(n: &mut i64, k: &mut i64) { let mut m = n; if *k > 1 { m = k; } *m = 1; }",
-        "fn f(p: &mut P) { let n = &mut p.x; *n = 1; }",
-        "fn f(mut p: P) -> P { let n = &mut p.x; *n = 1; p }",
-        "fn f(p: &mut P) { for n in p.l.iter_mut() { *n = 1; } }",
         "fn f(p: &mut Option<i64>) { if let Some(n) = p { *n = 1; } }",
         "fn f(p: &mut Option<i64>) { match p { Some(n) => { *n = 1; } None => {} } }",
         "fn f(p: &mut P) -> &mut i64 { &mut p.x }",
-        "fn f(p: P) -> i64 { let mut q = Some(p); if let Some(r) = &mut q { r.x = 1; } 3 }",
+        "fn f(p: &mut P, k: &mut P) { let mut n = &mut p.x; *n = 1; n = &mut k.x; *n = 2; }",
+        "fn f(p: &mut P, c: bool) { let n = if c { &mut p.x } else { &mut p.l[0] }; *n = 1; }",
+        "fn f(v: Vec<(i64, i64)>) -> i64 { let mut v = v; if let Some((a, _)) = v.last_mut() { *a = 1; } v[0].0 }",
+        "fn f(v: Vec<i64>) -> i64 { let mut v = v; for (a, b) in v.iter_mut().zip([1, 2]) { *a = b; } v[0] }",
         "fn f(n: &mut i64, c: bool) { let mut m = if c { n } else { n }; *m = 1; }",
-        "fn f(v: Vec<P>) -> i64 { let mut v = v; for p in &mut v { p.x = 1; } v[0].x }",
         "fn f(p: &mut P) { g(&mut p.l); }\nfn g(v: &mut [i64]) { v.rotate_left(1); }",
         "fn f(p: &mut P) { set(id(&mut p.x)); }\nfn id(n: &mut i64) -> &mut i64 { n }",
     ]
@@ -1205,10 +1204,6 @@ fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
         (
             "fn f(v: Vec<i64>) -> usize { let mut v = v; v.iter().filter(|n| v.pop() == Some(**n)).count() }",
             "around it",
-        ),
-        (
-            "fn f(v: Vec<Vec<i64>>) -> i64 { let mut v = v; v.last_mut().unwrap().push(1); 3 }",
-            "last_mut",
         ),
         (
             "struct S { n: i64 }\nfn f(v: Vec<S>) -> i64 { let mut v = v; v.sort(); 3 }",

@@ -55,13 +55,13 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn is_changing(&self, form: &Form<'t>) -> bool {
-        let receiver = form
-            .part("receiver")
-            .and_then(|node| self.syntax.form(node));
+        let receiver = form.part("receiver");
         let name = form.part("name").map(|name| self.syntax.text(name));
         let mut held = self.syntax.language.changing.keys();
         form.kind == "call"
-            && receiver.is_some_and(Form::is_place)
+            && receiver.is_some_and(|node| {
+                self.points(node) || self.syntax.form(node).is_some_and(Form::is_place)
+            })
             && held.any(|key| key.rsplit('.').next() == name)
     }
 
@@ -76,9 +76,15 @@ impl<'t> Translator<'_, 't> {
         let [change, answer @ ..] = entries.map_or(&[][..], Vec::as_slice) else {
             return Err(self.unknown(node));
         };
-        let first = self.value(receiver)?;
-        let mut values = self.received(first, ("", ""), arguments)?;
-        let place = self.place(receiver)?;
+        let (mut values, place) = if self.points(receiver) {
+            let place = self.place(receiver)?;
+            let values = self.received(place.value.clone(), ("", ""), arguments)?;
+            (values, place)
+        } else {
+            let first = self.value(receiver)?;
+            let values = self.received(first, ("", ""), arguments)?;
+            (values, self.place(receiver)?)
+        };
         self.changeable(node, place.name)?;
         for value in &mut values {
             *value = self.held(value.clone());
@@ -97,7 +103,7 @@ impl<'t> Translator<'_, 't> {
             self.fixed(&answer)
         };
         let root = self.variable(node, place.name)?.text;
-        self.line(format!("{root} := {}", place.with(&root, &changed.text)));
+        self.store(&root, &place.with(&root, &changed.text));
         Ok(answer)
     }
 }

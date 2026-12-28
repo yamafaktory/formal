@@ -935,3 +935,19 @@ function = "pair_text"
 [[case]]
 file = "snaked/code.rs"
 function = "snaked"
+
+[[case]]
+file = "through/code.rs"
+function = "shelved"
+
+[[case]]
+file = "through/code.rs"
+function = "grouped_by_half"
+
+[[case]]
+file = "through/code.rs"
+function = "ends_changed"
+
+[[case]]
+file = "through/code.rs"
+function = "drained"

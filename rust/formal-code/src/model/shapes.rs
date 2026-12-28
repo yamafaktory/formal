@@ -84,14 +84,18 @@ impl Shape {
     }
 }
 
-enum Step {
+#[derive(Clone)]
+pub(super) enum Step {
     Field(String),
     Item { at: String, held: String },
+    Entry { key: String, held: String },
+    Held(String),
 }
 
+#[derive(Clone)]
 pub(super) struct Place<'t> {
     pub(super) name: &'t str,
-    path: Vec<Step>,
+    pub(super) path: Vec<Step>,
     pub(super) value: Value,
 }
 
@@ -110,7 +114,7 @@ fn changed(root: &str, path: &[Step], value: &str) -> String {
     for step in path {
         match step {
             Step::Field(name) => fields.push(name.as_str()),
-            Step::Item { .. } => break,
+            _ => break,
         }
     }
     let rest = &path[fields.len()..];
@@ -120,6 +124,11 @@ fn changed(root: &str, path: &[Step], value: &str) -> String {
             let value = changed(held, rest, value);
             format!("(List.set {from} (Int.toNat {at}) {value})")
         }
+        Some((Step::Entry { key, held }, rest)) => {
+            let value = changed(held, rest, value);
+            format!("(Lang.withEntry {from} {key} {value})")
+        }
+        Some((Step::Held(held), rest)) => format!("(some {})", changed(held, rest, value)),
         _ => value.to_string(),
     };
     if fields.is_empty() {
@@ -800,6 +809,9 @@ impl<'t> Translator<'_, 't> {
         }
         if form.kind == "item" {
             return self.item_place(node, form);
+        }
+        if let Some(place) = self.reference_place(node)? {
+            return Ok(place);
         }
         let at = form
             .part("at")

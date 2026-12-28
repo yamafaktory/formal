@@ -180,7 +180,7 @@ impl<'t> Translator<'_, 't> {
         };
         let root = self.variable(node, place.name)?.text;
         let whole = format!("({} ++ {text})", place.value.text);
-        self.line(format!("{root} := {}", place.with(&root, &whole)));
+        self.store(&root, &place.with(&root, &whole));
         Ok(Value {
             text: answer,
             ty: wrote(),

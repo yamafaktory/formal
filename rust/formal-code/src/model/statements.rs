@@ -169,7 +169,7 @@ impl<'s, 't> Translator<'s, 't> {
             return Ok(());
         }
         let value = match (form.part("value"), form.part("type")) {
-            (Some(value), _) => self.value(value)?,
+            (Some(value), _) => self.pointed_value(value)?,
             (None, Some(ty)) if self.language.setting("missing") == Some("zero") => {
                 let ty = self.ty(ty)?;
                 let text = ty.zero().ok_or_else(|| self.unknown(node))?;
@@ -214,7 +214,8 @@ impl<'s, 't> Translator<'s, 't> {
 
     pub(super) fn introduce(&mut self, name: &'t str, value: &Value) {
         let ty = self.lean_type(&value.ty);
-        let word = if self.frame.changed.contains(&name) {
+        let points = self.reference_of(&value.text);
+        let word = if points.is_some() || self.frame.changed.contains(&name) {
             "let mut"
         } else {
             "let"
@@ -230,11 +231,13 @@ impl<'s, 't> Translator<'s, 't> {
             escaped(name)
         };
         self.line(format!("{word} {text} : {ty} := {}", value.text));
+        let fixed = self.checked() && points.is_none();
+        self.point(&text, points);
         self.frame.scope.push(Held {
             name,
             ty: value.ty.clone(),
             text,
-            fixed: self.checked(),
+            fixed,
         });
     }
 
@@ -260,15 +263,17 @@ impl<'s, 't> Translator<'s, 't> {
                 self.owes(node, place.name, Change::Items);
             }
             let root = self.variable(node, place.name)?;
-            self.line(format!(
-                "{} := {}",
-                root.text,
-                place.with(&root.text, &value.text)
-            ));
+            self.store(&root.text, &place.with(&root.text, &value.text));
             return Ok(());
         }
         match (form.part("name"), form.part("pattern")) {
-            (Some(name), None) => self.set(node, self.syntax.text(name), &value),
+            (Some(name), None) => {
+                let name = self.syntax.text(name);
+                if !self.syntax.text(node).starts_with('*') && self.is_pointer(name) {
+                    return Err(self.unknown(node));
+                }
+                self.set(node, name, &value)
+            }
             (None, Some(pattern)) => {
                 let value = self.fixed(&value);
                 let mut found = Vec::new();
@@ -295,13 +300,21 @@ impl<'s, 't> Translator<'s, 't> {
         let held = self.variable(node, name)?;
         let value = self.coerced(value.clone(), &held.ty);
         self.same(node, &value.ty, &held.ty)?;
-        self.line(format!("{} := {}", held.text, value.text));
+        self.store(&held.text, &value.text);
         Ok(())
     }
 
     fn update(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
         let place = form.part("name").or(form.part("place"));
-        let place = self.place(place.ok_or_else(|| self.unknown(node))?)?;
+        let place = place.ok_or_else(|| self.unknown(node))?;
+        let early = match form.part("value") {
+            Some(value) if self.points(place) => {
+                let value = self.value(value)?;
+                Some(self.fixed(&value))
+            }
+            _ => None,
+        };
+        let place = self.place(place)?;
         self.changeable(node, place.name)?;
         let left = place.value.clone();
         let list = matches!(self.types.head(&left.ty), Type::List(_));
@@ -315,6 +328,7 @@ impl<'s, 't> Translator<'s, 't> {
             self.owes(node, place.name, Change::Items);
         }
         let right = match form.part("value") {
+            _ if let Some(early) = early => early,
             Some(value) => self.value(value)?,
             None => Value {
                 text: form.setting("value").unwrap_or("1").to_string(),
@@ -330,11 +344,7 @@ impl<'s, 't> Translator<'s, 't> {
         let value = self.operate(node, operator, self.overflow(form), &left, &right)?;
         self.same(node, &value.ty, &left.ty)?;
         let root = self.variable(node, place.name)?;
-        self.line(format!(
-            "{} := {}",
-            root.text,
-            place.with(&root.text, &value.text)
-        ));
+        self.store(&root.text, &place.with(&root.text, &value.text));
         Ok(())
     }
 
@@ -500,7 +510,9 @@ impl<'s, 't> Translator<'s, 't> {
         };
         let index = form.part("index").map(|index| self.syntax.text(index));
         self.builtin(node, form)?;
+        let walked = self.walked(form)?;
         let (items, ty) = match (form.part("from"), form.part("to"), form.part("value")) {
+            _ if let Some(walked) = &walked => (walked.places.clone(), walked.ty.clone()),
             (from, Some(to), _) => {
                 self.steady(node, name, to, body)?;
                 self.range(node, from, to)?
@@ -522,10 +534,13 @@ impl<'s, 't> Translator<'s, 't> {
             _ => return Err(self.unknown(node)),
         };
         self.fresh += 1;
-        let held = format!("v'{}", self.fresh);
+        let mut held = format!("v'{}", self.fresh);
         self.enter(node, form, body)?;
         self.line(format!("for {held} in {items} do"));
         self.frame.depth += 1;
+        if let Some(walked) = walked {
+            held = self.item_walked(node, walked, &held)?;
+        }
         let switched = std::mem::take(&mut self.frame.switched);
         let kept = self.frame.scope.len();
         let index = index.or((form.setting("over") == Some("index")).then_some("_"));

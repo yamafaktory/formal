@@ -21,6 +21,7 @@ use super::{
         Form,
         Syntax,
     },
+    through::Reference,
     types::{
         Type,
         Types,
@@ -57,6 +58,8 @@ pub(super) struct Frame<'t> {
     pub(super) owed: Vec<Owed<'t>>,
     pub(super) lent: Vec<&'t str>,
     pub(super) running: Option<Rc<Done>>,
+    pub(super) references: Vec<Reference<'t>>,
+    pub(super) pointers: Vec<(String, Reference<'t>)>,
 }
 
 pub(super) struct Translator<'s, 't> {
@@ -116,6 +119,8 @@ impl<'t> Frame<'t> {
             owed: Vec::new(),
             lent: Vec::new(),
             running: None,
+            references: Vec::new(),
+            pointers: Vec::new(),
         }
     }
 }

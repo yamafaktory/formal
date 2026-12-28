@@ -1,0 +1,431 @@
+//! A name that points to a part of another value, such as `if let Some(x) = list.last_mut()`. The
+//! name holds its own copy, and each change to it is written through to the value.
+
+use std::rc::Rc;
+
+use tree_sitter::Node;
+
+use super::{
+    shapes::{
+        Place,
+        Step,
+    },
+    syntax::{
+        Form,
+        Syntax,
+    },
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+    },
+    types::{
+        Type,
+        projection,
+    },
+};
+
+pub(super) const POINTING: [&str; 7] = [
+    "as_deref_mut",
+    "as_mut",
+    "entry",
+    "first_mut",
+    "get_mut",
+    "iter_mut",
+    "last_mut",
+];
+
+const ENTRIES: [&str; 3] = ["or_default", "or_insert", "or_insert_with"];
+
+#[derive(Clone)]
+pub(super) struct Reference<'t> {
+    text: String,
+    root: String,
+    place: Rc<Place<'t>>,
+    line: (usize, String),
+}
+
+pub(super) struct Walked<'t> {
+    pub(super) places: String,
+    pub(super) ty: Type,
+    list: Place<'t>,
+    item: Type,
+    numbered: bool,
+}
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn store(&mut self, root: &str, value: &str) {
+        self.line(format!("{root} := {value}"));
+        let mut held = self.frame.pointers.iter().rev();
+        let held = held.find(|(name, _)| name == root);
+        if let Some((_, to)) = held.cloned() {
+            let value = to.place.with(&to.root, root);
+            self.store(&to.root, &value);
+        }
+    }
+
+    pub(super) fn reference_of(&self, text: &str) -> Option<Reference<'t>> {
+        let mut held = self.frame.references.iter().rev();
+        held.find(|held| {
+            let (at, line) = &held.line;
+            held.text == text
+                && self
+                    .frame
+                    .lines
+                    .get(*at)
+                    .is_some_and(|(_, own)| own == line)
+        })
+        .cloned()
+    }
+
+    pub(super) fn point(&mut self, name: &str, to: Option<Reference<'t>>) {
+        self.frame.pointers.retain(|(held, _)| held != name);
+        self.frame
+            .pointers
+            .extend(to.map(|to| (name.to_string(), to)));
+    }
+
+    pub(super) fn read(&mut self, node: Node<'t>) -> Outcome<Value> {
+        if self.points(node) {
+            self.place(node).map(|place| place.value)
+        } else {
+            self.value(node)
+        }
+    }
+
+    pub(super) fn is_pointer(&self, name: &str) -> bool {
+        let held = self.find(name);
+        held.is_some_and(|held| {
+            let mut pointers = self.frame.pointers.iter();
+            pointers.any(|(name, _)| *name == held.text)
+        })
+    }
+
+    fn refer(&mut self, node: Node<'t>, place: Place<'t>) -> Outcome<()> {
+        let root = self.variable(node, place.name)?.text;
+        let at = self.frame.lines.len().checked_sub(1);
+        let at = at.ok_or_else(|| self.unknown(node))?;
+        self.frame.references.push(Reference {
+            text: place.value.text.clone(),
+            root,
+            place: Rc::new(place),
+            line: (at, self.frame.lines[at].1.clone()),
+        });
+        Ok(())
+    }
+
+    fn named(&mut self, value: &Value) -> Value {
+        let (text, ty) = (self.fresh(), self.lean_type(&value.ty));
+        self.line(format!("let {text} : {ty} := {}", value.text));
+        Value {
+            text,
+            ty: value.ty.clone(),
+        }
+    }
+
+    fn call_named(&self, node: Node<'t>, names: &[&str]) -> Option<(&'t str, Node<'t>)> {
+        let form = self.syntax.form(self.syntax.plain(node))?;
+        let name = self
+            .syntax
+            .text(form.part("name").filter(|_| form.kind == "call")?);
+        let receiver = form.part("receiver")?;
+        names.contains(&name).then_some((name, receiver))
+    }
+
+    fn argument(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let form = self.syntax.form(self.syntax.plain(node))?;
+        let arguments = Syntax::children(form.part("arguments")?);
+        match arguments.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        }
+    }
+
+    pub(super) fn points(&self, node: Node<'t>) -> bool {
+        if !self.checked() {
+            return false;
+        }
+        let node = self.syntax.plain(node);
+        if let Some((_, receiver)) = self.call_named(node, &ENTRIES) {
+            return self.call_named(receiver, &["entry"]).is_some();
+        }
+        match self.syntax.form(node) {
+            Some(form) if form.kind == "unwrap" => form
+                .part("value")
+                .is_some_and(|value| self.call_named(value, &POINTING).is_some()),
+            Some(form) if matches!(form.kind, "get" | "part" | "item") => {
+                form.part("value").is_some_and(|value| self.points(value))
+            }
+            _ => false,
+        }
+    }
+
+    fn option_place(&mut self, node: Node<'t>) -> Outcome<Option<(Value, Place<'t>)>> {
+        let node = self.syntax.plain(node);
+        let Some(form) = self.syntax.form(node) else {
+            return Ok(None);
+        };
+        if form.kind == "lent"
+            && let Some(inner) = form.part("value")
+        {
+            let place = self.place(inner)?;
+            self.changeable(node, place.name)?;
+            return Ok(self.held_place(place));
+        }
+        let Some((name, receiver)) = self.call_named(node, &POINTING) else {
+            return Ok(None);
+        };
+        let argument = self.argument(node);
+        let mut place = self.place(receiver)?;
+        self.changeable(node, place.name)?;
+        if matches!(name, "as_mut" | "as_deref_mut") {
+            return Ok(self.held_place(place));
+        }
+        place.value = self.fixed(&place.value);
+        let whole = place.value.clone();
+        let key = argument.map(|key| self.value(key)).transpose()?;
+        let key = key.map(|key| self.fixed(&key));
+        let kind = match self.types.head(&whole.ty) {
+            Type::List(_) => "list",
+            Type::Map(..) => "map",
+            _ => return Err(self.unknown(node)),
+        };
+        let (option, at) = match (name, &key) {
+            ("get_mut", Some(key)) => {
+                let values = [whole.clone(), key.clone()];
+                let found = self.library(node, &format!("{kind}.get"), &values, &[])?;
+                (found, key.text.clone())
+            }
+            ("first_mut", None) => {
+                let found = self.library(node, "list.first", std::slice::from_ref(&whole), &[])?;
+                (found, "0".to_string())
+            }
+            ("last_mut", None) => {
+                let found = self.library(node, "list.last", std::slice::from_ref(&whole), &[])?;
+                let last = format!("((Int.ofNat (List.length {})) - 1)", whole.text);
+                (found, last)
+            }
+            _ => return Err(self.unknown(node)),
+        };
+        let option = option.ok_or_else(|| self.unknown(node))?;
+        let option = self.named(&option);
+        let Type::Option(item) = self.types.head(&option.ty) else {
+            return Err(self.unknown(node));
+        };
+        let held = format!("(Option.getD {} default)", option.text);
+        place.path.push(if kind == "map" {
+            Step::Entry {
+                key: at,
+                held: held.clone(),
+            }
+        } else {
+            Step::Item {
+                at,
+                held: held.clone(),
+            }
+        });
+        place.value = Value {
+            text: held,
+            ty: *item,
+        };
+        Ok(Some((option, place)))
+    }
+
+    fn held_place(&mut self, mut place: Place<'t>) -> Option<(Value, Place<'t>)> {
+        let Type::Option(item) = self.types.head(&place.value.ty) else {
+            return None;
+        };
+        let option = self.named(&place.value);
+        let held = format!("(Option.getD {} default)", option.text);
+        place.path.push(Step::Held(held.clone()));
+        place.value = Value {
+            text: held,
+            ty: *item,
+        };
+        Some((option, place))
+    }
+
+    pub(super) fn reference_place(&mut self, node: Node<'t>) -> Outcome<Option<Place<'t>>> {
+        if !self.points(node) {
+            return Ok(None);
+        }
+        let node = self.syntax.plain(node);
+        if let Some((name, entry)) = self.call_named(node, &ENTRIES) {
+            return self.entry_place(node, name, entry).map(Some);
+        }
+        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
+        let inner = form.part("value").filter(|_| form.kind == "unwrap");
+        let Some(inner) = inner else {
+            return Ok(None);
+        };
+        let Some((option, mut place)) = self.option_place(inner)? else {
+            return Err(self.unknown(node));
+        };
+        place.value = self.bind(&option.text, place.value.ty.clone());
+        let text = place.value.text.clone();
+        if let Some(Step::Item { held, .. } | Step::Entry { held, .. } | Step::Held(held)) =
+            place.path.last_mut()
+        {
+            *held = text;
+        }
+        Ok(Some(place))
+    }
+
+    fn entry_place(&mut self, node: Node<'t>, name: &str, entry: Node<'t>) -> Outcome<Place<'t>> {
+        let (_, map) = self
+            .call_named(entry, &["entry"])
+            .ok_or_else(|| self.unknown(node))?;
+        let key = self.argument(entry).ok_or_else(|| self.unknown(node))?;
+        let mut place = self.place(map)?;
+        self.changeable(node, place.name)?;
+        let key = self.value(key)?;
+        let key = self.fixed(&key);
+        let whole = place.value.clone();
+        let Type::Map(own, item, _) = self.types.head(&whole.ty) else {
+            return Err(self.unknown(node));
+        };
+        self.same(node, &key.ty, &own)?;
+        let found = self.library(node, "map.get", &[whole, key.clone()], &[])?;
+        let found = found.ok_or_else(|| self.unknown(node))?;
+        let found = self.fixed(&found);
+        let value = match (name, self.argument(node)) {
+            ("or_default", None) => {
+                let blank = self.blank(node, &item)?;
+                Value {
+                    text: format!("(Option.getD {} {})", found.text, blank.text),
+                    ty: (*item).clone(),
+                }
+            }
+            ("or_insert", Some(other)) => {
+                let other = self.value(other)?;
+                self.same(node, &other.ty, &item)?;
+                Value {
+                    text: format!("(Option.getD {} {})", found.text, other.text),
+                    ty: (*item).clone(),
+                }
+            }
+            ("or_insert_with", Some(other)) => {
+                let values = [found, super::translate::unit()];
+                let made = self.library(node, "option.unwrap_or_else", &values, &[other])?;
+                made.ok_or_else(|| self.unknown(node))?
+            }
+            _ => return Err(self.unknown(node)),
+        };
+        let value = self.fixed(&value);
+        place.path.push(Step::Entry {
+            key: key.text,
+            held: value.text.clone(),
+        });
+        let root = self.variable(node, place.name)?.text;
+        self.store(&root, &place.with(&root, &value.text));
+        place.value = value;
+        Ok(place)
+    }
+
+    pub(super) fn pointed_value(&mut self, node: Node<'t>) -> Outcome<Value> {
+        if !self.checked() {
+            return self.value(node);
+        }
+        let plain = self.syntax.plain(node);
+        if self.points(plain) {
+            let mut place = self.place(plain)?;
+            place.value = self.named(&place.value);
+            let value = place.value.clone();
+            self.refer(node, place)?;
+            return Ok(value);
+        }
+        let form = self.syntax.form(plain);
+        if let Some(form) = form
+            && form.kind == "lent"
+            && let Some(inner) = form.part("value")
+        {
+            let mut place = self.place(inner)?;
+            self.changeable(node, place.name)?;
+            place.value = self.named(&place.value);
+            let value = place.value.clone();
+            self.refer(node, place.clone())?;
+            let Some((option, inner)) = self.held_place(place) else {
+                return Ok(value);
+            };
+            self.refer(node, inner)?;
+            return Ok(option);
+        }
+        if self.call_named(plain, &POINTING).is_some()
+            && let Some((option, place)) = self.option_place(plain)?
+        {
+            self.refer(node, place)?;
+            return Ok(option);
+        }
+        self.value(node)
+    }
+
+    pub(super) fn walked(&mut self, form: &Form<'t>) -> Outcome<Option<Walked<'t>>> {
+        let Some(value) = form.part("value").filter(|_| self.checked()) else {
+            return Ok(None);
+        };
+        let mut value = self.syntax.plain(value);
+        let numbered = self.call_named(value, &["enumerate"]);
+        if let Some((_, inner)) = numbered {
+            value = self.syntax.plain(inner);
+        }
+        let list = match self.syntax.form(value) {
+            Some(form) if form.kind == "lent" => form.part("value"),
+            _ => self
+                .call_named(value, &["iter_mut"])
+                .map(|(_, receiver)| receiver),
+        };
+        let Some(list) = list else {
+            return Ok(None);
+        };
+        let place = self.place(list)?;
+        self.changeable(list, place.name)?;
+        let whole = self.unrolled(place.value.clone());
+        let Type::List(item) = self.types.head(&whole.ty) else {
+            return Err(self.unknown(list));
+        };
+        let ty = if numbered.is_some() {
+            Type::Tuple(vec![Type::Int("usize"), (*item).clone()])
+        } else {
+            (*item).clone()
+        };
+        Ok(Some(Walked {
+            places: format!("(Lang.range 0 (Int.ofNat (List.length {})))", whole.text),
+            ty,
+            list: place,
+            item: *item,
+            numbered: numbered.is_some() || form.part("index").is_some(),
+        }))
+    }
+
+    pub(super) fn item_walked(
+        &mut self,
+        node: Node<'t>,
+        walked: Walked<'t>,
+        at: &str,
+    ) -> Outcome<String> {
+        let mut place = walked.list;
+        let item = walked.item;
+        let held = self.bind(
+            &format!("(Lang.item {} {at})", place.value.text),
+            item.clone(),
+        );
+        place.path.push(Step::Item {
+            at: at.to_string(),
+            held: held.text.clone(),
+        });
+        let mut whole = held.text.clone();
+        if walked.numbered {
+            let pair = Value {
+                text: format!("({at}, {whole})"),
+                ty: Type::Tuple(vec![Type::Int("usize"), item]),
+            };
+            whole = self.named(&pair).text;
+            place.value.text = projection(&whole, 1, 2);
+        } else {
+            place.value.text.clone_from(&whole);
+        }
+        place.value.ty = held.ty;
+        self.refer(node, place)?;
+        Ok(whole)
+    }
+}

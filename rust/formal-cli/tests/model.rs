@@ -141,6 +141,9 @@ mod taken;
 #[path = "../../../tests/fixtures/model/text/code.rs"]
 mod text;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/through/code.rs"]
+mod through;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/traits/code.rs"]
 mod traits;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1188,7 +1191,34 @@ fn snaked_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 22] = [
+fn through_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "shelved" => {
+            let items = octets(&x[0]);
+            let top = (!x[1].is_null()).then(|| fitted(&x[1]));
+            Box::new(move || {
+                let (rows, top, counts) = through::shelved(&items, top);
+                json!([rows, [top, counts]])
+            })
+        }
+        "grouped_by_half" => {
+            let items = octets(x);
+            Box::new(move || json!(through::grouped_by_half(&items)))
+        }
+        "ends_changed" => {
+            let (items, by) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(through::ends_changed(items, by)))
+        }
+        "drained" => {
+            let rows: Vec<Vec<u8>> = x.as_array()?.iter().map(octets).collect();
+            Box::new(move || json!(through::drained(rows)))
+        }
+        _ => return None,
+    })
+}
+
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 23] = [
+    through_run,
     snaked_run,
     given_run,
     fared_run,
@@ -1570,8 +1600,8 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, snaked, given, fared, failing,
-    reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
-    generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers,
-    printed, readings, structures, text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, through, snaked, given, fared,
+    failing, reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges,
+    searches, generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases,
+    pointers, printed, readings, structures, text, traits, wide
 );
