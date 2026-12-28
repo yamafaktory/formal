@@ -339,6 +339,17 @@ impl<'t> Translator<'_, 't> {
         Ok(Value { text, ty })
     }
 
+    pub(super) fn settled_size(&self, node: Node<'t>) -> bool {
+        let held = self.syntax.plain(node);
+        let form = self.syntax.form(held);
+        let fixed = form.is_some_and(|form| match form.kind {
+            "number" => true,
+            "name" => self.find(self.syntax.text(held)).is_none(),
+            _ => false,
+        });
+        fixed || !self.checked() || self.small(node)
+    }
+
     fn small(&self, node: Node<'t>) -> bool {
         let node = self.syntax.plain(node);
         let Some(form) = self.syntax.form(node) else {

@@ -42,6 +42,9 @@ mod basics;
 #[path = "../../../tests/fixtures/model/bits/code.rs"]
 mod bits;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/bounds/code.rs"]
+mod bounds;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/changes/code.rs"]
 mod changes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -51,11 +54,20 @@ mod closures;
 #[path = "../../../tests/fixtures/model/lists/code.rs"]
 mod lists;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/loops/code.rs"]
+mod loops;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/outcomes/code.rs"]
 mod outcomes;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/patterns/code.rs"]
 mod patterns;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/phrases/code.rs"]
+mod phrases;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/readings/code.rs"]
+mod readings;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/structures/code.rs"]
 mod structures;
@@ -223,10 +235,101 @@ fn changing(function: &str, x: &Value) -> Option<Value> {
     })
 }
 
+fn four(value: &Value) -> [u8; 4] {
+    octets(value).try_into().expect("four bytes")
+}
+
+fn within(function: &str, x: &Value) -> Option<Value> {
+    let run: Box<dyn FnOnce() -> Value + std::panic::UnwindSafe> = match function {
+        "weighed" => {
+            let bits = four(x);
+            Box::new(move || json!(bounds::weighed(bits)))
+        }
+        "mixed" => {
+            let state: [u8; 3] = octets(&x[0]).try_into().expect("three bytes");
+            let n = fitted(&x[1]);
+            Box::new(move || json!(bounds::mixed(state, n)))
+        }
+        "padded" => {
+            let (text, size) = (words(&x[0]).to_string(), fitted(&x[1]));
+            Box::new(move || json!(bounds::padded(text, size)))
+        }
+        "checksum" => {
+            let data = octets(x);
+            Box::new(move || json!(bounds::checksum(data.as_slice())))
+        }
+        "Gauge::double" => {
+            use readings::Source;
+            let (step, n) = (fitted(&x[0]["step"]), fitted(&x[1]));
+            Box::new(move || json!(readings::Gauge { step }.double(n)))
+        }
+        "port" => {
+            let text = words(x).to_string();
+            Box::new(move || result(readings::port(&text), |_| json!({})))
+        }
+        "signed" => {
+            let text = words(x).to_string();
+            Box::new(move || json!([readings::signed(&text)]))
+        }
+        "squares" => {
+            let (low, high) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(readings::squares(low, high)))
+        }
+        "named" => {
+            let n = fitted(x);
+            Box::new(move || json!(readings::named(n)))
+        }
+        "picked" => {
+            let held = |x: &Value| (!x.is_null()).then(|| fitted(x));
+            let (left, right) = (held(&x[0]), held(&x[1]));
+            Box::new(move || json!(readings::picked(left, right)))
+        }
+        "wrapped" => {
+            let n = whole(x);
+            Box::new(move || json!(readings::wrapped(n)))
+        }
+        "halved" => {
+            let n = fitted(x);
+            Box::new(move || result(bounds::halved(n), |bad| json!(bad)))
+        }
+        "greeted" => {
+            let name = words(x).to_string();
+            Box::new(move || json!(bounds::greeted(name)))
+        }
+        "share" => {
+            let (total, parts) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(bounds::share(total, parts)))
+        }
+        _ => return None,
+    };
+    Some(caught(catch_unwind(run)))
+}
+
 fn over(function: &str, x: &Value) -> Option<Value> {
+    if let Some(answer) = within(function, x) {
+        return Some(answer);
+    }
     if function == "chosen" {
         let (held, k) = (x[0].as_i64(), whole(&x[1]));
         return Some(caught(catch_unwind(|| json!(closures::chosen(held, k)))));
+    }
+    let phrase: Option<fn(&str, &str) -> Value> = match function {
+        "pieces" => Some(|a, b| json!(phrases::pieces(a, b))),
+        "cut" => Some(|a, b| {
+            let (last, first) = phrases::cut(a, b);
+            json!([last, first])
+        }),
+        "letters" => Some(|a, b| json!(phrases::letters(a, b))),
+        "label" => return Some(json!(phrases::label(words(&x[0]), whole(&x[1])))),
+        "balanced" => return Some(json!(loops::balanced(words(x)))),
+        "runs" => return Some(json!(loops::runs(words(x)))),
+        "gcd" => return Some(json!(loops::gcd(fitted(&x[0]), fitted(&x[1])))),
+        "digits" => return Some(json!(loops::digits(fitted(&x[0]), fitted(&x[1])))),
+        "numbered" => return Some(json!(phrases::numbered(words(x)))),
+        _ => None,
+    };
+    if let Some(run) = phrase {
+        return Some(run(words(&x[0]), words(&x[1])));
     }
     let run: fn(&[i64], i64) -> Value = match function {
         "kept" => |xs, k| json!(closures::kept(xs, k)),
@@ -234,6 +337,7 @@ fn over(function: &str, x: &Value) -> Option<Value> {
         "located" => |xs, k| json!(closures::located(xs, k)),
         "signs" => |xs, k| json!(closures::signs(xs, k)),
         "trail" => |xs, k| json!(closures::trail(xs, k)),
+        "edited" => |xs, k| json!(loops::edited(xs, k)),
         "total" => |xs, k| json!(closures::total(xs, k)),
         _ => return None,
     };
@@ -458,6 +562,6 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, changes, closures, errors, lists, named, patterns, outcomes, pointers,
-    structures, text
+    basics, bits, bounds, changes, closures, errors, lists, loops, named, patterns, phrases,
+    outcomes, pointers, readings, structures, text
 );

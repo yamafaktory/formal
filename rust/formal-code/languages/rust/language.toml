@@ -1,13 +1,14 @@
 releases = "endoflife.date/rust"
 checked = "1.100"
 versions = ["2015", "2018", "2021", "2024"]
-words = ["_", "use", "mod", "break", "const", "continue", "else", "false", "fn", "for", "if", "in", "let", "mut", "pub", "return", "static", "true", "match", "(", ")", "{", "}", "[", "]", ",", ";", ":", "->", "=", "=>", ".", "::", "struct", "enum", "impl", "type", "\"", "'", "#"]
+words = ["_", "use", "mod", "break", "const", "continue", "else", "false", "fn", "for", "if", "in", "let", "loop", "while", "mut", "pub", "return", "static", "true", "match", "(", ")", "{", "}", "[", "]", ",", ";", ":", "->", "=", "=>", ".", "::", "struct", "enum", "impl", "type", "\"", "'", "#"]
 outside = ["attribute", "attribute_item", "block_comment", "closure_parameters", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use_as_clause", "use_list", "use_wildcard", "visibility_modifier"]
-later = ["associated_type", "bounded_type", "bracketed_type", "const_block", "const_parameter", "crate", "declaration_list", "default", "enum_variant_list", "escape_sequence", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "label", "lifetime_parameter", "move", "never_type", "qualified_type", "ref", "removed_trait_bound", "slice_pattern", "static_item", "string_content", "super", "trait_bounds", "trait_item", "try", "try_block", "type_binding", "type_parameter", "use_bounds", "where", "where_clause", "where_predicate"]
+later = ["associated_type", "bounded_type", "bracketed_type", "const_block", "const_parameter", "crate", "default", "enum_variant_list", "escape_sequence", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "label", "lifetime_parameter", "move", "never_type", "qualified_type", "ref", "removed_trait_bound", "slice_pattern", "static_item", "string_content", "super", "trait_bounds", "try", "try_block", "type_binding", "use_bounds", "where", "where_predicate"]
 
 quiet = ["attribute_item"]
 erased = ["lifetime", "lifetime_parameter", "use_bounds"]
 hollow = ["type_parameters", "type_arguments", "for_lifetimes", "where_predicate", "where_clause", "trait_bounds"]
+plain_bounds = ["?Sized", "Copy", "Clone", "Debug", "fmt::Debug", "Send", "Sync", "Sized"]
 standard = ["std", "core", "alloc"]
 
 [modules]
@@ -31,16 +32,16 @@ attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "deriv
 "text.to_owned" = ["same text -> text"]
 "text.is_empty" = ["List.isEmpty text -> bool"]
 "list.is_empty" = ["List.isEmpty list -> bool"]
-"text.starts_with" = ["startsWith text text -> bool", "startsWithItem text char -> bool"]
+"text.starts_with" = ["startsWith text text -> bool", "startsWithItem text char -> bool", "startsWhere text char>bool -> bool"]
 "text.ends_with" = ["endsWith text text -> bool", "endsWithItem text char -> bool"]
-"text.contains" = ["holds text text -> bool", "List.contains text char -> bool"]
+"text.contains" = ["holds text text -> bool", "List.contains text char -> bool", "anyOf text char>bool -> bool"]
 "list.contains" = ["List.contains list item -> bool"]
 "list.starts_with" = ["startsWith list list -> bool"]
 "list.ends_with" = ["endsWith list list -> bool"]
 "list.to_vec" = ["same list -> list"]
-"text.find" = ["bytePlace text text -> usize?", "bytePlaceOf text char -> usize?"]
-"text.strip_prefix" = ["withoutStart text text -> text?"]
-"text.strip_suffix" = ["withoutEnd text text -> text?"]
+"text.find" = ["bytePlace text text -> usize?", "bytePlaceOf text char -> usize?", "placeOfChar text char>bool -> usize?"]
+"text.strip_prefix" = ["withoutStart text text -> text?", "withoutStartChar text char -> text?"]
+"text.strip_suffix" = ["withoutEnd text text -> text?", "withoutEndChar text char -> text?"]
 "text.trim" = ["trim text -> text"]
 "text.trim_start" = ["trimLeft text -> text"]
 "text.trim_end" = ["trimRight text -> text"]
@@ -66,6 +67,35 @@ attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "deriv
 "option.unwrap_or" = ["Option.getD item? item -> item"]
 "list.first" = ["List.head? list -> item?"]
 "list.last" = ["List.getLast? list -> item?"]
+"text.lines" = ["lines text -> texts"]
+"text.split" = ["splitAt text text -> texts", "splitAtChar text char -> texts", "splitWhere text char>bool -> texts"]
+"text.split_once" = ["splitOnce text text -> (text,text)?", "splitOnceAt text char -> (text,text)?"]
+"text.rsplit_once" = ["splitLast text text -> (text,text)?", "splitLastAt text char -> (text,text)?"]
+"text.split_whitespace" = ["fields text -> texts"]
+"text.char_indices" = ["placed text -> placed"]
+"text.trim_start_matches" = ["dropStarts text text -> text", "dropStartChars text char -> text", "dropStartsWhere text char>bool -> text"]
+"text.trim_end_matches" = ["dropEnds text text -> text", "dropEndChars text char -> text", "dropEndsWhere text char>bool -> text"]
+"text.trim_matches" = ["dropAround text char -> text", "dropAroundWhere text char>bool -> text"]
+"text.replace" = ["replaced text text text -> text", "replacedChar text char text -> text"]
+"text.into" = ["same text -> text"]
+"list.join" = ["joined texts text -> text"]
+"list.concat" = ["flat lists -> list"]
+"list.peekable" = ["same list -> list"]
+"list.peek" = ["List.head? list -> item?"]
+"text.as_ref" = ["same text -> text"]
+"list.as_ref" = ["same list -> list"]
+"list.into" = ["same list -> list"]
+"list.as_slice" = ["same list -> list"]
+"Box::new" = ["same item -> item"]
+"Rc::new" = ["same item -> item"]
+"Arc::new" = ["same item -> item"]
+"Rc::clone" = ["same item -> item"]
+"Arc::clone" = ["same item -> item"]
+"bool.then_some" = ["thenHeld bool item -> item?"]
+"bool.then" = ["thenRun bool >item -> item?"]
+"integer.to_string" = ["decimal number -> text"]
+"char.to_string" = ["List.singleton char -> text"]
+"option.unwrap_or_default" = ["orEmpty text? -> text", "orEmpty list? -> list", "orFalse bool? -> bool", "orZero amount? -> amount"]
 "option.as_ref" = ["same item? -> item?"]
 "option.as_deref" = ["same item? -> item?"]
 "option.map" = ["mapped item? item>other -> other?"]
@@ -114,6 +144,41 @@ attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "deriv
 "char.is_ascii_whitespace" = ["asciiSpace code -> bool"]
 "u8.is_ascii_whitespace" = ["asciiSpace u8 -> bool"]
 
+[changing]
+"list.pop" = ["List.dropLast list -> list", "List.getLast? list -> item?"]
+"text.pop" = ["List.dropLast text -> text", "List.getLast? text -> char?"]
+"list.next" = ["List.tail list -> list", "List.head? list -> item?"]
+"list.clear" = ["nothing list -> list"]
+"text.clear" = ["nothing text -> text"]
+"list.reverse" = ["List.reverse list -> list"]
+"list.truncate" = ["take list usize -> list"]
+"list.extend" = ["List.append list list -> list"]
+"list.extend_from_slice" = ["List.append list list -> list"]
+"list.remove" = ["without list usize -> list", "item list usize <- item"]
+"list.insert" = ["inserted list usize item <- list"]
+"list.swap" = ["swapped list usize usize <- list"]
+"list.fill" = ["filledWith list item -> list"]
+"list.sort" = ["sorted numbers -> numbers"]
+"list.sort_unstable" = ["sorted numbers -> numbers"]
+"list.dedup" = ["withoutRepeats list -> list"]
+"option.take" = ["nothingHeld item? -> item?", "same item? -> item?"]
+
+[macros]
+"format!" = "format_"
+"vec!" = "    "
+"assert!" = "assert_"
+"assert_eq!" = "assert_eq_"
+"assert_ne!" = "assert_ne_"
+"debug_assert!" = "debug_assert_"
+"debug_assert_eq!" = "debug_assert_eq_"
+"debug_assert_ne!" = "debug_assert_ne_"
+
+[stands]
+"AsRef<str>" = "text"
+"Into<String>" = "text"
+"AsRef<[u8]>" = "bytes"
+"Into<Vec<u8>>" = "bytes"
+
 [lazy]
 later = ["map", "filter", "filter_map", "flat_map", "enumerate", "chain", "rev", "flatten"]
 whole = ["collect", "count", "fold"]
@@ -125,4 +190,3 @@ moving = ["next", "nth", "any", "all", "find", "find_map", "position"]
 "code of another language" = ["extern", "extern_crate_declaration", "extern_modifier", "foreign_mod_item", "variadic_parameter"]
 "macros, which formal cannot expand" = ["block", "expr", "expr_2021", "fragment_specifier", "ident", "item", "lifetime", "literal", "macro_definition", "macro_rule", "macro_rules!", "meta", "metavariable", "pat", "pat_param", "path", "stmt", "token_binding_pattern", "token_repetition", "token_repetition_pattern", "token_tree", "token_tree_pattern", "tt", "ty", "vis"]
 "a value whose type is only known when the program runs" = ["abstract_type", "dyn", "dynamic_type"]
-"a loop with no bound that formal can see" = ["loop", "loop_expression", "while", "while_expression"]

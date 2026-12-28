@@ -250,6 +250,7 @@ impl<'t> Translator<'_, 't> {
         match value {
             Some(value) if value.ty == Type::Never => {}
             Some(value) => {
+                let value = self.coerced(value, result);
                 self.same(body, &value.ty, result)?;
                 self.answer(node, &value.text)?;
             }
@@ -297,6 +298,9 @@ impl<'t> Translator<'_, 't> {
             Some(owner) => Some(self.ty(owner)?),
             None => None,
         };
+        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
+        let generics = self.generics(node, form)?;
+        let generics = std::mem::replace(&mut self.generics, generics);
         let before = std::mem::replace(&mut self.frame.owner, owner.clone());
         let signature = self.signature(node);
         self.frame.owner = before;
@@ -331,6 +335,7 @@ impl<'t> Translator<'_, 't> {
         self.open.push(lean.clone());
         self.begin(node, &named, &result)?;
         self.whole_body(node, signature.body, &result)?;
+        self.generics = generics;
         let longer = self.settle_lists(signature.body, &parameters)?;
         self.open.pop();
         let settle = |types: &Types, at: Node<'t>, what: &str, ty: &Type, integer| {

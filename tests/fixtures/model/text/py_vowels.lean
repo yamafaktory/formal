@@ -25,7 +25,7 @@ def vowels (input : List Char) : Option Int := do
     pure ()
   return n
 
-def vowels.inputs : List (List Char) := [[], ['a', '1']]
+def vowels.inputs : List (List Char) := [[], ['a', '1'], ("aeioué".toList), (("aeioué".toList) ++ ['a', '1']), ("u".toList), (("u".toList) ++ ['a', '1'])]
 
 def vowels_never_stops : Prop := ∀ input : List Char, (vowels input).isSome = true
 

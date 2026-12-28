@@ -15,11 +15,13 @@ mod closures;
 mod erased;
 mod faults;
 mod functions;
+mod generic;
 mod helpers;
 mod language;
 mod lean;
 mod lent;
 mod lists;
+mod loops;
 mod modules;
 mod names;
 mod package;
@@ -33,8 +35,12 @@ mod text;
 mod translate;
 mod types;
 mod values;
+mod written;
 
-use erased::erased;
+use erased::{
+    erased,
+    usable,
+};
 use language::{
     FILES,
     load,
@@ -179,7 +185,8 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
     let ready = parser.set_language(&(grammar.language)());
     ready.map_err(|_| failed())?;
     let mut tree = parser.parse(&whole, None).ok_or_else(failed)?;
-    if let Some(text) = erased(&tree, language, &whole) {
+    let macros = usable(&tree, language, &whole);
+    while let Some(text) = erased(&tree, language, &whole, &macros) {
         whole = text;
         tree = parser.parse(&whole, None).ok_or_else(failed)?;
     }
@@ -203,7 +210,12 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
         modules,
     );
     let written = Translator::new(&syntax).and_then(|translator| translator.spec(file, name));
-    written.map_err(|refusal| {
+    written.map_err(|mut refusal| {
+        for (name, call) in &language.macros {
+            refusal.what = refusal
+                .what
+                .replace(&format!("{call}("), &format!("{name}("));
+        }
         let lines = |end: usize| whole[..end].matches('\n').count();
         let line = refusal.line.unwrap_or_default();
         let part = starts.partition_point(|start| lines(*start) < line);

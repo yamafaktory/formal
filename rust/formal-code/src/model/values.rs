@@ -101,7 +101,30 @@ impl<'t> Translator<'_, 't> {
                 })
             }
             "good" | "bad" => self.outcome(form, part("value")?),
-            "name" => self.named_value(node),
+            "name" => self.of_name(node, self.syntax.text(node)),
+            "written" => self.formatted(node, form),
+            "parsed" => self.parsed(node, form),
+            "within" => {
+                let values = self.values(&[part("from")?, part("to")?, part("value")?])?;
+                let [from, to, value] = values.as_slice() else {
+                    return Err(self.unknown(node));
+                };
+                let end = form.setting("end").unwrap_or("atMost");
+                let low = self.operate(node, "atLeast", "none", value, from)?;
+                let high = self.operate(node, end, "none", value, to)?;
+                Ok(Value {
+                    text: format!("({} && {})", low.text, high.text),
+                    ty: Type::Bool,
+                })
+            }
+            "range" => {
+                self.builtin(node, form)?;
+                let (text, ty) = self.range(node, form.part("from"), part("to")?)?;
+                Ok(Value {
+                    text,
+                    ty: Type::List(Box::new(ty)),
+                })
+            }
             "tuple" => {
                 let items: Vec<Node<'t>> = form.all("item").collect();
                 let values = self.values(&items)?;
@@ -277,7 +300,7 @@ impl<'t> Translator<'_, 't> {
                     &[],
                 )
             }
-            "if" | "match" | "block" => self
+            "if" | "match" | "block" | "forever" => self
                 .last(node, true)?
                 .ok_or_else(|| refusal(node, "formal needs a value here")),
             _ => Err(self.unknown(node)),
@@ -362,8 +385,7 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    fn named_value(&mut self, node: Node<'t>) -> Outcome<Value> {
-        let name = self.syntax.text(node);
+    pub(super) fn of_name(&mut self, node: Node<'t>, name: &str) -> Outcome<Value> {
         if let Some(held) = self.find(name) {
             return Ok(held);
         }
@@ -632,6 +654,18 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         };
         let key = format!("{kind}.{name}");
+        if self.is_changing(form) && self.syntax.language.changing.contains_key(&key) {
+            self.frame.lines.truncate(lines);
+            self.fresh = fresh;
+            return self.change(node, receiver, &key, arguments).map(Some);
+        }
+        let shared = format!("integer.{name}");
+        let key =
+            if super::types::width_of(kind).is_some() && !self.knows(&key) && self.knows(&shared) {
+                shared
+            } else {
+                key
+            };
         if !self.knows(&key) {
             return Err(refusal(node, &format!("formal does not know `{key}`")));
         }
@@ -736,6 +770,12 @@ impl<'t> Translator<'_, 't> {
         let name = self.syntax.text(name);
         let mut arguments = Syntax::children(arguments);
         if let Some(value) = self.called(node, form, name, &arguments)? {
+            if form.setting("gives") != Some("text") {
+                return Ok(value);
+            }
+            let ty = Type::Text(self.units());
+            let value = self.coerced(value, &ty);
+            self.same(node, &value.ty, &ty)?;
             return Ok(value);
         }
         let lent = self.inner_arguments(node, &mut arguments)?;

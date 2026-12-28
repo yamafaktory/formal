@@ -39,7 +39,7 @@ def masked (input : (List Char) × Int) : Option (List Char) := do
 
 def masked.valid (input : (List Char) × Int) : Bool := (usize input.2).isSome
 
-def masked.inputs : List ((List Char) × Int) := [([], 0), (['a', '1'], 1)]
+def masked.inputs : List ((List Char) × Int) := [([], 0), (['a', '1'], 1), (("#é".toList), 1), ((("#é".toList) ++ ['a', '1']), 1)]
 
 def masked_never_stops : Prop := ∀ input : (List Char) × Int, masked.valid input = true → (masked input).isSome = true
 

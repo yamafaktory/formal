@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    loops::FOREVER,
     syntax::{
         Form,
         Syntax,
@@ -29,13 +30,62 @@ struct Closure {
 }
 
 fn can_stop(line: &str) -> bool {
-    line == "none" || line.contains('←') && !line.contains("← if ")
+    line == "none" || line.contains(FOREVER) || line.contains('←') && !line.contains("← if ")
 }
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn is_closure(&self, node: Node<'t>) -> bool {
-        let form = self.syntax.form(self.syntax.plain(node));
-        form.is_some_and(|form| form.kind == "closure")
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node);
+        form.is_some_and(|form| form.kind == "closure") || self.known_function(node).is_some()
+    }
+
+    fn known_function(&self, node: Node<'t>) -> Option<String> {
+        let form = self.syntax.form(node).filter(|form| form.kind == "case")?;
+        let (ty, name) = (form.part("type")?, form.part("name")?);
+        let (ty, name) = (self.syntax.text(ty), self.syntax.text(name));
+        if self.declares(ty) {
+            return None;
+        }
+        let kind = match ty {
+            "str" | "String" => "text",
+            other => other,
+        };
+        let key = format!("{kind}.{name}");
+        self.syntax
+            .language
+            .library
+            .contains_key(&key)
+            .then_some(key)
+    }
+
+    fn known_closure(
+        &mut self,
+        node: Node<'t>,
+        key: &str,
+        takes: &[Type],
+        gives: &Type,
+    ) -> Outcome<Closure> {
+        let [ty] = takes else {
+            return Err(self.unknown(node));
+        };
+        let name = self.fresh();
+        let value = Value {
+            text: name.clone(),
+            ty: ty.clone(),
+        };
+        let at = self.frame.lines.len();
+        let answer = self.library(node, key, &[value], &[])?;
+        let answer = answer.ok_or_else(|| self.unknown(node))?;
+        if self.frame.lines.len() > at {
+            return Err(self.unknown(node));
+        }
+        self.same(node, &answer.ty, gives)?;
+        let ty = self.lean_type(ty);
+        Ok(Closure {
+            text: format!("(fun ({name} : {ty}) => {})", answer.text),
+            stops: false,
+        })
     }
 
     pub(super) fn filled_in(
@@ -82,6 +132,9 @@ impl<'t> Translator<'_, 't> {
 
     fn closure(&mut self, node: Node<'t>, takes: &[Type], gives: &Type) -> Outcome<Closure> {
         let node = self.syntax.plain(node);
+        if let Some(key) = self.known_function(node) {
+            return self.known_closure(node, &key, takes, gives);
+        }
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
         let parameters = form

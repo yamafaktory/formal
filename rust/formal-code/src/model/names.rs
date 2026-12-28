@@ -2,7 +2,10 @@
 
 use tree_sitter::Node;
 
-use super::syntax::Syntax;
+use super::syntax::{
+    Binder,
+    Syntax,
+};
 
 impl<'t> Syntax<'t> {
     pub(super) fn altered(&self, name: &str, own: Node<'t>) -> Option<String> {
@@ -23,7 +26,7 @@ impl<'t> Syntax<'t> {
     }
 
     pub(super) fn rebound(&self, name: &str, own: Option<Node<'t>>) -> Option<String> {
-        self.binder(self.root, name, own, false).map(|node| {
+        self.binder(name, own).map(|node| {
             format!(
                 "line {} can give `{name}` another value",
                 node.start_position().row + 1
@@ -35,32 +38,30 @@ impl<'t> Syntax<'t> {
         !self.language.binders.is_empty()
     }
 
-    fn binder(
-        &self,
-        node: Node<'t>,
-        name: &str,
-        own: Option<Node<'t>>,
-        inside: bool,
-    ) -> Option<Node<'t>> {
-        if own != Some(node)
-            && let Some(scope) = self.language.binders.get(node.kind())
-        {
-            let binds = match scope.as_str() {
-                "file" => self.targets(node, name),
-                "all" => !inside && own.is_none_or(|own| own.start_byte() < node.start_byte()),
-                _ => !inside && self.targets(node, name),
-            };
-            if binds {
-                return Some(node);
-            }
+    fn binder(&self, name: &str, own: Option<Node<'t>>) -> Option<Node<'t>> {
+        let mut held = self.binders.iter();
+        let found = held.find(|(node, scope, inside)| {
+            own != Some(*node)
+                && match *scope {
+                    "file" => self.targets(*node, name),
+                    "all" => !inside && own.is_none_or(|own| own.start_byte() < node.start_byte()),
+                    _ => !inside && self.targets(*node, name),
+                }
+        });
+        found.map(|(node, ..)| *node)
+    }
+
+    pub(super) fn gather(&self, node: Node<'t>, inside: bool, found: &mut Vec<Binder<'t>>) {
+        if let Some(scope) = self.language.binders.get(node.kind()) {
+            found.push((node, scope, inside));
         }
         let inside = inside || self.form(node).is_some_and(|form| form.kind == "function") || {
             let functions = &self.language.functions;
             functions.iter().any(|kind| kind == node.kind())
         };
-        Self::children(node)
-            .into_iter()
-            .find_map(|child| self.binder(child, name, own, inside))
+        for child in Self::children(node) {
+            self.gather(child, inside, found);
+        }
     }
 
     fn targets(&self, node: Node<'t>, name: &str) -> bool {

@@ -70,6 +70,8 @@ pub(super) struct Language {
     #[serde(default)]
     pub(super) hollow: Vec<String>,
     #[serde(default)]
+    pub(super) macros: BTreeMap<String, String>,
+    #[serde(default)]
     pub(super) functions: Vec<String>,
     #[serde(default)]
     pub(super) reads: Vec<String>,
@@ -81,6 +83,12 @@ pub(super) struct Language {
     pub(super) constants: BTreeMap<String, String>,
     #[serde(default)]
     pub(super) library: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub(super) stands: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(super) plain_bounds: Vec<String>,
+    #[serde(default)]
+    pub(super) changing: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub(super) lazy: Lazy,
     pub(super) refused: BTreeMap<String, Vec<String>>,

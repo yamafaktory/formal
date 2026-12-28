@@ -295,3 +295,99 @@ function = "total"
 [[case]]
 file = "closures/code.rs"
 function = "chosen"
+
+[[case]]
+file = "phrases/code.rs"
+function = "label"
+
+[[case]]
+file = "phrases/code.rs"
+function = "numbered"
+
+[[case]]
+file = "phrases/code.rs"
+function = "pieces"
+
+[[case]]
+file = "phrases/code.rs"
+function = "cut"
+
+[[case]]
+file = "phrases/code.rs"
+function = "letters"
+
+[[case]]
+file = "loops/code.rs"
+function = "gcd"
+
+[[case]]
+file = "loops/code.rs"
+function = "digits"
+
+[[case]]
+file = "loops/code.rs"
+function = "balanced"
+
+[[case]]
+file = "loops/code.rs"
+function = "edited"
+
+[[case]]
+file = "loops/code.rs"
+function = "runs"
+
+[[case]]
+file = "bounds/code.rs"
+function = "weighed"
+
+[[case]]
+file = "bounds/code.rs"
+function = "mixed"
+
+[[case]]
+file = "bounds/code.rs"
+function = "padded"
+
+[[case]]
+file = "bounds/code.rs"
+function = "checksum"
+
+[[case]]
+file = "bounds/code.rs"
+function = "halved"
+
+[[case]]
+file = "bounds/code.rs"
+function = "greeted"
+
+[[case]]
+file = "bounds/code.rs"
+function = "share"
+
+[[case]]
+file = "readings/code.rs"
+function = "Gauge::double"
+
+[[case]]
+file = "readings/code.rs"
+function = "port"
+
+[[case]]
+file = "readings/code.rs"
+function = "signed"
+
+[[case]]
+file = "readings/code.rs"
+function = "squares"
+
+[[case]]
+file = "readings/code.rs"
+function = "named"
+
+[[case]]
+file = "readings/code.rs"
+function = "picked"
+
+[[case]]
+file = "readings/code.rs"
+function = "wrapped"

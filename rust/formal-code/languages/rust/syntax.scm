@@ -6,10 +6,10 @@
   (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor") (#set! shift "stop") (#set! flip "not")
   (#set! "&&" "and") (#set! "||" "or") (#set! "!" "not"))
 
-(function_item (visibility_modifier)? @_seen !type_parameters name: (_) @function.name parameters: (_) @function.parameters
-  return_type: (_)? @function.result body: (_) @function.body) @function
-((function_item (visibility_modifier)? @_seen (function_modifiers) @_words !type_parameters name: (_) @function.name parameters: (_) @function.parameters
-  return_type: (_)? @function.result body: (_) @function.body) @function (#eq? @_words "const"))
+(function_item (visibility_modifier)? @_seen name: (_) @function.name type_parameters: (_)? @function.generic parameters: (_) @function.parameters
+  return_type: (_)? @function.result (where_clause)? @function.generic body: (_) @function.body) @function
+((function_item (visibility_modifier)? @_seen (function_modifiers) @_words name: (_) @function.name type_parameters: (_)? @function.generic parameters: (_) @function.parameters
+  return_type: (_)? @function.result (where_clause)? @function.generic body: (_) @function.body) @function (#eq? @_words "const"))
 (use_declaration (visibility_modifier)? @_seen argument: (_) @uses.path) @uses
 (mod_item (visibility_modifier)? @_seen name: (_) @module.name body: (_)? @module.body) @module
 (parameter pattern: (identifier) @parameter.name type: (reference_type "&" @_seen (mutable_specifier) @parameter.changes type: (_) @parameter.type)) @parameter
@@ -27,7 +27,9 @@
 (enum_variant name: (_) @variant.name value: (_)? @_seen) @variant
 (enum_variant name: (_) @variant.name body: (field_declaration_list) @variant.body) @variant
 (enum_variant name: (_) @variant.name body: (ordered_field_declaration_list . type: (_) @variant.item ("," . type: (_) @variant.item)*)) @variant
+(impl_item body: (declaration_list (type_item !type_parameters name: (_) @linked.name type: (_) @linked.type) @linked))
 (type_item (visibility_modifier)? @_seen !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
+((type_identifier) @type (#eq? @type "ParseIntError") (#set! is "unread"))
 ((type_identifier) @type (#eq? @type "String") (#set! is "text"))
 (type_identifier) @name
 (const_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
@@ -38,6 +40,7 @@
 (reference_type "&" @_seen type: (_) @group.value) @group
 (array_type element: (_) @list_type.item !length) @list_type
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#eq? @_name "Vec"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @boxed.item . ">" @_seen)) @boxed (#any-of? @_name "Box" "Rc" "Arc"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @result_type.item . "," . (_) @result_type.error . ">" @_seen)) @result_type (#eq? @_name "Result"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @option_type.item . ">" @_seen)) @option_type (#eq? @_name "Option"))
 
@@ -88,10 +91,17 @@
 ((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
 ((call_expression function: (field_expression value: (field_expression) @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
 ((call_expression function: (field_expression value: (field_expression) @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
+((call_expression function: (identifier) @_name arguments: (arguments . [(string_literal) (raw_string_literal)] @written.text ("," . (_) @written.item)*)) @written (#eq? @_name "format_"))
+((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.condition ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_" "debug_assert_"))
+((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.left . "," . (_) @check.right ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_eq_" "debug_assert_eq_"))
+((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.left . "," . (_) @check.right ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_ne_" "debug_assert_ne_") (#set! operator "different"))
 (call_expression function: (identifier) @call.name arguments: (_) @call.arguments) @call
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MAX") (#set! is "high"))
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MIN") (#set! is "low"))
 
+((call_expression function: (field_expression value: (parenthesized_expression (range_expression . (_) @within.from . ".." @_seen . (_) @within.to .)) field: (_) @_name) arguments: (arguments . (_) @within.value .)) @within (#eq? @_name "contains") (#set! end "less"))
+((call_expression function: (field_expression value: (parenthesized_expression (range_expression . (_) @within.from . "..=" @_seen . (_) @within.to .)) field: (_) @_name) arguments: (arguments . (_) @within.value .)) @within (#eq? @_name "contains"))
+((call_expression function: (generic_function function: (field_expression value: (_) @parsed.receiver field: (_) @_name) type_arguments: (type_arguments "<" @_seen . (_) @parsed.type . ">" @_seen)) arguments: (arguments . "(" . ")" .) @_seen) @parsed (#eq? @_name "parse"))
 ((call_expression function: (field_expression value: (_) @length.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @length (#eq? @_name "len"))
 ((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @group (#any-of? @_name "iter" "copied" "clone" "cloned" "into_iter"))
 ((call_expression function: (field_expression value: (_) @unwrap.value field: (_) @_name) arguments: (_) @_seen) @unwrap (#any-of? @_name "unwrap" "expect"))
@@ -150,8 +160,16 @@
 (string_literal (_)* @_seen) @text
 (raw_string_literal (_)* @_seen) @text
 (char_literal) @character
-(array_expression . "[" . (_)? @list.item ("," . (_) @list.item)* !length) @list
-(array_expression (_) @list.item ";" @_seen length: (_) @list.times) @list
+((array_expression !length) @list (#set! every "item"))
+(array_expression . "[" . (_) @list.item . ";" @_seen length: (_) @list.times) @list
 (closure_expression parameters: (_) @closure.parameters return_type: (_)? @closure.result body: (_) @closure.body) @closure
 ((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (_) @_type) arguments: (_) @call.arguments) @call (#eq? @call.name "collect") (#match? @_type "^<Vec<"))
 (reference_pattern "&" @_seen (_) @group.value) @group
+((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (_) @_type) arguments: (_) @call.arguments) @call (#eq? @call.name "collect") (#eq? @_type "<String>") (#set! gives "text"))
+(while_expression condition: (_) @forever.condition body: (_) @forever.body) @forever
+(loop_expression body: (_) @forever.body) @forever
+(type_item (visibility_modifier)? @_seen name: (_) @shortened.name type_parameters: (type_parameters (type_parameter . name: (_) .)) @shortened.generic type: (_) @shortened.type) @shortened
+(generic_type type: (_) @applied.name type_arguments: (_) @applied.arguments) @applied
+(array_type element: (_) @array_type.item length: (_) @array_type.length) @array_type
+(abstract_type "impl" @_seen trait: (_) @stands.bound) @stands
+([(trait_item name: (_) @unlike.name) (struct_item name: (_) @unlike.name) (enum_item name: (_) @unlike.name) (union_item name: (_) @unlike.name) (type_item name: (_) @unlike.name)] @unlike)

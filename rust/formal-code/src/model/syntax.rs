@@ -49,10 +49,21 @@ impl<'t> Form<'t> {
     }
 }
 
+pub(super) type Binder<'t> = (Node<'t>, &'t str, bool);
+
 type Names<'t> = HashMap<&'t str, Vec<(&'static str, Node<'t>)>>;
 
-const NAMED: [&str; 8] = [
-    "alias", "choice", "constant", "function", "imports", "module", "record", "sentinel",
+const NAMED: [&str; 10] = [
+    "alias",
+    "choice",
+    "constant",
+    "function",
+    "imports",
+    "module",
+    "record",
+    "sentinel",
+    "shortened",
+    "unlike",
 ];
 
 pub(super) struct Syntax<'t> {
@@ -62,6 +73,7 @@ pub(super) struct Syntax<'t> {
     pub(super) root: Node<'t>,
     starts: Vec<usize>,
     names: Names<'t>,
+    pub(super) binders: Vec<Binder<'t>>,
     pub(super) modules: Modules,
 }
 
@@ -95,21 +107,28 @@ impl<'t> Syntax<'t> {
                 }
             }
             let Some((kind, node)) = whole else { continue };
+            let settings: Vec<(&'static str, &'static str)> = query
+                .property_settings(found.pattern_index)
+                .iter()
+                .filter_map(|set| Some((&*set.key, set.value.as_deref()?)))
+                .collect();
+            if let Some((_, part)) = settings.iter().find(|(key, _)| *key == "every") {
+                let of = parts.iter().find(|(held, _)| *held == "of");
+                let children = Self::children(of.map_or(node, |(_, of)| *of));
+                parts.extend(children.iter().map(|child| (*part, *child)));
+                seen.extend(children);
+            }
             let form = Form {
                 kind,
                 parts,
-                settings: query
-                    .property_settings(found.pattern_index)
-                    .iter()
-                    .filter_map(|set| Some((&*set.key, set.value.as_deref()?)))
-                    .collect(),
+                settings,
                 pattern: found.pattern_index,
             };
             let bound = |key: &str| form.setting(key).and_then(|version| language.age(version));
             let current = bound("since").is_none_or(|first| first <= age)
                 && bound("until").is_none_or(|last| age < last);
             let sound = match kind {
-                "language" => true,
+                "language" | "unlike" => true,
                 "block" => !node.has_error(),
                 "function" => !strange(node, &seen, language),
                 _ => !node.has_error() && !strange(node, &seen, language),
@@ -131,11 +150,17 @@ impl<'t> Syntax<'t> {
             root: tree.root_node(),
             starts,
             names: HashMap::new(),
+            binders: Vec::new(),
             modules: Modules::default(),
         };
         let mut names = HashMap::new();
         syntax.index(syntax.root, &mut names);
         syntax.names = names;
+        if !language.binders.is_empty() {
+            let mut binders = Vec::new();
+            syntax.gather(syntax.root, false, &mut binders);
+            syntax.binders = binders;
+        }
         if !modules.is_empty() {
             syntax.read_imports(modules);
         }

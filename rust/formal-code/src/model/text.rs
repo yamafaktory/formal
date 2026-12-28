@@ -206,6 +206,11 @@ impl<'t> Translator<'_, 't> {
             .ok_or_else(|| refusal(node, "formal cannot read this text"))
     }
 
+    pub(super) fn plain_letters(&self, node: Node<'t>) -> Outcome<Option<String>> {
+        let written = self.written_text(node)?;
+        Ok((!written.bytes).then(|| written.letters()))
+    }
+
     pub(super) fn text(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let parts: Vec<Node<'t>> = form.all("item").collect();
         let parts = if parts.is_empty() { vec![node] } else { parts };
@@ -226,7 +231,7 @@ impl<'t> Translator<'_, 't> {
             Units::Bytes => of_bytes(&bytes),
             Units::Characters => of_letters(&letters),
         };
-        if self.units() == Units::Bytes && !self.texts.contains(&text) {
+        if !self.texts.contains(&text) {
             self.texts.push(text.clone());
         }
         Ok(Value {
@@ -439,6 +444,14 @@ impl<'t> Translator<'_, 't> {
             let held = self.ty(held)?;
             self.same(node, &ty, &held)?;
         }
+        if let Some(times) = form.part("times")
+            && !self.settled_size(times)
+        {
+            return Err(refusal(
+                times,
+                "formal needs a size here that is a number or comes from a length",
+            ));
+        }
         let text = if let Some(times) = form.part("times") {
             let times = self.value(times)?;
             self.integer(node, &times)?;
@@ -495,14 +508,26 @@ impl<'t> Translator<'_, 't> {
         values: &[Value],
         arguments: &[Node<'t>],
     ) -> Outcome<Option<Value>> {
+        let Some(entries) = self.syntax.language.library.get(key) else {
+            return Ok(None);
+        };
+        self.applied(node, key, entries, values, arguments)
+            .map(Some)
+    }
+
+    pub(super) fn applied(
+        &mut self,
+        node: Node<'t>,
+        key: &str,
+        entries: &[String],
+        values: &[Value],
+        arguments: &[Node<'t>],
+    ) -> Outcome<Value> {
         let skipped = values.len() - arguments.len();
         let closures: Vec<Option<Node<'t>>> = (0..values.len())
             .map(|at| Some(arguments[at.checked_sub(skipped)?]))
             .map(|node| node.filter(|node| self.is_closure(*node)))
             .collect();
-        let Some(entries) = self.syntax.language.library.get(key) else {
-            return Ok(None);
-        };
         for entry in entries {
             let (call, gives, stops) = match entry.split_once(" -> ") {
                 Some((call, gives)) => (call, gives, false),
@@ -552,7 +577,7 @@ impl<'t> Translator<'_, 't> {
             let text = match helper {
                 "raised" => {
                     self.texts.retain(|text| !texts.contains(text));
-                    return Ok(Some(self.raised()));
+                    return Ok(self.raised());
                 }
                 "same" => texts.join(" "),
                 "empty" => "[]".to_string(),
@@ -560,11 +585,11 @@ impl<'t> Translator<'_, 't> {
                 _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
                 _ => format!("(Lang.{helper} {})", texts.join(" ")),
             };
-            return Ok(Some(if stops || stopping {
+            return Ok(if stops || stopping {
                 self.bind(&text, ty)
             } else {
                 Value { text, ty }
-            }));
+            });
         }
         Err(refusal(
             node,
@@ -585,6 +610,11 @@ impl<'t> Translator<'_, 't> {
         if let Some(inner) = word.strip_suffix('?') {
             return Some(Type::Option(Box::new(self.word(inner, item)?)));
         }
+        if let Some(inner) = word.strip_prefix('(') {
+            let inner = inner.strip_suffix(')')?.split(',');
+            let parts: Option<Vec<Type>> = inner.map(|word| self.word(word, item)).collect();
+            return Some(Type::Tuple(parts?));
+        }
         Some(match word {
             "text" => Type::Text(self.units()),
             "char" | "code" => Type::Char,
@@ -594,6 +624,11 @@ impl<'t> Translator<'_, 't> {
             "other" => item[1].clone(),
             "result" => Type::Result(Box::new(item[0].clone()), Box::new(item[1].clone())),
             "number" => self.types.number(),
+            "amount" => {
+                let number = self.types.number();
+                self.types.unify(&item[0], &number);
+                item[0].clone()
+            }
             "list" => Type::List(Box::new(item[0].clone())),
             "others" => Type::List(Box::new(item[1].clone())),
             "lists" => Type::List(Box::new(Type::List(Box::new(item[0].clone())))),
@@ -604,7 +639,9 @@ impl<'t> Translator<'_, 't> {
                 Type::Int(self.language.setting("length").unwrap_or(self.integer)),
                 item[0].clone(),
             ]))),
+            "placed" => Type::List(Box::new(Type::Tuple(vec![Type::Int("usize"), Type::Char]))),
             "both" => Type::List(Box::new(Type::Tuple(item.to_vec()))),
+            "numbers" => Type::List(Box::new(self.types.number())),
             "chars" => Type::List(Box::new(Type::Char)),
             "bytes" => Type::List(Box::new(Type::Int("u8"))),
             "int" => Type::Int("int"),
@@ -614,11 +651,10 @@ impl<'t> Translator<'_, 't> {
 
     fn alike(&self, wanted: &Type, held: &Type) -> bool {
         match (wanted, self.types.head(held)) {
-            (Type::Open(_), _)
-            | (_, Type::Open(_))
-            | (Type::Option(_), Type::Option(_))
-            | (Type::Result(..), Type::Result(..))
-            | (Type::List(_), Type::List(_)) => true,
+            (Type::Open(_), _) | (_, Type::Open(_)) | (Type::Result(..), Type::Result(..)) => true,
+            (Type::Option(wanted), Type::Option(held)) | (Type::List(wanted), Type::List(held)) => {
+                self.alike(wanted, &held)
+            }
             (wanted, held) => *wanted == held,
         }
     }
@@ -628,6 +664,7 @@ impl<'t> Translator<'_, 't> {
             Type::Text(_) => "text",
             Type::Char => "char",
             Type::List(_) => "list",
+            Type::Bool => "bool",
             Type::Option(_) if !self.pointers() => "option",
             Type::Result(..) => "result",
             Type::Int(name) => name,

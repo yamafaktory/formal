@@ -3,7 +3,10 @@
 use tree_sitter::Node;
 
 use super::{
-    syntax::Form,
+    syntax::{
+        Form,
+        Syntax,
+    },
     translate::{
         Outcome,
         Translator,
@@ -153,21 +156,61 @@ impl<'t> Translator<'_, 't> {
         let ends = self.language.setting("break") == Some("match");
         let before = self.frame.switched;
         self.frame.switched |= ends;
-        let value = self.arms(node, subject.as_ref(), &arms, last.first().copied(), wanted)?;
+        let mut ways = Vec::new();
+        for arm in arms {
+            let pattern = self.syntax.form(arm).and_then(|form| form.part("pattern"));
+            let either = pattern.and_then(|node| self.syntax.form(self.syntax.plain(node)));
+            match either.filter(|form| form.kind == "either") {
+                Some(form) if form.all("item").any(|item| self.binds(item)) => {
+                    let mut items: Vec<Node<'t>> = form.all("item").collect();
+                    while let Some(at) = items.iter().position(|item| self.is_either(*item)) {
+                        let inner = self.syntax.form(self.syntax.plain(items[at]));
+                        let inner = inner.into_iter().flat_map(|form| form.all("item"));
+                        let inner: Vec<Node<'t>> = inner.collect();
+                        items.splice(at..=at, inner);
+                    }
+                    ways.extend(items.into_iter().map(|item| (arm, Some(item))));
+                }
+                _ => ways.push((arm, pattern)),
+            }
+        }
+        let value = self.arms(node, subject.as_ref(), &ways, last.first().copied(), wanted)?;
         self.frame.switched = before;
         self.frame.scope.truncate(kept);
         Ok(value)
+    }
+
+    fn is_either(&self, node: Node<'t>) -> bool {
+        let form = self.syntax.form(self.syntax.plain(node));
+        form.is_some_and(|form| form.kind == "either")
+    }
+
+    fn binds(&self, node: Node<'t>) -> bool {
+        let own = match self.syntax.form(node) {
+            Some(form) if form.kind == "name" => {
+                let name = self.syntax.text(node);
+                !name.starts_with(char::is_uppercase) && !self.defines(name)
+            }
+            Some(form) => {
+                matches!(form.kind, "bind" | "as")
+                    || (form.kind == "entry" && form.part("value").is_none())
+            }
+            None => false,
+        };
+        own || Syntax::children(node)
+            .into_iter()
+            .any(|child| self.binds(child))
     }
 
     fn arms(
         &mut self,
         node: Node<'t>,
         subject: Option<&Value>,
-        arms: &[Node<'t>],
+        arms: &[(Node<'t>, Option<Node<'t>>)],
         last: Option<Node<'t>>,
         wanted: bool,
     ) -> Outcome<Option<Value>> {
-        let Some((arm, rest)) = arms.split_first() else {
+        let Some(((arm, pattern), rest)) = arms.split_first() else {
             let then = last
                 .and_then(|last| self.syntax.form(last))
                 .and_then(|form| form.part("then"));
@@ -175,9 +218,9 @@ impl<'t> Translator<'_, 't> {
         };
         let form = self.syntax.form(*arm).ok_or_else(|| self.unknown(*arm))?;
         let mut steps = Vec::new();
-        let test = match (form.part("pattern"), subject) {
+        let test = match (pattern, subject) {
             (Some(pattern), Some(subject)) => {
-                steps.push(Step::Match(pattern, subject.clone()));
+                steps.push(Step::Match(*pattern, subject.clone()));
                 steps.extend(form.part("guard").map(Step::Test));
                 self.test(&steps)?
             }

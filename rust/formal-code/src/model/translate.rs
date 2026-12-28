@@ -74,6 +74,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) read: Vec<i128>,
     pub(super) texts: Vec<String>,
     pub(super) definitions: Vec<Definition>,
+    pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) frame: Frame<'t>,
 }
 
@@ -106,6 +107,8 @@ impl<'t> Frame<'t> {
     }
 }
 
+pub(super) const UNREAD: &str = "ParseIntError";
+
 impl<'s, 't> Translator<'s, 't> {
     pub(super) fn new(syntax: &'s Syntax<'t>) -> Outcome<Self> {
         let language = syntax.form(syntax.root).ok_or_else(|| Refusal {
@@ -131,6 +134,7 @@ impl<'s, 't> Translator<'s, 't> {
             read: Vec::new(),
             texts: Vec::new(),
             definitions: Vec::new(),
+            generics: Vec::new(),
             frame: Frame::new(Vec::new(), Type::Unit),
         })
     }
@@ -222,7 +226,19 @@ impl<'s, 't> Translator<'s, 't> {
             .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
             .next()
             .unwrap_or_default();
-        if !matches!(form.kind, "name" | "case")
+        let own = self.syntax.text(node);
+        if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == own) {
+            return Ok(ty.clone());
+        }
+        let myself = self.language.setting("self").unwrap_or_default();
+        if let Some(name) = own
+            .strip_prefix(myself)
+            .and_then(|own| own.strip_prefix("::"))
+            && !myself.is_empty()
+        {
+            return self.linked(node, name);
+        }
+        if !matches!(form.kind, "name" | "case" | "applied")
             && form.setting("is").is_none_or(|is| is != "named")
             && self.declares(first)
         {
@@ -238,12 +254,24 @@ impl<'s, 't> Translator<'s, 't> {
                 "char" => Type::Char,
                 "fault" => self.fault(),
                 "unit" => Type::Unit,
+                "unread" => Type::Opaque(UNREAD),
                 "int" => Type::Int("int"),
                 name => match width_of(name) {
                     Some(width) => Type::Int(width.name),
                     None => return self.known(node, name),
                 },
             },
+            "array_type" => {
+                let item = self.ty(item.ok_or_else(|| self.unknown(node))?)?;
+                let length = form.part("length").ok_or_else(|| self.unknown(node))?;
+                return self.array(node, item, length);
+            }
+            "stands" => {
+                let bound = form.part("bound").ok_or_else(|| self.unknown(node))?;
+                return self.stand_in(node, self.syntax.text(bound));
+            }
+            "applied" => return self.applied_type(node, form),
+            "boxed" => return self.ty(item.ok_or_else(|| self.unknown(node))?),
             "list_type" => Type::List(Box::new(self.ty(item.ok_or_else(|| self.unknown(node))?)?)),
             "results" => {
                 let mut types = Vec::new();

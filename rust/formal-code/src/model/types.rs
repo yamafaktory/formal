@@ -30,9 +30,11 @@ pub(super) enum Type {
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
     List(Box<Type>),
+    Array(Box<Type>, usize),
     Tuple(Vec<Type>),
     Shape(Rc<Shape>),
     Named(Rc<str>, Box<Type>),
+    Opaque(&'static str),
     Open(usize),
 }
 
@@ -110,6 +112,7 @@ impl Types {
     pub(super) fn head(&self, ty: &Type) -> Type {
         match self.reach(ty) {
             Type::Named(_, inner) => self.head(inner),
+            Type::Array(inner, _) => Type::List(inner.clone()),
             held => held.clone(),
         }
     }
@@ -167,6 +170,7 @@ impl Types {
             Type::Option(inner) => Type::Option(inside(inner)?),
             Type::Result(good, bad) => Type::Result(inside(good)?, inside(bad)?),
             Type::List(inner) => Type::List(inside(inner)?),
+            Type::Array(inner, size) => Type::Array(inside(inner)?, *size),
             Type::Named(name, inner) => Type::Named(Rc::clone(name), inside(inner)?),
             Type::Tuple(parts) => Type::Tuple(
                 parts
@@ -187,10 +191,10 @@ impl Type {
             Self::Char => "Char".to_string(),
             Self::Text(Units::Bytes) => "(List Int)".to_string(),
             Self::Text(Units::Characters) => "(List Char)".to_string(),
-            Self::Unit | Self::Never | Self::Open(_) => "Unit".to_string(),
+            Self::Unit | Self::Never | Self::Opaque(_) | Self::Open(_) => "Unit".to_string(),
             Self::Option(inner) => format!("(Option {})", inner.lean()),
             Self::Result(good, bad) => format!("(Lang.Result {} {})", good.lean(), bad.lean()),
-            Self::List(inner) => format!("(List {})", inner.lean()),
+            Self::List(inner) | Self::Array(inner, _) => format!("(List {})", inner.lean()),
             Self::Tuple(parts) => {
                 let parts: Vec<String> = parts.iter().map(Self::lean).collect();
                 format!("({})", parts.join(" × "))
@@ -211,6 +215,14 @@ impl Type {
                 let item = format!("x{depth}");
                 let inner = inner.fits(&item, depth + 1)?;
                 Some(format!("{value}.all (fun {item} => {inner})"))
+            }
+            Self::Array(inner, size) => {
+                let length = format!("{value}.length == {size}");
+                let item = format!("x{depth}");
+                Some(match inner.fits(&item, depth + 1) {
+                    Some(inner) => format!("{length} && {value}.all (fun {item} => {inner})"),
+                    None => length,
+                })
             }
             Self::Result(good, bad) => {
                 let item = format!("x{depth}");
@@ -238,7 +250,24 @@ impl Type {
         }
     }
 
+    pub(super) fn sized(&self) -> bool {
+        match self {
+            Self::Array(..) => true,
+            Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.sized(),
+            Self::Result(good, bad) => good.sized() || bad.sized(),
+            Self::Tuple(parts) => parts.iter().any(Self::sized),
+            Self::Shape(shape) => {
+                let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                fields.any(|(_, ty)| ty.sized())
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn bounded(&self) -> bool {
+        if self.sized() {
+            return true;
+        }
         let mut widths = Vec::new();
         self.widths(&mut widths);
         widths.into_iter().any(|name| width_of(name).is_some())
@@ -246,7 +275,10 @@ impl Type {
 
     pub(super) fn equal(&self) -> bool {
         match self {
-            Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.equal(),
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Named(_, inner) => inner.equal(),
             Self::Result(good, bad) => good.equal() && bad.equal(),
             Self::Tuple(parts) => parts.iter().all(Self::equal),
             Self::Shape(shape) => {
@@ -257,13 +289,17 @@ impl Type {
                         .flat_map(|variant| &variant.fields)
                         .all(|(_, ty)| ty.equal())
             }
+            Self::Opaque(_) => false,
             _ => true,
         }
     }
 
     pub(super) fn hidden(&self) -> Option<&str> {
         match self {
-            Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.hidden(),
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Named(_, inner) => inner.hidden(),
             Self::Result(good, bad) => good.hidden().or_else(|| bad.hidden()),
             Self::Tuple(parts) => parts.iter().find_map(Self::hidden),
             Self::Shape(shape) => shape.hidden.first().map(String::as_str).or_else(|| {
@@ -294,7 +330,10 @@ impl Type {
         match self {
             Self::Int(name) if !found.contains(name) => found.push(name),
             Self::Text(Units::Bytes) if !found.contains(&"u8") => found.push("u8"),
-            Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => {
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Named(_, inner) => {
                 inner.widths(found);
             }
             Self::Result(good, bad) => {
@@ -327,6 +366,14 @@ impl Type {
             }
             Self::Result(good, _) => format!("(Lang.Result.ok {})", good.sample(number, text)),
             Self::List(inner) => format!("[{}]", inner.sample(number, text)),
+            Self::Array(inner, size) if *size > 64 => {
+                format!("(List.replicate {size} {})", inner.sample(number, text))
+            }
+            Self::Array(inner, size) => {
+                let part = |at: usize| u8::try_from(at % 60).unwrap_or(0);
+                let parts = (0..*size).map(|at| inner.sample(number * (1 + part(at)), text));
+                format!("[{}]", parts.collect::<Vec<_>>().join(", "))
+            }
             Self::Tuple(parts) => {
                 let mut held = String::from("(");
                 for (at, part) in parts.iter().enumerate() {

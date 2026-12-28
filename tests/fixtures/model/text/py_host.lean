@@ -35,7 +35,7 @@ def host (input : List Char) : Option (List Char) := do
     pure ()
   return rest
 
-def host.inputs : List (List Char) := [[], ['a', '1']]
+def host.inputs : List (List Char) := [[], ['a', '1'], ("http://".toList), (("http://".toList) ++ ['a', '1']), ("/".toList), (("/".toList) ++ ['a', '1']), ("?".toList), (("?".toList) ++ ['a', '1'])]
 
 def host_never_stops : Prop := ∀ input : List Char, (host input).isSome = true
 

@@ -59,7 +59,7 @@ def score (input : Char × (List Char)) : Option Int := do
     pure v'10
   return v'11
 
-def score.inputs : List (Char × (List Char)) := [('a', []), ('1', ['a', '1'])]
+def score.inputs : List (Char × (List Char)) := [('a', []), ('1', ['a', '1']), ('1', ("x\"".toList)), ('1', (("x\"".toList) ++ ['a', '1'])), ('1', ("m".toList)), ('1', (("m".toList) ++ ['a', '1']))]
 
 def score_never_stops : Prop := ∀ input : Char × (List Char), (score input).isSome = true
 

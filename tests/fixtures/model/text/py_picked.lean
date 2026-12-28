@@ -17,7 +17,7 @@ def picked (input : (List Char) × (List Char)) : Option Bool := do
   let other : List Char := input.2
   return ((decide (name < other)) || ((!(Lang.holds name ("ab".toList))) && (decide ((Lang.placeOf name other) > 0))))
 
-def picked.inputs : List ((List Char) × (List Char)) := [([], []), (['a', '1'], ['a', '1'])]
+def picked.inputs : List ((List Char) × (List Char)) := [([], []), (['a', '1'], ['a', '1']), (("ab".toList), ("ab".toList)), ((("ab".toList) ++ ['a', '1']), (("ab".toList) ++ ['a', '1']))]
 
 def picked_never_stops : Prop := ∀ input : (List Char) × (List Char), (picked input).isSome = true
 

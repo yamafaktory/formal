@@ -281,6 +281,9 @@ pub(super) fn spec(
         let _ = writeln!(body, "{} : Bool := {fits}\n", entry.signature(".valid"));
     }
     let mut drawn = vec![input.sample(0, ""), input.sample(1, "")];
+    if input.sized() {
+        drawn.extend([2, 3, 4].map(|number| input.sample(number, "")));
+    }
     if input.sample(1, "[]") != drawn[1] {
         for text in texts
             .iter()
@@ -288,7 +291,12 @@ pub(super) fn spec(
             .take(16)
         {
             drawn.push(input.sample(1, text));
-            drawn.push(input.sample(1, &format!("({text} ++ [97, 49])")));
+            let more = if text.ends_with(".toList)") {
+                "['a', '1']"
+            } else {
+                "[97, 49]"
+            };
+            drawn.push(input.sample(1, &format!("({text} ++ {more})")));
         }
     }
     let _ = writeln!(

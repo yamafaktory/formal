@@ -93,4 +93,4 @@
 
 (string (_)* @_seen) @text
 (concatenated_string (string) @text.item+) @text
-(list . "[" . (_)? @list.item ("," . (_) @list.item)*) @list
+((list) @list (#set! every "item"))

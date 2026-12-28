@@ -16,7 +16,7 @@ def last (input : (List Char) × Int) : Option (List Char) := do
   let v'1 ← (Lang.item text (if «at» < 0 then «at» + Int.ofNat (List.length text) else «at»))
   return (([v'1] ++ (Lang.between text «at» (-1))) ++ ("\t\"A".toList))
 
-def last.inputs : List ((List Char) × Int) := [([], 0), (['a', '1'], 1)]
+def last.inputs : List ((List Char) × Int) := [([], 0), (['a', '1'], 1), (("\t\"A".toList), 1), ((("\t\"A".toList) ++ ['a', '1']), 1)]
 
 def last_never_stops : Prop := ∀ input : (List Char) × Int, (last input).isSome = true
 

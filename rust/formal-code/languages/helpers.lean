@@ -340,3 +340,162 @@ def Lang.heldOnly {α : Type} (xs : List (Option α)) : List α := xs.filterMap 
 def Lang.skip {α : Type} (xs : List α) (n : Int) : List α := xs.drop n.toNat
 
 def Lang.take {α : Type} (xs : List α) (n : Int) : List α := xs.take n.toNat
+
+def Lang.yesOrNo (b : Bool) : List Char := (if b then "true" else "false").toList
+
+def Lang.splitFrom (part : List Char) : Nat → List Char → List Char → List (List Char)
+  | 0, held, rest => [held.reverse ++ rest]
+  | _, held, [] => [held.reverse]
+  | fuel + 1, held, c :: rest =>
+    if part.isPrefixOf (c :: rest) then
+      held.reverse :: splitFrom part fuel [] ((c :: rest).drop part.length)
+    else splitFrom part fuel (c :: held) rest
+
+def Lang.splitAt (text part : List Char) : List (List Char) :=
+  if part.isEmpty then [] :: text.map ([·]) ++ [[]] else splitFrom part text.length [] text
+
+def Lang.splitAtChar (text : List Char) (c : Char) : List (List Char) := splitAt text [c]
+
+def Lang.splitWhere (text : List Char) (f : Char → Bool) : List (List Char) :=
+  text.foldr (init := [[]]) fun c parts =>
+    if f c then [] :: parts else (c :: parts.headD []) :: parts.tail
+
+def Lang.splitOnce (text part : List Char) : Option (List Char × List Char) :=
+  (seek part text 0).map fun n => (text.take n, text.drop (n + part.length))
+
+def Lang.splitOnceAt (text : List Char) (c : Char) : Option (List Char × List Char) :=
+  splitOnce text [c]
+
+def Lang.splitLast (text part : List Char) : Option (List Char × List Char) :=
+  (splitOnce text.reverse part.reverse).map fun (b, a) => (a.reverse, b.reverse)
+
+def Lang.splitLastAt (text : List Char) (c : Char) : Option (List Char × List Char) :=
+  splitLast text [c]
+
+def Lang.lines (text : List Char) : List (List Char) :=
+  let parts := splitAt text ['\n']
+  let whole := parts.dropLast.map fun line => (withoutEnd line ['\r']).getD line
+  whole ++ parts.getLast?.toList.filter (!·.isEmpty)
+
+def Lang.fields (text : List Char) : List (List Char) :=
+  (splitWhere text space).filter (!·.isEmpty)
+
+def Lang.placed (text : List Char) : List (Int × Char) :=
+  text.zipIdx.map fun (c, i) => (Int.ofNat (size (text.take i)), c)
+
+def Lang.dropStartsFrom (part : List Char) : Nat → List Char → List Char
+  | 0, text => text
+  | fuel + 1, text =>
+    match withoutStart text part with
+    | some rest => dropStartsFrom part fuel rest
+    | none => text
+
+def Lang.dropStarts (text part : List Char) : List Char := dropStartsFrom part text.length text
+
+def Lang.dropStartChars (text : List Char) (c : Char) : List Char := dropStarts text [c]
+
+def Lang.dropEnds (text part : List Char) : List Char :=
+  (dropStarts text.reverse part.reverse).reverse
+
+def Lang.dropEndChars (text : List Char) (c : Char) : List Char := dropEnds text [c]
+
+def Lang.dropAround (text : List Char) (c : Char) : List Char :=
+  dropEndChars (dropStartChars text c) c
+
+def Lang.joined (texts : List (List Char)) (part : List Char) : List Char :=
+  part.intercalate texts
+
+def Lang.replaced (text part other : List Char) : List Char := joined (splitAt text part) other
+
+def Lang.replacedChar (text : List Char) (c : Char) (other : List Char) : List Char :=
+  replaced text [c] other
+
+def Lang.placeOfChar (text : List Char) (f : Char → Bool) : Option Int :=
+  (text.findIdx? f).map fun n => Int.ofNat (size (text.take n))
+
+def Lang.startsWhere (text : List Char) (f : Char → Bool) : Bool := text.head?.any f
+
+def Lang.withoutStartChar (text : List Char) (c : Char) : Option (List Char) :=
+  withoutStart text [c]
+
+def Lang.withoutEndChar (text : List Char) (c : Char) : Option (List Char) :=
+  withoutEnd text [c]
+
+def Lang.loopFrom {β : Type} (f : β → Option (ForInStep β)) (b : β) : Option β := do
+  match ← f b with
+  | .done b => some b
+  | .yield b => loopFrom f b
+partial_fixpoint
+
+inductive Lang.Forever where
+  | forever
+instance : ForIn Option Lang.Forever Unit where
+  forIn _ b f := Lang.loopFrom (f ()) b
+
+def Lang.nothing {α : Type} (_ : List α) : List α := []
+
+def Lang.nothingHeld {α : Type} (_ : Option α) : Option α := none
+
+def Lang.without {α : Type} (xs : List α) (i : Int) : List α := xs.eraseIdx i.toNat
+
+def Lang.inserted {α : Type} (xs : List α) (i : Int) (x : α) : Option (List α) :=
+  if 0 ≤ i ∧ i ≤ Int.ofNat xs.length then some (xs.take i.toNat ++ x :: xs.drop i.toNat)
+  else none
+
+def Lang.swapped {α : Type} (xs : List α) (i j : Int) : Option (List α) := do
+  let x ← item xs i
+  let y ← item xs j
+  some ((xs.set i.toNat y).set j.toNat x)
+
+def Lang.filledWith {α : Type} (xs : List α) (x : α) : List α := xs.map fun _ => x
+
+def Lang.sorted (xs : List Int) : List Int := xs.mergeSort
+
+def Lang.withoutRepeats {α : Type} [BEq α] : List α → List α
+  | x :: y :: rest =>
+    if x == y then withoutRepeats (x :: rest) else x :: withoutRepeats (y :: rest)
+  | xs => xs
+
+def Lang.thenHeld {α : Type} (b : Bool) (x : α) : Option α := if b then some x else none
+
+def Lang.thenRun {α : Type} (b : Bool) (f : Unit → α) : Option α := if b then some (f ()) else none
+
+def Lang.thenRunOrStop {α : Type} (b : Bool) (f : Unit → Option α) : Option (Option α) :=
+  if b then (f ()).map some else some none
+
+def Lang.orEmpty {α : Type} (x : Option (List α)) : List α := x.getD []
+
+def Lang.orFalse (x : Option Bool) : Bool := x.getD false
+
+def Lang.orZero (x : Option Int) : Int := x.getD 0
+
+def Lang.dropStartsWhere (s : List Char) (f : Char → Bool) : List Char := s.dropWhile f
+
+def Lang.dropEndsWhere (s : List Char) (f : Char → Bool) : List Char :=
+  (s.reverse.dropWhile f).reverse
+
+def Lang.dropAroundWhere (s : List Char) (f : Char → Bool) : List Char :=
+  ((s.dropWhile f).reverse.dropWhile f).reverse
+
+def Lang.dropStartsWhereOrStop : List Char → (Char → Option Bool) → Option (List Char)
+  | [], _ => some []
+  | c :: rest, f => do if ← f c then dropStartsWhereOrStop rest f else some (c :: rest)
+
+def Lang.dropEndsWhereOrStop (s : List Char) (f : Char → Option Bool) : Option (List Char) :=
+  (dropStartsWhereOrStop s.reverse f).map List.reverse
+
+def Lang.dropAroundWhereOrStop (s : List Char) (f : Char → Option Bool) : Option (List Char) := do
+  dropEndsWhereOrStop (← dropStartsWhereOrStop s f) f
+
+def Lang.digitsOf (s : List Char) : Option Int :=
+  if s.isEmpty || s.any (fun c => c < '0' || '9' < c) then none
+  else some (Int.ofNat (s.foldl (fun n c => n * 10 + (c.toNat - 48)) 0))
+
+def Lang.parsed (low high : Int) (s : List Char) : Lang.Result Int Unit :=
+  let read := match s with
+    | '+' :: rest => digitsOf rest
+    | '-' :: rest => if low < 0 then (digitsOf rest).map (fun n => -n) else none
+    | _ => digitsOf s
+  match read with
+  | some n => if low ≤ n ∧ n ≤ high then .ok n else .error ()
+  | none => .error ()

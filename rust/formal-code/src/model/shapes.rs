@@ -103,7 +103,9 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
-        !self.declaration(name).is_empty() || self.syntax.foreign(&self.from, name)
+        !self.declaration(name).is_empty()
+            || !self.look(&["shortened", "unlike"], name).is_empty()
+            || self.syntax.foreign(&self.from, name)
     }
 
     pub(super) fn known(&mut self, node: Node<'t>, name: &str) -> Outcome<Type> {
@@ -136,6 +138,7 @@ impl<'t> Translator<'_, 't> {
         self.open.push(name.to_string());
         let scope = std::mem::take(&mut self.frame.scope);
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(*own));
+        let generics = std::mem::take(&mut self.generics);
         let ty = match form.kind {
             "alias" => form
                 .part("type")
@@ -149,6 +152,7 @@ impl<'t> Translator<'_, 't> {
         };
         self.frame.scope = scope;
         self.from = from;
+        self.generics = generics;
         self.open.pop();
         let ty = ty?;
         self.shapes.push((name.to_string(), ty.clone()));

@@ -77,6 +77,7 @@ impl<'s, 't> Translator<'s, 't> {
             "if" => self.branch(node, form, wanted),
             "match" => self.matched(node, form, wanted),
             "each" => self.each(node, form).map(|()| None),
+            "forever" => self.forever(node, form),
             "return" => {
                 let result = self.frame.result.clone();
                 let value = match form.part("value") {
@@ -98,6 +99,28 @@ impl<'s, 't> Translator<'s, 't> {
                 self.same(node, &value.ty, &result)?;
                 self.answer(node, &value.text)?;
                 Ok(Some(never()))
+            }
+            "check" => {
+                self.builtin(node, form)?;
+                let test = match (
+                    form.part("condition"),
+                    form.part("left"),
+                    form.part("right"),
+                ) {
+                    (Some(condition), ..) => self.value(condition)?,
+                    (_, Some(left), Some(right)) => {
+                        let values = self.values(&[left, right])?;
+                        let operator = form.setting("operator").unwrap_or("equal");
+                        self.operate(node, operator, "none", &values[0], &values[1])?
+                    }
+                    _ => return Err(self.unknown(node)),
+                };
+                self.same(node, &test.ty, &Type::Bool)?;
+                self.line(format!("if (!{}) then", test.text));
+                self.frame.depth += 1;
+                self.line("none".to_string());
+                self.frame.depth -= 1;
+                Ok(None)
             }
             "stop" => {
                 self.builtin(node, form)?;
@@ -429,7 +452,7 @@ impl<'s, 't> Translator<'s, 't> {
         Ok(Some(Value { text: name, ty }))
     }
 
-    fn close(&mut self, value: Option<&Value>, wanted: bool) {
+    pub(super) fn close(&mut self, value: Option<&Value>, wanted: bool) {
         match value {
             Some(value) if value.ty == Type::Never => {}
             Some(value) if wanted => self.line(format!("pure {}", value.text)),
@@ -559,7 +582,7 @@ impl<'s, 't> Translator<'s, 't> {
         }
     }
 
-    fn range(
+    pub(super) fn range(
         &mut self,
         node: Node<'t>,
         from: Option<Node<'t>>,

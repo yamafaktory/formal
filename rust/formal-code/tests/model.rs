@@ -971,6 +971,10 @@ fn a_change_that_the_caller_sees_is_given_back() {
         ),
         ("fn f(n: &mut i64) { set(n); }", "n := v'"),
         (
+            "fn f(p: &mut P) { g(&mut p.l); }\nfn g(v: &mut [i64]) { v.swap(0, 1); }",
+            "Lang.swapped",
+        ),
+        (
             "fn f(p: &mut P) { let (mut a, b) = (p.x, 3); a += b; p.x = a; }",
             "Option P",
         ),
@@ -996,7 +1000,7 @@ fn a_change_that_the_caller_sees_is_given_back() {
         "fn f(p: P) -> i64 { let mut q = Some(p); if let Some(r) = &mut q { r.x = 1; } 3 }",
         "fn f(n: &mut i64, c: bool) { let mut m = if c { n } else { n }; *m = 1; }",
         "fn f(v: Vec<P>) -> i64 { let mut v = v; for p in &mut v { p.x = 1; } v[0].x }",
-        "fn f(p: &mut P) { g(&mut p.l); }\nfn g(v: &mut [i64]) { v.swap(0, 1); }",
+        "fn f(p: &mut P) { g(&mut p.l); }\nfn g(v: &mut [i64]) { v.rotate_left(1); }",
         "fn f(p: &mut P) { set(id(&mut p.x)); }\nfn id(n: &mut i64) -> &mut i64 { n }",
     ]
     .into_iter()
@@ -1180,4 +1184,212 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
         let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
         assert!(written.contains(wanted), "{source}\n{written}");
     }
+}
+
+#[test]
+fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
+    for (source, why) in [
+        (
+            "fn f(v: Vec<i64>) -> i64 { let r = 'a: loop { break 'a 3; }; r }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: Vec<i64>) -> i64 { loop { break 3; } }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: Vec<i64>) -> i64 { 'a: while v.len() > 1 { break 'a; } 3 }",
+            "cannot translate",
+        ),
+        (
+            "fn f(v: &Vec<i64>) -> i64 { let w = v; w.clear(); 3 }",
+            "reference",
+        ),
+        (
+            "fn f(v: Vec<i64>) -> usize { let mut v = v; v.iter().filter(|n| v.pop() == Some(**n)).count() }",
+            "around it",
+        ),
+        (
+            "fn f(v: Vec<Vec<i64>>) -> i64 { let mut v = v; v.last_mut().unwrap().push(1); 3 }",
+            "last_mut",
+        ),
+        (
+            "struct S { n: i64 }\nfn f(v: Vec<S>) -> i64 { let mut v = v; v.sort(); 3 }",
+            "match the types",
+        ),
+        (
+            "fn f(v: &[i64], n: usize) -> Vec<i64> { vec![1; n] }",
+            "needs a size",
+        ),
+        (
+            "fn f(n: i64) -> String { format!(\"{n:>3}\") }",
+            "write a value",
+        ),
+        (
+            "fn f(n: Option<i64>) -> String { format!(\"{n:?}\") }",
+            "write a value",
+        ),
+        (
+            "struct S { n: i64 }\nfn f(s: S) -> String { format!(\"{s}\") }",
+            "writes a value of this type",
+        ),
+        (
+            "macro_rules! format { ($a:tt) => { String::new() }; }\nfn f(n: i64) -> String { format!(\"{n}\") }",
+            "format!(",
+        ),
+        (
+            "use other::format;\nfn f(n: i64) -> String { format!(\"{n}\") }",
+            "format!(",
+        ),
+        (
+            "fn format_(n: &str) -> String { String::new() }\nfn f(n: i64) -> String { format!(\"{n}\") }",
+            "format!(",
+        ),
+        (
+            "fn f(n: i64) -> String { format!(\"{m}\", m = n) }",
+            "cannot translate",
+        ),
+        (
+            "struct str { n: i64 }\nfn f(v: Vec<String>) -> usize { v.iter().map(str::len).count() }",
+            "cannot translate",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        (
+            "fn f(n: i64) -> i64 { let mut n = n; while n > 3 { n -= 2; } n }",
+            "break",
+        ),
+        (
+            "fn f(n: i64) -> i64 { let mut n = n; loop { if n > 3 { return n; } n += 1; } }",
+            "\n  none\n",
+        ),
+        (
+            "fn f(v: &mut Vec<i64>) -> Option<i64> { v.pop() }",
+            "return (v'",
+        ),
+        (
+            "fn f(v: &[i64]) -> bool { v.iter().any(|n| { let mut n = *n; while n > 3 { n -= 1; } n == 3 }) }",
+            "Lang.anyOfOrStop",
+        ),
+        (
+            "fn f(v: Vec<String>) -> String { v.iter().map(|s| format!(\"<{}>\", format!(\"{s}\"))).collect() }",
+            "Lang.flat",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_generic_type_an_array_and_a_macro_mean_only_what_the_code_says() {
+    let bound = "only when its bound allows one use";
+    for (source, why) in [
+        ("fn f<T>(x: T) -> T { x }", bound),
+        ("fn f<T: Ord>(x: T, y: T) -> bool { x > y }", bound),
+        (
+            "fn f<T: AsRef<str> + Ord>(x: T, y: T) -> bool { x > y }",
+            bound,
+        ),
+        (
+            "fn f<T: AsRef<str>, const N: usize>(x: T) -> usize { N }",
+            "",
+        ),
+        ("fn f(x: impl Fn(i64) -> i64) -> i64 { x(1) }", bound),
+        (
+            "struct S { a: T }\nfn f<T: AsRef<str>>(x: T, s: S) -> usize { s.a.len() }",
+            "type of the field `a`",
+        ),
+        (
+            "trait AsRef<T> { fn as_ref(&self) -> &str; }\nfn f<T: AsRef<str>>(x: T) -> usize { x.as_ref().len() }",
+            "",
+        ),
+        (
+            "fn f<T: AsRef<str>>(x: T) -> usize where i64: Into<T> { 1 }",
+            "",
+        ),
+        (
+            "type R<T> = Result<R<T>, i64>;\nfn f(x: R<i64>) -> i64 { 1 }",
+            "",
+        ),
+        (
+            "type R<T, U> = Result<T, U>;\nfn f(x: R<i64>) -> i64 { 1 }",
+            "",
+        ),
+        ("fn f(n: usize) -> [i64; n] { [0; 3] }", ""),
+        (
+            "macro_rules! assert { ($a:expr) => { }; }\nfn f(n: i64) -> Vec<i64> { assert!(n > 3); vec![n] }",
+            "assert!(",
+        ),
+        (
+            "fn assert_(b: bool) {}\nfn f(n: i64) -> Vec<i64> { assert!(n > 3); vec![n] }",
+            "assert!(",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        ("fn f(v: [u8; 4]) -> u8 { v[0] }", "input.length == 4"),
+        (
+            "struct S { a: [bool; 2] }\nfn f(s: S) -> bool { s.a[0] }",
+            ".length == 2",
+        ),
+        (
+            "type R<T> = Result<T, i64>;\nfn f(x: R<bool>) -> R<bool> { x }",
+            "Lang.Result Bool Int",
+        ),
+        ("fn f(n: i64) -> i64 { assert_ne!(n, 3); n }", "none"),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_read_number_a_linked_type_and_a_choice_of_patterns_are_followed_or_refused() {
+    for (source, why) in [
+        (
+            "fn f(s: &str) -> bool { s.parse::<u8>() == s.parse::<u8>() }",
+            "are equal",
+        ),
+        (
+            "fn f(s: &str) -> String { match s.parse::<u8>() { Ok(_) => String::new(), Err(e) => format!(\"{e}\") } }",
+            "writes a value of this type",
+        ),
+        ("fn f(s: &str) -> bool { s.parse::<f64>().is_ok() }", ""),
+        (
+            "struct S { n: i64 }\nfn f(s: &str) -> bool { s.parse::<S>().is_ok() }",
+            "",
+        ),
+        (
+            "struct S { n: i64 }\nimpl S { fn f(&self) -> Self::Item { 3 } }",
+            "",
+        ),
+        (
+            "trait T { type A; }\nstruct S { n: i64 }\nimpl T for S { type A = Self::A; fn f(&self) -> Self::A { 3 } }",
+            "",
+        ),
+        ("struct Box<T> { n: T }\nfn f(b: Box<i64>) -> i64 { 3 }", ""),
+        (
+            "struct L { next: Option<Box<L>> }\nfn f(b: L) -> bool { b.next.is_some() }",
+            "field `next`",
+        ),
+        (
+            "fn f(o: Option<i64>) -> i64 { let v = 1..3; let mut v = v; if v.any(|n| n == 1) { 1 } else { 2 } }",
+            "moves forward",
+        ),
+    ] {
+        let name = if source.contains("impl") { "S::f" } else { "f" };
+        let refused = refusal("a.rs", source, name);
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    let source = "fn f(o: Option<i64>, p: Option<i64>) -> i64 { match (o, p) { (Some(n), _) | (_, Some(n)) => n, _ => 0 } }";
+    let written = model("a.rs", source, "f", None).unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(written.matches("let n : Int").count(), 2, "{written}");
 }

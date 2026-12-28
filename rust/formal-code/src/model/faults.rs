@@ -15,7 +15,10 @@ use super::{
         Value,
         refusal,
     },
-    types::Type,
+    types::{
+        Type,
+        Units,
+    },
 };
 
 pub(super) const FAULT: &str = "Fault";
@@ -52,6 +55,21 @@ impl<'t> Translator<'_, 't> {
         {
             return Value {
                 text: "[]".to_string(),
+                ty: wanted.clone(),
+            };
+        }
+        if self.checked() && self.types.head(wanted) == Type::Text(Units::Characters) {
+            let item = match self.types.head(&value.ty) {
+                Type::List(item) => self.types.head(&item),
+                _ => Type::Unit,
+            };
+            let text = match item {
+                Type::Char => value.text.clone(),
+                Type::Text(_) => format!("(Lang.flat {})", value.text),
+                _ => return value,
+            };
+            return Value {
+                text,
                 ty: wanted.clone(),
             };
         }

@@ -26,7 +26,8 @@ pub(super) fn needed(body: &str) -> String {
     for at in (0..blocks.len()).rev() {
         if wanted[at] {
             for (before, (name, _)) in blocks[..at].iter().enumerate() {
-                wanted[before] |= words(blocks[at].1).any(|word| word == *name);
+                wanted[before] |= words(blocks[at].1)
+                    .any(|word| word.strip_prefix("Lang.").unwrap_or(word) == *name);
             }
         }
     }

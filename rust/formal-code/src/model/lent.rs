@@ -97,6 +97,9 @@ impl<'t> Translator<'_, 't> {
             return Vec::new();
         }
         let mut names = Vec::new();
+        if self.is_changing(form) {
+            names.extend(form.part("receiver").and_then(|node| self.root(node)));
+        }
         for argument in form
             .part("arguments")
             .map_or_else(Vec::new, Syntax::children)
