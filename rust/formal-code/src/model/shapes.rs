@@ -9,6 +9,7 @@ use super::{
         escaped,
         typed,
     },
+    modules::ORDERS,
     syntax::{
         Form,
         Syntax,
@@ -145,13 +146,7 @@ impl<'t> Translator<'_, 't> {
             return owner.ok_or_else(|| self.unknown(node));
         }
         let found = self.declaration(name);
-        let order = [
-            "Ordering",
-            "cmp::Ordering",
-            "std::cmp::Ordering",
-            "core::cmp::Ordering",
-        ];
-        if found.is_empty() && self.checked() && order.contains(&name) {
+        if found.is_empty() && self.checked() && ORDERS.contains(&name) {
             return self.order(node);
         }
         let [own] = found.as_slice() else {
@@ -618,18 +613,41 @@ impl<'t> Translator<'_, 't> {
         self.field(node, value, &format!("x{at}"))
     }
 
+    fn cased(&self, node: Node<'t>, ty: Node<'t>) -> Outcome<(String, Option<String>)> {
+        let text = |node: Node<'t>| self.syntax.text(node).to_string();
+        match self.syntax.form(ty) {
+            Some(form) if form.kind == "case" => match (form.part("type"), form.part("name")) {
+                (Some(ty), Some(name)) => Ok((text(ty), Some(text(name)))),
+                _ => Err(self.unknown(node)),
+            },
+            _ => {
+                let (owner, case) = self.lone_case(node, self.syntax.text(ty))?.unzip();
+                Ok((owner.unwrap_or_else(|| text(ty)), case))
+            }
+        }
+    }
+
+    pub(super) fn lone_case(
+        &self,
+        node: Node<'t>,
+        name: &str,
+    ) -> Outcome<Option<(String, String)>> {
+        if name.contains("::") || !self.syntax.has_modules() {
+            return Ok(None);
+        }
+        let found = self.syntax.imported_case(&self.from, name);
+        let kinds = ["record", "choice", "constant", "function", "shortened"];
+        if found.is_some() && !self.look(&kinds, name).is_empty() {
+            return Err(self.unknown(node));
+        }
+        Ok(found)
+    }
+
     pub(super) fn made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let ty = form.part("type").ok_or_else(|| self.unknown(node))?;
         let entries: Vec<Node<'t>> = form.all("entry").collect();
-        let (name, variant) = match self.syntax.form(ty) {
-            Some(form) if form.kind == "case" => {
-                let (Some(ty), Some(name)) = (form.part("type"), form.part("name")) else {
-                    return Err(self.unknown(node));
-                };
-                (self.syntax.text(ty), Some(self.syntax.text(name)))
-            }
-            _ => (self.syntax.text(ty), None),
-        };
+        let (name, variant) = self.cased(node, ty)?;
+        let (name, variant) = (name.as_str(), variant.as_deref());
         if let Some(base) = form.part("base") {
             let base = self.value(base)?;
             let ty = self.known(node, name)?;
@@ -829,20 +847,13 @@ impl<'t> Translator<'_, 't> {
         subject: &Value,
         found: &mut Vec<(&'t str, Value)>,
     ) -> Outcome<Option<String>> {
-        let ty = if form.kind == "case" {
+        let ty = if matches!(form.kind, "case" | "name") {
             node
         } else {
             form.part("type").ok_or_else(|| self.unknown(node))?
         };
-        let (name, variant) = match self.syntax.form(ty) {
-            Some(form) if form.kind == "case" => {
-                let (Some(ty), Some(name)) = (form.part("type"), form.part("name")) else {
-                    return Err(self.unknown(node));
-                };
-                (self.syntax.text(ty), Some(self.syntax.text(name)))
-            }
-            _ => (self.syntax.text(ty), None),
-        };
+        let (name, variant) = self.cased(node, ty)?;
+        let (name, variant) = (name.as_str(), variant.as_deref());
         let ty = self.known(node, name)?;
         self.same(node, &subject.ty, &ty)?;
         let Type::Shape(shape) = &ty else {
@@ -872,7 +883,7 @@ impl<'t> Translator<'_, 't> {
         if open {
             items.pop();
         }
-        let positional = form.kind != "case" && form.part("entry").is_none();
+        let positional = !matches!(form.kind, "case" | "name") && form.part("entry").is_none();
         if positional && !open && form.part("rest").is_none() && items.len() != fields.len() {
             return Err(self.unknown(node));
         }

@@ -424,6 +424,9 @@ impl<'t> Translator<'_, 't> {
                 &format!("`{name}` may have no value yet here"),
             ));
         }
+        if let Some((owner, case)) = self.lone_case(node, name)? {
+            return self.build(node, &owner, Some(&case), &[]);
+        }
         let found = self.look(&["constant"], name);
         if found.is_empty()
             && let Some(value) = self.sentinel(node, name)?
@@ -1050,6 +1053,9 @@ impl<'t> Translator<'_, 't> {
         } else {
             if self.find(name).is_some() || self.frame.locals.contains(&name) {
                 return Err(self.unknown(node));
+            }
+            if let Some((owner, case)) = self.lone_case(node, name)? {
+                return self.build(node, &owner, Some(&case), &arguments);
             }
             if self.functions(name).is_empty() && self.declares(name) {
                 return self.of_type(node, name, &arguments);

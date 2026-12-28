@@ -17,7 +17,7 @@ use super::{
     types::Type,
 };
 
-const ORDER: &str = "Ordering";
+pub(super) const ORDER: &str = "Ordering";
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn order(&mut self, node: Node<'t>) -> Outcome<Type> {

@@ -7,6 +7,7 @@ use tree_sitter::Node;
 use super::{
     closures::Taken,
     helpers::defined,
+    order::ORDER,
     syntax::Form,
     translate::{
         Outcome,
@@ -607,6 +608,12 @@ impl<'t> Translator<'_, 't> {
                 .zip(&values)
                 .map(|(word, value)| match word {
                     "code" => format!("(Lang.code {})", value.text),
+                    _ if word.ends_with(">order") => {
+                        format!(
+                            "(fun o => ({ORDER}.isLess o)) (fun o => ({ORDER}.isGreater o)) {}",
+                            value.text
+                        )
+                    }
                     _ => value.text.clone(),
                 })
                 .collect();
@@ -693,6 +700,8 @@ impl<'t> Translator<'_, 't> {
             "chars" => Type::List(Box::new(Type::Char)),
             "bytes" => Type::List(Box::new(Type::Int("u8"))),
             "int" => Type::Int("int"),
+            "order" => self.order(self.syntax.root).ok()?,
+            "place" => Type::Result(Box::new(Type::Int("usize")), Box::new(Type::Int("usize"))),
             name => Type::Int(super::types::width_of(name)?.name),
         })
     }

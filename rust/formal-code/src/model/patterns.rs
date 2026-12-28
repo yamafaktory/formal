@@ -334,6 +334,9 @@ impl<'t> Translator<'_, 't> {
             }
             "name" => {
                 let name = self.syntax.text(node);
+                if self.lone_case(node, name)?.is_some() {
+                    return self.shaped(node, form, subject, found);
+                }
                 let constant = self.language.setting("pattern") == Some("constant")
                     && (name.starts_with(char::is_uppercase) || self.defines(name));
                 if constant {

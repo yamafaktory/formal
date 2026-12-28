@@ -617,3 +617,77 @@ def Lang.inBase (base : Nat) (upper : Bool) (n : Int) : List Char :=
   if upper then digits.map Char.toUpper else digits
 
 def Lang.isAscii (c : Int) : Bool := decide (c < 128)
+
+def Lang.zerosBefore8 (n : Int) : Int :=
+  if n = 0 then 8 else 7 - Int.ofNat (Nat.log2 n.toNat)
+
+def Lang.zerosAfter8 (n : Int) : Int :=
+  if n = 0 then 8 else Int.ofNat (Nat.log2 (Nat.gcd n.toNat (2 ^ 8)))
+
+def Lang.zerosBefore16 (n : Int) : Int :=
+  if n = 0 then 16 else 15 - Int.ofNat (Nat.log2 n.toNat)
+
+def Lang.zerosAfter16 (n : Int) : Int :=
+  if n = 0 then 16 else Int.ofNat (Nat.log2 (Nat.gcd n.toNat (2 ^ 16)))
+
+def Lang.zerosBefore32 (n : Int) : Int :=
+  if n = 0 then 32 else 31 - Int.ofNat (Nat.log2 n.toNat)
+
+def Lang.zerosAfter32 (n : Int) : Int :=
+  if n = 0 then 32 else Int.ofNat (Nat.log2 (Nat.gcd n.toNat (2 ^ 32)))
+
+def Lang.zerosBefore64 (n : Int) : Int :=
+  if n = 0 then 64 else 63 - Int.ofNat (Nat.log2 n.toNat)
+
+def Lang.zerosAfter64 (n : Int) : Int :=
+  if n = 0 then 64 else Int.ofNat (Nat.log2 (Nat.gcd n.toNat (2 ^ 64)))
+
+def Lang.zerosBefore128 (n : Int) : Int :=
+  if n = 0 then 128 else 127 - Int.ofNat (Nat.log2 n.toNat)
+
+def Lang.zerosAfter128 (n : Int) : Int :=
+  if n = 0 then 128 else Int.ofNat (Nat.log2 (Nat.gcd n.toNat (2 ^ 128)))
+
+def Lang.chunksFrom {α : Type} (n : Nat) : Nat → List α → List (List α)
+  | 0, _ => []
+  | _, [] => []
+  | fuel + 1, xs => xs.take n :: chunksFrom n fuel (xs.drop n)
+
+def Lang.chunks {α : Type} (xs : List α) (n : Int) : Option (List (List α)) :=
+  if n ≤ 0 then none else some (chunksFrom n.toNat xs.length xs)
+
+def Lang.wholeChunks {α : Type} (xs : List α) (n : Int) : Option (List (List α)) :=
+  if n ≤ 0 then none
+  else some ((chunksFrom n.toNat xs.length xs).filter fun part => part.length == n.toNat)
+
+def Lang.pieces {α : Type} (xs : List α) (n : Int) : Option (List (List α)) :=
+  if n ≤ 0 then none
+  else some ((List.range (xs.length + 1 - n.toNat)).map fun i => (xs.drop i).take n.toNat)
+
+def Lang.halvedOrStop {α : Type} (above : α → Option Bool) (xs : List α) :
+    Nat → Nat → Nat → Option Nat
+  | 0, base, _ => some base
+  | fuel + 1, base, size =>
+    if size ≤ 1 then some base
+    else match xs[base + size / 2]? with
+      | none => none
+      | some x => match above x with
+        | none => none
+        | some true => halvedOrStop above xs fuel base (size - size / 2)
+        | some false => halvedOrStop above xs fuel (base + size / 2) (size - size / 2)
+
+def Lang.searchedOrStop {α β : Type} (xs : List α) (less more : β → Bool)
+    (f : α → Option β) : Option (Lang.Result Int Int) :=
+  if xs.isEmpty then some (.error 0)
+  else match halvedOrStop (fun x => (f x).map more) xs xs.length 0 xs.length with
+    | none => none
+    | some base => match xs[base]? with
+      | none => none
+      | some x => (f x).map fun order =>
+        if less order then .error (Int.ofNat (base + 1))
+        else if more order then .error (Int.ofNat base)
+        else .ok (Int.ofNat base)
+
+def Lang.searched {α β : Type} (xs : List α) (less more : β → Bool) (f : α → β) :
+    Lang.Result Int Int :=
+  (searchedOrStop xs less more fun x => some (f x)).getD (.error 0)

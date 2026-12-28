@@ -8,6 +8,14 @@ use super::syntax::Syntax;
 
 const STEPS: usize = 8;
 
+pub(super) const ORDERS: [&str; 4] = [
+    "Ordering",
+    "cmp::Ordering",
+    "std::cmp::Ordering",
+    "core::cmp::Ordering",
+];
+const ORDER_CASES: [&str; 3] = ["Less", "Equal", "Greater"];
+
 pub(super) type Module = Vec<String>;
 
 const BODY: &str = "fn ";
@@ -207,16 +215,30 @@ impl<'t> Syntax<'t> {
         loop {
             let found = self.reached(kinds, &from, &path, None, STEPS);
             let inside = from.last().is_some_and(|last| last.starts_with(BODY));
-            if !found.is_empty() || !inside || self.binds(&from, &path[0]) {
+            if !found.is_empty() || !inside || self.binds(&from, &path[0], None) {
                 return found;
             }
             from.pop();
         }
     }
 
-    fn binds(&self, module: &Module, name: &str) -> bool {
-        let mut held = self.modules.imports.get(module).into_iter().flatten();
+    fn binds(&self, module: &Module, name: &str, skip: Option<&Import>) -> bool {
+        let held = self.modules.imports.get(module).into_iter().flatten();
+        let mut held = held.filter(|import| Some(*import) != skip);
         held.any(|import| import.name == name || import.name == "*")
+    }
+
+    fn choices(&self, module: &Module, path: &[String], skip: &Import) -> Vec<Node<'t>> {
+        let mut from = module.clone();
+        loop {
+            let found = self.reached(&["choice"], &from, path, Some(skip), STEPS);
+            let inside = from.last().is_some_and(|last| last.starts_with(BODY));
+            let first = path.first().map_or("", String::as_str);
+            if !found.is_empty() || !inside || self.binds(&from, first, Some(skip)) {
+                return found;
+            }
+            from.pop();
+        }
     }
 
     fn reached(
@@ -254,6 +276,67 @@ impl<'t> Syntax<'t> {
         }
         found.dedup_by_key(|node| node.id());
         found
+    }
+
+    pub(super) fn imported_case(&self, from: &Module, name: &str) -> Option<(String, String)> {
+        let mut from = from.clone();
+        loop {
+            let mut found = Vec::new();
+            self.cases_in(&from, name, STEPS, &mut found);
+            found.sort();
+            found.dedup();
+            if let [only] = found.as_slice() {
+                return Some(only.clone());
+            }
+            let inside = from.last().is_some_and(|last| last.starts_with(BODY));
+            if !found.is_empty() || !inside || self.binds(&from, name, None) {
+                return None;
+            }
+            from.pop();
+        }
+    }
+
+    fn cases_in(
+        &self,
+        module: &Module,
+        name: &str,
+        steps: usize,
+        found: &mut Vec<(String, String)>,
+    ) {
+        for import in self.modules.imports.get(module).into_iter().flatten() {
+            let Some((last, above)) = import.path.split_last() else {
+                continue;
+            };
+            if import.name != name && import.name != "*" {
+                continue;
+            }
+            let wanted = if import.name == "*" { name } else { last };
+            let path = above.join("::");
+            if ORDERS.contains(&path.as_str()) && ORDER_CASES.contains(&wanted) {
+                found.push((path, wanted.to_string()));
+                continue;
+            }
+            for node in self.choices(module, above, import) {
+                let Some(form) = self.form(node) else {
+                    continue;
+                };
+                let body = form.part("body").map_or_else(Vec::new, Self::children);
+                let holds = body.iter().any(|case| {
+                    let own = case.child_by_field_name("name");
+                    own.is_some_and(|own| self.text(own) == wanted)
+                });
+                let mut home = self.module_of(node);
+                if holds && plain(&home) == home {
+                    home.extend(form.part("name").map(|name| self.text(name).to_string()));
+                    found.push((home.join("::"), wanted.to_string()));
+                }
+            }
+            if let Some(steps) = steps.checked_sub(1)
+                && let Some(inner) = self.module(module, above, Some(import), steps)
+            {
+                self.cases_in(&inner, wanted, steps, found);
+            }
+        }
     }
 
     pub(super) fn foreign(&self, from: &Module, name: &str) -> bool {

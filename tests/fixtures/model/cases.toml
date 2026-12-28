@@ -555,3 +555,27 @@ function = "swapped"
 [[case]]
 file = "generic/code.rs"
 function = "stacked"
+
+[[case]]
+file = "searches/code.rs"
+function = "kind_of"
+
+[[case]]
+file = "searches/code.rs"
+function = "weighed"
+
+[[case]]
+file = "searches/code.rs"
+function = "searched_for"
+
+[[case]]
+file = "searches/code.rs"
+function = "divided_up"
+
+[[case]]
+file = "searches/code.rs"
+function = "zeros"
+
+[[case]]
+file = "searches/code.rs"
+function = "both_ends"

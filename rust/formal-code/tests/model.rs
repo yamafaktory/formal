@@ -1935,3 +1935,34 @@ fn a_known_condition_picks_the_code_that_the_default_build_holds() {
         assert!(in_crate(&files(source), "f").is_err(), "{source}");
     }
 }
+
+#[test]
+fn a_case_named_alone_is_the_one_the_file_imports() {
+    let files = |own: &'static str| {
+        [
+            ("k::own", own),
+            ("k", "pub mod a;\npub mod b;\n"),
+            ("k::a", "pub enum E { X, Y }\npub enum G { X, Z }\n"),
+            ("k::b", "pub use super::a::E::*;\n"),
+        ]
+    };
+    for source in [
+        "use crate::a::E;\nuse crate::a::E::*;\nfn f(e: E) -> i64 { match e { X => 1, Y => 2 } }",
+        "use crate::a::E;\nuse crate::b::*;\nfn f(e: E) -> i64 { match e { X => 1, Y => 2 } }",
+        "use crate::a::E;\nfn f(e: E) -> i64 { use crate::a::E::{X as A, Y as B}; match e { A => 1, B => 2 } }",
+        "use crate::a::{E, G};\nuse G::*;\nfn f(e: E) -> i64 { use E::*; match e { X => 1, Y => 2 } }",
+    ] {
+        let written = in_crate(&files(source), "f").expect(source);
+        assert!(written.contains("E.isX"), "{source}\n{written}");
+        assert!(!written.contains("G.isX"), "{source}\n{written}");
+    }
+    for source in [
+        "use crate::a::E;\nuse crate::a::G::*;\nuse crate::a::E::*;\nfn f(e: E) -> i64 { match e { X => 1, Y => 2 } }",
+        "use crate::a::E;\nuse crate::a::E::*;\nconst X: E = E::Y;\nfn f(e: E) -> i64 { match e { X => 1, _ => 2 } }",
+        "use crate::a::E;\nuse crate::a::G::*;\nfn f(e: E) -> i64 { match e { X => 1, _ => 2 } }",
+        "use crate::a::G::*;\nfn f(n: i64) -> bool { use other::E::*; let x = X; x == X }",
+        "use crate::a::G::*;\nfn f(n: i64) -> bool { use other::X; let x = X; x == X }",
+    ] {
+        assert!(in_crate(&files(source), "f").is_err(), "{source}");
+    }
+}

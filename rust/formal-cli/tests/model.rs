@@ -90,6 +90,9 @@ mod printed;
 #[path = "../../../tests/fixtures/model/readings/code.rs"]
 mod readings;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/searches/code.rs"]
+mod searches;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/structures/code.rs"]
 mod structures;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -486,6 +489,53 @@ fn generic_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
+fn searches_run(function: &str, x: &Value) -> Option<Run> {
+    let kind = |held: searches::Kind| match held {
+        searches::Kind::Low => json!("Low"),
+        searches::Kind::High => json!("High"),
+        searches::Kind::Other(held) => json!({"Other": {"x0": held}}),
+    };
+    Some(match function {
+        "kind_of" => {
+            let n = fitted(x);
+            Box::new(move || {
+                let (low, high, held) = searches::kind_of(n);
+                json!([low, [high, kind(held)]])
+            })
+        }
+        "weighed" => {
+            let (n, m) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(searches::weighed(n, m)))
+        }
+        "searched_for" => {
+            let (items, n) = (numbers(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(searches::searched_for(&items, n)))
+        }
+        "divided_up" => {
+            let (items, size) = (octets(&x[0]), fitted(&x[1]));
+            Box::new(move || {
+                let (last, whole, rising) = searches::divided_up(&items, size);
+                json!([last, [whole, rising]])
+            })
+        }
+        "zeros" => {
+            let (n, m, w) = (fitted(&x[0]), fitted(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || {
+                let found = searches::zeros(n, m, w);
+                json!([found.0, [found.1, [found.2, found.3]]])
+            })
+        }
+        "both_ends" => {
+            let text = words(x).to_string();
+            Box::new(move || {
+                let (first, last, count) = searches::both_ends(&text);
+                json!([first, [last, count]])
+            })
+        }
+        _ => return None,
+    })
+}
+
 fn within(function: &str, x: &Value) -> Option<Value> {
     if let Some(run) = keyed_run(function, x)
         .or_else(|| again_run(function, x))
@@ -493,6 +543,7 @@ fn within(function: &str, x: &Value) -> Option<Value> {
         .or_else(|| wide_run(function, x))
         .or_else(|| traits_run(function, x))
         .or_else(|| generic_run(function, x))
+        .or_else(|| searches_run(function, x))
     {
         return Some(caught(catch_unwind(run)));
     }
@@ -848,7 +899,7 @@ macro_rules! folders {
 }
 
 folders!(
-    again, basics, bits, bounds, broad, changes, closures, errors, generic, inner, keyed, lists,
-    loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings, structures,
-    text, traits, wide
+    again, basics, bits, bounds, broad, changes, closures, errors, searches, generic, inner, keyed,
+    lists, loops, named, outcomes, passed, patterns, phrases, pointers, printed, readings,
+    structures, text, traits, wide
 );
