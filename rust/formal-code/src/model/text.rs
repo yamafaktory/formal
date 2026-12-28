@@ -281,7 +281,9 @@ impl<'t> Translator<'_, 't> {
             Type::Text(Units::Characters) if self.language.setting("size") == Some("bytes") => {
                 format!("(Int.ofNat (Lang.size {}))", value.text)
             }
-            Type::Text(_) => format!("(Int.ofNat (List.length {}))", value.text),
+            Type::Text(_) | Type::Set(..) | Type::Map(..) => {
+                format!("(Int.ofNat (List.length {}))", value.text)
+            }
             _ => {
                 let item = self.types.open();
                 self.same(node, &value.ty, &Type::List(Box::new(item)))?;
@@ -566,6 +568,11 @@ impl<'t> Translator<'_, 't> {
                     self.same(node, &value.ty, ty)?;
                 }
             }
+            for value in values {
+                if let Type::Set(key, _) | Type::Map(key, ..) = self.types.head(&value.ty) {
+                    self.key(node, &key)?;
+                }
+            }
             let (values, stopping) = self.filled_in(node, key, values, &takes, &closures)?;
             let ty = self.word(gives, &item).ok_or_else(|| self.unknown(node))?;
             let texts: Vec<String> = call
@@ -633,6 +640,10 @@ impl<'t> Translator<'_, 't> {
             "wrote" => wrote(),
             "item" => item[0].clone(),
             "other" => item[1].clone(),
+            "set" => Type::Set(Box::new(item[0].clone()), true),
+            "hashset" => Type::Set(Box::new(item[0].clone()), false),
+            "map" => Type::Map(Box::new(item[0].clone()), Box::new(item[1].clone()), true),
+            "hashmap" => Type::Map(Box::new(item[0].clone()), Box::new(item[1].clone()), false),
             "result" => Type::Result(Box::new(item[0].clone()), Box::new(item[1].clone())),
             "number" => self.types.number(),
             "amount" => {
@@ -662,9 +673,17 @@ impl<'t> Translator<'_, 't> {
 
     fn alike(&self, wanted: &Type, held: &Type) -> bool {
         match (wanted, self.types.head(held)) {
-            (Type::Open(_), _) | (_, Type::Open(_)) | (Type::Result(..), Type::Result(..)) => true,
+            (Type::Open(_), _)
+            | (_, Type::Open(_))
+            | (Type::Result(..), Type::Result(..))
+            | (Type::Set(..), Type::Set(..))
+            | (Type::Map(..), Type::Map(..)) => true,
             (Type::Option(wanted), Type::Option(held)) | (Type::List(wanted), Type::List(held)) => {
                 self.alike(wanted, &held)
+            }
+            (Type::Tuple(wanted), Type::Tuple(held)) => {
+                let mut pairs = wanted.iter().zip(&held);
+                wanted.len() == held.len() && pairs.all(|(wanted, held)| self.alike(wanted, held))
             }
             (wanted, held) => *wanted == held,
         }
@@ -676,6 +695,8 @@ impl<'t> Translator<'_, 't> {
             Type::Char => "char",
             Type::List(_) => "list",
             Type::Bool => "bool",
+            Type::Set(..) => "set",
+            Type::Map(..) => "map",
             Type::Option(_) if !self.pointers() => "option",
             Type::Result(..) => "result",
             Type::Int(name) => name,

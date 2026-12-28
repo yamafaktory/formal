@@ -534,3 +534,59 @@ def Lang.startsWhereOrStop (text : List Char) (f : Char → Option Bool) : Optio
   | c :: _ => f c
 
 def Lang.withHeld {α : Type} (xs : List α) (x : Option α) : List α := xs ++ x.toList
+
+def Lang.inOrder {α : Type} [Ord α] (xs : List α) : Bool :=
+  (xs.zip (xs.drop 1)).all fun (x, y) => compare x y == .lt
+
+def Lang.withItem {α : Type} [Ord α] : List α → α → List α
+  | [], x => [x]
+  | y :: rest, x => match compare x y with
+    | .lt => x :: y :: rest
+    | .eq => y :: rest
+    | .gt => y :: withItem rest x
+
+def Lang.withItems {α : Type} [Ord α] (xs ys : List α) : List α := ys.foldl withItem xs
+
+def Lang.setOf {α : Type} [Ord α] (xs : List α) : List α := withItems [] xs
+
+def Lang.lacksItem {α : Type} [BEq α] (xs : List α) (x : α) : Bool := !xs.contains x
+
+def Lang.withoutItem {α : Type} [BEq α] (xs : List α) (x : α) : List α :=
+  xs.filter fun y => !(y == x)
+
+def Lang.united {α : Type} [Ord α] (xs ys : List α) : List α := withItems xs ys
+
+def Lang.inBoth {α : Type} [BEq α] (xs ys : List α) : List α := xs.filter ys.contains
+
+def Lang.onlyFirst {α : Type} [BEq α] (xs ys : List α) : List α := xs.filter fun x => !ys.contains x
+
+def Lang.subset {α : Type} [BEq α] (xs ys : List α) : Bool := xs.all ys.contains
+
+def Lang.superset {α : Type} [BEq α] (xs ys : List α) : Bool := ys.all xs.contains
+
+def Lang.disjoint {α : Type} [BEq α] (xs ys : List α) : Bool := !xs.any ys.contains
+
+def Lang.withEntry {κ ν : Type} [Ord κ] : List (κ × ν) → κ → ν → List (κ × ν)
+  | [], k, v => [(k, v)]
+  | (l, w) :: rest, k, v => match compare k l with
+    | .lt => (k, v) :: (l, w) :: rest
+    | .eq => (l, v) :: rest
+    | .gt => (l, w) :: withEntry rest k v
+
+def Lang.mapOf {κ ν : Type} [Ord κ] (xs : List (κ × ν)) : List (κ × ν) :=
+  xs.foldl (fun held (k, v) => withEntry held k v) []
+
+def Lang.lookup {κ ν : Type} [BEq κ] (xs : List (κ × ν)) (k : κ) : Option ν := xs.lookup k
+
+def Lang.lookupFor {κ ν : Type} [BEq κ] (xs : List (κ × ν)) (k : κ) (_ : ν) : Option ν :=
+  xs.lookup k
+
+def Lang.withoutEntry {κ ν : Type} [BEq κ] (xs : List (κ × ν)) (k : κ) : List (κ × ν) :=
+  xs.filter fun (l, _) => !(l == k)
+
+def Lang.hasKey {κ ν : Type} [BEq κ] (xs : List (κ × ν)) (k : κ) : Bool :=
+  xs.any fun (l, _) => l == k
+
+def Lang.heldKeys {κ ν : Type} (xs : List (κ × ν)) : List κ := xs.map (·.1)
+
+def Lang.heldValues {κ ν : Type} (xs : List (κ × ν)) : List ν := xs.map (·.2)

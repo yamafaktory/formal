@@ -546,6 +546,7 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn items(&mut self, node: Node<'t>, form: &Form<'t>, list: &Value) -> Outcome<(String, Type)> {
+        let plain = list;
         if form.setting("over") == Some("index")
             && matches!(self.types.head(&list.ty), Type::Int(_) | Type::Open(_))
         {
@@ -560,7 +561,9 @@ impl<'s, 't> Translator<'s, 't> {
         if self.types.head(&list.ty) == Type::Text(Units::Bytes) && pairs {
             return Ok((format!("(Lang.runes {})", list.text), Type::Int("i32")));
         }
-        let list = self.letters(list).unwrap_or_else(|| list.clone());
+        let entries = self.in_turn(node, list)?;
+        let list = entries.or_else(|| self.letters(list));
+        let list = list.unwrap_or_else(|| plain.clone());
         let item = self.types.open();
         self.same(node, &list.ty, &Type::List(Box::new(item.clone())))?;
         let text = if pairs {

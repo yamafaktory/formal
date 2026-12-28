@@ -45,6 +45,10 @@
 (reference_type "&" @_seen type: (_) @group.value) @group
 (array_type element: (_) @list_type.item !length) @list_type
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#eq? @_name "Vec"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#eq? @_name "BTreeSet") (#set! order "kept"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#eq? @_name "HashSet"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#eq? @_name "BTreeMap") (#set! order "kept"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#eq? @_name "HashMap"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @boxed.item . ">" @_seen)) @boxed (#any-of? @_name "Box" "Rc" "Arc"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @result_type.item . "," . (_) @result_type.error . ">" @_seen)) @result_type (#eq? @_name "Result"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @option_type.item . ">" @_seen)) @option_type (#eq? @_name "Option"))
@@ -171,9 +175,7 @@
 ((array_expression !length) @list (#set! every "item"))
 (array_expression . "[" . (_) @list.item . ";" @_seen length: (_) @list.times) @list
 (closure_expression parameters: (_) @closure.parameters return_type: (_)? @closure.result body: (_) @closure.body) @closure
-((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (_) @_type) arguments: (_) @call.arguments) @call (#eq? @call.name "collect") (#match? @_type "^<Vec<"))
 (reference_pattern "&" @_seen (_) @group.value) @group
-((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (_) @_type) arguments: (_) @call.arguments) @call (#eq? @call.name "collect") (#eq? @_type "<String>") (#set! gives "text"))
 (while_expression condition: (_) @forever.condition body: (_) @forever.body) @forever
 (loop_expression body: (_) @forever.body) @forever
 (type_item (visibility_modifier)? @_seen name: (_) @shortened.name type_parameters: (type_parameters (type_parameter . name: (_) .)) @shortened.generic type: (_) @shortened.type) @shortened
@@ -182,3 +184,4 @@
 (abstract_type "impl" @_seen trait: (_) @stands.bound) @stands
 ([(trait_item name: (_) @unlike.name) (struct_item name: (_) @unlike.name) (enum_item name: (_) @unlike.name) (union_item name: (_) @unlike.name) (type_item name: (_) @unlike.name)] @unlike)
 (for_expression pattern: [(tuple_pattern) (reference_pattern) (tuple_struct_pattern) (struct_pattern)] @each.pattern value: (_) @each.value body: (_) @each.body) @each
+((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (type_arguments "<" @_seen . (_) @call.wanted . ">" @_seen)) arguments: (_) @call.arguments) @call (#eq? @call.name "collect"))

@@ -1147,7 +1147,7 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
             "match the types",
         ),
         (
-            "fn f(v: &[i64]) -> usize { v.iter().map(|n| *n).collect::<HashSet<_>>().len() }",
+            "fn f(v: &[i64]) -> usize { v.iter().map(|n| *n).collect::<BinaryHeap<_>>().len() }",
             "cannot translate",
         ),
         (
@@ -1526,6 +1526,70 @@ fn a_closure_with_a_name_keeps_what_it_held_when_it_was_written() {
         (
             "fn f(o: Option<i64>) -> Option<i64> { o.iter().map(|n| *n).next() }",
             "List.head?",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_set_or_a_map_is_read_only_in_an_order_that_the_code_fixes() {
+    let order = "changes from run to run";
+    for (source, why) in [
+        (
+            "fn f(s: &HashSet<i64>) -> Vec<i64> { s.iter().copied().collect() }",
+            order,
+        ),
+        (
+            "fn f(s: &HashMap<i64, i64>) -> i64 { let mut a = 0; for (k, v) in s { a = k - v; } a }",
+            order,
+        ),
+        (
+            "fn f(s: &HashMap<i64, i64>) -> Vec<i64> { s.keys().copied().collect() }",
+            order,
+        ),
+        (
+            "fn f(s: &HashSet<i64>, t: &HashSet<i64>) -> Vec<i64> { s.union(t).copied().collect() }",
+            order,
+        ),
+        (
+            "#[derive(PartialEq, Eq, PartialOrd, Ord)]\nstruct S { n: i64 }\nfn f(s: &BTreeSet<S>) -> usize { s.len() }",
+            "order of the keys",
+        ),
+        (
+            "struct HashMap<K, V> { k: K, v: V }\nfn f(s: &HashMap<i64, i64>) -> usize { s.len() }",
+            "meaning of its own",
+        ),
+        (
+            "use other::HashMap;\nfn f(s: &HashMap<i64, i64>) -> usize { s.len() }",
+            "meaning of its own",
+        ),
+        (
+            "fn f(s: &BTreeSet<usize>) -> Option<&usize> { s.get(&3) }",
+            "set.get",
+        ),
+        (
+            "fn f(s: &BTreeMap<i64, i64>) -> usize { s.range(1..3).count() }",
+            "map.range",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        (
+            "fn f(v: &[i64]) -> usize { v.iter().map(|n| *n).collect::<HashSet<_>>().len() }",
+            "Lang.setOf",
+        ),
+        (
+            "fn f(s: &BTreeSet<i64>) -> usize { s.len() }",
+            "(Lang.inOrder input)",
+        ),
+        (
+            "fn f(s: &BTreeMap<i64, i64>) -> i64 { s[&3] }",
+            "← (Lang.lookup s 3)",
         ),
     ] {
         let written = model("a.rs", source, "f", None);

@@ -260,6 +260,11 @@ impl<'t> Translator<'_, 't> {
                 let values = self.values(&[part("value")?, part("at")?])?;
                 let item = self.types.open();
                 let head = self.types.head(&values[0].ty);
+                if let Type::Map(key, held, _) = head {
+                    self.same(node, &values[1].ty, &key)?;
+                    let found = format!("(Lang.lookup {} {})", values[0].text, values[1].text);
+                    return Ok(self.bind(&found, *held));
+                }
                 match head {
                     Type::Text(Units::Bytes) => self.same(node, &item, &Type::Int("u8"))?,
                     Type::Text(Units::Characters) => {}
@@ -658,22 +663,7 @@ impl<'t> Translator<'_, 't> {
             self.fresh = fresh;
             return Ok(None);
         };
-        let mut kind = kind;
-        let mut value = value;
-        let known = |own: &Self, key: &str| {
-            own.knows(key) || own.syntax.language.changing.contains_key(key)
-        };
-        if kind == "option"
-            && !known(self, &format!("option.{name}"))
-            && self.knows(&format!("list.{name}"))
-            && let Type::Option(item) = self.types.head(&value.ty)
-        {
-            kind = "list";
-            value = Value {
-                text: format!("(Option.toList {})", value.text),
-                ty: Type::List(item),
-            };
-        }
+        let (kind, value) = self.adapted(node, receiver, name, kind, value)?;
         let key = format!("{kind}.{name}");
         if self.is_changing(form) && self.syntax.language.changing.contains_key(&key) {
             self.frame.lines.truncate(lines);
@@ -712,7 +702,13 @@ impl<'t> Translator<'_, 't> {
             values.reverse();
             values.push(value);
         }
-        self.library(node, &key, &values, arguments)
+        let answer = self.library(node, &key, &values, arguments)?;
+        if let Some(answer) = &answer
+            && matches!(self.types.head(&answer.ty), Type::List(_))
+        {
+            self.in_turn(node, &values[0])?;
+        }
+        Ok(answer)
     }
 
     fn knows(&self, key: &str) -> bool {
@@ -812,10 +808,10 @@ impl<'t> Translator<'_, 't> {
             return self.run_closure(node, at, &arguments);
         }
         if let Some(value) = self.called(node, form, name, &arguments)? {
-            if form.setting("gives") != Some("text") {
+            let Some(wanted) = form.part("wanted") else {
                 return Ok(value);
-            }
-            let ty = Type::Text(self.units());
+            };
+            let ty = self.ty(wanted)?;
             let value = self.coerced(value, &ty);
             self.same(node, &value.ty, &ty)?;
             return Ok(value);

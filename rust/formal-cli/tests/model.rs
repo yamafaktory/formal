@@ -54,6 +54,9 @@ mod closures;
 #[path = "../../../tests/fixtures/model/inner/code.rs"]
 mod inner;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/keyed/code.rs"]
+mod keyed;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/lists/code.rs"]
 mod lists;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -248,8 +251,57 @@ fn four(value: &Value) -> [u8; 4] {
     octets(value).try_into().expect("four bytes")
 }
 
+type Run = Box<dyn FnOnce() -> Value + std::panic::UnwindSafe>;
+
+fn keyed_run(function: &str, x: &Value) -> Option<Run> {
+    Some(match function {
+        "climbed" => {
+            let n = whole(x);
+            Box::new(move || json!(inner::climbed(n)))
+        }
+        "level" => {
+            let n = whole(x);
+            Box::new(move || json!(inner::level(n)))
+        }
+        "repeated" => {
+            let xs = numbers(x);
+            Box::new(move || json!(keyed::repeated(&xs)))
+        }
+        "merged" => {
+            let (left, xs) = (numbers(&x[0]).into_iter().collect(), numbers(&x[1]));
+            Box::new(move || json!(keyed::merged(&left, &xs)))
+        }
+        "renamed" => {
+            let held = x[0].as_array().expect("a list").iter();
+            let held = held.map(|pair| (words(&pair[0]).to_string(), whole(&pair[1])));
+            let held = held.collect();
+            let (name, n) = (words(&x[1][0]).to_string(), whole(&x[1][1]));
+            Box::new(move || {
+                let made = keyed::renamed(&held, &name, n);
+                json!(made.into_iter().collect::<Vec<_>>())
+            })
+        }
+        "priced" => {
+            let held = x.as_array().expect("a list").iter();
+            let held: Vec<String> = held.map(|name| words(name).to_string()).collect();
+            Box::new(move || {
+                let held: Vec<&str> = held.iter().map(String::as_str).collect();
+                json!(keyed::priced(&held))
+            })
+        }
+        "letters" if x.is_string() => {
+            let text = words(x).to_string();
+            Box::new(move || json!(keyed::letters(&text)))
+        }
+        _ => return None,
+    })
+}
+
 fn within(function: &str, x: &Value) -> Option<Value> {
-    let run: Box<dyn FnOnce() -> Value + std::panic::UnwindSafe> = match function {
+    if let Some(run) = keyed_run(function, x) {
+        return Some(caught(catch_unwind(run)));
+    }
+    let run: Run = match function {
         "weighed" => {
             let bits = four(x);
             Box::new(move || json!(bounds::weighed(bits)))
@@ -298,14 +350,6 @@ fn within(function: &str, x: &Value) -> Option<Value> {
         "ends" => {
             let xs = numbers(x);
             Box::new(move || json!([printed::ends(&xs)]))
-        }
-        "climbed" => {
-            let n = whole(x);
-            Box::new(move || json!(inner::climbed(n)))
-        }
-        "level" => {
-            let n = whole(x);
-            Box::new(move || json!(inner::level(n)))
         }
         "port" => {
             let text = words(x).to_string();
@@ -609,6 +653,6 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, bounds, changes, closures, errors, inner, lists, loops, named, patterns, phrases,
-    outcomes, passed, pointers, printed, readings, structures, text
+    basics, bits, bounds, changes, closures, errors, inner, keyed, lists, loops, named, patterns,
+    phrases, outcomes, passed, pointers, printed, readings, structures, text
 );

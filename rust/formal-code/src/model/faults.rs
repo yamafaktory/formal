@@ -58,6 +58,12 @@ impl<'t> Translator<'_, 't> {
                 ty: wanted.clone(),
             };
         }
+        if let (Type::List(_), Type::Set(..) | Type::Map(..)) =
+            (self.types.head(&value.ty), self.types.head(wanted))
+        {
+            let held = self.gathered(self.syntax.root, value.clone(), wanted);
+            return held.unwrap_or(value);
+        }
         if self.checked() && self.types.head(wanted) == Type::Text(Units::Characters) {
             let item = match self.types.head(&value.ty) {
                 Type::List(item) => self.types.head(&item),

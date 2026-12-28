@@ -427,3 +427,23 @@ function = "paired"
 [[case]]
 file = "passed/code.rs"
 function = "parted"
+
+[[case]]
+file = "keyed/code.rs"
+function = "repeated"
+
+[[case]]
+file = "keyed/code.rs"
+function = "merged"
+
+[[case]]
+file = "keyed/code.rs"
+function = "renamed"
+
+[[case]]
+file = "keyed/code.rs"
+function = "priced"
+
+[[case]]
+file = "keyed/code.rs"
+function = "letters"

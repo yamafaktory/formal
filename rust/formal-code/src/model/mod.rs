@@ -22,6 +22,7 @@ mod lean;
 mod lent;
 mod lists;
 mod loops;
+mod maps;
 mod modules;
 mod names;
 mod package;

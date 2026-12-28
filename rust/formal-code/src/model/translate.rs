@@ -241,6 +241,9 @@ impl<'s, 't> Translator<'s, 't> {
         if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == own) {
             return Ok(ty.clone());
         }
+        if own == "_" {
+            return Ok(self.types.open());
+        }
         let myself = self.language.setting("self").unwrap_or_default();
         if let Some(name) = own
             .strip_prefix(myself)
@@ -283,6 +286,7 @@ impl<'s, 't> Translator<'s, 't> {
                 let bound = form.part("bound").ok_or_else(|| self.unknown(node))?;
                 return self.stand_in(node, self.syntax.text(bound));
             }
+            "set_type" | "map_type" => return self.keyed_type(node, form),
             "applied" => return self.applied_type(node, form),
             "boxed" => return self.ty(item.ok_or_else(|| self.unknown(node))?),
             "list_type" => Type::List(Box::new(self.ty(item.ok_or_else(|| self.unknown(node))?)?)),

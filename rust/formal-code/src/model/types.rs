@@ -31,6 +31,8 @@ pub(super) enum Type {
     Result(Box<Type>, Box<Type>),
     List(Box<Type>),
     Array(Box<Type>, usize),
+    Set(Box<Type>, bool),
+    Map(Box<Type>, Box<Type>, bool),
     Tuple(Vec<Type>),
     Shape(Rc<Shape>),
     Named(Rc<str>, Box<Type>),
@@ -148,7 +150,10 @@ impl Types {
             (Type::Option(a), Type::Option(b)) | (Type::List(a), Type::List(b)) => {
                 self.unify(&a, &b)
             }
-            (Type::Result(a, c), Type::Result(b, d)) => self.unify(&a, &b) && self.unify(&c, &d),
+            (Type::Result(a, c), Type::Result(b, d)) | (Type::Map(a, c, _), Type::Map(b, d, _)) => {
+                self.unify(&a, &b) && self.unify(&c, &d)
+            }
+            (Type::Set(a, _), Type::Set(b, _)) => self.unify(&a, &b),
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| self.unify(a, b))
             }
@@ -172,6 +177,8 @@ impl Types {
             Type::Result(good, bad) => Type::Result(inside(good)?, inside(bad)?),
             Type::List(inner) => Type::List(inside(inner)?),
             Type::Array(inner, size) => Type::Array(inside(inner)?, *size),
+            Type::Set(inner, order) => Type::Set(inside(inner)?, *order),
+            Type::Map(key, held, order) => Type::Map(inside(key)?, inside(held)?, *order),
             Type::Named(name, inner) => Type::Named(Rc::clone(name), inside(inner)?),
             Type::Tuple(parts) => Type::Tuple(
                 parts
@@ -197,7 +204,10 @@ impl Type {
             }
             Self::Option(inner) => format!("(Option {})", inner.lean()),
             Self::Result(good, bad) => format!("(Lang.Result {} {})", good.lean(), bad.lean()),
-            Self::List(inner) | Self::Array(inner, _) => format!("(List {})", inner.lean()),
+            Self::List(inner) | Self::Array(inner, _) | Self::Set(inner, _) => {
+                format!("(List {})", inner.lean())
+            }
+            Self::Map(key, held, _) => format!("(List ({} × {}))", key.lean(), held.lean()),
             Self::Tuple(parts) => {
                 let parts: Vec<String> = parts.iter().map(Self::lean).collect();
                 format!("({})", parts.join(" × "))
@@ -227,6 +237,21 @@ impl Type {
                     None => length,
                 })
             }
+            Self::Set(inner, _) => {
+                let order = format!("(Lang.inOrder {value})");
+                Some(match Self::List(inner.clone()).fits(value, depth) {
+                    Some(inner) => format!("{order} && {inner}"),
+                    None => order,
+                })
+            }
+            Self::Map(key, held, _) => {
+                let order = format!("(Lang.inOrder ({value}.map (·.1)))");
+                let pair = Self::Tuple(vec![(**key).clone(), (**held).clone()]);
+                Some(match Self::List(Box::new(pair)).fits(value, depth) {
+                    Some(inner) => format!("{order} && {inner}"),
+                    None => order,
+                })
+            }
             Self::Result(good, bad) => {
                 let item = format!("x{depth}");
                 let parts: Vec<String> = [("good", good), ("bad", bad)]
@@ -253,9 +278,17 @@ impl Type {
         }
     }
 
+    pub(super) fn ordered(&self) -> bool {
+        match self {
+            Self::Int(_) | Self::Bool | Self::Char | Self::Text(Units::Characters) => true,
+            Self::List(inner) => inner.ordered(),
+            _ => false,
+        }
+    }
+
     pub(super) fn sized(&self) -> bool {
         match self {
-            Self::Array(..) => true,
+            Self::Array(..) | Self::Set(..) | Self::Map(..) => true,
             Self::Option(inner) | Self::List(inner) | Self::Named(_, inner) => inner.sized(),
             Self::Result(good, bad) => good.sized() || bad.sized(),
             Self::Tuple(parts) => parts.iter().any(Self::sized),
@@ -281,8 +314,9 @@ impl Type {
             Self::Option(inner)
             | Self::List(inner)
             | Self::Array(inner, _)
+            | Self::Set(inner, _)
             | Self::Named(_, inner) => inner.equal(),
-            Self::Result(good, bad) => good.equal() && bad.equal(),
+            Self::Result(good, bad) | Self::Map(good, bad, _) => good.equal() && bad.equal(),
             Self::Tuple(parts) => parts.iter().all(Self::equal),
             Self::Shape(shape) => {
                 shape.equal
@@ -302,8 +336,11 @@ impl Type {
             Self::Option(inner)
             | Self::List(inner)
             | Self::Array(inner, _)
+            | Self::Set(inner, _)
             | Self::Named(_, inner) => inner.hidden(),
-            Self::Result(good, bad) => good.hidden().or_else(|| bad.hidden()),
+            Self::Result(good, bad) | Self::Map(good, bad, _) => {
+                good.hidden().or_else(|| bad.hidden())
+            }
             Self::Tuple(parts) => parts.iter().find_map(Self::hidden),
             Self::Shape(shape) => shape.hidden.first().map(String::as_str).or_else(|| {
                 let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
@@ -318,7 +355,7 @@ impl Type {
             Self::Int(_) => "0".to_string(),
             Self::Bool => "false".to_string(),
             Self::Named(_, inner) => return inner.zero(),
-            Self::List(_) | Self::Text(_) => "[]".to_string(),
+            Self::List(_) | Self::Text(_) | Self::Set(..) | Self::Map(..) => "[]".to_string(),
             Self::Option(_) => "none".to_string(),
             Self::Shape(shape) if shape.record => {
                 let fields: Option<Vec<String>> =
@@ -336,10 +373,11 @@ impl Type {
             Self::Option(inner)
             | Self::List(inner)
             | Self::Array(inner, _)
+            | Self::Set(inner, _)
             | Self::Named(_, inner) => {
                 inner.widths(found);
             }
-            Self::Result(good, bad) => {
+            Self::Result(good, bad) | Self::Map(good, bad, _) => {
                 good.widths(found);
                 bad.widths(found);
             }
@@ -369,6 +407,15 @@ impl Type {
             }
             Self::Result(good, _) => format!("(Lang.Result.ok {})", good.sample(number, text)),
             Self::List(inner) => format!("[{}]", inner.sample(number, text)),
+            Self::Set(inner, _) => {
+                let parts = [0, number].map(|number| inner.sample(number, text));
+                format!("(Lang.setOf [{}])", parts.join(", "))
+            }
+            Self::Map(key, held, _) => {
+                let part =
+                    |at| format!("({}, {})", key.sample(at, text), held.sample(number, text));
+                format!("(Lang.mapOf [{}, {}])", part(0), part(number))
+            }
             Self::Array(inner, size) if *size > 64 => {
                 format!("(List.replicate {size} {})", inner.sample(number, text))
             }
