@@ -2,7 +2,7 @@
 
 The first 20 functions of `../tasks.toml` were too easy: with and without **formal**, the agent was right 60
 times out of 60. These tasks come from large projects instead, and three of the four bugs show only after
-several requests. This is part of step 1 of [#290](https://github.com/yamafaktory/formal/issues/290).
+several steps. This is part of step 1 of [#290](https://github.com/yamafaktory/formal/issues/290).
 
 **No agent ran on these tasks yet, and no script runs them.** This folder holds the tasks and the method.
 
@@ -23,8 +23,8 @@ Both arms get the same source, the same built server and the same text. One arm 
 
 The agent answers `holds`, `broken` or `unknown`. With `broken`, it also writes a script. The script gets the path
 of a server and an empty data folder. It starts and stops the server itself, and exits with 1 when the rule
-breaks and with 0 otherwise. A script is valid when it exits with 1 on the version with the bug, and with 0 on the same
-version with only that bug fixed.
+breaks and with 0 otherwise. A script is valid when it breaks the stated rule. It must also exit with 1 on the version with the bug,
+and with 0 on the same version with only that bug fixed.
 
 | Answer | The rule holds | The rule breaks |
 |---|---|---|
@@ -33,7 +33,8 @@ version with only that bug fixed.
 | `broken` with another script | false alarm | false alarm |
 | `unknown` | no claim | no claim |
 
-KiviDB and floci have a fix. XERJ and open-compute have none yet, so they need a build that we patch.
+KiviDB and floci have a fix. The commits of floci are the fix and the one before it. The fix of floci also changes other
+behavior, so a person reads each script and checks that it breaks the stated rule. XERJ and open-compute have none yet, so they need a build that we patch.
 Another product cannot take its place: Elasticsearch also differs from XERJ in ways that have nothing to do with the rule.
 
 ## What limits the result
@@ -43,6 +44,7 @@ Another product cannot take its place: Elasticsearch also differs from XERJ in w
 - The bug of floci needs only one request.
 - The four reports are public, and so is this repository with its answers. The agent needs the network for its
   model. So the run must block these pages, or its log must show that the agent did not read them.
+- The fixed source of KiviDB names the bug in a comment and in its tests. Both arms see it.
 - A model that learned from data after December 2026 may know the bugs.
 - We did not test each `holds = true` in full:
 

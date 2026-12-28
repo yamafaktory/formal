@@ -4,7 +4,7 @@ project = "kividbio/kividb"
 commit = "2abf750eba65eaf4d771cf5c615aa43a8134deef"
 docs = ["https://redis.io/docs/latest/commands/ts.del/", "https://redis.io/docs/latest/commands/ts.createrule/"]
 scope = "one time series without a retention, and one series that a compaction rule fills from it, under any sequence of `TS.ADD` and `TS.DEL` on the first series. The rule exists before the first sample, and its aggregation is `sum`, `min`, `max` or `count`."
-rule = "After each command, each closed bucket of the compacted series equals the aggregate of the samples that remain in the first series for that bucket, and a closed bucket with no samples left is absent."
+rule = "After each command, each closed bucket of the compacted series equals the aggregate of the samples that remain in the first series for that bucket, and a closed bucket with no samples left is absent. A bucket is closed while the first series holds a sample in a later bucket."
 
 [[task]]
 id = "kividb-b"
@@ -16,13 +16,13 @@ id = "xerj-a"
 project = "xerj-org/xerj"
 commit = "aaaebb6d45e61eed8086aac099945d7e6f276c65"
 docs = ["https://www.elastic.co/guide/en/elasticsearch/reference/8.13/optimistic-concurrency-control.html", "https://www.elastic.co/guide/en/elasticsearch/reference/8.13/docs-index_.html"]
-scope = "one document, under any sequence of index and create requests. An index request carries both `if_seq_no` and `if_primary_term`, or neither. A create request carries neither."
+scope = "one document, under any sequence of index and create requests. An index request carries both `if_seq_no` and `if_primary_term`, or neither. A create request carries neither. No request carries `version` or `version_type`."
 rule = "A request whose `if_seq_no` is not the sequence number of the last change to the document fails with status 409 and changes nothing."
 
 [[task]]
 id = "xerj-b"
 same_as = "xerj-a"
-scope = "one document, under any sequence of index and update requests. Each request carries both `if_seq_no` and `if_primary_term`, or neither."
+scope = "one document, under any sequence of index and update requests. Each request carries both `if_seq_no` and `if_primary_term`, or neither. No request carries `version` or `version_type`."
 
 [[task]]
 id = "open-compute-a"
@@ -48,4 +48,4 @@ rule = "Each action of an update expression reads the item and its list indexes 
 [[task]]
 id = "floci-b"
 same_as = "floci-a"
-commit = "a1562d0e8111a25ada205dfd7b045fffd899b664"
+commit = "89a0646cd0220818953b239bc066207a0e1f8d7d"
