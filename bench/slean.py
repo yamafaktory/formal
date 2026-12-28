@@ -14,7 +14,8 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+import bench
+
 MACHINES = "tests/fixtures/machines"
 CASES = {
     "cold": (0, ["lean", "{work}/Cold.lean"]),
@@ -49,30 +50,22 @@ def prepare(name, toolchain, args, work):
     shutil.copy(args.lean / "bin" / "con-ron", work / "toolchain" / "bin")
     for file in ("lakefile.toml", "lake-manifest.json", "lean-toolchain", "Warmup.lean"):
         shutil.copy(args.project / file, project)
-    command = ["bwrap", "--die-with-parent", "--new-session", "--unshare-all", "--clearenv"]
-    command += ["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc"]
-    for link in ("bin", "lib", "lib64"):
-        command += ["--symlink", f"usr/{link}", f"/{link}"]
-    command += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
-    for path in (ROOT, args.formal):
-        command += ["--ro-bind", path, path]
     packages = project / ".lake/packages"
-    command += ["--bind", work, work, "--ro-bind", args.project / ".lake/packages", packages]
+    binds = [("--ro-bind", path, path) for path in (bench.ROOT, args.formal)]
+    binds += [("--bind", work, work), ("--ro-bind", args.project / ".lake/packages", packages)]
     if name == "slean":
         repl = packages / "REPL/.lake/build/bin/repl"
-        command += ["--ro-bind", toolchain / "bin/lean", repl]
+        binds.append(("--ro-bind", toolchain / "bin/lean", repl))
     environment = {
-        "HOME": work,
-        "ELAN_HOME": work / "toolchain",
+        "HOME": str(work),
+        "ELAN_HOME": str(work / "toolchain"),
         "PATH": f"{work}/toolchain/bin:/usr/bin",
         "SLEAN_CDN": "0",
         "FORMAL_SANDBOX": "off",
-        "LEAN_PROJECT_DIR": project,
+        "LEAN_PROJECT_DIR": str(project),
         "FORMAL_LANES": args.lanes,
     }
-    for key, value in environment.items():
-        command += ["--setenv", key, value]
-    return [str(part) for part in [*command, "--chdir", ROOT]]
+    return [*bench.confined(environment, binds), "--unshare-all", "--chdir", str(bench.ROOT)]
 
 
 def run(case, sandbox, args, work):
@@ -131,7 +124,7 @@ def arguments():
     parser.add_argument("--formal", type=Path, required=True)
     parser.add_argument("--lean", type=Path, required=True, help="the folder of Lean's toolchain")
     parser.add_argument("--slean", type=Path, required=True, help="the unpacked slean release")
-    parser.add_argument("--project", type=Path, default=ROOT / "lean_project")
+    parser.add_argument("--project", type=Path, default=bench.ROOT / "lean_project")
     parser.add_argument("--only", action="append", choices=CASES)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--lanes", default="4")

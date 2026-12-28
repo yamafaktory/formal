@@ -1,10 +1,10 @@
 # formal on slean
 
 [slean](https://github.com/vjeux/slean) is a Lean toolchain written in Rust. Issues #231 and #294 ask whether
-it makes **formal** faster. `slean.py` measures that, and this page holds the result.
+it makes **formal** faster. `slean.py` measures that. This page holds the result.
 
-**slean gives the verdicts that Lean gives. It is faster in seven of nine cases, and slower on a cold start and on one small theorem
-that imports Mathlib. A `formal check` on it needs 2.4 to 4.4 times the memory.** **formal** does not use it.
+**slean gives the verdicts that Lean gives. It is clearly faster in five of nine cases, about equal in two, and slower on a
+cold start and on one small theorem that imports Mathlib. A `formal check` on it needs 2.4 to 4.4 times the memory.** **formal** does not use it.
 
 ## Setup
 
@@ -13,7 +13,8 @@ that imports Mathlib. A `formal check` on it needs 2.4 to 4.4 times the memory.*
 - Both run in the same bubblewrap sandbox, without network, with an empty cache and four lanes.
 - Each case runs three times on each, in turn. The table gives the median time and the median of the peak memory. The hash table and
   etcd's Raft without its proof ran once on each.
-- The peak is that of the whole control group, without swap.
+- The peak is that of the whole control group, without swap. It leaves out mapped files that were already in the page cache. Mathlib's
+  `.olean` files are one example.
 - `SLEAN_CDN=0` turns off slean's prebuilt packs of Mathlib, as issue #231 asks. The Mathlib cases could be faster with them.
 
 ## Time and memory
@@ -38,6 +39,7 @@ Each older version ran on the same laptop: slean 1.23.0 the day before with **fo
   on slean. That is `lean` itself, without `lake`, in the median of three runs. The very first import takes slean 4.8 s.
 - **The memory adds up over processes.** Four imports of Mathlib at once peak at 1.4 GB on Lean and 4.3 GB on slean, and **formal**
   keeps several Lean processes open.
+- A separate script measured the two imports above. `slean.py` does not hold these cases.
 - We gave the numbers of slean 1.23.0 to the author of slean in
   [vjeux/slean#50](https://github.com/vjeux/slean/issues/50#issuecomment-8123472067).
 
@@ -66,7 +68,7 @@ not measure that split. In every run above, slean does both checks. The split ne
 
 - two toolchains in **formal**, and a cache that keeps their answers apart
 - a `repl` of slean's own, because the one that Lean compiles does not run on it
-- a rule that says when to use it, because a spec that imports Mathlib gains nothing
+- a rule that says when to use it, because a spec that imports Mathlib gains little
 
 The machines in core Lean are the case for it. The memory is the case against it.
 

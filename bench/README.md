@@ -318,5 +318,5 @@ uv run bench/proofs.py --jobs 3
 ## The script's own tests
 
 ```sh
-uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py bench/test_proofs.py
+uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_slean.py bench/test_translate.py bench/test_proofs.py
 ```
