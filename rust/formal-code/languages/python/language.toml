@@ -1,3 +1,5 @@
+releases = "endoflife.date/python"
+checked = "3.14"
 versions = ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
 words = ["_", "and", "break", "continue", "def", "elif", "else", "for", "if", "in", "not", "or", "pass", "raise", "return"]
 outside = ["__future__", "aliased_import", "comment", "dotted_name", "from", "future_import_statement", "import", "import_from_statement", "import_prefix", "import_statement", "line_continuation", "parameters", "relative_import", "string_content", "string_end", "string_start", "wildcard_import"]

@@ -31,6 +31,8 @@ pub(super) const FILES: [Files; 3] = [files!("go"), files!("python"), files!("ru
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Language {
+    releases: Option<String>,
+    checked: String,
     pub(super) versions: Vec<String>,
     pub(super) words: Vec<String>,
     outside: Vec<String>,
@@ -103,46 +105,59 @@ mod tests {
 
     #[test]
     fn each_word_and_each_construct_is_translated_or_refused_with_a_reason() {
+        let unsorted: Vec<String> = FILES.iter().filter_map(unsorted).collect();
+        assert!(unsorted.is_empty(), "{}", unsorted.join("\n"));
+    }
+
+    #[test]
+    fn each_language_names_the_newest_release_that_someone_checked() {
         for files in &FILES {
-            let grammar = GRAMMARS
-                .iter()
-                .position(|grammar| grammar.name == files.name)
-                .expect("a grammar for each folder");
-            let language = &load(grammar).expect("the files of the folder").language;
-            let mut mapped: BTreeSet<&str> = files
-                .syntax
-                .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
-                .collect();
-            mapped.extend(language.words.iter().map(String::as_str));
-            let refused: BTreeSet<&str> = language
+            let language: Language = toml::from_str(files.language).expect("a language file");
+            let source = language.releases.as_deref().unwrap_or("endoflife.date/");
+            assert!(
+                source.starts_with("endoflife.date/") || source.starts_with("github.com/"),
+                "{}: {source}",
+                files.name
+            );
+            assert!(!language.checked.is_empty() && !language.versions.is_empty());
+        }
+    }
+
+    fn unsorted(files: &Files) -> Option<String> {
+        let grammar = GRAMMARS
+            .iter()
+            .position(|grammar| grammar.name == files.name)
+            .expect("a grammar for each folder");
+        let language = &load(grammar).expect("the files of the folder").language;
+        let mut sorted: BTreeSet<&str> = files
+            .syntax
+            .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
+            .collect();
+        let listed = || {
+            language
                 .refused
                 .values()
                 .flatten()
                 .chain(&language.outside)
                 .chain(&language.later)
                 .map(String::as_str)
-                .collect();
-            let (named, words) = kinds(grammar);
-            let every: BTreeSet<&str> = named.union(&words).copied().collect();
-            let missing: Vec<&&str> = every
-                .iter()
-                .filter(|kind| !mapped.contains(**kind) && !refused.contains(**kind))
-                .collect();
-            let unknown: Vec<&&str> = refused
-                .iter()
-                .filter(|kind| !every.contains(**kind))
-                .collect();
-            assert!(
-                missing.is_empty() && unknown.is_empty(),
+        };
+        sorted.extend(language.words.iter().map(String::as_str).chain(listed()));
+        let (named, words) = kinds(grammar);
+        let every: BTreeSet<&str> = named.union(&words).copied().collect();
+        println!(
+            "{}: {} of {} kinds and words left for later",
+            files.name,
+            language.later.len(),
+            every.len()
+        );
+        let missing: Vec<&str> = every.difference(&sorted).copied().collect();
+        let unknown: Vec<&str> = listed().filter(|kind| !every.contains(kind)).collect();
+        (!missing.is_empty() || !unknown.is_empty()).then(|| {
+            format!(
                 "{}: sort {missing:?} in syntax.scm or language.toml, and drop {unknown:?}",
                 files.name
-            );
-            println!(
-                "{}: {} of {} kinds and words left for later",
-                files.name,
-                language.later.len(),
-                every.len()
-            );
-        }
+            )
+        })
     }
 }

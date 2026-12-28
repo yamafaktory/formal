@@ -1,3 +1,5 @@
+releases = "endoflife.date/rust"
+checked = "1.90"
 versions = ["2015", "2018", "2021", "2024"]
 words = ["_", "break", "const", "continue", "else", "false", "fn", "for", "if", "in", "let", "mut", "pub", "return", "static", "true"]
 outside = ["as", "attribute", "attribute_item", "block_comment", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "mod", "mod_item", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use", "use_as_clause", "use_declaration", "use_list", "use_wildcard", "visibility_modifier"]
