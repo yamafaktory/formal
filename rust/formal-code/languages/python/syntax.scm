@@ -33,7 +33,7 @@
 (raise_statement (_)* @_seen) @stop
 
 (parenthesized_expression (_) @group.value) @group
-(unary_operator operator: "-" argument: (_) @negate.value) @negate
+(unary_operator operator: "-" @_seen argument: (_) @negate.value) @negate
 (not_operator argument: (_) @not.value) @not
 (binary_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (boolean_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
@@ -48,3 +48,18 @@
 ((call function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "min") (#set! operator "min"))
 ((call function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "max") (#set! operator "max"))
 (call function: (identifier) @call.name arguments: (_) @call.arguments) @call
+
+((match_statement subject: (_) @match.value body: (block alternative: (case_clause)+ @match.arm)) @match (#set! since "3.10"))
+(case_clause . (case_pattern) @arm.pattern . guard: (if_clause (_) @arm.guard)? consequence: (_) @arm.then) @arm
+(case_pattern . "_" .) @any
+(case_pattern . "-" @_seen . (_) @negate.value .) @negate
+(case_pattern . (_) @group.value .) @group
+(dotted_name . (identifier) @bind.name .) @bind
+(union_pattern (_) @either.item ("|" @_seen (_) @either.item)+) @either
+(tuple_pattern (_) @tuple.item ("," (_) @tuple.item)+) @tuple
+(list_pattern (case_pattern) @tuple.item ("," (case_pattern) @tuple.item)+) @tuple
+(pattern_list (_) @tuple.item ("," (_) @tuple.item)+) @tuple
+(expression_list (_) @tuple.item ("," (_) @tuple.item)+) @tuple
+(tuple (_) @tuple.item ("," (_) @tuple.item)+) @tuple
+(assignment left: [(pattern_list) (tuple_pattern)] @assign.pattern right: (_) @assign.value) @assign
+((type (generic_type (identifier) @_name (type_parameter (_) @tuple_type.item ("," (_) @tuple_type.item)+))) @tuple_type (#any-of? @_name "tuple" "Tuple"))

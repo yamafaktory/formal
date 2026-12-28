@@ -1,5 +1,5 @@
 ((source_file) @language
-  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit")
+  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered")
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
@@ -14,12 +14,11 @@
 
 ((primitive_type) @type (#any-of? @type "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "bool"))
 ((unit_type) @type (#set! is "unit"))
-(reference_type !type . "&") @unknown
 (reference_type (mutable_specifier)) @unknown
-(reference_type type: (_) @group.value) @group
+(reference_type "&" @_seen type: (_) @group.value) @group
 (array_type element: (_) @list_type.item !length) @list_type
-((generic_type type: (_) @_name type_arguments: (type_arguments . (_) @list_type.item .)) @list_type (#eq? @_name "Vec"))
-((generic_type type: (_) @_name type_arguments: (type_arguments . (_) @option_type.item .)) @option_type (#eq? @_name "Option"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#eq? @_name "Vec"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @option_type.item . ">" @_seen)) @option_type (#eq? @_name "Option"))
 
 (expression_statement (_) @discard.value ";") @discard
 (expression_statement (_) @group.value) @group
@@ -28,26 +27,28 @@
 (let_declaration (mutable_specifier)? @_seen pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
 (assignment_expression left: (identifier) @assign.name right: (_) @assign.value) @assign
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
+(unit_expression) @skip
 (if_expression condition: (_) @if.condition consequence: (_) @if.then alternative: (else_clause (_) @if.else)? ) @if
 (return_expression (_)? @return.value) @return
 (for_expression pattern: (identifier) @each.name value: (_) @each.value body: (_) @each.body) @each
-(for_expression pattern: (reference_pattern (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
-(range_expression . (_) @range.from ".." . (_) @range.to .) @range
+(for_expression pattern: (reference_pattern "&" @_seen (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
+(range_expression . (_) @range.from . ".." @_seen . (_) @range.to .) @range
 (break_expression . "break" .) @break
 (continue_expression . "continue" .) @continue
-((macro_invocation macro: (_) @_name (token_tree) @_seen) @stop (#any-of? @_name "panic" "unreachable" "unimplemented" "todo"))
+((macro_invocation macro: (_) @_name "!" @_seen (token_tree) @_seen) @stop (#any-of? @_name "panic" "unreachable" "unimplemented" "todo"))
 
 (parenthesized_expression (_) @group.value) @group
 (reference_expression (mutable_specifier)) @unknown
-(reference_expression value: (_) @group.value) @group
-(unary_expression "*" . (_) @group.value) @group
-(unary_expression "-" . (_) @negate.value) @negate
-(unary_expression "!" . (_) @not.value) @not
+(reference_expression "&" @_seen value: (_) @group.value) @group
+(unary_expression "*" @_seen . (_) @group.value) @group
+(unary_expression "-" @_seen . (_) @negate.value) @negate
+(unary_expression "!" @_seen . (_) @not.value) @not
 (binary_expression left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (type_cast_expression value: (_) @cast.value type: (_) @cast.type) @cast
 (index_expression . (_) @item.value . (_) @item.at .) @item
 ((identifier) @none (#eq? @none "None"))
 (identifier) @name
+"_" @any
 (integer_literal) @number
 (boolean_literal "true") @true
 (boolean_literal "false") @false
@@ -70,3 +71,22 @@
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "checked_add") (#set! operator "add") (#set! overflow "option"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "checked_sub") (#set! operator "subtract") (#set! overflow "option"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "checked_mul") (#set! operator "multiply") (#set! overflow "option"))
+
+(match_expression value: (_) @match.value body: (match_block (match_arm)+ @match.arm)) @match
+(match_arm pattern: (match_pattern . [(_) "_"] @arm.pattern condition: (_)? @arm.guard) value: (_) @arm.then) @arm
+((tuple_struct_pattern type: (identifier) @_name . "(" . [(_) "_"] @some.value . ")") @some (#eq? @_name "Some"))
+(tuple_pattern [(_) "_"] @tuple.item ("," [(_) "_"] @tuple.item)+) @tuple
+(or_pattern [(_) "_"] @either.item "|" @_seen [(_) "_"] @either.item) @either
+(captured_pattern . (identifier) @as.name "@" @_seen . (_) @as.value) @as
+(mut_pattern (mutable_specifier) @_seen (_) @group.value) @group
+(negative_literal "-" @_seen (_) @negate.value) @negate
+(range_pattern left: (_)? @between.from ["..=" "..."] @_seen right: (_) @between.to) @between
+((range_pattern left: (_)? @between.from ".." @_seen right: (_)? @between.to) @between (#set! end "open"))
+(let_condition pattern: (_) @test.pattern value: (_) @test.value) @test
+((let_chain (_) @chain.item ("&&" @_seen (_) @chain.item)+) @chain (#set! since "2024"))
+(let_declaration pattern: [(tuple_pattern) (tuple_struct_pattern) "_"] @let.pattern type: (_)? @let.type value: (_) @let.value alternative: (_)? @let.else) @let
+(assignment_expression left: (tuple_expression) @assign.pattern right: (_) @assign.value) @assign
+(tuple_expression (_) @tuple.item ("," (_) @tuple.item)+) @tuple
+(tuple_type (_) @tuple_type.item ("," (_) @tuple_type.item)+) @tuple_type
+(field_expression value: (_) @part.value field: (integer_literal) @part.at) @part
+(try_expression (_) @attempt.value "?" @_seen) @attempt

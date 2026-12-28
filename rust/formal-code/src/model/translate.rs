@@ -16,16 +16,17 @@ use super::{
     types::{
         Type,
         Types,
+        projection,
         width_of,
     },
 };
 
-type Outcome<T> = Result<T, Refusal>;
+pub(super) type Outcome<T> = Result<T, Refusal>;
 
 #[derive(Clone)]
-struct Value {
-    text: String,
-    ty: Type,
+pub(super) struct Value {
+    pub(super) text: String,
+    pub(super) ty: Type,
 }
 
 struct Signature<'t> {
@@ -34,23 +35,53 @@ struct Signature<'t> {
     body: Node<'t>,
 }
 
+pub(super) struct Frame<'t> {
+    pub(super) lines: Vec<(usize, String)>,
+    pub(super) depth: usize,
+    pub(super) scope: Vec<Held<'t>>,
+    pub(super) result: Type,
+    pub(super) loops: usize,
+    pub(super) switched: bool,
+    pub(super) locals: Vec<&'t str>,
+    pub(super) changed: Vec<&'t str>,
+}
+
 pub(super) struct Translator<'s, 't> {
-    syntax: &'s Syntax<'t>,
-    language: &'s Form<'t>,
+    pub(super) syntax: &'s Syntax<'t>,
+    pub(super) language: &'s Form<'t>,
     integer: &'static str,
-    types: Types,
+    pub(super) types: Types,
     marked: Vec<Type>,
-    lines: Vec<(usize, String)>,
-    depth: usize,
-    scope: Vec<(&'t str, Type)>,
-    result: Type,
     fresh: usize,
-    loops: usize,
     open: Vec<&'t str>,
     done: Vec<(&'t str, Vec<Type>, Type)>,
-    changed: Vec<&'t str>,
     read: Vec<i128>,
     definitions: Vec<Definition>,
+    pub(super) frame: Frame<'t>,
+}
+
+pub(super) struct Held<'t> {
+    name: &'t str,
+    ty: Type,
+    text: String,
+}
+
+pub(super) type Way<'a, 's, 't> =
+    &'a mut dyn FnMut(&mut Translator<'s, 't>) -> Outcome<Option<Value>>;
+
+impl<'t> Frame<'t> {
+    fn new(scope: Vec<Held<'t>>, result: Type) -> Self {
+        Self {
+            lines: Vec::new(),
+            depth: 0,
+            scope,
+            result,
+            loops: 0,
+            switched: false,
+            locals: Vec::new(),
+            changed: Vec::new(),
+        }
+    }
 }
 
 impl<'s, 't> Translator<'s, 't> {
@@ -65,17 +96,12 @@ impl<'s, 't> Translator<'s, 't> {
             integer: language.setting("integer").unwrap_or("int"),
             types: Types::default(),
             marked: Vec::new(),
-            lines: Vec::new(),
-            depth: 0,
-            scope: Vec::new(),
-            result: Type::Unit,
             fresh: 0,
-            loops: 0,
             open: Vec::new(),
             done: Vec::new(),
-            changed: Vec::new(),
             read: Vec::new(),
             definitions: Vec::new(),
+            frame: Frame::new(Vec::new(), Type::Unit),
         })
     }
 
@@ -111,20 +137,66 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn changes(&self, body: Node<'t>, parameters: &[(&'t str, Option<Type>)]) -> Vec<&'t str> {
-        let hoists = self.language.setting("scope") == Some("function");
+        let hoists = self.hoists();
         let mut set: Vec<&'t str> = parameters.iter().map(|(name, _)| *name).collect();
         let mut changed: Vec<&'t str> = Vec::new();
         self.syntax.within(body, &mut |form| {
-            let Some(name) = form.part("name").map(|name| self.syntax.text(name)) else {
-                return;
-            };
-            match form.kind {
-                "assign" if hoists && !set.contains(&name) => set.push(name),
-                "assign" | "update" => changed.push(name),
-                _ => {}
+            for name in self.assigned(form) {
+                if form.kind == "assign" && hoists && !set.contains(&name) {
+                    set.push(name);
+                } else {
+                    changed.push(name);
+                }
             }
         });
         changed
+    }
+
+    fn locals(&self, body: Node<'t>) -> Vec<&'t str> {
+        let mut found = Vec::new();
+        if self.hoists() {
+            self.syntax.within(body, &mut |form| {
+                found.extend(self.assigned(form));
+                if matches!(form.kind, "each" | "bind") {
+                    found.extend(form.part("name").map(|name| self.syntax.text(name)));
+                }
+            });
+        }
+        found
+    }
+
+    pub(super) fn hoists(&self) -> bool {
+        self.language.setting("scope") == Some("function")
+    }
+
+    fn assigned(&self, form: &Form<'t>) -> Vec<&'t str> {
+        let mut names = Vec::new();
+        if matches!(form.kind, "assign" | "update") {
+            names.extend(form.part("name").map(|name| self.syntax.text(name)));
+            if let Some(pattern) = form.part("pattern") {
+                self.leaves(pattern, &mut names);
+            }
+        }
+        names
+    }
+
+    fn leaves(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
+        if self
+            .syntax
+            .form(node)
+            .is_some_and(|form| form.kind == "name")
+        {
+            names.push(self.syntax.text(node));
+        }
+        for child in Syntax::children(node) {
+            self.leaves(child, names);
+        }
+    }
+
+    pub(super) fn defines(&self, name: &str) -> bool {
+        let mut found = Vec::new();
+        self.named("constant", self.syntax.root, name, &mut found);
+        !found.is_empty()
     }
 
     fn functions(&self, name: &str) -> Vec<Node<'t>> {
@@ -171,7 +243,7 @@ impl<'s, 't> Translator<'s, 't> {
             .ok_or_else(|| self.unknown(node))
     }
 
-    fn unknown(&self, node: Node<'t>) -> Refusal {
+    pub(super) fn unknown(&self, node: Node<'t>) -> Refusal {
         let text = self.syntax.text(node);
         let first = text.lines().next().unwrap_or_default();
         let short: String = first.chars().take(60).collect();
@@ -226,6 +298,7 @@ impl<'s, 't> Translator<'s, 't> {
         }
         let signature = self.signature(node)?;
         let changed = self.changes(signature.body, &signature.parameters);
+        let locals = self.locals(signature.body);
         let parameters: Vec<(&'t str, Type)> = signature
             .parameters
             .into_iter()
@@ -236,14 +309,17 @@ impl<'s, 't> Translator<'s, 't> {
             None if self.language.setting("result") == Some("unit") => Type::Unit,
             None => self.types.open(),
         };
-        let saved = (
-            std::mem::take(&mut self.lines),
-            std::mem::replace(&mut self.scope, parameters.clone()),
-            std::mem::replace(&mut self.result, result.clone()),
-            std::mem::take(&mut self.depth),
-            std::mem::take(&mut self.loops),
-            std::mem::replace(&mut self.changed, changed),
-        );
+        let scope = parameters.iter().map(|(name, ty)| Held {
+            name,
+            ty: ty.clone(),
+            text: escaped(name),
+        });
+        let frame = Frame {
+            locals,
+            changed,
+            ..Frame::new(scope.collect(), result.clone())
+        };
+        let saved = std::mem::replace(&mut self.frame, frame);
         self.open.push(name);
         let value = self.body(signature.body)?;
         match value {
@@ -277,19 +353,12 @@ impl<'s, 't> Translator<'s, 't> {
             settled.push((escaped(name), ty));
         }
         let result = settle(&self.types, node, "the result", &result, self.integer)?;
-        let mut lines = std::mem::take(&mut self.lines);
+        let frame = std::mem::replace(&mut self.frame, saved);
+        let mut lines = frame.lines;
         for (_, line) in &mut lines {
             *line = self.rendered(line, node)?;
         }
-        let changed = self.changed.iter().map(|name| escaped(name)).collect();
-        (
-            self.lines,
-            self.scope,
-            self.result,
-            self.depth,
-            self.loops,
-            self.changed,
-        ) = saved;
+        let changed = frame.changed.iter().map(|name| escaped(name)).collect();
         self.done.push((
             name,
             settled.iter().map(|(_, ty)| ty.clone()).collect(),
@@ -339,6 +408,12 @@ impl<'s, 't> Translator<'s, 't> {
                 name => Type::Int(width_of(name).ok_or_else(|| self.unknown(node))?.name),
             },
             "list_type" => Type::List(Box::new(self.ty(item.ok_or_else(|| self.unknown(node))?)?)),
+            "tuple_type" => {
+                let items: Vec<Node<'t>> = form.all("item").collect();
+                let items: Outcome<Vec<Type>> =
+                    items.into_iter().map(|item| self.ty(item)).collect();
+                Type::Tuple(items?)
+            }
             "option_type" => {
                 Type::Option(Box::new(self.ty(item.ok_or_else(|| self.unknown(node))?)?))
             }
@@ -346,8 +421,8 @@ impl<'s, 't> Translator<'s, 't> {
         })
     }
 
-    fn line(&mut self, text: String) {
-        self.lines.push((self.depth, text));
+    pub(super) fn line(&mut self, text: String) {
+        self.frame.lines.push((self.frame.depth, text));
     }
 
     fn mark(&mut self, ty: &Type, open: char, close: char) -> String {
@@ -359,7 +434,7 @@ impl<'s, 't> Translator<'s, 't> {
         self.mark(ty, '⟦', '⟧')
     }
 
-    fn lean_type(&mut self, ty: &Type) -> String {
+    pub(super) fn lean_type(&mut self, ty: &Type) -> String {
         self.mark(ty, '⟪', '⟫')
     }
 
@@ -370,7 +445,7 @@ impl<'s, 't> Translator<'s, 't> {
         Value { text: name, ty }
     }
 
-    fn same(&mut self, node: Node<'t>, left: &Type, right: &Type) -> Outcome<()> {
+    pub(super) fn same(&mut self, node: Node<'t>, left: &Type, right: &Type) -> Outcome<()> {
         if self.types.unify(left, right) {
             Ok(())
         } else {
@@ -397,18 +472,19 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn block(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
-        let kept = self.scope.len();
+        let kept = self.frame.scope.len();
         let value = self.inside(node, wanted)?;
-        self.scope.truncate(kept);
+        self.frame.scope.truncate(kept);
         Ok(value)
     }
 
     fn body(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
-        let tail = self.language.setting("tail") == Some("value") && self.result != Type::Unit;
+        let tail =
+            self.language.setting("tail") == Some("value") && self.frame.result != Type::Unit;
         self.block(node, tail)
     }
 
-    fn inside(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
+    pub(super) fn inside(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let node = self.syntax.plain(node);
         let Some(form) = self.syntax.form(node) else {
             return Err(self.unknown(node));
@@ -428,7 +504,7 @@ impl<'s, 't> Translator<'s, 't> {
         self.last(*last, wanted)
     }
 
-    fn last(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
+    pub(super) fn last(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let node = self.syntax.plain(node);
         let Some(form) = self.syntax.form(node) else {
             return Err(self.unknown(node));
@@ -444,13 +520,14 @@ impl<'s, 't> Translator<'s, 't> {
                 self.last(value, false)
             }
             "if" => self.branch(node, form, wanted),
+            "match" => self.matched(node, form, wanted),
             "each" => self.each(node, form).map(|()| None),
             "return" => {
                 let value = match form.part("value") {
                     Some(value) => self.value(value)?,
                     None => unit(),
                 };
-                let result = self.result.clone();
+                let result = self.frame.result.clone();
                 self.same(node, &value.ty, &result)?;
                 self.line(format!("return {}", value.text));
                 Ok(Some(never()))
@@ -460,7 +537,9 @@ impl<'s, 't> Translator<'s, 't> {
                 self.line("none".to_string());
                 Ok(Some(never()))
             }
-            "break" | "continue" if self.loops > 0 => {
+            "break" | "continue"
+                if self.frame.loops > 0 && !(self.frame.switched && form.kind == "break") =>
+            {
                 self.line(form.kind.to_string());
                 Ok(Some(never()))
             }
@@ -472,40 +551,76 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn declare(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
-        let (Some(name), Some(value)) = (form.part("name"), form.part("value")) else {
-            return Err(self.unknown(node));
-        };
-        let value = self.value(value)?;
+        let value = self.value(form.part("value").ok_or_else(|| self.unknown(node))?)?;
         if let Some(ty) = form.part("type") {
             let ty = self.ty(ty)?;
             self.same(node, &value.ty, &ty)?;
         }
-        self.introduce(self.syntax.text(name), &value);
-        Ok(())
+        match (form.part("name"), form.part("pattern")) {
+            (Some(name), None) => {
+                self.introduce(self.syntax.text(name), &value);
+                Ok(())
+            }
+            (None, Some(pattern)) => self.unpack(node, pattern, value, form.part("else")),
+            _ => Err(self.unknown(node)),
+        }
     }
 
-    fn introduce(&mut self, name: &'t str, value: &Value) {
+    pub(super) fn introduce(&mut self, name: &'t str, value: &Value) {
         let ty = self.lean_type(&value.ty);
-        let word = if self.changed.contains(&name) {
+        let word = if self.frame.changed.contains(&name) {
             "let mut"
         } else {
             "let"
         };
-        self.line(format!("{word} {} : {ty} := {}", escaped(name), value.text));
-        self.scope.push((name, value.ty.clone()));
+        let text = if self.frame.scope.iter().any(|held| held.name == name) {
+            self.fresh += 1;
+            let plain = escaped(name);
+            match plain.strip_suffix('»') {
+                Some(inner) => format!("{inner}'{}»", self.fresh),
+                None => format!("{plain}'{}", self.fresh),
+            }
+        } else {
+            escaped(name)
+        };
+        self.line(format!("{word} {text} : {ty} := {}", value.text));
+        self.frame.scope.push(Held {
+            name,
+            ty: value.ty.clone(),
+            text,
+        });
     }
 
     fn assign(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
-        let Some(name) = form.part("name").map(|name| self.syntax.text(name)) else {
-            return Err(self.unknown(node));
-        };
-        if self.language.setting("scope") == Some("function") && self.find(name).is_none() {
-            return self.declare(node, form);
-        }
         let value = self.value(form.part("value").ok_or_else(|| self.unknown(node))?)?;
-        let ty = self.variable(node, name)?;
-        self.same(node, &value.ty, &ty)?;
-        self.line(format!("{} := {}", escaped(name), value.text));
+        if let Some(ty) = form.part("type") {
+            let ty = self.ty(ty)?;
+            self.same(node, &value.ty, &ty)?;
+        }
+        match (form.part("name"), form.part("pattern")) {
+            (Some(name), None) => self.set(node, self.syntax.text(name), &value),
+            (None, Some(pattern)) => {
+                let value = self.fixed(&value);
+                let mut found = Vec::new();
+                if self.pattern(pattern, &value, &mut found)?.is_some() {
+                    return Err(self.unknown(node));
+                }
+                found
+                    .into_iter()
+                    .try_for_each(|(name, value)| self.set(node, name, &value))
+            }
+            _ => Err(self.unknown(node)),
+        }
+    }
+
+    fn set(&mut self, node: Node<'t>, name: &'t str, value: &Value) -> Outcome<()> {
+        if self.hoists() && self.find(name).is_none() {
+            self.introduce(name, value);
+            return Ok(());
+        }
+        let held = self.variable(node, name)?;
+        self.same(node, &value.ty, &held.ty)?;
+        self.line(format!("{} := {}", held.text, value.text));
         Ok(())
     }
 
@@ -513,10 +628,7 @@ impl<'s, 't> Translator<'s, 't> {
         let Some(name) = form.part("name").map(|name| self.syntax.text(name)) else {
             return Err(self.unknown(node));
         };
-        let left = Value {
-            text: escaped(name),
-            ty: self.variable(node, name)?,
-        };
+        let left = self.variable(node, name)?;
         let right = match form.part("value") {
             Some(value) => self.value(value)?,
             None => Value {
@@ -536,15 +648,19 @@ impl<'s, 't> Translator<'s, 't> {
         Ok(())
     }
 
-    fn find(&self, name: &str) -> Option<Type> {
-        self.scope
+    pub(super) fn find(&self, name: &str) -> Option<Value> {
+        self.frame
+            .scope
             .iter()
             .rev()
-            .find(|(held, _)| *held == name)
-            .map(|(_, ty)| ty.clone())
+            .find(|held| held.name == name)
+            .map(|held| Value {
+                text: held.text.clone(),
+                ty: held.ty.clone(),
+            })
     }
 
-    fn variable(&self, node: Node<'t>, name: &str) -> Outcome<Type> {
+    fn variable(&self, node: Node<'t>, name: &str) -> Outcome<Value> {
         self.find(name).ok_or_else(|| {
             refusal(
                 node,
@@ -573,10 +689,16 @@ impl<'s, 't> Translator<'s, 't> {
             return Err(self.unknown(node));
         };
         let others: Vec<Node<'t>> = form.all("else").collect();
-        if !wanted && self.language.setting("scope") == Some("function") {
+        if !wanted && self.hoists() {
             self.hoist(then, &others);
         }
-        self.choose(node, condition, then, &others, wanted)
+        let kept = self.frame.scope.len();
+        if let Some(first) = form.part("first") {
+            self.last(first, false)?;
+        }
+        let value = self.choose(node, condition, then, &others, wanted)?;
+        self.frame.scope.truncate(kept);
+        Ok(value)
     }
 
     fn hoist(&mut self, then: Node<'t>, others: &[Node<'t>]) {
@@ -599,9 +721,7 @@ impl<'s, 't> Translator<'s, 't> {
             for child in Syntax::children(self.syntax.plain(node)) {
                 let child = self.syntax.plain(child);
                 match self.syntax.form(child) {
-                    Some(form) if form.kind == "assign" => {
-                        names.extend(form.part("name").map(|name| self.syntax.text(name)));
-                    }
+                    Some(form) if form.kind == "assign" => names.extend(self.assigned(form)),
                     Some(form) => stops |= matches!(form.kind, "return" | "stop"),
                     None => {}
                 }
@@ -640,56 +760,74 @@ impl<'s, 't> Translator<'s, 't> {
         others: &[Node<'t>],
         wanted: bool,
     ) -> Outcome<Option<Value>> {
-        let test = self.value(condition)?;
-        self.same(condition, &test.ty, &Type::Bool)?;
-        let head = self.lines.len();
-        self.line(String::new());
-        self.depth += 1;
-        let first = self.block(then, wanted)?;
+        let steps = self.steps(condition)?;
+        let test = self.test(&steps)?.unwrap_or_else(|| "true".to_string());
+        let mut first = |own: &mut Self| own.after(&steps, Some(then), wanted);
+        let Some((next, rest)) = others.split_first() else {
+            return self.fork(node, &test, &mut first, None, wanted);
+        };
+        let plain = self.syntax.plain(*next);
+        let mut second = |own: &mut Self| match own.syntax.form(plain) {
+            Some(form) if form.kind == "elif" => {
+                let (Some(condition), Some(then)) = (form.part("condition"), form.part("then"))
+                else {
+                    return Err(own.unknown(plain));
+                };
+                own.choose(plain, condition, then, rest, wanted)
+            }
+            _ => own.block(*next, wanted),
+        };
+        self.fork(node, &test, &mut first, Some(&mut second), wanted)
+    }
+
+    pub(super) fn fork(
+        &mut self,
+        node: Node<'t>,
+        test: &str,
+        first: Way<'_, 's, 't>,
+        second: Option<Way<'_, 's, 't>>,
+        wanted: bool,
+    ) -> Outcome<Option<Value>> {
+        let head = self.frame.lines.len();
+        self.line(format!("if {test} then"));
+        self.frame.depth += 1;
+        let first = first(self)?;
         self.close(first.as_ref(), wanted);
-        self.depth -= 1;
-        let second = if let Some((next, rest)) = others.split_first() {
+        self.frame.depth -= 1;
+        let second = if let Some(second) = second {
             self.line("else".to_string());
-            self.depth += 1;
-            let plain = self.syntax.plain(*next);
-            let second = match self.syntax.form(plain) {
-                Some(form) if form.kind == "elif" => {
-                    let (Some(condition), Some(then)) = (form.part("condition"), form.part("then"))
-                    else {
-                        return Err(self.unknown(plain));
-                    };
-                    self.choose(plain, condition, then, rest, wanted)?
-                }
-                _ => self.block(*next, wanted)?,
-            };
+            self.frame.depth += 1;
+            let second = second(self)?;
             self.close(second.as_ref(), wanted);
-            self.depth -= 1;
+            self.frame.depth -= 1;
             second
         } else {
             None
         };
         let stops = |value: &Option<Value>| matches!(value, Some(value) if value.ty == Type::Never);
         if stops(&first) && stops(&second) {
-            self.lines[head].1 = format!("if {} then", test.text);
             return Ok(Some(never()));
         }
         if !wanted {
-            self.lines[head].1 = format!("if {} then", test.text);
             return Ok(None);
         }
         let (Some(first), Some(second)) = (first, second) else {
-            return Err(refusal(node, "a branch of this `if` has no value"));
+            return Err(refusal(node, "a branch here has no value"));
         };
         self.same(node, &first.ty, &second.ty)?;
-        self.fresh += 1;
-        let name = format!("v'{}", self.fresh);
-        self.lines[head].1 = format!("let {name} ← if {} then", test.text);
+        let name = self.fresh();
+        self.frame.lines[head].1 = format!("let {name} ← if {test} then");
         let ty = if first.ty == Type::Never {
             second.ty
         } else {
             first.ty
         };
         Ok(Some(Value { text: name, ty }))
+    }
+
+    pub(super) fn fresh(&mut self) -> String {
+        self.fresh += 1;
+        format!("v'{}", self.fresh)
     }
 
     fn close(&mut self, value: Option<&Value>, wanted: bool) {
@@ -731,15 +869,17 @@ impl<'s, 't> Translator<'s, 't> {
         self.fresh += 1;
         let held = format!("v'{}", self.fresh);
         self.line(format!("for {held} in {items} do"));
-        self.depth += 1;
-        self.loops += 1;
-        let kept = self.scope.len();
+        self.frame.depth += 1;
+        self.frame.loops += 1;
+        let switched = std::mem::take(&mut self.frame.switched);
+        let kept = self.frame.scope.len();
         self.introduce(name, &Value { text: held, ty });
         let value = self.inside(body, false)?;
-        self.scope.truncate(kept);
+        self.frame.scope.truncate(kept);
         self.close(value.as_ref(), false);
-        self.loops -= 1;
-        self.depth -= 1;
+        self.frame.loops -= 1;
+        self.frame.switched = switched;
+        self.frame.depth -= 1;
         Ok(())
     }
 
@@ -751,12 +891,10 @@ impl<'s, 't> Translator<'s, 't> {
         read.push(self.syntax.text(to));
         let mut changed = None;
         self.syntax.within(body, &mut |form| {
-            if matches!(form.kind, "assign" | "update")
-                && let Some(held) = form.part("name").map(|held| self.syntax.text(held))
-                && read.contains(&held)
-            {
-                changed = Some(held);
-            }
+            changed = changed.or(self
+                .assigned(form)
+                .into_iter()
+                .find(|held| read.contains(held)));
         });
         let mut simple = true;
         self.syntax.within(to, &mut |form| {
@@ -789,7 +927,7 @@ impl<'s, 't> Translator<'s, 't> {
             },
         };
         self.integer(node, &low)?;
-        let at = self.lines.len();
+        let at = self.frame.lines.len();
         let high = self.value(to)?;
         let low = self.keep(low, at);
         self.same(node, &low.ty, &high.ty)?;
@@ -798,15 +936,18 @@ impl<'s, 't> Translator<'s, 't> {
 
     fn keep(&mut self, value: Value, at: usize) -> Value {
         let fixed = value.text.parse::<i128>().is_ok() || value.text.starts_with("v'");
-        if self.lines.len() == at || fixed {
+        if self.frame.lines.len() == at || fixed {
             return value;
         }
         self.fresh += 1;
         let name = format!("v'{}", self.fresh);
         let ty = self.lean_type(&value.ty);
-        self.lines.insert(
+        self.frame.lines.insert(
             at,
-            (self.depth, format!("let {name} : {ty} := {}", value.text)),
+            (
+                self.frame.depth,
+                format!("let {name} : {ty} := {}", value.text),
+            ),
         );
         Value {
             text: name,
@@ -817,7 +958,7 @@ impl<'s, 't> Translator<'s, 't> {
     fn values(&mut self, nodes: &[Node<'t>]) -> Outcome<Vec<Value>> {
         let mut held: Vec<Value> = Vec::new();
         for node in nodes {
-            let at = self.lines.len();
+            let at = self.frame.lines.len();
             let value = self.value(*node)?;
             held = held
                 .into_iter()
@@ -832,7 +973,11 @@ impl<'s, 't> Translator<'s, 't> {
 
     fn builtin(&self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
         match form.part("builtin").map(|name| self.syntax.text(name)) {
-            Some(name) if !self.functions(name).is_empty() || self.find(name).is_some() => {
+            Some(name)
+                if !self.functions(name).is_empty()
+                    || self.find(name).is_some()
+                    || self.frame.locals.contains(&name) =>
+            {
                 Err(refusal(
                     node,
                     &format!("the file gives `{name}` a meaning of its own"),
@@ -847,7 +992,7 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm for each form")]
-    fn value(&mut self, node: Node<'t>) -> Outcome<Value> {
+    pub(super) fn value(&mut self, node: Node<'t>) -> Outcome<Value> {
         let node = self.syntax.plain(node);
         let Some(form) = self.syntax.form(node) else {
             return Err(self.unknown(node));
@@ -872,8 +1017,45 @@ impl<'s, 't> Translator<'s, 't> {
                 })
             }
             "name" => self.named_value(node),
+            "tuple" => {
+                let items: Vec<Node<'t>> = form.all("item").collect();
+                let values = self.values(&items)?;
+                let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
+                Ok(Value {
+                    text: format!("({})", texts.join(", ")),
+                    ty: Type::Tuple(values.iter().map(|value| value.ty.clone()).collect()),
+                })
+            }
+            "part" => {
+                let at = self.syntax.text(part("at")?).parse::<usize>();
+                let value = self.value(part("value")?)?;
+                match (self.types.head(&value.ty), at) {
+                    (Type::Tuple(parts), Ok(at)) if at < parts.len() => Ok(Value {
+                        text: projection(&value.text, at, parts.len()),
+                        ty: parts[at].clone(),
+                    }),
+                    _ => Err(self.unknown(node)),
+                }
+            }
+            "attempt" => {
+                let value = self.value(part("value")?)?;
+                let item = self.types.open();
+                self.same(node, &value.ty, &Type::Option(Box::new(item.clone())))?;
+                let other = self.types.open();
+                let result = self.frame.result.clone();
+                self.same(node, &result, &Type::Option(Box::new(other)))?;
+                let value = self.fixed(&value);
+                self.line(format!("if (Option.isNone {}) then", value.text));
+                self.frame
+                    .lines
+                    .push((self.frame.depth + 1, "return none".to_string()));
+                Ok(Value {
+                    text: format!("(Option.getD {} default)", value.text),
+                    ty: item,
+                })
+            }
             "bound" => {
-                let ty = self.ty(part("type")?)?;
+                let ty = self.cast_type(part("type")?)?;
                 let Type::Int(name) = ty else {
                     return Err(self.unknown(node));
                 };
@@ -953,7 +1135,7 @@ impl<'s, 't> Translator<'s, 't> {
                 Ok(self.bind(&value.text, item))
             }
             "call" => self.call(node, form),
-            "if" | "block" => self
+            "if" | "match" | "block" => self
                 .last(node, true)?
                 .ok_or_else(|| refusal(node, "formal needs a value here")),
             _ => Err(self.unknown(node)),
@@ -968,6 +1150,7 @@ impl<'s, 't> Translator<'s, 't> {
         let name = self.syntax.text(node);
         self.language
             .setting(name)
+            .or(Some(name))
             .and_then(width_of)
             .map(|width| Type::Int(width.name))
             .ok_or_else(|| self.unknown(node))
@@ -1001,13 +1184,16 @@ impl<'s, 't> Translator<'s, 't> {
         })
     }
 
-    fn named_value(&mut self, node: Node<'t>) -> Outcome<Value> {
+    pub(super) fn named_value(&mut self, node: Node<'t>) -> Outcome<Value> {
         let name = self.syntax.text(node);
-        if let Some(ty) = self.find(name) {
-            return Ok(Value {
-                text: escaped(name),
-                ty,
-            });
+        if let Some(held) = self.find(name) {
+            return Ok(held);
+        }
+        if self.frame.locals.contains(&name) {
+            return Err(refusal(
+                node,
+                &format!("`{name}` may have no value yet here"),
+            ));
         }
         let mut found = Vec::new();
         self.named("constant", self.syntax.root, name, &mut found);
@@ -1028,11 +1214,11 @@ impl<'s, 't> Translator<'s, 't> {
             .form(*constant)
             .ok_or_else(|| self.unknown(node))?;
         let ty = form.part("type").map(|ty| self.ty(ty)).transpose()?;
-        let scope = std::mem::take(&mut self.scope);
+        let scope = std::mem::take(&mut self.frame.scope);
         self.open.push(name);
         let value = self.value(form.part("value").ok_or_else(|| self.unknown(node))?);
         self.open.pop();
-        self.scope = scope;
+        self.frame.scope = scope;
         let value = value?;
         if let Some(ty) = ty {
             self.same(*constant, &value.ty, &ty)?;
@@ -1087,7 +1273,7 @@ impl<'s, 't> Translator<'s, 't> {
         }
     }
 
-    fn operate(
+    pub(super) fn operate(
         &mut self,
         node: Node<'t>,
         operator: &str,
@@ -1147,13 +1333,13 @@ impl<'s, 't> Translator<'s, 't> {
     fn lazy(&mut self, operator: &str, left: Node<'t>, right: Node<'t>) -> Outcome<Value> {
         let first = self.value(left)?;
         self.same(left, &first.ty, &Type::Bool)?;
-        let at = self.lines.len();
-        self.depth += 1;
+        let at = self.frame.lines.len();
+        self.frame.depth += 1;
         let second = self.value(right)?;
-        self.depth -= 1;
+        self.frame.depth -= 1;
         self.same(right, &second.ty, &Type::Bool)?;
         let and = operator == "and";
-        if self.lines.len() == at {
+        if self.frame.lines.len() == at {
             let sign = if and { "&&" } else { "||" };
             return Ok(Value {
                 text: format!("({} {sign} {})", first.text, second.text),
@@ -1167,12 +1353,17 @@ impl<'s, 't> Translator<'s, 't> {
         } else {
             format!("(!{})", first.text)
         };
-        self.lines
-            .insert(at, (self.depth, format!("let {name} ← if {test} then")));
-        self.lines
-            .push((self.depth + 1, format!("pure {}", second.text)));
+        self.frame.lines.insert(
+            at,
+            (self.frame.depth, format!("let {name} ← if {test} then")),
+        );
+        self.frame
+            .lines
+            .push((self.frame.depth + 1, format!("pure {}", second.text)));
         self.line("else".to_string());
-        self.lines.push((self.depth + 1, format!("pure {}", !and)));
+        self.frame
+            .lines
+            .push((self.frame.depth + 1, format!("pure {}", !and)));
         Ok(Value {
             text: name,
             ty: Type::Bool,
@@ -1184,6 +1375,9 @@ impl<'s, 't> Translator<'s, 't> {
             return Err(self.unknown(node));
         };
         let name = self.syntax.text(name);
+        if self.find(name).is_some() || self.frame.locals.contains(&name) {
+            return Err(self.unknown(node));
+        }
         let functions = self.functions(name);
         let [function] = functions.as_slice() else {
             return Err(refusal(
@@ -1211,7 +1405,7 @@ impl<'s, 't> Translator<'s, 't> {
     }
 }
 
-fn never() -> Value {
+pub(super) fn never() -> Value {
     Value {
         text: String::new(),
         ty: Type::Never,
@@ -1225,7 +1419,7 @@ fn unit() -> Value {
     }
 }
 
-fn refusal(node: Node<'_>, what: &str) -> Refusal {
+pub(super) fn refusal(node: Node<'_>, what: &str) -> Refusal {
     Refusal {
         line: Some(node.start_position().row + 1),
         what: what.to_string(),

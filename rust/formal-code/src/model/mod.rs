@@ -13,6 +13,7 @@ use tree_sitter::Parser;
 mod language;
 mod lean;
 mod names;
+mod patterns;
 mod syntax;
 mod translate;
 mod types;

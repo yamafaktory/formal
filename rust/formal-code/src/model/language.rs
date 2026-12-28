@@ -227,8 +227,16 @@ mod tests {
             language.later.len(),
             every.len()
         );
+        let mapped: BTreeSet<&str> = files
+            .syntax
+            .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
+            .chain(language.words.iter().map(String::as_str))
+            .collect();
+        let stale = language.later.iter().map(String::as_str);
+        let stale: Vec<&str> = stale.filter(|kind| mapped.contains(kind)).collect();
         let missing: Vec<&str> = every.difference(&sorted).copied().collect();
-        let unknown: Vec<&str> = listed().filter(|kind| !every.contains(kind)).collect();
+        let unknown = listed().filter(|kind| !every.contains(kind));
+        let unknown: Vec<&str> = unknown.chain(stale).collect();
         (!missing.is_empty() || !unknown.is_empty()).then(|| {
             format!(
                 "{}: sort {missing:?} in syntax.scm or language.toml, and drop {unknown:?}",

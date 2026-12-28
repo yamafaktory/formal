@@ -174,9 +174,7 @@ fn strange(node: Node<'_>, seen: &[Node<'_>], language: &Language) -> bool {
             return false;
         }
         if !child.is_named() {
-            let kind = child.kind();
-            return kind.starts_with(|letter: char| letter.is_alphabetic() || letter == '_')
-                && !language.words.iter().any(|word| word == kind);
+            return !language.words.iter().any(|word| word == child.kind());
         }
         let holds = |held: &Node<'_>| {
             child.start_byte() <= held.start_byte() && held.end_byte() <= child.end_byte()

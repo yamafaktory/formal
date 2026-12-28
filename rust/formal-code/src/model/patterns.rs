@@ -1,0 +1,398 @@
+//! How formal translates a pattern, and each statement that chooses a branch with one.
+
+use tree_sitter::Node;
+
+use super::{
+    syntax::Form,
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        never,
+        refusal,
+    },
+    types::{
+        Type,
+        projection,
+    },
+};
+
+type Found<'t> = Vec<(&'t str, Value)>;
+
+pub(super) enum Step<'t> {
+    Match(Node<'t>, Value),
+    Let(Node<'t>, Node<'t>),
+    Test(Node<'t>),
+}
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn steps(&mut self, condition: Node<'t>) -> Outcome<Vec<Step<'t>>> {
+        let plain = self.syntax.plain(condition);
+        let items: Vec<Node<'t>> = match self.syntax.form(plain) {
+            Some(form) if form.kind == "chain" => form.all("item").collect(),
+            _ => vec![plain],
+        };
+        let mut steps = Vec::new();
+        for item in items {
+            steps.push(match self.syntax.form(item) {
+                Some(form) if form.kind == "test" => {
+                    let (Some(pattern), Some(value)) = (form.part("pattern"), form.part("value"))
+                    else {
+                        return Err(self.unknown(item));
+                    };
+                    if steps.is_empty() {
+                        let value = self.value(value)?;
+                        Step::Match(pattern, self.held(value))
+                    } else {
+                        Step::Let(pattern, value)
+                    }
+                }
+                _ => Step::Test(item),
+            });
+        }
+        Ok(steps)
+    }
+
+    pub(super) fn test(&mut self, steps: &[Step<'t>]) -> Outcome<Option<String>> {
+        let Some((step, rest)) = steps.split_first() else {
+            return Ok(None);
+        };
+        let mut found = Vec::new();
+        let own = self.step(step, &mut found)?;
+        if rest.is_empty() {
+            return Ok(own);
+        }
+        let name = self.fresh();
+        let own = own.unwrap_or_else(|| "true".to_string());
+        self.line(format!("let {name} ← if {own} then"));
+        self.frame.depth += 1;
+        let kept = self.frame.scope.len();
+        for (name, value) in &found {
+            self.introduce(name, value);
+        }
+        let others = self.test(rest)?.unwrap_or_else(|| "true".to_string());
+        self.line(format!("pure {others}"));
+        self.frame.scope.truncate(kept);
+        self.frame.depth -= 1;
+        self.line("else".to_string());
+        self.frame
+            .lines
+            .push((self.frame.depth + 1, "pure false".to_string()));
+        Ok(Some(name))
+    }
+
+    fn step(&mut self, step: &Step<'t>, found: &mut Found<'t>) -> Outcome<Option<String>> {
+        match step {
+            Step::Match(pattern, value) => self.pattern(*pattern, value, found),
+            Step::Let(pattern, value) => {
+                let value = self.value(*value)?;
+                let value = self.held(value);
+                self.pattern(*pattern, &value, found)
+            }
+            Step::Test(node) => {
+                let value = self.value(*node)?;
+                self.same(*node, &value.ty, &Type::Bool)?;
+                Ok(Some(value.text))
+            }
+        }
+    }
+
+    pub(super) fn after(
+        &mut self,
+        steps: &[Step<'t>],
+        then: Option<Node<'t>>,
+        wanted: bool,
+    ) -> Outcome<Option<Value>> {
+        let kept = self.frame.scope.len();
+        for step in steps {
+            if matches!(step, Step::Test(_)) {
+                continue;
+            }
+            let mut found = Vec::new();
+            self.step(step, &mut found)?;
+            for (name, value) in &found {
+                if self.hoists() && self.find(name).is_some() {
+                    return Err(refusal(
+                        then.unwrap_or(self.syntax.root),
+                        &format!("a pattern gives `{name}` another value"),
+                    ));
+                }
+                self.introduce(name, value);
+            }
+        }
+        let value = match then {
+            Some(then) => self.inside(then, wanted)?,
+            None => None,
+        };
+        self.frame.scope.truncate(kept);
+        Ok(value)
+    }
+
+    pub(super) fn matched(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        wanted: bool,
+    ) -> Outcome<Option<Value>> {
+        let kept = self.frame.scope.len();
+        if let Some(first) = form.part("first") {
+            self.last(first, false)?;
+        }
+        let subject = match form.part("value") {
+            Some(value) => {
+                let value = self.value(value)?;
+                Some(self.held(value))
+            }
+            None => None,
+        };
+        let (last, arms): (Vec<Node<'t>>, Vec<Node<'t>>) = form.all("arm").partition(|arm| {
+            self.syntax
+                .form(*arm)
+                .is_some_and(|form| form.setting("is") == Some("otherwise"))
+        });
+        let ends = self.language.setting("break") == Some("match");
+        let before = self.frame.switched;
+        self.frame.switched |= ends;
+        let value = self.arms(node, subject.as_ref(), &arms, last.first().copied(), wanted)?;
+        self.frame.switched = before;
+        self.frame.scope.truncate(kept);
+        Ok(value)
+    }
+
+    fn arms(
+        &mut self,
+        node: Node<'t>,
+        subject: Option<&Value>,
+        arms: &[Node<'t>],
+        last: Option<Node<'t>>,
+        wanted: bool,
+    ) -> Outcome<Option<Value>> {
+        let Some((arm, rest)) = arms.split_first() else {
+            let then = last
+                .and_then(|last| self.syntax.form(last))
+                .and_then(|form| form.part("then"));
+            return self.after(&[], then, wanted);
+        };
+        let form = self.syntax.form(*arm).ok_or_else(|| self.unknown(*arm))?;
+        let mut steps = Vec::new();
+        let test = match (form.part("pattern"), subject) {
+            (Some(pattern), Some(subject)) => {
+                steps.push(Step::Match(pattern, subject.clone()));
+                steps.extend(form.part("guard").map(Step::Test));
+                self.test(&steps)?
+            }
+            (None, subject) => Some(self.cases(*arm, form, subject)?),
+            _ => return Err(self.unknown(*arm)),
+        };
+        let covered = self.language.setting("match") == Some("covered")
+            && rest.is_empty()
+            && last.is_none()
+            && steps.len() == 1;
+        let then = form.part("then");
+        let Some(test) = test.filter(|_| !covered) else {
+            return self.after(&steps, then, wanted);
+        };
+        let mut first = |own: &mut Self| own.after(&steps, then, wanted);
+        if rest.is_empty() && last.is_none() {
+            return self.fork(node, &test, &mut first, None, wanted);
+        }
+        let mut second = |own: &mut Self| own.arms(node, subject, rest, last, wanted);
+        self.fork(node, &test, &mut first, Some(&mut second), wanted)
+    }
+
+    fn cases(
+        &mut self,
+        arm: Node<'t>,
+        form: &Form<'t>,
+        subject: Option<&Value>,
+    ) -> Outcome<String> {
+        let nodes: Vec<Node<'t>> = form.all("value").collect();
+        let mut texts = Vec::new();
+        for node in nodes {
+            let at = self.frame.lines.len();
+            let value = self.value(node)?;
+            if !texts.is_empty() && self.frame.lines.len() > at {
+                return Err(refusal(node, "formal needs a plain value in this list"));
+            }
+            texts.push(if let Some(subject) = subject {
+                self.operate(node, "equal", "none", subject, &value)?.text
+            } else {
+                self.same(node, &value.ty, &Type::Bool)?;
+                value.text
+            });
+        }
+        match texts.as_slice() {
+            [] => Err(self.unknown(arm)),
+            [text] => Ok(text.clone()),
+            _ => Ok(format!("({})", texts.join(" || "))),
+        }
+    }
+
+    pub(super) fn unpack(
+        &mut self,
+        node: Node<'t>,
+        pattern: Node<'t>,
+        value: Value,
+        other: Option<Node<'t>>,
+    ) -> Outcome<()> {
+        let value = self.held(value);
+        let mut found = Vec::new();
+        match (self.pattern(pattern, &value, &mut found)?, other) {
+            (None, _) => {}
+            (Some(test), Some(other)) => {
+                let mut first = |own: &mut Self| match own.after(&[], Some(other), false)? {
+                    Some(value) if value.ty == Type::Never => Ok(Some(never())),
+                    _ => Err(own.unknown(other)),
+                };
+                self.fork(node, &format!("(!{test})"), &mut first, None, false)?;
+            }
+            (Some(_), None) => return Err(self.unknown(node)),
+        }
+        for (name, value) in &found {
+            self.introduce(name, value);
+        }
+        Ok(())
+    }
+
+    pub(super) fn held(&mut self, value: Value) -> Value {
+        let plain = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '\'');
+        if value.text.chars().all(plain) {
+            value
+        } else {
+            self.fixed(&value)
+        }
+    }
+
+    pub(super) fn fixed(&mut self, value: &Value) -> Value {
+        let ty = self.lean_type(&value.ty);
+        let text = self.fresh();
+        self.line(format!("let {text} : {ty} := {}", value.text));
+        Value {
+            text,
+            ty: value.ty.clone(),
+        }
+    }
+
+    pub(super) fn pattern(
+        &mut self,
+        node: Node<'t>,
+        subject: &Value,
+        found: &mut Found<'t>,
+    ) -> Outcome<Option<String>> {
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
+        let whole = &subject.text;
+        match form.kind {
+            "any" => Ok(None),
+            "bind" => {
+                let name = form.part("name").ok_or_else(|| self.unknown(node))?;
+                self.found(node, self.syntax.text(name), subject, found)?;
+                Ok(None)
+            }
+            "name" => {
+                let name = self.syntax.text(node);
+                let constant = self.language.setting("pattern") == Some("constant")
+                    && (name.starts_with(char::is_uppercase) || self.defines(name));
+                if constant {
+                    return self.equals(node, subject).map(Some);
+                }
+                self.found(node, name, subject, found)?;
+                Ok(None)
+            }
+            "as" => {
+                let (Some(name), Some(inner)) = (form.part("name"), form.part("value")) else {
+                    return Err(self.unknown(node));
+                };
+                self.found(node, self.syntax.text(name), subject, found)?;
+                self.pattern(inner, subject, found)
+            }
+            "some" => {
+                let inner = form.part("value").ok_or_else(|| self.unknown(node))?;
+                let item = self.types.open();
+                self.same(node, &subject.ty, &Type::Option(Box::new(item.clone())))?;
+                let value = Value {
+                    text: format!("(Option.getD {whole} default)"),
+                    ty: item,
+                };
+                let test = format!("(Option.isSome {whole})");
+                Ok(Some(match self.pattern(inner, &value, found)? {
+                    Some(inner) => format!("({test} && {inner})"),
+                    None => test,
+                }))
+            }
+            "none" => {
+                let item = self.types.open();
+                self.same(node, &subject.ty, &Type::Option(Box::new(item)))?;
+                Ok(Some(format!("(Option.isNone {whole})")))
+            }
+            "tuple" => {
+                let items: Vec<Node<'t>> = form.all("item").collect();
+                let types: Vec<Type> = items.iter().map(|_| self.types.open()).collect();
+                self.same(node, &subject.ty, &Type::Tuple(types.clone()))?;
+                let mut tests = Vec::new();
+                for (at, (item, ty)) in items.iter().zip(types).enumerate() {
+                    let value = Value {
+                        text: projection(whole, at, items.len()),
+                        ty,
+                    };
+                    tests.extend(self.pattern(*item, &value, found)?);
+                }
+                Ok((!tests.is_empty()).then(|| format!("({})", tests.join(" && "))))
+            }
+            "either" => {
+                let items: Vec<Node<'t>> = form.all("item").collect();
+                let mut tests = Vec::new();
+                let mut always = false;
+                for item in items {
+                    let mut inner = Vec::new();
+                    match self.pattern(item, subject, &mut inner)? {
+                        Some(test) => tests.push(test),
+                        None => always = true,
+                    }
+                    if !inner.is_empty() {
+                        return Err(self.unknown(node));
+                    }
+                }
+                Ok((!always).then(|| format!("({})", tests.join(" || "))))
+            }
+            "between" => {
+                let end = if form.setting("end") == Some("open") {
+                    "less"
+                } else {
+                    "atMost"
+                };
+                let mut tests = Vec::new();
+                for (part, operator) in [("from", "atLeast"), ("to", end)] {
+                    if let Some(bound) = form.part(part) {
+                        let bound = self.value(bound)?;
+                        tests.push(self.operate(node, operator, "none", subject, &bound)?.text);
+                    }
+                }
+                Ok(Some(format!("({})", tests.join(" && "))))
+            }
+            "number" | "negate" | "true" | "false" | "bound" => {
+                self.equals(node, subject).map(Some)
+            }
+            _ => Err(self.unknown(node)),
+        }
+    }
+
+    fn equals(&mut self, node: Node<'t>, subject: &Value) -> Outcome<String> {
+        let value = self.value(node)?;
+        Ok(self.operate(node, "equal", "none", subject, &value)?.text)
+    }
+
+    fn found(
+        &self,
+        node: Node<'t>,
+        name: &'t str,
+        value: &Value,
+        found: &mut Found<'t>,
+    ) -> Outcome<()> {
+        if found.iter().any(|(held, _)| *held == name) {
+            return Err(self.unknown(node));
+        }
+        found.push((name, value.clone()));
+        Ok(())
+    }
+}

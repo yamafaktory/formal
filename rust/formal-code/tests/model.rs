@@ -210,3 +210,76 @@ fn a_name_that_nothing_changes_keeps_its_value() {
         }
     }
 }
+
+#[test]
+fn an_inner_name_does_not_replace_the_outer_one() {
+    let text = model(
+        "a.rs",
+        "fn f(x: i64) -> i64 { { let x = 3; } x }",
+        "f",
+        None,
+    )
+    .expect("a model");
+    assert!(text.contains("return x\n"), "{text}");
+    assert!(!text.contains("let x : Int := 3"), "{text}");
+    let text = model(
+        "a.go",
+        "package p\nfunc f(n int) int {\n\tif n := 3; n > 2 {\n\t}\n\treturn n\n}\n",
+        "f",
+        None,
+    )
+    .expect("a model");
+    assert!(!text.contains("let n : Int := 3"), "{text}");
+}
+
+#[test]
+fn a_pattern_is_translated_exactly_or_refused() {
+    let refused = [
+        (
+            "a.rs",
+            "fn f(x: i64) -> i64 { match x { LIMIT => 1, _ => 2 } }",
+        ),
+        (
+            "a.rs",
+            "fn f(x: Shape) -> i64 { match x { Shape::Round => 1, _ => 2 } }",
+        ),
+        (
+            "a.rs",
+            "fn f(x: &mut i64) -> i64 { match x { ref y => 1 } }",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tfallthrough\n\tcase 2:\n\t\treturn 3\n\t}\n\treturn n\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(n int) int {\n\tfor i := 0; i < 3; i++ {\n\t\tswitch n {\n\t\tcase 1:\n\t\t\tbreak\n\t\t}\n\t}\n\treturn n\n}\n",
+        ),
+        (
+            "a.py",
+            "def f(x: int) -> int:\n    y = 1\n    match x:\n        case y:\n            pass\n    return y\n",
+        ),
+        (
+            "a.py",
+            "def f(x: int) -> int:\n    match x:\n        case int(y):\n            return y\n    return 0\n",
+        ),
+        (
+            "a.py",
+            "N = 3\ndef f(x: int) -> int:\n    y = N\n    N = 4\n    return y\n",
+        ),
+        (
+            "a.py",
+            "def f(x: int) -> int:\n    return x if x is 3 else 0\n",
+        ),
+    ];
+    let wrong: Vec<&str> = refused
+        .iter()
+        .filter(|(file, source)| model(file, source, "f", None).is_ok())
+        .map(|(_, source)| *source)
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let negative = "def f(x: int) -> int:\n    match x:\n        case -3:\n            return 1\n    return 0\n";
+    let text = model("a.py", negative, "f", None).expect("a model");
+    assert!(text.contains("(-3)"), "{text}");
+    assert!(model("a.py", negative, "f", Some("3.9")).is_err());
+}

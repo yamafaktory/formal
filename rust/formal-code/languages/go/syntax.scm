@@ -3,7 +3,7 @@
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
-  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "&&" "and") (#set! "||" "or") (#set! result "unit")
+  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match")
   (#set! "int" "isize") (#set! "int8" "i8") (#set! "int16" "i16") (#set! "int32" "i32") (#set! "rune" "i32") (#set! "int64" "i64")
   (#set! "uint" "usize") (#set! "uint8" "u8") (#set! "byte" "u8") (#set! "uint16" "u16") (#set! "uint32" "u32") (#set! "uint64" "u64"))
 
@@ -33,15 +33,15 @@
 (var_declaration (var_spec . name: (identifier) @let.name . type: (_)? @let.type value: (expression_list . (_) @let.value .))) @let
 (assignment_statement left: (expression_list . (identifier) @assign.name .) operator: "=" right: (expression_list . (_) @assign.value .)) @assign
 (assignment_statement left: (expression_list . (identifier) @update.name .) operator: _ @update.operator right: (expression_list . (_) @update.value .)) @update
-((inc_statement (identifier) @update.name) @update (#set! operator "add") (#set! value "1"))
-((dec_statement (identifier) @update.name) @update (#set! operator "subtract") (#set! value "1"))
-(if_statement !initializer condition: (_) @if.condition consequence: (_) @if.then alternative: (_)? @if.else) @if
+((inc_statement (identifier) @update.name "++" @_seen) @update (#set! operator "add") (#set! value "1"))
+((dec_statement (identifier) @update.name "--" @_seen) @update (#set! operator "subtract") (#set! value "1"))
+(if_statement initializer: (_)? @if.first condition: (_) @if.condition consequence: (_) @if.then alternative: (_)? @if.else) @if
 (return_statement (expression_list . (_) @return.value .)) @return
 (return_statement . "return" .) @return
 ((for_statement (for_clause
     initializer: (short_var_declaration left: (expression_list . (identifier) @each.name .) right: (expression_list . (_) @each.from .))
-    condition: (binary_expression left: (identifier) @_left operator: "<" right: (_) @each.to)
-    update: (inc_statement (identifier) @_right)) body: (_) @each.body) @each
+    condition: (binary_expression left: (identifier) @_left operator: "<" @_seen right: (_) @each.to)
+    update: (inc_statement (identifier) @_right "++" @_seen)) body: (_) @each.body) @each
   (#eq? @each.name @_left) (#eq? @each.name @_right))
 ((for_statement (range_clause left: (expression_list . (identifier) @_index . (identifier) @each.name .) right: (_) @each.value) body: (_) @each.body) @each (#eq? @_index "_"))
 (break_statement . "break" .) @break
@@ -50,10 +50,11 @@
 (expression_statement (_) @discard.value) @discard
 
 (parenthesized_expression (_) @group.value) @group
-(unary_expression operator: "-" operand: (_) @negate.value) @negate
-(unary_expression operator: "!" operand: (_) @not.value) @not
+(unary_expression operator: "-" @_seen operand: (_) @negate.value) @negate
+(unary_expression operator: "!" @_seen operand: (_) @not.value) @not
 (binary_expression left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (index_expression operand: (_) @item.value index: (_) @item.at) @item
+((identifier) @any (#eq? @any "_"))
 (identifier) @name
 (int_literal) @number
 (true) @true
@@ -64,3 +65,13 @@
 ((call_expression function: (identifier) @cast.type arguments: (argument_list . (_) @cast.value .)) @cast (#any-of? @cast.type "int" "int8" "int16" "int32" "int64" "uint" "uint8" "uint16" "uint32" "uint64" "byte" "rune"))
 (call_expression function: (identifier) @call.name arguments: (_) @call.arguments) @call
 ((for_statement (range_clause left: (expression_list . (identifier) @each.name .) right: (int_literal) @each.to) body: (_) @each.body) @each (#set! since "1.22"))
+
+(expression_switch_statement initializer: (_)? @match.first value: (_)? @match.value [(expression_case) (default_case)]* @match.arm) @match
+(expression_case value: (expression_list . (_) @arm.value ("," (_) @arm.value)*) (statement_list)? @arm.then) @arm
+((default_case (statement_list)? @arm.then) @arm (#set! is "otherwise"))
+(expression_list (_) @tuple.item ("," (_) @tuple.item)+) @tuple
+(short_var_declaration left: (expression_list (_) "," (_)) @let.pattern right: (_) @let.value) @let
+(assignment_statement left: (expression_list (_) "," (_)) @assign.pattern operator: "=" right: (_) @assign.value) @assign
+(return_statement (expression_list (_) "," (_)) @return.value) @return
+(parameter_list . (parameter_declaration !name type: (_) @group.value) .) @group
+(parameter_list (parameter_declaration !name type: (_) @tuple_type.item) ("," (parameter_declaration !name type: (_) @tuple_type.item))+) @tuple_type
