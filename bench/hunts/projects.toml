@@ -1,0 +1,6 @@
+["kividbio/kividb"]
+fetch = ["cargo", "fetch", "--locked"]
+build = ["cargo", "build", "--release", "--locked", "--offline", "--bin", "kividb"]
+server = "target/release/kividb"
+start = "`<server> --port <port> --dir <folder> --update-check no` starts it. It speaks the Redis protocol."
+drop = ["CHANGELOG.md"]
