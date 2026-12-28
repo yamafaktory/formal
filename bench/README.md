@@ -311,8 +311,12 @@ compares the model of etcd's Raft with TLC, and `protocols_hashicorp_tlc.py` tha
 uv run bench/proofs.py --jobs 3
 ```
 
+## formal on slean
+
+[`slean.md`](slean.md) compares **formal** on Lean with **formal** on slean, a Lean toolchain written in Rust.
+
 ## The script's own tests
 
 ```sh
-uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py bench/test_proofs.py
+uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_slean.py bench/test_translate.py bench/test_proofs.py
 ```

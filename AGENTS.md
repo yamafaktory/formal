@@ -233,7 +233,9 @@ CI and outside the Rust workspace. `bench/README.md` says how to run it.
   `formal-cli/tests/proofs_page.rs` holds the page and the website to the record.
 - `bench/claims.toml` holds specs that state a requirement and specs that miss part of it.
   `uv run bench/claims.py check` must pass after any change there.
-- `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_translate.py bench/test_proofs.py` tests the scripts.
+- `bench/slean.py` compares formal on Lean with formal on slean, and `bench/slean.md` holds the result. slean is
+  third party code, so run it only in the sandbox of that script.
+- `uv run --with pytest pytest bench/test_bench.py bench/test_protocols.py bench/test_slean.py bench/test_translate.py bench/test_proofs.py` tests the scripts.
 
 ## Releases
 
