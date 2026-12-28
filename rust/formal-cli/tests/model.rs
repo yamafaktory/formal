@@ -40,6 +40,9 @@ mod basics;
 #[path = "../../../tests/fixtures/model/bits/code.rs"]
 mod bits;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/lists/code.rs"]
+mod lists;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/patterns/code.rs"]
 mod patterns;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -171,6 +174,10 @@ fn rust(function: &str, x: &Value) -> Value {
                 .collect();
             let n = size(&x[1]);
             caught(catch_unwind(|| json!(text::words(&list, n))))
+        }
+        "placed" => {
+            let (xs, at) = (numbers(&x[0]), size(&x[1]));
+            caught(catch_unwind(|| json!(lists::placed(xs, at))))
         }
         "area" => {
             let (p, s) = (point(&x[0]), shape(&x[1]));
@@ -324,5 +331,5 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, errors, named, patterns, pointers, structures, text
+    basics, bits, errors, lists, named, patterns, pointers, structures, text
 );

@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::{
     lean::escaped,
+    lists::Change,
     syntax::{
         Form,
         Syntax,
@@ -177,7 +178,11 @@ impl<'s, 't> Translator<'s, 't> {
         }
         if let Some(place) = form.part("place") {
             let place = self.place(place)?;
+            let value = self.coerced(value, &place.value.ty);
             self.same(node, &value.ty, &place.value.ty)?;
+            if place.in_list() {
+                self.owes(node, place.name, Change::Items);
+            }
             let root = self.variable(node, place.name)?;
             self.line(format!(
                 "{} := {}",
@@ -221,6 +226,16 @@ impl<'s, 't> Translator<'s, 't> {
         let place = form.part("name").or(form.part("place"));
         let place = self.place(place.ok_or_else(|| self.unknown(node))?)?;
         let left = place.value.clone();
+        let list = matches!(self.types.head(&left.ty), Type::List(_));
+        if list && place.in_list() && self.language.setting("lists").is_some() {
+            return Err(refusal(
+                node,
+                "another name can hold the list that this line changes",
+            ));
+        }
+        if list || place.in_list() {
+            self.owes(node, place.name, Change::Items);
+        }
         let right = match form.part("value") {
             Some(value) => self.value(value)?,
             None => Value {

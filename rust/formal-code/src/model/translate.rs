@@ -8,6 +8,7 @@ use super::{
         Definition,
         spec,
     },
+    lists::Owed,
     syntax::{
         Form,
         Syntax,
@@ -44,6 +45,7 @@ pub(super) struct Frame<'t> {
     pub(super) locals: Vec<&'t str>,
     pub(super) changed: Vec<&'t str>,
     pub(super) results: Vec<&'t str>,
+    pub(super) owed: Vec<Owed<'t>>,
 }
 
 pub(super) struct Translator<'s, 't> {
@@ -57,6 +59,9 @@ pub(super) struct Translator<'s, 't> {
     pub(super) open: Vec<String>,
     pub(super) shapes: Vec<(String, Type)>,
     pub(super) done: Vec<(String, Vec<Type>, Type)>,
+    pub(super) longer: Vec<(String, Vec<usize>)>,
+    pub(super) extending: Vec<(usize, Node<'t>)>,
+    pub(super) new: Vec<usize>,
     pub(super) read: Vec<i128>,
     pub(super) texts: Vec<String>,
     pub(super) definitions: Vec<Definition>,
@@ -85,6 +90,7 @@ impl<'t> Frame<'t> {
             locals: Vec::new(),
             changed: Vec::new(),
             results: Vec::new(),
+            owed: Vec::new(),
         }
     }
 }
@@ -107,6 +113,9 @@ impl<'s, 't> Translator<'s, 't> {
             open: Vec::new(),
             shapes: Vec::new(),
             done: Vec::new(),
+            longer: Vec::new(),
+            extending: Vec::new(),
+            new: Vec::new(),
             read: Vec::new(),
             texts: Vec::new(),
             definitions: Vec::new(),

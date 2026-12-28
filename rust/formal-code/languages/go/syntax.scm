@@ -4,7 +4,7 @@
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
   (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor") (#set! "&^" "bits.without") (#set! shift "fill") (#set! constants "exact")
-  (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero") (#set! pointers "option") (#set! embedded "promoted") (#set! text "bytes") (#set! escapes "octal") (#set! "string" "text")
+  (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero") (#set! pointers "option") (#set! lists "slices") (#set! embedded "promoted") (#set! text "bytes") (#set! escapes "octal") (#set! "string" "text")
   (#set! "int" "isize") (#set! "int8" "i8") (#set! "int16" "i16") (#set! "int32" "i32") (#set! "rune" "i32") (#set! "int64" "i64")
   (#set! "uint" "usize") (#set! "uint8" "u8") (#set! "byte" "u8") (#set! "uint16" "u16") (#set! "uint32" "u32") (#set! "uint64" "u64"))
 
@@ -84,6 +84,10 @@
 ((call_expression function: (identifier) @binary.builtin arguments: (argument_list . (_) @binary.left . (_) @binary.right .)) @binary (#eq? @binary.builtin "max") (#set! operator "max") (#set! since "1.21"))
 ((call_expression function: (identifier) @cast.type arguments: (argument_list . (_) @cast.value .)) @cast (#any-of? @cast.type "int" "int8" "int16" "int32" "int64" "uint" "uint8" "uint16" "uint32" "uint64" "byte" "rune" "string"))
 (type_conversion_expression type: (slice_type) @cast.type operand: (_) @cast.value) @cast
+((call_expression function: (identifier) @extend.builtin arguments: (argument_list . (_) @extend.list . "," . (variadic_argument (_) @extend.all "..." @_seen) .)) @extend (#eq? @extend.builtin "append"))
+((call_expression function: (identifier) @extend.builtin arguments: (argument_list . (_) @extend.list ("," (_) @extend.item)+)) @extend (#eq? @extend.builtin "append"))
+((call_expression function: (identifier) @filled.builtin arguments: (argument_list . (_) @filled.type . "," . (_) @filled.size .)) @filled (#eq? @filled.builtin "make"))
+((call_expression function: (identifier) @filled.builtin arguments: (argument_list . (_) @filled.type . "," . (_) @filled.size . "," . (_) @filled.room .)) @filled (#eq? @filled.builtin "make"))
 (call_expression function: (identifier) @call.name arguments: (_) @call.arguments) @call
 ((for_statement (range_clause left: (expression_list . (identifier) @each.name .) ":=" @_seen right: (int_literal) @each.to) body: (_) @each.body) @each (#set! since "1.22"))
 ((for_statement (range_clause left: (expression_list . (identifier) @each.name .) ":=" @_seen right: (_) @each.value) body: (_) @each.body) @each (#set! over "index") (#set! numbers "too") (#set! since "1.22"))
@@ -101,20 +105,22 @@
 
 (var_declaration (var_spec . name: (identifier) @let.name . type: (_) @let.type !value)) @let
 (selector_expression operand: (_) @get.value field: (_) @get.name) @get
+(composite_literal type: (type_identifier) @make.type body: (literal_value . "{" . "}" .) @_seen) @make
 (composite_literal type: (type_identifier) @make.type body: (literal_value . "{" . [(keyed_element) (literal_element)]? @make.entry ("," . [(keyed_element) (literal_element)] @make.entry)*)) @make
 (keyed_element key: (literal_element (identifier) @entry.name) value: (_) @entry.value) @entry
 (literal_element (_) @group.value) @group
 (call_expression function: (selector_expression operand: (_) @call.receiver field: (_) @call.name) arguments: (_) @call.arguments) @call
-(assignment_statement left: (expression_list . (selector_expression) @assign.place .) operator: "=" right: (expression_list . (_) @assign.value .)) @assign
-(assignment_statement left: (expression_list . (selector_expression) @update.place .) operator: _ @update.operator right: (expression_list . (_) @update.value .)) @update
-((inc_statement (selector_expression) @update.place "++" @_seen) @update (#set! operator "add") (#set! value "1"))
-((dec_statement (selector_expression) @update.place "--" @_seen) @update (#set! operator "subtract") (#set! value "1"))
+(assignment_statement left: (expression_list . [(selector_expression) (index_expression)] @assign.place .) operator: "=" right: (expression_list . (_) @assign.value .)) @assign
+(assignment_statement left: (expression_list . [(selector_expression) (index_expression)] @update.place .) operator: _ @update.operator right: (expression_list . (_) @update.value .)) @update
+((inc_statement [(selector_expression) (index_expression)] @update.place "++" @_seen) @update (#set! operator "add") (#set! value "1"))
+((dec_statement [(selector_expression) (index_expression)] @update.place "--" @_seen) @update (#set! operator "subtract") (#set! value "1"))
 
 (import_spec !name path: (_) @imports.path) @imports
 (interpreted_string_literal (_)* @_seen) @text
 (raw_string_literal (_)* @_seen) @text
 (rune_literal) @character
 (slice_expression operand: (_) @slice.value start: (_)? @slice.from end: (_)? @slice.to !capacity) @slice
+(composite_literal type: (slice_type) @list.type body: (literal_value . "{" . "}" .) @_seen) @list
 (composite_literal type: (slice_type) @list.type body: (literal_value . "{" . (literal_element)? @list.item ("," . (literal_element) @list.item)*)) @list
 (literal_element (_) @group.value) @group
 (function_declaration result: (parameter_list . (parameter_declaration name: (_)) @results.item ("," . (parameter_declaration name: (_)) @results.item)*) @results)

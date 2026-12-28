@@ -89,7 +89,7 @@ impl<'t> Translator<'_, 't> {
         names
     }
 
-    fn leaves(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
+    pub(super) fn leaves(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
         if self
             .syntax
             .form(node)
@@ -198,6 +198,14 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
+    fn promised(&mut self, result: Option<Type>) -> Type {
+        match result {
+            Some(ty) => ty,
+            None if self.language.setting("result") == Some("unit") => Type::Unit,
+            None => self.types.open(),
+        }
+    }
+
     pub(super) fn function(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
         let lean = self.whole(node, name).replace('.', "_");
         if self.open.contains(&lean) {
@@ -228,11 +236,7 @@ impl<'t> Translator<'_, 't> {
             .into_iter()
             .map(|(name, ty)| (name, ty.unwrap_or_else(|| self.types.open())))
             .collect();
-        let result = match signature.result {
-            Some(ty) => ty,
-            None if self.language.setting("result") == Some("unit") => Type::Unit,
-            None => self.types.open(),
-        };
+        let result = self.promised(signature.result);
         let scope = parameters.iter().map(|(name, ty)| Held {
             name,
             ty: ty.clone(),
@@ -262,6 +266,8 @@ impl<'t> Translator<'_, 't> {
                 self.line("return ()".to_string());
             }
         }
+        let longer = self.settle_lists(signature.body, &parameters)?;
+        self.longer.push((lean.clone(), longer));
         self.open.pop();
         let settle = |types: &Types, at: Node<'t>, what: &str, ty: &Type, integer| {
             types

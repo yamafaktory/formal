@@ -219,3 +219,27 @@ function = "Frame.Room"
 [[case]]
 file = "named/code.go"
 function = "Fill"
+
+[[case]]
+file = "lists/code.go"
+function = "Running"
+
+[[case]]
+file = "lists/code.go"
+function = "Quote"
+
+[[case]]
+file = "lists/code.go"
+function = "Marked"
+
+[[case]]
+file = "lists/code.py"
+function = "running"
+
+[[case]]
+file = "lists/code.py"
+function = "placed"
+
+[[case]]
+file = "lists/code.rs"
+function = "placed"

@@ -1,5 +1,5 @@
 ((module) @language
-  (#set! overflow "none") (#set! integer "int") (#set! index "end") (#set! scope "function") (#set! receiver "first") (#set! objects "shared") (#set! record "marked")
+  (#set! overflow "none") (#set! integer "int") (#set! index "end") (#set! scope "function") (#set! receiver "first") (#set! objects "shared") (#set! lists "shared") (#set! record "marked")
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "//" "divide.floor") (#set! "%" "remainder.floor")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
@@ -24,6 +24,7 @@
 
 (expression_statement (string) @_seen) @skip
 (pass_statement) @skip
+((expression_statement (call function: (attribute object: (identifier) @update.name attribute: (_) @_name) arguments: (argument_list . (_) @update.value .))) @update (#eq? @_name "append") (#set! operator "append"))
 (expression_statement (_) @group.value) @group
 (block) @block
 (assignment left: (identifier) @assign.name type: (_)? @assign.type right: (_) @assign.value) @assign
@@ -52,7 +53,7 @@
 (subscript value: (_) @slice.value subscript: (slice . (_) @slice.from . ":" . (_) @slice.to .)) @slice
 (subscript value: (_) @slice.value subscript: (slice . (_) @slice.from . ":" .)) @slice
 (subscript value: (_) @slice.value subscript: (slice . ":" . (_) @slice.to .)) @slice
-(subscript value: (_) @slice.value subscript: (slice . ":" .)) @slice
+((subscript value: (_) @slice.value subscript: (slice) @_all) @slice (#eq? @_all ":"))
 (subscript value: (_) @item.value subscript: (_) @item.at) @item
 (identifier) @name
 (integer) @number
@@ -83,8 +84,8 @@
 (attribute object: (_) @get.value attribute: (_) @get.name) @get
 (keyword_argument name: (_) @entry.name value: (_) @entry.value) @entry
 (call function: (attribute object: (_) @call.receiver attribute: (_) @call.name) arguments: (_) @call.arguments) @call
-(assignment left: (attribute) @assign.place !type right: (_) @assign.value) @assign
-(augmented_assignment left: (attribute) @update.place operator: _ @update.operator right: (_) @update.value) @update
+(assignment left: [(attribute) (subscript)] @assign.place !type right: (_) @assign.value) @assign
+(augmented_assignment left: [(attribute) (subscript)] @update.place operator: _ @update.operator right: (_) @update.value) @update
 (dotted_name . (identifier) @case.type . (identifier) @case.name .) @case
 (class_pattern . (dotted_name) @shape.type . "(" . (case_pattern (keyword_pattern)) @shape.entry ("," . (case_pattern (keyword_pattern)) @shape.entry)*) @shape
 (class_pattern . (dotted_name) @shape.type . "(" . (case_pattern)? @shape.item ("," . (case_pattern) @shape.item)*) @shape

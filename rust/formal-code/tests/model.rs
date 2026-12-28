@@ -661,3 +661,198 @@ fn a_method_does_not_hide_a_builtin_function() {
     );
     assert!(model("a.go", &own, "f", None).is_err());
 }
+
+#[test]
+fn a_list_that_two_names_can_hold_is_never_changed() {
+    let accepted: Vec<&str> = SHARED
+        .iter()
+        .filter(|(file, source)| model(file, source, "f", None).is_ok())
+        .map(|(_, source)| *source)
+        .collect();
+    assert!(accepted.is_empty(), "{accepted:#?}");
+    let reason = "another name can hold the list that this line changes";
+    let others: Vec<String> = SHARED
+        .iter()
+        .filter_map(|(file, source)| model(file, source, "f", None).err())
+        .filter(|refusal| refusal.what != reason)
+        .map(|refusal| refusal.to_string())
+        .collect();
+    assert!(others.is_empty(), "{others:#?}");
+}
+
+#[test]
+fn a_list_that_the_function_made_can_change() {
+    for (file, source) in [
+        (
+            "a.py",
+            "def f(n: int) -> list[int]:\n    xs = [n]\n    ys = xs + [2]\n    xs.append(3)\n    xs[-1] = 4\n    return xs + ys\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(xs []int) []int {\n\tvar out []int\n\tfor i, x := range xs {\n\t\tout = append(out, x, i)\n\t}\n\treturn out\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(xs []int) []int {\n\tout := make([]int, len(xs))\n\tfor i := range xs {\n\t\tout[i] += xs[i]\n\t}\n\treturn out\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc g(d []byte, x byte) []byte { return append(d, x) }\nfunc f(d []byte, s string) []byte {\n\td = append(d, s...)\n\td = g(d, 7)\n\treturn append(d, '.')\n}\n",
+        ),
+        (
+            "a.rs",
+            "fn f(v: Vec<i64>) -> Vec<i64> { let mut v = v; v[0] = 1; v[1] += 2; v }",
+        ),
+    ] {
+        let written = model(file, source, "f", None);
+        assert!(written.is_ok(), "{source}{written:?}");
+    }
+}
+
+#[test]
+fn a_list_whose_size_or_type_formal_cannot_read_is_refused() {
+    for (file, source) in [
+        (
+            "a.py",
+            "def f(n: int) -> int:\n    s = 'ab'\n    s[0] = 'c'\n    return n\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(ys []byte) int {\n\tb := []byte(ys)\n\tb[0] = 2\n\treturn int(ys[0])\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(n int) int {\n\txs := make([]int, n)\n\treturn len(xs)\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(n int) int {\n\txs := make([]int, 0, n)\n\treturn len(xs)\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(ys []int) int {\n\txs := make([]int, len(ys)-1)\n\treturn len(xs)\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(n int) int {\n\txs := []int{n}\n\treturn cap(xs)\n}\n",
+        ),
+        ("a.rs", "fn f(v: &mut Vec<i64>) -> i64 { v[0] = 1; v[0] }"),
+    ] {
+        assert!(model(file, source, "f", None).is_err(), "{source}");
+    }
+}
+
+const SHARED: &[(&str, &str)] = &[
+    (
+        "a.py",
+        "def f(xs: list[int]) -> list[int]:\n    ys = xs\n    xs += [1]\n    return ys\n",
+    ),
+    (
+        "a.py",
+        "def f(xs: list[int]) -> int:\n    xs += [1]\n    return len(xs)\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    xs = [n]\n    ys = xs\n    ys += [1]\n    return len(xs)\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    xs = [n]\n    for x in xs:\n        xs += [x]\n        if len(xs) > 5:\n            return 1\n    return 0\n",
+    ),
+    (
+        "a.py",
+        "def f(xs: list[int]) -> int:\n    xs[0] = 1\n    return 0\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    xs = [n]\n    ys, m = xs, 1\n    xs[0] = 2\n    return ys[0]\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    xs = [n]\n    ys = [xs]\n    xs.append(2)\n    return len(ys[0])\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    xs = [n]\n    ys = [[0]]\n    ys.append(xs)\n    xs.append(2)\n    return len(ys[1])\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    g = [[n]]\n    row = g[0]\n    row.append(2)\n    return len(g[0])\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    g = [[n]]\n    row = g[0]\n    g[0] += [2]\n    return len(row)\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    g = [[n]]\n    row = g[0]\n    g[0][0] = 2\n    return row[0]\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    g = [[n], [n]]\n    for row in g:\n        row.append(2)\n    return len(g[0])\n",
+    ),
+    (
+        "a.py",
+        "def f(n: int) -> int:\n    xs = [n, 2]\n    for x in xs:\n        xs[1] = 5\n        n += x\n    return n\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(xs []int) int {\n\txs[0] = 1\n\treturn xs[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(xs []int) int {\n\ta := append(xs, 1)\n\tb := append(xs, 2)\n\treturn a[0] + b[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(n int) int {\n\txs := []int{n}\n\ta := append(xs, 1)\n\tb := append(xs, 2)\n\treturn a[1] + b[1]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(n int) int {\n\txs := []int{n}\n\tys := xs\n\txs = append(xs, 1)\n\tys = append(ys, 2)\n\treturn xs[1]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(n int) int {\n\txs := []int{n}\n\tys := xs\n\txs[0] = 1\n\treturn ys[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(n int) int {\n\txs := []int{n}\n\tys := xs[0:]\n\txs[0] = 1\n\treturn ys[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(n int) int {\n\txs := []int{n, 2}\n\tt := 0\n\tfor _, x := range xs {\n\t\txs[1] = 5\n\t\tt += x\n\t}\n\treturn t\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc f(xs, ys []int) int {\n\txs = append(xs, 1)\n\treturn ys[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\ntype T struct { L []int }\nfunc f(xs []int, t T) int {\n\txs = append(xs, 1)\n\treturn t.L[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\ntype T struct { L []int }\nfunc f(n int) int {\n\txs := []int{n}\n\tt := T{xs}\n\txs[0] = 2\n\treturn t.L[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\ntype T struct { L []int }\nfunc f(n int) int {\n\tt := T{[]int{n}}\n\tu := t\n\tt.L[0] = 2\n\treturn u.L[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc g(d []int, x int) []int { return append(d, x) }\nfunc f(xs []int) int {\n\ta := g(xs, 1)\n\tb := g(xs, 2)\n\treturn a[0] + b[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc g(d []int, x int) []int { return append(d, x) }\nfunc f(n int) int {\n\txs := []int{n}\n\ta := g(xs, 1)\n\tb := g(xs, 2)\n\treturn a[1] + b[1]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\nfunc h(d []int) []int { return d }\nfunc f(ys []int) int {\n\txs := h(ys)\n\txs[0] = 2\n\treturn ys[0]\n}\n",
+    ),
+    (
+        "a.go",
+        "package p\ntype B []int\nfunc f(ys []int) int {\n\txs := B(ys)\n\txs[0] = 2\n\treturn ys[0]\n}\n",
+    ),
+];

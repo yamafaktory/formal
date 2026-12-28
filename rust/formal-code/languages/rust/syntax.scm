@@ -125,8 +125,8 @@
 (scoped_type_identifier path: (identifier) @case.type name: (type_identifier) @case.name) @case
 (call_expression function: (scoped_identifier path: (identifier) @call.type name: (identifier) @call.name) arguments: (_) @call.arguments) @call
 (call_expression function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) arguments: (_) @call.arguments) @call
-(assignment_expression left: (field_expression) @assign.place right: (_) @assign.value) @assign
-(compound_assignment_expr left: (field_expression) @update.place operator: _ @update.operator right: (_) @update.value) @update
+(assignment_expression left: [(field_expression) (index_expression)] @assign.place right: (_) @assign.value) @assign
+(compound_assignment_expr left: [(field_expression) (index_expression)] @update.place operator: _ @update.operator right: (_) @update.value) @update
 (struct_pattern type: (_) @shape.type . "{" . (field_pattern)? @shape.entry ("," . (field_pattern) @shape.entry)* (remaining_field_pattern)? @shape.rest) @shape
 (field_pattern name: (shorthand_field_identifier) @entry.name) @entry
 (field_pattern name: (field_identifier) @entry.name pattern: [(_) "_"] @entry.value) @entry

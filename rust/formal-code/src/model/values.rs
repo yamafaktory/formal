@@ -39,6 +39,14 @@ impl<'t> Translator<'_, 't> {
         Ok(held)
     }
 
+    pub(super) fn index(&self, list: &str, at: &str) -> String {
+        if self.language.setting("index") == Some("end") {
+            format!("(if {at} < 0 then {at} + Int.ofNat (List.length {list}) else {at})")
+        } else {
+            at.to_string()
+        }
+    }
+
     pub(super) fn builtin(&self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
         let word = matches!(form.kind, "position" | "true" | "false" | "none").then_some(node);
         match form
@@ -232,6 +240,8 @@ impl<'t> Translator<'_, 't> {
             }
             "text" => self.text(node, form),
             "list" => self.list(node, form),
+            "extend" => self.extend(node, form),
+            "filled" => self.filled(node, form),
             "character" => self.character(node),
             "slice" => self.slice(node, form),
             "item" => {
@@ -245,11 +255,7 @@ impl<'t> Translator<'_, 't> {
                 }
                 self.integer(node, &values[1])?;
                 let (list, at) = (&values[0].text, &values[1].text);
-                let at = if self.language.setting("index") == Some("end") {
-                    format!("(if {at} < 0 then {at} + Int.ofNat (List.length {list}) else {at})")
-                } else {
-                    at.clone()
-                };
+                let at = self.index(list, at);
                 let found = format!("(Lang.item {list} {at})");
                 if head == Type::Text(Units::Characters) {
                     let letter = self.bind(&found, Type::Char);
@@ -302,8 +308,14 @@ impl<'t> Translator<'_, 't> {
             (_, Type::Text(Units::Bytes)) if *ty == runes => {
                 format!("((Lang.runes {}).map (·.2))", value.text)
             }
+            (Type::List(_), Type::Option(_)) if value.text == "none" && self.pointers() => {
+                "[]".to_string()
+            }
             _ => return Err(self.unknown(node)),
         };
+        if matches!(ty, Type::List(_)) != matches!(head, Type::List(_)) {
+            self.new.push(node.id());
+        }
         Ok(Value {
             text,
             ty: ty.clone(),
@@ -744,6 +756,7 @@ impl<'t> Translator<'_, 't> {
             ));
         };
         let mut values = self.values(&arguments)?;
+        let skipped = usize::from(own.is_some());
         if let Some(own) = own {
             values.insert(0, own);
         }
@@ -758,6 +771,13 @@ impl<'t> Translator<'_, 't> {
         };
         if parameters.len() != values.len() {
             return Err(self.unknown(node));
+        }
+        let longer = self.longer.iter().find(|(held, _)| *held == lean);
+        for at in longer.map_or_else(Vec::new, |(_, longer)| longer.clone()) {
+            let list = at.checked_sub(skipped).and_then(|at| arguments.get(at));
+            let list = *list.ok_or_else(|| self.unknown(node))?;
+            self.extendable(node, list)?;
+            self.extending.push((node.id(), list));
         }
         if form.part("receiver").is_some() && self.pointers() {
             let own = values.remove(0);

@@ -52,19 +52,48 @@ impl Shape {
     }
 }
 
+enum Step {
+    Field(String),
+    Item { at: String, held: String },
+}
+
 pub(super) struct Place<'t> {
     pub(super) name: &'t str,
-    path: Vec<String>,
+    path: Vec<Step>,
     pub(super) value: Value,
 }
 
 impl Place<'_> {
     pub(super) fn with(&self, root: &str, value: &str) -> String {
-        if self.path.is_empty() {
-            value.to_string()
-        } else {
-            format!("{{ {root} with {} := {value} }}", self.path.join("."))
+        changed(root, &self.path, value)
+    }
+
+    pub(super) fn in_list(&self) -> bool {
+        matches!(self.path.first(), Some(Step::Item { .. }))
+    }
+}
+
+fn changed(root: &str, path: &[Step], value: &str) -> String {
+    let mut fields = Vec::new();
+    for step in path {
+        match step {
+            Step::Field(name) => fields.push(name.as_str()),
+            Step::Item { .. } => break,
         }
+    }
+    let rest = &path[fields.len()..];
+    let from = [&[root], fields.as_slice()].concat().join(".");
+    let value = match rest.split_first() {
+        Some((Step::Item { at, held }, rest)) => {
+            let value = changed(held, rest, value);
+            format!("(List.set {from} (Int.toNat {at}) {value})")
+        }
+        _ => value.to_string(),
+    };
+    if fields.is_empty() {
+        value
+    } else {
+        format!("{{ {root} with {} := {value} }}", fields.join("."))
     }
 }
 
@@ -557,6 +586,7 @@ impl<'t> Translator<'_, 't> {
                 self.same(node, &value.ty, &item)?;
                 texts.push(value.text);
             }
+            self.new.push(node.id());
             let text = format!("[{}]", texts.join(", "));
             return Ok(Value { text, ty });
         }
@@ -625,6 +655,9 @@ impl<'t> Translator<'_, 't> {
                 value: self.variable(node, name)?,
             });
         }
+        if form.kind == "item" {
+            return self.item_place(node, form);
+        }
         let at = form
             .part("at")
             .map(|at| format!("x{}", self.syntax.text(at)));
@@ -646,7 +679,34 @@ impl<'t> Translator<'_, 't> {
         }
         let mut place = self.place(from)?;
         place.value = self.field(node, &place.value, &name)?;
-        place.path.push(escaped(&name));
+        place.path.push(Step::Field(escaped(&name)));
+        Ok(place)
+    }
+
+    fn item_place(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Place<'t>> {
+        let (Some(from), Some(at)) = (form.part("value"), form.part("at")) else {
+            return Err(self.unknown(node));
+        };
+        let mut place = self.place(from)?;
+        if self.language.setting("lists").is_some() && !place.path.is_empty() {
+            return Err(refusal(
+                node,
+                "another name can hold the list that this line changes",
+            ));
+        }
+        let item = self.types.open();
+        let list = Type::List(Box::new(item.clone()));
+        self.same(node, &place.value.ty, &list)?;
+        let at = self.value(at)?;
+        self.integer(node, &at)?;
+        let text = self.index(&place.value.text, &at.text);
+        let at = self.held(Value { text, ty: at.ty });
+        let found = format!("(Lang.item {} {})", place.value.text, at.text);
+        place.value = self.bind(&found, item);
+        place.path.push(Step::Item {
+            at: at.text,
+            held: place.value.text.clone(),
+        });
         Ok(place)
     }
 
