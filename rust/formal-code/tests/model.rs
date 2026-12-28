@@ -1222,7 +1222,7 @@ fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
             "needs a size",
         ),
         (
-            "fn f(n: i64) -> String { format!(\"{n:>3}\") }",
+            "fn f(n: i64) -> String { format!(\"{n:>w$}\") }",
             "write a value",
         ),
         (
@@ -1590,6 +1590,66 @@ fn a_set_or_a_map_is_read_only_in_an_order_that_the_code_fixes() {
         (
             "fn f(s: &BTreeMap<i64, i64>) -> i64 { s[&3] }",
             "← (Lang.lookup s 3)",
+        ),
+    ] {
+        let written = model("a.rs", source, "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+}
+
+#[test]
+fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
+    let endless = "calls itself";
+    for (source, why) in [
+        (
+            "fn f(n: i64) -> i64 { g(n) }\nfn g(n: i64) -> i64 { f(n) }",
+            endless,
+        ),
+        (
+            "fn f(v: &[i64]) -> i64 { v.iter().map(|_| f(&v[1..])).count(); 3 }",
+            endless,
+        ),
+        (
+            "fn f(n: i64) -> i64 { let mut n = n; while n > 3 { n = f(n - 1); } n }",
+            endless,
+        ),
+        (
+            "#[derive(PartialEq)]\nstruct S { n: i64 }\nfn f(a: S, b: S) -> bool { a < b }",
+            "cannot translate",
+        ),
+        (
+            "struct S { n: i64 }\nimpl PartialOrd for S { fn partial_cmp(&self, o: &S) -> Option<i64> { None } }\nfn f(a: S, b: S) -> bool { a < b }",
+            "cannot translate",
+        ),
+        (
+            "struct S { n: i64 }\nimpl S { const N: i64 = 3; }\nfn f(n: i64) -> i64 { n + N }",
+            "`N`",
+        ),
+        (
+            "fn f(n: i8) -> String { format!(\"{n:x}\") }",
+            "cannot translate",
+        ),
+        (
+            "fn f(n: &str) -> String { format!(\"{n:05}\") }",
+            "cannot translate",
+        ),
+    ] {
+        let refused = refusal("a.rs", source, "f");
+        assert!(refused.contains(why), "{source}\n{refused}");
+    }
+    for (source, wanted) in [
+        (
+            "fn f(n: i64) -> i64 { if n < 1 { return 0; } f(n - 1) }",
+            "partial_fixpoint",
+        ),
+        (
+            "fn f(n: i64) -> Option<i64> { if n < 1 { return None; } f(n - 1) }",
+            "← f.run (",
+        ),
+        (
+            "struct S { n: i64 }\nstruct T { n: i64 }\nimpl S { const N: i64 = 3; }\nimpl T { const N: i64 = 4; }\nfn f(n: i64) -> i64 { n + T::N }",
+            "(n + 4)",
         ),
     ] {
         let written = model("a.rs", source, "f", None);

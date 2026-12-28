@@ -19,6 +19,7 @@ pub(super) struct Definition {
     pub(super) result: Type,
     pub(super) lines: Vec<(usize, String)>,
     pub(super) changed: Vec<String>,
+    pub(super) recursive: bool,
 }
 
 const KEYWORDS: [&str; 44] = [
@@ -236,7 +237,12 @@ impl Definition {
             let _ = writeln!(text, "  {word} {name} : {} := {value}", bare(&ty.lean()));
         }
         for (depth, line) in &self.lines {
+            let own = format!("← {} (", self.name);
+            let line = line.replace(&own, &format!("← {}{suffix} (", self.name));
             let _ = writeln!(text, "{}{line}", "  ".repeat(depth + 1));
+        }
+        if self.recursive {
+            text += "partial_fixpoint\n";
         }
         text
     }

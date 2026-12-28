@@ -447,3 +447,35 @@ function = "priced"
 [[case]]
 file = "keyed/code.rs"
 function = "letters"
+
+[[case]]
+file = "again/code.rs"
+function = "Stamp::fits"
+
+[[case]]
+file = "again/code.rs"
+function = "halvings"
+
+[[case]]
+file = "again/code.rs"
+function = "nested"
+
+[[case]]
+file = "again/code.rs"
+function = "columns"
+
+[[case]]
+file = "again/code.rs"
+function = "middle"
+
+[[case]]
+file = "again/code.rs"
+function = "quoted"
+
+[[case]]
+file = "again/code.rs"
+function = "raised"
+
+[[case]]
+file = "again/code.rs"
+function = "spread"

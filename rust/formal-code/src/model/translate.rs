@@ -54,6 +54,7 @@ pub(super) struct Frame<'t> {
     pub(super) results: Vec<&'t str>,
     pub(super) owed: Vec<Owed<'t>>,
     pub(super) lent: Vec<&'t str>,
+    pub(super) running: Option<Rc<Done>>,
 }
 
 pub(super) struct Translator<'s, 't> {
@@ -75,6 +76,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) texts: Vec<String>,
     pub(super) definitions: Vec<Definition>,
     pub(super) generics: Vec<(&'t str, Type)>,
+    pub(super) recursive: Vec<String>,
     pub(super) closures: Vec<(Node<'t>, Vec<Held<'t>>)>,
     pub(super) frame: Frame<'t>,
 }
@@ -105,6 +107,7 @@ impl<'t> Frame<'t> {
             results: Vec::new(),
             owed: Vec::new(),
             lent: Vec::new(),
+            running: None,
         }
     }
 }
@@ -145,6 +148,7 @@ impl<'s, 't> Translator<'s, 't> {
             texts: Vec::new(),
             definitions: Vec::new(),
             generics: Vec::new(),
+            recursive: Vec::new(),
             closures: Vec::new(),
             frame: Frame::new(Vec::new(), Type::Unit),
         })

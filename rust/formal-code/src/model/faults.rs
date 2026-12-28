@@ -29,6 +29,7 @@ impl<'t> Translator<'_, 't> {
             name: FAULT.to_string(),
             record: false,
             equal: true,
+            ordered: false,
             variants: vec![Variant {
                 name: "raised".to_string(),
                 fields: Vec::new(),

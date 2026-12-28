@@ -186,6 +186,14 @@ pub(super) fn of_bytes(bytes: &[u8]) -> String {
     }
 }
 
+pub(super) fn of_letter(letter: char) -> String {
+    match letter {
+        '\'' => "'\\''".to_string(),
+        '"' => "'\"'".to_string(),
+        letter => quoted(&letter.to_string()).replace('"', "'"),
+    }
+}
+
 pub(super) fn of_letters(text: &str) -> String {
     if text.is_empty() {
         "([] : List Char)".to_string()
@@ -265,13 +273,8 @@ impl<'t> Translator<'_, 't> {
             });
         }
         let letter = char::from_u32(number).ok_or_else(|| self.unknown(node))?;
-        let text = match letter {
-            '\'' => "'\\''".to_string(),
-            '"' => "'\"'".to_string(),
-            letter => quoted(&letter.to_string()).replace('"', "'"),
-        };
         Ok(Value {
-            text,
+            text: of_letter(letter),
             ty: Type::Char,
         })
     }
@@ -292,6 +295,29 @@ impl<'t> Translator<'_, 't> {
         };
         let ty = Type::Int(self.language.setting("length").unwrap_or(self.integer));
         Ok(Value { text, ty })
+    }
+
+    pub(super) fn part_of(&mut self, range: Node<'t>, whole: Value) -> Outcome<Value> {
+        let form = self.syntax.form(range).ok_or_else(|| self.unknown(range))?;
+        self.builtin(range, form)?;
+        let whole = self.held(whole);
+        let nodes: Vec<Node<'t>> = form.all("from").chain(form.all("to")).collect();
+        let mut values = self.values(&nodes)?.into_iter();
+        for value in values.as_slice() {
+            self.same(range, &value.ty, &Type::Int("usize"))?;
+        }
+        let low = form.part("from").and_then(|_| values.next());
+        let high = match values.next() {
+            Some(high) => high.text,
+            None => self.length(range, &whole)?.text,
+        };
+        let low = low.map_or_else(|| "0".to_string(), |low| low.text);
+        let text = matches!(self.types.head(&whole.ty), Type::Text(_));
+        let helper = if text { "cutText" } else { "cut" };
+        Ok(Value {
+            text: format!("(Lang.{helper} {} {low} {high})", whole.text),
+            ty: Type::Option(Box::new(whole.ty)),
+        })
     }
 
     pub(super) fn slice(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {

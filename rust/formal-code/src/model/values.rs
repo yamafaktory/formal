@@ -300,6 +300,14 @@ impl<'t> Translator<'_, 't> {
             "make" => self.made(node, form),
             "case" => {
                 let (ty, name) = (part("type")?, part("name")?);
+                let owner = self.syntax.text(ty);
+                if let Some(constant) = self.owned_constant(owner, self.syntax.text(name)) {
+                    let ty = self.known(ty, owner)?;
+                    let before = self.frame.owner.replace(ty);
+                    let value = self.constant_value(node, self.syntax.text(name), constant);
+                    self.frame.owner = before;
+                    return value;
+                }
                 self.build(
                     node,
                     self.syntax.text(ty),
@@ -411,20 +419,43 @@ impl<'t> Translator<'_, 't> {
         {
             return Ok(value);
         }
+        let found: Vec<Node<'t>> = found
+            .into_iter()
+            .filter(|node| !self.syntax.has_modules() || self.owner(*node).is_none())
+            .collect();
         let [constant] = found.as_slice() else {
             return Err(refusal(
                 node,
                 &format!("formal does not know what `{name}` holds here"),
             ));
         };
+        self.constant_value(node, name, *constant)
+    }
+
+    fn owned_constant(&self, owner: &str, name: &str) -> Option<Node<'t>> {
+        let own = self.frame.owner.as_ref().map(Type::lean);
+        let owner = match own {
+            Some(own) if self.language.setting("self") == Some(owner) => own,
+            _ => owner.to_string(),
+        };
+        let mut found = self.syntax.named("constant", name).into_iter();
+        let mut found = found.by_ref().filter(|node| {
+            let held = self.owner(*node).map(|held| self.syntax.text(held));
+            held == Some(owner.as_str())
+        });
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
+    }
+
+    fn constant_value(&mut self, node: Node<'t>, name: &str, constant: Node<'t>) -> Outcome<Value> {
         if self.open.iter().any(|held| held == name) {
             return Err(self.unknown(node));
         }
-        if let Some(why) = self.syntax.altered(name, *constant) {
+        if let Some(why) = self.syntax.altered(name, constant) {
             return Err(refusal(node, &why));
         }
-        let at = Self::place_of(*constant);
-        let constant = self.written(*constant).ok_or_else(|| self.unknown(node))?;
+        let at = Self::place_of(constant);
+        let constant = self.written(constant).ok_or_else(|| self.unknown(node))?;
         let form = self
             .syntax
             .form(constant)
@@ -491,6 +522,48 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    fn before(&mut self, node: Node<'t>, first: &Value, second: &Value) -> Outcome<String> {
+        let parts: Vec<(String, Type)> = match self.types.head(&first.ty) {
+            Type::Tuple(types) => {
+                let count = types.len();
+                let types = types.into_iter().enumerate();
+                types
+                    .map(|(at, ty)| (projection("", at, count), ty))
+                    .collect()
+            }
+            Type::Shape(shape) if shape.record && shape.ordered && shape.hidden.is_empty() => {
+                let fields = shape.fields().iter();
+                fields
+                    .map(|(name, ty)| (format!(".{}", escaped(name)), ty.clone()))
+                    .collect()
+            }
+            _ => return Err(self.unknown(node)),
+        };
+        let mut text = String::new();
+        for (at, ty) in parts.iter().rev() {
+            if !matches!(
+                self.types.settled(ty, self.integer),
+                Some(Type::Int(_) | Type::Char | Type::Text(Units::Characters))
+            ) {
+                return Err(self.unknown(node));
+            }
+            let (a, b) = (
+                format!("{}{at}", first.text),
+                format!("{}{at}", second.text),
+            );
+            let less = format!("decide ({a} < {b})");
+            text = if text.is_empty() {
+                format!("({less})")
+            } else {
+                format!("({less} || ({a} == {b} && {text}))")
+            };
+        }
+        if text.is_empty() {
+            return Err(self.unknown(node));
+        }
+        Ok(text)
+    }
+
     pub(super) fn operate(
         &mut self,
         node: Node<'t>,
@@ -499,6 +572,13 @@ impl<'t> Translator<'_, 't> {
         left: &Value,
         right: &Value,
     ) -> Outcome<Value> {
+        if operator == "power" {
+            self.integer(node, left)?;
+            self.same(node, &right.ty, &Type::Int("u32"))?;
+            let text = format!("(Lang.power {} {})", left.text, right.text);
+            let raw = self.bind(&text, left.ty.clone()).text;
+            return Ok(self.fitted(overflow, &raw, &left.ty));
+        }
         if operator.starts_with("shift.") {
             return self.shift(node, operator, overflow, left, right);
         }
@@ -535,6 +615,23 @@ impl<'t> Translator<'_, 't> {
             }
             "less" | "atMost" | "greater" | "atLeast"
                 if matches!(head, Type::Text(_) | Type::Char) => {}
+            "less" | "atMost" | "greater" | "atLeast"
+                if matches!(head, Type::Shape(_) | Type::Tuple(_)) =>
+            {
+                let (left, right) = (self.held(left.clone()), self.held(right.clone()));
+                let (first, second) = if matches!(operator, "less" | "atLeast") {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                let before = self.before(node, &first, &second)?;
+                let strict = matches!(operator, "less" | "greater");
+                return Ok(truth(if strict {
+                    before
+                } else {
+                    format!("(!{before})")
+                }));
+            }
             _ => self.integer(node, left)?,
         }
         let plain = |text: String| Value {
@@ -677,6 +774,14 @@ impl<'t> Translator<'_, 't> {
             } else {
                 key
             };
+        if let ("list" | "text", "get", [range]) = (kind, name, arguments)
+            && self
+                .syntax
+                .form(*range)
+                .is_some_and(|form| form.kind == "range")
+        {
+            return self.part_of(*range, value).map(Some);
+        }
         if !self.knows(&key) {
             return Err(refusal(node, &format!("formal does not know `{key}`")));
         }
@@ -788,6 +893,14 @@ impl<'t> Translator<'_, 't> {
     ) -> Outcome<Rc<Done>> {
         let lean = self.whole(function, name).replace('.', "_");
         self.settled_home(function, &format!("{lean} "))?;
+        if let Some(running) = self.frame.running.clone()
+            && running.name == lean
+        {
+            if !self.recursive.contains(&lean) {
+                self.recursive.push(lean);
+            }
+            return Ok(running);
+        }
         if !self.done.iter().any(|held| held.name == lean) {
             self.function(name, function)?;
         }

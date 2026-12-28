@@ -590,3 +590,30 @@ def Lang.hasKey {κ ν : Type} [BEq κ] (xs : List (κ × ν)) (k : κ) : Bool :
 def Lang.heldKeys {κ ν : Type} (xs : List (κ × ν)) : List κ := xs.map (·.1)
 
 def Lang.heldValues {κ ν : Type} (xs : List (κ × ν)) : List ν := xs.map (·.2)
+
+def Lang.power (a b : Int) : Option Int :=
+  if b < 0 then none
+  else if a = 0 ∨ a = 1 then some (if b = 0 then 1 else a)
+  else if a = -1 then some (if b % 2 = 0 then 1 else -1)
+  else if b > 128 then none
+  else some (a ^ b.toNat)
+
+def Lang.absDiff (a b : Int) : Int := Int.ofNat (a - b).natAbs
+
+def Lang.oneCount (n : Int) : Int :=
+  Int.ofNat ((Nat.toDigits 2 n.toNat).countP (· == '1'))
+
+def Lang.padded (fill : Char) (side wide : Nat) (text : List Char) : List Char :=
+  let room := wide - text.length
+  let left := if side = 0 then 0 else if side = 1 then room else room / 2
+  List.replicate left fill ++ text ++ List.replicate (room - left) fill
+
+def Lang.zeroPadded (wide : Nat) (text : List Char) : List Char := match text with
+  | '-' :: rest => '-' :: padded '0' 1 (wide - 1) rest
+  | text => padded '0' 1 wide text
+
+def Lang.inBase (base : Nat) (upper : Bool) (n : Int) : List Char :=
+  let digits := Nat.toDigits base n.toNat
+  if upper then digits.map Char.toUpper else digits
+
+def Lang.isAscii (c : Int) : Bool := decide (c < 128)

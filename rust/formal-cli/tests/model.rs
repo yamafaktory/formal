@@ -36,6 +36,9 @@ use serde_json::{
 };
 
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/again/code.rs"]
+mod again;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/basics/code.rs"]
 mod basics;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -297,8 +300,53 @@ fn keyed_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
+fn again_run(function: &str, x: &Value) -> Option<Run> {
+    let stamp = |value: &Value| again::Stamp {
+        major: fitted(&value["major"]),
+        minor: fitted(&value["minor"]),
+    };
+    Some(match function {
+        "Stamp::fits" => {
+            let (own, other) = (stamp(&x[0]), stamp(&x[1]));
+            Box::new(move || {
+                let (a, b, c) = own.fits(other);
+                json!([a, [b, c]])
+            })
+        }
+        "halvings" => {
+            let n = x.as_u64().expect("64 bits");
+            Box::new(move || json!(again::halvings(n)))
+        }
+        "nested" => {
+            let text = words(x).to_string();
+            Box::new(move || json!([again::nested(&text)]))
+        }
+        "columns" => {
+            let (n, name) = (fitted(&x[0]), words(&x[1]).to_string());
+            Box::new(move || json!(again::columns(n, &name)))
+        }
+        "middle" => {
+            let (xs, from, to) = (numbers(&x[0]), size(&x[1][0]), size(&x[1][1]));
+            Box::new(move || json!([again::middle(&xs, from, to)]))
+        }
+        "quoted" => {
+            let c = fitted(x);
+            Box::new(move || json!(again::quoted(c)))
+        }
+        "raised" => {
+            let (a, b) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(again::raised(a, b)))
+        }
+        "spread" => {
+            let (a, b) = (fitted(&x[0]), fitted(&x[1]));
+            Box::new(move || json!(again::spread(a, b)))
+        }
+        _ => return None,
+    })
+}
+
 fn within(function: &str, x: &Value) -> Option<Value> {
-    if let Some(run) = keyed_run(function, x) {
+    if let Some(run) = keyed_run(function, x).or_else(|| again_run(function, x)) {
         return Some(caught(catch_unwind(run)));
     }
     let run: Run = match function {
@@ -653,6 +701,6 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, bounds, changes, closures, errors, inner, keyed, lists, loops, named, patterns,
-    phrases, outcomes, passed, pointers, printed, readings, structures, text
+    again, basics, bits, bounds, changes, closures, errors, inner, keyed, lists, loops, named,
+    patterns, phrases, outcomes, passed, pointers, printed, readings, structures, text
 );

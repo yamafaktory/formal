@@ -38,3 +38,20 @@ pub(super) fn needed(body: &str) -> String {
     let kept = blocks.iter().zip(&wanted).filter(|(_, wanted)| **wanted);
     kept.flat_map(|((_, block), _)| [block, "\n\n"]).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::HELPERS;
+
+    #[test]
+    fn no_two_helpers_share_a_name() {
+        let names = HELPERS
+            .lines()
+            .filter_map(|line| line.strip_prefix("def Lang."));
+        let mut names: Vec<&str> = names.filter_map(|rest| rest.split(' ').next()).collect();
+        names.sort_unstable();
+        for pair in names.windows(2) {
+            assert_ne!(pair[0], pair[1]);
+        }
+    }
+}

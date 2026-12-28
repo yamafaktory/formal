@@ -1,5 +1,5 @@
 ((source_file) @language
-  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered") (#set! self "Self") (#set! borrow "checked") (#set! size "bytes") (#set! position "usize") (#set! "char" "char") (#set! equality "PartialEq")
+  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered") (#set! self "Self") (#set! borrow "checked") (#set! size "bytes") (#set! position "usize") (#set! "char" "char") (#set! ordering "PartialOrd") (#set! equality "PartialEq")
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
@@ -118,6 +118,7 @@
 ((call_expression function: (field_expression value: (_) @group.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @group (#any-of? @_name "iter" "copied" "clone" "cloned" "into_iter"))
 ((call_expression function: (field_expression value: (_) @unwrap.value field: (_) @_name) arguments: (_) @_seen) @unwrap (#any-of? @_name "unwrap" "expect"))
 ((call_expression function: (field_expression value: (_) @absolute.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @absolute (#eq? @_name "abs"))
+((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "pow") (#set! operator "power"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "min") (#set! operator "min"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "max") (#set! operator "max"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "wrapping_add") (#set! operator "add") (#set! overflow "wrap"))
@@ -129,7 +130,7 @@
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "checked_sub") (#set! operator "subtract") (#set! overflow "option"))
 ((call_expression function: (field_expression value: (_) @binary.left field: (_) @_name) arguments: (arguments . (_) @binary.right .)) @binary (#eq? @_name "checked_mul") (#set! operator "multiply") (#set! overflow "option"))
 
-(match_expression value: (_) @match.value body: (match_block (match_arm)+ @match.arm)) @match
+((match_expression value: (_) @match.value body: (match_block) @match.of) @match (#set! every "arm"))
 (match_arm pattern: (match_pattern . [(_) "_"] @arm.pattern condition: (_)? @arm.guard) value: (_) @arm.then) @arm
 ((tuple_struct_pattern type: (identifier) @good.builtin . "(" . [(_) "_"] @good.value . ")") @good (#eq? @good.builtin "Ok"))
 ((tuple_struct_pattern type: (identifier) @bad.builtin . "(" . [(_) "_"] @bad.value . ")") @bad (#eq? @bad.builtin "Err"))
@@ -185,3 +186,5 @@
 ([(trait_item name: (_) @unlike.name) (struct_item name: (_) @unlike.name) (enum_item name: (_) @unlike.name) (union_item name: (_) @unlike.name) (type_item name: (_) @unlike.name)] @unlike)
 (for_expression pattern: [(tuple_pattern) (reference_pattern) (tuple_struct_pattern) (struct_pattern)] @each.pattern value: (_) @each.value body: (_) @each.body) @each
 ((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (type_arguments "<" @_seen . (_) @call.wanted . ">" @_seen)) arguments: (_) @call.arguments) @call (#eq? @call.name "collect"))
+(range_expression . (_) @range.from . ".." @_seen .) @range
+(range_expression . ".." @_seen . (_) @range.to .) @range

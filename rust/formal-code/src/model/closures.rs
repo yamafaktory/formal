@@ -5,10 +5,7 @@ use tree_sitter::Node;
 use super::{
     lean::escaped,
     loops::FOREVER,
-    syntax::{
-        Form,
-        Syntax,
-    },
+    syntax::Form,
     translate::{
         Frame,
         Held,
@@ -266,9 +263,13 @@ impl<'t> Translator<'_, 't> {
         }
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
-        let parameters = form
-            .part("parameters")
-            .map_or_else(Vec::new, Syntax::children);
+        let parameters = form.part("parameters").map_or_else(Vec::new, |held| {
+            let mut cursor = held.walk();
+            let children = held.children(&mut cursor);
+            children
+                .filter(|child| !child.is_extra() && (child.is_named() || child.kind() == "_"))
+                .collect()
+        });
         if parameters.len() != takes.len() {
             return Err(self.unknown(node));
         }

@@ -27,6 +27,7 @@ pub(super) struct Shape {
     pub(super) name: String,
     pub(super) record: bool,
     pub(super) equal: bool,
+    pub(super) ordered: bool,
     pub(super) variants: Vec<Variant>,
     pub(super) hidden: Vec<String>,
 }
@@ -201,20 +202,23 @@ impl<'t> Translator<'_, 't> {
                 return Err(self.unknown(node));
             }
         }
-        let equal = match self.language.setting("equality") {
-            Some(word) => self.syntax.beside(node).any(|held| {
+        let derives = |word: &str| {
+            self.syntax.beside(node).any(|held| {
                 let text = self.syntax.text(held);
                 text.contains("derive(")
                     && text
                         .split(|letter: char| !letter.is_alphanumeric())
                         .any(|held| held == word)
-            }),
-            None => true,
+            })
         };
+        let equality = self.language.setting("equality");
+        let equal = equality.is_none_or(derives);
+        let ordered = self.language.setting("ordering").is_some_and(derives);
         Ok(Type::Shape(Rc::new(Shape {
             name: name.to_string(),
             record,
             equal,
+            ordered,
             variants,
             hidden,
         })))

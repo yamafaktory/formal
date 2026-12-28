@@ -21,11 +21,52 @@ use super::{
     },
 };
 
-enum Piece {
-    Plain(String),
+enum From {
     Next,
     At(usize),
     Named(String),
+}
+
+enum Piece {
+    Plain(String),
+    Held(From, Shown),
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+struct Shown {
+    fill: Option<char>,
+    side: Option<u8>,
+    zeros: bool,
+    width: usize,
+    base: Option<char>,
+}
+
+fn shown_as(text: &str) -> Option<Shown> {
+    let side = |letter: char| "<>^".find(letter).and_then(|at| u8::try_from(at).ok());
+    let mut shown = Shown::default();
+    let mut letters: Vec<char> = text.chars().collect();
+    if let [fill, mark, ..] = letters.as_slice()
+        && let Some(held) = side(*mark)
+    {
+        (shown.fill, shown.side) = (Some(*fill), Some(held));
+        letters.drain(..2);
+    } else if let Some(held) = letters.first().copied().and_then(side) {
+        shown.side = Some(held);
+        letters.remove(0);
+    }
+    if letters.first() == Some(&'0') {
+        shown.zeros = true;
+        letters.remove(0);
+    }
+    if let Some(base) = letters.last().filter(|letter| "xXbo".contains(**letter)) {
+        shown.base = Some(*base);
+        letters.pop();
+    }
+    if !letters.is_empty() {
+        let width: String = letters.into_iter().collect();
+        shown.width = width.parse().ok().filter(|width| *width <= 1000)?;
+    }
+    Some(shown)
 }
 
 fn pieces(text: &str) -> Option<Vec<Piece>> {
@@ -44,18 +85,17 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
                     }
                 }
                 found.push(Piece::Plain(std::mem::take(&mut plain)));
-                found.push(if inner.is_empty() {
-                    Piece::Next
-                } else if let Ok(at) = inner.parse() {
-                    Piece::At(at)
-                } else if inner
-                    .chars()
-                    .all(|letter| letter.is_alphanumeric() || letter == '_')
-                {
-                    Piece::Named(inner)
+                let (from, shown) = inner.split_once(':').unwrap_or((&inner, ""));
+                let from = if from.is_empty() {
+                    From::Next
+                } else if let Ok(at) = from.parse() {
+                    From::At(at)
                 } else {
-                    return None;
-                });
+                    let mut letters = from.chars();
+                    let plain = letters.all(|letter| letter.is_alphanumeric() || letter == '_');
+                    plain.then(|| From::Named(from.to_string()))?
+                };
+                found.push(Piece::Held(from, shown_as(shown)?));
             }
             '}' => return None,
             letter => plain.push(letter),
@@ -83,21 +123,24 @@ impl<'t> Translator<'_, 't> {
         let mut texts = Vec::new();
         let mut next = 0;
         for piece in pieces {
-            let value = match piece {
+            let (from, shown) = match piece {
                 Piece::Plain(text) if text.is_empty() => continue,
                 Piece::Plain(text) => {
                     texts.push(of_letters(&text));
                     continue;
                 }
-                Piece::Next => {
+                Piece::Held(from, shown) => (from, shown),
+            };
+            let value = match from {
+                From::Next => {
                     next += 1;
                     values.get(next - 1).cloned()
                 }
-                Piece::At(at) => values.get(at).cloned(),
-                Piece::Named(name) => Some(self.of_name(node, &name)?),
+                From::At(at) => values.get(at).cloned(),
+                From::Named(name) => Some(self.of_name(node, &name)?),
             };
             let value = value.ok_or_else(|| self.unknown(node))?;
-            texts.push(self.shown(node, &value)?);
+            texts.push(self.laid_out(node, &value, &shown)?);
         }
         let text = match texts.as_slice() {
             [] => of_letters(""),
@@ -162,6 +205,40 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    fn laid_out(&mut self, node: Node<'t>, value: &Value, shown: &Shown) -> Outcome<String> {
+        let number = self.types.number();
+        let head = self.types.head(&value.ty);
+        let number = matches!(head, Type::Int(_))
+            || matches!(head, Type::Open(_)) && self.types.unify(&value.ty, &number);
+        let text = match (shown.base, &head) {
+            (None, _) => self.shown(node, value)?,
+            (Some(base), Type::Int(name)) if width_of(name).is_some_and(|width| !width.signed) => {
+                let (size, upper) = match base {
+                    'b' => (2, false),
+                    'o' => (8, false),
+                    base => (16, base == 'X'),
+                };
+                format!("(Lang.inBase {size} {upper} {})", value.text)
+            }
+            _ => return Err(self.unknown(node)),
+        };
+        if shown.width == 0 {
+            return Ok(text);
+        }
+        if shown.zeros {
+            if !number {
+                return Err(self.unknown(node));
+            }
+            return Ok(format!("(Lang.zeroPadded {} {text})", shown.width));
+        }
+        let fill = super::text::of_letter(shown.fill.unwrap_or(' '));
+        let side = shown.side.unwrap_or(u8::from(number));
+        Ok(format!(
+            "(Lang.padded {fill} {side} {} {text})",
+            shown.width
+        ))
+    }
+
     pub(super) fn shown(&mut self, node: Node<'t>, value: &Value) -> Outcome<String> {
         let number = self.types.number();
         Ok(match self.types.head(&value.ty) {
@@ -177,5 +254,39 @@ impl<'t> Translator<'_, 't> {
                 ));
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Shown,
+        shown_as,
+    };
+
+    #[test]
+    fn a_way_to_write_a_value_is_read_or_refused() {
+        let read = |fill, side, zeros, width, base| Shown {
+            fill,
+            side,
+            zeros,
+            width,
+            base,
+        };
+        for (text, wanted) in [
+            ("", Some(Shown::default())),
+            (">5", Some(read(None, Some(1), false, 5, None))),
+            ("->12", Some(read(Some('-'), Some(1), false, 12, None))),
+            ("<<3", Some(read(Some('<'), Some(0), false, 3, None))),
+            ("02", Some(read(None, None, true, 2, None))),
+            ("08X", Some(read(None, None, true, 8, Some('X')))),
+            ("?", None),
+            ("#x", None),
+            ("+", None),
+            (".2", None),
+            (">w$", None),
+        ] {
+            assert_eq!(shown_as(text), wanted, "{text}");
+        }
     }
 }

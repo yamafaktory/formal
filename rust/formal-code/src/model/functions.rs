@@ -5,11 +5,13 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    Refusal,
     lean::{
         Definition,
         escaped,
     },
     lent::Done,
+    loops::FOREVER,
     modules::{
         BURIED,
         body_of,
@@ -32,6 +34,13 @@ use super::{
         Types,
     },
 };
+
+fn endless(node: Node<'_>, name: &str) -> Refusal {
+    refusal(
+        node,
+        &format!("`{name}` calls itself, and formal cannot show that it ends"),
+    )
+}
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn whole(&self, function: Node<'t>, name: &str) -> String {
@@ -299,6 +308,34 @@ impl<'t> Translator<'_, 't> {
         self.whole_body(node, body, result)
     }
 
+    fn repeats(&self, node: Node<'t>, name: &str, lines: &[(usize, String)]) -> Outcome<bool> {
+        let recursive = self.recursive.iter().any(|held| held == name);
+        if recursive && lines.iter().any(|(_, line)| line.contains(FOREVER)) {
+            return Err(endless(node, name));
+        }
+        Ok(recursive)
+    }
+
+    fn running(
+        &self,
+        name: &str,
+        parameters: &[(&'t str, Type)],
+        result: &Type,
+        lent: &[&'t str],
+    ) -> Option<Rc<Done>> {
+        let kept = |ty: &Type| self.types.kept(ty, self.integer);
+        let types: Option<Vec<Type>> = parameters.iter().map(|(_, ty)| kept(ty)).collect();
+        let at = |name: &&str| parameters.iter().position(|(held, _)| held == name);
+        let done = Done {
+            name: name.to_string(),
+            parameters: types?,
+            result: kept(result)?,
+            longer: Vec::new(),
+            lent: lent.iter().filter_map(at).collect(),
+        };
+        self.checked().then(|| Rc::new(done))
+    }
+
     fn buries(&self, node: Node<'t>) -> bool {
         let kinds = [
             "function", "uses", "record", "choice", "alias", "constant", "module", "unlike",
@@ -320,10 +357,7 @@ impl<'t> Translator<'_, 't> {
     fn function_here(&mut self, name: &'t str, node: Node<'t>) -> Outcome<()> {
         let lean = self.whole(node, name).replace('.', "_");
         if self.open.contains(&lean) {
-            return Err(refusal(
-                node,
-                &format!("`{name}` calls itself, and formal cannot show that it ends"),
-            ));
+            return Err(endless(node, name));
         }
         self.settled_home(node, &format!("{lean} "))?;
         if node.has_error() {
@@ -332,10 +366,7 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.syntax.altered(name, node) {
             return Err(refusal(node, &why));
         }
-        let owner = match self.owner(node) {
-            Some(owner) => Some(self.ty(owner)?),
-            None => None,
-        };
+        let owner = self.owner(node).map(|owner| self.ty(owner)).transpose()?;
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let generics = self.generics(node, form)?;
         let generics = std::mem::replace(&mut self.generics, generics);
@@ -371,6 +402,7 @@ impl<'t> Translator<'_, 't> {
         };
         let saved = std::mem::replace(&mut self.frame, frame);
         self.open.push(lean.clone());
+        self.frame.running = self.running(&lean, &parameters, &result, &lent);
         self.begin(node, &named, &result)?;
         self.inner_body(node, signature.body, &result)?;
         self.generics = generics;
@@ -398,6 +430,7 @@ impl<'t> Translator<'_, 't> {
         for (_, line) in &mut lines {
             *line = self.rendered(line, node)?;
         }
+        let recursive = self.repeats(node, &lean, &lines)?;
         let changed = frame.changed.iter().map(|name| escaped(name)).collect();
         let at = |name: &&str| parameters.iter().position(|(held, _)| held == name);
         let done = Rc::new(Done {
@@ -414,6 +447,7 @@ impl<'t> Translator<'_, 't> {
             result: done.gives(),
             lines,
             changed,
+            recursive,
         });
         Ok(())
     }
