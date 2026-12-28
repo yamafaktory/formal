@@ -10,6 +10,7 @@ use std::{
 
 use tree_sitter::Parser;
 
+mod bits;
 mod functions;
 mod language;
 mod lean;

@@ -3,7 +3,8 @@
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
-  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "&&" "and") (#set! "||" "or") (#set! "!" "not"))
+  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor") (#set! shift "stop") (#set! flip "not")
+  (#set! "&&" "and") (#set! "||" "or") (#set! "!" "not"))
 
 (function_item (visibility_modifier)? @_seen !type_parameters name: (_) @function.name parameters: (_) @function.parameters
   return_type: (_)? @function.result body: (_) @function.body) @function

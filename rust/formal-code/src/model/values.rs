@@ -39,9 +39,20 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn builtin(&self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
-        match form.part("builtin").map(|name| self.syntax.text(name)) {
+        let word = matches!(form.kind, "position" | "true" | "false" | "none").then_some(node);
+        let defined = |name: &str| {
+            let mut found = Vec::new();
+            self.named("constant", self.syntax.root, name, &mut found);
+            !found.is_empty()
+        };
+        match form
+            .part("builtin")
+            .or(word)
+            .map(|name| self.syntax.text(name))
+        {
             Some(name)
                 if !self.functions(name).is_empty()
+                    || defined(name)
                     || self.find(name).is_some()
                     || self.frame.locals.contains(&name) =>
             {
@@ -136,8 +147,27 @@ impl<'t> Translator<'_, 't> {
                 Ok(Value { text, ty })
             }
             "negate" => self.negate(node, form),
+            "flip" => {
+                let value = self.value(part("value")?)?;
+                self.flip(node, &value)
+            }
+            "position" => {
+                let at = self
+                    .position
+                    .ok_or_else(|| refusal(node, "formal reads this word only in a constant"))?;
+                self.read.push(at);
+                Ok(Value {
+                    text: at.to_string(),
+                    ty: self.types.number(),
+                })
+            }
             "not" => {
                 let value = self.value(part("value")?)?;
+                if self.language.setting("flip") == Some(form.kind)
+                    && self.types.head(&value.ty) != Type::Bool
+                {
+                    return self.flip(node, &value);
+                }
                 self.same(node, &value.ty, &Type::Bool)?;
                 Ok(Value {
                     text: format!("(!{})", value.text),
@@ -154,7 +184,13 @@ impl<'t> Translator<'_, 't> {
                     return self.lazy(operator, left, right);
                 }
                 let values = self.values(&[left, right])?;
-                self.operate(node, operator, self.overflow(form), &values[0], &values[1])
+                self.operate(
+                    node,
+                    operator,
+                    self.overflows(node, form),
+                    &values[0],
+                    &values[1],
+                )
             }
             "cast" => {
                 let (value, wanted) = (part("value")?, part("type")?);
@@ -288,19 +324,23 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.syntax.altered(name, *constant) {
             return Err(refusal(node, &why));
         }
+        let at = Self::place_of(*constant);
+        let constant = self.written(*constant).ok_or_else(|| self.unknown(node))?;
         let form = self
             .syntax
-            .form(*constant)
+            .form(constant)
             .ok_or_else(|| self.unknown(node))?;
         let ty = form.part("type").map(|ty| self.ty(ty)).transpose()?;
         let scope = std::mem::take(&mut self.frame.scope);
         self.open.push(name.to_string());
+        let position = self.position.replace(at);
         let value = self.value(form.part("value").ok_or_else(|| self.unknown(node))?);
+        self.position = position;
         self.open.pop();
         self.frame.scope = scope;
         let value = value?;
         if let Some(ty) = ty {
-            self.same(*constant, &value.ty, &ty)?;
+            self.same(constant, &value.ty, &ty)?;
         }
         if self.syntax.dynamic()
             && let Some(Type::List(_)) = self.types.settled(&value.ty, self.integer)
@@ -328,7 +368,7 @@ impl<'t> Translator<'_, 't> {
                 ty: value.ty,
             });
         }
-        Ok(self.fitted(self.overflow(form), &raw, &value.ty))
+        Ok(self.fitted(self.overflows(node, form), &raw, &value.ty))
     }
 
     fn fitted(&mut self, overflow: &str, raw: &str, ty: &Type) -> Value {
@@ -360,7 +400,13 @@ impl<'t> Translator<'_, 't> {
         left: &Value,
         right: &Value,
     ) -> Outcome<Value> {
+        if operator.starts_with("shift.") {
+            return self.shift(node, operator, overflow, left, right);
+        }
         self.same(node, &left.ty, &right.ty)?;
+        if operator.starts_with("bits.") {
+            return self.bits(node, operator, left, right);
+        }
         let (a, b) = (&left.text, &right.text);
         let truth = |text: String| Value {
             text,

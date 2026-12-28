@@ -3,7 +3,8 @@
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "//" "divide.floor") (#set! "%" "remainder.floor")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
-  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "and" "and") (#set! "or" "or"))
+  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor")
+  (#set! "and" "and") (#set! "or" "or"))
 
 (function_definition !type_parameters name: (_) @function.name parameters: (_) @function.parameters
   return_type: (_)? @function.result body: (_) @function.body) @function
@@ -39,6 +40,7 @@
 
 (parenthesized_expression (_) @group.value) @group
 (unary_operator operator: "-" @_seen argument: (_) @negate.value) @negate
+(unary_operator operator: "~" @_seen argument: (_) @flip.value) @flip
 (not_operator argument: (_) @not.value) @not
 (binary_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (boolean_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary

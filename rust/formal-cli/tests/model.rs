@@ -12,8 +12,17 @@ use std::{
         Command,
         Stdio,
     },
+    sync::{
+        Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
     thread,
 };
+
+const WORKERS: usize = 6;
 
 use formal_lean::paths::Paths;
 use serde_json::{
@@ -24,6 +33,9 @@ use serde_json::{
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/basics/code.rs"]
 mod basics;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/bits/code.rs"]
+mod bits;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/patterns/code.rs"]
 mod patterns;
@@ -114,6 +126,19 @@ fn rust(function: &str, x: &Value) -> Value {
         "attempt" => {
             let (v, y) = (x[0].as_i64(), whole(&x[1]));
             listed(catch_unwind(|| patterns::attempt(v, y)))
+        }
+        "mix" => {
+            let part = |at: usize| u32::try_from(whole(&x[at])).expect("32 bits");
+            json!(bits::mix(part(0), part(1)))
+        }
+        "shifts" => {
+            let (a, by) = (small(&x[0]), whole(&x[1]));
+            caught(catch_unwind(|| json!(bits::shifts(a, by))))
+        }
+        "masks" => {
+            let a = i8::try_from(whole(&x[0])).expect("8 bits");
+            let b = u8::try_from(whole(&x[1][0])).expect("8 bits");
+            json!(bits::masks(a, b, x[1][1] == json!(true)))
         }
         "area" => {
             let (p, s) = (point(&x[0]), shape(&x[1]));
@@ -223,16 +248,19 @@ fn each_recorded_model_gives_the_answers_of_the_code() {
             (part("file"), part("function"))
         })
         .collect();
-    let mut wrong = Vec::new();
-    for some in cases.chunks(4) {
-        let running: Vec<_> = some
-            .iter()
-            .cloned()
-            .map(|(file, function)| thread::spawn(move || compared(&file, &function)))
-            .collect();
-        for run in running {
-            wrong.extend(run.join().expect("a comparison"));
+    let next = AtomicUsize::new(0);
+    let wrong = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| {
+                while let Some((file, function)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let said = catch_unwind(|| compared(file, function))
+                        .unwrap_or_else(|_| Some(format!("{file} {function} panicked")));
+                    wrong.lock().expect("no worker panics").extend(said);
+                }
+            });
         }
-    }
+    });
+    let wrong = wrong.into_inner().expect("no worker panics");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

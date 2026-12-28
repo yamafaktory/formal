@@ -3,7 +3,8 @@
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
-  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero")
+  (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor") (#set! "&^" "bits.without") (#set! shift "fill") (#set! constants "exact")
+  (#set! "&&" "and") (#set! "||" "or") (#set! result "unit") (#set! break "match") (#set! missing "zero")
   (#set! "int" "isize") (#set! "int8" "i8") (#set! "int16" "i16") (#set! "int32" "i32") (#set! "rune" "i32") (#set! "int64" "i64")
   (#set! "uint" "usize") (#set! "uint8" "u8") (#set! "byte" "u8") (#set! "uint16" "u16") (#set! "uint32" "u32") (#set! "uint64" "u64"))
 
@@ -17,6 +18,7 @@
 (field_declaration name: (_) @field.name ("," name: (_) @field.name)* type: (_) @field.type) @field
 (parameter_declaration name: (identifier) @parameter.name ("," name: (identifier) @parameter.name)* type: (_) @parameter.type) @parameter
 (const_spec name: (identifier) @constant.name type: (_)? @constant.type value: (expression_list . (_) @constant.value .)) @constant
+((const_spec . name: (identifier) @constant.name .) @constant (#set! repeats "previous"))
 
 ((type_identifier) @type (#eq? @type "int") (#set! is "isize"))
 ((type_identifier) @type (#eq? @type "int8") (#set! is "i8"))
@@ -58,6 +60,8 @@
 
 (parenthesized_expression (_) @group.value) @group
 (unary_expression operator: "-" @_seen operand: (_) @negate.value) @negate
+(unary_expression operator: "^" @_seen operand: (_) @flip.value) @flip
+(iota) @position
 (unary_expression operator: "!" @_seen operand: (_) @not.value) @not
 (binary_expression left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (index_expression operand: (_) @item.value index: (_) @item.at) @item

@@ -19,7 +19,31 @@ pub(super) struct Definition {
     pub(super) changed: Vec<String>,
 }
 
-const SHARED: [(&str, &str); 3] = [
+const SHARED: [(&str, &str); 9] = [
+    (
+        "within",
+        "def within (bits n : Int) : Option Int := if 0 ≤ n ∧ n < bits then some n else none\n",
+    ),
+    (
+        "upTo",
+        "def upTo (bits n : Int) : Option Int := if n < 0 then none else some (min bits n)\n",
+    ),
+    (
+        "amount",
+        "def amount (n : Int) : Option Int := if n < 0 then none else some n\n",
+    ),
+    (
+        "bothBits",
+        "def bothBits : Int → Int → Int\n  | .ofNat a, .ofNat b => .ofNat (a &&& b)\n  | .ofNat a, .negSucc b => .ofNat (a - (a &&& b))\n  | .negSucc a, .ofNat b => .ofNat (b - (a &&& b))\n  | .negSucc a, .negSucc b => .negSucc (a ||| b)\n",
+    ),
+    (
+        "eitherBits",
+        "def eitherBits : Int → Int → Int\n  | .ofNat a, .ofNat b => .ofNat (a ||| b)\n  | .ofNat a, .negSucc b => .negSucc (b - (a &&& b))\n  | .negSucc a, .ofNat b => .negSucc (a - (a &&& b))\n  | .negSucc a, .negSucc b => .negSucc (a &&& b)\n",
+    ),
+    (
+        "oneBits",
+        "def oneBits : Int → Int → Int\n  | .ofNat a, .ofNat b => .ofNat (a ^^^ b)\n  | .ofNat a, .negSucc b => .negSucc (a ^^^ b)\n  | .negSucc a, .ofNat b => .negSucc (a ^^^ b)\n  | .negSucc a, .negSucc b => .ofNat (a ^^^ b)\n",
+    ),
     (
         "nonzero",
         "def nonzero (n : Int) : Option Int := if n = 0 then none else some n\n",
@@ -365,6 +389,17 @@ fn widths(body: &str) -> String {
                 "def {name}.wrap (n : Int) : Int := (n - {low}) % 2 ^ {} + {low}\n",
                 width.bits
             );
+        }
+        if body.contains(&format!(" {name}.bits ")) {
+            let _ = writeln!(text, "def {name}.bits : Int := {}\n", width.bits);
+        }
+        if body.contains(&format!("({name}.flip ")) {
+            let flipped = if width.signed {
+                "-n - 1".to_string()
+            } else {
+                format!("{high} - n")
+            };
+            let _ = writeln!(text, "def {name}.flip (n : Int) : Int := {flipped}\n");
         }
         if body.contains(&format!("({name}.clamp ")) {
             let _ = writeln!(

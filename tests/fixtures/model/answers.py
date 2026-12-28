@@ -21,10 +21,18 @@ def given(value):
             return value
 
 
+def spread(value, count):
+    values = [value]
+    while len(values) < count:
+        values += values.pop()
+    return values
+
+
 def answer(value):
+    function = getattr(code, name)
     try:
-        result = getattr(code, name)(*map(given, value)) if type(value) is list else getattr(code, name)(value)
-    except ZeroDivisionError:
+        result = function(*map(given, spread(value, function.__code__.co_argcount)))
+    except (ZeroDivisionError, ValueError):
         return None
     if is_dataclass(result):
         return asdict(result)

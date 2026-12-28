@@ -362,3 +362,34 @@ fn each_recorded_model_is_what_formal_writes() {
         assert_eq!(held, text, "{file} {function}");
     }
 }
+
+#[test]
+fn each_constant_of_a_group_repeats_the_value_above_it() {
+    let written = |body: &str| {
+        let source = format!("package p\n\n{body}\n\nfunc f(n int) int {{ return n + C }}\n");
+        model("a.go", &source, "f", None)
+    };
+    let text = written("const (\n\tA = 1 << iota\n\t// Two.\n\tB\n\tC\n)").expect("a model");
+    assert!(text.contains("(n + (1 * 2 ^ 2))"), "{text}");
+    let text = written("const (\n\tA = 7\n\tB\n\tC\n)").expect("a model");
+    assert!(text.contains("(n + 7)"), "{text}");
+    for refused in [
+        "const (\n\tA, B = iota, 1\n\tC, D\n)",
+        "const C = iota\nconst iota = 3",
+        "const C = 1 << 2000",
+        "const (\n\tA float64 = 1\n\tC\n)",
+    ] {
+        assert!(written(refused).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_go_constant_never_wraps() {
+    let source =
+        "package p\n\nconst huge = 1 << 70\n\nfunc f(n int) int { return n + huge/2>>66 + ^0 }\n";
+    let text = model("a.go", source, "f", None).expect("a model");
+    assert!(
+        text.contains("((Int.tdiv (1 * 2 ^ 70) 2) >>> 66)") && text.contains("(-0 - 1)"),
+        "{text}"
+    );
+}

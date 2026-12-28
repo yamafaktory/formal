@@ -87,3 +87,35 @@ function = "move"
 [[case]]
 file = "structures/code.py"
 function = "turn"
+
+[[case]]
+file = "bits/code.rs"
+function = "mix"
+
+[[case]]
+file = "bits/code.rs"
+function = "shifts"
+
+[[case]]
+file = "bits/code.rs"
+function = "masks"
+
+[[case]]
+file = "bits/code.go"
+function = "Shifts"
+
+[[case]]
+file = "bits/code.go"
+function = "Allowed"
+
+[[case]]
+file = "bits/code.py"
+function = "mix"
+
+[[case]]
+file = "bits/code.py"
+function = "shifted"
+
+[[case]]
+file = "bits/code.py"
+function = "either"
