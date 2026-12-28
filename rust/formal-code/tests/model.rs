@@ -1946,7 +1946,10 @@ fn a_case_named_alone_is_the_one_the_file_imports() {
         [
             ("k::own", own),
             ("k", "pub mod a;\npub mod b;\n"),
-            ("k::a", "pub enum E { X, Y }\npub enum G { X, Z }\n"),
+            (
+                "k::a",
+                "#[derive(PartialEq)]\npub enum E { X, Y }\npub enum G { X, Z }\n",
+            ),
             ("k::b", "pub use super::a::E::*;\n"),
         ]
     };
@@ -1954,6 +1957,8 @@ fn a_case_named_alone_is_the_one_the_file_imports() {
         "use crate::a::E;\nuse crate::a::E::*;\nfn f(e: E) -> i64 { match e { X => 1, Y => 2 } }",
         "use crate::a::E;\nuse crate::b::*;\nfn f(e: E) -> i64 { match e { X => 1, Y => 2 } }",
         "use crate::a::E;\nfn f(e: E) -> i64 { use crate::a::E::{X as A, Y as B}; match e { A => 1, B => 2 } }",
+        "use crate::a::E;\nuse crate::b as held;\nfn f(e: E) -> i64 { match e { held::X => 1, _ => 2 } }",
+        "use crate::a::E;\nfn f(e: E) -> i64 { if e == crate::b::X { return 1; } match e { E::X => 1, E::Y => 2 } }",
         "use crate::a::{E, G};\nuse G::*;\nfn f(e: E) -> i64 { use E::*; match e { X => 1, Y => 2 } }",
     ] {
         let written = in_crate(&files(source), "f").expect(source);

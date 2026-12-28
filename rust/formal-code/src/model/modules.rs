@@ -297,6 +297,14 @@ impl<'t> Syntax<'t> {
 
     pub(super) fn imported_case(&self, from: &Module, name: &str) -> Option<(String, String)> {
         let mut from = from.clone();
+        let path: Vec<String> = name
+            .split("::")
+            .map(|word| word.trim().to_string())
+            .collect();
+        let (name, above) = path.split_last()?;
+        if !above.is_empty() {
+            return self.case_through(from, above, name);
+        }
         loop {
             let mut found = Vec::new();
             self.cases_in(&from, name, STEPS, &mut found);
@@ -307,6 +315,28 @@ impl<'t> Syntax<'t> {
             }
             let inside = from.last().is_some_and(|last| last.starts_with(BODY));
             if !found.is_empty() || !inside || self.binds(&from, name, None) {
+                return None;
+            }
+            from.pop();
+        }
+    }
+
+    fn case_through(
+        &self,
+        mut from: Module,
+        above: &[String],
+        name: &str,
+    ) -> Option<(String, String)> {
+        loop {
+            if let Some(module) = self.module(&from, above, None, STEPS) {
+                let mut found = Vec::new();
+                self.cases_in(&module, name, STEPS, &mut found);
+                found.sort();
+                found.dedup();
+                return found.pop().filter(|_| found.is_empty());
+            }
+            let inside = from.last().is_some_and(|last| last.starts_with(BODY));
+            if !inside || self.binds(&from, &above[0], None) {
                 return None;
             }
             from.pop();

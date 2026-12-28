@@ -615,15 +615,17 @@ impl<'t> Translator<'_, 't> {
 
     fn cased(&self, node: Node<'t>, ty: Node<'t>) -> Outcome<(String, Option<String>)> {
         let text = |node: Node<'t>| self.syntax.text(node).to_string();
+        let through = self.lone_case(node, self.syntax.text(ty))?;
         match self.syntax.form(ty) {
+            _ if through.is_some() => {
+                let (owner, case) = through.unzip();
+                Ok((owner.unwrap_or_default(), case))
+            }
             Some(form) if form.kind == "case" => match (form.part("type"), form.part("name")) {
                 (Some(ty), Some(name)) => Ok((text(ty), Some(text(name)))),
                 _ => Err(self.unknown(node)),
             },
-            _ => {
-                let (owner, case) = self.lone_case(node, self.syntax.text(ty))?.unzip();
-                Ok((owner.unwrap_or_else(|| text(ty)), case))
-            }
+            _ => Ok((text(ty), None)),
         }
     }
 
@@ -632,7 +634,7 @@ impl<'t> Translator<'_, 't> {
         node: Node<'t>,
         name: &str,
     ) -> Outcome<Option<(String, String)>> {
-        if name.contains("::") || !self.syntax.has_modules() {
+        if !self.syntax.has_modules() {
             return Ok(None);
         }
         let found = self.syntax.imported_case(&self.from, name);

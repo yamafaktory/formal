@@ -321,6 +321,9 @@ impl<'t> Translator<'_, 't> {
                 {
                     return self.constant_value(node, self.syntax.text(name), *constant);
                 }
+                if let Some((owner, case)) = self.lone_case(node, &path)? {
+                    return self.build(node, &owner, Some(&case), &[]);
+                }
                 if let Some(constant) = self.owned_constant(owner, self.syntax.text(name)) {
                     let ty = self.known(ty, owner)?;
                     let before = self.frame.owner.replace(ty);
