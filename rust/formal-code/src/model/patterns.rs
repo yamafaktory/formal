@@ -371,7 +371,7 @@ impl<'t> Translator<'_, 't> {
                 }
                 Ok(Some(format!("({})", tests.join(" && "))))
             }
-            "number" | "negate" | "true" | "false" | "bound" => {
+            "number" | "negate" | "text" | "character" | "true" | "false" | "bound" => {
                 self.equals(node, subject).map(Some)
             }
             _ => Err(self.unknown(node)),

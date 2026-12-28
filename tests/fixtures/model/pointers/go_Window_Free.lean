@@ -2,7 +2,7 @@ namespace WindowFree
 
 def Int.samples : List Int := [0, 1, -1, 2, -9223372036854775808, 9223372036854775807, 255]
 
-def nonzero (n : Int) : Option Int := if n = 0 then none else some n
+def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
 def isize (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223372036854775807 then some n else none
 
@@ -50,7 +50,7 @@ def Window_Free (input : Option Window) : Option Int := do
     pure false
   if v'4 then
     let v'6 ← Span_Width (v'1.Span)
-    let v'7 ← (nonzero v'1.Size)
+    let v'7 ← (Lang.nonzero v'1.Size)
     return (isize.wrap (Int.tdiv v'6 v'7))
   let s : Span := ({ Low := 0, High := v'1.Size } : Span)
   let v'8 ← Span_Width ((some s))

@@ -16,6 +16,7 @@ use super::{
     },
     types::{
         Type,
+        Units,
         projection,
         width_of,
     },
@@ -183,6 +184,14 @@ impl<'t> Translator<'_, 't> {
                 if matches!(operator, "and" | "or") {
                     return self.lazy(operator, left, right);
                 }
+                if matches!(operator, "in" | "outside")
+                    && let Some(mut value) = self.one_of(node, left, right)?
+                {
+                    if operator == "outside" {
+                        value.text = format!("(!{})", value.text);
+                    }
+                    return Ok(value);
+                }
                 let values = self.values(&[left, right])?;
                 self.operate(
                     node,
@@ -196,7 +205,19 @@ impl<'t> Translator<'_, 't> {
                 let (value, wanted) = (part("value")?, part("type")?);
                 let value = self.value(value)?;
                 let ty = self.cast_type(wanted)?;
-                let text = if self.types.head(&value.ty) == Type::Bool {
+                let head = self.types.head(&value.ty);
+                if matches!(ty, Type::Text(_) | Type::List(_) | Type::Char) {
+                    return self.converted(node, &value, &ty);
+                }
+                let value = if head == Type::Char {
+                    Value {
+                        text: format!("(Lang.code {})", value.text),
+                        ty: self.types.number(),
+                    }
+                } else {
+                    value
+                };
+                let text = if head == Type::Bool {
                     format!("(if {} then 1 else 0)", value.text)
                 } else {
                     self.integer(node, &value)?;
@@ -212,17 +233,21 @@ impl<'t> Translator<'_, 't> {
             }
             "length" => {
                 let value = self.value(part("value")?)?;
-                let item = self.types.open();
-                self.same(node, &value.ty, &Type::List(Box::new(item)))?;
-                Ok(Value {
-                    text: format!("(Int.ofNat (List.length {}))", value.text),
-                    ty: Type::Int(self.language.setting("length").unwrap_or(self.integer)),
-                })
+                self.length(node, &value)
             }
+            "text" => self.text(node, form),
+            "list" => self.list(node, form),
+            "character" => self.character(node),
+            "slice" => self.slice(node, form),
             "item" => {
                 let values = self.values(&[part("value")?, part("at")?])?;
                 let item = self.types.open();
-                self.same(node, &values[0].ty, &Type::List(Box::new(item.clone())))?;
+                let head = self.types.head(&values[0].ty);
+                match head {
+                    Type::Text(Units::Bytes) => self.same(node, &item, &Type::Int("u8"))?,
+                    Type::Text(Units::Characters) => {}
+                    _ => self.same(node, &values[0].ty, &Type::List(Box::new(item.clone())))?,
+                }
                 self.integer(node, &values[1])?;
                 let (list, at) = (&values[0].text, &values[1].text);
                 let at = if self.language.setting("index") == Some("end") {
@@ -230,7 +255,15 @@ impl<'t> Translator<'_, 't> {
                 } else {
                     at.clone()
                 };
-                Ok(self.bind(&format!("(item {list} {at})"), item))
+                let found = format!("(Lang.item {list} {at})");
+                if head == Type::Text(Units::Characters) {
+                    let letter = self.bind(&found, Type::Char);
+                    return Ok(Value {
+                        text: format!("[{}]", letter.text),
+                        ty: head,
+                    });
+                }
+                Ok(self.bind(&found, item))
             }
             "unwrap" => {
                 let value = self.value(part("value")?)?;
@@ -260,14 +293,44 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    fn converted(&mut self, node: Node<'t>, value: &Value, ty: &Type) -> Outcome<Value> {
+        let bytes = Type::List(Box::new(Type::Int("u8")));
+        let runes = Type::List(Box::new(Type::Int("i32")));
+        let head = self.types.head(&value.ty);
+        let text = match (ty, &head) {
+            (Type::Char, Type::Int("u8")) => format!("(Char.ofNat (Int.toNat {}))", value.text),
+            (Type::Text(_), Type::Text(_)) => value.text.clone(),
+            (Type::Text(Units::Bytes), _) if self.types.unify(&value.ty, &bytes) => {
+                value.text.clone()
+            }
+            (_, Type::Text(Units::Bytes)) if *ty == bytes => value.text.clone(),
+            (_, Type::Text(Units::Bytes)) if *ty == runes => {
+                format!("((Lang.runes {}).map (·.2))", value.text)
+            }
+            _ => return Err(self.unknown(node)),
+        };
+        Ok(Value {
+            text,
+            ty: ty.clone(),
+        })
+    }
+
     fn cast_type(&mut self, node: Node<'t>) -> Outcome<Type> {
         let form = self.syntax.form(node);
-        if form.is_some_and(|form| form.kind == "type") {
+        if form.is_some_and(|form| matches!(form.kind, "type" | "list_type")) {
             return self.ty(node);
         }
         let name = self.syntax.text(node);
-        self.language
-            .setting(name)
+        if self.declares(name) {
+            return Err(self.unknown(node));
+        }
+        let meaning = self.language.setting(name);
+        match meaning {
+            Some("text") => return Ok(Type::Text(self.units())),
+            Some("char") => return Ok(Type::Char),
+            _ => {}
+        }
+        meaning
             .or(Some(name))
             .and_then(width_of)
             .map(|width| Type::Int(width.name))
@@ -406,7 +469,10 @@ impl<'t> Translator<'_, 't> {
         if operator.starts_with("shift.") {
             return self.shift(node, operator, overflow, left, right);
         }
-        self.same(node, &left.ty, &right.ty)?;
+        if let Some(value) = self.joined(node, operator, left, right)? {
+            return Ok(value);
+        }
+        let head = self.types.head(&left.ty);
         if operator.starts_with("bits.") {
             return self.bits(node, operator, left, right);
         }
@@ -434,6 +500,8 @@ impl<'t> Translator<'_, 't> {
                 let sign = if operator == "equal" { "==" } else { "!=" };
                 return Ok(truth(format!("({a} {sign} {b})")));
             }
+            "less" | "atMost" | "greater" | "atLeast"
+                if matches!(head, Type::Text(_) | Type::Char) => {}
             _ => self.integer(node, left)?,
         }
         let plain = |text: String| Value {
@@ -461,7 +529,7 @@ impl<'t> Translator<'_, 't> {
                 let by = if constant {
                     right.clone()
                 } else {
-                    self.bind(&format!("(nonzero {b})"), right.ty.clone())
+                    self.bind(&format!("(Lang.nonzero {b})"), right.ty.clone())
                 };
                 let quotient =
                     self.fitted(overflow, &format!("({divide} {a} {})", by.text), &left.ty);
@@ -514,12 +582,85 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    fn called(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        name: &str,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Option<Value>> {
+        if let Some(ty) = form.part("type") {
+            let key = format!("{}::{name}", self.syntax.text(ty));
+            if self.declares(self.syntax.text(ty)) || !self.knows(&key) {
+                return Ok(None);
+            }
+            let values = self.values(arguments)?;
+            return self.library(node, &key, &values);
+        }
+        let Some(receiver) = form.part("receiver") else {
+            let own = !self.functions(name).is_empty()
+                || self.find(name).is_some()
+                || self.frame.locals.contains(&name);
+            if own || self.declares(name) || !self.knows(name) {
+                return Ok(None);
+            }
+            if let Some(why) = self.syntax.rebound(name, None) {
+                return Err(refusal(node, &why));
+            }
+            let values = self.values(arguments)?;
+            return self.library(node, name, &values);
+        };
+        let held = self.syntax.text(receiver);
+        if self.find(held).is_none()
+            && !self.frame.locals.contains(&held)
+            && let Some(path) = self.imported(held)
+        {
+            let key = format!("{path}.{name}");
+            if !self.knows(&key) {
+                return Err(refusal(node, &format!("formal does not know `{key}`")));
+            }
+            let values = self.values(arguments)?;
+            return self.library(node, &key, &values);
+        }
+        let (lines, fresh) = (self.frame.lines.len(), self.fresh);
+        let value = self.value(receiver)?;
+        let Some(kind) = self.kind_of(&value) else {
+            self.frame.lines.truncate(lines);
+            self.fresh = fresh;
+            return Ok(None);
+        };
+        let key = format!("{kind}.{name}");
+        if !self.knows(&key) {
+            return Err(refusal(node, &format!("formal does not know `{key}`")));
+        }
+        let mut values = vec![value];
+        for argument in arguments {
+            let at = self.frame.lines.len();
+            let value = self.value(*argument)?;
+            values = values
+                .into_iter()
+                .rev()
+                .map(|before| self.keep(before, at))
+                .collect();
+            values.reverse();
+            values.push(value);
+        }
+        self.library(node, &key, &values)
+    }
+
+    fn knows(&self, key: &str) -> bool {
+        self.syntax.language.library.contains_key(key)
+    }
+
     fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
         };
         let name = self.syntax.text(name);
         let mut arguments = Syntax::children(arguments);
+        if let Some(value) = self.called(node, form, name, &arguments)? {
+            return Ok(value);
+        }
         let owner = if let Some(ty) = form.part("type") {
             let text = self.syntax.text(ty);
             let ty = self.known(ty, text)?;

@@ -57,6 +57,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) shapes: Vec<(String, Type)>,
     pub(super) done: Vec<(String, Vec<Type>, Type)>,
     pub(super) read: Vec<i128>,
+    pub(super) texts: Vec<String>,
     pub(super) definitions: Vec<Definition>,
     pub(super) frame: Frame<'t>,
 }
@@ -104,6 +105,7 @@ impl<'s, 't> Translator<'s, 't> {
             shapes: Vec::new(),
             done: Vec::new(),
             read: Vec::new(),
+            texts: Vec::new(),
             definitions: Vec::new(),
             frame: Frame::new(Vec::new(), Type::Unit),
         })
@@ -154,6 +156,7 @@ impl<'s, 't> Translator<'s, 't> {
             &self.definitions,
             &self.shapes,
             &self.read,
+            &self.texts,
         )
         .ok_or_else(|| refusal(*node, "formal translated nothing"))
     }
@@ -202,6 +205,8 @@ impl<'s, 't> Translator<'s, 't> {
         Ok(match form.kind {
             "type" | "name" => match form.setting("is").unwrap_or_else(|| self.syntax.text(node)) {
                 "bool" => Type::Bool,
+                "text" => Type::Text(self.units()),
+                "char" => Type::Char,
                 "unit" => Type::Unit,
                 "int" => Type::Int("int"),
                 name => match width_of(name) {

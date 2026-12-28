@@ -18,7 +18,10 @@ use super::{
         refusal,
         unit,
     },
-    types::Type,
+    types::{
+        Type,
+        Units,
+    },
 };
 
 impl<'s, 't> Translator<'s, 't> {
@@ -114,6 +117,8 @@ impl<'s, 't> Translator<'s, 't> {
         if let Some(ty) = form.part("type") {
             let ty = self.ty(ty)?;
             self.same(node, &value.ty, &ty)?;
+        } else if form.part("value").is_some_and(|value| self.is_rune(value)) {
+            self.same(node, &value.ty, &Type::Int("i32"))?;
         }
         match (form.part("name"), form.part("pattern")) {
             (Some(name), None) => {
@@ -376,6 +381,8 @@ impl<'s, 't> Translator<'s, 't> {
             return Err(self.unknown(node));
         };
         let name = self.syntax.text(name);
+        let index = form.part("index").map(|index| self.syntax.text(index));
+        self.builtin(node, form)?;
         let (items, ty) = match (form.part("from"), form.part("to"), form.part("value")) {
             (from, Some(to), _) => {
                 self.steady(node, name, to, body)?;
@@ -391,9 +398,7 @@ impl<'s, 't> Translator<'s, 't> {
                     }
                     _ => {
                         let list = self.value(value)?;
-                        let item = self.types.open();
-                        self.same(value, &list.ty, &Type::List(Box::new(item.clone())))?;
-                        (list.text, item)
+                        self.items(value, form, &list)?
                     }
                 }
             }
@@ -406,7 +411,28 @@ impl<'s, 't> Translator<'s, 't> {
         self.frame.loops += 1;
         let switched = std::mem::take(&mut self.frame.switched);
         let kept = self.frame.scope.len();
-        self.introduce(name, &Value { text: held, ty });
+        let index = index.or((form.setting("over") == Some("index")).then_some("_"));
+        if let Some(index) = index {
+            let at = Value {
+                text: format!("{held}.1"),
+                ty: Type::Int(self.language.setting("position").unwrap_or(self.integer)),
+            };
+            let item = Value {
+                text: format!("{held}.2"),
+                ty,
+            };
+            if form.setting("over") == Some("index") {
+                self.introduce(name, &at);
+            } else {
+                for (name, value) in [(index, at), (name, item)] {
+                    if name != "_" {
+                        self.introduce(name, &value);
+                    }
+                }
+            }
+        } else if name != "_" {
+            self.introduce(name, &Value { text: held, ty });
+        }
         let value = self.inside(body, false)?;
         self.frame.scope.truncate(kept);
         self.close(value.as_ref(), false);
@@ -414,6 +440,32 @@ impl<'s, 't> Translator<'s, 't> {
         self.frame.switched = switched;
         self.frame.depth -= 1;
         Ok(())
+    }
+
+    fn items(&mut self, node: Node<'t>, form: &Form<'t>, list: &Value) -> Outcome<(String, Type)> {
+        if form.setting("over") == Some("index")
+            && matches!(self.types.head(&list.ty), Type::Int(_) | Type::Open(_))
+        {
+            if form.setting("numbers").is_none() {
+                return Err(self.unknown(node));
+            }
+            self.same(node, &list.ty, &Type::Int(self.integer))?;
+            let text = format!("((Lang.range 0 {}).map fun n => (n, ()))", list.text);
+            return Ok((text, Type::Unit));
+        }
+        let pairs = form.part("index").is_some() || form.setting("over") == Some("index");
+        if self.types.head(&list.ty) == Type::Text(Units::Bytes) && pairs {
+            return Ok((format!("(Lang.runes {})", list.text), Type::Int("i32")));
+        }
+        let list = self.letters(list).unwrap_or_else(|| list.clone());
+        let item = self.types.open();
+        self.same(node, &list.ty, &Type::List(Box::new(item.clone())))?;
+        let text = if pairs {
+            format!("(Lang.numbered {})", list.text)
+        } else {
+            list.text
+        };
+        Ok((text, item))
     }
 
     fn steady(&self, node: Node<'t>, name: &'t str, to: Node<'t>, body: Node<'t>) -> Outcome<()> {
@@ -464,7 +516,7 @@ impl<'s, 't> Translator<'s, 't> {
         let high = self.value(to)?;
         let low = self.keep(low, at);
         self.same(node, &low.ty, &high.ty)?;
-        Ok((format!("(range {} {})", low.text, high.text), low.ty))
+        Ok((format!("(Lang.range {} {})", low.text, high.text), low.ty))
     }
 
     pub(super) fn keep(&mut self, value: Value, at: usize) -> Value {

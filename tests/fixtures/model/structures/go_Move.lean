@@ -2,7 +2,7 @@ namespace Move
 
 def Int.samples : List Int := [0, 1, -1, 2, -9223372036854775808, 9223372036854775807, -128, 127, 3, 4, 5, 300, 299, 301]
 
-def nonzero (n : Int) : Option Int := if n = 0 then none else some n
+def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
 def i8 (n : Int) : Option Int := if (-128) ≤ n ∧ n ≤ 127 then some n else none
 
@@ -47,7 +47,7 @@ def Move (input : Point × Int) : Option Outer := do
   c := { c with N := (i8.wrap (c.N - (i8.wrap k))) }
   if (k == 4) then
     let v'2 : Point := z
-    let v'1 ← (nonzero p.X)
+    let v'1 ← (Lang.nonzero p.X)
     return ({ P := v'2, N := (i8.wrap (i8.wrap (isize.wrap (Int.tdiv 300 v'1)))) } : Outer)
   if ((p == r) || q.Ok) then
     let v'3 ← Point_Norm (p, 3)

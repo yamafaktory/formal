@@ -3,7 +3,10 @@
 use std::{
     fs,
     io::Write as _,
-    panic::catch_unwind,
+    panic::{
+        self,
+        catch_unwind,
+    },
     path::{
         Path,
         PathBuf,
@@ -22,7 +25,7 @@ use std::{
     thread,
 };
 
-const WORKERS: usize = 6;
+const WORKERS: usize = 4;
 
 use formal_lean::paths::Paths;
 use serde_json::{
@@ -42,6 +45,9 @@ mod patterns;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/structures/code.rs"]
 mod structures;
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/text/code.rs"]
+mod text;
 
 use structures::{
     Point,
@@ -99,6 +105,14 @@ fn numbers(value: &Value) -> Vec<i64> {
         .collect()
 }
 
+fn words(value: &Value) -> &str {
+    value.as_str().expect("a text")
+}
+
+fn size(value: &Value) -> usize {
+    usize::try_from(value.as_u64().expect("a size")).expect("a size of 64 bits")
+}
+
 fn listed(answer: Result<Option<i64>, Box<dyn std::any::Any + Send>>) -> Value {
     answer.map_or_else(|_| json!([]), |answer| json!([answer]))
 }
@@ -139,6 +153,24 @@ fn rust(function: &str, x: &Value) -> Value {
             let a = i8::try_from(whole(&x[0])).expect("8 bits");
             let b = u8::try_from(whole(&x[1][0])).expect("8 bits");
             json!(bits::masks(a, b, x[1][1] == json!(true)))
+        }
+        "host" => json!([text::host(words(x))]),
+        "masked" => json!(text::masked(words(&x[0]), size(&x[1]))),
+        "score" => {
+            let (c, name) = (words(&x[0]).chars().next().expect("a letter"), words(&x[1]));
+            caught(catch_unwind(|| json!(text::score(c, name))))
+        }
+        "middle" => {
+            let (text, from, to) = (words(&x[0]), size(&x[1][0]), size(&x[1][1]));
+            caught(catch_unwind(|| json!(text::middle(text, from, to))))
+        }
+        "words" => {
+            let list: Vec<i32> = numbers(&x[0])
+                .into_iter()
+                .map(|n| small(&json!(n)))
+                .collect();
+            let n = size(&x[1]);
+            caught(catch_unwind(|| json!(text::words(&list, n))))
         }
         "area" => {
             let (p, s) = (point(&x[0]), shape(&x[1]));
@@ -231,23 +263,28 @@ fn compared(file: &str, function: &str) -> Option<String> {
     (!said.contains(&matched)).then(|| format!("{file} {function}\n{said}"))
 }
 
-#[test]
-fn each_recorded_model_gives_the_answers_of_the_code() {
+fn each_model_gives_the_answers_of_the_code(folder: &str) {
     let project = Paths::from_env().lean_project_dir;
     if !project.join("lakefile.toml").is_file() || !project.join(".lake").is_dir() {
         return;
     }
+    panic::set_hook(Box::new(|info| {
+        let place = info.location().map_or("", |place| place.file());
+        if !place.contains("fixtures/model") {
+            eprintln!("{info}");
+        }
+    }));
     let cases = fs::read_to_string(root().join("cases.toml")).expect("the cases");
     let cases: toml::Table = cases.parse().expect("a list of cases");
+    let part = |case: &toml::Value, name: &str| case[name].as_str().expect("text").to_string();
     let cases: Vec<(String, String)> = cases["case"]
         .as_array()
         .expect("a list")
         .iter()
-        .map(|case| {
-            let part = |name: &str| case[name].as_str().expect("text").to_string();
-            (part("file"), part("function"))
-        })
+        .map(|case| (part(case, "file"), part(case, "function")))
+        .filter(|(file, _)| file.starts_with(folder))
         .collect();
+    assert!(!cases.is_empty(), "no case in {folder}");
     let next = AtomicUsize::new(0);
     let wrong = Mutex::new(Vec::new());
     thread::scope(|scope| {
@@ -264,3 +301,26 @@ fn each_recorded_model_gives_the_answers_of_the_code() {
     let wrong = wrong.into_inner().expect("no worker panics");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+macro_rules! folders {
+    ($($folder:ident),*) => {
+        mod models {
+            $(#[test]
+            fn $folder() {
+                super::each_model_gives_the_answers_of_the_code(concat!(stringify!($folder), "/"));
+            })*
+
+            #[test]
+            fn each_folder_has_a_test() {
+                let folders = std::fs::read_dir(super::root()).expect("the samples");
+                for folder in folders.map(|folder| folder.expect("readable")) {
+                    let name = folder.file_name().into_string().expect("a name");
+                    let tested = [$(stringify!($folder)),*].contains(&name.as_str());
+                    assert!(tested || folder.path().is_file(), "{name}");
+                }
+            }
+        }
+    };
+}
+
+folders!(basics, bits, patterns, pointers, structures, text);

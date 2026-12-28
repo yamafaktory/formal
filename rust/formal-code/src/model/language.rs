@@ -54,6 +54,10 @@ pub(super) struct Language {
     pub(super) around: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub(super) binders: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(super) constants: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(super) library: BTreeMap<String, Vec<String>>,
     pub(super) refused: BTreeMap<String, Vec<String>>,
 }
 

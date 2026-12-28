@@ -4,6 +4,7 @@
   (#set! "//" "divide.floor") (#set! "%" "remainder.floor")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
   (#set! ">" "greater") (#set! ">=" "atLeast") (#set! "<<" "shift.left") (#set! ">>" "shift.right") (#set! "&" "bits.and") (#set! "|" "bits.or") (#set! "^" "bits.xor")
+  (#set! escapes "octal") (#set! "in" "in") (#set! "not in" "outside") (#set! "is" "is") (#set! "is not" "isNot")
   (#set! "and" "and") (#set! "or" "or"))
 
 (function_definition !type_parameters name: (_) @function.name parameters: (_) @function.parameters
@@ -17,6 +18,7 @@
 
 ((type (identifier) @_name) @type (#any-of? @_name "int" "bool"))
 ((type (none)) @type (#set! is "unit"))
+((type (identifier) @_name) @type (#eq? @_name "str") (#set! is "text"))
 (type (identifier) @group.value) @group
 ((type (generic_type (identifier) @_name (type_parameter . (_) @list_type.item .))) @list_type (#any-of? @_name "list" "List" "Sequence"))
 
@@ -31,6 +33,7 @@
 (else_clause body: (_) @group.value) @group
 (conditional_expression . (_) @if.then . (_) @if.condition . (_) @if.else .) @if
 (return_statement (_)? @return.value) @return
+((for_statement left: (pattern_list . (identifier) @each.index . (identifier) @each.name .) right: (call function: (identifier) @each.builtin arguments: (argument_list . (_) @each.value .)) body: (_) @each.body !alternative) @each (#eq? @each.builtin "enumerate"))
 (for_statement left: (identifier) @each.name right: (_) @each.value body: (_) @each.body !alternative) @each
 ((call function: (identifier) @range.builtin arguments: (argument_list . (_) @range.to .)) @range (#eq? @range.builtin "range"))
 ((call function: (identifier) @range.builtin arguments: (argument_list . (_) @range.from . (_) @range.to .)) @range (#eq? @range.builtin "range"))
@@ -45,6 +48,11 @@
 (binary_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (boolean_operator left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (comparison_operator . (_) @binary.left . operators: _ @binary.operator . (_) @binary.right .) @binary
+(subscript value: (_) @_seen subscript: (slice ":" ":") @_seen) @stepped
+(subscript value: (_) @slice.value subscript: (slice . (_) @slice.from . ":" . (_) @slice.to .)) @slice
+(subscript value: (_) @slice.value subscript: (slice . (_) @slice.from . ":" .)) @slice
+(subscript value: (_) @slice.value subscript: (slice . ":" . (_) @slice.to .)) @slice
+(subscript value: (_) @slice.value subscript: (slice . ":" .)) @slice
 (subscript value: (_) @item.value subscript: (_) @item.at) @item
 (identifier) @name
 (integer) @number
@@ -81,3 +89,7 @@
 (class_pattern . (dotted_name) @shape.type . "(" . (case_pattern (keyword_pattern)) @shape.entry ("," . (case_pattern (keyword_pattern)) @shape.entry)*) @shape
 (class_pattern . (dotted_name) @shape.type . "(" . (case_pattern)? @shape.item ("," . (case_pattern) @shape.item)*) @shape
 (keyword_pattern . (identifier) @entry.name . (_) @entry.value .) @entry
+
+(string (_)* @_seen) @text
+(concatenated_string (string) @text.item+) @text
+(list . "[" . (_)? @list.item ("," . (_) @list.item)*) @list

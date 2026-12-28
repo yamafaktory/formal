@@ -2,12 +2,12 @@ namespace Capped
 
 def Int.samples : List Int := [0, 1, -1, 2, -9223372036854775808, 9223372036854775807, 40, 39, 41]
 
-def nonzero (n : Int) : Option Int := if n = 0 then none else some n
+def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
-def item {α : Type} (xs : List α) (i : Int) : Option α :=
+def Lang.item {α : Type} (xs : List α) (i : Int) : Option α :=
   if i < 0 then none else xs[i.toNat]?
 
-def range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i
+def Lang.range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i
 
 def i64 (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223372036854775807 then some n else none
 
@@ -28,19 +28,19 @@ def capped (input : (List Int) × Int) : Option Int := do
   let xs : List Int := input.1
   let cap : Int := input.2
   let mut out : Int := 0
-  for v'1 in (range 0 (Int.ofNat (List.length xs))) do
+  for v'1 in (Lang.range 0 (Int.ofNat (List.length xs))) do
     let mut i : Int := v'1
-    let v'2 ← (item xs i)
+    let v'2 ← (Lang.item xs i)
     let v'6 ← if (!(decide (v'2 < 0))) then
       let v'4 : Int := out
-      let v'3 ← (item xs i)
-      let v'5 ← (nonzero v'3)
+      let v'3 ← (Lang.item xs i)
+      let v'5 ← (Lang.nonzero v'3)
       pure (decide ((i64.wrap (Int.tdiv v'4 v'5)) > 40))
     else
       pure true
     if v'6 then
       continue
-    let v'7 ← (item xs i)
+    let v'7 ← (Lang.item xs i)
     let v'8 ← sign (cap)
     out := (i64.wrap (out + (i64.wrap (v'7 * v'8))))
     if (decide (out > cap)) then

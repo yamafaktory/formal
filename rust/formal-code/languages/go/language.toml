@@ -1,12 +1,51 @@
 releases = "endoflife.date/go"
 checked = "1.27"
 versions = ["1.18", "1.19", "1.20", "1.21", "1.22", "1.23", "1.24", "1.25", "1.26", "1.27"]
-words = ["break", "const", "continue", "else", "for", "func", "if", "package", "range", "return", "var", "switch", "case", "default", "(", ")", "{", "}", "[", "]", ",", ";", ":", "=", ":=", ".", "\n", "type", "struct"]
+words = ["break", "const", "continue", "else", "for", "func", "if", "package", "range", "return", "var", "switch", "case", "default", "(", ")", "{", "}", "[", "]", ",", ";", ":", "=", ":=", ".", "\n", "type", "struct", "\"", "`", "'"]
 outside = ["comment", "const_declaration", "dot", "empty_statement", "import", "import_declaration", "import_spec", "import_spec_list", "package_clause", "package_identifier", "parameter_list"]
-later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fallthrough_statement", "field_identifier", "float_literal", "func_literal", "function_type", "generic_type", "imaginary_literal", "implicit_length_array_type", "interpreted_string_literal", "interpreted_string_literal_content", "map", "map_type", "negated_type", "parenthesized_type", "qualified_type", "raw_string_literal", "raw_string_literal_content", "rune_literal", "slice_expression", "type_arguments", "type_constraint", "type_conversion_expression", "type_declaration", "type_elem", "type_instantiation_expression", "type_parameter_declaration", "type_parameter_list", "var_spec_list", "variadic_argument", "variadic_parameter_declaration"]
+later = ["array_type", "blank_identifier", "escape_sequence", "fallthrough", "fallthrough_statement", "field_identifier", "float_literal", "func_literal", "function_type", "generic_type", "imaginary_literal", "implicit_length_array_type", "interpreted_string_literal_content", "map", "map_type", "negated_type", "parenthesized_type", "qualified_type", "raw_string_literal_content", "type_arguments", "type_constraint", "type_declaration", "type_elem", "type_instantiation_expression", "type_parameter_declaration", "type_parameter_list", "var_spec_list", "variadic_argument", "variadic_parameter_declaration"]
 
 [declared]
 "go.mod" = '(?m)^go\s+(\d+\.\d+)'
+
+[constants]
+"unicode/utf8.RuneError" = "65533"
+"unicode/utf8.RuneSelf" = "128"
+"unicode/utf8.MaxRune" = "1114111"
+"unicode/utf8.UTFMax" = "4"
+"math.MaxInt8" = "127"
+"math.MinInt8" = "-128"
+"math.MaxUint8" = "255"
+"math.MaxInt16" = "32767"
+"math.MinInt16" = "-32768"
+"math.MaxUint16" = "65535"
+"math.MaxInt32" = "2147483647"
+"math.MinInt32" = "-2147483648"
+"math.MaxUint32" = "4294967295"
+"math.MaxInt64" = "9223372036854775807"
+"math.MinInt64" = "-9223372036854775808"
+"math.MaxUint64" = "18446744073709551615"
+"math.MaxInt" = "9223372036854775807"
+"math.MinInt" = "-9223372036854775808"
+"math.MaxUint" = "18446744073709551615"
+
+[library]
+"strings.HasPrefix" = ["startsWith text text -> bool"]
+"strings.HasSuffix" = ["endsWith text text -> bool"]
+"strings.Contains" = ["holds text text -> bool"]
+"strings.Index" = ["placeOf text text -> isize"]
+"strings.IndexByte" = ["placeOfItem text u8 -> isize"]
+"strings.TrimPrefix" = ["trimStart text text -> text"]
+"strings.TrimSuffix" = ["trimEnd text text -> text"]
+"bytes.HasPrefix" = ["startsWith bytes bytes -> bool"]
+"bytes.HasSuffix" = ["endsWith bytes bytes -> bool"]
+"bytes.Contains" = ["holds bytes bytes -> bool"]
+"bytes.Index" = ["placeOf bytes bytes -> isize"]
+"bytes.IndexByte" = ["placeOfItem bytes u8 -> isize"]
+"bytes.TrimPrefix" = ["trimStart bytes bytes -> bytes"]
+"bytes.TrimSuffix" = ["trimEnd bytes bytes -> bytes"]
+"unicode/utf8.RuneCountInString" = ["runeCount text -> isize"]
+"unicode/utf8.RuneCount" = ["runeCount bytes -> isize"]
 
 [refused]
 "code that runs at the same time or later" = ["chan", "channel_type", "communication_case", "defer", "defer_statement", "go", "go_statement", "receive_statement", "select", "select_statement", "send_statement"]

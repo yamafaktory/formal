@@ -1,0 +1,595 @@
+//! How formal reads a text in quotes, and how it writes it in Lean.
+
+use std::fmt::Write;
+
+use tree_sitter::Node;
+
+use super::{
+    syntax::Form,
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        refusal,
+    },
+    types::{
+        Type,
+        Units,
+    },
+};
+
+#[derive(Clone, Copy)]
+enum Unit {
+    Char(char),
+    Byte(u8),
+}
+
+pub(super) struct Written {
+    units: Vec<Unit>,
+    bytes: bool,
+}
+
+fn inner(source: &str) -> Option<(&str, bool, bool)> {
+    let start = source.find(['"', '\'', '`'])?;
+    let mark = source[start..].chars().next()?;
+    let prefix = source[..start].to_ascii_lowercase();
+    let fence = prefix.trim_start_matches(|letter: char| letter.is_alphabetic());
+    let bytes = prefix.starts_with('b');
+    let kind = prefix.trim_end_matches('#').trim_start_matches('b');
+    if !matches!(kind, "" | "r" | "u") {
+        return None;
+    }
+    let raw = kind == "r" || mark == '`';
+    let rest = &source[start..];
+    let triple = mark.to_string().repeat(3);
+    let quote = if fence.is_empty() && rest.len() >= 6 && rest.starts_with(&triple) {
+        3
+    } else {
+        1
+    };
+    let text = rest.get(quote..)?.strip_suffix(fence)?;
+    let text = text.get(..text.len().checked_sub(quote)?)?;
+    Some((text, raw, bytes))
+}
+
+fn digits(
+    letters: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    radix: u32,
+    most: usize,
+) -> (u32, usize) {
+    let (mut value, mut count) = (0, 0);
+    while count < most
+        && let Some(digit) = letters.peek().and_then(|letter| letter.to_digit(radix))
+    {
+        value = value * radix + digit;
+        count += 1;
+        letters.next();
+    }
+    (value, count)
+}
+
+impl Written {
+    fn read(source: &str, octal: bool, units: Units) -> Option<Self> {
+        let (text, raw, bytes) = inner(source)?;
+        let text = text.replace("\r\n", "\n");
+        if text.contains('\r') {
+            return None;
+        }
+        let mut found = Vec::new();
+        let mut letters = text.chars().peekable();
+        while let Some(letter) = letters.next() {
+            if letter != '\\' || raw {
+                found.push(Unit::Char(letter));
+                continue;
+            }
+            let next = letters.next()?;
+            let numbered = |value: u32| match units {
+                Units::Bytes => u8::try_from(value).ok().map(Unit::Byte),
+                Units::Characters => char::from_u32(value).map(Unit::Char),
+            };
+            found.push(match next {
+                'n' => Unit::Char('\n'),
+                't' => Unit::Char('\t'),
+                'r' => Unit::Char('\r'),
+                '\\' | '\'' | '"' => Unit::Char(next),
+                '0' if !octal => Unit::Char('\0'),
+                'a' if octal => Unit::Char('\u{7}'),
+                'b' if octal => Unit::Char('\u{8}'),
+                'f' if octal => Unit::Char('\u{c}'),
+                'v' if octal => Unit::Char('\u{b}'),
+                '0'..='7' => {
+                    let (rest, count) = digits(&mut letters, 8, 2);
+                    numbered(next.to_digit(8)? * 8u32.pow(u32::try_from(count).ok()?) + rest)?
+                }
+                'x' => match digits(&mut letters, 16, 2) {
+                    (value, 2) => numbered(value)?,
+                    _ => return None,
+                },
+                'u' if letters.next_if_eq(&'{').is_some() => {
+                    let (value, _) = digits(&mut letters, 16, 6);
+                    letters.next_if_eq(&'}')?;
+                    Unit::Char(char::from_u32(value)?)
+                }
+                'u' | 'U' => {
+                    let length = if next == 'u' { 4 } else { 8 };
+                    match digits(&mut letters, 16, length) {
+                        (value, count) if count == length => Unit::Char(char::from_u32(value)?),
+                        _ => return None,
+                    }
+                }
+                '\n' => {
+                    while !octal && letters.next_if(char::is_ascii_whitespace).is_some() {}
+                    continue;
+                }
+                _ => return None,
+            });
+        }
+        Some(Self {
+            units: found,
+            bytes,
+        })
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for unit in &self.units {
+            match unit {
+                Unit::Byte(byte) => bytes.push(*byte),
+                Unit::Char(letter) => {
+                    bytes.extend_from_slice(letter.encode_utf8(&mut [0; 4]).as_bytes());
+                }
+            }
+        }
+        bytes
+    }
+
+    fn letters(&self) -> String {
+        self.units
+            .iter()
+            .map(|unit| match unit {
+                Unit::Char(letter) => *letter,
+                Unit::Byte(byte) => char::from(*byte),
+            })
+            .collect()
+    }
+}
+
+fn quoted(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for letter in text.chars() {
+        match letter {
+            '"' | '\\' => quoted.extend(['\\', letter]),
+            '\n' => quoted.push_str("\\n"),
+            '\t' => quoted.push_str("\\t"),
+            letter if letter.is_control() => {
+                let _ = write!(quoted, "\\u{:04x}", u32::from(letter));
+            }
+            letter => quoted.push(letter),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+pub(super) fn of_bytes(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok("") => "([] : List Int)".to_string(),
+        Ok(text) if text.is_ascii() => format!("(Lang.ascii {})", quoted(text)),
+        _ => {
+            let bytes: Vec<String> = bytes.iter().map(ToString::to_string).collect();
+            format!("([{}] : List Int)", bytes.join(", "))
+        }
+    }
+}
+
+pub(super) fn of_letters(text: &str) -> String {
+    if text.is_empty() {
+        "([] : List Char)".to_string()
+    } else {
+        format!("({}.toList)", quoted(text))
+    }
+}
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn units(&self) -> Units {
+        if self.language.setting("text") == Some("bytes") {
+            Units::Bytes
+        } else {
+            Units::Characters
+        }
+    }
+
+    fn written_text(&self, node: Node<'t>) -> Outcome<Written> {
+        let octal = self.language.setting("escapes") == Some("octal");
+        Written::read(self.syntax.text(node), octal, self.units())
+            .ok_or_else(|| refusal(node, "formal cannot read this text"))
+    }
+
+    pub(super) fn text(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let parts: Vec<Node<'t>> = form.all("item").collect();
+        let parts = if parts.is_empty() { vec![node] } else { parts };
+        let mut bytes = Vec::new();
+        let mut letters = String::new();
+        for part in parts {
+            let written = self.written_text(part)?;
+            if written.bytes {
+                return Err(refusal(
+                    part,
+                    "formal does not translate a text of bytes yet",
+                ));
+            }
+            bytes.extend(written.bytes());
+            letters += &written.letters();
+        }
+        let text = match self.units() {
+            Units::Bytes => of_bytes(&bytes),
+            Units::Characters => of_letters(&letters),
+        };
+        if self.units() == Units::Bytes && !self.texts.contains(&text) {
+            self.texts.push(text.clone());
+        }
+        Ok(Value {
+            text,
+            ty: Type::Text(self.units()),
+        })
+    }
+
+    pub(super) fn character(&mut self, node: Node<'t>) -> Outcome<Value> {
+        let written = self.written_text(node)?;
+        let [unit] = written.units.as_slice() else {
+            return Err(self.unknown(node));
+        };
+        let number = match unit {
+            Unit::Char(letter) => u32::from(*letter),
+            Unit::Byte(byte) => u32::from(*byte),
+        };
+        if self.units() == Units::Bytes || written.bytes {
+            self.read.push(i128::from(number));
+            let ty = if written.bytes {
+                Type::Int("u8")
+            } else {
+                self.types.number()
+            };
+            return Ok(Value {
+                text: number.to_string(),
+                ty,
+            });
+        }
+        let letter = char::from_u32(number).ok_or_else(|| self.unknown(node))?;
+        let text = match letter {
+            '\'' => "'\\''".to_string(),
+            '"' => "'\"'".to_string(),
+            letter => quoted(&letter.to_string()).replace('"', "'"),
+        };
+        Ok(Value {
+            text,
+            ty: Type::Char,
+        })
+    }
+
+    pub(super) fn length(&mut self, node: Node<'t>, value: &Value) -> Outcome<Value> {
+        let text = match self.types.head(&value.ty) {
+            Type::Text(Units::Characters) if self.language.setting("size") == Some("bytes") => {
+                format!("(Int.ofNat (Lang.size {}))", value.text)
+            }
+            Type::Text(_) => format!("(Int.ofNat (List.length {}))", value.text),
+            _ => {
+                let item = self.types.open();
+                self.same(node, &value.ty, &Type::List(Box::new(item)))?;
+                format!("(Int.ofNat (List.length {}))", value.text)
+            }
+        };
+        let ty = Type::Int(self.language.setting("length").unwrap_or(self.integer));
+        Ok(Value { text, ty })
+    }
+
+    pub(super) fn slice(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let from = form.part("value").ok_or_else(|| self.unknown(node))?;
+        let ends: Vec<Node<'t>> = form.all("from").chain(form.all("to")).collect();
+        let nodes: Vec<Node<'t>> = std::iter::once(from).chain(ends).collect();
+        let mut values = self.values(&nodes)?.into_iter();
+        let whole = values.next().ok_or_else(|| self.unknown(node))?;
+        let whole = self.held(whole);
+        let low = form.part("from").and_then(|_| values.next());
+        let high = form.part("to").and_then(|_| values.next());
+        for end in [&low, &high].into_iter().flatten() {
+            self.integer(node, end)?;
+        }
+        let head = self.types.head(&whole.ty);
+        let list = matches!(head, Type::List(_));
+        if !list && !matches!(head, Type::Text(_)) {
+            return Err(self.unknown(node));
+        }
+        if list && high.is_some() && self.pointers() {
+            return Err(refusal(
+                node,
+                "the end of this slice can reach items past its length, and formal does not model them",
+            ));
+        }
+        let low = low.map_or_else(|| "0".to_string(), |low| low.text);
+        let high = match high {
+            Some(high) => high.text,
+            None => self.length(node, &whole)?.text,
+        };
+        let text = &whole.text;
+        if self.language.setting("index") == Some("end") {
+            let text = format!("(Lang.between {text} {low} {high})");
+            return Ok(Value { text, ty: whole.ty });
+        }
+        let bytes = self.language.setting("size") == Some("bytes");
+        let helper = if bytes && !list { "cutText" } else { "cut" };
+        Ok(self.bind(&format!("(Lang.{helper} {text} {low} {high})"), whole.ty))
+    }
+
+    pub(super) fn letters(&mut self, value: &Value) -> Option<Value> {
+        let Type::Text(units) = self.types.head(&value.ty) else {
+            return None;
+        };
+        Some(match units {
+            Units::Bytes => Value {
+                text: format!("((Lang.runes {}).map (·.2))", value.text),
+                ty: Type::List(Box::new(Type::Int("i32"))),
+            },
+            Units::Characters => Value {
+                text: format!("({}.map fun c => [c])", value.text),
+                ty: Type::List(Box::new(Type::Text(units))),
+            },
+        })
+    }
+
+    pub(super) fn among(&mut self, node: Node<'t>, item: &Value, held: &Value) -> Outcome<Value> {
+        let text = match self.types.head(&held.ty) {
+            Type::Text(_) => {
+                self.same(node, &item.ty, &held.ty)?;
+                format!("(Lang.holds {} {})", held.text, item.text)
+            }
+            Type::List(inner) => {
+                self.same(node, &item.ty, &inner)?;
+                self.equal(node, &item.ty)?;
+                format!("({}.contains {})", held.text, item.text)
+            }
+            Type::Tuple(parts) => {
+                let mut tests = Vec::new();
+                for (at, part) in parts.iter().enumerate() {
+                    self.same(node, &item.ty, part)?;
+                    let part = super::types::projection(&held.text, at, parts.len());
+                    tests.push(format!("({} == {part})", item.text));
+                }
+                self.equal(node, &item.ty)?;
+                format!("({})", tests.join(" || "))
+            }
+            _ => return Err(self.unknown(node)),
+        };
+        Ok(Value {
+            text,
+            ty: Type::Bool,
+        })
+    }
+
+    pub(super) fn joined(
+        &mut self,
+        node: Node<'t>,
+        operator: &str,
+        left: &Value,
+        right: &Value,
+    ) -> Outcome<Option<Value>> {
+        if matches!(operator, "in" | "outside") {
+            let mut held = self.among(node, left, right)?;
+            if operator == "outside" {
+                held.text = format!("(!{})", held.text);
+            }
+            return Ok(Some(held));
+        }
+        if operator == "append" {
+            let list = Type::List(Box::new(right.ty.clone()));
+            let ty = match self.types.head(&left.ty) {
+                Type::Text(Units::Characters) => {
+                    self.same(node, &right.ty, &Type::Char)?;
+                    left.ty.clone()
+                }
+                _ => list,
+            };
+            self.same(node, &left.ty, &ty)?;
+            let text = format!("({} ++ [{}])", left.text, right.text);
+            return Ok(Some(Value { text, ty }));
+        }
+        self.same(node, &left.ty, &right.ty)?;
+        if matches!(operator, "is" | "isNot") {
+            let (("none", tested) | (tested, "none")) = (left.text.as_str(), right.text.as_str())
+            else {
+                return Err(refusal(node, "formal compares with `is` only for None"));
+            };
+            let test = if operator == "is" { "isNone" } else { "isSome" };
+            return Ok(Some(Value {
+                text: format!("(Option.{test} {tested})"),
+                ty: Type::Bool,
+            }));
+        }
+        let head = self.types.head(&left.ty);
+        if operator == "add" && matches!(head, Type::Text(_) | Type::List(_)) {
+            return Ok(Some(Value {
+                text: format!("({} ++ {})", left.text, right.text),
+                ty: left.ty.clone(),
+            }));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn outer(&self, node: Node<'t>) -> Option<&'t str> {
+        let form = self.syntax.form(node)?;
+        let (from, name) = (form.part("value")?, form.part("name")?);
+        let from = self.syntax.text(from);
+        if form.kind != "get" || self.find(from).is_some() || self.frame.locals.contains(&from) {
+            return None;
+        }
+        let key = format!("{}.{}", self.imported(from)?, self.syntax.text(name));
+        self.syntax.language.constants.get(&key).map(String::as_str)
+    }
+
+    pub(super) fn list(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let items: Vec<Node<'t>> = form.all("item").collect();
+        let values = self.values(&items)?;
+        let item = self.types.open();
+        for value in &values {
+            self.same(node, &value.ty, &item)?;
+        }
+        let ty = Type::List(Box::new(item));
+        if let Some(held) = form.part("type") {
+            let held = self.ty(held)?;
+            self.same(node, &ty, &held)?;
+        }
+        let text = if let Some(times) = form.part("times") {
+            let times = self.value(times)?;
+            self.integer(node, &times)?;
+            format!(
+                "(List.replicate (Int.toNat {}) {})",
+                times.text, values[0].text
+            )
+        } else {
+            let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
+            format!("[{}]", texts.join(", "))
+        };
+        Ok(Value { text, ty })
+    }
+
+    pub(super) fn one_of(
+        &mut self,
+        node: Node<'t>,
+        left: Node<'t>,
+        right: Node<'t>,
+    ) -> Outcome<Option<Value>> {
+        let form = self.syntax.form(self.syntax.plain(right));
+        let Some(form) = form.filter(|form| matches!(form.kind, "tuple" | "list")) else {
+            return Ok(None);
+        };
+        let nodes: Vec<Node<'t>> = std::iter::once(left).chain(form.all("item")).collect();
+        if nodes.len() == 1 || form.part("times").is_some() {
+            return Ok(None);
+        }
+        let mut values = self.values(&nodes)?.into_iter();
+        let item = values.next().ok_or_else(|| self.unknown(node))?;
+        let item = self.held(item);
+        let mut tests = Vec::new();
+        for value in values {
+            tests.push(self.operate(node, "equal", "none", &item, &value)?.text);
+        }
+        Ok(Some(Value {
+            text: format!("({})", tests.join(" || ")),
+            ty: Type::Bool,
+        }))
+    }
+
+    pub(super) fn imported(&self, name: &str) -> Option<&'t str> {
+        let mut found = None;
+        self.syntax.within(self.syntax.root, &mut |form| {
+            if form.kind == "imports"
+                && let Some(path) = form.part("path")
+            {
+                let path = self.syntax.text(path).trim_matches('"');
+                if path.rsplit(['/', '.']).next() == Some(name) {
+                    found = Some(path);
+                }
+            }
+        });
+        found
+    }
+
+    pub(super) fn library(
+        &mut self,
+        node: Node<'t>,
+        key: &str,
+        values: &[Value],
+    ) -> Outcome<Option<Value>> {
+        let Some(entries) = self.syntax.language.library.get(key) else {
+            return Ok(None);
+        };
+        for entry in entries {
+            let (call, gives, stops) = match entry.split_once(" -> ") {
+                Some((call, gives)) => (call, gives, false),
+                None => match entry.split_once(" <- ") {
+                    Some((call, gives)) => (call, gives, true),
+                    None => return Err(self.unknown(node)),
+                },
+            };
+            let mut words = call.split(' ');
+            let helper = words.next().unwrap_or_default();
+            let item = self.types.open();
+            let takes: Vec<Type> = words.filter_map(|word| self.word(word, &item)).collect();
+            if takes.len() != values.len()
+                || !takes
+                    .iter()
+                    .zip(values)
+                    .all(|(ty, value)| self.alike(ty, &value.ty))
+            {
+                continue;
+            }
+            for (ty, value) in takes.iter().zip(values) {
+                self.same(node, &value.ty, ty)?;
+            }
+            let ty = self.word(gives, &item).ok_or_else(|| self.unknown(node))?;
+            let texts: Vec<String> = call
+                .split(' ')
+                .skip(1)
+                .zip(values)
+                .map(|(word, value)| match word {
+                    "code" => format!("(Lang.code {})", value.text),
+                    _ => value.text.clone(),
+                })
+                .collect();
+            let text = match helper {
+                "same" => texts.join(" "),
+                "empty" => "[]".to_string(),
+                _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
+                _ => format!("(Lang.{helper} {})", texts.join(" ")),
+            };
+            return Ok(Some(if stops {
+                self.bind(&text, ty)
+            } else {
+                Value { text, ty }
+            }));
+        }
+        Err(refusal(
+            node,
+            &format!("formal does not know `{key}` with these arguments"),
+        ))
+    }
+
+    fn word(&mut self, word: &str, item: &Type) -> Option<Type> {
+        if let Some(inner) = word.strip_suffix('?') {
+            return Some(Type::Option(Box::new(self.word(inner, item)?)));
+        }
+        Some(match word {
+            "text" => Type::Text(self.units()),
+            "char" | "code" => Type::Char,
+            "bool" => Type::Bool,
+            "item" => item.clone(),
+            "number" => self.types.number(),
+            "list" => Type::List(Box::new(item.clone())),
+            "chars" => Type::List(Box::new(Type::Char)),
+            "bytes" => Type::List(Box::new(Type::Int("u8"))),
+            "int" => Type::Int("int"),
+            name => Type::Int(super::types::width_of(name)?.name),
+        })
+    }
+
+    fn alike(&self, wanted: &Type, held: &Type) -> bool {
+        match (wanted, self.types.head(held)) {
+            (Type::Open(_), _)
+            | (_, Type::Open(_))
+            | (Type::Option(_), Type::Option(_))
+            | (Type::List(_), Type::List(_)) => true,
+            (wanted, held) => *wanted == held,
+        }
+    }
+
+    pub(super) fn kind_of(&self, value: &Value) -> Option<&'static str> {
+        Some(match self.types.head(&value.ty) {
+            Type::Text(_) => "text",
+            Type::Char => "char",
+            Type::List(_) => "list",
+            Type::Option(_) if !self.pointers() => "option",
+            Type::Int(name) => name,
+            _ => return None,
+        })
+    }
+}

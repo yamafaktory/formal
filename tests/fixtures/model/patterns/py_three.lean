@@ -2,7 +2,7 @@ namespace Three
 
 def Int.samples : List Int := [0, 1, -1, 2, 3, 4]
 
-def nonzero (n : Int) : Option Int := if n = 0 then none else some n
+def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
 /-- code: code.py three -/
 def three (input : Int × Int) : Option (Int × Int × Bool) := do
@@ -22,7 +22,7 @@ def three (input : Int × Int) : Option (Int × Int × Bool) := do
       a := (x + 1)
       pure ()
     else
-      let v'3 ← (nonzero m)
+      let v'3 ← (Lang.nonzero m)
       b := (Int.fdiv a v'3)
       pure ()
     pure ()

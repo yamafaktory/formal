@@ -2,19 +2,19 @@ namespace Masks
 
 def Int.samples : List Int := [0, 1, -1, 2, -128, 127, 255, 60, 59, 61, 8, 7, 9, 5, 4, 6]
 
-def bothBits : Int → Int → Int
+def Lang.bothBits : Int → Int → Int
   | .ofNat a, .ofNat b => .ofNat (a &&& b)
   | .ofNat a, .negSucc b => .ofNat (a - (a &&& b))
   | .negSucc a, .ofNat b => .ofNat (b - (a &&& b))
   | .negSucc a, .negSucc b => .negSucc (a ||| b)
 
-def eitherBits : Int → Int → Int
+def Lang.eitherBits : Int → Int → Int
   | .ofNat a, .ofNat b => .ofNat (a ||| b)
   | .ofNat a, .negSucc b => .negSucc (b - (a &&& b))
   | .negSucc a, .ofNat b => .negSucc (a - (a &&& b))
   | .negSucc a, .negSucc b => .negSucc (a &&& b)
 
-def oneBits : Int → Int → Int
+def Lang.oneBits : Int → Int → Int
   | .ofNat a, .ofNat b => .ofNat (a ^^^ b)
   | .ofNat a, .negSucc b => .negSucc (a ^^^ b)
   | .negSucc a, .ofNat b => .negSucc (a ^^^ b)
@@ -37,9 +37,9 @@ def masks (input : Int × Int × Bool) : Option Bool := do
   let a : Int := input.1
   let b : Int := input.2.1
   let on : Bool := input.2.2
-  let low : Int := (bothBits (u8.flip (u8.wrap a)) 60)
-  let sign : Int := (oneBits (eitherBits (i8.flip a) (-8)) (bothBits a 5))
-  return ((on && (low != b)) || ((decide (sign < 0)) != ((bothBits (i32.wrap b) (i32.wrap (1 * 2 ^ 5))) != 0)))
+  let low : Int := (Lang.bothBits (u8.flip (u8.wrap a)) 60)
+  let sign : Int := (Lang.oneBits (Lang.eitherBits (i8.flip a) (-8)) (Lang.bothBits a 5))
+  return ((on && (low != b)) || ((decide (sign < 0)) != ((Lang.bothBits (i32.wrap b) (i32.wrap (1 * 2 ^ 5))) != 0)))
 
 def masks.valid (input : Int × Int × Bool) : Bool := (i8 input.1).isSome && (u8 input.2.1).isSome
 

@@ -13,10 +13,18 @@ use super::{
     shapes::Shape,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Units {
+    Bytes,
+    Characters,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Type {
     Int(&'static str),
     Bool,
+    Char,
+    Text(Units),
     Unit,
     Never,
     Option(Box<Type>),
@@ -146,6 +154,9 @@ impl Type {
         match self {
             Self::Int(_) => "Int".to_string(),
             Self::Bool => "Bool".to_string(),
+            Self::Char => "Char".to_string(),
+            Self::Text(Units::Bytes) => "(List Int)".to_string(),
+            Self::Text(Units::Characters) => "(List Char)".to_string(),
             Self::Unit | Self::Never | Self::Open(_) => "Unit".to_string(),
             Self::Option(inner) => format!("(Option {})", inner.lean()),
             Self::List(inner) => format!("(List {})", inner.lean()),
@@ -160,6 +171,9 @@ impl Type {
     pub(super) fn fits(&self, value: &str, depth: usize) -> Option<String> {
         match self {
             Self::Int(name) if width_of(name).is_some() => Some(format!("({name} {value}).isSome")),
+            Self::Text(Units::Bytes) => Some(format!(
+                "{value}.all (fun x{depth} => (u8 x{depth}).isSome)"
+            )),
             Self::Option(inner) | Self::List(inner) => {
                 let item = format!("x{depth}");
                 let inner = inner.fits(&item, depth + 1)?;
@@ -218,7 +232,7 @@ impl Type {
         Some(match self {
             Self::Int(_) => "0".to_string(),
             Self::Bool => "false".to_string(),
-            Self::List(_) => "[]".to_string(),
+            Self::List(_) | Self::Text(_) => "[]".to_string(),
             Self::Option(_) => "none".to_string(),
             Self::Shape(shape) if shape.record => {
                 let fields: Option<Vec<String>> =
@@ -232,6 +246,7 @@ impl Type {
     pub(super) fn widths(&self, found: &mut Vec<&'static str>) {
         match self {
             Self::Int(name) if !found.contains(name) => found.push(name),
+            Self::Text(Units::Bytes) if !found.contains(&"u8") => found.push("u8"),
             Self::Option(inner) | Self::List(inner) => inner.widths(found),
             Self::Tuple(parts) => parts.iter().for_each(|part| part.widths(found)),
             Self::Shape(shape) => shape
@@ -243,23 +258,28 @@ impl Type {
         }
     }
 
-    pub(super) fn sample(&self, number: u8) -> String {
+    pub(super) fn sample(&self, number: u8, text: &str) -> String {
         match self {
             Self::Int(_) => number.to_string(),
+            Self::Text(_) if !text.is_empty() => text.to_string(),
+            Self::Text(_) if number == 0 => "[]".to_string(),
+            Self::Text(Units::Bytes) => "[97, 49]".to_string(),
+            Self::Text(Units::Characters) => "['a', '1']".to_string(),
+            Self::Char => format!("'{}'", if number == 0 { 'a' } else { '1' }),
             Self::Bool => (number > 0).to_string(),
-            Self::Option(inner) => format!("some {}", inner.sample(number)),
-            Self::List(inner) => format!("[{}]", inner.sample(number)),
+            Self::Option(inner) => format!("some {}", inner.sample(number, text)),
+            Self::List(inner) => format!("[{}]", inner.sample(number, text)),
             Self::Tuple(parts) => {
-                let mut text = String::from("(");
+                let mut held = String::from("(");
                 for (at, part) in parts.iter().enumerate() {
                     let _ = write!(
-                        text,
+                        held,
                         "{}{}",
                         if at > 0 { ", " } else { "" },
-                        part.sample(number)
+                        part.sample(number, text)
                     );
                 }
-                text + ")"
+                held + ")"
             }
             Self::Shape(shape) => {
                 let variant = &shape.variants[usize::from(number) % shape.variants.len()];
@@ -269,11 +289,11 @@ impl Type {
                 } else {
                     escaped(&variant.name)
                 };
-                let mut text = format!("({own}.{name}");
+                let mut held = format!("({own}.{name}");
                 for (_, ty) in &variant.fields {
-                    let _ = write!(text, " ({})", ty.sample(number));
+                    let _ = write!(held, " ({})", ty.sample(number, text));
                 }
-                text + ")"
+                held + ")"
             }
             _ => "()".to_string(),
         }

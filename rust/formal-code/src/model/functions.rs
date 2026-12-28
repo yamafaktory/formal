@@ -55,7 +55,8 @@ impl<'t> Translator<'_, 't> {
             self.syntax.within(body, &mut |form| {
                 found.extend(self.assigned(form));
                 if matches!(form.kind, "each" | "bind") {
-                    found.extend(form.part("name").map(|name| self.syntax.text(name)));
+                    let names = form.part("name").into_iter().chain(form.part("index"));
+                    found.extend(names.map(|name| self.syntax.text(name)));
                 }
             });
         }

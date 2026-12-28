@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use super::{
+    helpers::needed,
     shapes::Shape,
     types::{
         Type,
@@ -18,45 +19,6 @@ pub(super) struct Definition {
     pub(super) lines: Vec<(usize, String)>,
     pub(super) changed: Vec<String>,
 }
-
-const SHARED: [(&str, &str); 9] = [
-    (
-        "within",
-        "def within (bits n : Int) : Option Int := if 0 ≤ n ∧ n < bits then some n else none\n",
-    ),
-    (
-        "upTo",
-        "def upTo (bits n : Int) : Option Int := if n < 0 then none else some (min bits n)\n",
-    ),
-    (
-        "amount",
-        "def amount (n : Int) : Option Int := if n < 0 then none else some n\n",
-    ),
-    (
-        "bothBits",
-        "def bothBits : Int → Int → Int\n  | .ofNat a, .ofNat b => .ofNat (a &&& b)\n  | .ofNat a, .negSucc b => .ofNat (a - (a &&& b))\n  | .negSucc a, .ofNat b => .ofNat (b - (a &&& b))\n  | .negSucc a, .negSucc b => .negSucc (a ||| b)\n",
-    ),
-    (
-        "eitherBits",
-        "def eitherBits : Int → Int → Int\n  | .ofNat a, .ofNat b => .ofNat (a ||| b)\n  | .ofNat a, .negSucc b => .negSucc (b - (a &&& b))\n  | .negSucc a, .ofNat b => .negSucc (a - (a &&& b))\n  | .negSucc a, .negSucc b => .negSucc (a &&& b)\n",
-    ),
-    (
-        "oneBits",
-        "def oneBits : Int → Int → Int\n  | .ofNat a, .ofNat b => .ofNat (a ^^^ b)\n  | .ofNat a, .negSucc b => .negSucc (a ^^^ b)\n  | .negSucc a, .ofNat b => .negSucc (a ^^^ b)\n  | .negSucc a, .negSucc b => .ofNat (a ^^^ b)\n",
-    ),
-    (
-        "nonzero",
-        "def nonzero (n : Int) : Option Int := if n = 0 then none else some n\n",
-    ),
-    (
-        "item",
-        "def item {α : Type} (xs : List α) (i : Int) : Option α :=\n  if i < 0 then none else xs[i.toNat]?\n",
-    ),
-    (
-        "range",
-        "def range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i\n",
-    ),
-];
 
 const KEYWORDS: [&str; 44] = [
     "abbrev",
@@ -118,8 +80,8 @@ pub(super) fn escaped(name: &str) -> String {
 
 pub(super) fn typed(name: &str) -> String {
     let taken = [
-        "Bool", "Char", "Float", "Int", "List", "Nat", "Option", "Prop", "Sort", "String", "Type",
-        "Unit",
+        "Bool", "Char", "Float", "Int", "Lang", "List", "Nat", "Option", "Prop", "Sort", "String",
+        "Type", "Unit",
     ];
     if taken.contains(&name) {
         format!("{name}'")
@@ -288,6 +250,7 @@ pub(super) fn spec(
     definitions: &[Definition],
     types: &[(String, Type)],
     numbers: &[i128],
+    texts: &[String],
 ) -> Option<String> {
     let (entry, others) = definitions.split_last()?;
     let mut body = String::new();
@@ -313,12 +276,22 @@ pub(super) fn spec(
     if let Some(fits) = &fits {
         let _ = writeln!(body, "{} : Bool := {fits}\n", entry.signature(".valid"));
     }
+    let mut drawn = vec![input.sample(0, ""), input.sample(1, "")];
+    if input.sample(1, "[]") != drawn[1] {
+        for text in texts
+            .iter()
+            .filter(|text| !text.starts_with("([]"))
+            .take(16)
+        {
+            drawn.push(input.sample(1, text));
+            drawn.push(input.sample(1, &format!("({text} ++ [97, 49])")));
+        }
+    }
     let _ = writeln!(
         body,
-        "def {name}.inputs : List {} := [{}, {}]\n",
+        "def {name}.inputs : List {} := [{}]\n",
         input.lean(),
-        input.sample(0),
-        input.sample(1)
+        drawn.join(", ")
     );
     let run = if matches!(entry.result, Type::Option(_)) {
         ".run"
@@ -339,12 +312,7 @@ pub(super) fn spec(
     let body = shapes(&body, types) + &body;
     let mut text = format!("namespace {namespace}\n\n");
     text += &samples(&input, numbers);
-    for (helper, definition) in SHARED {
-        if body.contains(&format!("({helper} ")) {
-            text.push_str(definition);
-            text.push('\n');
-        }
-    }
+    text += &needed(&body);
     text += &widths(&body);
     Some(format!("{text}{body}end {namespace}\n"))
 }

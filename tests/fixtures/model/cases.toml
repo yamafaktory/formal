@@ -135,3 +135,59 @@ function = "Window::Moved"
 [[case]]
 file = "pointers/code.go"
 function = "Nearest"
+
+[[case]]
+file = "text/code.go"
+function = "Host"
+
+[[case]]
+file = "text/code.go"
+function = "Upper"
+
+[[case]]
+file = "text/code.go"
+function = "Runes"
+
+[[case]]
+file = "text/code.go"
+function = "Clip"
+
+[[case]]
+file = "text/code.go"
+function = "Digits"
+
+[[case]]
+file = "text/code.rs"
+function = "host"
+
+[[case]]
+file = "text/code.rs"
+function = "masked"
+
+[[case]]
+file = "text/code.rs"
+function = "score"
+
+[[case]]
+file = "text/code.rs"
+function = "middle"
+
+[[case]]
+file = "text/code.rs"
+function = "words"
+
+[[case]]
+file = "text/code.py"
+function = "host"
+
+[[case]]
+file = "text/code.py"
+function = "vowels"
+
+[[case]]
+file = "text/code.py"
+function = "last"
+
+[[case]]
+file = "text/code.py"
+function = "picked"

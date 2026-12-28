@@ -2,7 +2,7 @@ namespace Move
 
 def Int.samples : List Int := [0, 1, -1, 2, 3, 4]
 
-def nonzero (n : Int) : Option Int := if n = 0 then none else some n
+def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
 structure Point where
   x : Int
@@ -37,7 +37,7 @@ def move (input : Point × Color) : Option Point := do
     pure ()
   if ((p == q) || (c != Color.BLUE)) then
     let v'1 ← Point_norm (p, 3)
-    let v'2 ← (nonzero p.x)
+    let v'2 ← (Lang.nonzero p.x)
     return ({ x := v'1, y := (Int.fdiv p.y v'2) } : Point)
   return p
 

@@ -285,6 +285,18 @@ impl<'t> Translator<'_, 't> {
         };
         let name = self.syntax.text(name);
         let held = self.syntax.text(from);
+        if let Some(value) = self.outer(node) {
+            let value = value.to_string();
+            self.read.extend(value.parse::<i128>());
+            return Ok(Value {
+                text: if value.starts_with('-') {
+                    format!("({value})")
+                } else {
+                    value
+                },
+                ty: self.types.number(),
+            });
+        }
         if self
             .syntax
             .form(from)

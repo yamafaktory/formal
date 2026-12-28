@@ -1,0 +1,183 @@
+def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
+
+def Lang.item {α : Type} (xs : List α) (i : Int) : Option α :=
+  if i < 0 then none else xs[i.toNat]?
+
+def Lang.range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i
+
+def Lang.numbered {α : Type} (xs : List α) : List (Int × α) :=
+  xs.zipIdx.map fun (x, i) => (Int.ofNat i, x)
+
+def Lang.within (bits n : Int) : Option Int := if 0 ≤ n ∧ n < bits then some n else none
+
+def Lang.upTo (bits n : Int) : Option Int := if n < 0 then none else some (min bits n)
+
+def Lang.amount (n : Int) : Option Int := if n < 0 then none else some n
+
+def Lang.bothBits : Int → Int → Int
+  | .ofNat a, .ofNat b => .ofNat (a &&& b)
+  | .ofNat a, .negSucc b => .ofNat (a - (a &&& b))
+  | .negSucc a, .ofNat b => .ofNat (b - (a &&& b))
+  | .negSucc a, .negSucc b => .negSucc (a ||| b)
+
+def Lang.eitherBits : Int → Int → Int
+  | .ofNat a, .ofNat b => .ofNat (a ||| b)
+  | .ofNat a, .negSucc b => .negSucc (b - (a &&& b))
+  | .negSucc a, .ofNat b => .negSucc (a - (a &&& b))
+  | .negSucc a, .negSucc b => .negSucc (a &&& b)
+
+def Lang.oneBits : Int → Int → Int
+  | .ofNat a, .ofNat b => .ofNat (a ^^^ b)
+  | .ofNat a, .negSucc b => .negSucc (a ^^^ b)
+  | .negSucc a, .ofNat b => .negSucc (a ^^^ b)
+  | .negSucc a, .negSucc b => .ofNat (a ^^^ b)
+
+def Lang.ascii (text : String) : List Int := text.toList.map fun c => Int.ofNat c.toNat
+
+def Lang.cut {α : Type} (xs : List α) (a b : Int) : Option (List α) :=
+  if 0 ≤ a ∧ a ≤ b ∧ b ≤ Int.ofNat xs.length then some ((xs.take b.toNat).drop a.toNat) else none
+
+def Lang.between {α : Type} (xs : List α) (a b : Int) : List α :=
+  let from_end (n : Int) : Nat := (if n < 0 then n + Int.ofNat xs.length else n).toNat
+  (xs.take (from_end b)).drop (from_end a)
+
+def Lang.size (text : List Char) : Nat := (text.map Char.utf8Size).sum
+
+def Lang.afterBytes : List Char → Int → Option (List Char)
+  | rest, 0 => some rest
+  | [], _ => none
+  | c :: rest, n =>
+    if n < Int.ofNat c.utf8Size then none else afterBytes rest (n - Int.ofNat c.utf8Size)
+
+def Lang.cutText (text : List Char) (a b : Int) : Option (List Char) := do
+  if b < a then none
+  let from_a ← afterBytes text a
+  let from_b ← afterBytes text b
+  some (from_a.take (from_a.length - from_b.length))
+
+def Lang.utf8 (text : List Char) : List Int :=
+  text.flatMap fun c =>
+    let n := c.toNat
+    let last (k : Nat) : Int := Int.ofNat (128 + n / 64 ^ k % 64)
+    if n < 128 then [Int.ofNat n]
+    else if n < 2048 then [Int.ofNat (192 + n / 64), last 0]
+    else if n < 65536 then [Int.ofNat (224 + n / 4096), last 1, last 0]
+    else [Int.ofNat (240 + n / 262144), last 2, last 1, last 0]
+
+def Lang.rune : List Int → Int × Nat
+  | [] => (65533, 1)
+  | a :: rest =>
+    let more (k : Nat) (low high : Int) : Bool :=
+      (rest.take k).length == k && (rest.take k).all (fun b => 128 ≤ b && b < 192) &&
+        rest.head?.any (fun b => low ≤ b && b ≤ high)
+    let next (k : Nat) : Int := (rest.take k).foldl (fun n b => n * 64 + (b - 128)) 0
+    if a < 128 then (a, 1)
+    else if 194 ≤ a && a < 224 && more 1 128 191 then ((a - 192) * 64 + next 1, 2)
+    else if 224 ≤ a && a < 240
+        && more 2 (if a = 224 then 160 else 128) (if a = 237 then 159 else 191) then
+      ((a - 224) * 4096 + next 2, 3)
+    else if 240 ≤ a && a < 245
+        && more 3 (if a = 240 then 144 else 128) (if a = 244 then 143 else 191) then
+      ((a - 240) * 262144 + next 3, 4)
+    else (65533, 1)
+
+def Lang.runesFrom : Nat → Int → List Int → List (Int × Int)
+  | 0, _, _ => []
+  | _, _, [] => []
+  | fuel + 1, at_, text =>
+    let (r, n) := rune text
+    (at_, r) :: runesFrom fuel (at_ + Int.ofNat n) (text.drop n)
+
+def Lang.runes (text : List Int) : List (Int × Int) := runesFrom text.length 0 text
+
+def Lang.runeCount (text : List Int) : Int := Int.ofNat (runes text).length
+
+def Lang.startsWith {α : Type} [BEq α] (xs part : List α) : Bool := part.isPrefixOf xs
+
+def Lang.endsWith {α : Type} [BEq α] (xs part : List α) : Bool := part.isSuffixOf xs
+
+def Lang.seek {α : Type} [BEq α] (part : List α) : List α → Nat → Option Nat
+  | [], n => if part.isEmpty then some n else none
+  | x :: xs, n => if part.isPrefixOf (x :: xs) then some n else seek part xs (n + 1)
+
+def Lang.holds {α : Type} [BEq α] (xs part : List α) : Bool := (seek part xs 0).isSome
+
+def Lang.placeOf {α : Type} [BEq α] (xs part : List α) : Int :=
+  match seek part xs 0 with
+  | some n => Int.ofNat n
+  | none => -1
+
+def Lang.placeOfItem {α : Type} [BEq α] (xs : List α) (x : α) : Int := placeOf xs [x]
+
+def Lang.bytePlace (text part : List Char) : Option Int :=
+  (seek part text 0).map fun n => Int.ofNat (size (text.take n))
+
+def Lang.bytePlaceOf (text : List Char) (c : Char) : Option Int := bytePlace text [c]
+
+def Lang.withoutStart {α : Type} [BEq α] (xs part : List α) : Option (List α) :=
+  if part.isPrefixOf xs then some (xs.drop part.length) else none
+
+def Lang.withoutEnd {α : Type} [BEq α] (xs part : List α) : Option (List α) :=
+  if part.isSuffixOf xs then some (xs.take (xs.length - part.length)) else none
+
+def Lang.trimStart {α : Type} [BEq α] (xs part : List α) : List α := (withoutStart xs part).getD xs
+
+def Lang.trimEnd {α : Type} [BEq α] (xs part : List α) : List α := (withoutEnd xs part).getD xs
+
+def Lang.startsWithItem {α : Type} [BEq α] (xs : List α) (x : α) : Bool := xs.head? == some x
+
+def Lang.endsWithItem {α : Type} [BEq α] (xs : List α) (x : α) : Bool := xs.getLast? == some x
+
+def Lang.space (c : Char) : Bool :=
+  let n := c.toNat
+  (9 ≤ n && n ≤ 13) || (8192 ≤ n && n ≤ 8202) ||
+    [32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288].contains n
+
+def Lang.spaceOrMark (c : Char) : Bool := space c || (28 ≤ c.toNat && c.toNat ≤ 31)
+
+def Lang.dropEnd {α : Type} (test : α → Bool) (xs : List α) : List α :=
+  (xs.reverse.dropWhile test).reverse
+
+def Lang.trim (text : List Char) : List Char := dropEnd space (text.dropWhile space)
+
+def Lang.trimLeft (text : List Char) : List Char := text.dropWhile space
+
+def Lang.trimRight (text : List Char) : List Char := dropEnd space text
+
+def Lang.strip (text : List Char) : List Char := dropEnd spaceOrMark (text.dropWhile spaceOrMark)
+
+def Lang.lstrip (text : List Char) : List Char := text.dropWhile spaceOrMark
+
+def Lang.rstrip (text : List Char) : List Char := dropEnd spaceOrMark text
+
+def Lang.asciiSpace (n : Int) : Bool := [9, 10, 12, 13, 32].contains n
+
+def Lang.digit (n : Int) : Bool := 48 ≤ n && n ≤ 57
+
+def Lang.upper (n : Int) : Bool := 65 ≤ n && n ≤ 90
+
+def Lang.lower (n : Int) : Bool := 97 ≤ n && n ≤ 122
+
+def Lang.letter (n : Int) : Bool := upper n || lower n
+
+def Lang.letterOrDigit (n : Int) : Bool := letter n || digit n
+
+def Lang.hexDigit (n : Int) : Bool := digit n || (65 ≤ n && n ≤ 70) || (97 ≤ n && n ≤ 102)
+
+def Lang.code (c : Char) : Int := Int.ofNat c.toNat
+
+def Lang.width (c : Char) : Int := Int.ofNat c.utf8Size
+
+def Lang.toLower (c : Char) : Char := if upper (code c) then Char.ofNat (c.toNat + 32) else c
+
+def Lang.toUpper (c : Char) : Char := if lower (code c) then Char.ofNat (c.toNat - 32) else c
+
+def Lang.allLower (text : List Char) : List Char := text.map toLower
+
+def Lang.allUpper (text : List Char) : List Char := text.map toUpper
+
+def Lang.onlyCode : List Char → Option Int
+  | [c] => some (code c)
+  | _ => none
+
+def Lang.decimal (n : Int) : List Char := (toString n).toList

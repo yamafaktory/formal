@@ -15,7 +15,7 @@ def given(value):
     match value:
         case {"x": x, "y": y}:
             return code.Point(x, y)
-        case str():
+        case str() if hasattr(code, "Color"):
             return code.Color[value]
         case _:
             return value
@@ -32,7 +32,7 @@ def answer(value):
     function = getattr(code, name)
     try:
         result = function(*map(given, spread(value, function.__code__.co_argcount)))
-    except (ZeroDivisionError, ValueError):
+    except (IndexError, TypeError, ValueError, ZeroDivisionError):
         return None
     if is_dataclass(result):
         return asdict(result)

@@ -20,6 +20,7 @@ const LONGEST: u32 = 1024;
 enum Constant {
     Typed,
     Untyped,
+    Rune,
 }
 
 impl<'t> Translator<'_, 't> {
@@ -31,14 +32,16 @@ impl<'t> Translator<'_, 't> {
         let form = self.syntax.form(node)?;
         match form.kind {
             "number" | "position" => Some(Constant::Untyped),
+            "character" => Some(Constant::Rune),
+            "get" => self.outer(node).map(|_| Constant::Untyped),
             "negate" | "flip" => self.constant(form.part("value")?),
             "binary" if form.part("operator").is_some() => {
                 let left = self.constant(form.part("left")?)?;
                 let right = self.constant(form.part("right")?)?;
-                Some(if left == Constant::Untyped {
-                    right
-                } else {
-                    left
+                Some(match (left, right) {
+                    (Constant::Typed, _) | (_, Constant::Typed) => Constant::Typed,
+                    (Constant::Rune, _) | (_, Constant::Rune) => Constant::Rune,
+                    _ => Constant::Untyped,
                 })
             }
             "name" => {
@@ -61,6 +64,10 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    pub(super) fn is_rune(&self, node: Node<'t>) -> bool {
+        self.constant(node) == Some(Constant::Rune)
+    }
+
     pub(super) fn overflows(&self, node: Node<'t>, form: &Form<'t>) -> &'static str {
         if self.constant(node).is_some() {
             "none"
@@ -71,7 +78,10 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn flip(&mut self, node: Node<'t>, value: &Value) -> Outcome<Value> {
         self.integer(node, value)?;
-        let exact = self.constant(node) == Some(Constant::Untyped);
+        let exact = matches!(
+            self.constant(node),
+            Some(Constant::Untyped | Constant::Rune)
+        );
         let text = if exact || self.language.setting("overflow") == Some("none") {
             format!("(-{} - 1)", value.text)
         } else {
@@ -106,7 +116,7 @@ impl<'t> Translator<'_, 't> {
                 ));
             }
             (_, "none") => {
-                let by = self.bind(&format!("(amount {by})"), right.ty.clone());
+                let by = self.bind(&format!("(Lang.amount {by})"), right.ty.clone());
                 format!("(Int.toNat {})", by.text)
             }
             _ => {
@@ -115,7 +125,7 @@ impl<'t> Translator<'_, 't> {
                     Some("fill") => "upTo",
                     _ => return Err(self.unknown(node)),
                 };
-                let action = format!("({helper} {}.bits {by})", self.width(&left.ty));
+                let action = format!("(Lang.{helper} {}.bits {by})", self.width(&left.ty));
                 format!("(Int.toNat {})", self.bind(&action, right.ty.clone()).text)
             }
         };
@@ -149,10 +159,10 @@ impl<'t> Translator<'_, 't> {
         }
         self.integer(node, left)?;
         let text = match operator {
-            "bits.and" => format!("(bothBits {a} {b})"),
-            "bits.or" => format!("(eitherBits {a} {b})"),
-            "bits.xor" => format!("(oneBits {a} {b})"),
-            "bits.without" => format!("(bothBits {a} (-{b} - 1))"),
+            "bits.and" => format!("(Lang.bothBits {a} {b})"),
+            "bits.or" => format!("(Lang.eitherBits {a} {b})"),
+            "bits.xor" => format!("(Lang.oneBits {a} {b})"),
+            "bits.without" => format!("(Lang.bothBits {a} (-{b} - 1))"),
             _ => return Err(self.unknown(node)),
         };
         Ok(Value { text, ty })

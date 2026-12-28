@@ -1,5 +1,5 @@
 ((source_file) @language
-  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered") (#set! self "Self") (#set! equality "PartialEq")
+  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered") (#set! self "Self") (#set! size "bytes") (#set! position "usize") (#set! "char" "char") (#set! equality "PartialEq")
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
@@ -24,6 +24,7 @@
 (enum_variant name: (_) @variant.name body: (field_declaration_list) @variant.body) @variant
 (enum_variant name: (_) @variant.name body: (ordered_field_declaration_list . type: (_) @variant.item ("," . type: (_) @variant.item)*)) @variant
 (type_item (visibility_modifier)? @_seen !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
+((type_identifier) @type (#eq? @type "String") (#set! is "text"))
 (type_identifier) @name
 (const_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
 
@@ -45,6 +46,8 @@
 (unit_expression) @skip
 (if_expression condition: (_) @if.condition consequence: (_) @if.then alternative: (else_clause (_) @if.else)? ) @if
 (return_expression (_)? @return.value) @return
+((for_expression pattern: (tuple_pattern . [(identifier) "_"] @each.index . [(identifier) "_"] @each.name .)
+  value: (call_expression function: (field_expression value: (_) @each.value field: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) body: (_) @each.body) @each (#eq? @_name "enumerate"))
 (for_expression pattern: (identifier) @each.name value: (_) @each.value body: (_) @each.body) @each
 (for_expression pattern: (reference_pattern "&" @_seen (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
 (range_expression . (_) @range.from . ".." @_seen . (_) @range.to .) @range
@@ -60,6 +63,10 @@
 (unary_expression "!" @_seen . (_) @not.value) @not
 (binary_expression left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
 (type_cast_expression value: (_) @cast.value "as" @_seen type: (_) @cast.type) @cast
+(index_expression . (_) @slice.value . (range_expression . (_) @slice.from ".." @_seen . (_) @slice.to .) .) @slice
+(index_expression . (_) @slice.value . (range_expression . (_) @slice.from . ".." @_seen .) .) @slice
+(index_expression . (_) @slice.value . (range_expression . ".." @_seen . (_) @slice.to .) .) @slice
+(index_expression . (_) @slice.value . (range_expression . ".." @_seen .) .) @slice
 (index_expression . (_) @item.value . (_) @item.at .) @item
 ((identifier) @none (#eq? @none "None"))
 (identifier) @name
@@ -68,6 +75,10 @@
 (boolean_literal "true") @true
 (boolean_literal "false") @false
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @some.value .)) @some (#eq? @_name "Some"))
+((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
+((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
+((call_expression function: (field_expression value: (field_expression) @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
+((call_expression function: (field_expression value: (field_expression) @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
 (call_expression function: (identifier) @call.name arguments: (_) @call.arguments) @call
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MAX") (#set! is "high"))
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MIN") (#set! is "low"))
@@ -121,3 +132,11 @@
 (field_pattern name: (field_identifier) @entry.name pattern: [(_) "_"] @entry.value) @entry
 (tuple_struct_pattern type: (_) @shape.type . "(" . [(_) "_"] @shape.item ("," . [(_) "_"] @shape.item)*) @shape
 (remaining_field_pattern ".." @_seen) @rest
+
+((primitive_type) @type (#eq? @type "str") (#set! is "text"))
+((primitive_type) @type (#eq? @type "char") (#set! is "char"))
+(string_literal (_)* @_seen) @text
+(raw_string_literal (_)* @_seen) @text
+(char_literal) @character
+(array_expression . "[" . (_)? @list.item ("," . (_) @list.item)* !length) @list
+(array_expression (_) @list.item ";" @_seen length: (_) @list.times) @list

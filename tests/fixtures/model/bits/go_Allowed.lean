@@ -2,21 +2,21 @@ namespace Allowed
 
 def Int.samples : List Int := [0, 1, -1, 2, 255, -128, 127, 3, 70, 69, 71, 68, 67, 65, 64, 66, 4, 5]
 
-def upTo (bits n : Int) : Option Int := if n < 0 then none else some (min bits n)
+def Lang.upTo (bits n : Int) : Option Int := if n < 0 then none else some (min bits n)
 
-def bothBits : Int → Int → Int
+def Lang.bothBits : Int → Int → Int
   | .ofNat a, .ofNat b => .ofNat (a &&& b)
   | .ofNat a, .negSucc b => .ofNat (a - (a &&& b))
   | .negSucc a, .ofNat b => .ofNat (b - (a &&& b))
   | .negSucc a, .negSucc b => .negSucc (a ||| b)
 
-def eitherBits : Int → Int → Int
+def Lang.eitherBits : Int → Int → Int
   | .ofNat a, .ofNat b => .ofNat (a ||| b)
   | .ofNat a, .negSucc b => .negSucc (b - (a &&& b))
   | .negSucc a, .ofNat b => .negSucc (a - (a &&& b))
   | .negSucc a, .negSucc b => .negSucc (a &&& b)
 
-def oneBits : Int → Int → Int
+def Lang.oneBits : Int → Int → Int
   | .ofNat a, .ofNat b => .ofNat (a ^^^ b)
   | .ofNat a, .negSucc b => .negSucc (a ^^^ b)
   | .negSucc a, .ofNat b => .negSucc (a ^^^ b)
@@ -40,16 +40,16 @@ def u8.flip (n : Int) : Int := 255 - n
 def Allowed (input : Int × Int) : Option Int := do
   let mut mode : Int := input.1
   let level : Int := input.2
-  if ((decide (level > (1 - 1))) && ((bothBits mode (1 * 2 ^ 2)) == 0)) then
+  if ((decide (level > (1 - 1))) && ((Lang.bothBits mode (1 * 2 ^ 2)) == 0)) then
     let v'2 : Int := (((Int.tdiv (1 * 2 ^ 70) 2) - (1 * 2 ^ 68)) >>> 65)
-    let v'1 ← (upTo isize.bits mode)
+    let v'1 ← (Lang.upTo isize.bits mode)
     return (isize.wrap (v'2 + (isize.wrap (1 * 2 ^ (Int.toNat v'1)))))
-  if ((level == (4 - 1)) || ((bothBits mode (-(eitherBits (eitherBits (1 * 2 ^ 0) (1 * 2 ^ 1)) (1 * 2 ^ 2)) - 1)) != 0)) then
-    return (bothBits (isize.flip (isize.wrap mode)) 31)
-  mode := (oneBits mode (1 * 2 ^ 1))
+  if ((level == (4 - 1)) || ((Lang.bothBits mode (-(Lang.eitherBits (Lang.eitherBits (1 * 2 ^ 0) (1 * 2 ^ 1)) (1 * 2 ^ 2)) - 1)) != 0)) then
+    return (Lang.bothBits (isize.flip (isize.wrap mode)) 31)
+  mode := (Lang.oneBits mode (1 * 2 ^ 1))
   mode := (u8.wrap (mode * 2 ^ 3))
-  mode := (bothBits mode (-((1 * 2 ^ 0) * 2 ^ 4) - 1))
-  return (isize.wrap ((isize.wrap (eitherBits (u8.flip mode) 1)) + (isize.wrap (2 - 1))))
+  mode := (Lang.bothBits mode (-((1 * 2 ^ 0) * 2 ^ 4) - 1))
+  return (isize.wrap ((isize.wrap (Lang.eitherBits (u8.flip mode) 1)) + (isize.wrap (2 - 1))))
 
 def Allowed.valid (input : Int × Int) : Bool := (u8 input.1).isSome && (i8 input.2).isSome
 

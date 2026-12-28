@@ -12,6 +12,7 @@ use tree_sitter::Parser;
 
 mod bits;
 mod functions;
+mod helpers;
 mod language;
 mod lean;
 mod names;
@@ -19,6 +20,7 @@ mod patterns;
 mod shapes;
 mod statements;
 mod syntax;
+mod text;
 mod translate;
 mod types;
 mod values;

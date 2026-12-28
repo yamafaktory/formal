@@ -417,3 +417,126 @@ fn what_a_pointer_hides_is_refused() {
         assert!(refusal.what.contains(why), "{name}: {}", refusal.what);
     }
 }
+
+#[test]
+fn a_text_that_formal_cannot_read_exactly_is_refused() {
+    let refused = [
+        (
+            "a.go",
+            "package p\nfunc f(xs []int) int {\n\tx := 0\n\tfor _, x = range xs {\n\t}\n\treturn x\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(xs []int) int {\n\ti := 0\n\tfor i = range xs {\n\t}\n\treturn i\n}\n",
+        ),
+        (
+            "a.go",
+            "package p\nimport s \"strings\"\nfunc f(a string) bool { return s.HasPrefix(a, \"x\") }\n",
+        ),
+        (
+            "a.go",
+            "package p\nimport \"example.com/strings\"\nfunc f(a string) bool { return strings.HasPrefix(a, \"x\") }\n",
+        ),
+        (
+            "a.go",
+            "package p\nimport \"strings\"\ntype T struct { A int }\nfunc f(a string, strings T) bool { return strings.HasPrefix(a, \"x\") }\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(xs []int) []int { return xs[:2] }\n",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f(s string) string { return string(len(s)) }\n",
+        ),
+        (
+            "a.go",
+            "package p\ntype string int\nfunc f(s string) string { return s }\n",
+        ),
+        (
+            "a.go",
+            "package p\nimport \"strings\"\nfunc f(s string) string { return strings.ToLower(s) }\n",
+        ),
+        ("a.py", "def f(s: str) -> str:\n    return s[::2]\n"),
+        ("a.py", "def f(s: str) -> str:\n    return s[1:3:2]\n"),
+        ("a.py", "def f(s: str) -> str:\n    return f'{s}'\n"),
+        (
+            "a.py",
+            "def f(s: str) -> str:\n    return s + '\\N{DASH}'\n",
+        ),
+        ("a.py", "def f(s: str) -> str:\n    return s + '\\d'\n"),
+        ("a.py", "def f(s: str) -> str:\n    return s + '\\ud800'\n"),
+        ("a.py", "def f(s: str) -> str:\n    return s.strip('x')\n"),
+        ("a.py", "def f(s: str) -> str:\n    return s.lower()\n"),
+        (
+            "a.py",
+            "def ord(s): return 1\ndef f(s: str) -> int:\n    return ord(s)\n",
+        ),
+        (
+            "a.py",
+            "enumerate = 3\ndef f(s: str) -> int:\n    for i, c in enumerate(s):\n        return i\n    return 0\n",
+        ),
+        ("a.py", "def f(s: str, n: int) -> str:\n    return s * n\n"),
+        ("a.rs", "fn f(s: &str) -> &str { &s[1..=2] }"),
+        ("a.rs", "fn f(s: &str) -> usize { b\"ab\".len() }"),
+        (
+            "a.rs",
+            "struct String { x: i64 }\nfn f(s: String) -> i64 { 1 }",
+        ),
+        (
+            "a.rs",
+            "fn f(v: &mut Vec<i64>) -> usize { v.push(1); v.len() }",
+        ),
+        ("a.rs", "fn f(s: &str) -> String { s.to_uppercase() }"),
+        (
+            "a.rs",
+            "struct S { n: i64 }\nimpl S { fn push(self, x: i64) -> i64 { x } }\nfn f(s: S) -> i64 { s.push(1); s.n }",
+        ),
+    ];
+    let accepted: Vec<&str> = refused
+        .into_iter()
+        .filter(|(file, source)| model(file, source, "f", None).is_ok())
+        .map(|(_, source)| source)
+        .collect();
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+#[test]
+fn the_escapes_of_a_text_keep_their_meaning() {
+    for (file, source, text) in [
+        (
+            "a.rs",
+            "fn f() -> String { String::from(\"a\\\n   b\\0\\u{1F600}\") }",
+            "\"ab\\u0000😀\".toList",
+        ),
+        (
+            "a.rs",
+            "fn f() -> String { String::from(r#\"a\\n\"b\"#) }",
+            "\"a\\\\n\\\"b\".toList",
+        ),
+        (
+            "a.py",
+            "def f() -> str:\n    return '\\101\\x41\\u0041' '''B'''\n",
+            "\"AAAB\".toList",
+        ),
+        (
+            "a.py",
+            "def f() -> str:\n    return ''\n",
+            "([] : List Char)",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f() string { return \"\\101\\x41\\377\" }\n",
+            "([65, 65, 255] : List Int)",
+        ),
+        (
+            "a.go",
+            "package p\nfunc f() string { return `a\\n` }\n",
+            "(Lang.ascii \"a\\\\n\")",
+        ),
+    ] {
+        let written =
+            model(file, source, "f", None).unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(text), "{source}\n{written}");
+    }
+}

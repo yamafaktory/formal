@@ -2,7 +2,7 @@ namespace Fib
 
 def Int.samples : List Int := [0, 1, -1, 2, 5, 4, 6]
 
-def range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i
+def Lang.range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i
 
 /-- code: code.py fib -/
 def fib (input : Int) : Option Int := do
@@ -10,7 +10,7 @@ def fib (input : Int) : Option Int := do
   let v'1 : (Int × Int) := (0, 1)
   let mut a : Int := v'1.1
   let mut b : Int := v'1.2
-  for v'2 in (range 0 5) do
+  for v'2 in (Lang.range 0 5) do
     let i : Int := v'2
     let v'3 : (Int × Int) := (b, (a + b))
     a := v'3.1

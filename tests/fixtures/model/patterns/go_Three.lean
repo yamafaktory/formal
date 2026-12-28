@@ -2,7 +2,7 @@ namespace Three
 
 def Int.samples : List Int := [0, 1, -1, 2, -128, 127, 5, 4, 6, 7, 8, 3]
 
-def nonzero (n : Int) : Option Int := if n = 0 then none else some n
+def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
 def i8 (n : Int) : Option Int := if (-128) ≤ n ∧ n ≤ 127 then some n else none
 
@@ -16,7 +16,7 @@ def Three (input : Int × Int) : Option (Int × Int × Bool) := do
   let mut a : Int := v'1.1
   let mut b : Int := v'1.2.1
   let mut c : Bool := v'1.2.2
-  let v'2 ← (nonzero m)
+  let v'2 ← (Lang.nonzero m)
   let v'3 : Int := (i8.wrap (Int.tdiv n v'2))
   if ((v'3 == 0) || (v'3 == 5) || (v'3 == 7)) then
     c := false

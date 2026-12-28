@@ -2,7 +2,7 @@ namespace Swap
 
 def Int.samples : List Int := [0, 1, -1, 2, -9223372036854775808, 9223372036854775807, 3, 4, 5, 6]
 
-def range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i
+def Lang.range (a b : Int) : List Int := (List.range (b - a).toNat).map fun i => a + Int.ofNat i
 
 def isize (n : Int) : Option Int := if (-9223372036854775808) ≤ n ∧ n ≤ 9223372036854775807 then some n else none
 
@@ -51,7 +51,7 @@ def Swap (input : Int × Int) : Option Int := do
   let n'4 : Int := b
   if ((decide (n'4 > 1)) && ok) then
     return (isize.wrap (n'4 - a))
-  for v'5 in (range 0 3) do
+  for v'5 in (Lang.range 0 3) do
     let mut i : Int := v'5
     if (i == 1) then
       continue
