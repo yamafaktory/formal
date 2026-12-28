@@ -1004,3 +1004,27 @@ fn a_change_that_the_caller_sees_is_given_back() {
     .collect();
     assert!(accepted.is_empty(), "{accepted:#?}");
 }
+
+#[test]
+fn a_rust_lifetime_or_a_harmless_attribute_changes_no_model() {
+    let plain = "struct P { x: i64, s: &str }\nimpl P { fn n(&self, k: &i64) -> i64 { self.x + *k } }\nenum E { A, B }\nfn f(p: &P, e: E) -> i64 { match e { E::A => p.n(&1), E::B => 2 } }";
+    let full = "#[must_use = \"it, too\"]\n#[cfg_attr(not(docsrs), repr(C), doc(alias = \"q\"))]\nstruct P<'a> { #[serde(default)] x: i64, s: &'a str }\nimpl<'a> P<'a> { #[inline] fn n<'b>(&'b self, k: &'b i64) -> i64 where 'a: 'b { self.x + *k } }\nenum E { #[default] A, #[doc(hidden)] B }\nfn f(p: &P<'_>, e: E) -> i64 { #[allow(unused)] match e { E::A => p.n(&1), E::B => 2 } }";
+    let model =
+        |text: &str| model("a.rs", text, "f", None).unwrap_or_else(|why| panic!("{text}: {why}"));
+    assert_eq!(model(full), model(plain));
+}
+
+#[test]
+fn an_attribute_that_can_change_the_code_is_refused() {
+    for text in [
+        "#[cfg_attr(unix, path = \"b.rs\")]\nfn f(n: i64) -> i64 { n }",
+        "#[cfg_attr(unix, cfg(test))]\nfn f(n: i64) -> i64 { n }",
+        "#[cfg(unix)]\nfn f(n: i64) -> i64 { n }",
+        "struct P { #[cfg(unix)] x: i64, y: i64 }\nfn f(p: P) -> i64 { p.y }",
+        "fn f(n: i64) -> i64 { #[cfg(unix)] return 3; n }",
+        "fn f(n: i64) -> i64 { match n { #[cfg(unix)] 3 => 1, _ => 2 } }",
+        "#[instrument]\nfn f(n: i64) -> i64 { n }",
+    ] {
+        assert!(model("a.rs", text, "f", None).is_err(), "{text}");
+    }
+}

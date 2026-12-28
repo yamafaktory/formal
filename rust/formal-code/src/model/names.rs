@@ -15,13 +15,7 @@ impl<'t> Syntax<'t> {
         }
         for node in self.beside(own) {
             let text = self.text(node);
-            let word = text
-                .trim_start_matches(|letter: char| !letter.is_alphanumeric())
-                .trim_end_matches(']');
-            let harmless = &self.language.around[node.kind()];
-            let known =
-                |held: &String| *held == word || held.ends_with('(') && word.starts_with(held);
-            if !harmless.iter().any(known) {
+            if !self.language.harmless(node.kind(), text) {
                 return Some(format!("`{text}` can change what `{name}` means"));
             }
         }

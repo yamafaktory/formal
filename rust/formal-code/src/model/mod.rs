@@ -11,6 +11,7 @@ use std::{
 use tree_sitter::Parser;
 
 mod bits;
+mod erased;
 mod faults;
 mod functions;
 mod helpers;
@@ -31,6 +32,7 @@ mod translate;
 mod types;
 mod values;
 
+use erased::erased;
 use language::{
     FILES,
     load,
@@ -171,11 +173,14 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
         whole += text;
     }
     let mut parser = Parser::new();
-    let tree = parser
-        .set_language(&(grammar.language)())
-        .ok()
-        .and_then(|()| parser.parse(&whole, None))
-        .ok_or_else(|| refuse(format!("formal could not parse {file}")))?;
+    let failed = || refuse(format!("formal could not parse {file}"));
+    let ready = parser.set_language(&(grammar.language)());
+    ready.map_err(|_| failed())?;
+    let mut tree = parser.parse(&whole, None).ok_or_else(failed)?;
+    if let Some(text) = erased(&tree, language, &whole) {
+        whole = text;
+        tree = parser.parse(&whole, None).ok_or_else(failed)?;
+    }
     let modules = match loaded.language.modules {
         Some(_) => {
             let root = |part: &Part| match part.module.as_slice() {

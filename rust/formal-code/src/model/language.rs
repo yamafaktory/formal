@@ -55,6 +55,12 @@ pub(super) struct Language {
     #[serde(default)]
     pub(super) standard: Vec<String>,
     #[serde(default)]
+    pub(super) quiet: Vec<String>,
+    #[serde(default)]
+    pub(super) erased: Vec<String>,
+    #[serde(default)]
+    pub(super) hollow: Vec<String>,
+    #[serde(default)]
     pub(super) functions: Vec<String>,
     #[serde(default)]
     pub(super) reads: Vec<String>,
@@ -83,6 +89,27 @@ impl Language {
             .iter()
             .find(|(_, kinds)| kinds.iter().any(|held| held == kind))
             .map(|(why, _)| why.as_str())
+    }
+
+    pub(super) fn harmless(&self, kind: &str, text: &str) -> bool {
+        let text = text.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+        let word = text.strip_suffix(']').unwrap_or(text).trim_end();
+        let Some(held) = self.around.get(kind) else {
+            return false;
+        };
+        if let Some(inner) = word.strip_prefix("cfg_attr(") {
+            let inner = inner.strip_suffix(')').unwrap_or(inner);
+            let mut depth = 0;
+            let parts = inner.split(|letter| {
+                depth += i32::from(letter == '(') - i32::from(letter == ')');
+                letter == ',' && depth == 0
+            });
+            let mut parts = parts.map(str::trim).filter(|part| !part.is_empty()).skip(1);
+            return parts.all(|part| self.harmless(kind, part));
+        }
+        held.iter().any(|held| {
+            *held == word || held.ends_with(['(', '=']) && word.starts_with(held.as_str())
+        })
     }
 
     pub(super) fn declared(

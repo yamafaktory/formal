@@ -5,6 +5,9 @@ words = ["_", "use", "mod", "break", "const", "continue", "else", "false", "fn",
 outside = ["attribute", "attribute_item", "block_comment", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use_as_clause", "use_list", "use_wildcard", "visibility_modifier"]
 later = ["associated_type", "bounded_type", "bracketed_type", "closure_expression", "closure_parameters", "const_block", "const_parameter", "crate", "declaration_list", "default", "enum_variant_list", "escape_sequence", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_function", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "label", "lifetime_parameter", "move", "never_type", "qualified_type", "ref", "removed_trait_bound", "slice_pattern", "static_item", "string_content", "super", "trait_bounds", "trait_item", "try", "try_block", "type_binding", "type_parameter", "use_bounds", "where", "where_clause", "where_predicate"]
 
+quiet = ["attribute_item"]
+erased = ["lifetime", "lifetime_parameter", "use_bounds"]
+hollow = ["type_parameters", "type_arguments", "for_lifetimes", "where_predicate", "where_clause", "trait_bounds"]
 standard = ["std", "core", "alloc"]
 
 [modules]
@@ -14,7 +17,7 @@ roots = ["lib", "main"]
 index = "mod"
 
 [around]
-attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "derive(", "doc(", "expect(", "forbid(", "inline", "inline(", "must_use", "must_use(", "no_mangle", "non_exhaustive", "repr(", "rustfmt::skip", "serde(", "track_caller", "warn("]
+attribute_item = ["allow(", "cold", "deny(", "deprecated", "deprecated(", "derive(", "doc(", "expect(", "forbid(", "inline", "inline(", "must_use", "must_use(", "must_use =", "deprecated =", "doc =", "doc_cfg(", "default", "no_mangle", "non_exhaustive", "repr(", "rustfmt::skip", "serde(", "track_caller", "warn("]
 
 [declared]
 "Cargo.toml" = '(?m)^\s*edition\s*=\s*"(\d{4})"'
