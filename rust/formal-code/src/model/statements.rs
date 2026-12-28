@@ -96,7 +96,7 @@ impl<'s, 't> Translator<'s, 't> {
                     }
                 };
                 self.same(node, &value.ty, &result)?;
-                self.line(format!("return {}", value.text));
+                self.answer(node, &value.text)?;
                 Ok(Some(never()))
             }
             "stop" => {
@@ -138,9 +138,26 @@ impl<'s, 't> Translator<'s, 't> {
         match (form.part("name"), form.part("pattern")) {
             (Some(name), None) => {
                 self.introduce(self.syntax.text(name), &value);
+                if form.part("changes").is_some() {
+                    if form.part("value").is_some_and(|value| self.aliases(value)) {
+                        return Err(self.unknown(node));
+                    }
+                    self.loosen(self.syntax.text(name));
+                }
                 Ok(())
             }
-            (None, Some(pattern)) => self.unpack(node, pattern, value, form.part("else")),
+            (None, Some(pattern)) => {
+                let names = self.mutable(pattern);
+                if !names.is_empty() && form.part("value").is_some_and(|value| self.aliases(value))
+                {
+                    return Err(self.unknown(node));
+                }
+                self.unpack(node, pattern, value, form.part("else"))?;
+                for name in names {
+                    self.loosen(name);
+                }
+                Ok(())
+            }
             _ => Err(self.unknown(node)),
         }
     }
@@ -167,7 +184,15 @@ impl<'s, 't> Translator<'s, 't> {
             name,
             ty: value.ty.clone(),
             text,
+            fixed: self.checked(),
         });
+    }
+
+    pub(super) fn loosen(&mut self, name: &str) {
+        let mut held = self.frame.scope.iter_mut().rev();
+        if let Some(held) = held.find(|held| held.name == name) {
+            held.fixed = false;
+        }
     }
 
     fn assign(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
@@ -178,6 +203,7 @@ impl<'s, 't> Translator<'s, 't> {
         }
         if let Some(place) = form.part("place") {
             let place = self.place(place)?;
+            self.changeable(node, place.name)?;
             let value = self.coerced(value, &place.value.ty);
             self.same(node, &value.ty, &place.value.ty)?;
             if place.in_list() {
@@ -215,6 +241,7 @@ impl<'s, 't> Translator<'s, 't> {
             self.introduce(name, value);
             return Ok(());
         }
+        self.changeable(node, name)?;
         let held = self.variable(node, name)?;
         let value = self.coerced(value.clone(), &held.ty);
         self.same(node, &value.ty, &held.ty)?;
@@ -225,6 +252,7 @@ impl<'s, 't> Translator<'s, 't> {
     fn update(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
         let place = form.part("name").or(form.part("place"));
         let place = self.place(place.ok_or_else(|| self.unknown(node))?)?;
+        self.changeable(node, place.name)?;
         let left = place.value.clone();
         let list = matches!(self.types.head(&left.ty), Type::List(_));
         if list && place.in_list() && self.language.setting("lists").is_some() {

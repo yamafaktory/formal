@@ -1,5 +1,7 @@
 //! How formal translates an expression: numbers, operators, casts and calls.
 
+use std::rc::Rc;
+
 use tree_sitter::Node;
 
 use super::{
@@ -129,9 +131,9 @@ impl<'t> Translator<'_, 't> {
                 self.same(node, &result, &Type::Option(Box::new(other)))?;
                 let value = self.fixed(&value);
                 self.line(format!("if (Option.isNone {}) then", value.text));
-                self.frame
-                    .lines
-                    .push((self.frame.depth + 1, "return none".to_string()));
+                self.frame.depth += 1;
+                self.answer(node, "none")?;
+                self.frame.depth -= 1;
                 Ok(Value {
                     text: format!("(Option.getD {} default)", value.text),
                     ty: item,
@@ -738,6 +740,7 @@ impl<'t> Translator<'_, 't> {
         if let Some(value) = self.called(node, form, name, &arguments)? {
             return Ok(value);
         }
+        let lent = self.inner_arguments(node, &mut arguments)?;
         let mut own = None;
         let module = self.in_module(form, name);
         let owner = if module.is_some() {
@@ -787,19 +790,21 @@ impl<'t> Translator<'_, 't> {
         }
         let lean = self.whole(*function, name).replace('.', "_");
         self.settled_home(*function, &format!("{lean} "))?;
-        if !self.done.iter().any(|(held, _, _)| *held == lean) {
+        if !self.done.iter().any(|held| held.name == lean) {
             self.function(name, *function)?;
         }
-        let Some((_, parameters, result)) =
-            self.done.iter().find(|(held, _, _)| *held == lean).cloned()
-        else {
-            return Err(self.unknown(node));
-        };
+        let done = self.done.iter().find(|held| held.name == lean);
+        let done = Rc::clone(done.ok_or_else(|| self.unknown(node))?);
+        let parameters = &done.parameters;
+        let given = |at: &usize| arguments.get(*at).copied();
+        let wanted: Vec<Node<'t>> = done.lent.iter().filter_map(given).collect();
+        if let Some(extra) = lent.iter().find(|node| !wanted.contains(node)) {
+            return Err(self.unknown(*extra));
+        }
         if parameters.len() != values.len() {
             return Err(self.unknown(node));
         }
-        let longer = self.longer.iter().find(|(held, _)| *held == lean);
-        for at in longer.map_or_else(Vec::new, |(_, longer)| longer.clone()) {
+        for at in done.longer.clone() {
             let list = at.checked_sub(skipped).and_then(|at| arguments.get(at));
             let list = *list.ok_or_else(|| self.unknown(node))?;
             self.extendable(node, list)?;
@@ -811,16 +816,15 @@ impl<'t> Translator<'_, 't> {
         }
         let values: Vec<Value> = values
             .into_iter()
-            .zip(&parameters)
+            .zip(parameters)
             .map(|(value, ty)| self.coerced(value, ty))
             .collect();
-        for (value, ty) in values.iter().zip(&parameters) {
+        for (value, ty) in values.iter().zip(parameters) {
             self.same(node, &value.ty, ty)?;
         }
         let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
-        Ok(self.bind(
-            &format!("{} ({})", escaped(&lean), texts.join(", ")),
-            result,
-        ))
+        let action = format!("{} ({})", escaped(&lean), texts.join(", "));
+        let answer = self.bind(&action, done.gives());
+        self.give_back(node, &done, &arguments, &answer)
     }
 }

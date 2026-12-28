@@ -243,3 +243,15 @@ function = "placed"
 [[case]]
 file = "lists/code.rs"
 function = "placed"
+
+[[case]]
+file = "changes/code.rs"
+function = "Meter::twice"
+
+[[case]]
+file = "changes/code.rs"
+function = "Meter::settle"
+
+[[case]]
+file = "changes/code.rs"
+function = "drain"

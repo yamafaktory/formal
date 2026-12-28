@@ -338,7 +338,6 @@ fn a_structure_is_translated_exactly_or_refused() {
         ("a.py", "class C(Enum):\n    A = 1\n    B = 1\ndef f(c: C) -> bool:\n    return c == C.B\n".to_string()),
         ("a.py", "class C(IntEnum):\n    A = 1\ndef f(c: C) -> bool:\n    return c == C.A\n".to_string()),
         ("a.rs", "struct P { x: i64 }\nfn f(p: P, q: P) -> bool { p == q }".to_string()),
-        ("a.rs", "struct P { x: i64 }\nimpl P { fn up(&mut self) -> i64 { self.x += 1; self.x } }\nfn f(p: P) -> i64 { let mut p = p; p.up() }".to_string()),
         ("a.rs", "struct P<T> { x: T }\nfn f(p: P<i64>) -> i64 { p.x }".to_string()),
         ("a.rs", "union P { x: i64 }\nfn f(p: P) -> i64 { p.x }".to_string()),
         ("a.rs", "struct P { x: i64 }\nimpl A for P { fn n(&self) -> i64 { 1 } }\nimpl B for P { fn n(&self) -> i64 { 2 } }\nfn f(p: P) -> i64 { p.n() }".to_string()),
@@ -516,10 +515,6 @@ fn a_text_that_formal_cannot_read_exactly_is_refused() {
         (
             "a.rs",
             "struct String { x: i64 }\nfn f(s: String) -> i64 { 1 }",
-        ),
-        (
-            "a.rs",
-            "fn f(v: &mut Vec<i64>) -> usize { v.push(1); v.len() }",
         ),
         ("a.rs", "fn f(s: &str) -> String { s.to_uppercase() }"),
         (
@@ -765,7 +760,6 @@ fn a_list_whose_size_or_type_formal_cannot_read_is_refused() {
             "a.go",
             "package p\nfunc f(n int) int {\n\txs := []int{n}\n\treturn cap(xs)\n}\n",
         ),
-        ("a.rs", "fn f(v: &mut Vec<i64>) -> i64 { v[0] = 1; v[0] }"),
     ] {
         assert!(model(file, source, "f", None).is_err(), "{source}");
     }
@@ -945,4 +939,68 @@ fn a_rust_name_is_the_one_that_its_module_imports() {
         let written = in_crate(&own(text), "f");
         assert!(written.is_err(), "{text}\n{written:?}");
     }
+}
+
+#[test]
+fn a_change_that_the_caller_sees_is_given_back() {
+    let head = "struct P { x: i64, l: Vec<i64> }\nimpl P {\n    fn up(&mut self) -> i64 { self.x += 1; self.x }\n    fn put(&mut self, n: i64) { self.l.push(n) }\n}\nfn set(n: &mut i64) { *n = 7; }\nfn peek(n: &i64) -> i64 { *n }\n";
+    for (source, wanted) in [
+        (
+            "fn f(n: &mut i64) -> bool { *n += 1; *n > 3 }",
+            "Option (Bool × Int)",
+        ),
+        (
+            "fn f(n: &mut i64) { if *n > 3 { return; } *n = 0; }",
+            "Option Int",
+        ),
+        (
+            "fn f(p: &mut P) -> i64 { p.up() + p.up() }",
+            "Option (Int × P)",
+        ),
+        (
+            "fn f(mut p: P) -> P { p.put(4); set(&mut p.x); p }",
+            "Option P",
+        ),
+        (
+            "fn f(v: Vec<P>) -> i64 { let mut v = v; v[1].up() }",
+            "List.set",
+        ),
+        (
+            "fn f(p: &mut P) -> Option<i64> { let n = p.l.first()?; p.x = *n; Some(3) }",
+            "return (none, p)",
+        ),
+        ("fn f(n: &mut i64) { set(n); }", "n := v'"),
+        (
+            "fn f(p: &mut P) { let (mut a, b) = (p.x, 3); a += b; p.x = a; }",
+            "Option P",
+        ),
+        (
+            "fn f(n: &mut i64) -> i64 { let mut old = *n; set(n); old += *n; old }",
+            "Option (Int × Int)",
+        ),
+    ] {
+        let written = model("a.rs", &format!("{head}{source}"), "f", None);
+        let written = written.unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+    let accepted: Vec<&str> = [
+        "fn f(p: &mut P) -> i64 { let q = p; q.x = 1; q.x }",
+        "fn f(n: &mut i64) -> i64 { let m = n; *m = 1; 2 }",
+        "fn f(n: &mut i64, k: &mut i64) { let mut m = n; if *k > 1 { m = k; } *m = 1; }",
+        "fn f(p: &mut P) { let n = &mut p.x; *n = 1; }",
+        "fn f(mut p: P) -> P { let n = &mut p.x; *n = 1; p }",
+        "fn f(p: &mut P) { for n in p.l.iter_mut() { *n = 1; } }",
+        "fn f(p: &mut Option<i64>) { if let Some(n) = p { *n = 1; } }",
+        "fn f(p: &mut Option<i64>) { match p { Some(n) => { *n = 1; } None => {} } }",
+        "fn f(p: &mut P) -> &mut i64 { &mut p.x }",
+        "fn f(p: P) -> i64 { let mut q = Some(p); if let Some(r) = &mut q { r.x = 1; } 3 }",
+        "fn f(n: &mut i64, c: bool) { let mut m = if c { n } else { n }; *m = 1; }",
+        "fn f(v: Vec<P>) -> i64 { let mut v = v; for p in &mut v { p.x = 1; } v[0].x }",
+        "fn f(p: &mut P) { g(&mut p.l); }\nfn g(v: &mut [i64]) { v.swap(0, 1); }",
+        "fn f(p: &mut P) { set(id(&mut p.x)); }\nfn id(n: &mut i64) -> &mut i64 { n }",
+    ]
+    .into_iter()
+    .filter(|source| model("a.rs", &format!("{head}{source}"), "f", None).is_ok())
+    .collect();
+    assert!(accepted.is_empty(), "{accepted:#?}");
 }

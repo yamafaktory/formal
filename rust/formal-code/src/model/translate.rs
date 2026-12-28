@@ -1,6 +1,9 @@
 //! The translation of the forms of a function into the lines of a Lean `do` block.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    rc::Rc,
+};
 
 use tree_sitter::Node;
 
@@ -10,6 +13,7 @@ use super::{
         Definition,
         spec,
     },
+    lent::Done,
     lists::Owed,
     modules::Module,
     syntax::{
@@ -49,6 +53,7 @@ pub(super) struct Frame<'t> {
     pub(super) changed: Vec<&'t str>,
     pub(super) results: Vec<&'t str>,
     pub(super) owed: Vec<Owed<'t>>,
+    pub(super) lent: Vec<&'t str>,
 }
 
 pub(super) struct Translator<'s, 't> {
@@ -61,10 +66,9 @@ pub(super) struct Translator<'s, 't> {
     pub(super) position: Option<i128>,
     pub(super) open: Vec<String>,
     pub(super) shapes: Vec<(String, Type)>,
-    pub(super) done: Vec<(String, Vec<Type>, Type)>,
+    pub(super) done: Vec<Rc<Done>>,
     pub(super) from: Module,
     pub(super) homes: HashMap<String, usize>,
-    pub(super) longer: Vec<(String, Vec<usize>)>,
     pub(super) extending: Vec<(usize, Node<'t>)>,
     pub(super) new: Vec<usize>,
     pub(super) read: Vec<i128>,
@@ -77,6 +81,7 @@ pub(super) struct Held<'t> {
     pub(super) name: &'t str,
     pub(super) ty: Type,
     pub(super) text: String,
+    pub(super) fixed: bool,
 }
 
 pub(super) type Way<'a, 's, 't> =
@@ -96,6 +101,7 @@ impl<'t> Frame<'t> {
             changed: Vec::new(),
             results: Vec::new(),
             owed: Vec::new(),
+            lent: Vec::new(),
         }
     }
 }
@@ -120,7 +126,6 @@ impl<'s, 't> Translator<'s, 't> {
             done: Vec::new(),
             from: syntax.module_of(syntax.root),
             homes: HashMap::new(),
-            longer: Vec::new(),
             extending: Vec::new(),
             new: Vec::new(),
             read: Vec::new(),

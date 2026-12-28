@@ -40,6 +40,9 @@ mod basics;
 #[path = "../../../tests/fixtures/model/bits/code.rs"]
 mod bits;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/changes/code.rs"]
+mod changes;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/lists/code.rs"]
 mod lists;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -52,6 +55,7 @@ mod structures;
 #[path = "../../../tests/fixtures/model/text/code.rs"]
 mod text;
 
+use changes::Meter;
 use structures::{
     Point,
     Shape,
@@ -106,6 +110,17 @@ fn numbers(value: &Value) -> Vec<i64> {
         .iter()
         .map(whole)
         .collect()
+}
+
+fn meter(value: &Value) -> Meter {
+    Meter {
+        total: small(&value["total"]),
+        seen: numbers(&value["seen"]),
+    }
+}
+
+fn metered(meter: &Meter) -> Value {
+    json!({"total": meter.total, "seen": meter.seen})
 }
 
 fn words(value: &Value) -> &str {
@@ -174,6 +189,24 @@ fn rust(function: &str, x: &Value) -> Value {
                 .collect();
             let n = size(&x[1]);
             caught(catch_unwind(|| json!(text::words(&list, n))))
+        }
+        "Meter::twice" => {
+            let (mut held, n) = (meter(&x[0]), small(&x[1]));
+            caught(catch_unwind(move || {
+                let answer = held.twice(n);
+                json!([answer, metered(&held)])
+            }))
+        }
+        "Meter::settle" => {
+            let (held, most) = (meter(&x[0]), small(&x[1]));
+            caught(catch_unwind(|| metered(&held.settle(most))))
+        }
+        "drain" => {
+            let (mut xs, mut n) = (numbers(&x[0]), small(&x[1]));
+            caught(catch_unwind(move || {
+                let answer = changes::drain(&mut xs, &mut n);
+                json!([answer, [xs, n]])
+            }))
         }
         "placed" => {
             let (xs, at) = (numbers(&x[0]), size(&x[1]));
@@ -331,5 +364,5 @@ macro_rules! folders {
 }
 
 folders!(
-    basics, bits, errors, lists, named, patterns, pointers, structures, text
+    basics, bits, changes, errors, lists, named, patterns, pointers, structures, text
 );

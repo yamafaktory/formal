@@ -16,6 +16,7 @@ mod functions;
 mod helpers;
 mod language;
 mod lean;
+mod lent;
 mod lists;
 mod modules;
 mod names;

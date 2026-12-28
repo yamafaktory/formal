@@ -1,0 +1,214 @@
+//! The arguments that a function changes for its caller, which the model gives back.
+
+use tree_sitter::Node;
+
+use super::{
+    syntax::{
+        Form,
+        Syntax,
+    },
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        refusal,
+    },
+    types::{
+        Type,
+        projection,
+    },
+};
+
+pub(super) struct Done {
+    pub(super) name: String,
+    pub(super) parameters: Vec<Type>,
+    pub(super) result: Type,
+    pub(super) longer: Vec<usize>,
+    pub(super) lent: Vec<usize>,
+}
+
+impl Done {
+    pub(super) fn gives(&self) -> Type {
+        let mut parts = Vec::new();
+        if self.lent.is_empty() || self.result != Type::Unit {
+            parts.push(self.result.clone());
+        }
+        parts.extend(self.lent.iter().map(|at| self.parameters[*at].clone()));
+        match parts.as_slice() {
+            [only] => only.clone(),
+            _ => Type::Tuple(parts),
+        }
+    }
+}
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn checked(&self) -> bool {
+        self.language.setting("borrow") == Some("checked")
+    }
+
+    pub(super) fn answer(&mut self, node: Node<'t>, value: &str) -> Outcome<()> {
+        let mut parts = Vec::new();
+        if self.frame.lent.is_empty() || self.types.head(&self.frame.result) != Type::Unit {
+            parts.push(value.to_string());
+        }
+        for name in self.frame.lent.clone() {
+            let held = self.frame.scope.iter().find(|held| held.name == name);
+            parts.push(held.ok_or_else(|| self.unknown(node))?.text.clone());
+        }
+        let text = match parts.as_slice() {
+            [only] => only.clone(),
+            _ => format!("({})", parts.join(", ")),
+        };
+        self.line(format!("return {text}"));
+        Ok(())
+    }
+
+    pub(super) fn lent_names(&self, function: Node<'t>) -> Vec<&'t str> {
+        let Some(form) = self.syntax.form(function) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for list in form.all("receiver").chain(form.all("parameters")) {
+            for child in Syntax::children(list) {
+                match self.syntax.form(child) {
+                    Some(held) if held.part("changes").is_some() => match held.kind {
+                        "receiver" => names.push("self"),
+                        _ => names.extend(held.all("name").map(|name| self.syntax.text(name))),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        names
+    }
+
+    pub(super) fn root(&self, node: Node<'t>) -> Option<&'t str> {
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node)?;
+        match form.kind {
+            "name" => Some(self.syntax.text(node)),
+            "get" | "part" | "item" | "lent" => self.root(form.part("value")?),
+            _ => None,
+        }
+    }
+
+    pub(super) fn lends(&self, form: &Form<'t>) -> Vec<&'t str> {
+        if form.kind != "call" || !self.checked() {
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        for argument in form
+            .part("arguments")
+            .map_or_else(Vec::new, Syntax::children)
+        {
+            let lent = self
+                .syntax
+                .form(argument)
+                .is_some_and(|form| form.kind == "lent");
+            names.extend(self.root(argument).filter(|_| lent));
+        }
+        if let (Some(receiver), Some(name)) = (form.part("receiver"), form.part("name")) {
+            let functions = self.syntax.named("function", self.syntax.text(name));
+            let lent = functions
+                .into_iter()
+                .any(|function| self.lent_names(function).contains(&"self"));
+            names.extend(self.root(receiver).filter(|_| lent));
+        }
+        names
+    }
+
+    pub(super) fn changeable(&self, node: Node<'t>, name: &str) -> Outcome<()> {
+        let held = self.frame.scope.iter().rev().find(|held| held.name == name);
+        if held.is_some_and(|held| held.fixed) {
+            return Err(refusal(
+                node,
+                "formal cannot follow the reference that this line writes through",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn mutable(&self, node: Node<'t>) -> Vec<&'t str> {
+        let mut names = Vec::new();
+        let form = self.syntax.form(node);
+        if form.is_some_and(|form| form.setting("is") == Some("mutable")) {
+            self.leaves(node, &mut names);
+            return names;
+        }
+        for child in Syntax::children(node) {
+            names.extend(self.mutable(child));
+        }
+        names
+    }
+
+    pub(super) fn aliases(&self, node: Node<'t>) -> bool {
+        let Some(form) = self.syntax.form(node) else {
+            return Syntax::children(node)
+                .into_iter()
+                .any(|child| self.aliases(child));
+        };
+        match form.kind {
+            "name" => self.frame.lent.contains(&self.syntax.text(node)),
+            "lent" => true,
+            "group" => {
+                form.setting("is") != Some("read")
+                    && form.part("value").is_some_and(|value| self.aliases(value))
+            }
+            "if" | "elif" | "block" | "tuple" | "match" | "arm" | "some" | "discard" => {
+                Syntax::children(node)
+                    .into_iter()
+                    .any(|child| self.aliases(child))
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn inner_arguments(
+        &self,
+        node: Node<'t>,
+        arguments: &mut [Node<'t>],
+    ) -> Outcome<Vec<Node<'t>>> {
+        let mut lent = Vec::new();
+        for argument in arguments {
+            if let Some(form) = self.syntax.form(*argument)
+                && form.kind == "lent"
+            {
+                *argument = form.part("value").ok_or_else(|| self.unknown(node))?;
+                lent.push(*argument);
+            }
+        }
+        Ok(lent)
+    }
+
+    pub(super) fn give_back(
+        &mut self,
+        node: Node<'t>,
+        done: &Done,
+        arguments: &[Node<'t>],
+        answer: &Value,
+    ) -> Outcome<Value> {
+        if done.lent.is_empty() {
+            return Ok(answer.clone());
+        }
+        let first = usize::from(done.result != Type::Unit);
+        let count = done.lent.len() + first;
+        for (order, at) in done.lent.iter().enumerate() {
+            let argument = *arguments.get(*at).ok_or_else(|| self.unknown(node))?;
+            let place = self.place(argument)?;
+            self.changeable(argument, place.name)?;
+            let ty = done.parameters[*at].clone();
+            self.same(node, &place.value.ty, &ty)?;
+            let root = self.variable(node, place.name)?.text;
+            let value = projection(&answer.text, first + order, count);
+            self.line(format!("{root} := {}", place.with(&root, &value)));
+        }
+        Ok(if first == 0 {
+            super::translate::unit()
+        } else {
+            Value {
+                text: projection(&answer.text, 0, count),
+                ty: done.result.clone(),
+            }
+        })
+    }
+}

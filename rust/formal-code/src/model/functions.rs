@@ -1,5 +1,7 @@
 //! How formal finds a function by its name, and turns it into a Lean definition.
 
+use std::rc::Rc;
+
 use tree_sitter::Node;
 
 use super::{
@@ -7,6 +9,7 @@ use super::{
         Definition,
         escaped,
     },
+    lent::Done,
     syntax::{
         Form,
         Syntax,
@@ -39,6 +42,7 @@ impl<'t> Translator<'_, 't> {
         let mut set: Vec<&'t str> = parameters.iter().map(|(name, _)| *name).collect();
         let mut changed: Vec<&'t str> = Vec::new();
         self.syntax.within(body, &mut |form| {
+            changed.extend(self.lends(form));
             for name in self.assigned(form) {
                 if form.kind == "assign" && hoists && !set.contains(&name) {
                     set.push(name);
@@ -219,6 +223,41 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
+    fn free(&self, node: Node<'t>, lent: &[&'t str]) -> Vec<&'t str> {
+        let mut free = lent.to_vec();
+        let form = self.syntax.form(node);
+        let lists = form.into_iter().flat_map(|form| form.all("parameters"));
+        for child in lists.flat_map(Syntax::children) {
+            if let Some(form) = self.syntax.form(child)
+                && form.part("own").is_some()
+            {
+                match form.kind {
+                    "receiver" => free.push("self"),
+                    _ => free.extend(form.all("name").map(|name| self.syntax.text(name))),
+                }
+            }
+        }
+        free
+    }
+
+    fn whole_body(&mut self, node: Node<'t>, body: Node<'t>, result: &Type) -> Outcome<()> {
+        let value = self.body(body)?;
+        match value {
+            Some(value) if value.ty == Type::Never => {}
+            Some(value) => {
+                self.same(body, &value.ty, result)?;
+                self.answer(node, &value.text)?;
+            }
+            None => {
+                if !self.types.unify(result, &Type::Unit) {
+                    return Err(refusal(node, "a path of the function ends without a value"));
+                }
+                self.answer(node, "()")?;
+            }
+        }
+        Ok(())
+    }
+
     fn promised(&mut self, result: Option<Type>) -> Type {
         match result {
             Some(ty) => ty,
@@ -258,7 +297,10 @@ impl<'t> Translator<'_, 't> {
         self.frame.owner = before;
         let signature = signature?;
         let named = self.results(node);
-        let changed = self.changes(signature.body, &signature.parameters);
+        let lent = self.lent_names(node);
+        let mut changed = self.changes(signature.body, &signature.parameters);
+        changed.extend(&lent);
+        let free = self.free(node, &lent);
         let locals = self.locals(signature.body);
         let parameters: Vec<(&'t str, Type)> = signature
             .parameters
@@ -270,33 +312,21 @@ impl<'t> Translator<'_, 't> {
             name,
             ty: ty.clone(),
             text: escaped(name),
+            fixed: self.checked() && !free.contains(name),
         });
         let frame = Frame {
             owner,
             locals,
             changed,
             results: named.clone(),
+            lent: lent.clone(),
             ..Frame::new(scope.collect(), result.clone())
         };
         let saved = std::mem::replace(&mut self.frame, frame);
         self.open.push(lean.clone());
         self.begin(node, &named, &result)?;
-        let value = self.body(signature.body)?;
-        match value {
-            Some(value) if value.ty == Type::Never => {}
-            Some(value) => {
-                self.same(signature.body, &value.ty, &result)?;
-                self.line(format!("return {}", value.text));
-            }
-            None => {
-                if !self.types.unify(&result, &Type::Unit) {
-                    return Err(refusal(node, "a path of the function ends without a value"));
-                }
-                self.line("return ()".to_string());
-            }
-        }
+        self.whole_body(node, signature.body, &result)?;
         let longer = self.settle_lists(signature.body, &parameters)?;
-        self.longer.push((lean.clone(), longer));
         self.open.pop();
         let settle = |types: &Types, at: Node<'t>, what: &str, ty: &Type, integer| {
             types
@@ -321,15 +351,19 @@ impl<'t> Translator<'_, 't> {
             *line = self.rendered(line, node)?;
         }
         let changed = frame.changed.iter().map(|name| escaped(name)).collect();
-        self.done.push((
-            lean.clone(),
-            settled.iter().map(|(_, ty)| ty.clone()).collect(),
-            result.clone(),
-        ));
+        let at = |name: &&str| parameters.iter().position(|(held, _)| held == name);
+        let done = Rc::new(Done {
+            name: lean.clone(),
+            parameters: settled.iter().map(|(_, ty)| ty.clone()).collect(),
+            result,
+            longer,
+            lent: lent.iter().filter_map(at).collect(),
+        });
+        self.done.push(Rc::clone(&done));
         self.definitions.push(Definition {
             name: escaped(&lean),
             parameters: settled,
-            result,
+            result: done.gives(),
             lines,
             changed,
         });

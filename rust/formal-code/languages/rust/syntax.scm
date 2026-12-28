@@ -1,5 +1,5 @@
 ((source_file) @language
-  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered") (#set! self "Self") (#set! size "bytes") (#set! position "usize") (#set! "char" "char") (#set! equality "PartialEq")
+  (#set! overflow "stop") (#set! integer "i32") (#set! tail "value") (#set! index "stop") (#set! length "usize") (#set! result "unit") (#set! pattern "constant") (#set! match "covered") (#set! self "Self") (#set! borrow "checked") (#set! size "bytes") (#set! position "usize") (#set! "char" "char") (#set! equality "PartialEq")
   (#set! "+" "add") (#set! "-" "subtract") (#set! "*" "multiply")
   (#set! "/" "divide.truncate") (#set! "%" "remainder.truncate")
   (#set! "==" "equal") (#set! "!=" "different") (#set! "<" "less") (#set! "<=" "atMost")
@@ -12,9 +12,11 @@
   return_type: (_)? @function.result body: (_) @function.body) @function (#eq? @_words "const"))
 (use_declaration (visibility_modifier)? @_seen argument: (_) @uses.path) @uses
 (mod_item (visibility_modifier)? @_seen name: (_) @module.name body: (_)? @module.body) @module
-(parameter (mutable_specifier)? @_seen pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter
+(parameter pattern: (identifier) @parameter.name type: (reference_type "&" @_seen (mutable_specifier) @parameter.changes type: (_) @parameter.type)) @parameter
+(parameter (mutable_specifier)? @parameter.own pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter
+(self_parameter "&" @_seen (mutable_specifier) @receiver.changes (self) @_self) @receiver
 (self_parameter "&"? @_seen (self) @_self) @receiver
-(self_parameter (mutable_specifier) @_seen . (self) @_self) @receiver
+(self_parameter . (mutable_specifier) @receiver.own . (self) @_self) @receiver
 (self) @name
 (impl_item !type_parameters trait: (_)? @_seen "for"? @_seen type: (type_identifier) @owner.name body: (_) @_body) @owner
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (field_declaration_list) @record.body) @record
@@ -42,9 +44,11 @@
 (expression_statement (_) @group.value) @group
 (empty_statement) @skip
 (block) @block
-(let_declaration (mutable_specifier)? @_seen pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
+(let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type value: (_) @let.value !alternative) @let
 (assignment_expression left: (identifier) @assign.name right: (_) @assign.value) @assign
+(assignment_expression left: (unary_expression "*" @_seen . (identifier) @assign.name) right: (_) @assign.value) @assign
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
+(compound_assignment_expr left: (unary_expression "*" @_seen . (identifier) @update.name) operator: _ @update.operator right: (_) @update.value) @update
 (unit_expression) @skip
 (if_expression condition: (_) @if.condition consequence: (_) @if.then alternative: (else_clause (_) @if.else)? ) @if
 (return_expression (_)? @return.value) @return
@@ -58,9 +62,9 @@
 ((macro_invocation macro: (_) @_name "!" @_seen (token_tree) @_seen) @stop (#any-of? @_name "panic" "unreachable" "unimplemented" "todo"))
 
 (parenthesized_expression (_) @group.value) @group
-(reference_expression (mutable_specifier)) @unknown
+(reference_expression "&" @_seen (mutable_specifier) @_mutable value: (_) @lent.value) @lent
 (reference_expression "&" @_seen value: (_) @group.value) @group
-(unary_expression "*" @_seen . (_) @group.value) @group
+((unary_expression "*" @_seen . (_) @group.value) @group (#set! is "read"))
 (unary_expression "-" @_seen . (_) @negate.value) @negate
 (unary_expression "!" @_seen . (_) @not.value) @not
 (binary_expression left: (_) @binary.left operator: _ @binary.operator right: (_) @binary.right) @binary
@@ -106,7 +110,7 @@
 (tuple_pattern [(_) "_"] @tuple.item ("," [(_) "_"] @tuple.item)+) @tuple
 (or_pattern [(_) "_"] @either.item "|" @_seen [(_) "_"] @either.item) @either
 (captured_pattern . (identifier) @as.name "@" @_seen . (_) @as.value) @as
-(mut_pattern (mutable_specifier) @_seen (_) @group.value) @group
+((mut_pattern (mutable_specifier) @_seen (_) @group.value) @group (#set! is "mutable"))
 (negative_literal "-" @_seen (_) @negate.value) @negate
 (range_pattern left: (_)? @between.from ["..=" "..."] @_seen right: (_) @between.to) @between
 ((range_pattern left: (_)? @between.from ".." @_seen right: (_)? @between.to) @between (#set! end "open"))
@@ -125,6 +129,7 @@
 (shorthand_field_initializer (identifier) @entry.name) @entry
 (scoped_identifier path: (identifier) @case.type name: (identifier) @case.name) @case
 (scoped_type_identifier path: (_) @case.type name: (type_identifier) @case.name) @case
+((call_expression function: (scoped_identifier path: (_) @cast.type name: (_) @_name) arguments: (arguments . (_) @cast.value .)) @cast (#eq? @_name "from") (#any-of? @cast.type "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize"))
 (call_expression function: (scoped_identifier path: (_) @call.type name: (identifier) @call.name) arguments: (_) @call.arguments) @call
 (call_expression function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) arguments: (_) @call.arguments) @call
 (assignment_expression left: [(field_expression) (index_expression)] @assign.place right: (_) @assign.value) @assign
