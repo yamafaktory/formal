@@ -4188,10 +4188,7 @@ fn a_macro_of_another_crate_can_return_and_can_change_what_it_receives() {
     assert!(!printed.contains(early), "{printed}");
     let looped = "fn f(n: u8) -> u8 { let mut s = 0; for i in 0..n { other::go!(i); s += 1; } s }";
     let looped = open(looped, "f").expect("a model");
-    assert!(
-        looped.contains("gap: for i in 0..n { other::go!(i); s += 1; } -/"),
-        "{looped}"
-    );
+    assert!(looped.contains("gap: other::go!(i) -/"), "{looped}");
 }
 
 #[test]
@@ -4267,8 +4264,16 @@ fn code_that_returns_early_can_be_a_gap() {
     ] {
         assert!(strict(source).is_err(), "{source}");
         let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
-        assert!(model.contains(early), "{model}");
-        assert!(model.contains("s := v'1.2"), "{model}");
+        assert!(model.contains("if let some v'"), "{model}");
+        assert!(
+            model.contains(") -/") && model.contains("gap: other::go!("),
+            "{model}"
+        );
+        assert_eq!(
+            model.contains("s := v'1.2"),
+            source.contains("go!(s)"),
+            "{model}"
+        );
     }
     for source in [
         "fn f(v: &[u8]) -> u8 { let mut s = 0; for i in v { s += 1; { other::go!(i); if *i > 3 { break; } } } s }",
@@ -4276,7 +4281,7 @@ fn code_that_returns_early_can_be_a_gap() {
     ] {
         let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
         assert_eq!(model.matches(" -/\nopaque").count(), 1, "{model}");
-        assert!(!model.contains("\n  for "), "{model}");
+        assert!(model.contains("\n  for "), "{model}");
     }
     let inner =
         "fn f(v: Option<u8>) -> Option<u8> { v.map(|x| { let y = other::go!(x); return y; }) }";
@@ -4323,11 +4328,11 @@ fn a_gap_can_hold_what_binds_a_name_or_makes_a_value() {
     let cases = [
         (
             "fn f(v: &[u8], s: &mut Option<u8>) -> u8 { for i in v { match s.as_mut() { Some(k) => { *k += other::go!(i); } None => { *s = Some(*i); } } } 1 }",
-            "s := v'1.2",
+            "s := (some k)",
         ),
         (
             "fn f(v: &[u8], s: &mut Option<u8>) -> u8 { for i in v { if let Some(k) = s.as_mut() { *k = other::go!(i); } } 1 }",
-            "s := v'1.2",
+            "s := (some k)",
         ),
         (
             "fn f(n: u8) -> u8 { let mut r = other::open(n); let mut t = 0; loop { match r.next_of(&mut t) { Err(ref e) if e.kind() == ::std::io::ErrorKind::Interrupted => { other::go!(e); } _ => return t, } } }",
@@ -4340,9 +4345,11 @@ fn a_gap_can_hold_what_binds_a_name_or_makes_a_value() {
         assert!(model.contains(held), "{held}\n{model}");
     }
     let outer = "fn f(v: &mut Vec<Vec<u8>>) -> u8 { let k = &mut v[0]; for i in 0..3 { k.push(other::go!(i)); } 1 }";
-    if let Ok(model) = open(outer, "f") {
-        panic!("{model}");
-    }
+    let model = open(outer, "f").unwrap_or_else(|why| panic!("{outer}\n{why}"));
+    assert!(
+        model.contains("v := (List.set v (Int.toNat 0) k)"),
+        "{model}"
+    );
 }
 
 #[test]
@@ -4424,14 +4431,14 @@ fn a_type_without_a_lifetime_keeps_no_reference_to_a_local() {
         "use std::path::PathBuf;\nstruct S {{ at: PathBuf, n: u8 }}\nimpl S {{ fn put(&mut self, n: u8) {{ self.n = n; }} }}\nfn f(s: &mut S, n: u8) -> u8 {{ {body} }}"
     );
     let model = open(&own, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(model.contains("gap: for i in 0..n"), "{model}");
+    assert!(model.contains("gap: other::go!(i, s, b) -/"), "{model}");
     let paths = "use std::path::PathBuf;\nfn f(n: u8) -> usize { let mut a = Vec::new(); let mut b = vec![0u8; 3]; a.push(PathBuf::from(\"x\")); for i in 0..n { other::go!(i, a, b); } a.len() + b.len() }";
     open(paths, "f").unwrap_or_else(|why| panic!("{why}"));
     let lent = format!(
         "struct S<'a> {{ at: other::Path<'a>, n: u8 }}\nimpl<'a> S<'a> {{ fn put(&mut self, n: u8) {{ self.n = n; }} }}\nfn f(s: &mut S, n: u8) -> u8 {{ {body} }}"
     );
     let model = open(&lent, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(model.contains("gap: for i in 0..n"), "{model}");
+    assert!(model.contains("gap: other::go!(i, s, b) -/"), "{model}");
     let refused = [
         format!(
             "struct S {{ at: *mut u8, k: other::Path, n: u8 }}\nimpl S {{ fn put(&mut self, n: u8) {{ self.n = n; }} }}\nfn f(s: &mut S, n: u8) -> u8 {{ {body} }}"
@@ -4453,7 +4460,7 @@ fn a_type_without_a_lifetime_keeps_no_reference_to_a_local() {
 fn a_method_with_the_name_of_a_local_does_not_read_it() {
     let source = "struct S { n: u8 }\nfn f(s: &mut S, v: &[u8]) -> usize { let mut iter = other::parts(v); while let Some(p) = iter.next() { other::go!(p, s); } v.iter().count() + s.n as usize }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(model.contains("s := v'2.2.1"), "{model}");
+    assert!(model.contains("s := v'3.2.2.1"), "{model}");
     let shown = "fn f(n: u8) -> u8 { let mut t = 0u8; while n > 3 { other::go!(t); } println!(\"{t}\"); if n > 7 { return other::text(format!(\"{t:?}\")); } 1 }";
     let model = open(shown, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains(" t := "), "{model}");
@@ -6396,5 +6403,67 @@ fn an_answer_that_the_function_only_hands_out_keeps_the_value_that_it_changed() 
         if let Ok(model) = open(&source, "f") {
             panic!("{source}\n{model}");
         }
+    }
+}
+
+#[test]
+fn an_unknown_part_of_a_loop_can_end_it_or_go_to_its_next_round() {
+    for (function, gap) in [
+        (
+            "fn f(v: &[u8]) -> u8 { let mut n = 0u8; for x in v { let k: u8 = other::pick!(x); n = k; } n }",
+            "gap: other::pick!(x) -/",
+        ),
+        (
+            "fn f(v: &[u8]) -> u8 { let mut n = 0u8; for x in v { if *x > 3 { let w = other::weird!(x); n = 2; } n /= 2; } n }",
+            "gap: other::weird!(x) -/",
+        ),
+        (
+            "fn f(v: &[u8]) -> u8 { let mut n = 0u8; loop { if n > 3 { return 1; } n += 1; if n == other::pick!(v) { return 2; } } }",
+            "gap: n == other::pick!(v) -/",
+        ),
+    ] {
+        let model = open(function, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(gap), "{function}\n{model}");
+        let (_, body) = model.split_once("\ndef f (").expect("a model");
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        for (test, step) in [
+            ("== some true then", "break"),
+            ("== some false then", "continue"),
+        ] {
+            let mut pairs = lines.windows(2);
+            assert!(
+                pairs.any(|pair| pair[0].ends_with(test) && pair[1] == step),
+                "{model}"
+            );
+        }
+        assert!(body.contains("if let some "), "{model}");
+    }
+    for function in [
+        "fn f(v: &[u8]) -> u8 { let mut n = 0u8; 'a: for x in v { for y in v { let k: u8 = other::pick!('a, x); n = k; } } n }",
+        "fn f(v: &[u8]) -> u8 { let mut n = 0u8; let r = loop { let k: u8 = other::pick!(v); if k > 3 { break 5u8; } n = k; }; r }",
+        "fn f(v: &[u8]) -> u8 { let mut n = 0u8; for x in v { 'b: { let k: u8 = other::pick!(x); if k > 2 { break 'b; } n = k; } n /= 2; } n }",
+    ] {
+        if let Ok(model) = open(function, "f") {
+            assert!(!model.contains("gap: other::pick!"), "{function}\n{model}");
+        }
+    }
+    for (function, last) in [
+        (
+            "fn f(n: u8) -> u8 { let mut k = n; loop { other::go!(k); k += 1; } k / 2 }",
+            "return ((Int.tdiv k 2), outside')",
+        ),
+        (
+            "fn f(n: &mut u8) { loop { other::go!(n); *n += 1; } }",
+            "return (n, outside')",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut k = n; loop { if k > 9 { return 1; } other::go!(k); k += 1; } }",
+            "none",
+        ),
+    ] {
+        let model = open(function, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        let (_, body) = model.split_once("\ndef f (").expect("a model");
+        let (body, _) = body.split_once("\n\n").unwrap_or((body, ""));
+        assert_eq!(body.lines().last().map(str::trim), Some(last), "{model}");
     }
 }

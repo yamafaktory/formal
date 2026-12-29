@@ -359,7 +359,8 @@ impl Type {
             only => std::slice::from_ref(only),
         };
         let answers = &parts[..parts.len() - changes.min(parts.len())];
-        changes > 0 && answers.iter().any(|ty| *ty != Self::Unit)
+        let way = Self::Option(Box::new(Self::Bool));
+        changes > 0 && answers.iter().any(|ty| ![&Self::Unit, &way].contains(&ty))
     }
 
     pub(super) fn can_link(&self, changes: usize, fixed: &[usize]) -> bool {

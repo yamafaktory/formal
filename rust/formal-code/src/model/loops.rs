@@ -58,7 +58,7 @@ impl<'t> Translator<'_, 't> {
         if slot.is_some() {
             return Ok(slot);
         }
-        if ends {
+        if ends || self.can_turn(body) && self.goes_past(node)? {
             return Ok(None);
         }
         self.line("none".to_string());

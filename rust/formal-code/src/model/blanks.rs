@@ -8,6 +8,7 @@ use tree_sitter::Node;
 
 use super::{
     Refusal,
+    labels::Slot,
     outside::WITH,
     shared::{
         Writers,
@@ -64,21 +65,24 @@ pub(super) fn is_known(name: &str) -> bool {
             .any(|(names, _)| names.contains(&name))
 }
 
-/// How code can leave the code around it: by a `return` or a `?`, or by a jump to a loop.
+/// How code can leave the code around it: by a `return` or a `?`, by a `break` or a `continue` of the
+/// nearest loop, or by another jump.
 #[derive(Clone, Copy, Default)]
 struct Exits {
     returns: bool,
+    turns: bool,
     jumps: bool,
 }
 
 impl Exits {
     fn any(self) -> bool {
-        self.returns || self.jumps
+        self.returns || self.turns || self.jumps
     }
 
     fn or(self, other: Self) -> Self {
         Self {
             returns: self.returns || other.returns,
+            turns: self.turns || other.turns,
             jumps: self.jumps || other.jumps,
         }
     }
@@ -111,7 +115,10 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, gap: Node<'_>) -> Exits {
         "closure_expression" | "async_block" => return found,
         "return_expression" | "try_expression" => found.returns = true,
         "yield_expression" => found.jumps = true,
-        "break_expression" | "continue_expression" => found.jumps = !stays(syntax, node, gap),
+        "break_expression" | "continue_expression" if !stays(syntax, node, gap) => {
+            found.turns = node.named_child_count() == 0;
+            found.jumps = !found.turns;
+        }
         "macro_invocation" => {
             if is_assembly(syntax, node) {
                 return found;
@@ -123,8 +130,8 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, gap: Node<'_>) -> Exits {
             let changes = !WRITES.contains(&name) && holds(&["&mut", "await"]);
             return Exits {
                 returns: !known || holds(&["?", "return"]),
-                jumps: known && (changes || holds(&["break", "continue"]))
-                    || !known && is_looped(node) && !stays(syntax, node, gap),
+                turns: !known && is_looped(node) && !stays(syntax, node, gap),
+                jumps: (known && changes) || holds(&["break", "continue", "'"]),
             };
         }
         _ => {}
@@ -217,6 +224,27 @@ pub(super) fn without_marks(name: &str, text: &str) -> String {
 type Used<'t> = (Vec<Value>, Vec<(&'t str, Value)>);
 
 impl<'t> Translator<'_, 't> {
+    /// Whether a macro in the loop with the body `body` can end the loop with a `break` of its own.
+    pub(super) fn can_turn(&self, body: Node<'t>) -> bool {
+        exits(self.syntax, body, body).turns
+    }
+
+    /// Whether the code after the loop `node` can run when only a macro ends it. A loop that such a
+    /// `break` ends has no value, so it cannot be the answer of a function that gives one.
+    pub(super) fn goes_past(&self, node: Node<'t>) -> Outcome<bool> {
+        if self.is_last(node) {
+            return Ok(self.types.head(&self.frame.result) == Type::Unit);
+        }
+        let step = node
+            .parent()
+            .is_some_and(|above| above.kind() == "expression_statement");
+        if step {
+            Ok(true)
+        } else {
+            Err(self.unknown(node))
+        }
+    }
+
     pub(super) fn blamed_on(&mut self, node: Node<'t>, why: &Refusal) {
         let inner = self
             .blamed
@@ -234,7 +262,7 @@ impl<'t> Translator<'_, 't> {
         wanted: bool,
     ) -> Outcome<Option<Value>> {
         let leaves = exits(self.syntax, node, node);
-        if leaves.returns
+        if (leaves.returns || leaves.turns)
             && !leaves.jumps
             && !LOOPS.contains(&node.kind())
             && let Some(inner) = self.part_that_stays(node)
@@ -309,8 +337,15 @@ impl<'t> Translator<'_, 't> {
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
         let is_macro = node.kind() == "macro_invocation";
         let leaves = exits(self.syntax, node, node);
-        let body = around(node, is_body).filter(|body| body.kind() == "function_item");
-        if leaves.jumps || leaves.returns && body.is_none() {
+        let body = around(node, is_body).filter(|body| {
+            let inner = body.child_by_field_name("body");
+            body.kind() == "function_item"
+                || body.kind() == "closure_expression"
+                    && inner.is_some_and(|inner| inner.id() == self.frame.closure)
+        });
+        let plain = self.frame.loops > 0 && matches!(self.frame.slots.last(), Some(Slot::None));
+        let stuck = leaves.jumps || leaves.turns && (!plain || self.frame.switched);
+        if stuck || leaves.returns && body.is_none() {
             return Ok(None);
         }
         let leaving = leaves.returns;
@@ -354,6 +389,10 @@ impl<'t> Translator<'_, 't> {
         };
         let mut parts = vec![answer.clone()];
         parts.extend(names.iter().map(|_| self.types.open()));
+        if leaves.turns {
+            parts.push(Type::Option(Box::new(Type::Bool)));
+        }
+        let first = parts.len();
         parts.extend(writes.iter().map(|(_, value)| value.ty.clone()));
         if leaving {
             parts.push(Type::Option(Box::new(self.frame.result.clone())));
@@ -372,7 +411,7 @@ impl<'t> Translator<'_, 't> {
         let changed: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
         self.answers[at].fixed = self.fixed_among(function, &changed);
         for (at, (_, value)) in writes.iter().enumerate() {
-            let part = projection(&found.text, at + 1 + names.len(), count);
+            let part = projection(&found.text, at + first, count);
             self.line(format!("{} := {part}", value.text));
         }
         for (at, name) in names.iter().enumerate() {
@@ -385,6 +424,9 @@ impl<'t> Translator<'_, 't> {
         if leaving {
             let early = projection(&found.text, count - 1, count);
             self.left_with(node, &early)?;
+        }
+        if leaves.turns {
+            self.turned_with(&projection(&found.text, first - 1, count));
         }
         let text = match count {
             1 => found.text,
@@ -506,6 +548,16 @@ impl<'t> Translator<'_, 't> {
         self.answer(node, &left)?;
         self.frame.depth -= 1;
         Ok(())
+    }
+
+    /// Ends the loop when `way` holds `true`, and goes to its next round when it holds `false`.
+    fn turned_with(&mut self, way: &str) {
+        for (held, step) in [("true", "break"), ("false", "continue")] {
+            self.line(format!("if {way} == some {held} then"));
+            self.frame.depth += 1;
+            self.line(step.to_string());
+            self.frame.depth -= 1;
+        }
     }
 
     pub(super) fn declared_mutable(
