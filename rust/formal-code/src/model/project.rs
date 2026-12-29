@@ -12,7 +12,14 @@ use serde::Deserialize;
 
 use super::{
     Part,
-    build::default_features,
+    build::{
+        Build,
+        default_features,
+    },
+    files::{
+        Source,
+        built,
+    },
     language::Language,
 };
 
@@ -120,20 +127,31 @@ impl Layout {
                 });
                 found.cloned().unwrap_or_default()
             };
+            let features = first.then(|| default_features(&manifest));
+            let mut sources = Vec::new();
             for path in files {
                 let module = self.module(&name, &source, &path)?;
+                let text = if first && path == file {
+                    Ok(text.to_string())
+                } else if !main(&path) || path == chosen {
+                    fs::read_to_string(&path)
+                } else {
+                    continue;
+                };
+                sources.extend(text.ok().map(|text| Source { path, text, module }));
+            }
+            let build = Build {
+                features: features.as_deref(),
+            };
+            for Source { path, text, module } in built(sources, file, &build) {
                 if first && path == file {
                     parts[0].module = module;
-                } else if (!main(&path) || path == chosen)
-                    && let Ok(text) = fs::read_to_string(&path)
-                {
-                    let file = path.display().to_string();
-                    let features = first.then(|| default_features(&manifest));
+                } else {
                     parts.push(Part {
-                        file,
+                        file: path.display().to_string(),
                         text,
                         module,
-                        features,
+                        features: features.clone(),
                     });
                 }
             }

@@ -17,6 +17,7 @@ mod collected;
 mod edits;
 mod erased;
 mod faults;
+mod files;
 mod functions;
 mod generic;
 mod helpers;
