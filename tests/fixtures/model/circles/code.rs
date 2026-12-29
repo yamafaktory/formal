@@ -130,3 +130,33 @@ pub fn rule_walks(rule: Rule) -> (usize, u8, bool, u8) {
         folded(&rule),
     )
 }
+
+fn heaviest(rule: &Rule) -> u32 {
+    let (mut at, mut most) = (0, 0);
+    while at < rule.sub.len() {
+        let held = heaviest(&rule.sub[at]);
+        if held > most {
+            most = held;
+        }
+        at += 1;
+    }
+    most + rule.id as u32
+}
+
+fn listed(rule: &Rule, out: &mut Vec<u8>) {
+    out.push(rule.id);
+    let mut left = rule.next.as_deref();
+    while let Some(next) = left {
+        if next.id == 0 {
+            break;
+        }
+        listed(next, out);
+        left = None;
+    }
+}
+
+pub fn rule_loops(rule: Rule) -> (u32, Vec<u8>) {
+    let mut out = Vec::new();
+    listed(&rule, &mut out);
+    (heaviest(&rule), out)
+}

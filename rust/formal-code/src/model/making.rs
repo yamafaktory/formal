@@ -32,6 +32,10 @@ impl<'t> Translator<'_, 't> {
         let (name, variant) = self.cased(node, ty)?;
         let (name, variant) = (name.as_str(), variant.as_deref());
         if let Some(base) = form.part("base") {
+            let ty = self.known(node, name)?;
+            if matches!(self.types.head(&ty), Type::Outside(_)) {
+                return self.made_outside(node, name, ty, &entries, Some(base));
+            }
             let base = self.value(base)?;
             let ty = self.known(node, name)?;
             self.hands_over(node, &ty)?;
@@ -114,8 +118,17 @@ impl<'t> Translator<'_, 't> {
         entries: &[Node<'t>],
         base: Option<Node<'t>>,
     ) -> Outcome<Value> {
-        let lends = |entry: &Node<'t>| self.lends_itself(*entry);
-        if !self.reach.open || entries.iter().chain(&base).any(lends) {
+        let around = ["reference_expression", "parenthesized_expression"];
+        let whole = |entry: Node<'t>| {
+            let mut whole = entry;
+            while let Some(above) = whole.parent().filter(|held| around.contains(&held.kind())) {
+                whole = above;
+            }
+            whole
+        };
+        let lends = |entry: &Node<'t>| self.lends_itself(whole(*entry));
+        let can_lend = !name.split("::").any(|word| self.holds_no_reference(word));
+        if !self.reach.open || can_lend && entries.iter().chain(&base).any(lends) {
             return Err(self.unknown(node));
         }
         self.hands_over(node, &ty)?;
@@ -123,9 +136,13 @@ impl<'t> Translator<'_, 't> {
         let parts: Vec<Node<'t>> = entries.iter().copied().chain(base).collect();
         let (names, values): (Vec<_>, Vec<_>) = self.entries(&parts)?.into_iter().unzip();
         let names: Option<Vec<String>> = names.into_iter().take(entries.len()).collect();
-        let names = names.ok_or_else(|| self.unknown(node))?;
-        let rest = base.map_or("", |_| " and the rest of another value");
-        let whole = format!("{name}{WITH}the fields {}{rest}", names.join(", "));
+        let whole = match names {
+            Some(names) if !entries.is_empty() => {
+                let rest = base.map_or("", |_| " and the rest of another value");
+                format!("{name}{WITH}the fields {}{rest}", names.join(", "))
+            }
+            _ => name.to_string(),
+        };
         self.asked(node, whole, &values, Some(ty), false)
     }
 
@@ -174,7 +191,8 @@ impl<'t> Translator<'_, 't> {
             return Ok(Value { text, ty });
         }
         if matches!(self.types.head(&ty), Type::Outside(_)) {
-            return self.made_outside(node, name, ty, entries, None);
+            let whole = variant.map_or(name.to_string(), |variant| format!("{name}::{variant}"));
+            return self.made_outside(node, &whole, ty, entries, None);
         }
         let Type::Shape(shape) = self.types.head(&ty) else {
             return Err(self.unknown(node));

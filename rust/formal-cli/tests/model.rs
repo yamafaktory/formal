@@ -1647,6 +1647,13 @@ fn circles_run(function: &str, x: &Value) -> Option<Run> {
                 json!([depth, [last, [large, sum]]])
             })
         }
+        "rule_loops" => {
+            let held = rule(x);
+            Box::new(move || {
+                let (most, ids) = circles::rule_loops(held);
+                json!([most, ids])
+            })
+        }
         _ => return None,
     })
 }

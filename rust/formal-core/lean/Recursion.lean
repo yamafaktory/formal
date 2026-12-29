@@ -23,4 +23,24 @@ theorem option_map {α β γ : Type} [PartialOrder γ] (f : α → β) (x : γ �
   rw [same]
   exact monotone_bind _ _ _ h (monotone_const _)
 
+open Lean.Order in
+theorem agrees {α γ : Type} [PartialOrder γ] {f : γ → Option α} (h : monotone f) {x y : γ}
+    (hxy : PartialOrder.rel x y) {r : α} (held : f x = some r) : f y = some r := by
+  have hs : FlatOrder.rel (f x) (f y) := h x y hxy
+  rw [held] at hs
+  generalize f y = z at hs
+  cases hs
+  rfl
+
+open Lean.Order in
+theorem monotone_of {α γ : Type} [PartialOrder γ] {f : γ → Option α}
+    (h : ∀ x y r, PartialOrder.rel x y → f x = some r → f y = some r) : monotone f := by
+  intro x y hxy
+  show FlatOrder.rel (f x) (f y)
+  cases held : f x with
+  | none => exact .bot
+  | some r =>
+    rw [h x y r hxy held]
+    exact .refl
+
 end Formal.Recursion

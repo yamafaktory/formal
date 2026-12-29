@@ -344,6 +344,14 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// Whether no value of the type `name` of the code can hold a reference to a local.
+    pub(super) fn holds_no_reference(&self, name: &str) -> bool {
+        let kinds = ["record", "choice"].iter();
+        let mut found = kinds.flat_map(|kind| self.syntax.named(kind, name));
+        found.all(|own| own.child_by_field_name("type_parameters").is_none())
+            && self.has_no_lifetime(name, &mut Vec::new())
+    }
+
     /// Whether the declaration of `name`, and that of each type of the code it holds, has neither a
     /// lifetime nor a pointer. Lifetimes come first after the name, and formal reads the code
     /// with blanks in their place.

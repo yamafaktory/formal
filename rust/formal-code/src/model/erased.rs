@@ -664,6 +664,24 @@ fn closed(node: Node<'_>, source: &str) -> Option<String> {
     })
 }
 
+/// A `let` that only declares the names of a tuple, such as `let (mut a, b);`, with one `let` for each.
+fn declaring(node: Node<'_>, source: &str) -> Option<String> {
+    let pattern = node.child_by_field_name("pattern")?;
+    let bare = node.kind() == "let_declaration"
+        && pattern.kind() == "tuple_pattern"
+        && node.child_by_field_name("value").is_none()
+        && node.child_by_field_name("type").is_none();
+    let text = source[pattern.byte_range()].strip_prefix('(')?;
+    let names = text.strip_suffix(')')?.split(',').map(str::trim);
+    let names: Vec<&str> = names.filter(|name| !name.is_empty()).collect();
+    let word = |letter: char| letter.is_alphanumeric() || letter == '_' || letter == ' ';
+    let plain = names
+        .iter()
+        .all(|name| name.chars().all(word) && *name != "_");
+    let lets = names.iter().map(|name| format!("let {name};"));
+    (bare && plain).then(|| lets.collect::<Vec<_>>().join(" "))
+}
+
 /// A closure that only assigns, such as `|a| n = a`, with its body in a block.
 fn assigning(node: Node<'_>, source: &str) -> Option<String> {
     let above = node.parent()?;
@@ -890,6 +908,7 @@ fn expanded(
     if let Some(text) = unbracketed(node, source)
         .or_else(|| closed(node, source))
         .or_else(|| assigning(node, source))
+        .or_else(|| declaring(node, source))
         .or_else(|| awaited_block(node, source))
         .or_else(|| unpinned(node, source))
         .or_else(|| indexed(node, source))

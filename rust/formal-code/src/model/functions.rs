@@ -15,7 +15,6 @@ use super::{
         escaped,
     },
     lent::Done,
-    loops::FOREVER,
     memory::NO_DEFAULT,
     modules::{
         BURIED,
@@ -472,8 +471,7 @@ impl<'t> Translator<'_, 't> {
 
     fn repeats(&self, node: Node<'t>, name: &str, lines: &[(usize, String)]) -> Outcome<bool> {
         let recursive = self.recursive.iter().any(|held| held == name);
-        let followed = |line: &str| !line.contains(FOREVER) && is_followed(line);
-        if recursive && !lines.iter().all(|(_, line)| followed(line)) {
+        if recursive && !lines.iter().all(|(_, line)| is_followed(line)) {
             return Err(endless(node, name));
         }
         if recursive && self.lends_answer(node) {

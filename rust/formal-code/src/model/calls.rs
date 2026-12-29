@@ -545,6 +545,21 @@ impl<'t> Translator<'_, 't> {
         Ok(None)
     }
 
+    /// Whether `name` is a case of the type `ty`. An open model does not hold the cases of an outside
+    /// type, and the first letter tells then.
+    fn has_case(&self, ty: &Type, name: &str) -> bool {
+        match ty {
+            Type::Shape(shape) => {
+                let mut cases = shape.variants.iter();
+                !shape.record && cases.any(|held| held.name == name)
+            }
+            Type::Outside(_) => {
+                name.starts_with(char::is_uppercase) && self.functions(name).is_empty()
+            }
+            _ => false,
+        }
+    }
+
     fn call_made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
@@ -588,12 +603,7 @@ impl<'t> Translator<'_, 't> {
                 return self.build(node, &path, None, &arguments);
             }
             let ty = self.named_type(ty)?;
-            if let Type::Shape(shape) = &ty
-                && shape
-                    .variants
-                    .iter()
-                    .any(|held| !shape.record && held.name == name)
-            {
+            if self.has_case(&ty, name) {
                 return self.build(node, text, Some(name), &arguments);
             }
             Some(self.types.name(&ty).unwrap_or_default())

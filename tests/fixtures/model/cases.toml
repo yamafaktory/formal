@@ -1041,6 +1041,10 @@ file = "circles/code.rs"
 function = "rule_walks"
 
 [[case]]
+file = "circles/code.rs"
+function = "rule_loops"
+
+[[case]]
 file = "asked/code.rs"
 function = "laid_on"
 

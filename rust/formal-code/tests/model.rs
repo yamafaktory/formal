@@ -1590,10 +1590,6 @@ fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
             endless,
         ),
         (
-            "fn f(n: i64) -> i64 { let mut n = n; while n > 3 { n = f(n - 1); } n }",
-            endless,
-        ),
-        (
             "#[derive(PartialEq)]\nstruct S { n: i64 }\nfn f(a: S, b: S) -> bool { a < b }",
             "cannot translate",
         ),
@@ -1621,6 +1617,10 @@ fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
         (
             "fn f(v: &[i64]) -> i64 { v.iter().map(|_| f(&v[1..])).count(); 3 }",
             "theorem Lang.eachOrStop_monotone",
+        ),
+        (
+            "fn f(n: i64) -> i64 { let mut n = n; while n > 3 { n = f(n - 1); } n }",
+            "theorem Lang.Forever_monotone",
         ),
         (
             "fn f(n: i64) -> i64 { if n < 1 { return 0; } f(n - 1) }",
@@ -7444,5 +7444,36 @@ fn a_type_whose_shape_lean_cannot_hold_is_a_type_of_outside_code() {
 #[test]
 fn an_attribute_about_coverage_changes_nothing() {
     let source = "#[cfg_attr(coverage_nightly, coverage(off))] fn f(n: u8) -> u8 { n / 2 }";
+    assert_eq!(strict(source).map(|_| ()), Ok(()));
+}
+
+#[test]
+fn a_case_of_a_type_that_lean_cannot_hold_is_a_question() {
+    let types =
+        "enum E { B(u8), A(Box<(E, E)>), N } enum L<'a> { M(&'a mut u8), A(Box<(L<'a>, u8)>) }";
+    let source = format!(
+        "{types} fn f(v: &mut Vec<u8>, n: u8) -> (E, E) {{ let k = g(v); (E::A(Box::new((k, E::B(n)))), E::N) }} fn g(v: &mut Vec<u8>) -> E {{ v.push(1); E::B(1) }}"
+    );
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{why}"));
+    for wanted in ["E_A outside'", "E_B outside'", "E_N outside'"] {
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+    }
+    assert!(!model.contains("with the code at"), "{model}");
+    for body in [
+        "let k = L::M(&mut n); other::go(k); n",
+        "let k = L::M(&mut (n)); other::go(k); n",
+        "use L::*; let k = M(&mut n); other::go(k); n",
+        "let k = L::A(Box::new((L::M(&mut n), 3))); other::go(k); n",
+    ] {
+        let source = format!("{types} fn f(mut n: u8) -> u8 {{ {body} }}");
+        if let Ok(model) = open(&source, "f") {
+            assert!(renewed(&model, "n") > 0, "{body}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_tuple_of_names_without_a_value_declares_each_of_them() {
+    let source = "fn f(n: u8) -> u8 { let (mut a, b); if n > 3 { a = 1; b = 2; } else { a = 3; b = 4; } a += b; a }";
     assert_eq!(strict(source).map(|_| ()), Ok(()));
 }

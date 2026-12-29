@@ -32,7 +32,11 @@ pub(super) fn lemmas(helpers: &str) -> String {
     let blocks = MONOTONE.split("\n\n").filter(|block| {
         let name = block.split_once("theorem Lang.");
         let name = name.and_then(|(_, rest)| rest.split_once("_monotone"));
-        name.is_some_and(|(name, _)| helpers.contains(&format!("def Lang.{name} ")))
+        let declared = ["def", "inductive"];
+        name.is_some_and(|(name, _)| {
+            let mut declared = declared.iter();
+            declared.any(|word| helpers.contains(&format!("{word} Lang.{name} ")))
+        })
     });
     blocks
         .flat_map(|block| [block.trim_end(), "\n\n"])

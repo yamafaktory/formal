@@ -22,6 +22,23 @@ instance : ForIn Option Lang.Forever Unit where
 
 open Formal.Recursion in
 @[partial_fixpoint_monotone]
+theorem Lang.Forever_monotone {β γ : Type} [PartialOrder γ]
+    (k : Lang.Forever) (b : β) (f : γ → Unit → β → Option (ForInStep β)) (hf : monotone f) :
+    monotone fun c => forIn k b (f c) := by
+  refine monotone_of fun x y r hxy held => ?_
+  refine Lang.loopFrom.partial_correctness (f x ())
+    (fun b r => Lang.loopFrom (f y ()) b = some r) (fun g ih b r held => ?_) b r held
+  rw [Lang.loopFrom]
+  cases step : f x () b with
+  | none => simp [step] at held
+  | some s =>
+    have same := agrees (f := fun c => f c () b) (fun x y h => hf x y h () b) hxy step
+    cases s with
+    | done c => simpa [step, same] using held
+    | yield c => simpa [same] using ih c r (by simpa [step] using held)
+
+open Formal.Recursion in
+@[partial_fixpoint_monotone]
 theorem Lang.eachOrStop_monotone {α β γ : Type} [PartialOrder γ]
     (xs : List α) (f : γ → α → Option β) (hf : monotone f) :
     monotone fun c => Lang.eachOrStop xs (f c) := by
