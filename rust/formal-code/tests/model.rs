@@ -6359,3 +6359,42 @@ fn a_closure_that_changes_values_runs_each_time_that_unknown_code_calls_it() {
         }
     }
 }
+
+#[test]
+fn a_crate_with_macros_of_its_own_names_hides_no_macro_of_the_library() {
+    let source = "fn f(n: u8) -> Vec<u8> { if matches!(n, 1 | 2) { vec![n; 2] } else { vec![] } }";
+    for name in ["log", "lazy_static", "bitflags"] {
+        let source = format!("#[macro_use]\nextern crate {name};\n{source}");
+        strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    for name in ["other", "serde_json"] {
+        let source = format!("#[macro_use]\nextern crate {name};\n{source}");
+        if let Ok(model) = strict(&source) {
+            panic!("{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_that_the_function_only_hands_out_keeps_the_value_that_it_changed() {
+    let head = "struct X { r: Result<other::X, u8> }\n";
+    for function in [
+        "fn f(v: &mut Vec<u8>, b: &[u8]) -> std::io::Result<usize> { let w = other::write(v, b)?; Ok(w) }",
+        "fn f(x: X, v: &mut Vec<u8>) -> Result<(), std::fmt::Error> { match x.r { Err(_) => { v.push(1); Ok(()) } Ok(ref e) => { e.fmt(v) } } }",
+    ] {
+        let source = format!("{head}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(overwrites(&model), "{source}\n{model}");
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
+    for function in [
+        "fn f(v: &mut Vec<u8>) -> usize { let x = Some(other::first(v)); *x.unwrap() = 3; v.len() }",
+        "fn f(v: &mut Vec<u8>) -> usize { let w = other::first(v); let x = Some(w); *x.unwrap() = 3u8; v.len() }",
+        "fn f(v: &mut Vec<u8>, n: u8) -> usize { let w: &mut u8 = match n { 0 => other::first(v), _ => other::second(v) }; *w = 3; v.len() }",
+    ] {
+        let source = format!("{head}{function}");
+        if let Ok(model) = open(&source, "f") {
+            panic!("{source}\n{model}");
+        }
+    }
+}

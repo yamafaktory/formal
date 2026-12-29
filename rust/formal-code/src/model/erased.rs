@@ -189,6 +189,28 @@ fn chosen(text: &str) -> Option<String> {
 /// Stands for all the names that a crate outside the files can bring through `use other::*`.
 const ANY: &str = "*";
 
+/// The crates whose sources define no macro with a name of the standard library.
+const APART: [&str; 18] = [
+    "approx",
+    "arrayref",
+    "bitflags",
+    "cfg_if",
+    "downcast_rs",
+    "float_cmp",
+    "lazy_static",
+    "libc",
+    "log",
+    "memoffset",
+    "num_derive",
+    "quick_error",
+    "scoped_tls",
+    "serde",
+    "serde_derive",
+    "smallvec",
+    "static_assertions",
+    "winapi",
+];
+
 /// Stands for all the macros of a crate that `macro_use` brings, which hide those of the language.
 const EACH: &str = "#";
 
@@ -213,7 +235,7 @@ fn redefined<'s>(
         "extern_crate_declaration" => {
             let name = node.child_by_field_name("name");
             let name = name.map_or("", |name| &source[name.byte_range()]);
-            if !standard.iter().any(|held| held == name) {
+            if !standard.iter().any(|held| held == name) && !APART.contains(&name) {
                 let above = std::iter::successors(node.prev_sibling(), Node::prev_sibling);
                 let above = above.take_while(|above| above.kind() == "attribute_item");
                 for attribute in above.map(|above| &source[above.byte_range()]) {

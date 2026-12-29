@@ -443,6 +443,7 @@ impl<'t> Writers<'t> {
                 | "block"
                 | "else_clause"
                 | "if_expression" => below = above,
+                _ if is_passed_up(syntax, above, below) => below = above,
                 "binary_expression"
                 | "type_cast_expression"
                 | "expression_statement"
@@ -472,6 +473,7 @@ impl<'t> Writers<'t> {
         is_name
             && !is_bound
             && self.0.contains(syntax.text(node))
+            && !is_answered(syntax, node)
             && can_change(syntax, node, node, true)
             || children(node)
                 .into_iter()
@@ -548,6 +550,46 @@ fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>
     for child in children(node) {
         mutable(syntax, child, found);
     }
+}
+
+/// Whether the value of `node` becomes the value of `above`, or a part of it.
+fn is_passed_up<'t>(syntax: &Syntax<'t>, above: Node<'t>, node: Node<'t>) -> bool {
+    let part = |name: &str| above.child_by_field_name(name) == Some(node);
+    match above.kind() {
+        "match_arm" => part("value"),
+        "match_expression" => part("body"),
+        "match_block" => true,
+        "arguments" => {
+            let call = above
+                .parent()
+                .and_then(|call| call.child_by_field_name("function"));
+            call.is_some_and(|name| ["Err", "Ok", "Some"].contains(&syntax.text(name)))
+        }
+        "call_expression" => part("arguments"),
+        _ => false,
+    }
+}
+
+/// Whether the function answers with `node`, perhaps inside another value, and does nothing more
+/// with it.
+fn is_answered<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> bool {
+    let mut below = node;
+    while let Some(above) = below.parent() {
+        let ends = children(above).last() == Some(&below);
+        let goes_on = match above.kind() {
+            "return_expression" | "function_item" => return true,
+            "expression_statement" => !syntax.text(above).ends_with(';'),
+            "block" => ends,
+            "if_expression" => above.child_by_field_name("condition") != Some(below),
+            "else_clause" | "parenthesized_expression" => true,
+            _ => is_passed_up(syntax, above, below),
+        };
+        if !goes_on {
+            return false;
+        }
+        below = above;
+    }
+    false
 }
 
 /// Whether a call of `name` leaves its receiver as it is. A function of the code with that name can

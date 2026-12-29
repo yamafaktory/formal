@@ -250,9 +250,6 @@ impl<'t> Translator<'_, 't> {
         self.name_answers(answers, lines)
     }
 
-    /// `ty` with a plain type in the place of each type that cannot hold a reference to a local: a
-    /// type of the code without a lifetime, and an owned type of the library. Code that is `unsafe`
-    /// can go around this with a pointer.
     /// Whether the statement around `node` throws its answer away.
     pub(super) fn is_thrown_away(&self, node: Node<'t>) -> bool {
         let mut below = node;
@@ -287,6 +284,9 @@ impl<'t> Translator<'_, 't> {
         !self.owned_as_plain(&self.types.head(ty)).is_linked()
     }
 
+    /// `ty` with a plain type in the place of each type that cannot hold a reference to a local: a
+    /// type of the code without a lifetime, and an owned type of the library. Code that is `unsafe`
+    /// can go around this with a pointer.
     fn without_owned(&self, ty: &Type, node: Node<'t>) -> Type {
         if self.is_risky(node) {
             return ty.clone();
