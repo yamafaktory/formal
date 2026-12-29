@@ -156,10 +156,7 @@ impl<'t> Translator<'_, 't> {
         let step = self.closure_of(step);
         let body = self.syntax.form(self.syntax.plain(step));
         let body = body.and_then(|form| form.part("body"));
-        body.is_some_and(|body| {
-            self.reach.callers.borrow().contains(&body.id())
-                || self.changed_inside(step, body).is_err()
-        })
+        body.is_some_and(|body| self.needs_count(body) || self.changed_inside(step, body).is_err())
     }
 
     pub(super) fn looped(

@@ -6273,3 +6273,10 @@ fn a_length_in_a_type_hides_no_reference_from_its_drop() {
         assert!(!model.contains("W_drop"), "{model}");
     }
 }
+
+#[test]
+fn a_call_passes_the_counter_when_only_the_called_function_showed_that_it_counts() {
+    let source = "fn show<A: Clone>(a: A, k: u8) { let b = a.clone(); other::log(k); }\nfn f(n: u8) -> u8 { other::start(n); let v = None; show(v, 3); let w: Option<u8> = v; n / 2 }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("← show'1 (v, 3, outside')"), "{model}");
+}

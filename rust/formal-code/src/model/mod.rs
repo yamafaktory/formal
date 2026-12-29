@@ -402,6 +402,7 @@ fn settled(
 ) -> Result<String, Refusal> {
     loop {
         reach.at.set(0);
+        reach.uncounted.borrow_mut().clear();
         let known = reach.size();
         let ended = reach.endings.borrow().len();
         let mut translator = Translator::new(syntax, reach.clone())?;

@@ -125,6 +125,8 @@ pub(super) struct Reach {
     /// Whether the rest of the asked function can become one unknown part.
     pub(super) cuts: bool,
     pub(super) callers: Rc<RefCell<HashSet<usize>>>,
+    /// Each function and closure that formal read as one that does not count, in the order it did.
+    pub(super) uncounted: Rc<RefCell<Vec<usize>>>,
     pub(super) blanks: Rc<RefCell<HashMap<usize, Refusal>>>,
     pub(super) hopeless: Rc<RefCell<HashSet<usize>>>,
     /// How many unknown parts became a smaller one.
@@ -173,17 +175,22 @@ fn plain_words(text: &str) -> impl Iterator<Item = &str> {
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn needs_count(&self, function: Node<'t>) -> bool {
-        self.reach.callers.borrow().contains(&function.id())
+        let counts = self.reach.callers.borrow().contains(&function.id());
+        if !counts {
+            self.reach.uncounted.borrow_mut().push(function.id());
+        }
+        counts
     }
 
-    /// What formal learnt about the functions around the code that it reads now. While it stays the
-    /// same, only the function that failed needs another try.
-    pub(super) fn learnt_around(&self) -> (Vec<bool>, usize) {
+    /// Whether the code around was read as if a function did not count, and formal learnt since that
+    /// it does. `before` says how much of that code came before the function that failed. While
+    /// this is false, only that function needs another try.
+    pub(super) fn is_stale(&self, before: usize) -> bool {
         let callers = self.reach.callers.borrow();
-        let around = self.calling.iter();
-        let around = around.chain([&self.frame.function, &self.frame.closure]);
-        let ends = self.reach.endings.borrow().len() + self.reach.handles.borrow().len();
-        (around.map(|node| callers.contains(node)).collect(), ends)
+        let uncounted = self.reach.uncounted.borrow();
+        uncounted[..before]
+            .iter()
+            .any(|held| callers.contains(held))
     }
 
     fn outside_whole(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Called>> {

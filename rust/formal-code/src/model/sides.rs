@@ -162,8 +162,7 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn calls_outside(&self, step: Node<'t>) -> bool {
         let body = self.syntax.form(self.syntax.plain(self.closure_of(step)));
         let body = body.and_then(|form| form.part("body"));
-        self.callable(step).is_some()
-            || body.is_some_and(|body| self.reach.callers.borrow().contains(&body.id()))
+        self.callable(step).is_some() || body.is_some_and(|body| self.needs_count(body))
     }
 
     fn side_type(&mut self, wrap: &Wrap, gives: &Type, found: &Type) -> Type {

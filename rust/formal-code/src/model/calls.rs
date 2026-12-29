@@ -12,6 +12,7 @@ use super::{
     lazy::reaches,
     lean::defined,
     lent::Done,
+    outside::Reach,
     syntax::{
         Form,
         Syntax,
@@ -327,18 +328,22 @@ impl<'t> Translator<'_, 't> {
         if !self.done.iter().any(|held| held.name == lean) {
             let saved = self.reach.open.then(|| self.clone());
             let mut known = self.reach.size();
-            let outer = self.learnt_around();
+            let before = self.reach.uncounted.borrow().len();
+            let ends = |reach: &Reach| reach.endings.borrow().len() + reach.handles.borrow().len();
+            let ended = ends(&self.reach);
             if self.reach.open {
                 self.blamed = None;
             }
             let mut written = self.function(name, function, instance.clone());
             while let (Err(why), Some(saved)) = (&written, &saved)
                 && self.reach.size() < ROOM
-                && self.learnt_around() == outer
+                && !self.is_stale(before)
+                && ends(&self.reach) == ended
                 && (self.reach.size() > known || self.leaves_blamed(why))
             {
                 known = self.reach.size();
                 *self = saved.clone();
+                self.reach.uncounted.borrow_mut().truncate(before);
                 self.blamed = None;
                 written = self.function(name, function, instance.clone());
             }
