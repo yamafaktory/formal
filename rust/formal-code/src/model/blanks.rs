@@ -369,6 +369,8 @@ impl<'t> Translator<'_, 't> {
         let at = self.answers.len();
         let found = self.asked_with(node, whole, &reads, gives, writes.len())?;
         self.answers[at].leaves = leaving;
+        let changed: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
+        self.answers[at].fixed = self.fixed_among(function, &changed);
         for (at, (_, value)) in writes.iter().enumerate() {
             let part = projection(&found.text, at + 1 + names.len(), count);
             self.line(format!("{} := {part}", value.text));
@@ -389,6 +391,52 @@ impl<'t> Translator<'_, 't> {
             _ => projection(&found.text, 0, count),
         };
         Ok(Some(Value { text, ty: answer }))
+    }
+
+    /// The places in `changed` of the parameters that can keep no reference to another changed
+    /// value. What a parameter refers to lives longer than each local, and longer than each other
+    /// parameter whose lifetime the signature does not name.
+    fn fixed_among(&self, function: Node<'t>, changed: &[&'t str]) -> Vec<usize> {
+        if self.is_risky(function) {
+            return Vec::new();
+        }
+        let lent = |name: &str| {
+            let mut held = self.frame.scope.iter().filter(|held| held.name == name);
+            let first = held.next().map(|held| self.types.head(&held.ty).lean());
+            let ty = first.filter(|_| held.next().is_none());
+            let pointer = |ty: String| self.names_pointer(&ty, &mut Vec::new());
+            self.frame.lent.contains(&name) && ty.is_some_and(|ty| !pointer(ty))
+        };
+        let named: Vec<bool> = changed
+            .iter()
+            .map(|name| lent(name) && self.names_lifetime(function, name))
+            .collect();
+        let fixed = |at: &usize| {
+            let own = changed[*at];
+            let mut others = (0..changed.len()).filter(|other| other != at);
+            let can = named[*at] || own == "self";
+            lent(own) && !(can && others.any(|other| named[other]))
+        };
+        (0..changed.len()).filter(fixed).collect()
+    }
+
+    /// Whether the type of the parameter `name` can hold a lifetime with a name. Formal reads the
+    /// code with blanks in the place of each lifetime.
+    fn names_lifetime(&self, function: Node<'t>, name: &str) -> bool {
+        let Some(list) = function.child_by_field_name("parameters") else {
+            return true;
+        };
+        let mut own = Syntax::children(list).into_iter().filter(|held| {
+            let pattern = held.child_by_field_name("pattern");
+            pattern.is_some_and(|pattern| self.syntax.text(pattern) == name)
+        });
+        let ty = own.next().and_then(|held| held.child_by_field_name("type"));
+        let Some(ty) = ty else {
+            return name != "self";
+        };
+        let text = self.syntax.text(ty);
+        let after = self.syntax.after(ty);
+        text.contains("  ") || text.contains("< ") || after.starts_with(' ')
     }
 
     /// The values that `node` uses. There are none when one of them is a pointer or a function.

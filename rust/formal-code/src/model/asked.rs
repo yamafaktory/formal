@@ -129,6 +129,7 @@ impl<'t> Translator<'_, 't> {
             gives: gives.clone(),
             stops,
             changes: 0,
+            fixed: Vec::new(),
             leaves: false,
         });
         let at = self.answers.len() - 1;

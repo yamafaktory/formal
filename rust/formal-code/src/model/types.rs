@@ -350,7 +350,7 @@ impl Type {
         changes > 0 && answers.iter().any(|ty| *ty != Self::Unit)
     }
 
-    pub(super) fn can_link(&self, changes: usize) -> bool {
+    pub(super) fn can_link(&self, changes: usize, fixed: &[usize]) -> bool {
         if changes == 0 {
             return false;
         }
@@ -359,7 +359,8 @@ impl Type {
             only => std::slice::from_ref(only),
         };
         let (answers, own) = parts.split_at(parts.len() - changes);
-        let among = own.len() > 1 && own.iter().any(Self::is_linked);
+        let mut free = own.iter().enumerate().filter(|(at, _)| !fixed.contains(at));
+        let among = own.len() > 1 && free.any(|(_, ty)| ty.is_linked());
         among || answers.iter().any(Self::is_linked)
     }
 

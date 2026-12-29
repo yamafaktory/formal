@@ -292,6 +292,10 @@ impl<'t> Syntax<'t> {
         self.source.get(node.byte_range()).unwrap_or_default()
     }
 
+    pub(super) fn after(&self, node: Node<'t>) -> &'t str {
+        self.source.get(node.end_byte()..).unwrap_or_default()
+    }
+
     /// The code from the start of `first` to the end of `last`.
     pub(super) fn between(&self, first: Node<'t>, last: Node<'t>) -> &'t str {
         let range = first.start_byte()..last.end_byte();

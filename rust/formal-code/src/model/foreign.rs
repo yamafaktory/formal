@@ -33,6 +33,8 @@ pub(super) struct Call<'t> {
     pub(super) gives: Type,
     pub(super) stops: bool,
     pub(super) changes: usize,
+    /// The changed values that keep no reference to another changed one, by place.
+    pub(super) fixed: Vec<usize>,
     /// Whether the last part of the answer is what the function around it returns at once.
     pub(super) leaves: bool,
 }
@@ -349,13 +351,30 @@ impl<'t> Translator<'_, 't> {
             || ["", " "].contains(&head),
             |inner| inner.starts_with(char::is_alphabetic),
         );
-        let pointers = ["*mut", "*const", "NonNull", "AtomicPtr"];
-        if !plain || pointers.iter().any(|word| text.contains(word)) {
+        if !plain || holds_pointer(text) {
             return false;
         }
         let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
         let mut inner = words.filter(|word| *word != name && self.homes.contains_key(*word));
         inner.all(|word| self.has_no_lifetime(word, seen))
+    }
+
+    /// Whether a type of the code that `text` names, or one that such a type holds, has a pointer.
+    pub(super) fn names_pointer(&self, text: &str, seen: &mut Vec<String>) -> bool {
+        if holds_pointer(text) {
+            return true;
+        }
+        let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        let mut homes = words.filter(|word| self.homes.contains_key(*word));
+        homes.any(|word| {
+            if seen.iter().any(|held| held == word) {
+                return false;
+            }
+            seen.push(word.to_string());
+            let kinds = ["record", "choice"].iter();
+            let mut found = kinds.flat_map(|kind| self.syntax.named(kind, word));
+            found.any(|own| self.names_pointer(self.syntax.text(own), seen))
+        })
     }
 
     fn settle_free(&mut self, name: &str, answers: usize, types: usize, marked: usize) {
@@ -432,7 +451,7 @@ impl<'t> Translator<'_, 't> {
                 goes_on = goes_on.without_answers(call.changes);
             }
             let apart = self.apart.borrow().contains(&call.node.id());
-            let linked = !apart && goes_on.can_link(call.changes)
+            let linked = !apart && goes_on.can_link(call.changes, &call.fixed)
                 || goes_on.can_hold(call.changes) && lending
                 || call.leaves && lending;
             self.keeps |= linked || call.changes > 0 && early.is_some_and(Type::is_linked);
@@ -473,4 +492,9 @@ impl<'t> Translator<'_, 't> {
         }
         Ok(())
     }
+}
+
+fn holds_pointer(text: &str) -> bool {
+    let pointers = ["*mut", "*const", "NonNull", "AtomicPtr"];
+    pointers.iter().any(|word| text.contains(word))
 }

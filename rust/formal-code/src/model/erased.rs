@@ -269,24 +269,26 @@ fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
     let method = method.and_then(|given| given.parent()?.child_by_field_name("function"));
     let method = method.and_then(|function| function.child_by_field_name("field"));
     let taken = method.is_some_and(|method| TAKERS.contains(&&source[method.byte_range()]));
-    let letter = |letter: char| letter.is_alphanumeric() || letter == '_';
-    let known = ["struct", "enum", "union", "trait", "mod", "type"]
-        .iter()
-        .any(|kind| {
-            let declared = format!("{kind} {owner}");
-            source
-                .match_indices(&declared)
-                .any(|(at, _)| !source[at + declared.len()..].starts_with(letter))
-        });
-    taken
-        && !known
+    let plain = taken
         && !PASSED.contains(&path)
         && name.starts_with(|letter: char| letter.is_lowercase())
         && owner.starts_with(char::is_uppercase)
         && !["Self", "Some", "String", "Vec"].contains(&owner)
         && path
             .chars()
-            .all(|letter| letter.is_alphanumeric() || "_:".contains(letter))
+            .all(|letter| letter.is_alphanumeric() || "_:".contains(letter));
+    if !plain {
+        return false;
+    }
+    let letter = |letter: char| letter.is_alphanumeric() || letter == '_';
+    !["struct", "enum", "union", "trait", "mod", "type"]
+        .iter()
+        .any(|kind| {
+            let declared = format!("{kind} {owner}");
+            source
+                .match_indices(&declared)
+                .any(|(at, _)| !source[at + declared.len()..].starts_with(letter))
+        })
 }
 
 /// The names that the pattern `node` makes mutable, with the place of the word that does it. There

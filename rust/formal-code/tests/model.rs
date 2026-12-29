@@ -2806,7 +2806,19 @@ fn an_unknown_answer_can_refer_to_a_changed_value_only_when_nothing_runs_after_i
         ),
         (
             "fn f(w: &mut other::Scope, k: &mut u8) -> bool { w.add(k) }",
+            false,
+        ),
+        (
+            "fn f<'a>(w: &mut other::Scope<'a>, k: &'a mut u8) -> bool { w.add(k) }",
             true,
+        ),
+        (
+            "fn f(w: &mut other::Scope, k: &mut u8) { w.add(k); w.run(); }",
+            false,
+        ),
+        (
+            "fn f(p: &mut H, q: &mut S) -> u8 { hidden(p, q); p.n }",
+            false,
         ),
     ];
     for (source, keeps) in cases {
@@ -2816,11 +2828,11 @@ fn an_unknown_answer_can_refer_to_a_changed_value_only_when_nothing_runs_after_i
         assert_eq!(model.contains(told), keeps, "{source}\n{model}");
     }
     let refused = [
-        "fn f(w: &mut other::Scope, k: &mut u8) { w.add(k); w.run(); }",
+        "fn f<'a>(w: &mut other::Scope<'a>, k: &'a mut u8) { w.add(k); w.run(); }",
         "fn g(s: &mut S) -> other::Guard { hidden(s) }\nfn f(s: &mut S) -> u8 { let x: other::Guard = g(s); x.set(3); s.n }",
         "fn f(s: &mut S, n: u8) -> other::Guard { if n > 3 { return f(s, n - 1); } hidden(s) }",
         "fn f(s: &mut S) -> other::Guard { let x: other::Guard = hidden(s); s.n = 3; x }",
-        "fn f(p: &mut H, q: &mut S) -> u8 { hidden(p, q); p.n }",
+        "fn f<'a>(p: &mut H<'a>, q: &'a mut S) -> u8 { hidden(p, q); p.n }",
     ];
     for source in refused {
         let source = format!("{types}{source}");
@@ -4380,10 +4392,12 @@ fn a_type_without_a_lifetime_keeps_no_reference_to_a_local() {
     assert!(model.contains("gap: for i in 0..n"), "{model}");
     let paths = "use std::path::PathBuf;\nfn f(n: u8) -> usize { let mut a = Vec::new(); let mut b = vec![0u8; 3]; a.push(PathBuf::from(\"x\")); for i in 0..n { other::go!(i, a, b); } a.len() + b.len() }";
     open(paths, "f").unwrap_or_else(|why| panic!("{why}"));
+    let lent = format!(
+        "struct S<'a> {{ at: other::Path<'a>, n: u8 }}\nimpl<'a> S<'a> {{ fn put(&mut self, n: u8) {{ self.n = n; }} }}\nfn f(s: &mut S, n: u8) -> u8 {{ {body} }}"
+    );
+    let model = open(&lent, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("gap: for i in 0..n"), "{model}");
     let refused = [
-        format!(
-            "struct S<'a> {{ at: other::Path<'a>, n: u8 }}\nimpl<'a> S<'a> {{ fn put(&mut self, n: u8) {{ self.n = n; }} }}\nfn f(s: &mut S, n: u8) -> u8 {{ {body} }}"
-        ),
         format!(
             "struct S {{ at: *mut u8, k: other::Path, n: u8 }}\nimpl S {{ fn put(&mut self, n: u8) {{ self.n = n; }} }}\nfn f(s: &mut S, n: u8) -> u8 {{ {body} }}"
         ),
@@ -5334,4 +5348,29 @@ fn a_pattern_on_a_cow_finds_its_value_and_not_who_owns_it() {
     let model = open(source, "f").unwrap();
     assert!(!model.contains("with the code at"), "{model}");
     assert!(model.contains("Cow_Owned_matches"), "{model}");
+}
+
+#[test]
+fn what_a_parameter_refers_to_keeps_no_reference_to_what_the_function_holds() {
+    for source in [
+        "fn f(p: &mut other::P, r: &mut dyn other::Sink) -> u8 { let mut k = 3u8; r.report(&mut k); k }",
+        "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { r.close(v); v.len() }",
+        "fn f<R: other::Sink>(v: &mut Vec<u8>, r: &mut R) -> usize { r.close(v); v.len() }",
+        "struct S { r: other::R }\nimpl S { fn f(&mut self, v: &mut Vec<u8>) -> usize { self.r.close(v); v.len() } }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(overwrites(&model), "{source}\n{model}");
+    }
+    for source in [
+        "fn f<'a>(v: &'a mut Vec<u8>, r: &mut other::R<'a>) -> usize { r.close(v); v.len() }",
+        "struct S<'a> { r: other::R<'a> }\nimpl<'a> S<'a> { fn f(&mut self, v: &'a mut Vec<u8>) -> usize { self.r.close(v); v.len() } }",
+        "fn f(v: &mut Vec<u8>) -> usize { let mut r = other::make(); r.close(v); r.go(); v.len() }",
+        "fn f(v: &mut Vec<u8>, mut r: other::R) -> usize { let mut q = r; q.close(v); q.go(); v.len() }",
+        "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { let mut r = other::make(); r.close(v); r.go(); v.len() }",
+        "struct S { r: *mut Vec<u8>, k: other::R }\nfn f(v: &mut Vec<u8>, r: &mut S) -> usize { other::go(r, v); v.len() }",
+        "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { let k = r.close(v); k.go(); v.len() }",
+        "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { unsafe { other::t() }; r.close(v); v.len() }",
+    ] {
+        assert!(open(source, "f").is_err(), "{source}");
+    }
 }
