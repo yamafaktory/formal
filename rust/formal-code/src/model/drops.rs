@@ -203,7 +203,9 @@ impl<'t> Translator<'_, 't> {
         let mut found = kinds.flat_map(|kind| self.syntax.named(kind, name));
         found.all(|own| {
             let text = self.syntax.text(own);
-            let generic = own.child_by_field_name("type_parameters").is_some();
+            let given = own.child_by_field_name("type_parameters");
+            let given = given.map_or_default(Syntax::children);
+            let generic = given.iter().any(|held| held.kind() != "const_parameter");
             let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
             !generic
                 && !text.contains('&')

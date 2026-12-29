@@ -6256,3 +6256,20 @@ fn an_impl_inside_a_function_is_read_like_one_outside() {
         }
     }
 }
+
+#[test]
+fn a_length_in_a_type_hides_no_reference_from_its_drop() {
+    let types = "trait B { fn b(&mut self); }\nimpl B for &mut u8 { fn b(&mut self) { **self = 9; } }\nstruct Z<const N: usize>([u8; N]);\nimpl<const N: usize> Drop for Z<N> { fn drop(&mut self) { other::wipe(&mut self.0); } }\nstruct W<const N: usize, T: B>(T);\nimpl<const N: usize, T: B> Drop for W<N, T> { fn drop(&mut self) { self.0.b(); } }\n";
+    let source = format!(
+        "{types}fn f(z: Z<4>, o: &other::K) -> [u8; 8] {{ let mut k = [0u8; 8]; o.enc(&z.0, &mut k); k }}"
+    );
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("← (Z_drop' outside')"), "{model}");
+    assert!(overwrites(&model), "{model}");
+    assert!(!model.contains("with the code at"), "{model}");
+    let source =
+        format!("{types}fn f(n: u8) -> u8 {{ let mut k = n; {{ let w = W::<3, _>(&mut k); }} k }}");
+    if let Ok(model) = open(&source, "f") {
+        assert!(!model.contains("W_drop"), "{model}");
+    }
+}
