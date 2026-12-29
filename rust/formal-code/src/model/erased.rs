@@ -368,49 +368,81 @@ const TAKERS: [&str; 11] = [
     "map_while",
 ];
 
-/// Whether `node` is the one argument of a method that calls it with one value.
-fn is_taken(node: Node<'_>, source: &str) -> bool {
+/// The methods whose one function takes nothing.
+const MAKERS: [&str; 5] = [
+    "get_or_insert_with",
+    "get_or_init",
+    "ok_or_else",
+    "or_insert_with",
+    "then",
+];
+
+/// Whether `node` is the one argument of one of `methods`.
+fn is_taken(node: Node<'_>, source: &str, methods: &[&str]) -> bool {
     let given = node
         .parent()
         .filter(|given| given.kind() == "arguments" && given.named_child_count() == 1);
     let method = given.and_then(|given| given.parent()?.child_by_field_name("function"));
     let method = method.and_then(|function| function.child_by_field_name("field"));
-    method.is_some_and(|method| TAKERS.contains(&&source[method.byte_range()]))
+    method.is_some_and(|method| methods.contains(&&source[method.byte_range()]))
 }
 
 /// Whether `node` is the path of a function that the file does not declare, given to a method that
-/// calls it with one value.
+/// calls it.
 fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
-    if node.kind() != "scoped_identifier" {
+    if !is_taken(node, source, &TAKERS) && !is_taken(node, source, &MAKERS) {
         return false;
     }
     let path = &source[node.byte_range()];
+    if node.kind() == "identifier" {
+        return is_imported(path, source) && !declares(&["fn", "struct"], path, source);
+    }
     let mut words = path.rsplit("::");
-    let (Some(name), Some(owner)) = (words.next(), words.next()) else {
+    let (Some(_), Some(owner)) = (words.next(), words.next()) else {
         return false;
     };
     let owner = owner.trim();
-    let taken = is_taken(node, source);
-    let plain = taken
+    let known = [
+        "Self", "Some", "String", "Vec", "bool", "char", "crate", "f32", "f64", "self", "str",
+        "super",
+    ];
+    let number = |owner: &str| {
+        let width = owner.strip_prefix(['i', 'u']);
+        width.is_some_and(|width| width == "size" || width.parse::<u8>().is_ok())
+    };
+    node.kind() == "scoped_identifier"
         && !PASSED.contains(&path)
-        && name.starts_with(|letter: char| letter.is_lowercase())
-        && owner.starts_with(char::is_uppercase)
-        && !["Self", "Some", "String", "Vec"].contains(&owner)
+        && !known.contains(&owner)
+        && !number(owner)
         && path
             .chars()
-            .all(|letter| letter.is_alphanumeric() || "_:".contains(letter));
-    if !plain {
-        return false;
-    }
+            .all(|letter| letter.is_alphanumeric() || "_:".contains(letter))
+        && !declares(
+            &["struct", "enum", "union", "trait", "mod", "type"],
+            owner,
+            source,
+        )
+}
+
+/// Whether `source` declares `name` with one of the words `kinds`.
+fn declares(kinds: &[&str], name: &str, source: &str) -> bool {
     let letter = |letter: char| letter.is_alphanumeric() || letter == '_';
-    !["struct", "enum", "union", "trait", "mod", "type"]
-        .iter()
-        .any(|kind| {
-            let declared = format!("{kind} {owner}");
-            source
-                .match_indices(&declared)
-                .any(|(at, _)| !source[at + declared.len()..].starts_with(letter))
-        })
+    kinds.iter().any(|kind| {
+        let declared = format!("{kind} {name}");
+        source
+            .match_indices(&declared)
+            .any(|(at, _)| !source[at + declared.len()..].starts_with(letter))
+    })
+}
+
+/// Whether a `use` of `source` brings `name` in.
+fn is_imported(name: &str, source: &str) -> bool {
+    let mut uses = source.split("use ").skip(1);
+    uses.any(|rest| {
+        let path = rest.split(';').next().unwrap_or(rest);
+        let mut words = path.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        words.any(|word| word == name)
+    })
 }
 
 /// A call of `for_each` on the items of a list that the code can change, written as a loop.
@@ -610,7 +642,11 @@ fn unmixed(node: Node<'_>, source: &str) -> Option<String> {
 fn closed(node: Node<'_>, source: &str) -> Option<String> {
     if is_passed_outside(node, source) {
         let path = &source[node.byte_range()];
-        return Some(format!("|formal_held| {path}(formal_held)"));
+        return Some(if is_taken(node, source, &MAKERS) {
+            format!("|| {path}()")
+        } else {
+            format!("|formal_held| {path}(formal_held)")
+        });
     }
     let path = &source[node.byte_range()];
     let given = node.kind() == "scoped_identifier"

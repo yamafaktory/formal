@@ -7114,3 +7114,25 @@ fn a_static_that_formal_cannot_read_is_an_unknown_value_of_its_type() {
     let lost = open("fn f(k: u8) -> u8 { k + nowhere }", "f");
     assert!(lost.is_ok_and(|model| model.contains("what `nowhere` holds")));
 }
+
+#[test]
+fn a_function_of_other_code_can_be_given_by_its_path() {
+    let head = "use other::{helper, Kind};\n";
+    for (body, called) in [
+        ("v.map(other::make); 0", "(other_make outside' "),
+        ("v.map(helper); 0", "(other_helper outside' "),
+        ("v.map(Kind::One); 0", "(other_Kind_One outside' "),
+        ("v.ok_or_else(other::none); 0", "(other_none outside')"),
+        ("v.ok_or(3).map_err(helper); 0", "(other_helper outside' "),
+        (
+            "let k: Vec<other::T> = v.into_iter().map(helper).collect(); 0",
+            "(other_helper outside' ",
+        ),
+        ("v.map(u32::from).unwrap_or(0) as u8", "u32"),
+    ] {
+        let source = format!("{head}fn f(v: Option<u8>) -> u8 {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(called), "{source}\n{model}");
+    }
+}
