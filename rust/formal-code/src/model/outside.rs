@@ -253,7 +253,7 @@ impl<'t> Translator<'_, 't> {
         let root = self.root(receiver);
         let held =
             root.and_then(|root| self.frame.scope.iter().rev().find(|held| held.name == root));
-        let still = held.map_or(root.is_none(), |held| held.fixed);
+        let still = name == "into" || held.map_or(root.is_none(), |held| held.fixed);
         let known = self.knows(&format!("{kind}.{name}"))
             || self
                 .syntax

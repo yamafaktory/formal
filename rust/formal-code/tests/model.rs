@@ -5469,3 +5469,30 @@ fn a_reference_into_a_value_of_another_crate_is_an_unknown_answer() {
         assert!(model.contains("s.v ++ [1]"), "{body}\n{model}");
     }
 }
+
+#[test]
+fn a_number_that_gets_its_value_later_turns_into_a_type_of_another_crate() {
+    let source = "use other::W; fn f(c: bool, m: u16) -> W { let n; if c { n = m; } else { n = 2; } n.into() }";
+    let model = open(source, "f").unwrap();
+    assert!(!model.contains("with the code at"), "{model}");
+    let kept = "use other::W; fn f(m: u16) -> W { let mut n = m; n += 1; n.weird() }";
+    let model = open(kept, "f").unwrap();
+    assert!(model.contains("with the code at"), "{model}");
+}
+
+#[test]
+fn a_choice_inside_a_pattern_gives_each_name_the_value_of_the_first_match() {
+    let head = "#[derive(Clone, Copy)] enum S { A { len: u8 }, B { len: u8 }, C }";
+    for source in [
+        "fn f(s: S) -> u8 { if let S::A { len } | S::B { len } = s { len } else { 0 } }",
+        "fn f(s: Option<S>) -> u8 { match s { Some(S::A { len } | S::B { len }) => len, _ => 0 } }",
+        "fn f(s: (u8, u8)) -> u8 { match s { (n, 0) | (0, n) => n, _ => 1 } }",
+        "fn f(s: S, c: u8) -> S { match (s, c) { (S::A { len } | S::B { len }, _) if len >= 3 => S::C, (S::A { len } | S::B { len }, b'-') => S::B { len: len + 1 }, _ => s } }",
+    ] {
+        let source = format!("{head} {source}");
+        strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    let guarded = "fn f(s: (Option<(u8, u8)>, u8)) -> u8 { match s { (Some((n, _) | (_, n)), _) if n > 5 => n, _ => 0 } }";
+    let model = strict(guarded).unwrap();
+    assert_eq!(model.matches("> 5").count(), 2, "{model}");
+}

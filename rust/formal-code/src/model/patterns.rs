@@ -248,6 +248,9 @@ impl<'t> Translator<'_, 't> {
         let mut steps = Vec::new();
         let test = match (pattern, subject) {
             (Some(pattern), Some(subject)) => {
+                if form.part("guard").is_some() && self.chooses(*pattern) {
+                    return Err(self.unknown(*pattern));
+                }
                 steps.push(Step::Match(*pattern, subject.clone()));
                 steps.extend(form.part("guard").map(Step::Test));
                 self.test(&mut steps)?
@@ -412,22 +415,7 @@ impl<'t> Translator<'_, 't> {
             "case" if self.is_constant_of_type(node, form) => self.equals(node, subject).map(Some),
             "shape" | "case" | "none" => self.shaped(node, form, subject, found),
             "tuple" => self.tupled(node, form, subject, found),
-            "either" => {
-                let items: Vec<Node<'t>> = form.all("item").collect();
-                let mut tests = Vec::new();
-                let mut always = false;
-                for item in items {
-                    let mut inner = Vec::new();
-                    match self.pattern(item, subject, &mut inner)? {
-                        Some(test) => tests.push(test),
-                        None => always = true,
-                    }
-                    if !inner.is_empty() {
-                        return Err(self.unknown(node));
-                    }
-                }
-                Ok((!always).then(|| format!("({})", tests.join(" || "))))
-            }
+            "either" => self.chosen_from(node, form, subject, found),
             "parts" => self.listed(node, form, subject, found),
             "between" => {
                 let end = if form.setting("end") == Some("open") {
@@ -449,6 +437,60 @@ impl<'t> Translator<'_, 't> {
             }
             _ => Err(self.unknown(node)),
         }
+    }
+
+    /// A choice between patterns. Each name takes its value from the first one that matches.
+    fn chosen_from(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        subject: &Value,
+        found: &mut Found<'t>,
+    ) -> Outcome<Option<String>> {
+        let mut tests = Vec::new();
+        let mut always = false;
+        let mut ways: Vec<Found<'t>> = Vec::new();
+        for item in form.all("item") {
+            let mut inner = Vec::new();
+            let test = self.pattern(item, subject, &mut inner)?;
+            if inner
+                .iter()
+                .any(|(_, value)| self.reference_of(&value.text).is_some())
+            {
+                return Err(self.unknown(node));
+            }
+            ways.push(inner);
+            always = test.is_none();
+            tests.extend(test);
+            if always {
+                break;
+            }
+        }
+        let Some((last, before)) = ways.split_last() else {
+            return Err(self.unknown(node));
+        };
+        for (name, value) in last {
+            let mut text = value.text.clone();
+            for (way, test) in before.iter().zip(&tests).rev() {
+                let own = way.iter().find(|(held, _)| held == name);
+                let (_, own) = own.ok_or_else(|| self.unknown(node))?;
+                self.same(node, &own.ty, &value.ty)?;
+                if own.text != text {
+                    text = format!("(if {test} then {} else {text})", own.text);
+                }
+            }
+            let ty = value.ty.clone();
+            self.found(node, name, &Value { text, ty }, found)?;
+        }
+        Ok((!always).then(|| format!("({})", tests.join(" || "))))
+    }
+
+    /// Whether a choice inside the pattern `node` gives a name its value.
+    fn chooses(&self, node: Node<'t>) -> bool {
+        self.is_either(node) && self.binds(node)
+            || Syntax::children(self.syntax.plain(node))
+                .into_iter()
+                .any(|child| self.chooses(child))
     }
 
     fn tupled(

@@ -359,6 +359,84 @@ fn mixed<'s>(node: Node<'_>, source: &'s str, found: &mut Vec<(usize, usize, &'s
         .all(|child| mixed(child, source, found))
 }
 
+const CHOICES: usize = 16;
+
+/// A branch with a guard whose pattern holds a choice, written with one whole pattern for each
+/// way through it. The code tries the guard again for each way.
+fn spread(node: Node<'_>, source: &str) -> Option<String> {
+    if node.kind() != "match_arm" {
+        return None;
+    }
+    let whole = node.child_by_field_name("pattern")?;
+    whole.child_by_field_name("condition")?;
+    let pattern = whole.named_child(0)?;
+    if !has_inner_choice(pattern, source, false) {
+        return None;
+    }
+    let ways = ways_through(pattern, source)?;
+    let text = ways.join(" | ").replace('\n', " ");
+    let lines = source[pattern.byte_range()].matches('\n').count();
+    let after = &source[pattern.end_byte()..node.end_byte()];
+    Some(format!("{text}{}{after}", "\n".repeat(lines)))
+}
+
+fn has_inner_choice(node: Node<'_>, source: &str, inside: bool) -> bool {
+    let choice = node.kind() == "or_pattern";
+    if choice && inside {
+        return gives_name(node, source);
+    }
+    let mut cursor = node.walk();
+    let mut children = node.named_children(&mut cursor);
+    children.any(|child| has_inner_choice(child, source, !choice))
+}
+
+fn gives_name(node: Node<'_>, source: &str) -> bool {
+    let text = &source[node.byte_range()];
+    let own = match node.kind() {
+        "shorthand_field_identifier" => true,
+        "identifier" => text.starts_with(|letter: char| letter.is_lowercase() || letter == '_'),
+        _ => false,
+    };
+    let mut cursor = node.walk();
+    let mut children = node.named_children(&mut cursor);
+    own || children.any(|child| gives_name(child, source))
+}
+
+/// Each way through the choices of the pattern `node`, in the order in which the code tries them.
+fn ways_through(node: Node<'_>, source: &str) -> Option<Vec<String>> {
+    let mut cursor = node.walk();
+    let children = node.named_children(&mut cursor);
+    let kept = node.kind().contains("comment") || node.kind().contains("string");
+    if kept && source[node.byte_range()].contains(['\n', '/']) {
+        return None;
+    }
+    if node.kind() == "or_pattern" {
+        let ways = children.map(|child| ways_through(child, source));
+        let ways: Vec<Vec<String>> = ways.collect::<Option<_>>()?;
+        return Some(ways.concat()).filter(|ways| ways.len() <= CHOICES);
+    }
+    let mut ways = vec![String::new()];
+    let mut at = node.start_byte();
+    for child in children {
+        let between = &source[at..child.start_byte()];
+        let inner = ways_through(child, source)?;
+        if ways.len() * inner.len() > CHOICES {
+            return None;
+        }
+        let longer = |way: &String| {
+            let ways = inner.iter().map(|text| format!("{way}{between}{text}"));
+            ways.collect::<Vec<_>>()
+        };
+        ways = ways.iter().flat_map(longer).collect();
+        at = child.end_byte();
+    }
+    let end = &source[at..node.end_byte()];
+    for way in &mut ways {
+        way.push_str(end);
+    }
+    Some(ways)
+}
+
 /// A branch whose pattern makes a name mutable, written with a copy that the branch changes.
 fn unmixed(node: Node<'_>, source: &str) -> Option<String> {
     let part = |name: &str| node.child_by_field_name(name);
@@ -595,6 +673,7 @@ fn expanded(
         .or_else(|| named_first(node, source))
         .or_else(|| unmixed(node, source))
         .or_else(|| for_items(node, source))
+        .or_else(|| spread(node, source))
         .or_else(|| spent(node, source))
     {
         let (start, end) = (node.start_byte(), node.end_byte());
