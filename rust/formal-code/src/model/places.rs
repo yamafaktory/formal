@@ -149,7 +149,7 @@ impl<'t> Translator<'_, 't> {
         let at = self.value(at)?;
         self.integer(node, &at)?;
         let text = self.index(&place.value.text, &at.text);
-        let at = self.held(Value { text, ty: at.ty });
+        let at = self.unmoved(Value { text, ty: at.ty });
         let found = format!("(Lang.item {} {})", place.value.text, at.text);
         place.value = self.bind(&found, item);
         place.path.push(Step::Item {

@@ -37,19 +37,20 @@ def painted (input : (List Int) × Int × Int) : Option ((List Int) × Int) := d
   held := (Lang.putBack held v'5 v'4.2)
   let n : Int := v'4.1
   let v'7 : Int := «from»
-  let v'8 ← (Lang.cut held v'7 (Int.ofNat (List.length held)))
-  let v'9 : (List Int) := v'8
-  let mut last : (List Int) := v'9
-  let v'10 ← (Lang.item last 0)
+  let v'8 : Int := (Int.ofNat (List.length held))
+  let v'9 ← (Lang.cut held v'7 v'8)
+  let v'10 : (List Int) := v'9
+  let mut last : (List Int) := v'10
+  let v'11 ← (Lang.item last 0)
   last := (List.set last (Int.toNat 0) 7)
   held := (Lang.putBack held v'7 last)
-  let v'11 ← (Lang.cut last 0 1)
-  let v'12 ← paint (v'11, 5)
-  let v'13 ← (Lang.cut last 0 1)
-  last := (Lang.putBack last 0 v'12.2)
+  let v'12 ← (Lang.cut last 0 1)
+  let v'13 ← paint (v'12, 5)
+  let v'14 ← (Lang.cut last 0 1)
+  last := (Lang.putBack last 0 v'13.2)
   held := (Lang.putBack held v'7 last)
-  let v'14 ← paint (last, 4)
-  last := v'14.2
+  let v'15 ← paint (last, 4)
+  last := v'15.2
   held := (Lang.putBack held v'7 last)
   return (held, n)
 

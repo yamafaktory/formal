@@ -22,13 +22,14 @@ def rest_marked (input : (List Int) × Int) : Option (List Int) := do
   let mut items : List Int := input.1
   let count : Int := input.2
   let mut items'1 : (List Int) := items
-  let v'2 ← (Lang.cut items'1 1 (Int.ofNat (List.length items'1)))
-  for v'3 in (Lang.range 0 (Int.ofNat (List.length v'2))) do
-    let v'4 ← (Lang.cut items'1 1 (Int.ofNat (List.length items'1)))
-    let v'5 ← (Lang.item v'4 v'3)
-    let mut item : Int := v'5
+  let v'2 : Int := (Int.ofNat (List.length items'1))
+  let v'3 ← (Lang.cut items'1 1 v'2)
+  for v'4 in (Lang.range 0 (Int.ofNat (List.length v'3))) do
+    let v'5 ← (Lang.cut items'1 1 v'2)
+    let v'6 ← (Lang.item v'5 v'4)
+    let mut item : Int := v'6
     item := (u8.wrap (item + count))
-    items'1 := (Lang.putBack items'1 1 (List.set v'4 (Int.toNat v'3) item))
+    items'1 := (Lang.putBack items'1 1 (List.set v'5 (Int.toNat v'4) item))
     pure ()
   return items'1
 

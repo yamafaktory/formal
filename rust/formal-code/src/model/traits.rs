@@ -54,7 +54,7 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn types_of(&mut self, wanted: &str) -> Vec<(Node<'t>, Type)> {
+    fn types_of(&mut self, wanted: &str) -> Vec<(Node<'t>, Outcome<Type>)> {
         let mut found = Vec::new();
         self.owners(self.syntax.root, &mut found);
         let mut types = Vec::new();
@@ -63,9 +63,17 @@ impl<'t> Translator<'_, 't> {
                 continue;
             }
             let from = std::mem::replace(&mut self.from, self.syntax.module_of(name));
-            let ty = self.ty(name);
+            let whole = match name.parent() {
+                Some(whole)
+                    if whole.kind() == "generic_type" && !self.declares(self.syntax.text(name)) =>
+                {
+                    whole
+                }
+                _ => name,
+            };
+            let ty = self.ty(whole);
             self.from = from;
-            types.extend(ty.ok().map(|ty| (name, ty)));
+            types.push((name, ty));
         }
         types
     }
@@ -78,7 +86,8 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn first_of(&mut self, node: Node<'t>, name: &str, held: &str) -> Outcome<Type> {
-        let mut types = self.types_of(held);
+        let types = self.types_of(held).into_iter();
+        let mut types: Vec<_> = types.filter_map(|(at, ty)| Some((at, ty.ok()?))).collect();
         if self.reach.open {
             let around = self.owner(node).map(|owner| self.syntax.text(owner));
             types.retain(|(at, _)| Some(self.syntax.text(*at)) != around);
@@ -131,8 +140,19 @@ impl<'t> Translator<'_, 't> {
             }
             if let Some(held) = default {
                 let types = self.types_of(held);
-                if types.iter().any(|(_, held)| self.types.head(held) == head) {
+                let is =
+                    |ty: &Outcome<Type>| ty.as_ref().is_ok_and(|ty| self.types.head(ty) == head);
+                let may = |(at, ty): &(Node<'t>, Outcome<Type>)| match ty {
+                    Ok(ty) => self.can_meet(ty, &head),
+                    Err(_) => !self.declares(self.syntax.text(*at)),
+                };
+                if types.iter().any(|(_, ty)| is(ty)) {
                     given.push((function, true));
+                } else if plain && types.iter().any(may) {
+                    return Err(refusal(
+                        node,
+                        &format!("formal cannot tell whether this is the `{name}` of the code"),
+                    ));
                 }
             } else if self.is_blanket(function) {
                 return Err(refusal(

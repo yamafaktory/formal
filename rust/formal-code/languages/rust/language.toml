@@ -340,6 +340,7 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "text.chars" = ["same text -> chars"]
 "text.bytes" = ["utf8 text -> bytes"]
 "text.as_bytes" = ["utf8 text -> bytes"]
+"text.into_bytes" = ["utf8 text -> bytes"]
 "text.to_ascii_lowercase" = ["allLower text -> text"]
 "text.to_ascii_uppercase" = ["allUpper text -> text"]
 "text.to_lowercase" = ["Formal.Unicode.lower text -> text"]
@@ -725,7 +726,7 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 later = ["map", "filter", "filter_map", "flat_map", "enumerate", "chain", "rev", "flatten"]
 whole = ["collect", "count", "fold", "sum", "product", "max", "min", "last", "max_by", "max_by_key", "min_by", "min_by_key", "reduce", "partition", "unzip"]
 drains = ["extend"]
-moving = ["next", "nth", "any", "all", "find", "find_map", "position"]
+moving = ["next", "nth", "any", "all", "find", "find_map", "position", "rposition"]
 
 [refused]
 "code that runs at the same time or later" = ["async", "async_block", "await", "await_expression", "gen", "gen_block", "yield", "yield_expression"]

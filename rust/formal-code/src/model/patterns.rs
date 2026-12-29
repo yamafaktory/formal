@@ -339,6 +339,15 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// The value under a name that no later line gives another value.
+    pub(super) fn unmoved(&mut self, value: Value) -> Value {
+        let mut scope = self.frame.scope.iter();
+        if scope.any(|held| held.text == value.text && self.frame.changed.contains(&held.name)) {
+            return self.fixed(&value);
+        }
+        self.held(value)
+    }
+
     pub(super) fn fixed(&mut self, value: &Value) -> Value {
         let ty = self.lean_type(&value.ty);
         let text = self.fresh();

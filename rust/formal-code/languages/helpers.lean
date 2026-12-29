@@ -552,6 +552,11 @@ def Lang.startsWhereOrStop (text : List Char) (f : Char → Option Bool) : Optio
 
 def Lang.withHeld {α : Type} (xs : List α) (x : Option α) : List α := xs ++ x.toList
 
+def Lang.precedes {α : Type} (less : α → α → Bool) : List α → List α → Bool
+  | _, [] => false
+  | [], _ => true
+  | x :: xs, y :: ys => less x y || (!less y x && Lang.precedes less xs ys)
+
 def Lang.inOrder {α : Type} [Ord α] (xs : List α) : Bool :=
   (xs.zip (xs.drop 1)).all fun (x, y) => compare x y == .lt
 

@@ -2045,7 +2045,7 @@ fn a_value_taken_out_of_its_place_leaves_the_right_one() {
         ),
         (
             "mod cmp { pub fn min(a: u8, b: u8) -> u8 { a } }\nfn f(n: u8) -> u8 { cmp::min(n, 3) }",
-            "min (",
+            "min' (",
         ),
     ] {
         let written = model("a.rs", own, "f", None).expect("a model");
@@ -3822,4 +3822,80 @@ fn each_program_of_a_package_is_a_crate_of_its_own() {
             assert!(model.contains(answer), "{model}");
         }
     }
+}
+
+#[test]
+fn a_place_keeps_the_index_that_it_had_when_the_code_took_it() {
+    let next = "fn nx(i: &mut usize) -> usize { *i += 1; *i }\nfn setp(a: &mut usize, b: usize) { *a = b; }\n";
+    for (body, wanted) in [
+        ("let r = &mut v[i]; i += 1; *r = i;", "let v'1 : Int := i"),
+        (
+            "for x in &mut v[i..] { i += 1; *x += i; }",
+            "let v'1 : Int := i",
+        ),
+        ("v[nx(&mut i)] = i;", "let v'5 : Int := i"),
+    ] {
+        let source =
+            format!("{next}fn f(mut v: Vec<usize>, mut i: usize) -> Vec<usize> {{ {body} v }}");
+        let written = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(written.contains(wanted), "{source}\n{written}");
+    }
+    let source = format!(
+        "{next}fn f(mut v: Vec<usize>, mut i: usize) -> Vec<usize> {{ setp(&mut v[i], nx(&mut i)); v }}"
+    );
+    let refused = refusal("a.rs", &source, "f");
+    assert!(refused.contains("where this call writes"), "{refused}");
+}
+
+#[test]
+fn a_name_of_the_code_does_not_hide_a_name_that_the_model_uses() {
+    let shadowed = "fn rd(v: &mut u8) -> u8 { *v ^= 1; *v }\nfn f(n: u8) -> [u8; 2] { let v = n; let mut v = v & 7; [v, rd(&mut v)] }";
+    let written = strict(shadowed).expect("a model");
+    assert!(written.contains("let mut v_'"), "{written}");
+    let source = "fn f(n: u8, mut v: Vec<u8>) -> u8 { let mut x = n; for q in &mut v { *q = 1; } let mut add = |q: u8| { x = x.wrapping_add(q); }; add(1); add(2); (127 >> (n % 8)).max(x) }";
+    let written = strict(source).expect("a model");
+    assert!(written.contains("((127 : Int) >>> "), "{written}");
+    assert_eq!(written.matches("\n  let mut q : ").count(), 1, "{written}");
+    let source = "fn pure(a: u8) -> u8 { a / 2 }\nfn f(n: u8) -> u8 { let max = n.max(3); let some = pure(max); max.max(some) }";
+    let written = strict(source).expect("a model");
+    for wanted in [
+        "def pure' ",
+        "let max' : Int := (max n 3)",
+        "(max max' some')",
+    ] {
+        assert!(written.contains(wanted), "{written}");
+    }
+}
+
+#[test]
+fn a_default_method_of_the_code_on_a_type_of_the_library_is_not_ignored() {
+    let source = "trait Seq { fn first(&self) -> Option<i32> { Some(42) } }\nimpl Seq for Vec<i32> {}\nfn f(v: Vec<i32>) -> Option<i32> { v.first() }";
+    let refused = refusal("a.rs", source, "f");
+    assert!(refused.contains("of its own"), "{refused}");
+    let source = "fn f(v: Vec<i32>) -> usize { let mut it = v.iter(); let a = it.rposition(|x| *x == 1); it.count() }";
+    assert!(strict(source).is_err());
+}
+
+#[test]
+fn two_values_come_in_the_order_that_the_code_derives() {
+    let head = "#[derive(PartialEq, PartialOrd)]\nenum K { A, B(u8) }\n#[derive(PartialEq, PartialOrd)]\nenum N { A = 5, B = 2 }\n";
+    for (code, wanted) in [
+        (
+            "fn f(a: K, b: K) -> bool { a < b }",
+            "| K.A => 0 | K.B _ => 1",
+        ),
+        (
+            "fn f(a: Vec<u8>, b: Vec<u8>) -> bool { a >= b }",
+            "(!(Lang.precedes ",
+        ),
+        (
+            "fn f(a: Option<u8>, b: Option<u8>) -> bool { a < b }",
+            "| none, some _ => true",
+        ),
+    ] {
+        let source = format!("{head}{code}");
+        let written = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(written.contains(wanted), "{written}");
+    }
+    assert!(strict(&format!("{head}fn f(a: N, b: N) -> bool {{ a < b }}")).is_err());
 }

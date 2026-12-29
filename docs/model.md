@@ -88,7 +88,7 @@ These faults gave a wrong model while we wrote the engine. Look for them in each
 **formal** refuses the function, or holds the part as unknown:
 
 - Inline assembly, procedural macros, and a macro that the files at hand do not define.
-- `spawn`, `select!`, and a future that nothing awaits.
+- Threads, `spawn`, `select!`, and a future that nothing awaits. Write a state machine for these: `docs/machines.md`.
 - The content of a `Cell`, a `RefCell` or a lock.
 - A function where a value with a `drop` of its own goes away.
 - A reference that unknown code can keep, or an iterator that an unknown call moves.

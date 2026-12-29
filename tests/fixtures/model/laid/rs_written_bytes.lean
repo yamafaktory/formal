@@ -30,12 +30,13 @@ def written_bytes (input : Int × Int) : Option ((List Int) × (List Int)) := do
   let v'3 : (List Int) := v'1
   let v'4 ← (Lang.sameLength v'3 v'2)
   out := (Lang.putBack out 0 v'4)
-  let v'5 ← (Lang.cut out 4 (Int.ofNat (List.length out)))
-  let v'6 : (List Int) := (List.reverse (Lang.bytesOf 2 m))
-  let v'7 ← (Lang.cut v'6 0 2)
-  let v'8 : (List Int) := v'5
-  let v'9 ← (Lang.sameLength v'8 v'7)
-  out := (Lang.putBack out 4 v'9)
+  let v'5 : Int := (Int.ofNat (List.length out))
+  let v'6 ← (Lang.cut out 4 v'5)
+  let v'7 : (List Int) := (List.reverse (Lang.bytesOf 2 m))
+  let v'8 ← (Lang.cut v'7 0 2)
+  let v'9 : (List Int) := v'6
+  let v'10 ← (Lang.sameLength v'9 v'8)
+  out := (Lang.putBack out 4 v'10)
   return (out, (Lang.bytesOf 2 m))
 
 def written_bytes.valid (input : Int × Int) : Bool := (i32 input.1).isSome && (u16 input.2).isSome

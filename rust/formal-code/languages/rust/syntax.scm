@@ -36,7 +36,7 @@
 (field_declaration (visibility_modifier)? @_seen name: (_) @field.name type: (_) @field.type) @field
 (enum_item (visibility_modifier)? @_seen !type_parameters name: (_) @choice.name body: (_) @choice.body) @choice
 (enum_item (visibility_modifier)? @_seen name: (_) @choice.name type_parameters: (_) @choice.generic (where_clause)? @choice.generic body: (_) @choice.body) @choice
-(enum_variant name: (_) @variant.name value: (_)? @_seen) @variant
+(enum_variant name: (_) @variant.name value: (_)? @variant.number) @variant
 (enum_variant name: (_) @variant.name body: (field_declaration_list) @variant.body) @variant
 (enum_variant name: (_) @variant.name body: (ordered_field_declaration_list . type: (_) @variant.item ("," . type: (_) @variant.item)*)) @variant
 (impl_item body: (declaration_list (type_item !type_parameters name: (_) @linked.name type: (_) @linked.type) @linked))
@@ -114,6 +114,7 @@
 ((index_expression . (call_expression function: (field_expression value: (_) @item.value field: (field_identifier) @_view) arguments: (arguments . "(" . ")" .) @_seen) . (_) @item.at) @item (#any-of? @_view "as_mut" "as_mut_slice"))
 (index_expression . (_) @item.value . (_) @item.at .) @item
 ((identifier) @none (#eq? @none "None"))
+((generic_function function: (identifier) @_name type_arguments: (type_arguments "<" @_seen . (_) @none.item . ">" @_seen)) @none (#eq? @_name "None"))
 (identifier) @name
 "_" @any
 (integer_literal) @number
@@ -189,7 +190,7 @@
 ((scoped_identifier path: (_) @_seen name: (_) @_seen) @unwritten (#any-of? @unwritten "fmt::Error" "std::fmt::Error" "core::fmt::Error"))
 (scoped_identifier path: (identifier) @case.type name: (identifier) @case.name) @case
 (scoped_type_identifier path: (_) @case.type name: (type_identifier) @case.name) @case
-((call_expression function: (scoped_identifier path: (_) @cast.type name: (_) @_name) arguments: (arguments . (_) @cast.value .)) @cast (#set! is "from") (#eq? @_name "from") (#any-of? @cast.type "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize"))
+((call_expression function: (scoped_identifier path: (_) @cast.type name: (_) @_name) arguments: (arguments . (_) @cast.value .)) @cast (#set! is "from") (#eq? @_name "from") (#any-of? @cast.type "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize"))
 (call_expression function: (scoped_identifier path: (bracketed_type (qualified_type type: (_) @call.type alias: (_) @call.trait) @_seen) @_seen name: (identifier) @call.name) arguments: (_) @call.arguments) @call
 (call_expression function: (generic_function function: (scoped_identifier path: (bracketed_type (qualified_type type: (_) @call.type alias: (_) @call.trait) @_seen) @_seen name: (identifier) @call.name) type_arguments: (type_arguments) @call.given) arguments: (_) @call.arguments) @call
 (call_expression function: (scoped_identifier path: (_) @call.type name: (identifier) @call.name) arguments: (_) @call.arguments) @call

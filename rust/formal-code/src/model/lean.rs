@@ -322,6 +322,9 @@ pub(super) fn allowed(name: &str) -> String {
 
 pub(super) fn escaped(name: &str) -> String {
     let name = &*allowed(name);
+    if CALLED.contains(&name) {
+        return format!("{name}'");
+    }
     let plain = name
         .chars()
         .all(|letter| letter.is_ascii_alphanumeric() || "_'".contains(letter));
@@ -331,6 +334,9 @@ pub(super) fn escaped(name: &str) -> String {
         format!("«{name}»")
     }
 }
+
+/// The functions of Lean that a model calls by a plain name.
+const CALLED: [&str; 7] = ["decide", "default", "max", "min", "none", "pure", "some"];
 
 const TAKEN: [&str; 17] = [
     "Bool",

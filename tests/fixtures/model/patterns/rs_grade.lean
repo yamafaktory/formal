@@ -40,8 +40,8 @@ def grade (input : (Option Int) × Int) : Option Int := do
               let v'4 : Int ← if (y == 1) then
                 pure v
               else
-                let v'3 : Int := 7
-                pure v'3
+                let v_'3 : Int := 7
+                pure v_'3
               pure v'4
             pure v'5
           pure v'6

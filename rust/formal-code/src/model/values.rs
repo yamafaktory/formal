@@ -154,10 +154,20 @@ impl<'t> Translator<'_, 't> {
                 text: "()".to_string(),
                 ty: super::translate::unwritten(),
             }),
-            "none" => Ok(Value {
-                text: "none".to_string(),
-                ty: Type::Option(Box::new(self.types.open())),
-            }),
+            "none" => {
+                let item = form.part("item");
+                let Some(item) = item.filter(|item| self.syntax.text(*item) != "_") else {
+                    return Ok(Value {
+                        text: "none".to_string(),
+                        ty: Type::Option(Box::new(self.types.open())),
+                    });
+                };
+                let ty = Type::Option(Box::new(self.ty(item)?));
+                Ok(Value {
+                    text: format!("(none : {})", self.lean_type(&ty)),
+                    ty,
+                })
+            }
             "some" => {
                 let inner = self.value(part("value")?)?;
                 Ok(Value {

@@ -16,7 +16,7 @@ def Rank.fits (p : Rank) : Bool := (u8 p.level).isSome && (i16 p.order).isSome
 def larger'1 (input : Rank × Rank) : Option Rank := do
   let a : Rank := input.1
   let b : Rank := input.2
-  let v'1 : Rank ← if (decide (b.level < a.level) || (b.level == a.level && (decide (b.order < a.order)))) then
+  let v'1 : Rank ← if ((decide (b.level < a.level)) || (b.level == a.level && (decide (b.order < a.order)))) then
     pure a
   else
     pure b

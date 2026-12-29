@@ -186,12 +186,14 @@ impl<'t> Translator<'_, 't> {
             if let Some(end) = &end {
                 self.integer(node, end)?;
             }
-            ends.push(end.map(|end| self.held(end).text));
+            ends.push(end.map(|end| self.unmoved(end).text));
         }
         let low = ends[0].take().unwrap_or_else(|| "0".to_string());
-        let high = match ends[1].take() {
-            Some(high) => high,
-            None => self.length(node, &whole)?.text,
+        let high = if let Some(high) = ends[1].take() {
+            high
+        } else {
+            let length = self.length(node, &whole)?;
+            self.held(length).text
         };
         let found = format!("(Lang.cut {} {low} {high})", whole.text);
         place.value = self.bind(&found, whole.ty);

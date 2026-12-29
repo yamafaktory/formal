@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::{
     lean::escaped,
+    shapes::Shape,
     syntax::Form,
     translate::{
         Outcome,
@@ -147,45 +148,142 @@ impl<'t> Translator<'_, 't> {
         first: &Value,
         second: &Value,
     ) -> Outcome<String> {
-        let parts: Vec<(String, Type)> = match self.types.head(&first.ty) {
+        self.earlier(node, &first.ty, (&first.text, &second.text), 0)
+    }
+
+    fn earlier(
+        &mut self,
+        node: Node<'t>,
+        ty: &Type,
+        (a, b): (&str, &str),
+        depth: usize,
+    ) -> Outcome<String> {
+        let ty = self
+            .types
+            .settled(ty, self.integer)
+            .unwrap_or_else(|| ty.clone());
+        let head = self.types.head(&ty);
+        let (x, y) = (format!("x{depth}'"), format!("y{depth}'"));
+        match head {
+            Type::Int(_) | Type::Char | Type::Text(Units::Characters) => {
+                Ok(format!("(decide ({a} < {b}))"))
+            }
+            Type::Bool => Ok(format!("(!{a} && {b})")),
+            Type::List(item) | Type::Array(item, _) => {
+                let less = self.earlier(node, &item, (&x, &y), depth + 1)?;
+                Ok(format!("(Lang.precedes (fun {x} {y} => {less}) {a} {b})"))
+            }
+            Type::Option(item) if self.checked() => {
+                let less = self.earlier(node, &item, (&x, &y), depth + 1)?;
+                Ok(format!(
+                    "(match {a}, {b} with | none, some _ => true | some {x}, some {y} => {less} | _, _ => false)"
+                ))
+            }
             Type::Tuple(types) => {
                 let count = types.len();
                 let types = types.into_iter().enumerate();
-                types
-                    .map(|(at, ty)| (projection("", at, count), ty))
-                    .collect()
+                let parts: Vec<_> = types
+                    .map(|(at, ty)| {
+                        let at = projection("", at, count);
+                        (format!("{a}{at}"), format!("{b}{at}"), ty)
+                    })
+                    .collect();
+                self.by_part(node, &parts, depth)
             }
-            Type::Shape(shape) if shape.record && shape.ordered && shape.hidden.is_empty() => {
-                let fields = shape.fields().iter();
-                fields
-                    .map(|(name, ty)| (format!(".{}", escaped(name)), ty.clone()))
-                    .collect()
+            Type::Shape(shape) => {
+                let own = [("Ord", "cmp"), ("PartialOrd", "partial_cmp")];
+                let own = own.iter().any(|(held, name)| self.redefines(held, name));
+                if !shape.ordered
+                    || !shape.hidden.is_empty()
+                    || shape.is_circular()
+                    || depth > 0 && own
+                {
+                    return Err(self.unknown(node));
+                }
+                if shape.record {
+                    let fields = shape.fields().iter();
+                    let parts: Vec<_> = fields
+                        .map(|(name, ty)| {
+                            let name = escaped(name);
+                            (format!("{a}.{name}"), format!("{b}.{name}"), ty.clone())
+                        })
+                        .collect();
+                    return self.by_part(node, &parts, depth);
+                }
+                self.by_case(node, &shape, (a, b), depth)
             }
-            _ => return Err(self.unknown(node)),
-        };
+            _ => Err(self.unknown(node)),
+        }
+    }
+
+    fn by_part(
+        &mut self,
+        node: Node<'t>,
+        parts: &[(String, String, Type)],
+        depth: usize,
+    ) -> Outcome<String> {
         let mut text = String::new();
-        for (at, ty) in parts.iter().rev() {
-            if !matches!(
-                self.types.settled(ty, self.integer),
-                Some(Type::Int(_) | Type::Char | Type::Text(Units::Characters))
-            ) {
-                return Err(self.unknown(node));
-            }
-            let (a, b) = (
-                format!("{}{at}", first.text),
-                format!("{}{at}", second.text),
-            );
-            let less = format!("decide ({a} < {b})");
+        for (a, b, ty) in parts.iter().rev() {
+            let less = self.earlier(node, ty, (a, b), depth + 1)?;
             text = if text.is_empty() {
-                format!("({less})")
+                less
             } else {
-                format!("({less} || ({a} == {b} && {text}))")
+                let settled = self.types.settled(ty, self.integer);
+                let same = match settled {
+                    Some(Type::Int(_) | Type::Char | Type::Text(_)) => format!("{a} == {b}"),
+                    _ => format!("!{}", self.earlier(node, ty, (b, a), depth + 1)?),
+                };
+                format!("({less} || ({same} && {text}))")
             };
         }
         if text.is_empty() {
             return Err(self.unknown(node));
         }
         Ok(text)
+    }
+
+    fn by_case(
+        &mut self,
+        node: Node<'t>,
+        shape: &Shape,
+        (a, b): (&str, &str),
+        depth: usize,
+    ) -> Outcome<String> {
+        let prefix = shape.prefix();
+        let mut cases = Vec::new();
+        let mut places = Vec::new();
+        for (place, variant) in shape.variants.iter().enumerate() {
+            let name = format!("{prefix}{}", escaped(&variant.name));
+            let any = " _".repeat(variant.fields.len());
+            places.push(format!("| {name}{any} => {place}"));
+            if variant.fields.is_empty() {
+                continue;
+            }
+            let fields = variant.fields.iter().enumerate();
+            let parts: Vec<_> = fields
+                .map(|(at, (_, ty))| {
+                    let name = |letter: char| format!("{letter}{depth}'{at}");
+                    (name('x'), name('y'), ty.clone())
+                })
+                .collect();
+            let less = self.by_part(node, &parts, depth)?;
+            let mut names = [name.clone(), name];
+            for (x, y, _) in &parts {
+                names[0].extend([" ", x.as_str()]);
+                names[1].extend([" ", y.as_str()]);
+            }
+            cases.push(format!("| {}, {} => {less}", names[0], names[1]));
+        }
+        let places = places.join(" ");
+        let place = |value: &str| format!("(match {value} with {places} : Nat)");
+        let apart = format!("(decide ({} < {}))", place(a), place(b));
+        if cases.is_empty() {
+            return Ok(apart);
+        }
+        if shape.variants.len() > 1 {
+            cases.push(format!("| _, _ => {apart}"));
+        }
+        Ok(format!("(match {a}, {b} with {})", cases.join(" ")))
     }
 
     fn divided(
@@ -278,7 +376,15 @@ impl<'t> Translator<'_, 't> {
             "less" | "atMost" | "greater" | "atLeast"
                 if matches!(head, Type::Text(_) | Type::Char) => {}
             "less" | "atMost" | "greater" | "atLeast"
-                if matches!(head, Type::Shape(_) | Type::Tuple(_)) =>
+                if matches!(
+                    head,
+                    Type::Shape(_)
+                        | Type::Tuple(_)
+                        | Type::List(_)
+                        | Type::Array(..)
+                        | Type::Option(_)
+                        | Type::Bool
+                ) =>
             {
                 let (left, right) = (self.held(left.clone()), self.held(right.clone()));
                 let (first, second) = if matches!(operator, "less" | "atLeast") {

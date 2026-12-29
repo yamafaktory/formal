@@ -366,6 +366,7 @@ impl<'t> Translator<'_, 't> {
         let changed = self.changes_in(body);
         let (before, lent) = (self.frame.changed.len(), self.frame.lent.len());
         self.frame.changed.extend(changed);
+        let start = self.frame.lines.len();
         for (pattern, place, value) in given {
             let Some(name) = place else {
                 self.unpack(node, pattern, value, None)?;
@@ -382,6 +383,13 @@ impl<'t> Translator<'_, 't> {
         let value = self.inside(body, true)?;
         self.frame.changed.truncate(before);
         self.frame.lent.truncate(lent);
+        let depth = self.frame.depth;
+        let beside = self.frame.lines[start..]
+            .iter()
+            .filter(|(at, _)| *at == depth);
+        let made = beside.filter_map(|(_, line)| line.strip_prefix("let mut ")?.split(' ').next());
+        let made: Vec<String> = made.map(str::to_string).collect();
+        self.frame.covered.extend(made);
         match value {
             Some(value) if value.ty == Type::Never => Err(self.unknown(node)),
             Some(value) => Ok(self.held(value)),

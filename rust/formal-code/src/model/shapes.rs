@@ -239,6 +239,7 @@ impl<'t> Translator<'_, 't> {
         let mut variants = Vec::new();
         let mut hidden = Vec::new();
         let mut values = Vec::new();
+        let mut numbered = false;
         if record
             && self.language.setting("record") == Some("marked")
             && self.syntax.beside(node).next().is_none()
@@ -257,6 +258,7 @@ impl<'t> Translator<'_, 't> {
                 match form.kind {
                     "variant" => {
                         let name = form.part("name").ok_or_else(|| self.unknown(item))?;
+                        numbered |= form.part("number").is_some();
                         if let Some(value) = form.part("value") {
                             let value = self.syntax.text(value);
                             if values.contains(&value) {
@@ -301,7 +303,7 @@ impl<'t> Translator<'_, 't> {
         };
         let equality = self.language.setting("equality");
         let equal = equality.is_none_or(derives);
-        let ordered = self.language.setting("ordering").is_some_and(derives);
+        let ordered = self.language.setting("ordering").is_some_and(derives) && !numbered;
         Ok(Type::Shape(Rc::new(Shape {
             name: name.to_string(),
             record,

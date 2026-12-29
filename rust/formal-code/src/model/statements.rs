@@ -274,7 +274,7 @@ impl<'s, 't> Translator<'s, 't> {
         let hides = self.frame.covered.contains(&escaped(name));
         let text = if hides || self.frame.scope.iter().any(|held| held.name == name) {
             self.fresh += 1;
-            let plain = escaped(name);
+            let plain = escaped(if name == "v" { "v_" } else { name });
             match plain.strip_suffix('»') {
                 Some(inner) => format!("{inner}'{}»", self.fresh),
                 None => format!("{plain}'{}", self.fresh),
@@ -308,7 +308,9 @@ impl<'s, 't> Translator<'s, 't> {
         }
         if let Some(place) = form.part("place") {
             let through = self.syntax.text(node).starts_with('*');
+            let at = self.frame.lines.len();
             let place = self.place(place)?;
+            let value = self.kept_over(value, at);
             if through && matches!(self.types.head(&place.value.ty), Type::Outside(_)) {
                 return Err(self.unknown(node));
             }
@@ -401,12 +403,7 @@ impl<'s, 't> Translator<'s, 't> {
         };
         let at = self.frame.lines.len();
         let place = self.place(place)?;
-        let writes = |(_, line): &(usize, String)| !line.trim_start().starts_with("let ");
-        let early = if self.frame.lines[at..].iter().any(writes) {
-            early.map(|early| self.keep(early, at))
-        } else {
-            early
-        };
+        let early = early.map(|early| self.kept_over(early, at));
         self.changeable(node, place.name)?;
         let left = place.value.clone();
         let list = matches!(self.types.head(&left.ty), Type::List(_));
@@ -793,6 +790,16 @@ impl<'s, 't> Translator<'s, 't> {
         let low = self.keep(low, at);
         self.same(node, &low.ty, &high.ty)?;
         Ok((format!("(Lang.range {} {})", low.text, high.text), low.ty))
+    }
+
+    /// The value before the lines from `at` on, when one of them can change a variable.
+    fn kept_over(&mut self, value: Value, at: usize) -> Value {
+        let writes = |(_, line): &(usize, String)| !line.trim_start().starts_with("let ");
+        if self.frame.lines[at..].iter().any(writes) {
+            self.keep(value, at)
+        } else {
+            value
+        }
     }
 
     pub(super) fn keep(&mut self, value: Value, at: usize) -> Value {

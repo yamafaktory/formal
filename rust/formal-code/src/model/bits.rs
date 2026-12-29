@@ -130,6 +130,7 @@ impl<'t> Translator<'_, 't> {
         };
         let ty = left.ty.clone();
         let text = match (to_left, overflow) {
+            (false, _) if a.parse::<u128>().is_ok() => format!("(({a} : Int) >>> {by})"),
             (false, _) => format!("({a} >>> {by})"),
             (true, "none") => format!("({a} * 2 ^ {by})"),
             (true, _) => format!("({}.wrap ({a} * 2 ^ {by}))", self.width(&left.ty)),

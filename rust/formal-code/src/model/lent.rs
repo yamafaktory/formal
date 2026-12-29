@@ -44,6 +44,10 @@ impl Done {
     }
 }
 
+fn is_part(letter: char) -> bool {
+    letter.is_alphanumeric() || letter == '_'
+}
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn checked(&self) -> bool {
         self.language.setting("borrow") == Some("checked")
@@ -215,6 +219,43 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
+    /// Refuses a place whose index another argument of the same call changes.
+    fn stays_in_place(&self, done: &Done, at: usize, arguments: &[Node<'t>]) -> Outcome<()> {
+        let mut read = Vec::new();
+        self.syntax.within(arguments[at], &mut |form| {
+            let parts = ["at", "from", "to"].into_iter();
+            read.extend(parts.filter_map(|part| form.part(part)));
+        });
+        let read: Vec<&str> = read
+            .into_iter()
+            .flat_map(|part| {
+                self.syntax
+                    .text(part)
+                    .split(|letter: char| !is_part(letter))
+            })
+            .collect();
+        let mut names = Vec::new();
+        for (place, other) in arguments.iter().enumerate() {
+            if place == at {
+                continue;
+            }
+            if done.lent.contains(&place) {
+                names.extend(self.root(*other));
+            }
+            self.syntax.within(*other, &mut |form| {
+                names.extend(self.assigned(form));
+                names.extend(self.lends(form));
+            });
+        }
+        if names.iter().any(|name| read.contains(name)) {
+            return Err(refusal(
+                arguments[at],
+                "another argument changes where this call writes",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn give_back(
         &mut self,
         node: Node<'t>,
@@ -235,6 +276,7 @@ impl<'t> Translator<'_, 't> {
             }
             let argument = *arguments.get(*at).ok_or_else(|| self.unknown(node))?;
             self.reads_twice(argument)?;
+            self.stays_in_place(done, *at, arguments)?;
             let place = self.place(argument)?;
             self.changeable(argument, place.name)?;
             let ty = done.parameters[*at].clone();
