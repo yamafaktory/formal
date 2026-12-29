@@ -22,10 +22,9 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let ty = form.part("type").ok_or_else(|| self.unknown(node))?;
         let entries: Vec<Node<'t>> = form.all("entry").collect();
-        if form.part("base").is_none()
-            && let Some(outside) = self.outside_owner(node, ty)?
-        {
-            return self.made_outside(node, self.syntax.text(ty), outside, &entries);
+        if let Some(outside) = self.outside_owner(node, ty)? {
+            let name = self.whole_path(self.syntax.text(ty));
+            return self.made_outside(node, &name, outside, &entries, form.part("base"));
         }
         let (name, variant) = self.cased(node, ty)?;
         let (name, variant) = (name.as_str(), variant.as_deref());
@@ -89,12 +88,16 @@ impl<'t> Translator<'_, 't> {
         let generic = self.generics.iter().any(|(held, _)| *held == name);
         if generic
             || self.lone_case(node, name)?.is_some()
-            || self.declares(name)
-            || self.declares(self.syntax.text(owner))
+            || self.types_here(name)
+            || self.types_here(self.syntax.text(owner))
         {
             return Ok(None);
         }
-        let found = self.ty(owner)?;
+        let found = if owner.kind() == "identifier" {
+            self.foreign_type(&self.whole_path(self.syntax.text(owner)))
+        } else {
+            self.ty(owner)?
+        };
         Ok(matches!(self.types.head(&found), Type::Outside(_)).then_some(found))
     }
 
@@ -106,21 +109,24 @@ impl<'t> Translator<'_, 't> {
         name: &str,
         ty: Type,
         entries: &[Node<'t>],
+        base: Option<Node<'t>>,
     ) -> Outcome<Value> {
         let lends = |entry: &Node<'t>| {
             let text = self.syntax.text(*entry);
             let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
             words.any(|word| word == "mut" || self.frame.lent.contains(&word))
         };
-        if !self.reach.open || entries.iter().any(lends) {
+        if !self.reach.open || entries.iter().chain(&base).any(lends) {
             return Err(self.unknown(node));
         }
         self.hands_over(node, &ty)?;
         self.owns(node, &ty);
-        let (names, values): (Vec<_>, Vec<_>) = self.entries(entries)?.into_iter().unzip();
-        let names: Option<Vec<String>> = names.into_iter().collect();
+        let parts: Vec<Node<'t>> = entries.iter().copied().chain(base).collect();
+        let (names, values): (Vec<_>, Vec<_>) = self.entries(&parts)?.into_iter().unzip();
+        let names: Option<Vec<String>> = names.into_iter().take(entries.len()).collect();
         let names = names.ok_or_else(|| self.unknown(node))?;
-        let whole = format!("{name}{WITH}the fields {}", names.join(", "));
+        let rest = base.map_or("", |_| " and the rest of another value");
+        let whole = format!("{name}{WITH}the fields {}{rest}", names.join(", "));
         self.asked(node, whole, &values, Some(ty), false)
     }
 
@@ -146,7 +152,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(Value { text, ty });
         }
         if matches!(self.types.head(&ty), Type::Outside(_)) {
-            return self.made_outside(node, name, ty, entries);
+            return self.made_outside(node, name, ty, entries, None);
         }
         let Type::Shape(shape) = self.types.head(&ty) else {
             return Err(self.unknown(node));

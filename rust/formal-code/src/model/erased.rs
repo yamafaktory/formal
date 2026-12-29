@@ -262,6 +262,33 @@ fn indexed(whole: Node<'_>, source: &str) -> Option<String> {
     Some(format!("{text}{}", "\n".repeat(more)))
 }
 
+/// A call of a function that a value holds, written with a name for that function.
+fn named_first(node: Node<'_>, source: &str) -> Option<String> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let function = node.child_by_field_name("function")?;
+    let held = function.named_child(0)?;
+    if function.kind() != "parenthesized_expression" || function.named_child_count() != 1 {
+        return None;
+    }
+    let arguments = &source[node.child_by_field_name("arguments")?.byte_range()];
+    let text = &source[held.byte_range()];
+    let more = source[function.byte_range()].matches('\n').count() - text.matches('\n').count();
+    let more = "\n".repeat(more);
+    match held.kind() {
+        "identifier" => Some(format!("{text}{more}{arguments}")),
+        "field_expression" => {
+            let at = held.start_position();
+            let name = format!("called_{}_{}", at.row, at.column);
+            Some(format!(
+                "({{ let {name} = {text}; {name}{more}{arguments} }})"
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn expanded(
     node: Node<'_>,
     near: Option<&Near>,
@@ -309,6 +336,7 @@ fn expanded(
         .or_else(|| standing(node, source))
         .or_else(|| told_apart(node, source))
         .or_else(|| with_paths(node, source))
+        .or_else(|| named_first(node, source))
     {
         let (start, end) = (node.start_byte(), node.end_byte());
         found.push(Call::of(start, end, text));

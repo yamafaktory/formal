@@ -147,9 +147,12 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
-        !self.declaration(name).is_empty()
-            || !self.look(&["shortened", "unlike"], name).is_empty()
-            || self.syntax.foreign(&self.from, name)
+        self.types_here(name) || self.syntax.foreign(&self.from, name)
+    }
+
+    /// Whether a file here holds the type `name`.
+    pub(super) fn types_here(&self, name: &str) -> bool {
+        !self.declaration(name).is_empty() || !self.look(&["shortened", "unlike"], name).is_empty()
     }
 
     pub(super) fn known(&mut self, node: Node<'t>, name: &str) -> Outcome<Type> {

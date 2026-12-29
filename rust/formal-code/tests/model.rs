@@ -4917,3 +4917,74 @@ fn a_side_in_brackets_runs_once() {
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(model.matches("(other_g outside'").count(), 1, "{model}");
 }
+
+#[test]
+fn an_imported_struct_takes_the_fields_that_the_code_gives() {
+    let own = "use other::{Shape, Win};\n";
+    for (source, part) in [
+        (
+            "fn f(n: u16) -> Win { Win { row: n, col: 3 } }",
+            "with the fields row, col",
+        ),
+        (
+            "fn f(n: u16) -> Shape { Shape::Box { top: n, side: other::g(n) } }",
+            "with the fields top, side",
+        ),
+        (
+            "fn f(n: u16) -> Win { Win { row: n, ..Win::default() } }",
+            "with the fields row and the rest of another value",
+        ),
+        (
+            "fn f(n: Option<u16>) -> Option<Win> { Some(Win { row: n?, col: 1 }) }",
+            "with the fields row, col",
+        ),
+    ] {
+        let model = open(&format!("{own}{source}"), "f");
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+        assert!(model.contains(part), "{model}");
+    }
+}
+
+#[test]
+fn a_function_held_in_a_value_is_called() {
+    let own = "enum How { Own(fn(u8) -> u8), Twice }\nstruct Held { how: fn(u8) -> u8 }\nstruct Boxed { how: Box<dyn FnMut(u8) -> u8> }\nstruct Any<F> { how: F }\nfn twice(x: u8) -> u8 { x * 2 }\n";
+    for source in [
+        "fn f(h: &How, x: u8) -> u8 { match h { How::Own(g) => (g)(x), How::Twice => x } }",
+        "fn f(h: &Held, x: u8) -> u8 { (h.how)(x) }",
+        "fn f(h: &Held, x: u8) -> u8 { (h.how)(x) + 1 }",
+        "fn f(h: &Held, x: u8) -> u8 { (h\n.how)(x) }",
+        "fn f(h: &mut Boxed, x: u8) -> u8 { (h.how)(x) }",
+        "fn f<F: Fn(u8) -> u8>(h: &Any<F>, x: u8) -> u8 { (h.how)(x) }",
+    ] {
+        let model = open(&format!("{own}{source}"), "f");
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+        assert!(model.contains("_call outside'"), "{model}");
+    }
+    let model = strict(&format!("{own}fn f(x: u8) -> u8 {{ (twice)(x) }}"));
+    let model = model.unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("twice"), "{model}");
+}
+
+#[test]
+fn the_size_of_an_unknown_type_is_a_number_nothing_tells() {
+    for source in [
+        "use std::mem;\nfn f<A, B>(n: u8) -> bool { mem::size_of::<A>() == mem::size_of::<B>() }",
+        "use other::Win;\nfn f(n: usize) -> usize { n * std::mem::size_of::<Win>() }",
+        "fn f<T>(n: usize) -> usize { n * core::mem::size_of::<Option<T>>() }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+        assert!(
+            model.contains("Option Int") || model.contains(": Int"),
+            "{model}"
+        );
+    }
+    let model = strict("fn f(n: usize) -> usize { n + std::mem::size_of::<u32>() }");
+    assert!(
+        model
+            .unwrap_or_else(|why| panic!("{why}"))
+            .contains("n + 4")
+    );
+}

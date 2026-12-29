@@ -190,7 +190,17 @@ impl<'t> Translator<'_, 't> {
         let from = self.from.clone();
         let size = form.part("type").and_then(|ty| self.bytes_of(ty));
         self.from = from;
-        let size = size.ok_or_else(|| self.unknown(node))?;
+        let Some(size) = size else {
+            let ty = form.part("type").filter(|_| self.reach.open);
+            let ty = self.syntax.text(ty.ok_or_else(|| self.unknown(node))?);
+            let whole = format!("size_of::<{}>", self.whole_path(ty));
+            let whole = if self.generics.is_empty() {
+                whole
+            } else {
+                self.here(node, &whole)
+            };
+            return self.asked(node, whole, &[], Some(Type::Int("usize")), false);
+        };
         Ok(Value {
             text: size.to_string(),
             ty: Type::Int("usize"),
