@@ -292,6 +292,12 @@ impl<'t> Translator<'_, 't> {
                     return Ok(value);
                 }
                 let values = self.values(&[left, right])?;
+                if values
+                    .iter()
+                    .all(|value| self.answered(&value.ty).is_some())
+                {
+                    return Err(self.unknown(node));
+                }
                 self.operate(
                     node,
                     operator,

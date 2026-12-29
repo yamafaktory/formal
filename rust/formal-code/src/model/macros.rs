@@ -409,7 +409,12 @@ fn matched(pattern: &[Token], input: &[Token], bound: &mut Bound) -> Option<usiz
             && dollar.is("$")
             && colon.is(":")
         {
-            let length = fragment(&kind.text, &input[taken..])?;
+            let ends = rest.get(4).is_some_and(|next| next.is("|"));
+            let word = match kind.text.as_str() {
+                "pat" if ends => "pat_param",
+                word => word,
+            };
+            let length = fragment(word, &input[taken..])?;
             let mut held = input[taken..taken + length].to_vec();
             if matches!(kind.text.as_str(), "expr" | "expr_2021") && held.len() > 1 {
                 held = vec![Token {

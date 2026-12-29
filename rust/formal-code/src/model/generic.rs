@@ -94,6 +94,9 @@ impl<'t> Translator<'_, 't> {
             .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
             .find(|name| !name.is_empty() && own(name))
         {
+            if let Some(ty) = self.stands_outside(bounds) {
+                return Ok(ty);
+            }
             return Err(refusal(
                 node,
                 &format!("the file gives `{name}` a meaning of its own"),

@@ -3025,3 +3025,37 @@ fn a_parameter_of_an_outside_type_a_constant_parameter_and_a_returned_function_a
         }
     }
 }
+
+#[test]
+fn a_part_that_leaves_the_function_keeps_its_way_out() {
+    let cases = [
+        (
+            "fn f(n: u8) -> u8 { if !other::ready(n).now() { return 3; } n }",
+            "return (3, outside')",
+        ),
+        (
+            "fn f(n: u8) -> u8 { if let Some(x) = other::find(n).filter(|_| n > 2) { return 3; } n }",
+            "return (3, outside')",
+        ),
+        (
+            "fn f(n: u8) -> bool { let end = other::now() + other::wait(n); if other::now() < end { return true; } false }",
+            "return (true, outside')",
+        ),
+        (
+            "use serde::Serializer;\nfn f<S: Serializer>(n: u8, s: S) -> u8 { s.put(n); n }",
+            "return (n, outside')",
+        ),
+    ];
+    for (source, held) in cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(strict(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_pattern_of_a_macro_ends_where_its_rule_goes_on_with_a_bar() {
+    let source = "macro_rules! expect {\n    ($e:expr => $pat:pat |? $ret:expr) => { match $e { v@$pat => v, _ => return $ret } };\n}\nfn f(n: u8) -> u8 { let k = expect!(n / 2 => 3 |? 9); k }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("return 9"), "{model}");
+}
