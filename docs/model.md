@@ -51,8 +51,9 @@ that stands for all the calls before it and for what they got. So two calls of t
   with all its features. When those leave it out too, **formal** reads the crate with only the features that a condition asks for. The
   model says which build it describes.
 - A value goes away without an effect, except when its type has a `drop` of its own in this code. Then the model runs a step before each
-  `return`. The step stands for unknown code that can stop. **formal** refuses the function when the value can reach another one. A
-  lifetime, a pointer, a type parameter, a shared value or a cell in its type is enough for that.
+  `return`. The step stands for unknown code that can stop. The value can reach another one when
+  its type holds a lifetime, a pointer, a type parameter, a shared value or a cell. **formal** refuses the function then, unless
+  nothing in it lends a value mutably. The step runs at the end, also when the value goes away earlier.
 - A lent iterator is the list of what is left of it. **formal** refuses a call that uses it up, except a loop and the calls that take the
   next items.
 - An `async` function runs to its end where the code awaits it. A cancelled future has no model.
@@ -112,7 +113,8 @@ of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219)
   that a name it declares again keeps its type.
 - Threads, `spawn`, `select!`, and a future that nothing awaits. Write a state machine for these: `docs/machines.md`.
 - The content of a `Cell`, a `RefCell` or a lock.
-- A function where a value with a `drop` of its own goes away, when the value can reach another one.
+- A function where a value with a `drop` of its own goes away, when the value can reach another one and the function
+  lends a value mutably.
 - A reference that unknown code can keep, or an iterator that an unknown call moves.
 - A trait of the code on a type of the library, when the library has a method of the same name.
 - A type that the text alone does not settle.

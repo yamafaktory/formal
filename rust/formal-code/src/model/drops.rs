@@ -119,7 +119,8 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn runs_drop(&self, node: Node<'t>, ty: &Type, function: usize) {
-        if self.reach.open && function != 0 && !self.is_risky(node) && self.reaches_nothing(ty) {
+        let apart = || !self.is_risky(node) && self.reaches_nothing(ty);
+        if self.reach.open && function != 0 && (apart() || self.lends_nothing(node)) {
             let mut endings = self.reach.endings.borrow_mut();
             let kinds = self
                 .dropping

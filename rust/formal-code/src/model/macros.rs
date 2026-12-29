@@ -518,8 +518,12 @@ fn written(body: &[Token], bound: &Bound, renamed: &dyn Fn(&str) -> String) -> O
         let mut token = rest[0].clone();
         if token.kind == Kind::Group {
             token.inner = written(&token.inner, bound, renamed)?;
-        } else if token.kind == Kind::Word && (at == 0 || !body[at - 1].is(".")) {
-            token.text = renamed(&token.text);
+        } else if token.kind == Kind::Word {
+            let after = at > 0 && (body[at - 1].is(".") || body[at - 1].is("::"));
+            let before = rest.get(1).is_some_and(|next| next.is("::"));
+            if !after && !before {
+                token.text = renamed(&token.text);
+            }
         }
         found.push(token);
         at += 1;

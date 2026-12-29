@@ -26,19 +26,38 @@ pub(super) enum Slot {
 
 impl<'t> Translator<'_, 't> {
     fn gives(&self, node: Node<'t>, label: Option<&str>, own: bool) -> bool {
+        let mut found = Vec::new();
+        self.given_by(node, label, own, &mut found);
+        !found.is_empty()
+    }
+
+    /// Finds each value that a `break` under `node` gives to the loop or the block with `label`.
+    fn given_by(&self, node: Node<'t>, label: Option<&str>, own: bool, found: &mut Vec<Node<'t>>) {
         let form = self.syntax.form(node);
         let kind = form.map_or("", |form| form.kind);
-        if let Some(form) = form.filter(|form| form.kind == "break" && form.part("value").is_some())
-        {
+        if let Some(form) = form.filter(|form| form.kind == "break") {
             let to = form.part("label").map(|label| self.label(label));
             if to.map_or(own, |to| Some(to) == label) {
-                return true;
+                found.extend(form.part("value"));
             }
         }
         let inner = matches!(kind, "forever" | "each" | "closure" | "function");
-        Syntax::children(node)
-            .into_iter()
-            .any(|child| self.gives(child, label, own && !inner))
+        for child in Syntax::children(node) {
+            self.given_by(child, label, own && !inner, found);
+        }
+    }
+
+    pub(super) fn answers_of(&self, node: Node<'t>) -> Vec<Node<'t>> {
+        let Some(form) = self.syntax.form(node) else {
+            return Vec::new();
+        };
+        let label = form.part("label").map(|label| self.label(label));
+        let own = form.kind == "forever";
+        let mut found = Vec::new();
+        for child in Syntax::children(node) {
+            self.given_by(child, label, own, &mut found);
+        }
+        found
     }
 
     /// The name that holds what a loop or a block gives. Each way out writes it first, so nothing

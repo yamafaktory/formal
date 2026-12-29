@@ -3825,7 +3825,7 @@ fn a_value_with_a_drop_of_its_own_goes_away_in_a_step_that_can_stop() {
         assert!(body.contains("← (B_drop' outside')"), "{model}");
     }
     let drop = "{ fn drop(&mut self) { other::go(self.n); } }";
-    let refused = [
+    let reaching = [
         ("struct G<'a> { n: u8, v: &'a mut Vec<u8> }", "G<'_>"),
         ("struct G { n: u8, p: *mut u8 }", "G"),
         (
@@ -3839,15 +3839,17 @@ fn a_value_with_a_drop_of_its_own_goes_away_in_a_step_that_can_stop() {
             "G",
         ),
     ];
-    for (declared, ty) in refused {
+    for (declared, ty) in reaching {
         let source =
             format!("{declared}\nimpl Drop for {ty} {drop}\nfn f(g: {ty}) -> u8 {{ g.n }}");
-        assert!(open(&source, "f").is_err(), "{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("← (G_drop' outside')"), "{model}");
     }
     let source = format!(
         "struct G {{ n: u8 }}\nimpl Drop for G {drop}\nfn f(n: u8) -> u8 {{ let g = G {{ n }}; unsafe {{ other::go() }}; g.n }}"
     );
-    assert!(open(&source, "f").is_err(), "{source}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("← (G_drop' outside')"), "{model}");
     let kept = [
         "fn f(n: u8) -> B { let b = B(n); b }",
         "fn f(n: u8) -> Option<B> { if n > 3 { None } else { Some(B(n)) } }",
@@ -5688,4 +5690,89 @@ fn a_model_with_a_long_definition_gives_lean_more_depth() {
     let deep = "\nset_option maxRecDepth ";
     assert!(!strict(&source(2)).expect("a model").contains(deep));
     assert!(strict(&source(150)).expect("a model").contains(deep));
+}
+
+#[test]
+fn an_answer_of_code_outside_the_file_turns_into_the_type_that_the_code_wants() {
+    let head = "use other::X; fn p(x: &X) -> *mut u8 { x.go() }";
+    for source in [
+        "fn f(x: &X) -> u8 { let v = unsafe { &mut *(p(x)) }; let old = *v; *v = 3; old }",
+        "fn f(x: &X) -> u8 { loop { if x.t() { break { let v = unsafe { &mut *(p(x)) }; let old = *v; *v = 3; old }; } break 3; } }",
+        "fn f(x: &X) -> u8 { 'a: { if x.t() { break 'a { let v = unsafe { &mut *(p(x)) }; let old = *v; *v = 3; old }; } 3 } }",
+    ] {
+        let source = format!("{head} {source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for gap in ["gap: old", "gap: loop", "gap: {"] {
+            assert!(!model.contains(gap), "{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_local_name_of_a_macro_does_not_rename_a_part_of_a_path() {
+    let source = "mod a { pub mod kept { pub struct K { pub n: u8 } } } macro_rules! m { ($e:expr) => {{ let kept = $e; let k = crate::a::kept::K { n: kept }; kept::one(k.n) + kept }} } mod kept { pub fn one(n: u8) -> u8 { n / 2 } } fn f(n: u8) -> u8 { m!(n / 3) }";
+    let model = in_crate(&[("k", source)], "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("opaque"), "{model}");
+}
+
+#[test]
+fn a_drop_that_can_change_a_value_of_the_function_never_leaves_it_as_it_was() {
+    let types = "pub struct G<'a> { n: u8, v: Option<&'a mut u8> } impl Drop for G<'_> { fn drop(&mut self) { if let Some(v) = &mut self.v { **v = 9; } } } impl<'a> G<'a> { fn put(&mut self, v: &'a mut u8) { self.v = Some(v); } } pub struct P { p: *mut u8 } impl Drop for P { fn drop(&mut self) { unsafe { *self.p = 9; } } } pub struct L { n: u8 } pub struct K<'a> { l: &'a mut L } impl Drop for K<'_> { fn drop(&mut self) { self.l.n = 9; } } impl L { fn lock(&mut self) -> K<'_> { K { l: self } } } fn make<'a>(v: &'a mut u8) -> G<'a> { G { n: 1, v: Some(v) } } fn eat(g: G<'_>) -> u8 { g.n } struct C<X: FnMut()> { c: X } impl<X: FnMut()> Drop for C<X> { fn drop(&mut self) { (self.c)(); } } struct W<'a> { r: &'a mut u8 } fn kill(w: W<'_>) { let g = G { n: 1, v: Some(w.r) }; }";
+    for (function, stale) in [
+        (
+            "fn f(mut x: u8) -> u8 { { let g = G { n: 1, v: Some(&mut x) }; } x }",
+            "x",
+        ),
+        ("fn f(mut x: u8) -> u8 { { let g = make(&mut x); } x }", "x"),
+        (
+            "fn f(mut x: u8) -> u8 { eat(G { n: 1, v: Some(&mut x) }); x }",
+            "x",
+        ),
+        ("fn f(mut x: u8) -> u8 { kill(W { r: &mut x }); x }", "x"),
+        (
+            "fn f(mut x: u8) -> u8 { let mut g = G { n: 1, v: None }; g.put(&mut x); drop(g); x }",
+            "x",
+        ),
+        (
+            "fn f(mut x: u8) -> u8 { let mut g = G { n: 1, v: None }; g.v = Some(&mut x); drop(g); x }",
+            "x",
+        ),
+        (
+            "fn f(x: &mut u8) -> u8 { let mut g = G { n: 1, v: None }; g.put(x); drop(g); *x }",
+            "x",
+        ),
+        ("fn f(x: &mut u8) -> u8 { { let g = make(x); } *x }", "x"),
+        (
+            "fn f(mut x: u8) -> u8 { { let p = P { p: &mut x as *mut u8 }; } x }",
+            "x",
+        ),
+        (
+            "fn f(mut x: u8) -> u8 { { let p = &raw mut x; let q = P { p }; } x }",
+            "x",
+        ),
+        (
+            "fn f(mut x: u8) -> u8 { { let c = C { c: || x = 9 }; } x }",
+            "x",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut l = L { n }; { let g = l.lock(); } l.n }",
+            "l",
+        ),
+        ("fn f(l: &mut L) -> u8 { { let g = l.lock(); } l.n }", "l"),
+        (
+            "fn f(l: &mut L) -> u8 { match l { L { n } => { let g = make(n); } } l.n }",
+            "l",
+        ),
+    ] {
+        let source = format!("{types} {function}");
+        let Ok(model) = open(&source, "f") else {
+            continue;
+        };
+        let (_, body) = model.split_once("\ndef f (").expect("a model");
+        let (body, _) = body.split_once("\n\n").expect("its end");
+        assert!(
+            body.contains(&format!("  {stale} := v'")),
+            "{function}\n{model}"
+        );
+    }
 }

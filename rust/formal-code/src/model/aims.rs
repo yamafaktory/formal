@@ -4,7 +4,10 @@ use tree_sitter::Node;
 
 use super::{
     strangers::UNSIZED,
-    syntax::Syntax,
+    syntax::{
+        Form,
+        Syntax,
+    },
     translate::{
         Outcome,
         Translator,
@@ -32,7 +35,16 @@ impl<'t> Translator<'_, 't> {
         }
         let node = self.syntax.plain(node);
         match node.kind() {
+            "loop_expression" => {
+                for value in self.answers_of(node) {
+                    self.heads_for(value, ty);
+                }
+                return;
+            }
             "block" => {
+                for value in self.answers_of(node) {
+                    self.heads_for(value, ty);
+                }
                 if let Some(last) = Syntax::children(node).last() {
                     self.heads_for(*last, ty);
                 }
@@ -66,11 +78,12 @@ impl<'t> Translator<'_, 't> {
             _ => {}
         }
         let head = self.types.head(ty);
-        if matches!(head, Type::Outside(_)) {
+        let form = self.syntax.form(node);
+        if matches!(head, Type::Outside(_)) || form.is_some_and(Form::is_place) {
             self.aims.insert(node.id(), head);
             return;
         }
-        let Some(form) = self.syntax.form(node) else {
+        let Some(form) = form else {
             return;
         };
         let inner = match (form.kind, head) {
