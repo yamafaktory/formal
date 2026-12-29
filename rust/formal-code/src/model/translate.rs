@@ -501,6 +501,9 @@ impl<'s, 't> Translator<'s, 't> {
                 "bool" => Type::Bool,
                 "text" => Type::Text(self.units()),
                 "arguments" if self.keeps_arguments(node) => Type::Text(self.units()),
+                "formatter" if !self.reach.open || self.only_writes(node) => {
+                    Type::Text(self.units())
+                }
                 "char" => Type::Char,
                 "fault" => self.fault(),
                 "unit" => Type::Unit,

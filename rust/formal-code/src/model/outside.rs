@@ -217,7 +217,21 @@ impl<'t> Translator<'_, 't> {
         };
         let value = self.value(receiver)?;
         let Some(whole) = self.outer_owner(node, &value)? else {
-            return Ok(self.added_method(receiver, value, text));
+            let gives = self.format_flag(receiver, &value, text);
+            if gives.is_some() {
+                self.apart.borrow_mut().insert(node.id());
+                self.plain.borrow_mut().insert(node.id());
+            }
+            return Ok(match gives {
+                Some(gives) => Some(Called {
+                    whole: format!("fmt::Formatter::{text}"),
+                    receiver: Some(value),
+                    gives: Some(gives),
+                    reads: Vec::new(),
+                    stops: false,
+                }),
+                None => self.added_method(receiver, value, text),
+            });
         };
         let bare = whole.strip_prefix(UNSIZED).unwrap_or(&whole);
         let last = bare.rsplit("::").next().unwrap_or(bare).trim();

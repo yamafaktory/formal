@@ -3,9 +3,11 @@
 use tree_sitter::Node;
 
 use super::{
+    syntax::Syntax,
     translate::{
         Outcome,
         Translator,
+        Value,
     },
     types::Type,
 };
@@ -52,6 +54,17 @@ const FUNCTIONS: [(&str, &str); 18] = [
     ("std::env::current_exe", "std::path::PathBuf"),
     ("std::net::TcpListener::bind", "std::net::TcpListener"),
     ("std::net::TcpStream::connect", "std::net::TcpStream"),
+];
+
+/// What a formatter tells about the way to write a value. It may hold no number.
+const FLAGS: [(&str, &str); 7] = [
+    ("alternate", "bool"),
+    ("fill", "char"),
+    ("precision", "usize"),
+    ("sign_aware_zero_pad", "bool"),
+    ("sign_minus", "bool"),
+    ("sign_plus", "bool"),
+    ("width", "usize"),
 ];
 
 const OWNERS: [&str; 20] = [
@@ -103,6 +116,37 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn standard_function(&mut self, whole: &str) -> Option<Type> {
         let (_, good) = FUNCTIONS.iter().find(|(held, _)| *held == whole)?;
         Some(self.or_error(good))
+    }
+
+    /// The answer of `name` on a formatter that the function gets and writes to.
+    pub(super) fn format_flag(
+        &mut self,
+        receiver: Node<'t>,
+        value: &Value,
+        name: &str,
+    ) -> Option<Type> {
+        matches!(self.types.head(&value.ty), Type::Text(_)).then_some(())?;
+        let (_, gives) = FLAGS.iter().find(|(held, _)| *held == name)?;
+        let own = self.syntax.text(receiver);
+        let mut around = std::iter::successors(receiver.parent(), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item")?;
+        let parameters = function.child_by_field_name("parameters")?;
+        let mut held = Syntax::children(parameters).into_iter();
+        held.find(|held| {
+            let pattern = held.child_by_field_name("pattern");
+            let ty = held.child_by_field_name("type");
+            pattern.is_some_and(|pattern| self.syntax.text(pattern) == own)
+                && ty.is_some_and(|ty| self.syntax.text(ty).contains("Formatter"))
+        })?;
+        self.syntax
+            .named("function", name)
+            .is_empty()
+            .then_some(())?;
+        let ty = self.type_named(gives)?;
+        Some(match gives {
+            &"usize" => Type::Option(Box::new(ty)),
+            _ => ty,
+        })
     }
 
     fn or_error(&mut self, good: &str) -> Type {

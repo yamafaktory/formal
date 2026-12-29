@@ -44,8 +44,8 @@
 (impl_item body: (declaration_list (type_item !type_parameters name: (_) @linked.name type: (_) @linked.type) @linked))
 (type_item (visibility_modifier)? @_seen !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
 ((type_identifier) @type (#eq? @type "ParseIntError") (#set! is "unread"))
-((type_identifier) @type (#eq? @type "Formatter") (#set! is "text"))
-((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?fmt::Formatter$") (#set! is "text"))
+((type_identifier) @type (#eq? @type "Formatter") (#set! is "formatter"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?fmt::Formatter$") (#set! is "formatter"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?fmt::Arguments$") (#set! is "arguments"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?fmt::Result$") (#set! is "wrote"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?fmt::Error$") (#set! is "unwritten"))

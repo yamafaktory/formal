@@ -118,6 +118,14 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
     Some(found)
 }
 
+const BUILDERS: [&str; 5] = [
+    ".debug_struct(",
+    ".debug_tuple(",
+    ".debug_list(",
+    ".debug_set(",
+    ".debug_map(",
+];
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn formatted(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let lazy = self.syntax.text(node).starts_with("format_args_");
@@ -139,6 +147,17 @@ impl<'t> Translator<'_, 't> {
         let mut around = std::iter::successors(Some(node), Node::parent);
         let function = around.find(|node| node.kind() == "function_item");
         function.is_some_and(|function| !self.syntax.text(function).contains("as_str"))
+    }
+
+    /// Whether the function around `node` uses no builder of a formatter, such as `debug_struct`,
+    /// which keeps the formatter. Then the formatter is the text that the function writes.
+    pub(super) fn only_writes(&self, node: Node<'t>) -> bool {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        function.is_none_or(|function| {
+            let text = self.syntax.text(function);
+            BUILDERS.iter().all(|name| !text.contains(name))
+        })
     }
 
     fn parts_of(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Vec<Part>> {
@@ -201,6 +220,9 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn writes(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let place = form.part("place").ok_or_else(|| self.unknown(node))?;
+        if let Some(answer) = self.writes_outside(node, form, place)? {
+            return Ok(answer);
+        }
         let place = self.place(place)?;
         self.changeable(node, place.name)?;
         self.same(node, &place.value.ty, &Type::Text(Units::Characters))?;
@@ -227,6 +249,52 @@ impl<'t> Translator<'_, 't> {
             text: answer,
             ty: wrote(),
         })
+    }
+
+    /// What `write!` answers when no file here holds the type of the value that gets the text.
+    fn writes_outside(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        place: Node<'t>,
+    ) -> Outcome<Option<Value>> {
+        if !self.reach.open {
+            return Ok(None);
+        }
+        let saved = self.clone();
+        let held = self.value(place);
+        let held = held.ok().filter(|held| {
+            let ty = self.types.head(&held.ty);
+            matches!(ty, Type::Outside(_))
+                || matches!(ty, Type::Open(_)) && place.kind() == "call_expression"
+        });
+        let owner = match &held {
+            Some(held) => self.outer_owner(node, held)?,
+            None => None,
+        };
+        let (Some(held), Some(owner)) = (held, owner) else {
+            self.back_to(saved);
+            return Ok(None);
+        };
+        let mut parts = match form.part("text") {
+            Some(_) => self.parts_of(node, form)?,
+            None => Vec::new(),
+        };
+        if parts.iter().any(|part| matches!(part, Part::Own(_))) {
+            return Err(self.unknown(node));
+        }
+        if form.setting("end") == Some("line") {
+            parts.push(Part::Text(of_letters("\n")));
+        }
+        let text = self.whole_text(&parts);
+        let gives = if owner.ends_with("fmt::Formatter") {
+            Some(wrote())
+        } else {
+            self.standard_answer(&owner, "write_fmt")
+        };
+        let whole = format!("{owner}::write_fmt");
+        self.asked(node, whole, &[held, text], gives, true)
+            .map(Some)
     }
 
     pub(super) fn reads_numbers(&mut self) {

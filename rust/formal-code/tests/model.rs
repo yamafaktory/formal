@@ -5819,3 +5819,56 @@ fn a_template_of_code_is_a_call_that_gets_its_text_and_its_values() {
         assert!(!model.contains("quote_quote"), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_formatter_tells_its_flags_and_keeps_what_a_builder_writes() {
+    let head = "use std::fmt; struct S { a: u8, b: Vec<u8> }";
+    let flags = "impl fmt::Display for S { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { let p = f.precision().unwrap_or_else(|| self.b.len() * 2); if f.alternate() && p > 3 { f.write_str(\"0x\")?; } f.write_str(\"a\") } }";
+    let model = open(&format!("{head} {flags}"), "S::fmt").unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("x0 : (List Char)) : (Option Int)"),
+        "{model}"
+    );
+    assert!(model.contains("(\"0x\".toList)"), "{model}");
+    assert!(!model.contains("with the code at"), "{model}");
+    for body in [
+        "f.debug_struct(\"S\").field(\"a\", &self.a).field(\"b\", &self.b).finish()",
+        "let mut d = f.debug_struct(\"S\"); if self.a > 3 { d.field(\"a\", &self.a); } d.finish()",
+        "write!(f, \"a\")?; f.debug_list().entries(self.b.iter()).finish()",
+    ] {
+        let source = format!(
+            "{head} impl fmt::Debug for S {{ fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {{ {body} }} }}"
+        );
+        let model = open(&source, "S::fmt").unwrap_or_else(|why| panic!("{why}"));
+        assert!(!model.contains("with the code at"), "{model}");
+        assert!(model.contains("_finish outside'"), "{model}");
+    }
+}
+
+#[test]
+fn a_text_written_to_a_value_of_another_crate_is_a_call_with_that_text() {
+    let head = "use std::{fmt, fs::File, io::{self, Write}}; use other::Term;";
+    for (function, wanted) in [
+        (
+            "fn f(mut t: Term, n: u8) { write!(t, \"a{n}\").unwrap(); }",
+            "(other_Term_write_fmt outside' t ((\"a\".toList) ++ (Lang.decimal n)))",
+        ),
+        (
+            "fn f(t: &mut File, n: u8) -> io::Result<()> { writeln!(t, \"a\")?; Ok(()) }",
+            "_write_fmt outside' t ((\"a\".toList) ++ (\"\\n\".toList)))",
+        ),
+        (
+            "struct S { t: Term } fn f(s: &mut S, n: u8) -> u8 { let _ = write!(s.t, \"a\"); n }",
+            "(other_Term_write_fmt outside' s.t (\"a\".toList))",
+        ),
+        (
+            "fn f(n: u8) -> io::Result<()> { writeln!(io::stdout(), \"a\") }",
+            "_write_fmt outside' v'1 ((\"a\".toList) ++ (\"\\n\".toList)))",
+        ),
+    ] {
+        let source = format!("{head} {function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(wanted), "{source}\n{model}");
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
+}
