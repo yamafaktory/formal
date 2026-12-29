@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    outside::WITH,
     shown::Part,
     syntax::Form,
     text::of_letters,
@@ -223,7 +224,34 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// The text of a value that comes from code outside the file. How its type writes it is unknown,
+    /// and its type can still turn out to be any.
+    fn text_of_outside(&mut self, node: Node<'t>, value: &Value) -> Outcome<Option<String>> {
+        let owner = match self.types.head(&value.ty) {
+            Type::Outside(name) => name.to_string(),
+            Type::Open(_) if !self.types.is_number(&value.ty) => match self.answered(&value.ty) {
+                Some(whole) => whole,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        if !self.reach.open {
+            return Ok(None);
+        }
+        let whole = format!("{owner}{WITH}its value written as text");
+        let text = Type::Text(Units::Characters);
+        let values = std::slice::from_ref(value);
+        Ok(Some(
+            self.asked(node, whole, values, Some(text), true)?.text,
+        ))
+    }
+
     fn laid_out(&mut self, node: Node<'t>, value: &Value, shown: &Shown) -> Outcome<String> {
+        if *shown == Shown::default()
+            && let Some(text) = self.text_of_outside(node, value)?
+        {
+            return Ok(text);
+        }
         let number = self.types.number();
         let head = self.types.head(&value.ty);
         let number = matches!(head, Type::Int(_))

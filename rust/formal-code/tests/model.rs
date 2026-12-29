@@ -4509,3 +4509,33 @@ fn a_borrowed_or_owned_value_is_the_value_itself() {
     let why = strict(own).expect_err("a type of its own");
     assert!(why.to_string().contains("meaning of its own"), "{why}");
 }
+
+#[test]
+fn a_number_made_by_a_cast_keeps_no_reference() {
+    for source in [
+        "fn f(v: &mut other::Buf) -> i32 { let k = v.at() as i32; k }",
+        "fn f(n: i32) -> i32 { let mut v = other::Buf::new(n); let k = v.at() as i32; v.go(k); k }",
+    ] {
+        open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    let pointer = "fn f(b: u8) -> usize { let mut v = vec![b, 3]; let k = other::at(&mut v) as *mut u8; other::go(k); v.len() }";
+    if let Ok(model) = open(pointer, "f") {
+        panic!("{model}");
+    }
+}
+
+#[test]
+fn an_outside_value_is_written_as_an_unknown_text() {
+    for source in [
+        "fn f(p: &other::Cmd) -> String { let c = format!(\"{}\", p.id()); format!(\"{}\", c) }",
+        "fn f(p: &other::Cmd) -> String { let c = p.id(); let d = p.all(); format!(\"{}{}\", c, d) }",
+        "fn f(p: &other::Cmd, n: u8) -> String { format!(\"{} at {}\", p, n) }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("written as text"), "{model}");
+        assert!(!model.contains("the code at"), "{model}");
+    }
+    let number = "fn f(n: u8) -> String { let k = 3; format!(\"{}{}\", n, k) }";
+    let model = strict(number).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.matches("Lang.decimal ").count() >= 2, "{model}");
+}

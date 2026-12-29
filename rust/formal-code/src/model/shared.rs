@@ -386,6 +386,12 @@ impl<'t> Writers<'t> {
     }
 
     pub(super) fn is_read(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> bool {
+        let cast = node.child_by_field_name("type");
+        if node.kind() == "type_cast_expression"
+            && cast.is_some_and(|ty| ty.kind() == "primitive_type")
+        {
+            return true;
+        }
         let mut below = node;
         while let Some(above) = below.parent() {
             match above.kind() {
