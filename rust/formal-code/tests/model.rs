@@ -7164,3 +7164,34 @@ fn two_functions_of_one_name_in_two_modules_stay_apart() {
     assert!(of("all_3").contains("← all_2 (k)"), "{model}");
     assert!(of("twice").contains("← all_2 (k)"), "{model}");
 }
+
+#[test]
+fn a_field_can_hold_a_range_and_texts_can_be_joined() {
+    let head = "struct R { r: std::ops::Range<usize>, n: usize }\n";
+    for (source, wanted) in [
+        (
+            "fn f(r: &mut R, k: usize) { r.r = k..r.n; }",
+            "r with r := (Range.mk k r.n",
+        ),
+        (
+            "fn f(r: &mut R) { r.r = r.r.end..r.n; }",
+            "(Range.mk r.r.«end» r.n",
+        ),
+        (
+            "fn f(a: String, b: String) -> String { [a, b].concat() }",
+            "(Lang.flat [a, b])",
+        ),
+        (
+            "fn f(a: Vec<String>) -> usize { a.concat().len() }",
+            "(Lang.size (Lang.flat a))",
+        ),
+        (
+            "fn f(a: &str) -> usize { let mut c = a.chars(); c.next(); c.as_str().len() }",
+            "(Lang.size c)",
+        ),
+    ] {
+        let model = strict(&format!("{head}{source}"));
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(wanted), "{source}\n{model}");
+    }
+}

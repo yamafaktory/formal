@@ -97,6 +97,10 @@ impl<'t> Translator<'_, 't> {
                 "closure_expression" | "function_item" | "return_expression"
                 | "field_initializer" | "tuple_expression" => return true,
                 "arguments" => return !self.takes_items(above),
+                "assignment_expression" => {
+                    let left = above.child_by_field_name("left");
+                    return left.is_some_and(|left| left.kind() == "field_expression");
+                }
                 _ => return false,
             }
         }
