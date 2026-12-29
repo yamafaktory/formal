@@ -70,6 +70,8 @@ const MARKS: [(&str, &str); 11] = [
 ];
 
 pub(super) const WITH: &str = " with ";
+pub(super) const UNSIZED: &str = "dyn ";
+const UNKNOWN_TYPE: &str = "the unknown type";
 
 const FLOATS: [&str; 2] = ["f32", "f64"];
 const QUOTES: [&str; 4] = [
@@ -324,6 +326,37 @@ pub(super) fn functions(found: &[Foreign]) -> String {
 }
 
 impl<'t> Translator<'_, 't> {
+    /// Whether the code names something of its own that no file here holds, such as a type that a
+    /// macro makes.
+    fn is_missing(&self, path: &str) -> bool {
+        let base = path.split('<').next().unwrap_or(path).trim();
+        let mut words = base.trim_end_matches("::").split("::");
+        let letters = |word: &str| {
+            word.chars()
+                .all(|held| held.is_alphanumeric() || held == '_')
+        };
+        let first = base.split("::").next().unwrap_or(base);
+        let given = |word: &str| self.generics.iter().any(|(held, _)| *held == word);
+        let known = PRELUDE.contains(&first) || width_of(first).is_some() || self.knows(base);
+        let last = base.rsplit("::").next().unwrap_or(base);
+        let kinds = [
+            "record",
+            "choice",
+            "alias",
+            "shortened",
+            "unlike",
+            "function",
+            "constant",
+        ];
+        !known
+            && !matches!(first, "Self" | "")
+            && words.all(|word| letters(word) && !word.is_empty() && !given(word))
+            && self.look(&kinds, base).is_empty()
+            && kinds
+                .iter()
+                .all(|kind| self.syntax.named(kind, last).is_empty())
+    }
+
     fn is_outside(&self, path: &str) -> bool {
         let path = path.trim_start_matches("::");
         let base = path.split('<').next().unwrap_or(path).trim();
@@ -432,6 +465,9 @@ impl<'t> Translator<'_, 't> {
         let name = found.map(|(name, _)| name.clone());
         let name = name.unwrap_or_else(|| {
             let mut name = typed(&plain(&whole));
+            if whole.contains(UNKNOWN_TYPE) {
+                name.push_str("_part");
+            }
             let kinds = ["record", "choice", "alias"].iter();
             let own = kinds
                 .flat_map(|kind| self.syntax.named(kind, &name))
@@ -526,21 +562,24 @@ impl<'t> Translator<'_, 't> {
             if form.part("trait").is_some() {
                 return Ok(None);
             }
-            return Ok(self.is_outside(&whole).then(|| Called {
+            let outside = self.is_outside(&whole);
+            let missing = !outside && self.is_missing(path) && self.is_missing(&whole);
+            return Ok((missing || outside).then(|| Called {
                 whole: self.whole_path(&whole),
                 receiver: None,
                 gives: None,
-                stops: false,
+                stops: missing,
             }));
         }
         let Some(receiver) = form.part("receiver") else {
             let free = self.find(text).is_none() && !self.frame.locals.contains(&text);
             let outside = free && self.is_outside(text);
-            return Ok(outside.then(|| Called {
+            let missing = free && !outside && self.is_missing(text);
+            return Ok((missing || outside).then(|| Called {
                 whole: self.whole_path(text),
                 receiver: None,
                 gives: None,
-                stops: false,
+                stops: missing,
             }));
         };
         let value = self.value(receiver)?;
@@ -609,6 +648,7 @@ impl<'t> Translator<'_, 't> {
             && self.knows(&format!("list.{}", self.syntax.text(name)))
             && let (Some(receiver), Some(value)) = (form.part("receiver"), &called.receiver)
             && !self.listed.contains(&node.id())
+            && self.is_walked(node, self.syntax.text(name))
         {
             let items = self.outside_items(node, value.clone())?;
             let receiver = self.syntax.plain(receiver).id();
@@ -921,7 +961,11 @@ impl<'t> Translator<'_, 't> {
                 if owner.is_none() && !outside {
                     return Ok(None);
                 }
-                self.asked(node, whole, &[value], Some(ty), false).map(Some)
+                let float = owner
+                    .as_deref()
+                    .is_some_and(|owner| FLOATS.contains(&owner));
+                let stops = form.part("type").is_none() && !float;
+                self.asked(node, whole, &[value], Some(ty), stops).map(Some)
             }
             "binary" => {
                 let (Some(left), Some(right), Some(mark)) =
@@ -951,7 +995,8 @@ impl<'t> Translator<'_, 't> {
                 } else {
                     float.then(|| self.foreign_type(&owner))
                 };
-                self.asked(node, format!("{owner}::{word}"), &values, gives, false)
+                let whole = format!("{owner}::{word}");
+                self.asked(node, whole, &values, gives, !tests && !float)
                     .map(Some)
             }
             "get" | "part" => {
@@ -969,7 +1014,8 @@ impl<'t> Translator<'_, 't> {
             }
             "case" | "name" => {
                 let text = self.syntax.text(node);
-                if self.find(text).is_some() || !self.is_outside(text) {
+                let missing = text.contains("::") && self.is_missing(text);
+                if self.find(text).is_some() || !missing && !self.is_outside(text) {
                     return Ok(None);
                 }
                 let whole = self.whole_path(text);
@@ -1053,7 +1099,8 @@ impl<'t> Translator<'_, 't> {
         let changed = function.and_then(|function| {
             Writers::of(self.syntax, function).changed(self.syntax, node, &self.frame.lent)
         });
-        if changed.is_none_or(|changed| !changed.is_empty()) {
+        let referring = function.is_some_and(|held| !self.referring(node, held).is_empty());
+        if referring || changed.is_none_or(|changed| !changed.is_empty()) {
             return Ok(None);
         }
         let gives = match *gives {
@@ -1125,6 +1172,32 @@ impl<'t> Translator<'_, 't> {
         }
         self.value(right)?;
         Ok(true)
+    }
+
+    /// Whether the code walks what a lazy call on an unknown value gives. When it does not, that
+    /// value can be another thing than a list, such as an outcome.
+    fn is_walked(&self, node: Node<'t>, name: &str) -> bool {
+        if ![
+            "map",
+            "filter",
+            "filter_map",
+            "and_then",
+            "flat_map",
+            "inspect",
+        ]
+        .contains(&name)
+        {
+            return true;
+        }
+        let Some(above) = node.parent() else {
+            return false;
+        };
+        match above.kind() {
+            "field_expression" => above
+                .child_by_field_name("field")
+                .is_some_and(|field| self.knows(&format!("list.{}", self.syntax.text(field)))),
+            kind => matches!(kind, "for_expression" | "let_declaration"),
+        }
     }
 
     pub(super) fn outside_items(&mut self, node: Node<'t>, list: Value) -> Outcome<Value> {
@@ -1243,7 +1316,39 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn stands_outside(&mut self, whole: &str) -> Option<Type> {
-        self.reach.open.then(|| self.foreign_type(whole))
+        if !self.reach.open {
+            return None;
+        }
+        let ty = self.foreign_type(whole);
+        if let Type::Outside(name) = &ty {
+            self.unsized_ones.push(name.to_string());
+        }
+        Some(ty)
+    }
+
+    pub(super) fn goes_away(&mut self, node: Node<'t>) -> Outcome<bool> {
+        let form = self.syntax.form(node);
+        let lent = form.is_some_and(|form| form.kind == "lent");
+        Ok(lent
+            || self.points(node)
+            || self.can_write(node)
+            || self.is_closure(node)
+            || self.reads_lent_field(node)?)
+    }
+
+    pub(super) fn turned_into(
+        &mut self,
+        node: Node<'t>,
+        value: Value,
+        wanted: Type,
+    ) -> Outcome<Value> {
+        let made = Value {
+            text: value.text.clone(),
+            ty: wanted.clone(),
+        };
+        let owner = self.outer_owner(node, &made)?.unwrap_or_default();
+        let whole = format!("{owner} from");
+        self.asked(node, whole, &[value], Some(wanted), false)
     }
 
     pub(super) fn fill_type(&mut self, ty: &Type, name: &str) {
@@ -1254,7 +1359,7 @@ impl<'t> Translator<'_, 't> {
         self.types.unknowns(ty, &mut left);
         left.retain(|ty| !self.types.is_number(ty));
         for (at, part) in left.iter().enumerate() {
-            let held = self.foreign_type(&format!("{name}{WITH}the unknown type {at}"));
+            let held = self.foreign_type(&format!("{name}{WITH}{UNKNOWN_TYPE} {at}"));
             self.types.unify(part, &held);
         }
     }

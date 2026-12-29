@@ -33,11 +33,26 @@ pub(super) struct Shape {
     pub(super) variants: Vec<Variant>,
     pub(super) hidden: Vec<String>,
     pub(super) lends: Vec<String>,
+    pub(super) mark: char,
     pub(super) parameters: Vec<String>,
     pub(super) arguments: Vec<Type>,
 }
 
 const MOST_CASES: usize = 240;
+
+/// Whether a case has the name of a type that a field holds.
+fn clashes(whole: &str, variants: &[Variant]) -> bool {
+    let fields = variants.iter().flat_map(|variant| &variant.fields);
+    let types: Vec<String> = fields.map(|(_, ty)| ty.lean()).collect();
+    let letter = |letter: char| !letter.is_alphanumeric() && letter != '_';
+    variants.iter().any(|Variant { name, .. }| {
+        name == whole
+            || ["Bool", "List", "Option", "Unit"].contains(&name.as_str())
+            || types
+                .iter()
+                .any(|ty| ty.split(letter).any(|word| word == name))
+    })
+}
 
 impl Variant {
     fn holds_itself(&self) -> bool {
@@ -102,30 +117,14 @@ impl Shape {
             variants,
             hidden: self.hidden.clone(),
             lends: self.lends.clone(),
+            mark: self.mark,
             parameters: self.parameters.clone(),
             arguments,
         })
     }
 
     pub(super) fn prefix(&self) -> String {
-        let own = typed(&self.name);
-        let hides = |name: &str| {
-            let fields = self.variants.iter().flat_map(|variant| &variant.fields);
-            let mut types = fields.map(|(_, ty)| ty.lean());
-            name == self.name
-                || ["Bool", "List", "Option", "Unit"].contains(&name)
-                || types.any(|ty| {
-                    let mut words =
-                        ty.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
-                    words.any(|word| word == name)
-                })
-        };
-        let hidden = !self.record && self.variants.iter().any(|variant| hides(&variant.name));
-        if hidden {
-            format!("{own}'")
-        } else {
-            format!("{own}.")
-        }
+        format!("{}{}", typed(&self.name), self.mark)
     }
 
     pub(super) fn fields(&self) -> &[(String, Type)] {
@@ -363,6 +362,11 @@ impl<'t> Translator<'_, 't> {
             record,
             equal,
             ordered,
+            mark: if !record && clashes(name, &variants) {
+                '\''
+            } else {
+                '.'
+            },
             variants,
             hidden,
             lends: if record {
@@ -870,6 +874,7 @@ impl<'t> Translator<'_, 't> {
             let Some(at) = at.filter(|at| given.get(*at).is_some_and(Option::is_none)) else {
                 return Err(self.unknown(node));
             };
+            let value = self.behind(node, value, &fields[at].1)?;
             let value = self.coerced(value, &fields[at].1);
             self.same(node, &value.ty, &fields[at].1)?;
             given[at] = Some(value);

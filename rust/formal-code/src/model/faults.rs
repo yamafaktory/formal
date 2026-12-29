@@ -35,6 +35,7 @@ impl<'t> Translator<'_, 't> {
                 fields: Vec::new(),
             }],
             lends: Vec::new(),
+            mark: '.',
             hidden: Vec::new(),
             parameters: Vec::new(),
             arguments: Vec::new(),
@@ -108,6 +109,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn expected(&mut self, node: Node<'t>, wanted: &Type) -> Outcome<Value> {
+        self.heads_for(node, wanted);
         let node = self.syntax.plain(node);
         let items: Vec<Node<'t>> = match self.syntax.form(node) {
             Some(form) if form.kind == "tuple" => form.all("item").collect(),

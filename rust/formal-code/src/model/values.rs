@@ -92,6 +92,11 @@ impl<'t> Translator<'_, 't> {
         if !self.reach.open {
             return self.own_value(node);
         }
+        let value = self.open_value(node)?;
+        self.aimed(node, value)
+    }
+
+    fn open_value(&mut self, node: Node<'t>) -> Outcome<Value> {
         if let Some(value) = self.given.get(&node.id()) {
             return Ok(value.clone());
         }
@@ -1274,15 +1279,14 @@ impl<'t> Translator<'_, 't> {
             self.extendable(node, list)?;
             self.extending.push((node.id(), list));
         }
-        let values: Vec<Value> = values
-            .into_iter()
-            .zip(parameters)
-            .map(|(value, ty)| self.coerced(value, ty))
-            .collect();
-        for (value, ty) in values.iter().zip(parameters) {
+        let mut texts = Vec::new();
+        for (at, (value, ty)) in values.into_iter().zip(parameters).enumerate() {
+            let argument = at.checked_sub(skipped).and_then(|at| arguments.get(at));
+            let value = self.behind(argument.copied().unwrap_or(node), value, ty)?;
+            let value = self.coerced(value, ty);
             self.same(node, &value.ty, ty)?;
+            texts.push(value.text);
         }
-        let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
         let action = format!("{} ({})", defined(&done.name), texts.join(", "));
         let answer = self.bind(&action, done.gives());
         self.give_back(node, done, arguments, &answer)

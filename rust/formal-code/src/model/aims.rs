@@ -1,0 +1,118 @@
+//! A value that the code turns into one of a type that only the running program knows.
+
+use tree_sitter::Node;
+
+use super::{
+    outside::UNSIZED,
+    syntax::Syntax,
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        refusal,
+    },
+    types::Type,
+};
+
+impl<'t> Translator<'_, 't> {
+    fn is_unsized(&self, ty: &Type) -> bool {
+        let Type::Outside(name) = self.types.head(ty) else {
+            return false;
+        };
+        let held = self.outer_types.iter().find(|(held, _)| **held == *name);
+        held.is_some_and(|(name, whole)| {
+            whole.starts_with(UNSIZED) || self.unsized_ones.contains(name)
+        })
+    }
+
+    /// Notes each part of the code that gives the answer, when that answer has such a type.
+    pub(super) fn heads_for(&mut self, node: Node<'t>, ty: &Type) {
+        if !self.reach.open {
+            return;
+        }
+        let node = self.syntax.plain(node);
+        match node.kind() {
+            "block" => {
+                if let Some(last) = Syntax::children(node).last() {
+                    self.heads_for(*last, ty);
+                }
+                return;
+            }
+            "unsafe_block" | "else_clause" | "expression_statement" => {
+                if !self.syntax.text(node).ends_with(';')
+                    && let Some(inner) = Syntax::children(node).last()
+                {
+                    self.heads_for(*inner, ty);
+                }
+                return;
+            }
+            "if_expression" => {
+                for part in ["consequence", "alternative"] {
+                    if let Some(part) = node.child_by_field_name(part) {
+                        self.heads_for(part, ty);
+                    }
+                }
+                return;
+            }
+            "match_expression" => {
+                let body = node.child_by_field_name("body");
+                for arm in body.map_or_else(Vec::new, Syntax::children) {
+                    if let Some(value) = arm.child_by_field_name("value") {
+                        self.heads_for(value, ty);
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        let head = self.types.head(ty);
+        if self.is_unsized(&head) {
+            self.aims.insert(node.id(), head);
+            return;
+        }
+        let Some(form) = self.syntax.form(node) else {
+            return;
+        };
+        let inner = match (form.kind, head) {
+            ("some", Type::Option(inner))
+            | ("good", Type::Result(inner, _))
+            | ("bad", Type::Result(_, inner)) => *inner,
+            ("tuple", Type::Tuple(types)) => {
+                let items: Vec<Node<'t>> = form.all("item").collect();
+                if items.len() == types.len() {
+                    for (item, ty) in items.into_iter().zip(&types) {
+                        self.heads_for(item, ty);
+                    }
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Some(value) = form.part("value") {
+            self.heads_for(value, &inner);
+        }
+    }
+
+    pub(super) fn aimed(&mut self, node: Node<'t>, value: Value) -> Outcome<Value> {
+        match self.aims.get(&node.id()).cloned() {
+            Some(ty) => self.behind(node, value, &ty),
+            None => Ok(value),
+        }
+    }
+
+    pub(super) fn behind(&mut self, node: Node<'t>, value: Value, wanted: &Type) -> Outcome<Value> {
+        let held = self.types.head(&value.ty);
+        let wanted = self.types.head(wanted);
+        if !self.reach.open
+            || held == wanted
+            || matches!(held, Type::Open(_) | Type::Never)
+            || !self.is_unsized(&wanted)
+        {
+            return Ok(value);
+        }
+        if self.goes_away(node)? {
+            return Err(refusal(node, "code outside the file can change this value"));
+        }
+        self.turned_into(node, value, wanted)
+    }
+}

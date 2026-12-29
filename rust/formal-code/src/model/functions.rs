@@ -347,6 +347,7 @@ impl<'t> Translator<'_, 't> {
         body: Node<'t>,
         result: &Type,
     ) -> Outcome<()> {
+        self.heads_for(body, result);
         let value = self.body(body)?;
         match value {
             Some(value) if value.ty == Type::Never => {}

@@ -8,6 +8,7 @@ use std::{
     },
 };
 
+mod aims;
 mod bits;
 mod blanks;
 mod build;

@@ -3560,3 +3560,100 @@ fn a_change_through_a_struct_that_refers_to_a_value_is_never_lost() {
         }
     }
 }
+
+#[test]
+fn a_call_of_what_no_file_holds_is_named_and_can_stop() {
+    let cases = [
+        (
+            "make!(It);\nstruct S { v: Vec<u8> }\nfn f(s: &S) -> It<'_> { It::new(s) }",
+            "← (It_new outside' s)",
+        ),
+        (
+            "make!(E);\nfn f(n: u8) -> Result<u8, E> { if n > 3 { Err(E::Big(n)) } else { Ok(n) } }",
+            "← (E_Big outside' n)",
+        ),
+        (
+            "fn f(n: u8) -> bool { super::strange(n) }",
+            "← (super_strange outside' n)",
+        ),
+        (
+            "fn f(n: libc::c_int) -> libc::c_int { n + 1 }",
+            "← (libc_c_int_add outside' n 1)",
+        ),
+        (
+            "fn f(n: libc::c_int) -> libc::c_int { -n }",
+            "← (libc_c_int_neg outside' n)",
+        ),
+    ];
+    for (source, held) in cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    let source =
+        "make!(It);\nfn f(v: &mut Vec<u8>) -> usize { It::go(&mut v[0]); It::go(v); v.len() }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("v := v'2.2"), "{model}");
+}
+
+#[test]
+fn a_generic_choice_keeps_one_name_for_its_test_whatever_it_holds() {
+    let source = "struct Custom { n: u8 }\nenum Repr<T> { Plain(u8), Custom(T) }\nstruct Name { inner: Repr<Custom> }\nfn f(n: Name) -> bool { true }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("def Repr'.fits"), "{model}");
+    assert!(model.contains("(Repr'.fits"), "{model}");
+}
+
+#[test]
+fn a_value_behind_a_trait_keeps_what_the_code_around_it_does() {
+    let head = "struct A { n: u8 }\nstruct B { n: u8 }\nenum K { X(A), Y(B) }\n";
+    let cases = [
+        (
+            "fn f(k: K) -> Box<dyn std::error::Error> { match k { K::X(e) => Box::new(e), K::Y(e) => Box::new(e) } }",
+            vec![
+                "(dyn_std_error_Error_from outside' e)",
+                "(dyn_std_error_Error_from' outside' e)",
+            ],
+        ),
+        (
+            "fn f(n: u8) -> Result<u8, Box<dyn std::error::Error>> { if n > 2 { return Err(Box::new(A { n })); } Ok(n) }",
+            vec!["(dyn_std_error_Error_from outside'", "(Lang.Result.ok n)"],
+        ),
+        (
+            "fn f(k: &A) -> Option<&dyn ext::Tr> { Some(k) }",
+            vec!["return ((some v'1), outside')"],
+        ),
+        (
+            "fn f(n: u8) -> impl Eq { (n, n) }",
+            vec!["(Eq_from outside' (n, n))"],
+        ),
+        (
+            "fn own(e: &dyn ext::Tr) -> u8 { e.size() }\nfn f(a: A) -> u8 { own(&a) }",
+            vec!["← own (v'2, outside')"],
+        ),
+        (
+            "fn change(e: &mut dyn ext::Tr) { e.go() }\nfn f(mut a: A) -> u8 { change(&mut a); a.n }",
+            vec!["  a := v'1.2"],
+        ),
+        (
+            "fn f(a: &mut A) -> Box<dyn ext::Tr + '_> { Box::new(a) }",
+            vec!["  a := v'1.2"],
+        ),
+    ];
+    for (source, held) in cases {
+        let source = format!("{head}{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for held in held {
+            assert!(model.contains(held), "{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_lazy_call_that_nothing_walks_is_not_taken_for_a_list() {
+    let source = "struct C { r: ext::R }\nfn f(c: C) -> std::io::Result<()> { c.r.map(|_| ()) }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("← (ext_R_map outside' c.r)"), "{model}");
+    let source = "fn f(c: ext::R) -> Vec<u8> { c.map(|x: u8| x / 2).collect() }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(ext_R_in_turn outside' c)"), "{model}");
+}

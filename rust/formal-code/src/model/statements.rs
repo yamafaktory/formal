@@ -211,6 +211,12 @@ impl<'s, 't> Translator<'s, 't> {
             self.loosen(name);
             return Ok(());
         }
+        if let (true, Some(value), Some(ty)) =
+            (self.reach.open, form.part("value"), form.part("type"))
+        {
+            let ty = self.ty(ty)?;
+            self.heads_for(value, &ty);
+        }
         let value = match (form.part("value"), form.part("type")) {
             (Some(value), _) => self.pointed_value(value)?,
             (None, Some(ty)) if self.language.setting("missing") == Some("zero") => {
