@@ -118,3 +118,106 @@ pub(super) fn told_apart(node: Node<'_>, source: &str) -> Option<String> {
     }
     Some(text + &source[at..node.end_byte()])
 }
+
+fn imports<'t>(node: Node<'t>, body: Node<'t>, found: &mut Vec<Node<'t>>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "use_declaration" && node != body && node.kind() == "block" {
+            found.push(child);
+        }
+        imports(child, body, found);
+    }
+}
+
+fn choices<'t>(node: Node<'t>, source: &str, name: &str, found: &mut Vec<Node<'t>>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        let own = child.child_by_field_name("name");
+        if child.kind() == "enum_item" && own.is_some_and(|own| &source[own.byte_range()] == name) {
+            found.push(child);
+        }
+        if matches!(child.kind(), "mod_item" | "declaration_list") {
+            choices(child, source, name, found);
+        }
+    }
+}
+
+fn named(node: Node<'_>, source: &str, names: &[&str], found: &mut Vec<(usize, usize)>) {
+    let text = &source[node.byte_range()];
+    if node.kind() == "identifier" && names.contains(&text) {
+        let above = node.parent();
+        let inner = above.is_some_and(|above| {
+            above.kind() == "scoped_identifier" && above.child_by_field_name("name") == Some(node)
+        });
+        let after = node.prev_sibling().is_some_and(|held| held.kind() == "::");
+        if !inner && !after {
+            found.push((node.start_byte(), node.end_byte()));
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        named(child, source, names, found);
+    }
+}
+
+/// The function `node` where an inner block writes each case of an enum with its path, instead of
+/// an import of all of them. The rest of the function can then use the same names.
+pub(super) fn with_paths(node: Node<'_>, source: &str) -> Option<String> {
+    if node.kind() != "function_item" {
+        return None;
+    }
+    let body = node.child_by_field_name("body")?;
+    let mut held = Vec::new();
+    imports(body, body, &mut held);
+    for item in &held {
+        let block = item.parent()?;
+        let last = held
+            .iter()
+            .all(|other| other == item || !block.byte_range().contains(&other.start_byte()));
+        let path = &source[item.child_by_field_name("argument")?.byte_range()];
+        let Some(path) = path.strip_suffix("::*").filter(|_| last) else {
+            continue;
+        };
+        let owner = path.rsplit("::").next().unwrap_or(path);
+        let mut found = Vec::new();
+        let root = std::iter::successors(Some(node), Node::parent).last()?;
+        choices(root, source, owner, &mut found);
+        let [choice] = found.as_slice() else {
+            continue;
+        };
+        let cases = choice.child_by_field_name("body")?;
+        let mut cursor = cases.walk();
+        let names: Vec<&str> = cases
+            .named_children(&mut cursor)
+            .filter_map(|case| Some(&source[case.child_by_field_name("name")?.byte_range()]))
+            .collect();
+        let mut items = Vec::new();
+        blocks(block, body, &mut items);
+        let hidden = items.iter().any(|item| {
+            let own = item.child_by_field_name("name");
+            own.is_some_and(|own| names.contains(&&source[own.byte_range()]))
+        });
+        if hidden {
+            continue;
+        }
+        let mut found = Vec::new();
+        named(block, source, &names, &mut found);
+        if found.iter().any(|(from, _)| *from < item.start_byte()) {
+            continue;
+        }
+        let mut text = source[node.start_byte()..item.start_byte()].to_string();
+        let mut at = item.end_byte();
+        for (from, to) in found
+            .into_iter()
+            .filter(|held| *held > (item.end_byte(), 0))
+        {
+            text.push_str(&source[at..from]);
+            text.push_str(path);
+            text.push_str("::");
+            text.push_str(&source[from..to]);
+            at = to;
+        }
+        return Some(text + &source[at..node.end_byte()]);
+    }
+    None
+}

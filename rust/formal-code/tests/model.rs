@@ -4814,6 +4814,10 @@ fn a_name_that_two_blocks_declare_means_the_nearest_one() {
             "pub enum K { A, B(u8) }\nfn f(k: K) -> u8 { if true { use K::*; match k { A => 1, B(n) => n } } else { 0 } }",
             vec!["1", "0"],
         ),
+        (
+            "pub enum K { A, B(u8) }\npub enum P { A, B }\npub struct S { k: K, p: P }\nfn f(s: S) -> u8 { use K::*; match s.k { A => match s.p { ref p => { use P::*; match *p { A => 11, B => 12 } } }, B(n) => n } }",
+            vec!["11", "12"],
+        ),
     ] {
         let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
         let (_, mut body) = model.split_once("\ndef f (").expect("a model");
