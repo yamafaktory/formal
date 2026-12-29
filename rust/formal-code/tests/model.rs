@@ -3804,3 +3804,22 @@ fn an_own_clone_runs_in_each_copy_of_the_library() {
         }
     }
 }
+
+#[test]
+fn each_program_of_a_package_is_a_crate_of_its_own() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = "fn limit() -> u8 { 20 }\npub fn f() -> u8 { crate::limit() }\npub fn g() -> u8 { a::limit() }\n";
+    std::fs::create_dir_all(folder.path().join("src/bin/large")).expect("a folder");
+    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n";
+    std::fs::write(folder.path().join("Cargo.toml"), manifest).expect("a file");
+    let library = "pub fn limit() -> u8 { 10 }\n";
+    std::fs::write(folder.path().join("src/lib.rs"), library).expect("a file");
+    for file in ["src/bin/tool.rs", "src/bin/large/main.rs"] {
+        let file = folder.path().join(file);
+        std::fs::write(&file, source).expect("a file");
+        for (name, answer) in [("f", "return 20"), ("g", "return 10")] {
+            let model = model_in(&file, source, name, None).unwrap_or_else(|why| panic!("{why}"));
+            assert!(model.contains(answer), "{model}");
+        }
+    }
+}

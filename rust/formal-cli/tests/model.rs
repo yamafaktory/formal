@@ -1297,18 +1297,18 @@ fn holding_run(function: &str, x: &Value) -> Option<Run> {
 }
 
 fn order_run(function: &str, x: &Value) -> Option<Run> {
-    let items = octets(&x[0]);
-    let count: u8 = fitted(&x[1]);
-    match function {
-        "two_taken" => Some(Box::new(move || json!(order::two_taken(&items, count)))),
-        "counted_up" => Some(Box::new(move || json!(order::counted_up(&items, count)))),
-        "rest_marked" => Some(Box::new(move || json!(order::rest_marked(&items, count)))),
-        "row_marked" => Some(Box::new(move || json!(order::row_marked(&items, count)))),
-        "left_after" => Some(Box::new(move || json!(order::left_after(&items, count)))),
-        "added_late" => Some(Box::new(move || json!(order::added_late(&items, count)))),
-        "turned_back" => Some(Box::new(move || json!(order::turned_back(&items, count)))),
-        _ => None,
-    }
+    let run: fn(&[u8], u8) -> Value = match function {
+        "two_taken" => |items, count| json!(order::two_taken(items, count)),
+        "counted_up" => |items, count| json!(order::counted_up(items, count)),
+        "rest_marked" => |items, count| json!(order::rest_marked(items, count)),
+        "row_marked" => |items, count| json!(order::row_marked(items, count)),
+        "left_after" => |items, count| json!(order::left_after(items, count)),
+        "added_late" => |items, count| json!(order::added_late(items, count)),
+        "turned_back" => |items, count| json!(order::turned_back(items, count)),
+        _ => return None,
+    };
+    let x = x.clone();
+    Some(Box::new(move || run(&octets(&x[0]), fitted(&x[1]))))
 }
 
 fn views_run(function: &str, x: &Value) -> Option<Run> {
