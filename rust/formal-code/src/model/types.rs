@@ -114,6 +114,18 @@ impl Types {
         }
     }
 
+    pub(super) fn has_outside(&self, ty: &Type) -> bool {
+        let known = self.reach(ty);
+        let mut found = matches!(known, Type::Outside(_));
+        if !matches!(known, Type::Open(_)) {
+            let _ = known.with_parts(&mut |part| {
+                found |= self.has_outside(part);
+                Some(part.clone())
+            });
+        }
+        found
+    }
+
     pub(super) fn count(&self) -> usize {
         self.known.len()
     }

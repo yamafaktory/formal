@@ -103,17 +103,25 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn behind(&mut self, node: Node<'t>, value: Value, wanted: &Type) -> Outcome<Value> {
         let held = self.types.head(&value.ty);
         let wanted = self.types.head(wanted);
-        if !self.reach.open
-            || held == wanted
-            || matches!(held, Type::Open(_) | Type::Never)
-            || !(self.is_unsized(&wanted) || self.is_outcome(&held, &wanted))
-        {
+        if !self.reach.open || held == wanted || held == Type::Never {
+            return Ok(value);
+        }
+        let known = !matches!(held, Type::Open(_));
+        let turns = known && (self.is_unsized(&wanted) || self.is_outcome(&held, &wanted));
+        if !turns && !self.is_foreign(&value.ty, &wanted) {
             return Ok(value);
         }
         if self.goes_away(node)? {
             return Err(refusal(node, "code outside the file can change this value"));
         }
         self.turned_into(node, value, wanted)
+    }
+
+    /// Whether two types differ, and one of them holds a type that no file here holds. The code
+    /// compiles, so they are two names of one type, or Rust turns the first into the second.
+    fn is_foreign(&self, held: &Type, wanted: &Type) -> bool {
+        (self.types.has_outside(held) || self.types.has_outside(wanted))
+            && !self.types.clone().unify(held, wanted)
     }
 
     /// Whether the code writes an outcome where its answer has a type that no file here holds, such

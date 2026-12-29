@@ -5591,3 +5591,31 @@ fn a_macro_in_a_pattern_is_an_unknown_test_of_the_value() {
         );
     }
 }
+
+#[test]
+fn a_value_that_meets_a_type_of_another_crate_turns_into_it() {
+    let head = "use other::*; struct E { n: u8 }";
+    for source in [
+        "fn g(c: &other::Cmd) -> u8 { c.go(); 1 } fn f(c: &Cmd) -> u8 { g(c) / 2 }",
+        "fn g(c: Vec<other::Cmd>) -> usize { c.len() } fn f(c: Vec<Cmd>) -> usize { g(c) / 2 }",
+        "fn g(e: E) -> u8 { e.n } fn f(c: &Cmd) -> u8 { g(c.error()) / 2 }",
+        "struct S { c: other::Cmd, n: u8 } fn f(c: Cmd) -> u8 { let s = S { c, n: 2 }; s.n / 2 }",
+        "fn g(p: impl other::Span, n: u8) -> u8 { n } fn f(n: u8) -> u8 { g(3, n) / 2 }",
+        "fn f(c: &Cmd) -> Result<u8, E> { if c.bad() { return Err(c.error()); } Ok(1) }",
+    ] {
+        let source = format!("{head} {source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
+    for source in [
+        "fn g(c: &mut Vec<other::Cmd>) { c.pop(); } fn f(mut c: Vec<Cmd>) -> usize { g(&mut c); c.len() }",
+        "fn g(n: &mut u8) { *n = 1; } fn f(c: &Cmd) -> u8 { let mut n = c.number(); g(&mut n); 3 }",
+    ] {
+        let source = format!("{head} {source}");
+        let model = open(&source, "f").unwrap_or_default();
+        assert!(
+            model.is_empty() || model.contains("with the code at") || model.contains("n := "),
+            "{source}\n{model}"
+        );
+    }
+}
