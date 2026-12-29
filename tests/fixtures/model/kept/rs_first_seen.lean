@@ -33,15 +33,16 @@ def first_seen (input : Task × Int) : Option (Int × (Option Int) × Int) := do
   let n : Int := input.2
   let mut held : (Option Int) := task.after
   let v'1 : (Option Int) := held
-  let v'2 : Int := (Option.getD v'1 n)
-  held := (Lang.filledOr v'1 n)
-  let first : Int := v'2
-  let v'6 : (Option Int) := task.after
-  let v'5 := fun (v'3 : Int) => do
-    let v'4 ← (usize ((usize.wrap v'3) + (Int.ofNat (Lang.size task.name))))
-    return v'4
-  let v'7 ← (Lang.mappedOrStop v'6 v'5)
-  let length : Int := (Option.getD v'7 (0 : Int))
+  let v'2 : (Option Int) := v'1
+  let v'3 : Int := (Option.getD v'2 n)
+  held := (Lang.filledOr v'2 n)
+  let first : Int := v'3
+  let v'7 : (Option Int) := task.after
+  let v'6 := fun (v'4 : Int) => do
+    let v'5 ← (usize ((usize.wrap v'4) + (Int.ofNat (Lang.size task.name))))
+    return v'5
+  let v'8 ← (Lang.mappedOrStop v'7 v'6)
+  let length : Int := (Option.getD v'8 (0 : Int))
   return (first, held, length)
 
 def first_seen.valid (input : Task × Int) : Bool := (Task.fits input.1) && (u8 input.2).isSome

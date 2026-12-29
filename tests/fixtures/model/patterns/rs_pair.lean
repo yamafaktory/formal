@@ -35,6 +35,7 @@ def pair (input : (Int × Bool) × (Option Int)) : Option (Int × Bool) := do
     c := 99
     pure ()
   let mut c'4 : Int := 5
+  let v'5 : Int := c'4
   return (c, (decide (a < z)))
 
 def pair.valid (input : (Int × Bool) × (Option Int)) : Bool := (i64 input.1.1).isSome && input.2.all (fun x0 => (i64 x0).isSome)

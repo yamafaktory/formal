@@ -36,21 +36,24 @@ def merged (input : (List Int) × (List Int)) : Option (List Int) := do
   let right : (List Int) := (Lang.setOf xs)
   let mut both : (List Int) := left
   let v'1 : (List Int) := both
-  both := (Lang.united v'1 right)
-  let v'2 : (List Int) := both
-  let v'3 : Bool := (List.contains v'2 3)
-  both := (Lang.withoutItem v'2 3)
-  let gone : Bool := v'3
+  let v'2 : (List Int) := v'1
+  both := (Lang.united v'2 right)
+  let v'3 : (List Int) := both
+  let v'4 : (List Int) := v'3
+  let v'5 : Bool := (List.contains v'4 3)
+  both := (Lang.withoutItem v'4 3)
+  let gone : Bool := v'5
   let apart : (List Int) := (Lang.onlyFirst left right)
-  for v'4 in apart do
-    let x : Int := v'4
-    let v'5 : (List Int) := both
-    let v'6 : Bool := (List.contains v'5 x)
-    both := (Lang.withoutItem v'5 x)
+  for v'6 in apart do
+    let x : Int := v'6
+    let v'7 : (List Int) := both
+    let v'8 : (List Int) := v'7
+    let v'9 : Bool := (List.contains v'8 x)
+    both := (Lang.withoutItem v'8 x)
     pure ()
   if (gone && (Lang.subset left right)) then
     return apart
-  return (Lang.each both (fun (v'7 : Int) => (Int.tmod v'7 10)))
+  return (Lang.each both (fun (v'10 : Int) => (Int.tmod v'10 10)))
 
 def merged.valid (input : (List Int) × (List Int)) : Bool := (Lang.inOrder input.1) && input.1.all (fun x0 => (i64 x0).isSome) && input.2.all (fun x0 => (i64 x0).isSome)
 

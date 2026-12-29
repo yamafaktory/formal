@@ -19,12 +19,14 @@ def Lang.withTexts (text : List Char) (more : List (List Char)) : List Char := t
 def extended_text (input : List Char) : Option (List Char) := do
   let text : List Char := input
   let mut held : (List Char) := ("a".toList)
-  let v'1 : (List (List Char)) := (Lang.splitAtChar text ',')
-  let v'2 : (List Char) := held
-  held := (Lang.withTexts v'2 v'1)
-  let v'3 : (List Char) := (List.reverse text)
+  let v'1 : (List Char) := held
+  let v'2 : (List (List Char)) := (Lang.splitAtChar text ',')
+  let v'3 : (List Char) := v'1
+  held := (Lang.withTexts v'3 v'2)
   let v'4 : (List Char) := held
-  held := (List.append v'4 v'3)
+  let v'5 : (List Char) := (List.reverse text)
+  let v'6 : (List Char) := v'4
+  held := (List.append v'6 v'5)
   return held
 
 def extended_text.inputs : List (List Char) := [[], ['a', '1'], ("a".toList), (("a".toList) ++ ['a', '1'])]

@@ -36,7 +36,8 @@ def digits (input : Int × Int) : Option (List Int) := do
       break
     pure ()
   let v'6 : (List Int) := found
-  found := (List.reverse v'6)
+  let v'7 : (List Int) := v'6
+  found := (List.reverse v'7)
   return found
 
 def digits.valid (input : Int × Int) : Bool := (u32 input.1).isSome && (u32 input.2).isSome

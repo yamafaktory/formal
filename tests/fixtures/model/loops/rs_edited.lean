@@ -46,38 +46,46 @@ def edited (input : (List Int) × Int) : Option (List Int) := do
   let k : Int := input.2
   let mut held : (List Int) := xs
   let v'1 : (List Int) := held
-  let v'2 ← (Lang.inserted v'1 1 k)
-  held := v'2
-  let v'3 : (List Int) := held
-  let v'4 ← (Lang.item v'3 0)
-  let v'5 : Int := v'4
-  held := (Lang.without v'3 0)
-  let first : Int := v'5
-  let v'6 : (List Int) := held
-  held := (Lang.sorted v'6)
-  let v'7 : (List Int) := held
-  held := (Lang.withoutRepeats v'7)
-  let v'9 : (List Int) := (Lang.those xs (fun (v'8 : Int) => (decide (v'8 > first))))
+  let v'2 : (List Int) := v'1
+  let v'3 ← (Lang.inserted v'2 1 k)
+  held := v'3
+  let v'4 : (List Int) := held
+  let v'5 : (List Int) := v'4
+  let v'6 ← (Lang.item v'5 0)
+  let v'7 : Int := v'6
+  held := (Lang.without v'5 0)
+  let first : Int := v'7
+  let v'8 : (List Int) := held
+  let v'9 : (List Int) := v'8
+  held := (Lang.sorted v'9)
   let v'10 : (List Int) := held
-  held := (List.append v'10 v'9)
+  let v'11 : (List Int) := v'10
+  held := (Lang.withoutRepeats v'11)
+  let v'13 : (List Int) := held
+  let v'14 : (List Int) := (Lang.those xs (fun (v'12 : Int) => (decide (v'12 > first))))
+  let v'15 : (List Int) := v'13
+  held := (List.append v'15 v'14)
   if (decide ((Int.ofNat (List.length held)) > 3)) then
-    let v'11 : (List Int) := held
-    let v'12 ← (Lang.swapped v'11 0 2)
-    held := v'12
-    let v'13 : (List Int) := held
-    held := (Lang.take v'13 5)
+    let v'16 : (List Int) := held
+    let v'17 : (List Int) := v'16
+    let v'18 ← (Lang.swapped v'17 0 2)
+    held := v'18
+    let v'19 : (List Int) := held
+    let v'20 : (List Int) := v'19
+    held := (Lang.take v'20 5)
     pure ()
   for _ in Lang.Forever.forever do
-    let v'15 ← if (decide ((Int.ofNat (List.length held)) > 1)) then
-      let v'14 ← (Lang.item held 0)
-      pure (v'14 == k)
+    let v'22 ← if (decide ((Int.ofNat (List.length held)) > 1)) then
+      let v'21 ← (Lang.item held 0)
+      pure (v'21 == k)
     else
       pure false
-    if v'15 then
-      let v'16 : (List Int) := held
-      let v'17 ← (Lang.item v'16 0)
-      let v'18 : Int := v'17
-      held := (Lang.without v'16 0)
+    if v'22 then
+      let v'23 : (List Int) := held
+      let v'24 : (List Int) := v'23
+      let v'25 ← (Lang.item v'24 0)
+      let v'26 : Int := v'25
+      held := (Lang.without v'24 0)
       pure ()
     else
       break

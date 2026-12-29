@@ -20,20 +20,21 @@ def grow (input : (List Int) × Int) : Option (List Int) := do
   let mut cells : List Int := input.1
   let «by» : Int := input.2
   cells := (cells ++ [«by»])
-  let v'1 : Int := (Int.tdiv «by» 2)
-  let v'2 : (List Int) := cells
-  let v'3 ← (Lang.inserted v'2 0 v'1)
-  cells := v'3
+  let v'1 : (List Int) := cells
+  let v'2 : Int := (Int.tdiv «by» 2)
+  let v'3 : (List Int) := v'1
+  let v'4 ← (Lang.inserted v'3 0 v'2)
+  cells := v'4
   return cells
 
 /-- code: code.rs Tape.grown -/
 def Tape_grown (input : Tape × Int) : Option (Int × Tape) := do
   let mut self : Tape := input.1
   let «by» : Int := input.2
-  let v'4 ← grow (self.cells, «by»)
-  self := { self with cells := v'4 }
-  let v'5 ← grow (self.cells, 9)
+  let v'5 ← grow (self.cells, «by»)
   self := { self with cells := v'5 }
+  let v'6 ← grow (self.cells, 9)
+  self := { self with cells := v'6 }
   return ((Int.ofNat (List.length self.cells)), self)
 
 def Tape_grown.valid (input : Tape × Int) : Bool := (Tape.fits input.1) && (u8 input.2).isSome

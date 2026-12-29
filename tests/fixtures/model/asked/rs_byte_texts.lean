@@ -42,23 +42,25 @@ def byte_texts (input : (List Int) × Int) : Option (Int × Int × Bool × (List
   let v'5 ← (Lang.item [[71, 69, 84, 32], [80, 79, 83, 84, 32], [92, 110, 32]] (Int.tmod n 3))
   let mut line : (List Int) := v'5
   let v'6 : (List Int) := line
-  line := (List.append v'6 input)
+  let v'7 : (List Int) := v'6
+  line := (List.append v'7 input)
   line := (line ++ [marked])
-  let v'7 : (Option (List Int)) := (Lang.withoutStart line [71, 69, 84, 32])
-  if (Option.isSome v'7) then
-    let rest : (List Int) := (Option.getD v'7 default)
-    let v'8 ← (usize (10 * (Int.ofNat (List.length rest))))
-    let v'9 ← (usize (kind + v'8))
-    kind := v'9
-    pure ()
-  if (Option.isSome (Lang.withoutEnd line [255])) then
-    let v'10 ← (usize (kind + 100))
+  let v'8 : (Option (List Int)) := (Lang.withoutStart line [71, 69, 84, 32])
+  if (Option.isSome v'8) then
+    let rest : (List Int) := (Option.getD v'8 default)
+    let v'9 ← (usize (10 * (Int.ofNat (List.length rest))))
+    let v'10 ← (usize (kind + v'9))
     kind := v'10
     pure ()
-  let v'12 : Int := kind
-  let v'11 ← (Lang.item [120, 121, 122] (Int.tmod n 3))
-  let v'13 ← (Lang.cut line 0 2)
-  return (v'12, v'11, ((v'13 == [80, 79]) || (Lang.endsWith line [10])), line)
+  if (Option.isSome (Lang.withoutEnd line [255])) then
+    let v'11 ← (usize (kind + 100))
+    kind := v'11
+    pure ()
+  let v'13 : Int := kind
+  let v'12 ← (Lang.item [120, 121, 122] (Int.tmod n 3))
+  let v'14 : (List Int) := line
+  let v'15 ← (Lang.cut v'14 0 2)
+  return (v'13, v'12, ((v'15 == [80, 79]) || (Lang.endsWith line [10])), line)
 
 def byte_texts.valid (input : (List Int) × Int) : Bool := input.1.all (fun x0 => (u8 x0).isSome) && (usize input.2).isSome
 

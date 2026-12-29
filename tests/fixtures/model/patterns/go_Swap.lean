@@ -53,7 +53,8 @@ def Swap (input : Int × Int) : Option Int := do
     return (isize.wrap (n'4 - a))
   for v'5 in (Lang.range 0 3) do
     let mut i : Int := v'5
-    if (i == 1) then
+    let v'6 : Int := i
+    if (v'6 == 1) then
       continue
     a := (isize.wrap (a + i))
     pure ()

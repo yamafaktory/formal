@@ -26,22 +26,24 @@ def agrees.run (input : (List Int) × (List Int)) : Option (Option Int) := do
   let mut count : Int := 0
   for _ in Lang.Forever.forever do
     let v'4 : (List Int) := first'2
-    let v'5 : (Option Int) := (List.head? v'4)
-    first'2 := (List.tail v'4)
-    let v'6 : (List Int) := second'3
-    let v'7 : (Option Int) := (List.head? v'6)
-    second'3 := (List.tail v'6)
-    let v'8 : ((Option Int) × (Option Int)) := (v'5, v'7)
-    if ((Option.isSome v'8.1) && (Option.isSome v'8.2)) then
-      let a : Int := (Option.getD v'8.1 default)
-      let b : Int := (Option.getD v'8.2 default)
+    let v'5 : (List Int) := v'4
+    let v'6 : (Option Int) := (List.head? v'5)
+    first'2 := (List.tail v'5)
+    let v'7 : (List Int) := second'3
+    let v'8 : (List Int) := v'7
+    let v'9 : (Option Int) := (List.head? v'8)
+    second'3 := (List.tail v'8)
+    let v'10 : ((Option Int) × (Option Int)) := (v'6, v'9)
+    if ((Option.isSome v'10.1) && (Option.isSome v'10.2)) then
+      let a : Int := (Option.getD v'10.1 default)
+      let b : Int := (Option.getD v'10.2 default)
       if (a != b) then
-        let v'9 ← (usize (count + 1))
-        count := v'9
+        let v'11 ← (usize (count + 1))
+        count := v'11
         pure ()
       pure ()
     else
-      if ((Option.isNone v'8.1) && (Option.isNone v'8.2)) then
+      if ((Option.isNone v'10.1) && (Option.isNone v'10.2)) then
         return (some count)
       else
         return none

@@ -27,31 +27,33 @@ def drained (input : List (List Int)) : Option ((List Int) × Int) := do
     let v'3 ← (Lang.item rows'1 v'2)
     let mut row : (List Int) := v'3
     let v'4 : (List Int) := row
-    let v'5 : (Option Int) := (List.getLast? v'4)
-    row := (List.dropLast v'4)
+    let v'5 : (List Int) := v'4
+    let v'6 : (Option Int) := (List.getLast? v'5)
+    row := (List.dropLast v'5)
     rows'1 := (List.set rows'1 (Int.toNat v'2) row)
-    if (Option.isSome v'5) then
-      let item : Int := (Option.getD v'5 default)
+    if (Option.isSome v'6) then
+      let item : Int := (Option.getD v'6 default)
       seen := (seen ++ [item])
       pure ()
-    let v'6 : Unit := ()
     let v'7 : (List Int) := row
-    row := (Lang.those v'7 (fun (v'8 : Int) => (decide (v'8 > 1))))
+    let v'8 : Unit := ()
+    let v'9 : (List Int) := v'7
+    row := (Lang.those v'9 (fun (v'10 : Int) => (decide (v'10 > 1))))
     rows'1 := (List.set rows'1 (Int.toNat v'2) row)
     pure ()
-  let v'9 : (List (List Int)) := rows'1
-  let v'10 : (Option (List Int)) := (List.getLast? v'9)
-  if (!(Option.isSome v'10)) then
+  let v'11 : (List (List Int)) := rows'1
+  let v'12 : (Option (List Int)) := (List.getLast? v'11)
+  if (!(Option.isSome v'12)) then
     return (seen, 0)
-  let mut last : (List Int) := (Option.getD v'10 default)
+  let mut last : (List Int) := (Option.getD v'12 default)
   last := (last ++ [1])
-  rows'1 := (List.set rows'1 (Int.toNat ((Int.ofNat (List.length v'9)) - 1)) last)
+  rows'1 := (List.set rows'1 (Int.toNat ((Int.ofNat (List.length v'11)) - 1)) last)
   let n : Int := (Int.ofNat (List.length last))
-  let v'15 : (List Int) := seen
-  let v'13 : Int := n
-  let v'12 ← (Lang.foldOrStop (Lang.each rows'1 (fun (v'11 : (List Int)) => (Int.ofNat (List.length v'11)))) 0 (fun a b => (usize (a + b))))
-  let v'14 ← (usize (v'13 + v'12))
-  return (v'15, v'14)
+  let v'17 : (List Int) := seen
+  let v'15 : Int := n
+  let v'14 ← (Lang.foldOrStop (Lang.each rows'1 (fun (v'13 : (List Int)) => (Int.ofNat (List.length v'13)))) 0 (fun a b => (usize (a + b))))
+  let v'16 ← (usize (v'15 + v'14))
+  return (v'17, v'16)
 
 def drained.valid (input : List (List Int)) : Bool := input.all (fun x0 => x0.all (fun x1 => (u8 x1).isSome))
 

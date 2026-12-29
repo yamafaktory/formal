@@ -59,39 +59,45 @@ def changed (input : (List Int) × Int) : Option ((List (List Int)) × (List Int
   let v : List Int := input.1
   let n : Int := input.2
   let mut by_order : (List Int) := v
-  let v'1 : Unit := ()
-  let v'2 : (List Int) := by_order
-  let v'7 := fun (v'3 : Int) (v'4 : Int) => Id.run do
-    let v'5 : Int := (Int.tmod v'4 4)
-    let v'6 : Int := (Int.tmod v'3 4)
-    return (if (decide (v'5 < v'6)) then Ordering.Less else if (decide (v'5 > v'6)) then Ordering.Greater else Ordering.Equal)
-  let v'8 ← (Lang.sortedWith v'2 (fun o => (Ordering.isLess o)) (fun o => (Ordering.isGreater o)) v'7)
-  by_order := v'8
+  let v'1 : (List Int) := by_order
+  let v'2 : Unit := ()
+  let v'3 : (List Int) := v'1
+  let v'8 := fun (v'4 : Int) (v'5 : Int) => Id.run do
+    let v'6 : Int := (Int.tmod v'5 4)
+    let v'7 : Int := (Int.tmod v'4 4)
+    return (if (decide (v'6 < v'7)) then Ordering.Less else if (decide (v'6 > v'7)) then Ordering.Greater else Ordering.Equal)
+  let v'9 ← (Lang.sortedWith v'3 (fun o => (Ordering.isLess o)) (fun o => (Ordering.isGreater o)) v'8)
+  by_order := v'9
   let mut left : (List Int) := v
-  let v'9 : (List Int) := left
-  let v'10 ← (Lang.turnedLeft v'9 n)
-  left := v'10
+  let v'10 : (List Int) := left
+  let v'11 : (List Int) := v'10
+  let v'12 ← (Lang.turnedLeft v'11 n)
+  left := v'12
   let mut right : (List Int) := v
-  let v'11 : (List Int) := right
-  let v'12 ← (Lang.turnedRight v'11 n)
-  right := v'12
+  let v'13 : (List Int) := right
+  let v'14 : (List Int) := v'13
+  let v'15 ← (Lang.turnedRight v'14 n)
+  right := v'15
   let mut head : (List Int) := v
-  let v'13 : (List Int) := head
-  let v'14 ← (Lang.restFrom v'13 n)
-  let v'15 : (List Int) := v'14
-  head := (Lang.take v'13 n)
-  let tail : (List Int) := v'15
+  let v'16 : (List Int) := head
+  let v'17 : (List Int) := v'16
+  let v'18 ← (Lang.restFrom v'17 n)
+  let v'19 : (List Int) := v'18
+  head := (Lang.take v'17 n)
+  let tail : (List Int) := v'19
   let mut rest : (List Int) := v
-  let v'16 : Unit := ()
-  let v'17 : (List Int) := rest
-  rest := (Lang.withoutRepeatsBy v'17 (fun (v'18 : Int) => (Int.tdiv v'18 2)))
+  let v'20 : (List Int) := rest
+  let v'21 : Unit := ()
+  let v'22 : (List Int) := v'20
+  rest := (Lang.withoutRepeatsBy v'22 (fun (v'23 : Int) => (Int.tdiv v'23 2)))
   let mut taken : (List Int) := v
-  let v'19 : Int := (Int.tmod n 5)
-  let v'20 : (List Int) := taken
-  let v'21 ← (Lang.item v'20 v'19)
-  let v'22 : Int := v'21
-  taken := (Lang.withoutSwapped v'20 v'19)
-  let out : Int := v'22
+  let v'24 : (List Int) := taken
+  let v'25 : Int := (Int.tmod n 5)
+  let v'26 : (List Int) := v'24
+  let v'27 ← (Lang.item v'26 v'25)
+  let v'28 : Int := v'27
+  taken := (Lang.withoutSwapped v'26 v'25)
+  let out : Int := v'28
   return ([by_order, left, right, head, tail, rest, taken], [out])
 
 def changed.valid (input : (List Int) × Int) : Bool := input.1.length == 5 && input.1.all (fun x0 => (u8 x0).isSome) && (usize input.2).isSome

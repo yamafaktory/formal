@@ -12,23 +12,25 @@ def two_taken (input : (List Int) × Int) : Option (Int × (List Int)) := do
   let count : Int := input.2
   let mut items'1 : (List Int) := items
   let v'2 : (List Int) := items'1
-  let v'3 : (Option Int) := (List.getLast? v'2)
-  items'1 := (List.dropLast v'2)
-  let v'4 ← if (Option.isSome v'3) then
-    let a : Int := (Option.getD v'3 default)
-    let v'5 ← if (decide (a > count)) then
-      let v'6 : (List Int) := items'1
-      let v'7 : (Option Int) := (List.getLast? v'6)
-      items'1 := (List.dropLast v'6)
-      pure ((Option.isSome v'7), v'7)
+  let v'3 : (List Int) := v'2
+  let v'4 : (Option Int) := (List.getLast? v'3)
+  items'1 := (List.dropLast v'3)
+  let v'5 ← if (Option.isSome v'4) then
+    let a : Int := (Option.getD v'4 default)
+    let v'6 ← if (decide (a > count)) then
+      let v'7 : (List Int) := items'1
+      let v'8 : (List Int) := v'7
+      let v'9 : (Option Int) := (List.getLast? v'8)
+      items'1 := (List.dropLast v'8)
+      pure ((Option.isSome v'9), v'9)
     else
       pure (false, default)
-    pure (v'5.1, v'5.2)
+    pure (v'6.1, v'6.2)
   else
     pure (false, default)
-  if v'4.1 then
-    let a : Int := (Option.getD v'3 default)
-    let b : Int := (Option.getD v'4.2 default)
+  if v'5.1 then
+    let a : Int := (Option.getD v'4 default)
+    let b : Int := (Option.getD v'5.2 default)
     return ((u8.wrap (a - b)), items'1)
   return (0, items'1)
 

@@ -9,15 +9,17 @@ def drawn_from (input : List Int) : Option Int := do
   let items : List Int := input
   let mut held : (List Int) := items
   let v'1 : (List Int) := held
-  let v'2 : (Option Int) := (List.head? v'1)
-  held := (List.tail v'1)
-  let first : Int := (Option.getD v'2 1)
-  let v'5 : Int := (Int.tdiv first 2)
-  let v'3 : (List Int) := held
-  let v'4 : (Option Int) := (List.head? v'3)
-  held := (List.tail v'3)
-  let v'6 ← (u8 (v'5 + (Option.getD v'4 2)))
-  return v'6
+  let v'2 : (List Int) := v'1
+  let v'3 : (Option Int) := (List.head? v'2)
+  held := (List.tail v'2)
+  let first : Int := (Option.getD v'3 1)
+  let v'7 : Int := (Int.tdiv first 2)
+  let v'4 : (List Int) := held
+  let v'5 : (List Int) := v'4
+  let v'6 : (Option Int) := (List.head? v'5)
+  held := (List.tail v'5)
+  let v'8 ← (u8 (v'7 + (Option.getD v'6 2)))
+  return v'8
 
 def drawn_from.valid (input : List Int) : Bool := input.all (fun x0 => (u8 x0).isSome)
 

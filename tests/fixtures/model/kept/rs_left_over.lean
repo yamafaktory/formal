@@ -11,9 +11,10 @@ def left_over (input : (List Int) × Int) : Option ((List Int) × Int) := do
   let items : List Int := input.1
   let low : Int := input.2
   let mut kept : (List Int) := items
-  let v'1 : Unit := ()
-  let v'2 : (List Int) := kept
-  kept := (Lang.those v'2 (fun (v'3 : Int) => (decide (v'3 > low))))
+  let v'1 : (List Int) := kept
+  let v'2 : Unit := ()
+  let v'3 : (List Int) := v'1
+  kept := (Lang.those v'3 (fun (v'4 : Int) => (decide (v'4 > low))))
   let count : Int := (Int.ofNat (List.length kept))
   kept := (kept ++ [low])
   return (kept, count)

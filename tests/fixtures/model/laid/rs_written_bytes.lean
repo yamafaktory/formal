@@ -25,18 +25,20 @@ def written_bytes (input : Int × Int) : Option ((List Int) × (List Int)) := do
   let n : Int := input.1
   let m : Int := input.2
   let mut out : (List Int) := (List.replicate (Int.toNat 6) 0)
-  let v'1 ← (Lang.cut out 0 4)
-  let v'2 : (List Int) := (Lang.bytesOf 4 n)
-  let v'3 : (List Int) := v'1
-  let v'4 ← (Lang.sameLength v'3 v'2)
-  out := (Lang.putBack out 0 v'4)
-  let v'5 : Int := (Int.ofNat (List.length out))
-  let v'6 ← (Lang.cut out 4 v'5)
-  let v'7 : (List Int) := (List.reverse (Lang.bytesOf 2 m))
-  let v'8 ← (Lang.cut v'7 0 2)
-  let v'9 : (List Int) := v'6
-  let v'10 ← (Lang.sameLength v'9 v'8)
-  out := (Lang.putBack out 4 v'10)
+  let v'1 : (List Int) := out
+  let v'2 ← (Lang.cut v'1 0 4)
+  let v'3 : (List Int) := (Lang.bytesOf 4 n)
+  let v'4 : (List Int) := v'2
+  let v'5 ← (Lang.sameLength v'4 v'3)
+  out := (Lang.putBack out 0 v'5)
+  let v'6 : (List Int) := out
+  let v'7 : Int := (Int.ofNat (List.length v'6))
+  let v'8 ← (Lang.cut v'6 4 v'7)
+  let v'9 : (List Int) := (List.reverse (Lang.bytesOf 2 m))
+  let v'10 ← (Lang.cut v'9 0 2)
+  let v'11 : (List Int) := v'8
+  let v'12 ← (Lang.sameLength v'11 v'10)
+  out := (Lang.putBack out 4 v'12)
   return (out, (Lang.bytesOf 2 m))
 
 def written_bytes.valid (input : Int × Int) : Bool := (i32 input.1).isSome && (u16 input.2).isSome

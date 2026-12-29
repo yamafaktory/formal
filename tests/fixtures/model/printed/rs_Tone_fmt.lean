@@ -67,21 +67,24 @@ def Tone_fmt (input : Tone × (List Char)) : Option ((Lang.Result Unit Unit) × 
     else
       if ((Tone.isHigh self)) then
         let «by» : Int := (Tone.getHigh self)
-        let v'3 : (List Char) := ("high".toList)
-        let v'4 : (List Char) := f
-        f := (List.append v'4 v'3)
-        let v'5 : Char := ' '
+        let v'3 : (List Char) := f
+        let v'4 : (List Char) := ("high".toList)
+        let v'5 : (List Char) := v'3
+        f := (List.append v'5 v'4)
         let v'6 : (List Char) := f
-        f := (Lang.pushed v'6 v'5)
+        let v'7 : Char := ' '
+        let v'8 : (List Char) := v'6
+        f := (Lang.pushed v'8 v'7)
         f := (f ++ (Lang.decimal «by»))
         pure ()
       else
         return ((Lang.Result.ok ()), f)
       pure ()
     pure ()
-  let v'7 : (List Char) := (".".toList)
-  let v'8 : (List Char) := f
-  f := (List.append v'8 v'7)
+  let v'9 : (List Char) := f
+  let v'10 : (List Char) := (".".toList)
+  let v'11 : (List Char) := v'9
+  f := (List.append v'11 v'10)
   return ((Lang.Result.ok () : Lang.Result Unit Unit), f)
 
 def Tone_fmt.valid (input : Tone × (List Char)) : Bool := (Tone.fits input.1)

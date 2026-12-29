@@ -57,17 +57,18 @@ def Picky_fmt (input : Picky × (List Char)) : Option ((Lang.Result Unit Unit) �
   f := (f ++ (("<".toList) ++ (Lang.decimal self.x0)))
   if (self.x0 == 1) then
     return ((Lang.Result.error ()), f)
-  let v'1 : (List Char) := (">".toList)
-  let v'2 : (List Char) := f
-  f := (List.append v'2 v'1)
+  let v'1 : (List Char) := f
+  let v'2 : (List Char) := (">".toList)
+  let v'3 : (List Char) := v'1
+  f := (List.append v'3 v'2)
   return ((Lang.Result.ok () : Lang.Result Unit Unit), f)
 
 def Pair_fmt (input : Pair × (List Char)) : Option ((Lang.Result Unit Unit) × (List Char)) := do
   let self : Pair := input.1
   let mut f : List Char := input.2
-  let v'3 ← (Lang.wroteAll [(fun _ => Picky_fmt (self.left, [])), (fun _ => Picky_fmt (({ x0 := self.right } : Picky), [])), (fun _ => some (.ok (), ("|".toList)))])
-  f := (f ++ v'3.2)
-  if (Lang.isBad v'3.1) then
+  let v'4 ← (Lang.wroteAll [(fun _ => Picky_fmt (self.left, [])), (fun _ => Picky_fmt (({ x0 := self.right } : Picky), [])), (fun _ => some (.ok (), ("|".toList)))])
+  f := (f ++ v'4.2)
+  if (Lang.isBad v'4.1) then
     f := (f ++ ("?".toList))
     pure ()
   return ((Lang.Result.ok ()), f)
@@ -77,11 +78,11 @@ def pair_text (input : Int × Int) : Option (List Char) := do
   let left : Int := input.1
   let right : Int := input.2
   let pair : Pair := ({ left := ({ x0 := left } : Picky), right := right } : Pair)
-  let v'4 ← (Lang.wroteAll [(fun _ => Pair_fmt (pair, []))])
-  let v'5 ← (Lang.fullyWritten v'4)
-  let v'6 ← (Lang.wroteAll [(fun _ => Pair_fmt (pair, [])), (fun _ => some (.ok (), (" ".toList))), (fun _ => some (.ok (), (Lang.decimal (Int.ofNat (Lang.size v'5)))))])
-  let v'7 ← (Lang.fullyWritten v'6)
-  return v'7
+  let v'5 ← (Lang.wroteAll [(fun _ => Pair_fmt (pair, []))])
+  let v'6 ← (Lang.fullyWritten v'5)
+  let v'7 ← (Lang.wroteAll [(fun _ => Pair_fmt (pair, [])), (fun _ => some (.ok (), (" ".toList))), (fun _ => some (.ok (), (Lang.decimal (Int.ofNat (Lang.size v'6)))))])
+  let v'8 ← (Lang.fullyWritten v'7)
+  return v'8
 
 def pair_text.valid (input : Int × Int) : Bool := (u8 input.1).isSome && (u8 input.2).isSome
 

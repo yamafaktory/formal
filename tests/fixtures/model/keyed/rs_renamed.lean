@@ -37,36 +37,40 @@ def renamed (input : (List ((List Char) × Int)) × (List Char) × Int) : Option
   let n : Int := input.2.2
   let mut held : (List ((List Char) × Int)) := names
   let v'1 : (List ((List Char) × Int)) := held
-  let v'2 : (Option Int) := (Lang.lookupFor v'1 name n)
-  held := (Lang.withEntry v'1 name n)
-  let v'3 ← if (Option.isSome v'2) then
-    let before : Int := (Option.getD v'2 default)
+  let v'2 : (List ((List Char) × Int)) := v'1
+  let v'3 : (Option Int) := (Lang.lookupFor v'2 name n)
+  held := (Lang.withEntry v'2 name n)
+  let v'4 ← if (Option.isSome v'3) then
+    let before : Int := (Option.getD v'3 default)
     pure (before == n)
   else
     pure false
-  if v'3 then
-    let before : Int := (Option.getD v'2 default)
-    let v'4 : (List ((List Char) × Int)) := held
-    held := (Lang.nothing v'4)
+  if v'4 then
+    let before : Int := (Option.getD v'3 default)
+    let v'5 : (List ((List Char) × Int)) := held
+    let v'6 : (List ((List Char) × Int)) := v'5
+    held := (Lang.nothing v'6)
     pure ()
   else
-    if (Option.isSome v'2) then
-      let before : Int := (Option.getD v'2 default)
-      let v'5 : (List Char) := ("before".toList)
-      let v'6 : (List ((List Char) × Int)) := held
-      let v'7 : (Option Int) := (Lang.lookupFor v'6 v'5 before)
-      held := (Lang.withEntry v'6 v'5 before)
+    if (Option.isSome v'3) then
+      let before : Int := (Option.getD v'3 default)
+      let v'7 : (List ((List Char) × Int)) := held
+      let v'8 : (List Char) := ("before".toList)
+      let v'9 : (List ((List Char) × Int)) := v'7
+      let v'10 : (Option Int) := (Lang.lookupFor v'9 v'8 before)
+      held := (Lang.withEntry v'9 v'8 before)
       pure ()
     else
-      let v'8 ← if (Option.isNone v'2) then
+      let v'11 ← if (Option.isNone v'3) then
         pure (Lang.hasKey names ("a".toList))
       else
         pure false
-      if v'8 then
-        let v'9 : (List Char) := ("a".toList)
-        let v'10 : (List ((List Char) × Int)) := held
-        let v'11 : (Option Int) := (Lang.lookup v'10 v'9)
-        held := (Lang.withoutEntry v'10 v'9)
+      if v'11 then
+        let v'12 : (List ((List Char) × Int)) := held
+        let v'13 : (List Char) := ("a".toList)
+        let v'14 : (List ((List Char) × Int)) := v'12
+        let v'15 : (Option Int) := (Lang.lookup v'14 v'13)
+        held := (Lang.withoutEntry v'14 v'13)
         pure ()
       else
         pure ()

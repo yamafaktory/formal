@@ -186,7 +186,7 @@ impl<'t> Translator<'_, 't> {
             if let Some(end) = &end {
                 self.integer(node, end)?;
             }
-            ends.push(end.map(|end| self.unmoved(end).text));
+            ends.push(end.map(|end| self.held(end).text));
         }
         let low = ends[0].take().unwrap_or_else(|| "0".to_string());
         let high = if let Some(high) = ends[1].take() {

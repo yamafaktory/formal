@@ -26,11 +26,12 @@ def cut_letter (input : (List Char) × Int) : Option ((List Char) × Char) := do
   let n : Int := input.2
   let mut s'1 : (List Char) := s
   let v'2 : (List Char) := s'1
-  let v'3 ← (Lang.letterAt v'2 n)
-  let v'4 ← (Lang.withoutLetter v'2 n)
-  let v'5 : Char := v'3
-  s'1 := v'4
-  let c : Char := v'5
+  let v'3 : (List Char) := v'2
+  let v'4 ← (Lang.letterAt v'3 n)
+  let v'5 ← (Lang.withoutLetter v'3 n)
+  let v'6 : Char := v'4
+  s'1 := v'5
+  let c : Char := v'6
   return (s'1, c)
 
 def cut_letter.valid (input : (List Char) × Int) : Bool := (usize input.2).isSome

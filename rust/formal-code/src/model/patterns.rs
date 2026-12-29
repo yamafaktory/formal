@@ -330,22 +330,21 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
-    pub(super) fn held(&mut self, value: Value) -> Value {
+    /// Whether no later line can give this text another value: a number, a name that formal made,
+    /// or a variable that the code never changes.
+    pub(super) fn is_steady(&self, text: &str) -> bool {
         let plain = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '\'');
-        if value.text.chars().all(plain) {
+        let mut scope = self.frame.scope.iter();
+        text.chars().all(plain)
+            && !scope.any(|held| held.text == text && self.frame.changed.contains(&held.name))
+    }
+
+    pub(super) fn held(&mut self, value: Value) -> Value {
+        if self.is_steady(&value.text) {
             value
         } else {
             self.fixed(&value)
         }
-    }
-
-    /// The value under a name that no later line gives another value.
-    pub(super) fn unmoved(&mut self, value: Value) -> Value {
-        let mut scope = self.frame.scope.iter();
-        if scope.any(|held| held.text == value.text && self.frame.changed.contains(&held.name)) {
-            return self.fixed(&value);
-        }
-        self.held(value)
     }
 
     pub(super) fn fixed(&mut self, value: &Value) -> Value {

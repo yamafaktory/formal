@@ -129,12 +129,13 @@ def count_u64 (input : Int × Int × Int) : Option ((List Int) × (List (Option 
   let k : Int := input.2.2
   let over_m0_2179 : (List (Int × Bool)) := [(Lang.addedOver 0 18446744073709551615 64 a b), (Lang.takenOver 0 18446744073709551615 64 a b), (Lang.timesOver 0 18446744073709551615 64 a b)]
   let mut same_m0_2179 : (List Int) := [(Lang.rotated 0 64 a k), (Lang.rotatedRight 0 64 a k), (Lang.swappedBytes 0 64 a), (Lang.reversedBits 0 64 a), (Lang.timesKept 0 18446744073709551615 a b), (Lang.powerKept 0 18446744073709551615 a k), (Lang.powerTurned 0 64 a k), (Lang.shiftedLeft 0 64 a k), (Lang.shiftedRight 64 a k), (Lang.minusTurned 0 64 a)]
-  let v'2 : (List Int) := (Lang.each over_m0_2179 (fun (v'1 : (Int × Bool)) => v'1.1))
-  let v'3 : (List Int) := same_m0_2179
-  same_m0_2179 := (List.append v'3 v'2)
+  let v'2 : (List Int) := same_m0_2179
+  let v'3 : (List Int) := (Lang.each over_m0_2179 (fun (v'1 : (Int × Bool)) => v'1.1))
+  let v'4 : (List Int) := v'2
+  same_m0_2179 := (List.append v'4 v'3)
   let held_m0_2179 : (List (Option Int)) := [(Lang.powerHeld 0 18446744073709551615 a k), (Lang.shiftedLeftHeld 0 64 a k), (Lang.shiftedRightHeld 64 a k), (Lang.dividedHeld 0 a b), (Lang.leftHeld 0 a b), (Lang.euclid 0 a b), (Lang.euclidLeft 0 a b), (Lang.minusHeld 0 18446744073709551615 a)]
   let counts_m0_2179 : (List Int) := [(Lang.oneCount a), (Lang.zerosIn 64 a), (Lang.zerosBefore64 a), (Lang.zerosAfter64 a), (Lang.onesFirst 64 a), (Lang.onesLast 64 a), 64, (Option.getD (Lang.logTwo a) 999), (Option.getD (Lang.logTen a) 999), (Option.getD (Lang.logIn a b) 999)]
-  return (same_m0_2179, held_m0_2179, counts_m0_2179, (Lang.each over_m0_2179 (fun (v'4 : (Int × Bool)) => v'4.2)))
+  return (same_m0_2179, held_m0_2179, counts_m0_2179, (Lang.each over_m0_2179 (fun (v'5 : (Int × Bool)) => v'5.2)))
 
 def count_u64.valid (input : Int × Int × Int) : Bool := (u64 input.1).isSome && (u64 input.2.1).isSome && (u32 input.2.2).isSome
 

@@ -48,17 +48,18 @@ def Picky_fmt (input : Picky × (List Char)) : Option ((Lang.Result Unit Unit) �
   f := (f ++ (("<".toList) ++ (Lang.decimal self.x0)))
   if (self.x0 == 1) then
     return ((Lang.Result.error ()), f)
-  let v'1 : (List Char) := (">".toList)
-  let v'2 : (List Char) := f
-  f := (List.append v'2 v'1)
+  let v'1 : (List Char) := f
+  let v'2 : (List Char) := (">".toList)
+  let v'3 : (List Char) := v'1
+  f := (List.append v'3 v'2)
   return ((Lang.Result.ok () : Lang.Result Unit Unit), f)
 
 /-- code: code.rs picky_text -/
 def picky_text (input : Int) : Option (List Char) := do
   let n : Int := input
-  let v'3 ← (Lang.wroteAll [(fun _ => some (.ok (), ("[".toList))), (fun _ => Picky_fmt (({ x0 := n } : Picky), [])), (fun _ => some (.ok (), ("]".toList)))])
-  let v'4 ← (Lang.fullyWritten v'3)
-  return v'4
+  let v'4 ← (Lang.wroteAll [(fun _ => some (.ok (), ("[".toList))), (fun _ => Picky_fmt (({ x0 := n } : Picky), [])), (fun _ => some (.ok (), ("]".toList)))])
+  let v'5 ← (Lang.fullyWritten v'4)
+  return v'5
 
 def picky_text.valid (input : Int) : Bool := (u8 input).isSome
 

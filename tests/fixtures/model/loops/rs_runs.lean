@@ -21,15 +21,17 @@ def runs (input : List Char) : Option (List (List Char)) := do
   let mut held : (List Char) := []
   for _ in Lang.Forever.forever do
     let v'1 : (List Char) := letters
-    let v'2 : (Option Char) := (List.head? v'1)
-    letters := (List.tail v'1)
-    if (Option.isSome v'2) then
-      let c : Char := (Option.getD v'2 default)
+    let v'2 : (List Char) := v'1
+    let v'3 : (Option Char) := (List.head? v'2)
+    letters := (List.tail v'2)
+    if (Option.isSome v'3) then
+      let c : Char := (Option.getD v'3 default)
       held := (held ++ [c])
       if ((List.head? letters) != (some c)) then
         found := (found ++ [held])
-        let v'3 : (List Char) := held
-        held := (Lang.nothing v'3)
+        let v'4 : (List Char) := held
+        let v'5 : (List Char) := v'4
+        held := (Lang.nothing v'5)
         pure ()
       pure ()
     else

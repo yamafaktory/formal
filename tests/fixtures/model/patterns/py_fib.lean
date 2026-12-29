@@ -15,7 +15,8 @@ def fib (input : Int) : Option Int := do
     let v'3 : (Int × Int) := (b, (a + b))
     a := v'3.1
     b := v'3.2
-    if (a == 1) then
+    let v'4 : Int := a
+    if (v'4 == 1) then
       b := (b + n)
       pure ()
     pure ()

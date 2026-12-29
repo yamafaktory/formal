@@ -19,7 +19,8 @@ def Tape_opened (input : (List Int) × Int) : Option (Tape × (List Int)) := do
   let mut cells : List Int := input.1
   let moves : Int := input.2
   let v'1 : (List Int) := cells
-  cells := (Lang.take v'1 3)
+  let v'2 : (List Int) := v'1
+  cells := (Lang.take v'2 3)
   return (({ cells := cells, moves := moves } : Tape), cells)
 
 def Tape_opened.valid (input : (List Int) × Int) : Bool := input.1.all (fun x0 => (u8 x0).isSome) && (u8 input.2).isSome

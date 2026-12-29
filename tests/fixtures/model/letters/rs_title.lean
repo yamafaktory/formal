@@ -10,13 +10,14 @@ def title (input : List Char) : Option (List Char) := do
   for v'1 in text do
     let letter : Char := v'1
     if start then
-      let v'2 : (List Char) := (Formal.Unicode.toUpper letter)
-      let v'3 : (List Char) := held
-      held := (List.append v'3 v'2)
+      let v'2 : (List Char) := held
+      let v'3 : (List Char) := (Formal.Unicode.toUpper letter)
+      let v'4 : (List Char) := v'2
+      held := (List.append v'4 v'3)
       pure ()
     else
-      for v'4 in (Formal.Unicode.toLower letter) do
-        let small : Char := v'4
+      for v'5 in (Formal.Unicode.toLower letter) do
+        let small : Char := v'5
         held := (held ++ [small])
         pure ()
       pure ()

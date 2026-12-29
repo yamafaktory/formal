@@ -11,8 +11,9 @@ def u8 (n : Int) : Option Int := if 0 ≤ n ∧ n ≤ 255 then some n else none
 def queue_front (input : Int) : Option (Option Int) := do
   let n : Int := input
   let mut one : (List Int) := []
-  let v'10 : (List Int) := one
-  one := (Lang.withFirst v'10 n)
+  let v'15 : (List Int) := one
+  let v'16 : (List Int) := v'15
+  one := (Lang.withFirst v'16 n)
   return (List.head? one)
 
 /-- code: code.rs queued -/
@@ -23,26 +24,31 @@ def queued (input : (List Int) × Int) : Option ((List Int) × (Option Int) × (
   for v'1 in v do
     let x : Int := v'1
     let v'2 : (List Int) := queue
-    queue := (Lang.withLast v'2 x)
+    let v'3 : (List Int) := v'2
+    queue := (Lang.withLast v'3 x)
     pure ()
-  let v'3 : (List Int) := queue
-  queue := (Lang.withFirst v'3 n)
   let v'4 : (List Int) := queue
-  let v'5 : (Option Int) := (List.head? v'4)
-  queue := (List.tail v'4)
-  let front : (Option Int) := v'5
+  let v'5 : (List Int) := v'4
+  queue := (Lang.withFirst v'5 n)
+  let v'6 : (List Int) := queue
+  let v'7 : (List Int) := v'6
+  let v'8 : (Option Int) := (List.head? v'7)
+  queue := (List.tail v'7)
+  let front : (Option Int) := v'8
   if (decide (n > 3)) then
-    let v'6 : (List Int) := queue
-    let v'7 : (Option Int) := (List.getLast? v'6)
-    queue := (List.dropLast v'6)
+    let v'9 : (List Int) := queue
+    let v'10 : (List Int) := v'9
+    let v'11 : (Option Int) := (List.getLast? v'10)
+    queue := (List.dropLast v'10)
     pure ()
   let back : (Option Int) := (List.getLast? queue)
-  let v'8 : Int := (Option.getD front 1)
-  let v'9 : (List Int) := queue
-  queue := (Lang.withLast v'9 v'8)
   let v'12 : (List Int) := queue
-  let v'11 ← queue_front (n)
-  return (v'12, v'11, back)
+  let v'13 : Int := (Option.getD front 1)
+  let v'14 : (List Int) := v'12
+  queue := (Lang.withLast v'14 v'13)
+  let v'18 : (List Int) := queue
+  let v'17 ← queue_front (n)
+  return (v'18, v'17, back)
 
 def queued.valid (input : (List Int) × Int) : Bool := input.1.length == 3 && input.1.all (fun x0 => (u8 x0).isSome) && (u8 input.2).isSome
 

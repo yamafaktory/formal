@@ -129,12 +129,13 @@ def count_u8 (input : Int × Int × Int) : Option ((List Int) × (List (Option I
   let k : Int := input.2.2
   let over_m0_2074 : (List (Int × Bool)) := [(Lang.addedOver 0 255 8 a b), (Lang.takenOver 0 255 8 a b), (Lang.timesOver 0 255 8 a b)]
   let mut same_m0_2074 : (List Int) := [(Lang.rotated 0 8 a k), (Lang.rotatedRight 0 8 a k), (Lang.swappedBytes 0 8 a), (Lang.reversedBits 0 8 a), (Lang.timesKept 0 255 a b), (Lang.powerKept 0 255 a k), (Lang.powerTurned 0 8 a k), (Lang.shiftedLeft 0 8 a k), (Lang.shiftedRight 8 a k), (Lang.minusTurned 0 8 a)]
-  let v'2 : (List Int) := (Lang.each over_m0_2074 (fun (v'1 : (Int × Bool)) => v'1.1))
-  let v'3 : (List Int) := same_m0_2074
-  same_m0_2074 := (List.append v'3 v'2)
+  let v'2 : (List Int) := same_m0_2074
+  let v'3 : (List Int) := (Lang.each over_m0_2074 (fun (v'1 : (Int × Bool)) => v'1.1))
+  let v'4 : (List Int) := v'2
+  same_m0_2074 := (List.append v'4 v'3)
   let held_m0_2074 : (List (Option Int)) := [(Lang.powerHeld 0 255 a k), (Lang.shiftedLeftHeld 0 8 a k), (Lang.shiftedRightHeld 8 a k), (Lang.dividedHeld 0 a b), (Lang.leftHeld 0 a b), (Lang.euclid 0 a b), (Lang.euclidLeft 0 a b), (Lang.minusHeld 0 255 a)]
   let counts_m0_2074 : (List Int) := [(Lang.oneCount a), (Lang.zerosIn 8 a), (Lang.zerosBefore8 a), (Lang.zerosAfter8 a), (Lang.onesFirst 8 a), (Lang.onesLast 8 a), 8, (Option.getD (Lang.logTwo a) 999), (Option.getD (Lang.logTen a) 999), (Option.getD (Lang.logIn a b) 999)]
-  return (same_m0_2074, held_m0_2074, counts_m0_2074, (Lang.each over_m0_2074 (fun (v'4 : (Int × Bool)) => v'4.2)))
+  return (same_m0_2074, held_m0_2074, counts_m0_2074, (Lang.each over_m0_2074 (fun (v'5 : (Int × Bool)) => v'5.2)))
 
 def count_u8.valid (input : Int × Int × Int) : Bool := (u8 input.1).isSome && (u8 input.2.1).isSome && (u32 input.2.2).isSome
 

@@ -17,10 +17,11 @@ def turned_back (input : (List Int) × Int) : Option (List Int) := do
   let mut items : List Int := input.1
   let count : Int := input.2
   let mut items'1 : (List Int) := items
-  let v'2 : Int := (usize.wrap count)
-  let v'3 : (List Int) := items'1
-  let v'4 ← (Lang.turnedRight v'3 v'2)
-  items'1 := v'4
+  let v'2 : (List Int) := items'1
+  let v'3 : Int := (usize.wrap count)
+  let v'4 : (List Int) := v'2
+  let v'5 ← (Lang.turnedRight v'4 v'3)
+  items'1 := v'5
   return items'1
 
 def turned_back.valid (input : (List Int) × Int) : Bool := input.1.all (fun x0 => (u8 x0).isSome) && (u8 input.2).isSome

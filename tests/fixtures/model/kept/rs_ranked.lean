@@ -21,9 +21,10 @@ def Task.fits (p : Task) : Bool := (i64 p.rank).isSome && p.after.all (fun x0 =>
 def ranked (input : List Task) : Option (List Task) := do
   let tasks : List Task := input
   let mut sorted : (List Task) := tasks
-  let v'1 : Unit := ()
-  let v'2 : (List Task) := sorted
-  sorted := (Lang.sortedBy v'2 (fun (v'3 : Task) => v'3.rank))
+  let v'1 : (List Task) := sorted
+  let v'2 : Unit := ()
+  let v'3 : (List Task) := v'1
+  sorted := (Lang.sortedBy v'3 (fun (v'4 : Task) => v'4.rank))
   return sorted
 
 def ranked.valid (input : List Task) : Bool := input.all (fun x0 => (Task.fits x0))

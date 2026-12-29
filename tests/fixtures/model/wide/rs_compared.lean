@@ -30,19 +30,20 @@ def compared (input : Int × Int × (List Char) × (List Char)) : Option (Orderi
   let right : List Char := input.2.2.2
   let v'1 : Ordering := (if (decide (a < b)) then Ordering.Less else if (decide (a > b)) then Ordering.Greater else Ordering.Equal)
   let mut order : Ordering := (if (Ordering.isEqual v'1) then (if (decide (left < right)) then Ordering.Less else if (decide (left > right)) then Ordering.Greater else Ordering.Equal) else v'1)
-  let v'2 : Ordering := (if (Ordering.isLess order) then Ordering.Greater else if (Ordering.isGreater order) then Ordering.Less else order)
-  let v'4 : Int ← if ((Ordering.isLess v'2)) then
+  let v'2 : Ordering := order
+  let v'3 : Ordering := (if (Ordering.isLess v'2) then Ordering.Greater else if (Ordering.isGreater v'2) then Ordering.Less else v'2)
+  let v'5 : Int ← if ((Ordering.isLess v'3)) then
     pure 1
   else
-    let v'3 : Int ← if ((Ordering.isEqual v'2)) then
+    let v'4 : Int ← if ((Ordering.isEqual v'3)) then
       pure 2
     else
       pure 3
-    pure v'3
-  let size : Int := v'4
-  let v'6 : Ordering := order
-  let v'5 : Ordering := (if (decide (a < b)) then Ordering.Less else if (decide (a > b)) then Ordering.Greater else Ordering.Equal)
-  return (v'6, (!(Ordering.isGreater v'5)), size)
+    pure v'4
+  let size : Int := v'5
+  let v'7 : Ordering := order
+  let v'6 : Ordering := (if (decide (a < b)) then Ordering.Less else if (decide (a > b)) then Ordering.Greater else Ordering.Equal)
+  return (v'7, (!(Ordering.isGreater v'6)), size)
 
 def compared.valid (input : Int × Int × (List Char) × (List Char)) : Bool := (i32 input.1).isSome && (i32 input.2.1).isSome
 

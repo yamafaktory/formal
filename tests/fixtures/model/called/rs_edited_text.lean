@@ -46,21 +46,25 @@ def edited_text (input : (List Char) × Int) : Option ((List (List Char)) × (Li
   let n : Int := input.2
   let mut a : (List Char) := s
   let v'1 : (List Char) := a
-  let v'2 ← (Lang.withLetter v'1 n 'é')
-  a := v'2
+  let v'2 : (List Char) := v'1
+  let v'3 ← (Lang.withLetter v'2 n 'é')
+  a := v'3
   let mut b : (List Char) := s
-  let v'3 : (List Char) := ("xy".toList)
   let v'4 : (List Char) := b
-  let v'5 ← (Lang.withText v'4 n v'3)
-  b := v'5
+  let v'5 : (List Char) := ("xy".toList)
+  let v'6 : (List Char) := v'4
+  let v'7 ← (Lang.withText v'6 n v'5)
+  b := v'7
   let mut c : (List Char) := s
-  let v'6 : (List Char) := c
-  let v'7 ← (Lang.cutTo v'6 n)
-  c := v'7
+  let v'8 : (List Char) := c
+  let v'9 : (List Char) := v'8
+  let v'10 ← (Lang.cutTo v'9 n)
+  c := v'10
   let mut d : (List Char) := s
-  let v'8 : Unit := ()
-  let v'9 : (List Char) := d
-  d := (Lang.those v'9 (fun (v'10 : Char) => (v'10 != 'a')))
+  let v'11 : (List Char) := d
+  let v'12 : Unit := ()
+  let v'13 : (List Char) := v'11
+  d := (Lang.those v'13 (fun (v'14 : Char) => (v'14 != 'a')))
   return ([a, b, c, d], [(Lang.isBoundary s n), (Lang.sameLetters s ("A1".toList))])
 
 def edited_text.valid (input : (List Char) × Int) : Bool := (usize input.2).isSome

@@ -34,15 +34,16 @@ def letters_held (input : List Char) : Option (List Char) := do
   for v'1 in (Lang.placed text) do
     let «at» : Int := v'1.1
     let c : Char := v'1.2
-    let v'2 : Int := «at»
-    let v'3 : (List (Char × Int)) := found
-    let v'4 : (Option Int) := (Lang.lookupFor v'3 c v'2)
-    found := (Lang.withEntry v'3 c v'2)
+    let v'2 : (List (Char × Int)) := found
+    let v'3 : Int := «at»
+    let v'4 : (List (Char × Int)) := v'2
+    let v'5 : (Option Int) := (Lang.lookupFor v'4 c v'3)
+    found := (Lang.withEntry v'4 c v'3)
     pure ()
   let mut out : (List Char) := []
-  for v'5 in found do
-    let c : Char := v'5.1
-    let «at» : Int := v'5.2
+  for v'6 in found do
+    let c : Char := v'6.1
+    let «at» : Int := v'6.2
     if ((List.contains held c) && ((Int.tmod «at» 2) == 0)) then
       out := (out ++ [c])
       pure ()

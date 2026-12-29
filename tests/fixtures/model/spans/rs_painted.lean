@@ -18,10 +18,11 @@ def usize (n : Int) : Option Int := if 0 ≤ n ∧ n ≤ 18446744073709551615 th
 def paint (input : (List Int) × Int) : Option (Int × (List Int)) := do
   let mut out : List Int := input.1
   let «by» : Int := input.2
-  let v'2 ← (Lang.item out 0)
+  let v'3 ← (Lang.item out 0)
   out := (List.set out (Int.toNat 0) «by»)
-  let v'3 : (List Int) := out
-  out := (List.reverse v'3)
+  let v'4 : (List Int) := out
+  let v'5 : (List Int) := v'4
+  out := (List.reverse v'5)
   return ((Int.ofNat (List.length out)), out)
 
 /-- code: code.rs painted -/
@@ -30,28 +31,33 @@ def painted (input : (List Int) × Int × Int) : Option ((List Int) × Int) := d
   let «from» : Int := input.2.1
   let to : Int := input.2.2
   let mut held : (List Int) := items
-  let v'1 ← (Lang.cut held «from» to)
-  let v'4 ← paint (v'1, 9)
-  let v'5 : Int := «from»
-  let v'6 ← (Lang.cut held v'5 to)
-  held := (Lang.putBack held v'5 v'4.2)
-  let n : Int := v'4.1
-  let v'7 : Int := «from»
-  let v'8 : Int := (Int.ofNat (List.length held))
-  let v'9 ← (Lang.cut held v'7 v'8)
-  let v'10 : (List Int) := v'9
-  let mut last : (List Int) := v'10
-  let v'11 ← (Lang.item last 0)
+  let v'1 : (List Int) := held
+  let v'2 ← (Lang.cut v'1 «from» to)
+  let v'6 ← paint (v'2, 9)
+  let v'7 : (List Int) := held
+  let v'8 : Int := «from»
+  let v'9 ← (Lang.cut v'7 v'8 to)
+  held := (Lang.putBack held v'8 v'6.2)
+  let n : Int := v'6.1
+  let v'10 : (List Int) := held
+  let v'11 : Int := «from»
+  let v'12 : Int := (Int.ofNat (List.length v'10))
+  let v'13 ← (Lang.cut v'10 v'11 v'12)
+  let v'14 : (List Int) := v'13
+  let mut last : (List Int) := v'14
+  let v'15 ← (Lang.item last 0)
   last := (List.set last (Int.toNat 0) 7)
-  held := (Lang.putBack held v'7 last)
-  let v'12 ← (Lang.cut last 0 1)
-  let v'13 ← paint (v'12, 5)
-  let v'14 ← (Lang.cut last 0 1)
-  last := (Lang.putBack last 0 v'13.2)
-  held := (Lang.putBack held v'7 last)
-  let v'15 ← paint (last, 4)
-  last := v'15.2
-  held := (Lang.putBack held v'7 last)
+  held := (Lang.putBack held v'11 last)
+  let v'16 : (List Int) := last
+  let v'17 ← (Lang.cut v'16 0 1)
+  let v'18 ← paint (v'17, 5)
+  let v'19 : (List Int) := last
+  let v'20 ← (Lang.cut v'19 0 1)
+  last := (Lang.putBack last 0 v'18.2)
+  held := (Lang.putBack held v'11 last)
+  let v'21 ← paint (last, 4)
+  last := v'21.2
+  held := (Lang.putBack held v'11 last)
   return (held, n)
 
 def painted.valid (input : (List Int) × Int × Int) : Bool := input.1.all (fun x0 => (u8 x0).isSome) && (usize input.2.1).isSome && (usize input.2.2).isSome

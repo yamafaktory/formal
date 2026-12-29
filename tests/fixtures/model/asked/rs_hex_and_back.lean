@@ -117,32 +117,33 @@ def read_hex (input : (List Int) × (List Int)) : Option ((Lang.Result Int Fault
   let mut output : List Int := input.2
   let input : List Int := input.1
   let mut left : Int := 0
-  for v'19 in (Lang.numbered input) do
-    let «at» : Int := v'19.1
-    let byte : Int := v'19.2
-    let found : (Option Int) := (Lang.placeWhere [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102] (fun (v'20 : Int) => (v'20 == byte)))
-    let v'21 : (Lang.Result Int Fault) := (Lang.orBad found (Fault.Odd «at» byte))
-    if (Lang.isBad v'21) then
-      return ((Lang.Result.error (Option.getD (Lang.bad v'21) default)), output)
-    let digit : Int := (u32.wrap (Option.getD (Lang.good v'21) default))
-    let v'24 : Int := digit
-    let v'22 ← (u32 (4 * (Int.tmod (u32.wrap «at») 8)))
-    let v'23 ← (u32 (28 - v'22))
-    let v'25 ← (Lang.within u32.bits v'23)
-    left := (Lang.eitherBits left (u32.wrap (v'24 * 2 ^ (Int.toNat v'25))))
+  for v'20 in (Lang.numbered input) do
+    let «at» : Int := v'20.1
+    let byte : Int := v'20.2
+    let found : (Option Int) := (Lang.placeWhere [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102] (fun (v'21 : Int) => (v'21 == byte)))
+    let v'22 : (Lang.Result Int Fault) := (Lang.orBad found (Fault.Odd «at» byte))
+    if (Lang.isBad v'22) then
+      return ((Lang.Result.error (Option.getD (Lang.bad v'22) default)), output)
+    let digit : Int := (u32.wrap (Option.getD (Lang.good v'22) default))
+    let v'25 : Int := digit
+    let v'23 ← (u32 (4 * (Int.tmod (u32.wrap «at») 8)))
+    let v'24 ← (u32 (28 - v'23))
+    let v'26 ← (Lang.within u32.bits v'24)
+    left := (Lang.eitherBits left (u32.wrap (v'25 * 2 ^ (Int.toNat v'26))))
     if ((Int.tmod «at» 8) == 7) then
-      let v'26 ← (usize ((Int.tdiv «at» 2) + 1))
-      let «end» : Int := v'26
+      let v'27 ← (usize ((Int.tdiv «at» 2) + 1))
+      let «end» : Int := v'27
       if (decide ((Int.ofNat (List.length output)) < «end»)) then
         return ((Lang.Result.error Fault.Small), output)
-      let v'27 ← (usize («end» - 4))
-      let v'28 : Int := «end»
-      let v'29 ← (Lang.cut output v'27 v'28)
-      let v'30 : (List Int) := (Lang.bytesOf 4 left)
-      let v'31 ← (Lang.cut v'30 0 4)
-      let v'32 : (List Int) := v'29
-      let v'33 ← (Lang.sameLength v'32 v'31)
-      output := (Lang.putBack output v'27 v'33)
+      let v'28 : (List Int) := output
+      let v'29 ← (usize («end» - 4))
+      let v'30 : Int := «end»
+      let v'31 ← (Lang.cut v'28 v'29 v'30)
+      let v'32 : (List Int) := (Lang.bytesOf 4 left)
+      let v'33 ← (Lang.cut v'32 0 4)
+      let v'34 : (List Int) := v'31
+      let v'35 ← (Lang.sameLength v'34 v'33)
+      output := (Lang.putBack output v'29 v'35)
       left := 0
       pure ()
     pure ()
@@ -150,9 +151,9 @@ def read_hex (input : (List Int) × (List Int)) : Option ((Lang.Result Int Fault
 
 def read_word (input : List Int) : Option Int := do
   let s : List Int := input
-  let v'35 ← (Lang.cut s 0 4)
-  let v'36 ← Lang.good (Lang.sized 4 v'35)
-  return (u32.wrap (Lang.ofBytes v'36))
+  let v'37 ← (Lang.cut s 0 4)
+  let v'38 ← Lang.good (Lang.sized 4 v'37)
+  return (u32.wrap (Lang.ofBytes v'38))
 
 /-- code: code.rs hex_and_back -/
 def hex_and_back (input : (List Int) × Int) : Option ((Lang.Result Int Fault) × (List Int) × Bool × Int) := do
@@ -164,19 +165,20 @@ def hex_and_back (input : (List Int) × Int) : Option ((Lang.Result Int Fault) �
   let v'1 ← (usize (8 - (Int.tmod size 3)))
   let v'3 ← (Lang.cut v'2 0 v'1)
   let v'16 ← write_hex (v'4, v'3)
-  let v'17 ← (usize (8 - (Int.tmod size 3)))
-  let v'18 ← (Lang.cut text 0 v'17)
+  let v'17 : (List Int) := text
+  let v'18 ← (usize (8 - (Int.tmod size 3)))
+  let v'19 ← (Lang.cut v'17 0 v'18)
   text := (Lang.putBack text 0 v'16.2)
   let written : (Lang.Result Int Fault) := v'16.1
   let mut back : (List Int) := (List.replicate (Int.toNat 4) 0)
-  let v'34 ← read_hex (text, back)
-  back := v'34.2
-  let same : Bool := ((v'34.1 == (Lang.Result.ok 4)) && (back == input))
-  let v'40 : (Lang.Result Int Fault) := written
-  let v'39 : (List Int) := text
-  let v'38 : Bool := same
-  let v'37 ← read_word (input)
-  return (v'40, v'39, v'38, v'37)
+  let v'36 ← read_hex (text, back)
+  back := v'36.2
+  let same : Bool := ((v'36.1 == (Lang.Result.ok 4)) && (back == input))
+  let v'42 : (Lang.Result Int Fault) := written
+  let v'41 : (List Int) := text
+  let v'40 : Bool := same
+  let v'39 ← read_word (input)
+  return (v'42, v'41, v'40, v'39)
 
 def hex_and_back.valid (input : (List Int) × Int) : Bool := input.1.length == 4 && input.1.all (fun x0 => (u8 x0).isSome) && (usize input.2).isSome
 

@@ -21,27 +21,28 @@ def balanced (input : List Char) : Option (Bool × Int) := do
   let mut seen : Int := 0
   for _ in Lang.Forever.forever do
     let v'1 : (List Char) := letters
-    let v'2 : (Option Char) := (List.head? v'1)
-    letters := (List.tail v'1)
-    if (Option.isSome v'2) then
-      let c : Char := (Option.getD v'2 default)
-      let v'3 ← (usize (seen + 1))
-      seen := v'3
+    let v'2 : (List Char) := v'1
+    let v'3 : (Option Char) := (List.head? v'2)
+    letters := (List.tail v'2)
+    if (Option.isSome v'3) then
+      let c : Char := (Option.getD v'3 default)
+      let v'4 ← (usize (seen + 1))
+      seen := v'4
       if ((c == '(') || (c == '[')) then
         «open» := («open» ++ [c])
         pure ()
       else
         if ((c == ')') || (c == ']')) then
-          let v'4 : Char ← if (c == ')') then
+          let v'5 : Char ← if (c == ')') then
             pure '('
           else
             pure '['
-          let wanted : Char := v'4
-          let v'5 : (List Char) := «open»
-          let v'6 : (List Char) := v'5
-          let v'7 : (Option Char) := (List.getLast? v'6)
-          «open» := (List.dropLast v'6)
-          if (v'7 != (some wanted)) then
+          let wanted : Char := v'5
+          let v'6 : (List Char) := «open»
+          let v'7 : (List Char) := v'6
+          let v'8 : (Option Char) := (List.getLast? v'7)
+          «open» := (List.dropLast v'7)
+          if (v'8 != (some wanted)) then
             return (false, seen)
           pure ()
         else

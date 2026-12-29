@@ -18,14 +18,16 @@ def put (input : (Option Int) × Int) : Option ((Option Int) × (Option Int) × 
   let n : Int := input.2
   let mut held : (Option Int) := o
   let v'1 : (Option Int) := held
-  let v'2 : (Option Int) := (Lang.heldBefore v'1 n)
-  held := (Lang.heldInstead v'1 n)
-  let before : (Option Int) := v'2
+  let v'2 : (Option Int) := v'1
+  let v'3 : (Option Int) := (Lang.heldBefore v'2 n)
+  held := (Lang.heldInstead v'2 n)
+  let before : (Option Int) := v'3
   let mut other : (Option Int) := o
-  let v'3 : Int := (u8.wrap (n + 1))
   let v'4 : (Option Int) := other
-  let v'5 : Int := (Lang.given v'4 v'3)
-  other := (Lang.heldInstead v'4 v'3)
+  let v'5 : Int := (u8.wrap (n + 1))
+  let v'6 : (Option Int) := v'4
+  let v'7 : Int := (Lang.given v'6 v'5)
+  other := (Lang.heldInstead v'6 v'5)
   return (held, before, other)
 
 def put.valid (input : (Option Int) × Int) : Bool := input.1.all (fun x0 => (u8 x0).isSome) && (u8 input.2).isSome

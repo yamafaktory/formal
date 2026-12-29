@@ -21,9 +21,10 @@ def repeated (input : List Int) : Option (Bool × (List Int)) := do
   for v'1 in xs do
     let x : Int := v'1
     let v'2 : (List Int) := seen
-    let v'3 : Bool := (Lang.lacksItem v'2 x)
-    seen := (Lang.withItem v'2 x)
-    if (!v'3) then
+    let v'3 : (List Int) := v'2
+    let v'4 : Bool := (Lang.lacksItem v'3 x)
+    seen := (Lang.withItem v'3 x)
+    if (!v'4) then
       twice := (twice ++ [x])
       pure ()
     pure ()

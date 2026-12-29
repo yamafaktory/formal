@@ -81,11 +81,12 @@ def lowered (input : (List Char) × (List Char)) : Option ((Lang.Result Unit Uni
   let mut f : List Char := input.2
   let mut letters : (List Char) := text
   for _ in Lang.Forever.forever do
-    let v'11 : (List Char) := letters
-    let v'12 : (Option Char) := (List.head? v'11)
-    letters := (List.tail v'11)
-    if (Option.isSome v'12) then
-      let letter : Char := (Option.getD v'12 default)
+    let v'12 : (List Char) := letters
+    let v'13 : (List Char) := v'12
+    let v'14 : (Option Char) := (List.head? v'13)
+    letters := (List.tail v'13)
+    if (Option.isSome v'14) then
+      let letter : Char := (Option.getD v'14 default)
       if ((letter == 'Σ') && (Option.isNone (List.head? letters))) then
         f := (f ++ ("ς".toList))
         pure ()
@@ -109,38 +110,39 @@ def parted'1 (input : (List Char) × (List Char)) : Option ((Lang.Result Unit Un
     let mut mode : Mode := Mode.Boundary
     for _ in Lang.Forever.forever do
       let v'3 : (List (Int × Char)) := letters
-      let v'4 : (Option (Int × Char)) := (List.head? v'3)
-      letters := (List.tail v'3)
-      if (Option.isSome v'4) then
-        let «at» : Int := (Option.getD v'4 default).1
-        let letter : Char := (Option.getD v'4 default).2
-        let v'5 : (Option (Int × Char)) := (List.head? letters)
-        if (Option.isSome v'5) then
-          let next_at : Int := (Option.getD v'5 default).1
-          let next : Char := (Option.getD v'5 default).2
-          let v'7 : Mode ← if (Formal.Unicode.isLowercase letter) then
+      let v'4 : (List (Int × Char)) := v'3
+      let v'5 : (Option (Int × Char)) := (List.head? v'4)
+      letters := (List.tail v'4)
+      if (Option.isSome v'5) then
+        let «at» : Int := (Option.getD v'5 default).1
+        let letter : Char := (Option.getD v'5 default).2
+        let v'6 : (Option (Int × Char)) := (List.head? letters)
+        if (Option.isSome v'6) then
+          let next_at : Int := (Option.getD v'6 default).1
+          let next : Char := (Option.getD v'6 default).2
+          let v'8 : Mode ← if (Formal.Unicode.isLowercase letter) then
             pure Mode.Lower
           else
-            let v'6 : Mode ← if (Formal.Unicode.isUppercase letter) then
+            let v'7 : Mode ← if (Formal.Unicode.isUppercase letter) then
               pure Mode.Upper
             else
               pure mode
-            pure v'6
-          let next_mode : Mode := v'7
+            pure v'7
+          let next_mode : Mode := v'8
           if ((next_mode == Mode.Lower) && (Formal.Unicode.isUppercase next)) then
             if (!first) then
               f := (f ++ ("_".toList))
-              let v'8 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
-              let v'9 : (Lang.Result Unit Unit) := v'8
-              if (Lang.isBad v'9) then
-                return ((Lang.Result.error (Option.getD (Lang.bad v'9) default)), f)
+              let v'9 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
+              let v'10 : (Lang.Result Unit Unit) := v'9
+              if (Lang.isBad v'10) then
+                return ((Lang.Result.error (Option.getD (Lang.bad v'10) default)), f)
               pure ()
-            let v'10 ← (Lang.cutText word start next_at)
-            let v'13 ← lowered (v'10, f)
-            f := v'13.2
-            let v'14 : (Lang.Result Unit Unit) := v'13.1
-            if (Lang.isBad v'14) then
-              return ((Lang.Result.error (Option.getD (Lang.bad v'14) default)), f)
+            let v'11 ← (Lang.cutText word start next_at)
+            let v'15 ← lowered (v'11, f)
+            f := v'15.2
+            let v'16 : (Lang.Result Unit Unit) := v'15.1
+            if (Lang.isBad v'16) then
+              return ((Lang.Result.error (Option.getD (Lang.bad v'16) default)), f)
             first := false
             start := next_at
             mode := Mode.Boundary
@@ -149,20 +151,20 @@ def parted'1 (input : (List Char) × (List Char)) : Option ((Lang.Result Unit Un
             if (((mode == Mode.Upper) && (Formal.Unicode.isUppercase letter)) && (Formal.Unicode.isLowercase next)) then
               if (!first) then
                 f := (f ++ ("_".toList))
-                let v'15 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
-                let v'16 : (Lang.Result Unit Unit) := v'15
-                if (Lang.isBad v'16) then
-                  return ((Lang.Result.error (Option.getD (Lang.bad v'16) default)), f)
+                let v'17 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
+                let v'18 : (Lang.Result Unit Unit) := v'17
+                if (Lang.isBad v'18) then
+                  return ((Lang.Result.error (Option.getD (Lang.bad v'18) default)), f)
                 pure ()
               else
                 first := false
                 pure ()
-              let v'17 ← (Lang.cutText word start «at»)
-              let v'18 ← lowered (v'17, f)
-              f := v'18.2
-              let v'19 : (Lang.Result Unit Unit) := v'18.1
-              if (Lang.isBad v'19) then
-                return ((Lang.Result.error (Option.getD (Lang.bad v'19) default)), f)
+              let v'19 ← (Lang.cutText word start «at»)
+              let v'20 ← lowered (v'19, f)
+              f := v'20.2
+              let v'21 : (Lang.Result Unit Unit) := v'20.1
+              if (Lang.isBad v'21) then
+                return ((Lang.Result.error (Option.getD (Lang.bad v'21) default)), f)
               start := «at»
               mode := Mode.Boundary
               pure ()
@@ -174,20 +176,20 @@ def parted'1 (input : (List Char) × (List Char)) : Option ((Lang.Result Unit Un
         else
           if (!first) then
             f := (f ++ ("_".toList))
-            let v'20 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
-            let v'21 : (Lang.Result Unit Unit) := v'20
-            if (Lang.isBad v'21) then
-              return ((Lang.Result.error (Option.getD (Lang.bad v'21) default)), f)
+            let v'22 : (Lang.Result Unit Unit) := (Lang.Result.ok () : Lang.Result Unit Unit)
+            let v'23 : (Lang.Result Unit Unit) := v'22
+            if (Lang.isBad v'23) then
+              return ((Lang.Result.error (Option.getD (Lang.bad v'23) default)), f)
             pure ()
           else
             first := false
             pure ()
-          let v'22 ← (Lang.cutText word start (Int.ofNat (Lang.size word)))
-          let v'23 ← lowered (v'22, f)
-          f := v'23.2
-          let v'24 : (Lang.Result Unit Unit) := v'23.1
-          if (Lang.isBad v'24) then
-            return ((Lang.Result.error (Option.getD (Lang.bad v'24) default)), f)
+          let v'24 ← (Lang.cutText word start (Int.ofNat (Lang.size word)))
+          let v'25 ← lowered (v'24, f)
+          f := v'25.2
+          let v'26 : (Lang.Result Unit Unit) := v'25.1
+          if (Lang.isBad v'26) then
+            return ((Lang.Result.error (Option.getD (Lang.bad v'26) default)), f)
           break
         pure ()
       else
@@ -199,23 +201,23 @@ def parted'1 (input : (List Char) × (List Char)) : Option ((Lang.Result Unit Un
 def AsSnaked_fmt (input : (AsSnaked (List Char)) × (List Char)) : Option ((Lang.Result Unit Unit) × (List Char)) := do
   let self : AsSnaked (List Char) := input.1
   let mut f : List Char := input.2
-  let v'25 ← parted'1 (self.x0, f)
-  f := v'25.2
-  return (v'25.1, f)
+  let v'27 ← parted'1 (self.x0, f)
+  f := v'27.2
+  return (v'27.1, f)
 
 def str_to_snaked (input : List Char) : Option (List Char) := do
   let self : List Char := input
-  let v'26 ← (Lang.wroteAll [(fun _ => AsSnaked_fmt (({ x0 := self } : (AsSnaked (List Char))), []))])
-  let v'27 ← (Lang.fullyWritten v'26)
-  return v'27
+  let v'28 ← (Lang.wroteAll [(fun _ => AsSnaked_fmt (({ x0 := self } : (AsSnaked (List Char))), []))])
+  let v'29 ← (Lang.fullyWritten v'28)
+  return v'29
 
 /-- code: code.rs snaked -/
 def snaked (input : List Char) : Option (List Char) := do
   let text : List Char := input
-  let v'28 ← str_to_snaked (text)
-  let mut held : (List Char) := v'28
-  let v'29 ← str_to_snaked (("XMLHttp ÉtéΣ".toList))
-  held := (held ++ v'29)
+  let v'30 ← str_to_snaked (text)
+  let mut held : (List Char) := v'30
+  let v'31 ← str_to_snaked (("XMLHttp ÉtéΣ".toList))
+  held := (held ++ v'31)
   return held
 
 def snaked.inputs : List (List Char) := [[], ['a', '1'], ("XMLHttp ÉtéΣ".toList), (("XMLHttp ÉtéΣ".toList) ++ ['a', '1'])]

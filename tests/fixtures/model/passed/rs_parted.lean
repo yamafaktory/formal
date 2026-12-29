@@ -67,9 +67,10 @@ def parted (input : List Char) : Option (List (List Char)) := do
     return v'6
   let v'9 ← (Lang.mappedOrStop v'8 v'7)
   let more : (Option (List Char)) := v'9
-  let v'10 : (List (List Char)) := (Lang.withHeld (Option.toList more) (some first))
-  let v'11 : (List (List Char)) := found
-  found := (List.append v'11 v'10)
+  let v'10 : (List (List Char)) := found
+  let v'11 : (List (List Char)) := (Lang.withHeld (Option.toList more) (some first))
+  let v'12 : (List (List Char)) := v'10
+  found := (List.append v'12 v'11)
   return found
 
 def parted.inputs : List (List Char) := [[], ['a', '1']]

@@ -128,12 +128,13 @@ def count_i8 (input : Int × Int × Int) : Option ((List Int) × (List (Option I
   let k : Int := input.2.2
   let over_m0_2108 : (List (Int × Bool)) := [(Lang.addedOver (-128) 127 8 a b), (Lang.takenOver (-128) 127 8 a b), (Lang.timesOver (-128) 127 8 a b)]
   let mut same_m0_2108 : (List Int) := [(Lang.rotated (-128) 8 a k), (Lang.rotatedRight (-128) 8 a k), (Lang.swappedBytes (-128) 8 a), (Lang.reversedBits (-128) 8 a), (Lang.timesKept (-128) 127 a b), (Lang.powerKept (-128) 127 a k), (Lang.powerTurned (-128) 8 a k), (Lang.shiftedLeft (-128) 8 a k), (Lang.shiftedRight 8 a k), (Lang.minusTurned (-128) 8 a)]
-  let v'2 : (List Int) := (Lang.each over_m0_2108 (fun (v'1 : (Int × Bool)) => v'1.1))
-  let v'3 : (List Int) := same_m0_2108
-  same_m0_2108 := (List.append v'3 v'2)
+  let v'2 : (List Int) := same_m0_2108
+  let v'3 : (List Int) := (Lang.each over_m0_2108 (fun (v'1 : (Int × Bool)) => v'1.1))
+  let v'4 : (List Int) := v'2
+  same_m0_2108 := (List.append v'4 v'3)
   let held_m0_2108 : (List (Option Int)) := [(Lang.powerHeld (-128) 127 a k), (Lang.shiftedLeftHeld (-128) 8 a k), (Lang.shiftedRightHeld 8 a k), (Lang.dividedHeld (-128) a b), (Lang.leftHeld (-128) a b), (Lang.euclid (-128) a b), (Lang.euclidLeft (-128) a b), (Lang.minusHeld (-128) 127 a)]
   let counts_m0_2108 : (List Int) := [(Lang.onesIn 8 a), (Lang.zerosIn 8 a), (Lang.zerosFirst 8 a), (Lang.zerosLast 8 a), (Lang.onesFirst 8 a), (Lang.onesLast 8 a), 8, (Option.getD (Lang.logTwo a) 999), (Option.getD (Lang.logTen a) 999), (Option.getD (Lang.logIn a b) 999)]
-  return (same_m0_2108, held_m0_2108, counts_m0_2108, (Lang.each over_m0_2108 (fun (v'4 : (Int × Bool)) => v'4.2)))
+  return (same_m0_2108, held_m0_2108, counts_m0_2108, (Lang.each over_m0_2108 (fun (v'5 : (Int × Bool)) => v'5.2)))
 
 def count_i8.valid (input : Int × Int × Int) : Bool := (i8 input.1).isSome && (i8 input.2.1).isSome && (u32 input.2.2).isSome
 

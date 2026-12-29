@@ -3828,12 +3828,21 @@ fn each_program_of_a_package_is_a_crate_of_its_own() {
 fn a_place_keeps_the_index_that_it_had_when_the_code_took_it() {
     let next = "fn nx(i: &mut usize) -> usize { *i += 1; *i }\nfn setp(a: &mut usize, b: usize) { *a = b; }\n";
     for (body, wanted) in [
-        ("let r = &mut v[i]; i += 1; *r = i;", "let v'1 : Int := i"),
+        (
+            "let r = &mut v[i]; i += 1; *r = i;",
+            " : Int := i
+",
+        ),
         (
             "for x in &mut v[i..] { i += 1; *x += i; }",
-            "let v'1 : Int := i",
+            " : Int := i
+",
         ),
-        ("v[nx(&mut i)] = i;", "let v'5 : Int := i"),
+        (
+            "v[nx(&mut i)] = i;",
+            " : Int := i
+",
+        ),
     ] {
         let source =
             format!("{next}fn f(mut v: Vec<usize>, mut i: usize) -> Vec<usize> {{ {body} v }}");

@@ -33,33 +33,38 @@ def copied_in (input : (List Int) × (List Int) × Int) : Option (List Int) := d
   let part : List Int := input.2.1
   let «at» : Int := input.2.2
   let mut held : (List Int) := items
-  let v'1 : Int := «at»
-  let v'2 ← (usize («at» + (Int.ofNat (List.length part))))
-  let v'3 ← (Lang.cut held v'1 v'2)
-  let v'4 : (List Int) := v'3
-  let v'5 ← (Lang.sameLength v'4 part)
-  held := (Lang.putBack held v'1 v'5)
-  let v'6 : Int := «at»
-  let v'7 ← (Lang.cut held 0 v'6)
-  let v'8 : (List Int) := v'7
-  held := (Lang.putBack held 0 (Lang.filledWith v'8 1))
-  let v'9 : Int := «at»
-  let v'10 : Int := (Int.ofNat (List.length held))
-  let v'11 ← (Lang.cut held v'9 v'10)
-  let v'12 : (List Int) := v'11
-  let v'13 ← (Lang.swapped v'12 0 1)
-  held := (Lang.putBack held v'9 v'13)
-  let v'14 : Int := (Int.ofNat (List.length held))
-  let v'15 ← (Lang.cut held 1 v'14)
-  let v'16 ← (Lang.item v'15 0)
-  held := (Lang.putBack held 1 (List.set v'15 (Int.toNat 0) 8))
-  let v'17 ← (Lang.cut held 1 3)
-  for v'18 in (Lang.range 0 (Int.ofNat (List.length v'17))) do
-    let v'19 ← (Lang.cut held 1 3)
-    let v'20 ← (Lang.item v'19 v'18)
-    let mut item : Int := v'20
+  let v'1 : (List Int) := held
+  let v'2 : Int := «at»
+  let v'3 ← (usize («at» + (Int.ofNat (List.length part))))
+  let v'4 ← (Lang.cut v'1 v'2 v'3)
+  let v'5 : (List Int) := v'4
+  let v'6 ← (Lang.sameLength v'5 part)
+  held := (Lang.putBack held v'2 v'6)
+  let v'7 : (List Int) := held
+  let v'8 : Int := «at»
+  let v'9 ← (Lang.cut v'7 0 v'8)
+  let v'10 : (List Int) := v'9
+  held := (Lang.putBack held 0 (Lang.filledWith v'10 1))
+  let v'11 : (List Int) := held
+  let v'12 : Int := «at»
+  let v'13 : Int := (Int.ofNat (List.length v'11))
+  let v'14 ← (Lang.cut v'11 v'12 v'13)
+  let v'15 : (List Int) := v'14
+  let v'16 ← (Lang.swapped v'15 0 1)
+  held := (Lang.putBack held v'12 v'16)
+  let v'17 : (List Int) := held
+  let v'18 : Int := (Int.ofNat (List.length v'17))
+  let v'19 ← (Lang.cut v'17 1 v'18)
+  let v'20 ← (Lang.item v'19 0)
+  held := (Lang.putBack held 1 (List.set v'19 (Int.toNat 0) 8))
+  let v'21 : (List Int) := held
+  let v'22 ← (Lang.cut v'21 1 3)
+  for v'23 in (Lang.range 0 (Int.ofNat (List.length v'22))) do
+    let v'24 ← (Lang.cut held 1 3)
+    let v'25 ← (Lang.item v'24 v'23)
+    let mut item : Int := v'25
     item := (Int.tdiv item 2)
-    held := (Lang.putBack held 1 (List.set v'19 (Int.toNat v'18) item))
+    held := (Lang.putBack held 1 (List.set v'24 (Int.toNat v'23) item))
     pure ()
   return held
 
