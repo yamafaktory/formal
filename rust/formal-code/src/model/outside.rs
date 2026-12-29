@@ -502,35 +502,11 @@ impl<'t> Translator<'_, 't> {
                 self.asked(node, whole, &[value], Some(ty), stops).map(Some)
             }
             "binary" => {
-                let (Some(left), Some(right), Some(mark)) =
-                    (form.part("left"), form.part("right"), form.part("operator"))
-                else {
-                    return Ok(None);
-                };
-                let Some((_, word)) = MARKS
-                    .iter()
-                    .find(|(held, _)| *held == self.syntax.text(mark))
-                else {
+                let (Some(left), Some(right)) = (form.part("left"), form.part("right")) else {
                     return Ok(None);
                 };
                 let values = self.values(&[left, right])?;
-                self.float_beside(&values);
-                let mut owner = self.outer_owner(node, &values[0])?;
-                if owner.is_none() {
-                    owner = self.outer_owner(node, &values[1])?;
-                }
-                let Some(owner) = owner else {
-                    return Ok(None);
-                };
-                let tests = ["eq", "ne", "lt", "le", "gt", "ge"].contains(word);
-                let float = FLOATS.contains(&owner.as_str());
-                let gives = if tests {
-                    Some(Type::Bool)
-                } else {
-                    float.then(|| self.foreign_type(&owner))
-                };
-                let whole = format!("{owner}::{word}");
-                self.asked(node, whole, &values, gives, !float).map(Some)
+                self.outside_operator(node, form, &values)
             }
             "get" | "part" => {
                 let (Some(value), Some(name)) =
@@ -556,6 +532,35 @@ impl<'t> Translator<'_, 't> {
             }
             _ => Ok(None),
         }
+    }
+
+    pub(super) fn outside_operator(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        values: &[Value],
+    ) -> Outcome<Option<Value>> {
+        let mark = form.part("operator").map(|mark| self.syntax.text(mark));
+        let Some((_, word)) = MARKS.iter().find(|(held, _)| Some(*held) == mark) else {
+            return Ok(None);
+        };
+        self.float_beside(values);
+        let mut owner = self.outer_owner(node, &values[0])?;
+        if owner.is_none() {
+            owner = self.outer_owner(node, &values[1])?;
+        }
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        let tests = ["eq", "ne", "lt", "le", "gt", "ge"].contains(word);
+        let float = FLOATS.contains(&owner.as_str());
+        let gives = if tests {
+            Some(Type::Bool)
+        } else {
+            float.then(|| self.foreign_type(&owner))
+        };
+        let whole = format!("{owner}::{word}");
+        self.asked(node, whole, values, gives, !float).map(Some)
     }
 
     pub(super) fn wraps(&mut self, result: &Type, bad: &Type) -> Option<Type> {

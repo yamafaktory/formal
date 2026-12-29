@@ -4900,3 +4900,20 @@ fn a_long_sum_of_an_outside_type_takes_no_longer_for_each_part() {
         .unwrap_or_else(|why| panic!("{why}"));
     assert!(!model.contains("the code at"), "{model}");
 }
+
+#[test]
+fn a_side_in_brackets_runs_once() {
+    for source in [
+        "fn f(k: f32, a: f32, b: f32) -> f32 { k * (a - b) }",
+        "fn f(k: f32, a: f32, b: f32) -> f32 { (a - b) * k }",
+        "fn f(k: f32, a: f32, b: f32) -> f32 { ((a - b)) / k }",
+        "fn f(k: f32, a: f32, b: f32) -> f32 { k * { a - b } }",
+        "fn f(k: f32, a: f32, b: f32) -> f32 { (match k > a { true => a - b, false => a }) / 2.0 }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert_eq!(model.matches("(f32_sub outside'").count(), 1, "{model}");
+    }
+    let source = "fn f(k: f32, a: f32) -> f32 { k * (other::g(a)) }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(model.matches("(other_g outside'").count(), 1, "{model}");
+}

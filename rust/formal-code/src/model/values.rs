@@ -131,7 +131,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     /// The answer of an operator. An operator that the code does not hold takes the sides that
-    /// are already translated, because a second translation would double the time at each level.
+    /// are already translated, because a second translation doubles the time at each level.
     fn with_sides(
         &mut self,
         node: Node<'t>,
@@ -146,11 +146,7 @@ impl<'t> Translator<'_, 't> {
                 return Err(why);
             };
             self.back_to(saved);
-            let given = self.given.clone();
-            let ids = sides.iter().map(Node::id);
-            self.given.extend(ids.zip(values));
-            let found = self.outside_value(node);
-            self.given = given;
+            let found = self.outside_operator(node, form, &values);
             found.ok().flatten().ok_or(why)
         })
     }
