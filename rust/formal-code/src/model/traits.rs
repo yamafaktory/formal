@@ -76,6 +76,9 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn first_of(&mut self, node: Node<'t>, name: &str, held: &str) -> Outcome<Type> {
         let types = self.types_of(held);
         let Some((at, ty)) = types.first() else {
+            if let Some(ty) = self.stands_outside(held) {
+                return Ok(ty);
+            }
             return Err(refusal(
                 node,
                 &format!("formal finds no type in this code that `{held}` is written for"),

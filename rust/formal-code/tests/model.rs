@@ -3059,3 +3059,53 @@ fn a_pattern_of_a_macro_ends_where_its_rule_goes_on_with_a_bar() {
     let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
     assert!(model.contains("return 9"), "{model}");
 }
+
+#[test]
+fn a_number_with_a_point_has_the_type_of_its_place() {
+    let cases = [
+        (
+            "fn f(a: f32) -> f32 { if a > 1.0 { return 1.0; } a }",
+            "opaque the_number_1_0 (n : Int) : f32",
+        ),
+        (
+            "fn f(a: f32) -> f32 { 0.5 * a }",
+            "opaque f32_mul (n : Int) (x0 : f32) (x1 : f32) : f32",
+        ),
+        (
+            "fn f(a: f32, b: f32) -> f32 { let d = b.atan2(a).to_degrees(); if d < 0.0 { d + 360.0 } else { d } }",
+            "opaque f32_to_degrees (n : Int) (x0 : f32) : f32",
+        ),
+        (
+            "fn f() -> bool { 0.5 < 2.0 }",
+            "opaque the_number_0_5 (n : Int) : f64",
+        ),
+    ];
+    for (source, held) in cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(strict(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_default_function_of_a_trait_without_types_reads_an_unknown_self() {
+    let source = "trait Clear { fn size(&self) -> usize; fn f(&self, n: usize) -> usize { self.size() + n } }";
+    let model = open(source, "Clear::f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(Clear_size outside' self)"), "{model}");
+    assert!(model.contains("(usize (v'1 + n))"), "{model}");
+}
+
+#[test]
+fn a_result_that_formal_cannot_match_leaves_only_the_last_part_unknown() {
+    let source = "struct S { n: u8, k: Option<u8> }\nimpl S { fn f(&mut self) -> Result<&mut u8, u8> { self.n = 4; match &mut self.k { Some(k) => Ok(k), None => Err(3) } } }";
+    let model = open(source, "S::f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("self := { self with n := 4 }"), "{model}");
+    assert!(model.contains("self := v'1.2"), "{model}");
+}
+
+#[test]
+fn a_quoted_piece_of_code_is_an_unknown_answer_made_from_what_it_names() {
+    let source = "use quote::quote;\nfn f(n: usize, t: &syn::Type) -> proc_macro2::TokenStream { if n > 3 { quote! { return #t? } } else { quote! { b } } }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(quote outside' t)"), "{model}");
+}

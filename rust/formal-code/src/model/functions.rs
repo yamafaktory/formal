@@ -410,7 +410,14 @@ impl<'t> Translator<'_, 't> {
             }
             self.from.push(body_of(node));
         }
-        self.whole_body(node, body, result)
+        let written = self.whole_body(node, body, result);
+        if let Err(why) = &written
+            && self.reach.open
+            && let Some(last) = Syntax::children(body).last()
+        {
+            self.blamed_on(self.syntax.plain(*last), why);
+        }
+        written
     }
 
     fn repeats(&self, node: Node<'t>, name: &str, lines: &[(usize, String)]) -> Outcome<bool> {

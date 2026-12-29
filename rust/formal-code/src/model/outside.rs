@@ -69,8 +69,60 @@ const MARKS: [(&str, &str); 11] = [
 pub(super) const WITH: &str = " with ";
 
 const FLOATS: [&str; 2] = ["f32", "f64"];
+const QUOTES: [&str; 4] = [
+    "parse_quote",
+    "parse_quote_spanned",
+    "quote",
+    "quote_spanned",
+];
+const FLOAT_ANSWERS: [&str; 43] = [
+    "abs",
+    "acos",
+    "acosh",
+    "asin",
+    "asinh",
+    "atan",
+    "atan2",
+    "atanh",
+    "cbrt",
+    "ceil",
+    "clamp",
+    "copysign",
+    "cos",
+    "cosh",
+    "div_euclid",
+    "exp",
+    "exp2",
+    "exp_m1",
+    "floor",
+    "fract",
+    "hypot",
+    "ln",
+    "ln_1p",
+    "log",
+    "log10",
+    "log2",
+    "max",
+    "min",
+    "mul_add",
+    "powf",
+    "powi",
+    "recip",
+    "rem_euclid",
+    "round",
+    "signum",
+    "sin",
+    "sinh",
+    "sqrt",
+    "tan",
+    "tanh",
+    "to_degrees",
+    "to_radians",
+    "trunc",
+];
+const NUMBER: &str = "the number ";
 
-pub(super) const MACROS: [(&[&str], &str); 7] = [
+pub(super) const MACROS: [(&[&str], &str); 8] = [
     (
         &[
             "concat",
@@ -95,6 +147,7 @@ pub(super) const MACROS: [(&[&str], &str); 7] = [
     ),
     (&["json"], "value"),
     (&["anyhow", "eyre", "option_env"], "unknown"),
+    (&QUOTES, "unknown"),
 ];
 
 const PRELUDE: [&str; 6] = ["Box", "Option", "Result", "String", "Vec", "str"];
@@ -674,7 +727,9 @@ impl<'t> Translator<'_, 't> {
         stops: bool,
     ) -> Outcome<Value> {
         let count = self.counted(node)?;
-        let gives = gives.unwrap_or_else(|| self.types.open());
+        let gives = gives
+            .or_else(|| self.float_answer(&whole))
+            .unwrap_or_else(|| self.types.open());
         self.answers.push(Call {
             node,
             name: plain(&whole),
@@ -720,12 +775,60 @@ impl<'t> Translator<'_, 't> {
         Ok(answer)
     }
 
+    fn float_answer(&mut self, whole: &str) -> Option<Type> {
+        let plain = whole.split(WITH).next()?;
+        let (owner, name) = plain.split_once("::")?;
+        if !FLOATS.contains(&owner) {
+            return None;
+        }
+        let tests = [
+            "is_finite",
+            "is_infinite",
+            "is_nan",
+            "is_normal",
+            "is_sign_negative",
+            "is_sign_positive",
+        ];
+        match name {
+            "to_bits" if owner == "f32" => Some(Type::Int("u32")),
+            "to_bits" => Some(Type::Int("u64")),
+            _ if tests.contains(&name) => Some(Type::Bool),
+            _ => FLOAT_ANSWERS
+                .contains(&name)
+                .then(|| self.foreign_type(owner)),
+        }
+    }
+
+    fn unnamed_answer(&mut self, whole: &str, order: usize) -> Type {
+        if whole.starts_with(NUMBER) {
+            return self.foreign_type("f64");
+        }
+        let more = " part".repeat(order);
+        self.foreign_type(&format!("{whole}(){more}"))
+    }
+
+    fn float_beside(&mut self, values: &[Value]) {
+        let [left, right] = values else { return };
+        for (value, other) in [(left, right), (right, left)] {
+            let whole = self.answered(&value.ty);
+            let number = whole.is_some_and(|whole| whole.starts_with(NUMBER));
+            let beside = match self.types.head(&other.ty) {
+                Type::Outside(name) => FLOATS.iter().any(|float| **float == *name),
+                Type::Open(_) => true,
+                _ => false,
+            };
+            if number && beside {
+                self.types.unify(&value.ty, &other.ty);
+            }
+        }
+    }
+
     fn outer_owner(&mut self, node: Node<'t>, value: &Value) -> Outcome<Option<String>> {
         if matches!(self.types.head(&value.ty), Type::Open(_)) {
             let Some(whole) = self.answered(&value.ty) else {
                 return Ok(None);
             };
-            let ty = self.foreign_type(&format!("{whole}()"));
+            let ty = self.unnamed_answer(&whole, 0);
             self.same(node, &value.ty, &ty)?;
         }
         let Type::Outside(owner) = self.types.head(&value.ty) else {
@@ -744,9 +847,9 @@ impl<'t> Translator<'_, 't> {
             "float_literal" => {
                 let text = self.syntax.text(node);
                 let ty = FLOATS.iter().find(|ty| text.ends_with(**ty));
-                let ty = self.foreign_type(ty.unwrap_or(&"f64"));
-                let whole = format!("the number {text}");
-                return self.asked(node, whole, &[], Some(ty), false).map(Some);
+                let ty = ty.map(|ty| self.foreign_type(ty));
+                let whole = format!("{NUMBER}{text}");
+                return self.asked(node, whole, &[], ty, false).map(Some);
             }
             "call_expression" => return self.outside_method(node),
             _ => {}
@@ -787,6 +890,7 @@ impl<'t> Translator<'_, 't> {
                     return Ok(None);
                 };
                 let values = self.values(&[left, right])?;
+                self.float_beside(&values);
                 let mut owner = self.outer_owner(node, &values[0])?;
                 if owner.is_none() {
                     owner = self.outer_owner(node, &values[1])?;
@@ -894,7 +998,7 @@ impl<'t> Translator<'_, 't> {
         let Some((_, gives)) = MACROS
             .iter()
             .find(|(names, _)| names.contains(&last))
-            .filter(|_| !leaves.iter().any(|word| text.contains(word)))
+            .filter(|_| QUOTES.contains(&last) || !leaves.iter().any(|word| text.contains(word)))
         else {
             return Ok(None);
         };
@@ -1184,8 +1288,8 @@ impl<'t> Translator<'_, 't> {
             self.types.unknowns(&gives, &mut left);
             left.retain(|ty| !self.types.is_number(ty));
             for (order, part) in left.iter().enumerate() {
-                let more = " part".repeat(order);
-                let ty = self.foreign_type(&format!("{}(){more}", self.answers[at].whole));
+                let whole = self.answers[at].whole.clone();
+                let ty = self.unnamed_answer(&whole, order);
                 self.types.unify(part, &ty);
             }
             if !self.is_settled(&gives) {
