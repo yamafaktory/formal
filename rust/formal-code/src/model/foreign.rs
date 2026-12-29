@@ -27,6 +27,9 @@ use super::{
     },
 };
 
+/// The methods that only say which case a value is, so that nothing keeps the value itself.
+const TESTS: [&str; 4] = ["is_err", "is_none", "is_ok", "is_some"];
+
 #[derive(Clone)]
 pub(super) struct Call<'t> {
     pub(super) node: Node<'t>,
@@ -249,7 +252,7 @@ impl<'t> Translator<'_, 't> {
     /// type of the code without a lifetime, and an owned type of the library. Code that is `unsafe`
     /// can go around this with a pointer.
     /// Whether the statement around `node` throws its answer away.
-    fn is_thrown_away(&self, node: Node<'t>) -> bool {
+    pub(super) fn is_thrown_away(&self, node: Node<'t>) -> bool {
         let mut below = node;
         while let Some(above) = below.parent() {
             let part = |name: &str| above.child_by_field_name(name);
@@ -257,6 +260,10 @@ impl<'t> Translator<'_, 't> {
                 "try_expression" | "await_expression" | "parenthesized_expression" => {}
                 "field_expression" if part("value") == Some(below) => {}
                 "call_expression" if part("function") == Some(below) => {
+                    let name = below.child_by_field_name("field");
+                    if name.is_some_and(|name| TESTS.contains(&self.syntax.text(name))) {
+                        return true;
+                    }
                     let given = part("arguments").map_or(1, |given| given.named_child_count());
                     if given > 0 {
                         return false;
@@ -450,7 +457,7 @@ impl<'t> Translator<'_, 't> {
             let lending = self.is_lending(call.node);
             let held = self.without_owned(&gives, call.node);
             let (mut goes_on, early) = held.without_early(call.leaves);
-            if self.is_thrown_away(call.node) {
+            if self.is_thrown_away(call.node) || self.is_counted(call.node) {
                 goes_on = goes_on.without_answers(call.changes);
             }
             let apart = self.apart.borrow().contains(&call.node.id());

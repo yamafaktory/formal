@@ -2614,10 +2614,14 @@ fn a_call_outside_the_file_that_could_change_a_value_of_the_code_never_leaves_it
 
 fn overwrites(model: &str) -> bool {
     model.lines().any(|line| {
-        let line = line.trim();
-        let set = line.split_once(" := v'");
+        let set = line.trim().split_once(" := ");
         set.is_some_and(|(name, from)| {
-            !name.contains(' ') && name != "outside'" && from.contains('.')
+            let mut parts = from.split("v'").skip(1).map(|part| {
+                let part = part.trim_start_matches(|letter: char| letter.is_ascii_digit());
+                part.strip_prefix('.')
+                    .is_some_and(|at| at.starts_with(|letter: char| letter.is_ascii_digit()))
+            });
+            !name.contains(' ') && name != "outside'" && parts.any(|part| part)
         })
     })
 }
@@ -3657,7 +3661,10 @@ fn a_call_of_what_no_file_holds_is_named_and_can_stop() {
     let source =
         "make!(It);\nfn f(v: &mut Vec<u8>) -> usize { It::go(&mut v[0]); It::go(v); v.len() }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
-    assert!(model.contains("v := v'2.2"), "{model}");
+    assert!(
+        model.contains("v := (List.set v (Int.toNat 0) v'2.2)") && model.contains("v := v'3.2"),
+        "{model}"
+    );
 }
 
 #[test]
@@ -5962,4 +5969,60 @@ fn two_calls_named_after_a_word_of_lean_get_names_that_lean_reads() {
         model.contains("«from'» outside'") && model.contains("«from''» outside'"),
         "{model}"
     );
+}
+
+#[test]
+fn unknown_code_that_changes_a_value_answers_its_new_value() {
+    let head = "use std::{fs::File, io::{self, Read}}; use other::{go, Term}; struct S { v: Vec<u8>, n: u8, t: Term }";
+    for (function, held) in [
+        (
+            "fn f(n: u8) -> u8 { let mut v = vec![n]; go(&mut v); v[0] }",
+            ["(other_go outside' v)", "v := v'1.2"],
+        ),
+        (
+            "fn f(s: &mut S) -> u8 { s.t.fill(&mut s.v); s.n }",
+            [
+                "(other_Term_fill outside' s.t s.v)",
+                "s := { s with v := v'1.2 }",
+            ],
+        ),
+        (
+            "fn f(v: &mut Vec<Vec<u8>>) { go(&mut v[other::next() as usize]); }",
+            [
+                "(other_go outside' v'3)",
+                "v := (List.set v (Int.toNat v'2) v'4.2)",
+            ],
+        ),
+        (
+            "fn f(t: &mut Term, v: &mut Vec<u8>) -> bool { t.fill(v).is_ok() }",
+            ["(other_Term_fill outside' t v)", "v := v'1.2"],
+        ),
+        (
+            "fn f(t: &mut Term, v: &mut Vec<u8>) -> u8 { let n = t.fill(v).unwrap(); if n == 0 { return 3; } v[0] }",
+            ["(other_Term_fill outside' t v)", "v := v'1.2"],
+        ),
+        (
+            "fn f(r: &mut File) -> io::Result<usize> { let mut b = [0u8; 9]; let n = r.read(&mut b)?; Ok(b.len() + n) }",
+            ["(std_fs_File_read outside' r b)", "b := v'1.2"],
+        ),
+    ] {
+        let source = format!("{head} {function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for held in held {
+            assert!(model.contains(held), "{held}\n{source}\n{model}");
+        }
+        assert_eq!(
+            model.matches("(other_next outside'").count(),
+            usize::from(source.contains("next"))
+        );
+    }
+    for function in [
+        "fn f(v: &mut Vec<u8>) -> u8 { let k = go(v); k.push(3); v[0] }",
+        "fn f(v: &mut Vec<u8>) -> u8 { { let k = go(v); k.len(); } v[0] }",
+        "fn f(v: &mut Vec<u8>) -> u8 { let k = go(v); if k == 0 { k.push(3); } v[0] }",
+        "fn f(v: &mut Vec<u8>) -> u8 { { let k = go(v); if k == other::last() { return 1; } } v[0] }",
+    ] {
+        let source = format!("{head} {function}");
+        assert!(open(&source, "f").is_err(), "{source}");
+    }
 }

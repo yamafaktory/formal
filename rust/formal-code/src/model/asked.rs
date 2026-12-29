@@ -309,8 +309,8 @@ impl<'t> Translator<'_, 't> {
             text: value.text.clone(),
             ty: wanted.clone(),
         };
-        let owner = self.outer_owner(node, &made)?.unwrap_or_default();
-        let whole = format!("{owner} from");
+        let owner = self.outer_owner(node, &made)?;
+        let whole = format!("{} from", owner.as_deref().unwrap_or("value"));
         self.asked(node, whole, &[value], Some(wanted), true)
     }
 }

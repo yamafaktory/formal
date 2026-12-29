@@ -1,0 +1,148 @@
+//! A call of unknown code that can change values of the code: it answers their new values too.
+
+use tree_sitter::Node;
+
+use super::{
+    Refusal,
+    places::Place,
+    shared::Writers,
+    syntax::Syntax,
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+    },
+    types::{
+        Type,
+        projection,
+    },
+};
+
+const COMPARES: [&str; 6] = ["!=", "<", "<=", "==", ">", ">="];
+
+impl<'t> Translator<'_, 't> {
+    /// Whether the code only compares the answer of `node` with whole numbers, so that the answer is
+    /// a number and keeps no reference.
+    pub(super) fn is_counted(&self, node: Node<'t>) -> bool {
+        let part = |node: Node<'t>, name: &str| node.child_by_field_name(name);
+        let compared = |node: Node<'t>| {
+            let above = node.parent().filter(|above| {
+                let operator = part(*above, "operator").map(|sign| self.syntax.text(sign));
+                above.kind() == "binary_expression"
+                    && operator.is_some_and(|sign| COMPARES.contains(&sign))
+            });
+            above.is_some_and(|above| {
+                let sides = [part(above, "left"), part(above, "right")];
+                let mut others = sides.into_iter().flatten().filter(|side| *side != node);
+                others.all(|side| side.kind() == "integer_literal")
+            })
+        };
+        let mut below = node;
+        while let Some(above) = below.parent() {
+            match above.kind() {
+                "try_expression" | "await_expression" | "parenthesized_expression" => {}
+                "field_expression" if part(above, "value") == Some(below) => {
+                    let name = part(above, "field").map(|name| self.syntax.text(name));
+                    if !name.is_some_and(|name| ["expect", "unwrap"].contains(&name)) {
+                        return false;
+                    }
+                }
+                "call_expression" if part(above, "function") == Some(below) => {}
+                "let_declaration" => break,
+                _ => return compared(below),
+            }
+            below = above;
+        }
+        let Some(pattern) = below.parent().and_then(|held| part(held, "pattern")) else {
+            return false;
+        };
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        let (Some(function), "identifier") = (function, pattern.kind()) else {
+            return false;
+        };
+        let name = self.syntax.text(pattern);
+        let mut left = vec![function];
+        let mut uses = 0;
+        while let Some(held) = left.pop() {
+            left.extend(Syntax::children(held));
+            if held != pattern
+                && Syntax::children(held).is_empty()
+                && self.syntax.text(held) == name
+            {
+                uses += 1;
+                if !compared(held) {
+                    return false;
+                }
+            }
+        }
+        uses > 0
+    }
+
+    pub(super) fn lent_place(&mut self, node: Node<'t>, why: &Refusal) -> Outcome<Place<'t>> {
+        let place = self.place(node).map_err(|_| why.clone())?;
+        self.changeable(node, place.name)?;
+        Ok(place)
+    }
+
+    /// What the unknown code `whole` answers when `node` lends it the places `lent`. Each place then
+    /// holds what that code leaves in it.
+    pub(super) fn asked_lending(
+        &mut self,
+        node: Node<'t>,
+        whole: String,
+        values: &[Value],
+        gives: Option<Type>,
+        lent: &[Place<'t>],
+        why: &Refusal,
+    ) -> Outcome<Value> {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        let function = function.ok_or_else(|| why.clone())?;
+        let mut changed = self
+            .changed_by(node, function, false)
+            .ok_or_else(|| why.clone())?;
+        changed.extend(lent.iter().map(|place| place.name));
+        changed.sort_unstable();
+        changed.dedup();
+        let fixed = self.fixed_among(function, &changed);
+        let fixed: Vec<&str> = fixed.into_iter().map(|at| changed[at]).collect();
+        for name in &changed {
+            let ty = self.variable(node, name)?.ty;
+            let outside = matches!(self.types.head(&ty), Type::Outside(_));
+            if !(lent.iter().any(|place| place.name == *name) || outside && fixed.contains(name)) {
+                return Err(why.clone());
+            }
+        }
+        let standard = self.standard_call(node);
+        if standard.is_none()
+            && !self.is_thrown_away(node)
+            && !self.is_counted(node)
+            && !Writers::is_read(self.syntax, node, function)
+        {
+            return Err(why.clone());
+        }
+        self.declared_mutable(lent.iter().map(|place| place.name), why)?;
+        let answer = gives.or(standard);
+        let answer = answer.unwrap_or_else(|| self.types.open());
+        let mut parts = vec![answer.clone()];
+        parts.extend(lent.iter().map(|place| place.value.ty.clone()));
+        let count = parts.len();
+        let at = self.answers.len();
+        let found = self.asked_with(node, whole, values, Type::Tuple(parts), lent.len())?;
+        let places = lent.iter().enumerate();
+        self.answers[at].fixed = places
+            .filter(|(_, place)| fixed.contains(&place.name))
+            .map(|(at, _)| at)
+            .collect();
+        for (at, place) in lent.iter().enumerate() {
+            let root = self.variable(node, place.name)?.text;
+            let part = projection(&found.text, at + 1, count);
+            self.store(&root, &place.with(&root, &part));
+        }
+        Ok(Value {
+            text: projection(&found.text, 0, count),
+            ty: answer,
+        })
+    }
+}

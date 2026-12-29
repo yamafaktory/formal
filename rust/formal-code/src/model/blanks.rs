@@ -396,7 +396,7 @@ impl<'t> Translator<'_, 't> {
     /// The places in `changed` of the parameters that can keep no reference to another changed
     /// value. What a parameter refers to lives longer than each local, and longer than each other
     /// parameter whose lifetime the signature does not name.
-    fn fixed_among(&self, function: Node<'t>, changed: &[&'t str]) -> Vec<usize> {
+    pub(super) fn fixed_among(&self, function: Node<'t>, changed: &[&'t str]) -> Vec<usize> {
         if self.is_risky(function) {
             return Vec::new();
         }
@@ -483,7 +483,7 @@ impl<'t> Translator<'_, 't> {
         cast.unwrap_or_else(|| self.types.open())
     }
 
-    fn changed_by(
+    pub(super) fn changed_by(
         &self,
         node: Node<'t>,
         function: Node<'t>,
@@ -508,7 +508,11 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
-    fn declared_mutable(&self, names: impl Iterator<Item = &'t str>, why: &Refusal) -> Outcome<()> {
+    pub(super) fn declared_mutable(
+        &self,
+        names: impl Iterator<Item = &'t str>,
+        why: &Refusal,
+    ) -> Outcome<()> {
         let mut missing = false;
         for name in names {
             if !self.frame.changed.contains(&name) {

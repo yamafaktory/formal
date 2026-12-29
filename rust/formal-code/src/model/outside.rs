@@ -349,6 +349,7 @@ impl<'t> Translator<'_, 't> {
             whole = self.here(node, &whole);
         }
         let mut values: Vec<Value> = called.receiver.into_iter().collect();
+        let (mut places, mut changing) = (Vec::new(), None);
         for (at, argument) in arguments.into_iter().enumerate() {
             let reads = called.reads.get(at).cloned().flatten();
             let lent = self
@@ -361,7 +362,8 @@ impl<'t> Translator<'_, 't> {
                 stops |= !never_stops(self.syntax, self.syntax.plain(argument));
                 continue;
             }
-            let value = self.value(inner.unwrap_or(argument))?;
+            let before = inner.map(|_| self.clone());
+            let mut value = self.value(inner.unwrap_or(argument))?;
             let head = self.types.head(&value.ty);
             if let (Type::Open(_), Some(ty)) = (&head, &reads) {
                 self.types.unify(&value.ty, ty);
@@ -369,14 +371,24 @@ impl<'t> Translator<'_, 't> {
             let lent = reads.is_none()
                 && (inner.is_some() || self.points(argument) || self.can_write(argument));
             if lent && !matches!(head, Type::Outside(_)) || self.reads_lent_field(argument)? {
-                return Err(refusal(
-                    argument,
-                    "code outside the file can change this value",
-                ));
+                let why = refusal(argument, "code outside the file can change this value");
+                if closures || !lent || self.reads_lent_field(argument)? {
+                    return Err(why);
+                }
+                if let Some(before) = before {
+                    self.back_to(before);
+                }
+                let place = self.lent_place(inner.unwrap_or(argument), &why)?;
+                value.clone_from(&place.value);
+                places.push(place);
+                changing = Some(why);
             }
             values.push(value);
         }
-        let answer = self.asked(node, whole, &values, called.gives, stops)?;
+        let answer = match changing {
+            Some(why) => self.asked_lending(node, whole, &values, called.gives, &places, &why)?,
+            None => self.asked(node, whole, &values, called.gives, stops)?,
+        };
         self.owns(node, &answer.ty);
         if self.syntax.is_awaited(node) {
             self.awaited.push(node.id());

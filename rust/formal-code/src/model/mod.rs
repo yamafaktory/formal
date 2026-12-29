@@ -34,6 +34,7 @@ mod language;
 mod late;
 mod lazy;
 mod lean;
+mod lending;
 mod lends;
 mod lent;
 mod lists;
