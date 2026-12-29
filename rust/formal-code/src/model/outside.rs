@@ -112,9 +112,16 @@ pub(super) struct Reach {
     pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
     pub(super) handles: Rc<RefCell<HashMap<usize, String>>>,
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
+    /// The code that each unknown part stands for, by the name of the part.
+    pub(super) sources: Rc<RefCell<HashMap<String, String>>>,
 }
 
 impl Reach {
+    pub(super) fn stands_for(&self, whole: &str, code: &str) {
+        let mut sources = self.sources.borrow_mut();
+        sources.insert(whole.to_string(), code.to_string());
+    }
+
     pub(super) fn size(&self) -> usize {
         self.callers.borrow().len()
             + self.blanks.borrow().len()

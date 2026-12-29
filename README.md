@@ -336,6 +336,7 @@ formal model ring.py wrap > Ring.lean
 
 The spec holds the function, its inputs and a `code:` line. Add the properties, then run `formal check` with `--run` to compare the
 model with the code. When **formal** cannot translate a part, the model holds it as unknown and the command says which part.
+Each such part shows its code after `gap:`. Fill it in with a `def`, and `formal check` compares the whole function with the code.
 **formal** refuses a function that it cannot model faithfully. [docs/model.md](docs/model.md) says what a model assumes.
 
 ### One command: `formal check`

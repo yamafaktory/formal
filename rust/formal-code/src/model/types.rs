@@ -497,6 +497,24 @@ impl Type {
         }
     }
 
+    pub(super) fn holds_outside(&self) -> bool {
+        match self {
+            Self::Outside(_) => true,
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Set(inner, _)
+            | Self::Named(_, inner) => inner.holds_outside(),
+            Self::Result(a, b) | Self::Map(a, b, _) => a.holds_outside() || b.holds_outside(),
+            Self::Tuple(parts) => parts.iter().any(Self::holds_outside),
+            Self::Shape(shape) => {
+                let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                fields.any(|(_, ty)| ty.holds_outside())
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn holds_itself(&self) -> bool {
         match self {
             Self::Itself(_) => true,

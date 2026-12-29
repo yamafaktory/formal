@@ -161,6 +161,16 @@ impl<'t> Translator<'_, 't> {
         None
     }
 
+    fn named_after(&self, node: Node<'t>, why: &Refusal) -> String {
+        let name = self.open.last().map_or("", String::as_str);
+        let at = node.start_position();
+        let (row, column) = (at.row + 1, at.column + 1);
+        format!(
+            "{name} line {row}{WITH}the code at {row}:{column} ({})",
+            why.what
+        )
+    }
+
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
         if exits(self.syntax, node, false) {
             return Ok(None);
@@ -237,13 +247,8 @@ impl<'t> Translator<'_, 't> {
             [only] => only.clone(),
             _ => Type::Tuple(parts),
         };
-        let name = self.open.last().cloned().unwrap_or_default();
-        let row = node.start_position().row + 1;
-        let column = node.start_position().column + 1;
-        let whole = format!(
-            "{name} line {row}{WITH}the code at {row}:{column} ({})",
-            why.what
-        );
+        let whole = self.named_after(node, why);
+        self.reach.stands_for(&whole, text);
         let found = self.asked_with(node, whole, &reads, gives, writes.len())?;
         for (at, (_, value)) in writes.iter().enumerate() {
             let part = projection(&found.text, at + 1 + names.len(), count);

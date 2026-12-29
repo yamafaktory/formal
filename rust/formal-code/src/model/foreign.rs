@@ -1,6 +1,9 @@
 //! The parts of a model that stand for what no file here holds.
 
-use std::fmt::Write as _;
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+};
 
 use tree_sitter::Node;
 
@@ -41,7 +44,7 @@ pub(super) struct Foreign {
 }
 
 impl Foreign {
-    fn render(&self) -> String {
+    fn render(&self, sources: &HashMap<String, String>) -> String {
         let name = &self.name;
         let mut heads = "(n : Int)".to_string();
         let mut names = "n".to_string();
@@ -55,8 +58,9 @@ impl Foreign {
             ""
         };
         let doc = format!(
-            "/-- What {} answers{stops}. Nothing here says how. `n` counts the calls. -/\n",
-            spoken(&self.whole)
+            "/-- What {} answers{stops}. Nothing here says how. `n` counts the calls. {} -/\n",
+            spoken(&self.whole),
+            gap(sources.get(&self.whole).unwrap_or(&self.whole))
         );
         let gives = self.gives.lean();
         let gives = if self.stops {
@@ -73,7 +77,7 @@ impl Foreign {
         };
         match kept {
             Some(kept) => format!(
-                "opaque {name}.any {heads} : {gives}\n\n{doc}def {name} {heads} : {gives} := {kept}\n\n"
+                "{doc}opaque {name}.any {heads} : {gives}\n\ndef {name} {heads} : {gives} := {kept}\n\n"
             ),
             None => format!("{doc}opaque {name} {heads} : {gives}\n\n"),
         }
@@ -156,8 +160,14 @@ pub(super) fn declarations(types: &[(String, String)]) -> String {
     text
 }
 
-pub(super) fn functions(found: &[Foreign]) -> String {
-    found.iter().map(Foreign::render).collect()
+/// The line of a doc comment that says which code an unknown part stands for.
+pub(super) fn gap(code: &str) -> String {
+    let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    commented(&format!("gap: {code}"))
+}
+
+pub(super) fn functions(found: &[Foreign], sources: &HashMap<String, String>) -> String {
+    found.iter().map(|held| held.render(sources)).collect()
 }
 
 impl<'t> Translator<'_, 't> {

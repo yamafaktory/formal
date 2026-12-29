@@ -195,8 +195,27 @@ pub(super) fn documented_pattern() -> &'static Regex {
 pub(super) fn code_line_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     pattern(&PATTERN, || {
-        r"(?m)^[ \t]*code:[ \t]*(\S[^\n]*?)[ \t]*$".to_string()
+        r"(?m)^[ \t]*(?:filled )?code:[ \t]*(\S[^\n]*?)[ \t]*$".to_string()
     })
+}
+
+/// Each function of a model that `formal model` left unknown: an `opaque` under a doc comment
+/// that says `gap:`.
+pub(super) fn gaps(text: &str) -> Vec<String> {
+    static GAP: OnceLock<Regex> = OnceLock::new();
+    static OPAQUE: OnceLock<Regex> = OnceLock::new();
+    let gap = pattern(&GAP, || r"(?:^|\s)gap:[ \t]*\S".to_string());
+    let opaque = pattern(&OPAQUE, || {
+        format!(r"\A\s*opaque\s+({IDENTIFIER}(?:\.{IDENTIFIER})*)")
+    });
+    doc_comment_pattern()
+        .captures_iter(text)
+        .filter(|found| gap.is_match(&found[1]))
+        .filter_map(|found| {
+            let after = &text[found.get(0)?.end()..];
+            Some(opaque.captures(after)?[1].to_string())
+        })
+        .collect()
 }
 
 pub(super) fn definitions<'a>(

@@ -83,6 +83,18 @@ These faults gave a wrong model while we wrote the engine. Look for them in each
 
 `scripts/library-names.py` makes `library_names` from the sources of the Rust library. Run it again for each new version of Rust.
 
+## Gaps
+
+Each part that **formal** knows nothing about is an `opaque`. Its comment says `gap:` and then shows the code. A model with a gap has no
+`code:` line, because Lean gives an `opaque` a default value when it runs, and a comparison would read that value. It has a `filled code:`
+line on `<name>.whole` instead, the function without the count of the calls. `formal check` reads that line as a `code:` line when no
+`opaque` with a `gap:` is left. Until then it names the gaps. A counterexample that the search finds there rests on one guess at the
+gaps. It shows that no proof exists, and it does not show a bug in the code. A function that takes or gives a value of an unknown type
+gets no such line.
+
+An unpaired definition fails without a sign, so each one that is left out needs a reason. That comes from *Diffo: Differential Auditing
+of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219).
+
 ## What formal does not translate in Rust
 
 **formal** refuses the function, or holds the part as unknown:

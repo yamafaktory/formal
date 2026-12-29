@@ -13,6 +13,7 @@ use super::{
     foreign::{
         commented,
         fitted,
+        gap,
     },
     generic::Instance,
     lean::defined,
@@ -36,6 +37,7 @@ pub(super) struct Hole {
     takes: Vec<Type>,
     gives: Vec<Type>,
     why: String,
+    code: String,
 }
 
 impl Hole {
@@ -80,10 +82,11 @@ impl Hole {
         let given = whole(&given);
         format!(
             "/-- `{name}` is in the code, and formal could not translate it: {}. Nothing here says \
-             what it answers, or if it stops. `n` counts the calls. -/\nopaque {name}.any {heads} : \
+             what it answers, or if it stops. `n` counts the calls. {} -/\nopaque {name}.any {heads} : \
              Option ({inner})\n\ndef {name} (input : {}) : Option ({given}) :=\n  let {head} := \
              input\n  ({name}.any n{}).map (fun {pattern} => {kept})\n\n",
             self.why,
+            gap(&self.code),
             whole(&own),
             names
                 .iter()
@@ -198,6 +201,7 @@ impl<'t> Translator<'_, 't> {
         let why = commented(&format!("{line}{}", why.what));
         self.holes.push(Hole {
             name: defined(&lean),
+            code: self.syntax.text(node).to_string(),
             takes,
             gives,
             why: why.split_whitespace().collect::<Vec<_>>().join(" "),

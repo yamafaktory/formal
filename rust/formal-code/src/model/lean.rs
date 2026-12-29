@@ -1,7 +1,10 @@
 //! The Lean text around a translated function: its helpers, its inputs and its first property.
 
 use std::{
-    collections::HashSet,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fmt::Write,
 };
 
@@ -21,6 +24,7 @@ use super::{
         Hole,
         holes,
     },
+    outside::COUNT,
     shapes::Shape,
     types::{
         Type,
@@ -611,10 +615,21 @@ pub(super) struct Unknown<'a> {
     pub(super) calls: &'a [Foreign],
     pub(super) holes: &'a [Hole],
     pub(super) keeps: bool,
+    pub(super) sources: &'a HashMap<String, String>,
 }
 
 impl Unknown<'_> {
-    fn doc(&self, code: &str) -> String {
+    /// Whether the code can run on the inputs of `entry` once each unknown part has a definition.
+    fn is_fillable(&self, entry: &Definition) -> bool {
+        let counts = entry
+            .parameters
+            .last()
+            .is_some_and(|(name, _)| name == COUNT);
+        let mut types = entry.parameters.iter().map(|(_, ty)| ty);
+        counts && !self.keeps && !entry.result.holds_outside() && !types.any(Type::holds_outside)
+    }
+
+    fn doc(&self, code: &str, entry: &Definition) -> String {
         let more = if self.keeps {
             " Its answer can refer to a value that it changes, and the model gives that value as it \
              is when the function returns."
@@ -626,10 +641,79 @@ impl Unknown<'_> {
             let line = if more.is_empty() { "" } else { "\n" };
             return format!("/-- code: {code}{line}{more} -/\n");
         }
+        let fill = if self.is_fillable(entry) {
+            format!(
+                " Replace each `opaque` with a `gap:` in its comment by a `def`, and `formal check` \
+                 compares `{}.whole` with the code.",
+                entry.name
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "/-- A model of {code}. It calls or holds what formal knows nothing about.{more} -/\n"
+            "/-- A model of {code}. It calls or holds what formal knows nothing about.{more}{fill} -/\n"
         )
     }
+}
+
+/// The function without the count of the calls, which `formal check` compares with the code once
+/// nobody holds a part of it as unknown.
+fn counted(entry: &Definition, code: &str, has_valid: bool) -> String {
+    let name = &entry.name;
+    let count = entry.parameters.len() - 1;
+    let types: Vec<Type> = entry.parameters[..count]
+        .iter()
+        .map(|(_, ty)| ty.clone())
+        .collect();
+    let input = match types.as_slice() {
+        [] => Type::Unit,
+        [only] => only.clone(),
+        _ => Type::Tuple(types),
+    };
+    let given: Vec<String> = (0..count)
+        .map(|at| projection("input", at, count))
+        .collect();
+    let given = match given.as_slice() {
+        [] => "0".to_string(),
+        parts => format!("({}, 0)", parts.join(", ")),
+    };
+    let (result, answer) = match &entry.result {
+        Type::Tuple(parts) => {
+            let last = parts.len() - 1;
+            let kept: Vec<String> = (0..last)
+                .map(|at| projection("answer", at, last + 1))
+                .collect();
+            match &parts[..last] {
+                [only] => (only.clone(), kept[0].clone()),
+                kinds => (
+                    Type::Tuple(kinds.to_vec()),
+                    format!("({})", kept.join(", ")),
+                ),
+            }
+        }
+        _ => (Type::Unit, "()".to_string()),
+    };
+    let ty = input.lean();
+    let mut text = format!(
+        "/-- filled code: {code} -/\ndef {name}.whole (input : \
+         {}) : Option {} := ({name} {given}).map (fun answer => {answer})\n\n",
+        bare(&ty),
+        result.lean()
+    );
+    if has_valid {
+        let _ = writeln!(
+            text,
+            "def {name}.whole.valid (input : {}) : Bool := {name}.valid {given}\n",
+            bare(&ty)
+        );
+    }
+    let _ = writeln!(
+        text,
+        "def {name}.whole.inputs : List {ty} := [{}, {}]\n",
+        input.sample(0, ""),
+        input.sample(1, "")
+    );
+    text
 }
 
 pub(super) fn spec(
@@ -649,7 +733,7 @@ pub(super) fn spec(
     for definition in others {
         body += &(definition.render("", "") + "\n");
     }
-    let doc = unknown.doc(code);
+    let doc = unknown.doc(code, entry);
     if matches!(entry.result, Type::Option(_)) {
         body += &(entry.render(".run", "") + "\n");
         let _ = writeln!(
@@ -709,9 +793,12 @@ pub(super) fn spec(
         name.trim_matches(['«', '»']),
         bare(&input.lean())
     );
+    if unknown.is_fillable(entry) {
+        body += &counted(entry, code, fits.is_some());
+    }
     let body = declarations(unknown.types)
         + &shapes(&body, types)
-        + &functions(unknown.calls)
+        + &functions(unknown.calls, unknown.sources)
         + &holes(unknown.holes)
         + &body;
     let helpers = needed(&body);

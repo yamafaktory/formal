@@ -3908,3 +3908,24 @@ fn two_values_come_in_the_order_that_the_code_derives() {
     }
     assert!(strict(&format!("{head}fn f(a: N, b: N) -> bool {{ a < b }}")).is_err());
 }
+
+#[test]
+fn each_gap_names_its_code_and_the_whole_function_can_be_compared_once_it_is_filled() {
+    let source = "fn f(n: u8) -> u8 { let c = other::go(n); n / 2 }";
+    let written = open(source, "f").expect("a model");
+    for wanted in [
+        " gap: other::go -/\nopaque other_go",
+        "/-- filled code: a.rs f -/\ndef f.whole (input : Int) : Option Int := (f (input, 0)).map (fun answer => answer.1)",
+        "def f.whole.valid (input : Int) : Bool := f.valid (input, 0)",
+        "def f.whole.inputs : List Int := [0, 1]",
+    ] {
+        assert!(written.contains(wanted), "{wanted}\n{written}");
+    }
+    let outside = open("fn f(c: other::C) -> u8 { c.go() }", "f").expect("a model");
+    assert!(!outside.contains("f.whole"), "{outside}");
+    assert!(
+        !strict("fn f(n: u8) -> u8 { n / 2 }")
+            .expect("a model")
+            .contains(".whole")
+    );
+}

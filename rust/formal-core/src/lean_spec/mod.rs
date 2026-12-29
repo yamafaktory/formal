@@ -143,6 +143,7 @@ use syntax::{
     command_prefix_pattern,
     definitions,
     deriving,
+    gaps,
     identifier_pattern,
     only_namespace,
     prop_definition_pattern,
@@ -204,6 +205,9 @@ pub struct LeanSpec {
     pub properties: Vec<String>,
     /// The functions whose doc comment names the code they describe, in the spec's order.
     pub compared: Vec<Compared>,
+    /// The functions whose `code:` line formal follows only when the spec has no gap left, and
+    /// the gaps.
+    pub incomplete: Option<(Vec<Compared>, Vec<String>)>,
     /// The types the spec lists samples of, as `def <Type>.samples`, in name order.
     pub sampled: Vec<String>,
     /// The state machine the spec describes with `init` and `step`, when it has one.
@@ -353,6 +357,12 @@ impl LeanSpec {
             return Err(SpecError::NoLeanProperties(path.to_path_buf()));
         }
         let compared = compared_functions(path, text, &namespace, &defined, running)?;
+        let gaps = gaps(text);
+        let (compared, incomplete) = if gaps.is_empty() {
+            (compared, None)
+        } else {
+            (Vec::new(), Some((compared, gaps)))
+        };
         let sampled = sampled_types(&defined);
         let imported = imported_specs(path, &blank)?;
         let parts: Vec<(PathBuf, String)> = imported
@@ -393,6 +403,7 @@ impl LeanSpec {
             namespace,
             properties,
             compared,
+            incomplete,
             sampled,
             machine,
             definitions,

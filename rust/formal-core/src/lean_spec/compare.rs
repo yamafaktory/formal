@@ -584,6 +584,27 @@ impl LeanSpec {
         self.definitions.contains(&format!("{function}.valid"))
     }
 
+    /// Each function that formal does not compare yet, and the gaps of the model that stand in the
+    /// way.
+    #[must_use]
+    pub fn unfinished(&self) -> Vec<Advice> {
+        let Some((functions, gaps)) = &self.incomplete else {
+            return Vec::new();
+        };
+        functions
+            .iter()
+            .map(|compared| Advice {
+                subject: compared.function.clone(),
+                said: format!(
+                    "not compared with {}: the model is incomplete. Replace each `opaque` \
+                     with a `gap:` in its comment by a `def`: {}",
+                    compared.code,
+                    gaps.join(", ")
+                ),
+            })
+            .collect()
+    }
+
     /// Advice on the code of each compared function: why formal could not read it, each
     /// function of the same file it names that no spec function is compared with, and the
     /// fixed-width integer types it names when the spec defines no `<name>.valid` for it. A
@@ -817,6 +838,30 @@ mod tests {
                 }]
             );
         }
+    }
+
+    #[test]
+    fn a_function_of_a_model_with_a_gap_is_not_compared_until_the_gap_has_a_definition() {
+        let dir = TempDir::new().expect("a temporary directory");
+        let gap = "/-- What `x` answers.\ngap: x() -/\nopaque x : Int\n\n/-- code: ";
+        let open = SMALL.replacen("/-- code: ", gap, 1);
+        assert_ne!(open, SMALL);
+        let spec = in_directory(&dir, &open, &[]);
+        assert_eq!(spec.compared, []);
+        let unfinished = spec.unfinished();
+        assert_eq!(unfinished.len(), 1);
+        assert!(
+            unfinished[0].said.ends_with("by a `def`: x"),
+            "{unfinished:?}"
+        );
+        let filled = open.replace("opaque x : Int", "def x : Int := 1");
+        let spec = in_directory(&dir, &filled, &[]);
+        assert_eq!(spec.unfinished(), []);
+        assert_eq!(spec.compared.len(), 1);
+        let later = filled.replacen("/-- code: ", "/-- filled code: ", 1);
+        assert_eq!(in_directory(&dir, &later, &[]).compared, spec.compared);
+        let own = SMALL.replacen("/-- code: ", "opaque x : Int\n\n/-- code: ", 1);
+        assert_eq!(in_directory(&dir, &own, &[]).compared.len(), 1);
     }
 
     #[test]

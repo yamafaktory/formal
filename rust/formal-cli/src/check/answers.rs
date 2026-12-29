@@ -5,7 +5,10 @@ use std::{
     path::Path,
 };
 
-use formal_core::lean_spec::Evaluated;
+use formal_core::lean_spec::{
+    Evaluated,
+    LeanSpec,
+};
 use formal_lean::run::{
     CodeError,
     Runner,
@@ -96,6 +99,14 @@ pub(super) fn ask(
         .iter()
         .filter(|function| !function.inputs.is_empty())
         .collect();
+    let unfinished = session.lean_spec.as_ref();
+    let unfinished = unfinished.map_or_default(LeanSpec::unfinished);
+    if let Some(held) = unfinished.first() {
+        return Err(format!(
+            "`{command}` did not run, because {} is {}",
+            held.subject, held.said
+        ));
+    }
     if asked.is_empty() {
         return Err(format!(
             "no function of the spec has inputs to compare, so `{command}` did not run"
