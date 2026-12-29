@@ -98,6 +98,7 @@
 (for_expression (label)? @each.label pattern: [(identifier) "_"] @each.name value: (_) @each.value body: (_) @each.body) @each
 (for_expression (label)? @each.label pattern: (reference_pattern "&" @_seen (identifier) @each.name) value: (_) @each.value body: (_) @each.body) @each
 (range_expression . (_) @range.from . ".." @_seen . (_) @range.to .) @range
+((range_expression . (_) @range.from . "..=" @_seen . (_) @range.to .) @range (#set! last "in"))
 (break_expression . "break" . (label)? @break.label .) @break
 (break_expression . "break" . (label)? @break.label . (_) @break.value .) @break
 (continue_expression . "continue" . (label)? @continue.label .) @continue
@@ -115,6 +116,8 @@
 (index_expression . (_) @slice.value . (range_expression . (_) @slice.from . ".." @_seen .) .) @slice
 (index_expression . (_) @slice.value . (range_expression . ".." @_seen . (_) @slice.to .) .) @slice
 (index_expression . (_) @slice.value . (range_expression . ".." @_seen .) .) @slice
+((index_expression . (_) @slice.value . (range_expression . (_) @slice.from "..=" @_seen . (_) @slice.to .) .) @slice (#set! last "in"))
+((index_expression . (_) @slice.value . (assignment_expression left: (range_expression . ".." @_seen .) @_seen "=" @_seen right: (_) @slice.to) @_seen .) @slice (#set! last "in"))
 ((index_expression . (call_expression function: (field_expression value: (_) @item.value field: (field_identifier) @_view) arguments: (arguments . "(" . ")" .) @_seen) . (_) @item.at) @item (#any-of? @_view "as_mut" "as_mut_slice"))
 (index_expression . (_) @item.value . (_) @item.at .) @item
 ((identifier) @none (#eq? @none "None"))
@@ -236,6 +239,7 @@
 (call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) type_arguments: (type_arguments) @call.given) arguments: (_) @call.arguments) @call
 (range_expression . (_) @range.from . ".." @_seen .) @range
 (range_expression . ".." @_seen . (_) @range.to .) @range
+((assignment_expression left: (range_expression . ".." @_seen .) @_seen "=" @_seen right: (_) @range.to) @range (#set! last "in"))
 (scoped_identifier path: (_) @case.type name: (identifier) @case.name) @case
 (const_block body: (_) @group.value) @group
 (or_pattern . "|" @_seen . (_) @group.value .) @group

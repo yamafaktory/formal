@@ -207,7 +207,7 @@ impl<'t> Translator<'_, 't> {
         }
         let low = ends[0].take().unwrap_or_else(|| "0".to_string());
         let high = if let Some(high) = ends[1].take() {
-            high
+            Self::ended(form, high)
         } else {
             let length = self.length(node, &whole)?;
             self.held(length).text

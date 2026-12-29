@@ -535,7 +535,6 @@ fn a_text_that_formal_cannot_read_exactly_is_refused() {
             "enumerate = 3\ndef f(s: str) -> int:\n    for i, c in enumerate(s):\n        return i\n    return 0\n",
         ),
         ("a.py", "def f(s: str, n: int) -> str:\n    return s * n\n"),
-        ("a.rs", "fn f(s: &str) -> &str { &s[1..=2] }"),
         ("a.rs", "fn f(s: &str) -> usize { c\"ab\".count_bytes() }"),
         (
             "a.rs",
@@ -6750,4 +6749,62 @@ fn a_constant_of_a_type_parameter_is_the_one_of_its_type() {
     let model = open(outside, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("(other_Fl_LOW outside')"), "{model}");
     assert!(!model.contains("with the code at"), "{model}");
+}
+
+#[test]
+fn a_range_can_hold_its_end() {
+    for (source, held) in [
+        (
+            "fn f(s: &str) -> &str { &s[1..=2] }",
+            "(Lang.cutText s 1 (2 + 1))",
+        ),
+        (
+            "fn f(v: &[u8], i: usize) -> &[u8] { &v[..=i] }",
+            "(Lang.cut v 0 (i + 1))",
+        ),
+        (
+            "fn f(n: u32) -> u32 { let mut t = 0; for i in 1..=n { t += i; } t }",
+            "in (Lang.range 1 (n + 1)) do",
+        ),
+        (
+            "fn f(n: u8) -> Vec<u8> { (0..=n).rev().collect() }",
+            "(Lang.range 0 (n + 1))",
+        ),
+        (
+            "fn f(v: &mut [u8], i: usize) { v[..=i].reverse(); }",
+            "(Lang.putBack v 0 ",
+        ),
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    let kept = "fn f(n: u8) -> bool { let r = 1..=n; other::go(r.clone()); r.contains(&3) }";
+    let model = open(kept, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("with the code at"), "{model}");
+}
+
+#[test]
+fn an_index_has_the_width_of_an_index() {
+    for source in [
+        "fn f(v: &[u8]) -> u8 { let mut t = 0; for i in 0..3 { t ^= v[i * 2]; } t }",
+        "fn f(v: &[u8]) -> Vec<u8> { (0..3).map(|i| v[i * 2]).collect() }",
+        "fn f(v: &mut [u8]) { let mut i = 0; while i < 3 { v[i] = 1; i += 1; } }",
+        "fn f(v: &[u8]) -> usize { let i = 1; v[i + 1..].len() }",
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("(i32 "), "{source}\n{model}");
+        assert!(model.contains("(usize ("), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn an_unknown_index_that_can_be_a_range_gives_no_item() {
+    for body in ["v[r].len()", "(&v[r]).len()", "{ let s = &v[r]; s.len() }"] {
+        let source = format!("fn f(v: &[u8]) -> usize {{ let r = other::r(); {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("Lang.item"), "{source}\n{model}");
+    }
+    let item = "fn f(v: &[u8]) -> u8 { let r = other::r(); let k = v[r]; k + 1 }";
+    let model = open(item, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(Lang.item v r)"), "{model}");
 }

@@ -43,6 +43,47 @@ impl<'t> Translator<'_, 't> {
         Ok(held)
     }
 
+    /// An index is a number. When the language has one type for each index, it has that type.
+    pub(super) fn indexes(&mut self, node: Node<'t>, at: &Value) -> Outcome<()> {
+        if !self.checked() {
+            return self.integer(node, at);
+        }
+        let open = matches!(self.types.head(&at.ty), Type::Open(_));
+        if open && !self.types.is_number(&at.ty) && !Self::has_size(node) {
+            return Err(refusal(
+                node,
+                "formal cannot tell whether this index is a range",
+            ));
+        }
+        self.same(node, &at.ty, &Type::Int("usize"))
+    }
+
+    /// Whether the code needs the size of the value of `node`, which a slice does not have.
+    fn has_size(node: Node<'t>) -> bool {
+        let Some(above) = node.parent() else {
+            return false;
+        };
+        match above.kind() {
+            "let_declaration"
+            | "arguments"
+            | "return_expression"
+            | "type_cast_expression"
+            | "assignment_expression"
+            | "compound_assignment_expr"
+            | "field_initializer"
+            | "array_expression"
+            | "tuple_expression"
+            | "unary_expression" => true,
+            "binary_expression" => {
+                let mark = above.child_by_field_name("operator");
+                mark.is_some_and(|mark| {
+                    !matches!(mark.kind(), "==" | "!=" | "<" | "<=" | ">" | ">=")
+                })
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn index(&self, list: &str, at: &str) -> String {
         if self.language.setting("index") == Some("end") {
             format!("(if {at} < 0 then {at} + Int.ofNat (List.length {list}) else {at})")
@@ -336,9 +377,12 @@ impl<'t> Translator<'_, 't> {
                     && self.is_kept(node)
                     && let (Some(from), Some(to)) = (form.part("from"), form.part("to"))
                 {
+                    if form.setting("last") == Some("in") {
+                        return Err(self.unknown(node));
+                    }
                     return self.kept_range(node, from, to);
                 }
-                let (text, ty) = self.range(node, form.part("from"), part("to")?)?;
+                let (text, ty) = self.range(node, form, form.part("from"), part("to")?)?;
                 Ok(Value {
                     text,
                     ty: Type::List(Box::new(ty)),
@@ -489,7 +533,7 @@ impl<'t> Translator<'_, 't> {
                     Type::Text(Units::Characters) => {}
                     _ => self.same(node, &values[0].ty, &Type::List(Box::new(item.clone())))?,
                 }
-                self.integer(node, &values[1])?;
+                self.indexes(node, &values[1])?;
                 let (list, at) = (&values[0].text, &values[1].text);
                 let at = self.index(list, at);
                 let found = format!("(Lang.item {list} {at})");

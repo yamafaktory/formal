@@ -343,7 +343,7 @@ impl<'t> Translator<'_, 't> {
         }
         let low = form.part("from").and_then(|_| values.next());
         let high = match values.next() {
-            Some(high) => high.text,
+            Some(high) => Self::ended(form, high.text),
             None => self.length(range, &whole)?.text,
         };
         let low = low.map_or_else(|| "0".to_string(), |low| low.text);
@@ -353,6 +353,14 @@ impl<'t> Translator<'_, 't> {
             text: format!("(Lang.{helper} {} {low} {high})", whole.text),
             ty: Type::Option(Box::new(whole.ty)),
         })
+    }
+
+    /// The end of a slice, past its last item.
+    pub(super) fn ended(form: &Form<'t>, high: String) -> String {
+        if form.setting("last") == Some("in") {
+            return format!("({high} + 1)");
+        }
+        high
     }
 
     pub(super) fn slice(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
@@ -365,7 +373,7 @@ impl<'t> Translator<'_, 't> {
         let low = form.part("from").and_then(|_| values.next());
         let high = form.part("to").and_then(|_| values.next());
         for end in [&low, &high].into_iter().flatten() {
-            self.integer(node, end)?;
+            self.indexes(node, end)?;
         }
         let head = self.types.head(&whole.ty);
         let list = matches!(head, Type::List(_));
@@ -380,7 +388,7 @@ impl<'t> Translator<'_, 't> {
         }
         let low = low.map_or_else(|| "0".to_string(), |low| low.text);
         let high = match high {
-            Some(high) => high.text,
+            Some(high) => Self::ended(form, high.text),
             None => self.length(node, &whole)?.text,
         };
         let text = &whole.text;

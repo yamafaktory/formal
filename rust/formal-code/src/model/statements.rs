@@ -632,7 +632,7 @@ impl<'s, 't> Translator<'s, 't> {
             _ if let Some(walked) = &walked => (walked.places.clone(), walked.ty.clone()),
             (from, Some(to), _) => {
                 self.steady(node, name, to, body)?;
-                self.range(node, from, to)?
+                self.range(node, form, from, to)?
             }
             (_, _, Some(value)) => {
                 let value = self.syntax.plain(value);
@@ -640,7 +640,7 @@ impl<'s, 't> Translator<'s, 't> {
                     Some(range) if range.kind == "range" => {
                         self.builtin(value, range)?;
                         let to = range.part("to").ok_or_else(|| self.unknown(value))?;
-                        self.range(value, range.part("from"), to)?
+                        self.range(value, range, range.part("from"), to)?
                     }
                     _ => {
                         let list = match self.lent_items(value)? {
@@ -796,6 +796,7 @@ impl<'s, 't> Translator<'s, 't> {
     pub(super) fn range(
         &mut self,
         node: Node<'t>,
+        form: &Form<'t>,
         from: Option<Node<'t>>,
         to: Node<'t>,
     ) -> Outcome<(String, Type)> {
@@ -811,7 +812,8 @@ impl<'s, 't> Translator<'s, 't> {
         let high = self.value(to)?;
         let low = self.keep(low, at);
         self.same(node, &low.ty, &high.ty)?;
-        Ok((format!("(Lang.range {} {})", low.text, high.text), low.ty))
+        let high = Self::ended(form, high.text);
+        Ok((format!("(Lang.range {} {high})", low.text), low.ty))
     }
 
     /// The value before the lines from `at` on, when one of them can change a variable.

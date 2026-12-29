@@ -205,7 +205,7 @@ impl<'t> Translator<'_, 't> {
         let list = Type::List(Box::new(item.clone()));
         self.same(node, &place.value.ty, &list)?;
         let at = self.value(at)?;
-        self.integer(node, &at)?;
+        self.indexes(node, &at)?;
         let text = self.index(&place.value.text, &at.text);
         let at = self.held(Value { text, ty: at.ty });
         let found = format!("(Lang.item {} {})", place.value.text, at.text);
