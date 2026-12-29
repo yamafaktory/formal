@@ -103,7 +103,9 @@ of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219)
 
 **formal** refuses the function, or holds the part as unknown:
 
-- Inline assembly, procedural macros, and a macro that the files at hand do not define.
+- Inline assembly, procedural macros, and a macro that the files at hand do not define. Outside a loop, such a macro is a gap that can
+  return from the function and can change each name it receives. The model assumes that it changes no name that it does not receive, and
+  that a name it declares again keeps its type.
 - Threads, `spawn`, `select!`, and a future that nothing awaits. Write a state machine for these: `docs/machines.md`.
 - The content of a `Cell`, a `RefCell` or a lock.
 - A function where a value with a `drop` of its own goes away.

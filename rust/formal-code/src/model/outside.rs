@@ -18,6 +18,7 @@ use super::{
         FLOATS,
         NUMBER,
     },
+    blanks::without_marks,
     patterns::Found,
     shared::{
         Writers,
@@ -546,7 +547,7 @@ impl<'t> Translator<'_, 't> {
         let name = node.child_by_field_name("macro");
         let name = name.map_or("", |name| self.syntax.text(name));
         let last = name.rsplit("::").next().unwrap_or(name);
-        let text = without_literals(self.syntax, node);
+        let text = without_marks(last, &without_literals(self.syntax, node));
         let leaves = ["?", "return", "break", "continue", "&mut", "_mut(", "await"];
         let Some((_, gives)) = MACROS
             .iter()

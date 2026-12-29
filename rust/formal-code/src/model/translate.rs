@@ -703,7 +703,7 @@ const CLASSES: [&str; 14] = [
 
 fn namespace(name: &str) -> String {
     let mut text = String::new();
-    for word in name.split(['_', '.']) {
+    for word in name.split(|letter: char| !letter.is_alphanumeric() && letter != '\'') {
         let mut letters = word.chars();
         text.extend(letters.next().map(|first| first.to_ascii_uppercase()));
         text.push_str(letters.as_str());

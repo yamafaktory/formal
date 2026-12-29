@@ -52,6 +52,8 @@ const SAFE: [&str; 24] = [
     "warn",
 ];
 
+const TRACES: [&str; 5] = ["debug", "error", "info", "trace", "warn"];
+
 const WRITES: [&str; 5] = ["join", "select", "try_join", "write", "writeln"];
 
 pub(super) fn is_known(name: &str) -> bool {
@@ -78,7 +80,7 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
             let name = node.child_by_field_name("macro");
             let name = name.map_or("", |name| syntax.text(name));
             let name = name.rsplit("::").next().unwrap_or(name);
-            let text = without_literals(syntax, node);
+            let text = without_marks(name, &without_literals(syntax, node));
             if WRITES.contains(&name) {
                 let leaves = ["?", "return", "break", "continue"];
                 return leaves.iter().any(|word| text.contains(word));
@@ -91,6 +93,57 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
     let mut cursor = node.walk();
     node.named_children(&mut cursor)
         .any(|child| exits(syntax, child, inside))
+}
+
+/// Whether `node` is a macro of another crate, which can return from the function around it. In a
+/// loop it could also end the loop, and in a closure or an `async` block it could end that.
+fn is_leaving_macro(node: Node<'_>) -> bool {
+    if node.kind() != "macro_invocation" {
+        return false;
+    }
+    let mut around = std::iter::successors(node.parent(), Node::parent);
+    let end = around.find(|held| {
+        matches!(
+            held.kind(),
+            "function_item"
+                | "closure_expression"
+                | "async_block"
+                | "loop_expression"
+                | "while_expression"
+                | "for_expression"
+        )
+    });
+    end.is_some_and(|end| end.kind() == "function_item")
+}
+
+/// The names that the macro `node` receives and that the code after it uses. A macro that stands as
+/// a statement can declare such a name again.
+fn redeclared<'t>(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> Vec<&'t str> {
+    let words = |text: &'t str| {
+        let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        words.filter(|word| !word.is_empty())
+    };
+    let whole = syntax.text(function);
+    let after: HashSet<&str> = words(&whole[node.end_byte() - function.start_byte()..]).collect();
+    words(syntax.text(node))
+        .filter(|word| after.contains(word))
+        .collect()
+}
+
+/// The code of a macro of `tracing`, where `?name` and `%name` say how to print a value.
+pub(super) fn without_marks(name: &str, text: &str) -> String {
+    if !TRACES.contains(&name) {
+        return text.to_string();
+    }
+    let mut before = ' ';
+    let kept = text.chars().filter(|letter| {
+        let mark = matches!(letter, '?' | '%') && matches!(before, '(' | ',' | '=');
+        if !letter.is_whitespace() {
+            before = *letter;
+        }
+        !mark
+    });
+    kept.collect()
 }
 
 impl<'t> Translator<'_, 't> {
@@ -172,18 +225,17 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
-        if exits(self.syntax, node, false) {
+        let leaving = is_leaving_macro(node);
+        if !leaving && exits(self.syntax, node, false) {
             return Ok(None);
         }
         let mut around = std::iter::successors(Some(node), Node::parent);
         let Some(function) = around.find(|node| node.kind() == "function_item") else {
             return Ok(None);
         };
-        let holders = Writers::of(self.syntax, function);
-        let Some(mut changed) = holders.changed(self.syntax, node, &self.frame.lent) else {
+        let Some(changed) = self.changed_by(node, function, leaving && !wanted) else {
             return Ok(None);
         };
-        changed.extend(self.referring(node, function));
         if wanted && !changed.is_empty() && !Writers::is_read(self.syntax, node, function) {
             return Ok(None);
         }
@@ -241,6 +293,9 @@ impl<'t> Translator<'_, 't> {
         let mut parts = vec![answer.clone()];
         parts.extend(names.iter().map(|_| self.types.open()));
         parts.extend(writes.iter().map(|(_, value)| value.ty.clone()));
+        if leaving {
+            parts.push(Type::Option(Box::new(self.frame.result.clone())));
+        }
         let count = parts.len();
         let types = parts.clone();
         let gives = match parts.as_slice() {
@@ -261,12 +316,40 @@ impl<'t> Translator<'_, 't> {
             };
             self.introduce(name, &value);
         }
-        let text = if count > 1 {
-            projection(&found.text, 0, count)
-        } else {
-            found.text
+        if leaving {
+            let early = projection(&found.text, count - 1, count);
+            self.left_with(node, &early)?;
+        }
+        let text = match count {
+            1 => found.text,
+            _ => projection(&found.text, 0, count),
         };
         Ok(Some(Value { text, ty: answer }))
+    }
+
+    fn changed_by(
+        &self,
+        node: Node<'t>,
+        function: Node<'t>,
+        declares: bool,
+    ) -> Option<Vec<&'t str>> {
+        let holders = Writers::of(self.syntax, function);
+        let mut changed = holders.changed(self.syntax, node, &self.frame.lent)?;
+        changed.extend(self.referring(node, function));
+        if declares {
+            changed.extend(redeclared(self.syntax, node, function));
+        }
+        Some(changed)
+    }
+
+    /// Returns from the function with the value that `early` holds, when it holds one.
+    fn left_with(&mut self, node: Node<'t>, early: &str) -> Outcome<()> {
+        let left = self.fresh();
+        self.line(format!("if let some {left} := {early} then"));
+        self.frame.depth += 1;
+        self.answer(node, &left)?;
+        self.frame.depth -= 1;
+        Ok(())
     }
 
     fn declared_mutable(&self, names: impl Iterator<Item = &'t str>, why: &Refusal) -> Outcome<()> {

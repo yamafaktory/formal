@@ -2667,7 +2667,7 @@ fn a_function_given_to_outside_code_shows_all_that_it_reads() {
 
 #[test]
 fn a_helper_that_formal_cannot_translate_is_one_that_it_knows_nothing_about() {
-    let odd = "hidden!();";
+    let odd = "for _ in 0..3 { hidden!(); }";
     let cases = [
         (
             format!("fn g(x: u8) -> u8 {{ {odd} x }}\nfn f(x: u8) -> u8 {{ g(x) }}"),
@@ -3008,6 +3008,10 @@ fn a_parameter_of_an_outside_type_a_constant_parameter_and_a_returned_function_a
             "async fn f(n: u8) -> u8 { let mut k = n; tokio::select! { x = other::a(n) => { k = x; }, _ = other::b() => {} } k }",
             "k := v'1.2",
         ),
+        (
+            "async fn f(n: u8) -> u8 { tokio::select! { x = other::a(n) => { return x; }, _ = other::b() => {} } n }",
+            "if let some v'2 := v'1.2.2 then\n    return (v'2, outside')",
+        ),
     ];
     for (source, held) in cases {
         assert!(strict(source).is_err(), "{source}");
@@ -3018,7 +3022,6 @@ fn a_parameter_of_an_outside_type_a_constant_parameter_and_a_returned_function_a
     let refused = [
         "fn f(n: u8) -> u8 { let mut k = n; let mut g = move |x: u8| other::go(&mut k, x); g(3); k }",
         "async fn f(n: u8) -> u8 { let mut k = n; loop { tokio::select! { x = other::a(n) => { k = x; break; }, _ = other::b() => {} } } k }",
-        "async fn f(n: u8) -> u8 { tokio::select! { x = other::a(n) => { return x; }, _ = other::b() => {} } n }",
     ];
     for source in refused {
         if let Ok(model) = open(source, "f") {
@@ -3938,11 +3941,11 @@ fn a_function_that_formal_refuses_becomes_one_gap_when_its_types_can_be_read() {
         let why = model_in(file, source, "f", None).expect_err("a refusal");
         gap_in(file, source, "f", None, &why)
     };
-    let written =
-        gap("fn f(v: &mut Vec<u8>, n: u8) -> bool { mine!(v, n); n > 3 }").expect("a spec");
+    let written = gap("fn f(v: &mut Vec<u8>, n: u8) -> bool { for _ in 0..n { mine!(v); } n > 3 }")
+        .expect("a spec");
     for wanted in [
-        "formal could not translate it: line 1, formal cannot translate `mine!(v, n)`",
-        "gap: fn f(v: &mut Vec<u8>, n: u8) -> bool { mine!(v, n); n > 3 } -/\nopaque f.any ",
+        "formal could not translate it: line 1, formal cannot translate `mine!(v)`",
+        "gap: fn f(v: &mut Vec<u8>, n: u8) -> bool { for _ in 0..n { mine!(v); } n > 3 } -/\nopaque f.any ",
         "/-- filled code: a.rs f -/\ndef f.whole (input : (List Int) × Int) : Option (Bool × (List Int))",
         "def f.whole.inputs : ",
     ] {
@@ -4006,9 +4009,54 @@ fn functions_of_one_name_get_names_that_tell_them_apart() {
     let array = open(source, "[u8;2].T.g").expect("a model");
     assert!(array.contains("self : List Int := input"), "{array}");
     assert!(array.contains("code: a.rs [u8;2].T.g -/"), "{array}");
+    assert!(array.contains("namespace U82TG\n"), "{array}");
     let text = open(source, "&str.T.g").expect("a model");
     assert!(
         text.contains("some 1") || text.contains("return 1"),
         "{text}"
     );
+}
+
+#[test]
+fn a_macro_of_another_crate_can_return_and_can_change_what_it_receives() {
+    let early = "if let some v'2 := ";
+    let cases = [
+        (
+            "fn f(n: u8) -> u8 { let k: u8 = other::go!(n); k / 2 }",
+            vec![early, "return (v'2, outside')", "let k : Int := v'1.1"],
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut k = n / 2; other::go!(k); k }",
+            vec![early, "k := v'1.2.1"],
+        ),
+        (
+            "fn f(n: u8) -> u8 { let m = n / 2; if n > 9 { other::go!(m); } m }",
+            vec![early, "let mut m : Int", "m := v'1.2.1"],
+        ),
+        (
+            "fn f(n: &mut u8) -> u8 { let k: u8 = other::go!(n); k / 2 }",
+            vec![early, "return (v'2, n, outside')", "n := v'1.2.1"],
+        ),
+    ];
+    for (source, held) in cases {
+        assert!(strict(source).is_err(), "{source}");
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for wanted in held {
+            assert!(model.contains(wanted), "{wanted}\n{model}");
+        }
+    }
+    let printed = open(
+        "fn f(n: u8) -> u8 { tracing::info!(?n, \"x\"); n / 2 }",
+        "f",
+    );
+    let printed = printed.expect("a model");
+    assert!(!printed.contains(early), "{printed}");
+    for source in [
+        "fn f(n: u8) -> u8 { let mut s = 0; for i in 0..n { other::go!(i); s += 1; } s }",
+        "fn f(n: u8) -> u8 { loop { other::go!(n); } }",
+    ] {
+        if let Ok(model) = open(source, "f") {
+            panic!("{source}\n{model}");
+        }
+    }
 }
