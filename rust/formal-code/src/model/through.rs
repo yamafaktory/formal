@@ -54,6 +54,8 @@ pub(super) struct Walked<'t> {
     list: Place<'t>,
     item: Type,
     numbered: bool,
+    /// The type of the items of another list that come with those of this one.
+    beside: Option<Type>,
 }
 
 impl<'t> Translator<'_, 't> {
@@ -433,13 +435,21 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         };
         let mut value = self.syntax.plain(value);
+        let mut steps = Vec::new();
+        while let Some((name, inner)) = self.call_named(value, &["rev", "skip", "take", "zip"]) {
+            steps.push((name, value));
+            value = self.syntax.plain(inner);
+        }
+        if form.part("index").is_some() && !steps.is_empty() {
+            return Ok(None);
+        }
         let numbered = self.call_named(value, &["enumerate"]);
         if let Some((_, inner)) = numbered {
             value = self.syntax.plain(inner);
         }
         let list_kind = self.syntax.form(value).map(|form| form.kind);
         let list = match self.syntax.form(value) {
-            Some(form) if form.kind == "lent" => form.part("value"),
+            Some(form) if form.kind == "lent" && steps.is_empty() => form.part("value"),
             _ => self
                 .call_named(value, &["iter_mut"])
                 .map(|(_, receiver)| receiver),
@@ -465,13 +475,52 @@ impl<'t> Translator<'_, 't> {
         } else {
             (*item).clone()
         };
+        let places = format!("(Lang.range 0 (Int.ofNat (List.length {})))", whole.text);
+        let (places, beside) = self.places_left(&steps, places)?;
+        let ty = match &beside {
+            Some(other) => Type::Tuple(vec![ty, other.clone()]),
+            None => ty,
+        };
         Ok(Some(Walked {
-            places: format!("(Lang.range 0 (Int.ofNat (List.length {})))", whole.text),
+            places,
+            beside,
             ty,
             list: place,
             item: *item,
             numbered: numbered.is_some() || form.part("index").is_some(),
         }))
+    }
+
+    /// The places of a list that `steps` leave, from the last step to the first. A list that the
+    /// last step puts beside it gives the type of its items.
+    fn places_left(
+        &mut self,
+        steps: &[(&str, Node<'t>)],
+        mut places: String,
+    ) -> Outcome<(String, Option<Type>)> {
+        for (at, (name, call)) in steps.iter().enumerate().rev() {
+            if *name == "rev" {
+                places = format!("(List.reverse {places})");
+                continue;
+            }
+            let argument = self.argument(*call).ok_or_else(|| self.unknown(*call))?;
+            if *name == "zip" {
+                if at > 0 || self.can_write(argument) || self.points(argument) {
+                    return Err(self.unknown(*call));
+                }
+                let list = self.value(argument)?;
+                let list = self.outside_items(argument, list)?;
+                let list = self.unrolled(list);
+                let Type::List(item) = self.types.head(&list.ty) else {
+                    return Err(self.unknown(argument));
+                };
+                return Ok((format!("(List.zip {places} {})", list.text), Some(*item)));
+            }
+            let count = self.value(argument)?;
+            self.same(argument, &count.ty, &Type::Int("usize"))?;
+            places = format!("(Lang.{name} {places} {})", count.text);
+        }
+        Ok((places, None))
     }
 
     pub(super) fn item_walked(
@@ -482,24 +531,45 @@ impl<'t> Translator<'_, 't> {
     ) -> Outcome<String> {
         let mut place = self.renewed(node, walked.list)?;
         let item = walked.item;
+        let pair = at;
+        let at = &match &walked.beside {
+            Some(_) => format!("{pair}.1"),
+            None => pair.to_string(),
+        };
         let held = self.bind(
             &format!("(Lang.item {} {at})", place.value.text),
             item.clone(),
         );
         place.path.push(Step::Item {
-            at: at.to_string(),
+            at: at.clone(),
             held: held.text.clone(),
         });
         let mut whole = held.text.clone();
+        let place_type = if walked.numbered {
+            Type::Tuple(vec![Type::Int("usize"), item.clone()])
+        } else {
+            item.clone()
+        };
         if walked.numbered {
-            let pair = Value {
+            let numbered = Value {
                 text: format!("({at}, {whole})"),
-                ty: Type::Tuple(vec![Type::Int("usize"), item]),
+                ty: place_type.clone(),
             };
-            whole = self.named(&pair).text;
+            whole = self.named(&numbered).text;
             place.value.text = projection(&whole, 1, 2);
         } else {
             place.value.text.clone_from(&whole);
+        }
+        if let Some(other) = walked.beside {
+            let ty = Type::Tuple(vec![place_type.clone(), other]);
+            let text = format!("({whole}, {pair}.2)");
+            whole = self.named(&Value { text, ty }).text;
+            let own = projection(&whole, 0, 2);
+            place.value.text = if walked.numbered {
+                projection(&own, 1, 2)
+            } else {
+                own
+            };
         }
         place.value.ty = held.ty;
         self.refer(node, place)?;

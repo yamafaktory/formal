@@ -296,6 +296,44 @@ fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
         })
 }
 
+/// A call of `for_each` on the items of a list that the code can change, written as a loop.
+fn for_items(node: Node<'_>, source: &str) -> Option<String> {
+    let text = |node: Node<'_>| &source[node.byte_range()];
+    let above = node.parent()?;
+    let alone = above.kind() == "expression_statement"
+        || above.kind() == "block" && node.next_named_sibling().is_none();
+    if node.kind() != "call_expression" || !alone {
+        return None;
+    }
+    let function = node.child_by_field_name("function")?;
+    let list = function.child_by_field_name("value")?;
+    let name = function.child_by_field_name("field")?;
+    let given = node.child_by_field_name("arguments")?;
+    let closure = given
+        .named_child(0)
+        .filter(|_| given.named_child_count() == 1)?;
+    let changes = text(list).contains(".iter_mut()") && text(name) == "for_each";
+    if !changes || closure.kind() != "closure_expression" || text(closure).starts_with("move") {
+        return None;
+    }
+    let parameters = closure.child_by_field_name("parameters")?;
+    let pattern = parameters.named_child(0)?;
+    let body = closure.child_by_field_name("body")?;
+    let leaves = text(body).contains("return") || text(body).contains('?');
+    let plain = parameters.named_child_count() == 1 && pattern.kind() != "parameter";
+    if leaves || !plain || source.contains("fn for_each") {
+        return None;
+    }
+    let body = match body.kind() {
+        "block" => text(body).to_string(),
+        _ => format!("{{ {}; }}", text(body)),
+    };
+    let written = format!("for {} in {} {body}", text(pattern), text(list));
+    let lines = |text: &str| text.matches('\n').count();
+    let more = lines(text(node)).saturating_sub(lines(&written));
+    Some(format!("{written}{}", "\n".repeat(more)))
+}
+
 /// The names that the pattern `node` makes mutable, with the place of the word that does it. There
 /// are none when the pattern also borrows.
 fn mixed<'s>(node: Node<'_>, source: &'s str, found: &mut Vec<(usize, usize, &'s str)>) -> bool {
@@ -553,6 +591,7 @@ fn expanded(
         .or_else(|| with_paths(node, source))
         .or_else(|| named_first(node, source))
         .or_else(|| unmixed(node, source))
+        .or_else(|| for_items(node, source))
         .or_else(|| spent(node, source))
     {
         let (start, end) = (node.start_byte(), node.end_byte());

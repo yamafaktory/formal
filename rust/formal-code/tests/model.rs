@@ -1000,7 +1000,6 @@ fn a_change_that_the_caller_sees_is_given_back() {
         "fn f(p: &mut P, k: &mut P) { let mut n = &mut p.x; *n = 1; n = &mut k.x; *n = 2; }",
         "fn f(p: &mut P, c: bool) { let n = if c { &mut p.x } else { &mut p.l[0] }; *n = 1; }",
         "fn f(v: Vec<(i64, i64)>) -> i64 { let mut v = v; if let Some((a, _)) = v.last_mut() { *a = 1; } v[0].0 }",
-        "fn f(v: Vec<i64>) -> i64 { let mut v = v; for (a, b) in v.iter_mut().zip([1, 2]) { *a = b; } v[0] }",
         "fn f(n: &mut i64, c: bool) { let mut m = if c { n } else { n }; *m = 1; }",
         "fn f(p: &mut P) { set(id(&mut p.x)); }\nfn id(n: &mut i64) -> &mut i64 { n }",
     ]
@@ -5388,4 +5387,29 @@ fn a_closure_with_a_name_that_calls_outside_code_runs_where_the_code_calls_it() 
     let wide = "fn f(n: u8) -> u64 { let c = |e: u8| -> u64 { other::close(e); 200 }; c(n) * 2 }";
     let model = open(wide, "f").unwrap();
     assert!(model.contains("(u64 (200 * 2))"), "{model}");
+}
+
+#[test]
+fn a_loop_changes_the_items_that_its_steps_leave() {
+    for source in [
+        "fn f(v: &mut [u8], s: &[u8]) { for (a, b) in v.iter_mut().zip(s) { *a = *b; } }",
+        "fn f(v: Vec<i64>) -> i64 { let mut v = v; for (a, b) in v.iter_mut().zip([1, 2]) { *a = b; } v[0] }",
+        "fn f(v: &mut [u8], s: &[u8]) { v.iter_mut().zip(s.iter()).for_each(|(a, b)| *a = *b); }",
+        "fn f(v: &mut [u8]) { v.iter_mut().for_each(|a| *a /= 2) }",
+        "fn f(v: &mut [u8]) { for a in v.iter_mut().rev() { *a = 1; } }",
+        "fn f(v: &mut [u8], n: usize) { for a in v.iter_mut().skip(1).take(n) { *a = 1; } }",
+        "fn f(v: &mut [u8]) { for ((i, a), b) in v.iter_mut().enumerate().zip([3u8, 4]) { if i > 0 { *a = b; } } }",
+        "fn f(v: &mut [u8]) { for (i, a) in v.iter_mut().enumerate().skip(1) { *a = i as u8; } }",
+    ] {
+        strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    for source in [
+        "fn f(v: &mut [u8]) { for (i, a) in v.iter_mut().rev().enumerate() { *a = i as u8; } }",
+        "fn f(v: &mut [u8]) { for (i, a) in v.iter_mut().skip(1).enumerate() { *a = i as u8; } }",
+        "fn f(v: &mut [u8]) { for (i, (a, b)) in v.iter_mut().zip([3u8, 4]).enumerate() { *a = b + i as u8; } }",
+        "fn f(v: &mut [u8], s: &mut [u8]) { for (a, b) in v.iter_mut().zip(s.iter_mut()) { *a = 1; *b = 2; } }",
+        "fn f(v: &mut [u8], mut s: std::slice::Iter<u8>) -> usize { for (a, b) in v.iter_mut().zip(&mut s) { *a = *b; } s.count() }",
+    ] {
+        assert!(strict(source).is_err(), "{source}");
+    }
 }
