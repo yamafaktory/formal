@@ -283,9 +283,27 @@ impl Type {
         }
     }
 
+    pub(super) fn can_link(&self, changes: usize) -> bool {
+        if changes == 0 {
+            return false;
+        }
+        let parts = match self {
+            Self::Tuple(parts) => parts.as_slice(),
+            only => std::slice::from_ref(only),
+        };
+        let (answers, own) = parts.split_at(parts.len() - changes);
+        let among = own.len() > 1 && own.iter().any(Self::is_linked);
+        among || answers.iter().any(Self::is_linked)
+    }
+
     pub(super) fn is_linked(&self) -> bool {
         match self {
-            Self::Int(_) | Self::Bool | Self::Char | Self::Text(_) | Self::Unit => false,
+            Self::Int(_)
+            | Self::Bool
+            | Self::Char
+            | Self::Text(_)
+            | Self::Unit
+            | Self::Itself(_) => false,
             Self::Option(inner)
             | Self::List(inner)
             | Self::Array(inner, _)
@@ -294,6 +312,12 @@ impl Type {
             Self::Result(a, b) | Self::Map(a, b, _) => a.is_linked() || b.is_linked(),
             Self::Tuple(parts) => parts.iter().any(Self::is_linked),
             Self::Outside(name) => !name.ends_with("Error"),
+            Self::Shape(shape) => {
+                let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                !shape.hidden.is_empty()
+                    || shape.arguments.iter().any(Self::is_linked)
+                    || fields.any(|(_, ty)| ty.is_linked())
+            }
             _ => true,
         }
     }

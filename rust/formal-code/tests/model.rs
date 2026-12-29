@@ -2792,3 +2792,62 @@ fn a_part_that_formal_cannot_translate_gets_what_it_reads_and_changes_what_it_ca
         }
     }
 }
+
+#[test]
+fn an_unknown_answer_can_refer_to_a_changed_value_only_when_nothing_runs_after_it() {
+    let types = "struct S { n: u8 }\nstruct H<'a> { v: &'a mut Vec<u8>, n: u8 }\n";
+    let told = "Its answer can refer to a value that it changes";
+    let cases = [
+        ("fn f(s: &mut S) -> u8 { hidden(s); s.n }", false),
+        (
+            "fn f(s: &mut S, t: &mut S) -> u8 { hidden(s, t); s.n }",
+            false,
+        ),
+        ("fn f(s: &mut S) -> other::Guard { hidden(s) }", true),
+        (
+            "fn f(s: &mut S, n: u8) -> other::Guard { if n > 3 { hidden(s) } else { other::plain() } }",
+            true,
+        ),
+        (
+            "fn f(w: &mut other::Scope, k: &mut u8) -> bool { w.add(k) }",
+            true,
+        ),
+    ];
+    for (source, keeps) in cases {
+        let source = format!("{types}{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(overwrites(&model), "{source}\n{model}");
+        assert_eq!(model.contains(told), keeps, "{source}\n{model}");
+    }
+    let refused = [
+        "fn f(w: &mut other::Scope, k: &mut u8) { w.add(k); w.run(); }",
+        "fn g(s: &mut S) -> other::Guard { hidden(s) }\nfn f(s: &mut S) -> u8 { let x: other::Guard = g(s); x.set(3); s.n }",
+        "fn f(s: &mut S, n: u8) -> other::Guard { if n > 3 { return f(s, n - 1); } hidden(s) }",
+        "fn f(s: &mut S) -> other::Guard { let x: other::Guard = hidden(s); s.n = 3; x }",
+        "fn f(p: &mut H, q: &mut S) -> u8 { hidden(p, q); p.n }",
+    ];
+    for source in refused {
+        let source = format!("{types}{source}");
+        if let Ok(model) = open(&source, "f") {
+            panic!("{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_bound_that_ends_or_starts_with_a_lifetime_leaves_the_rest_of_the_file_readable() {
+    let bounds = [
+        "impl Fn() -> u8 + Send + 'static",
+        "impl Fn() -> u8 + 'static + Send",
+        "impl Fn() -> u8 + 'a + Send + 'a",
+        "Box<dyn Fn() -> u8 + 'a>",
+    ];
+    for bound in bounds {
+        let source = format!(
+            "struct S {{ n: u8 }}\nimpl S {{ fn g<'a>(&'a self) -> {bound} {{ hidden() }} \
+             fn f(&self) -> u8 {{ self.n }} }}"
+        );
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("return self.n"), "{source}\n{model}");
+    }
+}

@@ -542,11 +542,35 @@ fn bare(ty: &str) -> &str {
         .unwrap_or(ty)
 }
 
+pub(super) struct Unknown<'a> {
+    pub(super) types: &'a [(String, String)],
+    pub(super) calls: &'a [Foreign],
+    pub(super) holes: &'a [Hole],
+    pub(super) keeps: bool,
+}
+
+impl Unknown<'_> {
+    fn doc(&self, code: &str) -> String {
+        if self.types.is_empty() && self.calls.is_empty() && self.holes.is_empty() {
+            return format!("/-- code: {code} -/\n");
+        }
+        let more = if self.keeps {
+            " Its answer can refer to a value that it changes, and the model gives that value as it \
+             is when the function returns."
+        } else {
+            ""
+        };
+        format!(
+            "/-- A model of {code}. It calls or holds what formal knows nothing about.{more} -/\n"
+        )
+    }
+}
+
 pub(super) fn spec(
     namespace: &str,
     code: &str,
     (tables, definitions): (&[Table], &[Definition]),
-    (outer, foreigners, unknown): (&[(String, String)], &[Foreign], &[Hole]),
+    unknown: &Unknown<'_>,
     types: &[(String, Type)],
     numbers: &[i128],
     texts: &[String],
@@ -559,11 +583,7 @@ pub(super) fn spec(
     for definition in others {
         body += &(definition.render("", "") + "\n");
     }
-    let doc = if outer.is_empty() && foreigners.is_empty() && unknown.is_empty() {
-        format!("/-- code: {code} -/\n")
-    } else {
-        format!("/-- A model of {code}. It calls or holds what formal knows nothing about. -/\n")
-    };
+    let doc = unknown.doc(code);
     if matches!(entry.result, Type::Option(_)) {
         body += &(entry.render(".run", "") + "\n");
         let _ = writeln!(
@@ -623,10 +643,10 @@ pub(super) fn spec(
         name.trim_matches(['«', '»']),
         bare(&input.lean())
     );
-    let body = declarations(outer)
+    let body = declarations(unknown.types)
         + &shapes(&body, types)
-        + &functions(foreigners)
-        + &holes(unknown)
+        + &functions(unknown.calls)
+        + &holes(unknown.holes)
         + &body;
     let helpers = needed(&body);
     let lemmas = if body.contains("\npartial_fixpoint\n") {

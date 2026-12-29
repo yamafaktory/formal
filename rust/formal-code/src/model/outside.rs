@@ -132,7 +132,7 @@ pub(super) struct Call<'t> {
     takes: Vec<Type>,
     gives: Type,
     stops: bool,
-    changes: bool,
+    changes: usize,
 }
 
 #[derive(Clone, PartialEq)]
@@ -648,7 +648,7 @@ impl<'t> Translator<'_, 't> {
             takes: values.iter().map(|value| value.ty.clone()).collect(),
             gives: gives.clone(),
             stops,
-            changes: false,
+            changes: 0,
         });
         let texts: Vec<String> = values
             .iter()
@@ -678,7 +678,7 @@ impl<'t> Translator<'_, 't> {
         whole: String,
         values: &[Value],
         gives: Type,
-        changes: bool,
+        changes: usize,
     ) -> Outcome<Value> {
         let at = self.answers.len();
         let answer = self.asked(node, whole, values, Some(gives), true)?;
@@ -1033,6 +1033,69 @@ impl<'t> Translator<'_, 't> {
         self.reach.open.then(|| self.foreign_type(whole))
     }
 
+    pub(super) fn fill_type(&mut self, ty: &Type, name: &str) {
+        if !self.reach.open {
+            return;
+        }
+        let mut left = Vec::new();
+        self.types.unknowns(ty, &mut left);
+        left.retain(|ty| !self.types.is_number(ty));
+        for (at, part) in left.iter().enumerate() {
+            let held = self.foreign_type(&format!("{name}{WITH}the unknown type {at}"));
+            self.types.unify(part, &held);
+        }
+    }
+
+    fn is_final(&self, node: Node<'t>) -> bool {
+        let [_] = self.calling.as_slice() else {
+            return false;
+        };
+        let mut below = node;
+        while let Some(above) = below.parent() {
+            let mut cursor = above.walk();
+            let is_last = above.named_children(&mut cursor).last() == Some(below);
+            match above.kind() {
+                "return_expression" | "function_item" => return !self.calls_itself(above),
+                "expression_statement" if !self.syntax.text(above).ends_with(';') => {}
+                "block" | "if_expression" | "match_arm" if is_last => {}
+                "if_expression" if above.child_by_field_name("consequence") == Some(below) => {}
+                "else_clause" | "match_block" | "parenthesized_expression" | "unsafe_block" => {}
+                "match_expression" if above.child_by_field_name("body") == Some(below) => {}
+                _ => return false,
+            }
+            below = above;
+        }
+        false
+    }
+
+    fn calls_itself(&self, node: Node<'t>) -> bool {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let Some(function) = around.find(|node| node.kind() == "function_item") else {
+            return true;
+        };
+        let Some(name) = function.child_by_field_name("name") else {
+            return true;
+        };
+        let plain = |letter: char| !letter.is_alphanumeric() && letter != '_';
+        let words = self.syntax.text(function).split(plain);
+        words.filter(|word| *word == self.syntax.text(name)).count() > 1
+    }
+
+    fn blame_around(&mut self, node: Node<'t>, why: &Refusal) {
+        let mut above = node.parent();
+        while let Some(held) = above {
+            let known = self.reach.blanks.borrow().contains_key(&held.id());
+            if held.kind() == "function_item" {
+                return;
+            }
+            if !known && (held.kind().contains("expression") || held.kind() == "let_declaration") {
+                self.blamed = Some((held.id(), why.clone()));
+                return;
+            }
+            above = held.parent();
+        }
+    }
+
     pub(super) fn settle_answers(&mut self, from: usize) -> Outcome<()> {
         for at in from..self.answers.len() {
             let gives = self.answers[at].gives.clone();
@@ -1045,10 +1108,13 @@ impl<'t> Translator<'_, 't> {
                 self.types.unify(part, &ty);
             }
             if !self.is_settled(&gives) {
-                return Err(refusal(
-                    self.answers[at].node,
+                let node = self.answers[at].node;
+                let why = refusal(
+                    node,
                     "formal cannot tell the type of the answer of code outside the file",
-                ));
+                );
+                self.blame_around(node, &why);
+                return Err(why);
             }
         }
         Ok(())
@@ -1066,12 +1132,15 @@ impl<'t> Translator<'_, 't> {
                     .ok_or_else(|| refusal(call.node, "formal cannot tell the type of each value"))
             };
             let gives = settled(&call.gives)?;
-            if call.changes && gives.is_linked() {
-                self.reach.hopeless.borrow_mut().insert(call.node.id());
-                return Err(refusal(
+            let linked = gives.can_link(call.changes);
+            self.keeps |= linked;
+            if linked && !self.is_final(call.node) {
+                let why = refusal(
                     call.node,
                     "code that formal cannot translate can keep a reference to what it changes",
-                ));
+                );
+                self.blame_around(call.node, &why);
+                return Err(why);
             }
             let mut found = Foreign {
                 whole: call.whole,

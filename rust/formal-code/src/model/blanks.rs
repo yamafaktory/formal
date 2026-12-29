@@ -52,6 +52,7 @@ const SAFE: [&str; 24] = [
 fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
     let mut inside = looped;
     match node.kind() {
+        "closure_expression" | "async_block" => return false,
         "return_expression" | "try_expression" | "yield_expression" => return true,
         "break_expression" | "continue_expression" => {
             let mut cursor = node.walk();
@@ -93,8 +94,10 @@ impl<'t> Translator<'_, 't> {
         why: &Refusal,
         wanted: bool,
     ) -> Outcome<Option<Value>> {
+        let known = self.reach.size();
         let found = self.stands_in(node, why, wanted);
-        if let Ok(None) = found {
+        let stuck = found.is_err() && self.reach.size() == known;
+        if stuck || matches!(found, Ok(None)) {
             self.reach.hopeless.borrow_mut().insert(node.id());
             return Err(why.clone());
         }
@@ -183,7 +186,7 @@ impl<'t> Translator<'_, 't> {
             "{name} line {row}{WITH}the code at {row}:{column}: {}",
             why.what
         );
-        let found = self.asked_with(node, whole, &reads, gives, !writes.is_empty())?;
+        let found = self.asked_with(node, whole, &reads, gives, writes.len())?;
         for (at, (_, value)) in writes.iter().enumerate() {
             let part = projection(&found.text, at + 1 + names.len(), count);
             self.line(format!("{} := {part}", value.text));

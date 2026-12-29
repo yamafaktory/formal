@@ -458,10 +458,17 @@ impl<'t> Translator<'_, 't> {
         if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == "Self") {
             return Ok(Some(ty.clone()));
         }
-        match self.owner_type(node)? {
-            None => self.chosen_self(node),
-            owner => Ok(owner),
+        let found = match self.owner_type(node) {
+            Ok(None) => self.chosen_self(node),
+            owner => owner,
+        };
+        if !self.reach.open || matches!(found, Ok(Some(_))) {
+            return found;
         }
+        let Some(owner) = self.owner(node) else {
+            return found;
+        };
+        Ok(self.stands_outside(self.syntax.text(owner)))
     }
 
     fn settled_type(&self, node: Node<'t>, what: &str, ty: &Type) -> Outcome<Type> {
@@ -471,11 +478,12 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn settled_types(
-        &self,
+        &mut self,
         node: Node<'t>,
         parameters: &[(&'t str, Type)],
     ) -> Outcome<Vec<(String, Type)>> {
         let settled = parameters.iter().map(|(name, ty)| {
+            self.fill_type(ty, name);
             let ty = self.settled_type(node, &format!("the parameter `{name}`"), ty)?;
             Ok((escaped(name), ty))
         });

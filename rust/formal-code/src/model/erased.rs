@@ -324,6 +324,10 @@ fn gather(node: Node<'_>, language: &Language, source: &str, found: &mut Vec<(us
         if empty(*child, language) && child.is_named() {
             let next = children.get(at + 1).filter(|next| next.kind() == ",");
             found.extend(next.map(|next| (next.start_byte(), next.end_byte())));
+            let after = children.get(at + 1).filter(|next| next.kind() == "+");
+            let before = at.checked_sub(1).and_then(|at| children.get(at));
+            let plus = after.or(before.filter(|held| held.kind() == "+"));
+            found.extend(plus.map(|plus| (plus.start_byte(), plus.end_byte())));
         }
     }
 }

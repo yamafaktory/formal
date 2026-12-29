@@ -444,6 +444,7 @@ impl<'t> Translator<'_, 't> {
     fn settled_copy(&mut self, copy: &Copy<'t>) -> Outcome<Instance<'t>> {
         let mut generics = Vec::new();
         for (name, ty) in &copy.generics {
+            self.fill_type(ty, name);
             let ty = self.types.kept(ty, self.integer).ok_or_else(|| {
                 refusal(
                     copy.node,
