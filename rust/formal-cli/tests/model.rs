@@ -153,6 +153,9 @@ mod reached;
 #[path = "../../../tests/fixtures/model/readings/code.rs"]
 mod readings;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/redefined/code.rs"]
+mod redefined;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/searches/code.rs"]
 mod searches;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1227,6 +1230,32 @@ fn pathed_run(function: &str, x: &Value) -> Option<Run> {
     Some(Box::new(move || json!(own(n))))
 }
 
+fn redefined_run(function: &str, x: &Value) -> Option<Run> {
+    let own: fn(u8, u8) -> u8 = match function {
+        "lower" => redefined::lower,
+        "higher" => redefined::higher,
+        "added_to" => redefined::added_to,
+        "own_sum" => redefined::own_sum,
+        "flipped" => redefined::flipped,
+        "negated" => redefined::negated,
+        "defaulted" => redefined::defaulted,
+        "default_inside" => redefined::default_inside,
+        "taken_out" => redefined::taken_out,
+        "indexed" => redefined::indexed,
+        "dereferenced" => redefined::dereferenced,
+        "alike" => redefined::alike,
+        "generic_sums" => redefined::generic_sums,
+        "three_products" => redefined::three_products,
+        "read_back" => redefined::read_back,
+        "against_a_byte" => redefined::against_a_byte,
+        "compared_with" => redefined::compared_with,
+        "asked_for" => redefined::asked_for,
+        _ => return None,
+    };
+    let (a, b) = (fitted(&x[0]), fitted(&x[1]));
+    Some(Box::new(move || json!(own(a, b))))
+}
+
 fn snaked_run(function: &str, x: &Value) -> Option<Run> {
     Some(match function {
         "snaked" => {
@@ -1677,7 +1706,8 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 34] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 35] = [
+    redefined_run,
     pathed_run,
     awaited_run,
     called_run,
@@ -2074,6 +2104,6 @@ folders!(
     again, basics, bits, bounds, broad, changes, closures, errors, awaited, called, expanded,
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
-    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, patterns, phrases,
-    pointers, printed, readings, structures, text, traits, wide
+    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, redefined, patterns,
+    phrases, pointers, printed, readings, structures, text, traits, wide
 );

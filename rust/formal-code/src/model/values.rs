@@ -217,6 +217,13 @@ impl<'t> Translator<'_, 't> {
             "part" => {
                 let at = self.syntax.text(part("at")?).parse::<usize>();
                 let value = self.value(part("value")?)?;
+                let name = at
+                    .as_ref()
+                    .map_or_else(|_| String::new(), |at| format!("x{at}"));
+                let value = match self.types.head(&value.ty) {
+                    Type::Shape(_) => self.promoted(node, value, &name)?,
+                    _ => value,
+                };
                 match (self.types.head(&value.ty), at) {
                     (Type::Shape(_), Ok(at)) => self.at(node, &value, at),
                     (Type::Tuple(parts), Ok(at)) if at < parts.len() => Ok(Value {
@@ -274,6 +281,9 @@ impl<'t> Translator<'_, 't> {
             }
             "not" => {
                 let value = self.value(part("value")?)?;
+                if let Some(value) = self.own_sign(node, form.kind, &value)? {
+                    return Ok(value);
+                }
                 if self.language.setting("flip") == Some(form.kind)
                     && self.types.head(&value.ty) != Type::Bool
                 {
@@ -303,6 +313,9 @@ impl<'t> Translator<'_, 't> {
                     return Ok(value);
                 }
                 let values = self.values(&[left, right])?;
+                if let Some(value) = self.own_operator(node, form, &values)? {
+                    return Ok(value);
+                }
                 if values
                     .iter()
                     .all(|value| self.answered(&value.ty).is_some())
@@ -347,6 +360,9 @@ impl<'t> Translator<'_, 't> {
             "slice" => self.slice(node, form),
             "item" => {
                 let values = self.values(&[part("value")?, part("at")?])?;
+                if let Some(value) = self.own_index(node, &values)? {
+                    return Ok(value);
+                }
                 if let Some(cut) = self.cut_by(node, &values[0], &values[1])? {
                     return Ok(self.bind(&cut.text, cut.ty));
                 }
@@ -658,6 +674,9 @@ impl<'t> Translator<'_, 't> {
     fn negate(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let inner = form.part("value").ok_or_else(|| self.unknown(node))?;
         let value = self.value(inner)?;
+        if let Some(value) = self.own_sign(node, form.kind, &value)? {
+            return Ok(value);
+        }
         self.integer(node, &value)?;
         let raw = format!("(-{})", value.text);
         let literal = self

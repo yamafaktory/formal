@@ -203,6 +203,10 @@ impl<'t> Translator<'_, 't> {
         let value = self.value(receiver)?;
         self.same(node, &value.ty, &Type::Text(Units::Characters))?;
         let ty = self.ty(ty)?;
+        if let Some(function) = self.reads_text(&ty) {
+            let done = self.translated(node, "from_str", function, None)?;
+            return self.run(node, &done, &[], vec![value], &[], 0);
+        }
         let Type::Int(name) = self.types.head(&ty) else {
             return Err(self.unknown(node));
         };

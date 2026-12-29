@@ -244,7 +244,11 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn own_trait_in(&self, from: &Module, bounds: &str) -> Option<String> {
         let free = &self.syntax.language.free_bounds;
         let held = self.bounds(bounds);
-        let mut held = held.into_iter().filter(|bound| !free.contains(bound));
+        let is_free = |bound: &str| {
+            let name = bound.split('<').next().unwrap_or(bound);
+            free.iter().any(|held| held == name)
+        };
+        let mut held = held.into_iter().filter(|bound| !is_free(bound));
         let only = held.next().filter(|_| held.next().is_none())?;
         let found = self.syntax.items(&["unlike"], from, &only);
         let [found] = found.as_slice() else {
@@ -260,7 +264,9 @@ impl<'t> Translator<'_, 't> {
     fn is_free(&self, bounds: &str) -> bool {
         let free = &self.syntax.language.free_bounds;
         self.bounds(bounds).iter().all(|bound| {
-            free.contains(bound)
+            let bound = bound.split('<').next().unwrap_or(bound);
+            let name = bound.rsplit("ops::").next().unwrap_or(bound);
+            free.iter().any(|held| held == name)
                 && self.look(&["unlike"], bound).is_empty()
                 && !self.syntax.foreign(&self.from, bound)
         })

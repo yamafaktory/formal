@@ -376,9 +376,7 @@ impl<'t> Translator<'_, 't> {
         instance: Option<&Instance<'t>>,
     ) -> String {
         let mut plain = self.whole(node, name).replace('.', "_");
-        if name == "from"
-            && let Some(taken) = self.taken_by_from(node)
-        {
+        if let Some(taken) = self.apart(node, name) {
             plain = format!("{plain}'{taken}");
         }
         match instance {

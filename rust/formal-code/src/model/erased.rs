@@ -181,6 +181,34 @@ fn unbracketed(node: Node<'_>, source: &str) -> Option<String> {
     }
 }
 
+const PASSED: [&str; 7] = [
+    "AsRef::as_ref",
+    "Clone::clone",
+    "Default::default",
+    "Into::into",
+    "IntoIterator::into_iter",
+    "ToOwned::to_owned",
+    "ToString::to_string",
+];
+
+/// A function of a trait of the library that is given by its path, written as a closure.
+fn closed(node: Node<'_>, source: &str) -> Option<String> {
+    let path = &source[node.byte_range()];
+    let given = node.kind() == "scoped_identifier"
+        && PASSED.contains(&path)
+        && node
+            .parent()
+            .is_some_and(|above| above.kind() == "arguments");
+    let (held, name) = path.split_once("::").filter(|_| given)?;
+    if source.contains(&format!("trait {held}")) {
+        return None;
+    }
+    Some(match held {
+        "Default" => format!("|| {path}()"),
+        _ => format!("|formal_held| formal_held.{name}()"),
+    })
+}
+
 fn open_range(call: Node<'_>) -> Option<(usize, usize)> {
     if call.kind() != "call_expression" {
         return None;
@@ -231,6 +259,7 @@ fn expanded(
         return;
     }
     if let Some(text) = unbracketed(node, source)
+        .or_else(|| closed(node, source))
         .or_else(|| awaited_block(node, source))
         .or_else(|| unpinned(node, source))
     {

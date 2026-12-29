@@ -67,7 +67,7 @@ impl<'t> Translator<'_, 't> {
             self.fixed(&value)
         } else {
             let held = self.read(first)?;
-            self.blank(node, &held.ty)?
+            self.default_now(node, &held.ty)?
         };
         let old = self.read(first)?;
         let old = self.fixed(&old);
@@ -300,17 +300,9 @@ impl<'t> Translator<'_, 't> {
                 format!("({})", parts?.join(", "))
             }
             Type::Shape(shape) if shape.record && shape.hidden.is_empty() => {
-                let [own] = self.syntax.named("record", &shape.name)[..] else {
-                    return None;
-                };
-                let derived = self.syntax.beside(own).any(|held| {
-                    let mut words = self
-                        .syntax
-                        .text(held)
-                        .split(|letter: char| !letter.is_alphanumeric());
-                    words.any(|word| word == "derive") && words.any(|word| word == "Default")
-                });
-                if !derived || !self.owned(Some(&shape.name), "default").is_empty() {
+                if !self.derives_default(&shape.name)
+                    || !self.owned(Some(&shape.name), "default").is_empty()
+                {
                     return None;
                 }
                 let fields: Option<Vec<String>> = shape
@@ -321,6 +313,64 @@ impl<'t> Translator<'_, 't> {
                 format!("⟨{}⟩", fields?.join(", "))
             }
             _ => return None,
+        })
+    }
+
+    /// The default value of `ty`, through the functions that the code writes for it.
+    fn default_now(&mut self, node: Node<'t>, ty: &Type) -> Outcome<Value> {
+        if self.blank_text(ty).is_some() {
+            return self.blank(node, ty);
+        }
+        match self.types.head(ty) {
+            Type::Tuple(parts) => {
+                let mut texts = Vec::new();
+                for part in &parts {
+                    texts.push(self.default_now(node, part)?.text);
+                }
+                return Ok(Value {
+                    text: format!("({})", texts.join(", ")),
+                    ty: ty.clone(),
+                });
+            }
+            Type::Shape(shape) if shape.hidden.is_empty() => {
+                let own = self.owned(Some(&shape.name), "default");
+                if let [function] = own.as_slice()
+                    && self.trait_of(*function).as_deref() == Some("Default")
+                {
+                    let done = self.copied_for(node, "default", *function, &[], Vec::new())?;
+                    let value = self.run(node, &done, &[], Vec::new(), &[], 0)?;
+                    self.same(node, &value.ty, ty)?;
+                    return Ok(value);
+                }
+                let settled = self.types.settled(ty, self.integer).is_some();
+                let derived = own.is_empty() && self.derives_default(&shape.name);
+                if settled && derived && shape.record {
+                    let mut texts = Vec::new();
+                    for (_, ty) in shape.fields() {
+                        texts.push(match self.blank_text(ty) {
+                            Some(text) => text,
+                            None => self.default_now(node, ty)?.text,
+                        });
+                    }
+                    return Ok(Value {
+                        text: format!("(⟨{}⟩ : {})", texts.join(", "), self.lean_type(ty)),
+                        ty: ty.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        self.blank(node, ty)
+    }
+
+    fn derives_default(&self, name: &str) -> bool {
+        let [own] = self.syntax.named("record", name)[..] else {
+            return false;
+        };
+        self.syntax.beside(own).any(|held| {
+            let text = self.syntax.text(held);
+            let mut words = text.split(|letter: char| !letter.is_alphanumeric());
+            words.any(|word| word == "derive") && words.any(|word| word == "Default")
         })
     }
 
@@ -339,8 +389,11 @@ impl<'t> Translator<'_, 't> {
             if self.declares(from) {
                 return Ok(None);
             }
-            let open = self.types.open();
-            return self.blank(node, &open).map(Some);
+            let syntax = self.syntax;
+            let form = syntax.form(node);
+            let aim = form.map_or(Ok(None), |form| self.aim(node, form))?;
+            let ty = aim.unwrap_or_else(|| self.types.open());
+            return self.default_now(node, &ty).map(Some);
         }
         let held = self.generics.iter().find(|(name, _)| *name == from);
         let held = held.map(|(_, ty)| ty.clone());
@@ -352,6 +405,6 @@ impl<'t> Translator<'_, 't> {
         if !self.owned(own.as_deref(), name).is_empty() {
             return Ok(None);
         }
-        self.blank(node, &owner).map(Some)
+        self.default_now(node, &owner).map(Some)
     }
 }

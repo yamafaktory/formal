@@ -851,7 +851,7 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    fn alike(&self, wanted: &Type, held: &Type) -> bool {
+    pub(super) fn alike(&self, wanted: &Type, held: &Type) -> bool {
         match (wanted, self.types.head(held)) {
             (Type::Open(_), _)
             | (_, Type::Open(_))

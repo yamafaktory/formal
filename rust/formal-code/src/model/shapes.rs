@@ -592,8 +592,14 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn promoted(&mut self, node: Node<'t>, value: Value, name: &str) -> Outcome<Value> {
-        if self.language.setting("embedded") != Some("promoted") || self.holds(&value.ty, name) {
+        if self.holds(&value.ty, name) {
             return Ok(value);
+        }
+        if self.language.setting("embedded") != Some("promoted") {
+            return match self.dereferenced(node, &value)? {
+                Some(inner) => self.promoted(node, inner, name),
+                None => Ok(value),
+            };
         }
         let mut level = vec![(Vec::new(), value.ty.clone())];
         while !level.is_empty() {
@@ -1014,7 +1020,8 @@ impl<'t> Translator<'_, 't> {
             }
             None => return Err(self.unknown(node)),
         };
-        let mut tests: Vec<String> = test.into_iter().collect();
+        let only = shape.variants.len() == 1;
+        let mut tests: Vec<String> = test.into_iter().filter(|_| !only).collect();
         let mut items: Vec<Node<'t>> = form.all("item").collect();
         let open = items.last().is_some_and(|last| {
             self.syntax

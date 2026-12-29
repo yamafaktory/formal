@@ -1207,3 +1207,75 @@ function = "built"
 [[case]]
 file = "pathed/code.rs"
 function = "done"
+
+[[case]]
+file = "redefined/code.rs"
+function = "lower"
+
+[[case]]
+file = "redefined/code.rs"
+function = "higher"
+
+[[case]]
+file = "redefined/code.rs"
+function = "added_to"
+
+[[case]]
+file = "redefined/code.rs"
+function = "own_sum"
+
+[[case]]
+file = "redefined/code.rs"
+function = "flipped"
+
+[[case]]
+file = "redefined/code.rs"
+function = "negated"
+
+[[case]]
+file = "redefined/code.rs"
+function = "defaulted"
+
+[[case]]
+file = "redefined/code.rs"
+function = "default_inside"
+
+[[case]]
+file = "redefined/code.rs"
+function = "taken_out"
+
+[[case]]
+file = "redefined/code.rs"
+function = "indexed"
+
+[[case]]
+file = "redefined/code.rs"
+function = "dereferenced"
+
+[[case]]
+file = "redefined/code.rs"
+function = "alike"
+
+[[case]]
+file = "redefined/code.rs"
+function = "read_back"
+
+[[case]]
+file = "redefined/code.rs"
+function = "against_a_byte"
+
+[[case]]
+file = "redefined/code.rs"
+function = "compared_with"
+
+[[case]]
+file = "redefined/code.rs"
+function = "asked_for"
+
+[[case]]
+file = "redefined/code.rs"
+function = "generic_sums"
+
+[[case]]
+file = "redefined/code.rs"
+function = "three_products"

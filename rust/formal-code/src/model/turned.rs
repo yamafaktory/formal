@@ -33,32 +33,37 @@ impl<'t> Translator<'_, 't> {
             })
     }
 
-    pub(super) fn taken_by_from(&self, function: Node<'t>) -> Option<String> {
-        if !self.is_from(function) {
-            return None;
-        }
-        let owner = self.owner(function).map(|owner| self.syntax.text(owner));
-        let functions = self.syntax.named("function", "from");
-        let mut alike = functions.iter().filter(|held| {
-            self.is_from(**held) && self.owner(**held).map(|owner| self.syntax.text(owner)) == owner
+    fn trait_text(&self, function: Node<'t>) -> Option<(&'t str, &'t str)> {
+        let around = self.around(function);
+        let form = around.and_then(|held| self.syntax.form(held))?;
+        let held = self.syntax.text(form.part("trait")?);
+        let (name, given) = held.split_once('<').unwrap_or((held, ""));
+        let name = name.trim();
+        Some((name.rsplit("::").next().unwrap_or(name), given))
+    }
+
+    /// What tells `function` from the other ones that the same trait gives the same type.
+    pub(super) fn apart(&self, function: Node<'t>, name: &str) -> Option<String> {
+        let (held, given) = self.trait_text(function)?;
+        let owner = |function| self.owner(function).map(|owner| self.syntax.text(owner));
+        let functions = self.syntax.named("function", name);
+        let mut alike = functions.iter().filter(|other| {
+            let other = **other;
+            let same = self
+                .trait_text(other)
+                .is_some_and(|(other, _)| other == held);
+            same && owner(other) == owner(function)
         });
         alike.nth(1)?;
-        let form = self
-            .around(function)
-            .and_then(|held| self.syntax.form(held))?;
-        let held = self.syntax.text(form.part("trait")?);
-        let (_, held) = held.split_once('<')?;
-        let held = held.trim_end_matches('>').chars();
-        Some(
-            held.map(|letter| {
-                if letter.is_ascii_alphanumeric() {
-                    letter
-                } else {
-                    '_'
-                }
-            })
-            .collect(),
-        )
+        let given = given.trim_end_matches('>');
+        let plain = |letter: char| {
+            if letter.is_ascii_alphanumeric() {
+                letter
+            } else {
+                '_'
+            }
+        };
+        Some(given.chars().map(plain).collect()).filter(|given: &String| !given.is_empty())
     }
 
     pub(super) fn turning(&mut self, from: &Type, to: &Type) -> Option<Node<'t>> {

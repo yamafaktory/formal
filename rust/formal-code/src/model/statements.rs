@@ -117,6 +117,7 @@ impl<'s, 't> Translator<'s, 't> {
             "assign" => self.assign(node, form).map(|()| None),
             "update" => match self.own_method(node)? {
                 Some(value) => Ok(wanted.then_some(value)),
+                None if self.own_update(node, form)? => Ok(None),
                 None => self.update(node, form).map(|()| None),
             },
             "discard" => {

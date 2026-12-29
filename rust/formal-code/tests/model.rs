@@ -1586,7 +1586,7 @@ fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
         ),
         (
             "struct S { n: i64 }\nimpl PartialOrd for S { fn partial_cmp(&self, o: &S) -> Option<i64> { None } }\nfn f(a: S, b: S) -> bool { a < b }",
-            "cannot translate",
+            "cannot match the types",
         ),
         (
             "struct S { n: i64 }\nimpl S { const N: i64 = 3; }\nfn f(n: i64) -> i64 { n + N }",
@@ -1640,10 +1640,6 @@ fn a_generic_function_is_copied_for_the_types_of_each_call() {
             "the type `T` of this call",
         ),
         (
-            "fn g<T: std::ops::Not>(x: T) -> T { x }\nfn f(n: u8) -> u8 { g(n) }",
-            "only when its bound",
-        ),
-        (
             "#[derive(Clone)]\nstruct S { n: u8 }\nimpl S { fn clone(&self) -> S { S { n: 0 } } }\nfn g<T: Clone>(x: T) -> T { x.clone() }\nfn f(n: u8) -> u8 { g(S { n }).n }",
             "a function `clone` of its own",
         ),
@@ -1672,6 +1668,10 @@ fn a_generic_function_is_copied_for_the_types_of_each_call() {
         (
             "#[derive(Default)]\nstruct P<V> { v: V }\nfn f(n: u8) -> u64 { let p = P::<u8>::default(); (p.v + 250 + n) as u64 }",
             "← (u8 (",
+        ),
+        (
+            "fn g<T: std::ops::Not<Output = T>>(x: T) -> T { !x }\nfn f(n: u8) -> u8 { g(n) }",
+            "def g'1 (input : Int)",
         ),
         (
             "fn f<T: Ord>(x: T, y: T) -> bool { x > y }",
@@ -2002,10 +2002,6 @@ fn a_value_taken_out_of_its_place_leaves_the_right_one() {
         ),
         (
             "use std::mem;\nenum E { A, B }\nfn f(n: u8) -> u8 { let mut e = E::B; mem::take(&mut e); n }",
-            "default value",
-        ),
-        (
-            "use std::mem;\nstruct S { n: u8 }\nimpl Default for S { fn default() -> S { S { n: 7 } } }\nfn f(n: u8) -> u8 { let mut s = S { n }; mem::take(&mut s); s.n }",
             "default value",
         ),
         (
@@ -3375,4 +3371,49 @@ fn a_call_through_a_trait_runs_the_function_of_the_trait() {
             "{model}"
         );
     }
+}
+
+#[test]
+fn an_operator_of_the_code_is_a_call_of_its_function() {
+    let own = "use std::cmp::Ordering;\nuse std::ops::*;\n#[derive(Clone, Copy)]\nstruct K(u8);\nimpl PartialEq for K { fn eq(&self, o: &K) -> bool { self.0 / 2 == o.0 / 2 } }\nimpl PartialOrd for K { fn partial_cmp(&self, o: &K) -> Option<Ordering> { o.0.partial_cmp(&self.0) } }\nimpl Sub for K { type Output = K; fn sub(self, o: K) -> K { K(o.0) } }\nimpl SubAssign for K { fn sub_assign(&mut self, o: K) { self.0 = o.0; } }\nimpl Neg for K { type Output = K; fn neg(self) -> K { K(1) } }\n";
+    let cases = [
+        ("fn f(a: K, b: K) -> bool { a == b }", "K_eq (a, b)"),
+        ("fn f(a: K, b: K) -> bool { a != b }", "K_eq (a, b)"),
+        (
+            "fn f(a: K, b: K) -> bool { a <= b }",
+            "K_partial_cmp (a, b)",
+        ),
+        ("fn f(a: K, b: K) -> K { a - b }", "K_sub (a, b)"),
+        (
+            "fn f(mut a: K, b: K) -> K { a -= b; a }",
+            "K_sub_assign (a, b)",
+        ),
+        ("fn f(a: K) -> K { -a }", "K_neg (a)"),
+    ];
+    for (function, held) in cases {
+        let source = format!("{own}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{model}");
+    }
+}
+
+#[test]
+fn an_operator_with_two_functions_that_could_run_is_refused() {
+    let sources = [
+        "struct K(u8);\nimpl std::ops::Add<&K> for K { type Output = K; fn add(self, o: &K) -> K { K(1) } }\nimpl std::ops::Add<K> for K { type Output = K; fn add(self, o: K) -> K { K(2) } }\nfn f(a: K, b: K) -> K { a + b }",
+        "struct K(u8);\nimpl PartialEq for K { fn eq(&self, o: &K) -> bool { true } fn ne(&self, o: &K) -> bool { true } }\nfn f(a: K, b: K) -> bool { a != b }",
+        "struct K(u8);\nimpl PartialEq for K { fn eq(&self, o: &K) -> bool { true } }\nimpl PartialOrd for K { fn partial_cmp(&self, o: &K) -> Option<std::cmp::Ordering> { None } fn lt(&self, o: &K) -> bool { true } }\nfn f(a: K, b: K) -> bool { a < b }",
+    ];
+    for source in sources {
+        assert!(strict(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_value_taken_out_leaves_the_default_that_the_code_writes() {
+    let source = "use std::mem;\nstruct S { n: u8 }\nimpl Default for S { fn default() -> S { S { n: 7 } } }\nfn f(n: u8) -> u8 { let mut s = S { n }; mem::take(&mut s); s.n }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("return ({ n := 7 } : S)"), "{model}");
+    assert!(model.contains("let v'1 ← S_default ()"), "{model}");
+    assert!(model.contains("s := v'1"), "{model}");
 }
