@@ -141,7 +141,7 @@ impl<'t> Translator<'_, 't> {
             fixed: Vec::new(),
             leaves: false,
             free: false,
-            loose: Vec::new(),
+            loose: None,
             passes: self.passes(node),
         });
         let at = self.answers.len() - 1;

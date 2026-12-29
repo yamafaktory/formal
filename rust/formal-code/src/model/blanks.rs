@@ -375,7 +375,7 @@ impl<'t> Translator<'_, 't> {
         let raw = lends_raw(self.syntax.text(node));
         if can_write
             && (raw || wanted && !Writers::is_read(self.syntax, node, function))
-            && !self.is_loose(&loose, why)?
+            && !self.is_loose(loose.as_deref(), why)?
         {
             return Ok(None);
         }
@@ -391,7 +391,7 @@ impl<'t> Translator<'_, 't> {
             };
             if !changed.is_empty()
                 && !Writers::only_read(self.syntax, pattern, function)
-                && !self.is_loose(&loose, why)?
+                && !self.is_loose(loose.as_deref(), why)?
             {
                 return Ok(None);
             }

@@ -165,8 +165,7 @@ impl<'t> Translator<'_, 't> {
             if lent.iter().any(|(_, place)| place.name == *name) {
                 continue;
             }
-            let ty = self.variable(node, name)?.ty;
-            if !matches!(self.types.head(&ty), Type::Outside(_)) {
+            if !self.shows_no_change(function, name) {
                 return Err(why.clone());
             }
             keeper |= !fixed.contains(name);
@@ -183,13 +182,13 @@ impl<'t> Translator<'_, 't> {
             && !self.is_thrown_away(node)
             && !self.is_counted(node)
             && !Writers::is_read(self.syntax, node, function)
-            && !self.is_loose(&loose, why)?
+            && !self.is_loose(loose.as_deref(), why)?
         {
             return Err(why.clone());
         }
         let raw = lends_raw(self.syntax.text(node));
         keeper &= standard.is_none();
-        if (keeper || raw) && !self.is_loose(&loose, why)? {
+        if (keeper || raw) && !self.is_loose(loose.as_deref(), why)? {
             return Err(why.clone());
         }
         if keeper || raw {

@@ -11,6 +11,7 @@ use super::{
         Writers,
         is_label,
         mentioned,
+        mutable,
     },
     syntax::Syntax,
     translate::{
@@ -19,6 +20,7 @@ use super::{
         Value,
         refusal,
     },
+    types::Type,
 };
 
 /// One variable of a function, and the call after which other code can change it.
@@ -75,8 +77,8 @@ struct Uses<'t> {
 
 impl<'t> Translator<'_, 't> {
     /// What to remember about `names` when the answer of `node` can keep a reference to them. There
-    /// is nothing when formal cannot find each later use of one of them.
-    pub(super) fn loose_after(&self, node: Node<'t>, names: &[&'t str]) -> Vec<Loose> {
+    /// is no answer when formal cannot find each later use of one of them.
+    pub(super) fn loose_after(&self, node: Node<'t>, names: &[&'t str]) -> Option<Vec<Loose>> {
         let mut around: Vec<Node<'t>> = Vec::new();
         let mut function = None;
         for above in std::iter::successors(node.parent(), Node::parent) {
@@ -85,17 +87,17 @@ impl<'t> Translator<'_, 't> {
                     function = Some(above);
                     break;
                 }
-                "closure_expression" | "async_block" => return Vec::new(),
+                "closure_expression" | "async_block" => return None,
                 _ => around.push(above),
             }
         }
         let own = self.frame.function != 0 && self.frame.closure == 0;
-        let Some(function) = function.filter(|_| self.reach.open && own) else {
-            return Vec::new();
-        };
+        let function = function.filter(|_| self.reach.open && own)?;
         let raw = self.has_pointers(node, function);
         let asked = self.calling.len() == 1;
-        let names = names.iter().filter(|name| self.find(name).is_some());
+        let names = names
+            .iter()
+            .filter(|name| self.find(name).is_some() && !self.shows_no_change(function, name));
         let followed = names.clone().all(|name| {
             !self.is_pointer(name)
                 && (asked || !self.frame.lent.contains(name))
@@ -103,7 +105,7 @@ impl<'t> Translator<'_, 't> {
                 && (!self.frame.lent.contains(name) || self.bindings(function, name) <= 1)
         });
         if !followed {
-            return Vec::new();
+            return None;
         }
         let looped = around.iter().rfind(|above| LOOPS.contains(&above.kind()));
         let from = looped.map_or(node.start_byte(), Node::start_byte);
@@ -115,7 +117,7 @@ impl<'t> Translator<'_, 't> {
             from,
             call: (node.start_byte(), node.end_byte()),
         });
-        loose.collect()
+        Some(loose.collect())
     }
 
     /// Remembers that a value which `node` makes can change each of `names` until it goes away.
@@ -149,6 +151,29 @@ impl<'t> Translator<'_, 't> {
         self.reach.loose.borrow_mut().extend(loose.iter().cloned());
         self.reach.needed.borrow_mut().extend(loose);
         true
+    }
+
+    /// Whether no change through a reference shows in the model of the variable `name`. The model
+    /// holds only which value of an outside type it is.
+    pub(super) fn shows_no_change(&self, function: Node<'t>, name: &str) -> bool {
+        let Some(held) = self.find(name) else {
+            return false;
+        };
+        let mut open = std::collections::HashSet::new();
+        mutable(self.syntax, function, &mut open);
+        self.holds_names(&held.ty, !open.contains(name))
+    }
+
+    fn holds_names(&self, ty: &Type, parts: bool) -> bool {
+        match self.types.head(ty) {
+            Type::Outside(_) => true,
+            Type::Option(inner) => parts && self.holds_names(&inner, true),
+            Type::Result(good, bad) => {
+                parts && self.holds_names(&good, true) && self.holds_names(&bad, true)
+            }
+            Type::Tuple(held) => parts && held.iter().all(|ty| self.holds_names(ty, true)),
+            _ => false,
+        }
     }
 
     fn has_pointers(&self, node: Node<'t>, function: Node<'t>) -> bool {
@@ -224,10 +249,10 @@ impl<'t> Translator<'_, 't> {
 
     /// Whether the model already treats each of `loose` as a value that other code can change. When
     /// it does not, formal remembers them and translates the function again.
-    pub(super) fn is_loose(&self, loose: &[Loose], why: &Refusal) -> Outcome<bool> {
-        if loose.is_empty() {
+    pub(super) fn is_loose(&self, loose: Option<&[Loose]>, why: &Refusal) -> Outcome<bool> {
+        let Some(loose) = loose else {
             return Ok(false);
-        }
+        };
         if loose.iter().any(|held| self.is_gone(held)) {
             return Ok(false);
         }
@@ -400,7 +425,9 @@ impl<'t> Translator<'_, 't> {
         let parts = parted && PARTED.contains(&node.kind());
         for child in Syntax::children(node) {
             let is_loop = node.kind() == "while_expression";
-            if parts && (child.kind() == "block" || is_loop) {
+            let is_answer =
+                node.kind() == "match_arm" && node.child_by_field_name("value") == Some(child);
+            if parts && (child.kind() == "block" || is_loop || is_answer) {
                 found.blocks.push(child);
             } else {
                 self.uses(child, parts, found);

@@ -47,7 +47,7 @@ pub(super) struct Call<'t> {
     /// Whether the code after the call shows that the answer keeps no reference to a changed value.
     pub(super) free: bool,
     /// The changed values that the answer can still change.
-    pub(super) loose: Vec<Loose>,
+    pub(super) loose: Option<Vec<Loose>>,
     /// The variables that the code changes if they are references.
     pub(super) passes: Vec<(&'t str, Type)>,
 }
@@ -483,7 +483,7 @@ impl<'t> Translator<'_, 't> {
                     call.node,
                     "code that formal cannot translate can keep a reference to what it changes",
                 );
-                if repeats || !self.is_loose(&call.loose, &why)? {
+                if repeats || !self.is_loose(call.loose.as_deref(), &why)? {
                     self.is_at(call.node);
                     self.blame_around(call.node, &why);
                     return Err(why);

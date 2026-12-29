@@ -576,7 +576,7 @@ fn is_marked(node: Node<'_>) -> bool {
         .any(|child| child.kind() == "mutable_specifier")
 }
 
-fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
+pub(super) fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
     if is_marked(node) && node.kind() != "reference_expression" && node.kind() != "reference_type" {
         let mut names = Writers(HashSet::new(), HashSet::new());
         names.name(syntax, node.child_by_field_name("pattern").unwrap_or(node));

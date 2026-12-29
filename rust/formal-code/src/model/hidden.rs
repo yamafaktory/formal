@@ -58,23 +58,25 @@ fn declared<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 impl<'t> Translator<'_, 't> {
-    /// The values that the branches of an `if` give, when the line `at` starts with `text` one that
-    /// gives a value.
-    fn branches(&self, at: usize, text: &str) -> Option<Vec<&str>> {
+    /// The values that the branches of an `if` give, with the line of each, when the line `at` starts
+    /// with `text` one that gives a value.
+    fn branches(&self, at: usize, text: &str) -> Option<Vec<(usize, &str)>> {
         text.strip_prefix("← if ")?;
         let lines = &self.frame.lines[at..];
         let depth = lines.first()?.0;
         let within = |(deep, line): &&(usize, String)| *deep > depth || line.starts_with("else");
-        let inner = lines.iter().skip(1).take_while(within);
-        let given = inner.filter(|(deep, _)| *deep == depth + 1);
-        let given: Vec<&str> = given
-            .filter_map(|(_, line)| line.strip_prefix("pure "))
+        let inner = lines.iter().skip(1).take_while(within).zip(at + 1..);
+        let given = inner.filter(|((deep, _), _)| *deep == depth + 1);
+        let given: Vec<(usize, &str)> = given
+            .filter_map(|((_, line), at)| Some((at, line.strip_prefix("pure ")?)))
             .collect();
         (given.len() > 1).then_some(given)
     }
 
-    fn together(&self, parts: &[&str], deep: usize) -> Origin {
-        let mut origins = parts.iter().map(|part| self.origin(part, deep));
+    fn together(&self, parts: &[(usize, &str)], deep: usize) -> Origin {
+        let mut origins = parts
+            .iter()
+            .map(|(at, part)| self.origin_at(part, deep, *at, self.frame.lines[*at].0));
         let first = origins.next().unwrap_or(Origin::Mixed);
         if origins.all(|origin| origin == first) {
             first
@@ -84,6 +86,11 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn origin(&self, text: &str, deep: usize) -> Origin {
+        self.origin_at(text, deep, self.frame.lines.len(), self.frame.depth)
+    }
+
+    /// Where `text` comes from when it stands right before the line `end`, which is `depth` deep.
+    fn origin_at(&self, text: &str, deep: usize, end: usize, depth: usize) -> Origin {
         if text.contains('⦃') {
             return Origin::Outside;
         }
@@ -104,8 +111,8 @@ impl<'t> Translator<'_, 't> {
             if !own && !word.starts_with("v'") {
                 continue;
             }
-            let mut depth = self.frame.depth;
-            let mut lines = self.frame.lines.iter().enumerate().rev();
+            let mut depth = depth;
+            let mut lines = self.frame.lines[..end].iter().enumerate().rev();
             let held = lines.find_map(|(at, (deep, line))| {
                 depth = depth.min(*deep);
                 let held = declared(line, word).filter(|_| *deep == depth);
@@ -113,7 +120,7 @@ impl<'t> Translator<'_, 't> {
             });
             let held = held.map(|(at, held)| match self.branches(at, held) {
                 Some(parts) => self.together(&parts, deep - 1),
-                None => self.origin(held, deep - 1),
+                None => self.origin_at(held, deep - 1, at, depth),
             });
             let origin = match held {
                 Some(origin) if own && origin != Origin::Inside => Origin::Mixed,

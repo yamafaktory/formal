@@ -4343,7 +4343,7 @@ fn a_gap_can_hold_what_binds_a_name_or_makes_a_value() {
         ),
         (
             "fn f(n: u8) -> u8 { let mut r = other::open(n); let mut t = 0; loop { match r.next_of(&mut t) { Err(ref e) if e.kind() == ::std::io::ErrorKind::Interrupted => { other::go!(e); } _ => return t, } } }",
-            "gap: loop {",
+            "t := v'3.2",
         ),
     ];
     for (source, held) in cases {
@@ -5405,7 +5405,8 @@ fn what_a_parameter_refers_to_keeps_no_reference_to_what_the_function_holds() {
         assert!(overwrites(&model), "{source}\n{model}");
     }
     let shadowed = "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { let mut r = other::make(); r.close(v); r.go(); v.len() }";
-    assert!(open(shadowed, "f").is_err());
+    let model = open(shadowed, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(renewed(&model, "v") > 1, "{model}");
     for source in [
         "struct S { r: *mut Vec<u8>, k: other::R }\nfn f(v: &mut Vec<u8>, r: &mut S) -> usize { other::go(r, v); v.len() }",
         "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { unsafe { other::t() }; r.close(v); v.len() }",
@@ -7397,8 +7398,29 @@ fn a_local_of_an_unknown_type_can_keep_what_a_call_lends_it() {
     let model = open(&local, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(!model.contains("with the code at"), "{model}");
     assert!(renewed(&model, "b") > 1, "{model}");
-    assert!(model.contains("let mut c :"), "{model}");
+    assert_eq!(renewed(&model, "c"), 0, "{model}");
     let given = format!("fn f(c: &mut other::P) -> u8 {{ {body} }}");
     let model = open(&given, "f").unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(renewed(&model, "b"), 0, "{model}");
+}
+
+#[test]
+fn an_arm_without_braces_is_a_step_of_its_own() {
+    let source = "struct A { v: Vec<u8> }\nimpl A { fn f(&mut self) -> u8 { match self.v.weird() { 3 => self.v.len() as u8, _ => { self.v.push(3); self.v[0] } } } }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(List.length self.v)"), "{model}");
+    assert!(model.contains("(Lang.item self.v 0)"), "{model}");
+    let asked = model.lines().filter(|line| line.contains("← (A_f_self "));
+    assert!(asked.count() > 3, "{model}");
+}
+
+#[test]
+fn a_reference_that_each_branch_got_from_unknown_code_can_change() {
+    let source = "fn f(v: &mut Vec<u8>, n: u8) -> usize { let w: &mut u8 = if n == 0 { other::first(v) } else { other::second(v) }; *w = 3; v.len() }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("  w := 3"), "{model}");
+    assert!(renewed(&model, "v") > 1, "{model}");
+    let own = "fn f(v: &mut Vec<u8>, k: &mut u8, n: u8) -> u8 { let w: &mut u8 = if n == 0 { other::first(v) } else { &mut *k }; *w = 3; *k }";
+    let model = open(own, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(renewed(&model, "k") > 2, "{model}");
 }
