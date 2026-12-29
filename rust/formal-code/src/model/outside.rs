@@ -2,7 +2,10 @@
 //! nothing is known about. A running number tells one call from every other one.
 
 use std::{
-    cell::RefCell,
+    cell::{
+        Cell,
+        RefCell,
+    },
     collections::{
         HashMap,
         HashSet,
@@ -112,6 +115,8 @@ pub(super) struct Reach {
     pub(super) callers: Rc<RefCell<HashSet<usize>>>,
     pub(super) blanks: Rc<RefCell<HashMap<usize, Refusal>>>,
     pub(super) hopeless: Rc<RefCell<HashSet<usize>>>,
+    /// How many unknown parts became a smaller one.
+    pub(super) parted: Rc<Cell<usize>>,
     pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
     pub(super) handles: Rc<RefCell<HashMap<usize, String>>>,
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
@@ -129,6 +134,7 @@ impl Reach {
         self.callers.borrow().len()
             + self.blanks.borrow().len()
             + self.hopeless.borrow().len()
+            + self.parted.get()
             + self.written.borrow().len()
             + self.handles.borrow().len()
     }

@@ -746,7 +746,7 @@ impl<'t> Translator<'_, 't> {
         subject: &Value,
         found: &mut Vec<(&'t str, Value)>,
     ) -> Outcome<Option<String>> {
-        let ty = if matches!(form.kind, "case" | "name") {
+        let ty = if matches!(form.kind, "case" | "name" | "none") {
             node
         } else {
             form.part("type").ok_or_else(|| self.unknown(node))?

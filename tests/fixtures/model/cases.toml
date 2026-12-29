@@ -1423,3 +1423,19 @@ function = "tagged"
 [[case]]
 file = "paths/code.rs"
 function = "sized"
+
+[[case]]
+file = "ranked/code.rs"
+function = "packed"
+
+[[case]]
+file = "ranked/code.rs"
+function = "wrapped_level"
+
+[[case]]
+file = "ranked/code.rs"
+function = "hidden_none"
+
+[[case]]
+file = "ranked/code.rs"
+function = "same_number"

@@ -403,12 +403,12 @@ impl<'t> Translator<'_, 't> {
                 self.pattern(inner, subject, found)
             }
             "some" | "good" | "bad" => self.side(node, form, subject, found),
-            "none" => {
+            "none" if self.hidden(node, form)?.is_none() => {
                 let item = self.types.open();
                 self.same(node, &subject.ty, &Type::Option(Box::new(item)))?;
                 Ok(Some(format!("(Option.isNone {whole})")))
             }
-            "shape" | "case" => self.shaped(node, form, subject, found),
+            "shape" | "case" | "none" => self.shaped(node, form, subject, found),
             "tuple" => {
                 let items: Vec<Node<'t>> = form.all("item").collect();
                 let types: Vec<Type> = items.iter().map(|_| self.types.open()).collect();

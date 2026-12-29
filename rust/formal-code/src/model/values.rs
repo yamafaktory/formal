@@ -75,6 +75,21 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// The variant of the code that `node` means where the code gives `None`, `Some`, `Ok` or `Err`
+    /// a meaning of its own.
+    pub(super) fn hidden(
+        &self,
+        node: Node<'t>,
+        form: &Form<'t>,
+    ) -> Outcome<Option<(String, String)>> {
+        if !matches!(form.kind, "none" | "some" | "good" | "bad") {
+            return Ok(None);
+        }
+        let named = node.child_by_field_name("function");
+        let named = named.or_else(|| node.child_by_field_name("type"));
+        self.lone_case(node, self.syntax.text(named.unwrap_or(node)))
+    }
+
     pub(super) fn value(&mut self, node: Node<'t>) -> Outcome<Value> {
         let node = self.syntax.plain(node);
         if !self.reach.open {
@@ -135,6 +150,10 @@ impl<'t> Translator<'_, 't> {
         }
         self.builtin(node, form)?;
         let part = |name: &str| form.part(name).ok_or_else(|| self.unknown(node));
+        if let Some((owner, case)) = self.hidden(node, form)? {
+            let given: Vec<Node<'t>> = form.part("value").into_iter().collect();
+            return self.build(node, &owner, Some(&case), &given);
+        }
         match form.kind {
             "group" => {
                 let saved = self.clone();

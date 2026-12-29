@@ -5,7 +5,10 @@ use tree_sitter::Node;
 use super::{
     lean::escaped,
     shapes::Shape,
-    syntax::Form,
+    syntax::{
+        Form,
+        Syntax,
+    },
     translate::{
         Outcome,
         Translator,
@@ -26,6 +29,11 @@ impl<'t> Translator<'_, 't> {
         if matches!(ty, Type::Text(_) | Type::List(_) | Type::Char) {
             return self.converted(node, &value, &ty);
         }
+        if let (Type::Shape(shape), Type::Int(_)) = (&head, &ty) {
+            let number = self.numbered_case(node, &value, shape)?;
+            let text = format!("({}.wrap {number})", self.width(&ty));
+            return Ok(Value { text, ty });
+        }
         let value = if head == Type::Char {
             Value {
                 text: format!("(Lang.code {})", value.text),
@@ -41,6 +49,64 @@ impl<'t> Translator<'_, 't> {
             format!("({}.wrap {})", self.width(&ty), value.text)
         };
         Ok(Value { text, ty })
+    }
+
+    /// The number that the code gives to the variant that `value` holds.
+    fn numbered_case(&mut self, node: Node<'t>, value: &Value, shape: &Shape) -> Outcome<String> {
+        let home = self.homes.get(&shape.name).copied();
+        let found = self.syntax.named("choice", &shape.name);
+        let own = found.into_iter().find(|own| Some(own.id()) == home);
+        let body = own.and_then(|own| self.syntax.form(own)?.part("body"));
+        let body = body.ok_or_else(|| self.unknown(node))?;
+        let mut numbers = Vec::new();
+        let mut next = 0;
+        for case in Syntax::children(body) {
+            let form = self.syntax.form(case).filter(|form| form.kind == "variant");
+            let name = form.and_then(|form| form.part("name"));
+            let (Some(form), Some(name)) = (form, name) else {
+                return Err(self.unknown(node));
+            };
+            let name = self.syntax.text(name);
+            if shape
+                .variant(name)
+                .is_none_or(|case| !case.fields.is_empty())
+            {
+                return Err(self.unknown(node));
+            }
+            if let Some(given) = form.part("number") {
+                next = self.written_number(given)?;
+            }
+            numbers.push((name, next));
+            next += 1;
+        }
+        let Some(((_, last), others)) = numbers.split_last() else {
+            return Err(self.unknown(node));
+        };
+        if others.is_empty() {
+            return Ok(format!("({last})"));
+        }
+        let value = self.fixed(value);
+        let own = shape.prefix();
+        let tests = others.iter().map(|(name, number)| {
+            format!("if ({own}is{name} {}) then ({number}) else ", value.text)
+        });
+        Ok(format!("({}({last}))", tests.collect::<String>()))
+    }
+
+    /// The number that `node` writes, with its sign.
+    fn written_number(&mut self, node: Node<'t>) -> Outcome<i128> {
+        let text = self.syntax.text(node);
+        let (sign, digits) = match text.strip_prefix('-') {
+            Some(_) => (-1, node.named_child(0).ok_or_else(|| self.unknown(node))?),
+            None => (1, node),
+        };
+        let form = self.syntax.form(digits);
+        if form.is_none_or(|form| form.kind != "number") {
+            return Err(self.unknown(node));
+        }
+        let number = self.number(digits)?;
+        let number: Option<i128> = number.text.parse().ok();
+        Ok(sign * number.ok_or_else(|| self.unknown(node))?)
     }
 
     fn converted(&mut self, node: Node<'t>, value: &Value, ty: &Type) -> Outcome<Value> {

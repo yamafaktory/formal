@@ -2667,7 +2667,7 @@ fn a_function_given_to_outside_code_shows_all_that_it_reads() {
 
 #[test]
 fn a_helper_that_formal_cannot_translate_is_one_that_it_knows_nothing_about() {
-    let odd = "for _ in 0..3 { hidden!(); }";
+    let odd = "let odd = || { hidden!(); 1 }; odd();";
     let cases = [
         (
             format!("fn g(x: u8) -> u8 {{ {odd} x }}\nfn f(x: u8) -> u8 {{ g(x) }}"),
@@ -3948,11 +3948,12 @@ fn a_function_that_formal_refuses_becomes_one_gap_when_its_types_can_be_read() {
         let why = model_in(file, source, "f", None).expect_err("a refusal");
         gap_in(file, source, "f", None, &why)
     };
-    let written = gap("fn f(v: &mut Vec<u8>, n: u8) -> bool { for _ in 0..n { mine!(v); } n > 3 }")
-        .expect("a spec");
+    let written =
+        gap("fn f(v: &mut Vec<u8>, n: u8) -> bool { let k = || { mine!(v); 1 }; k(); n > 3 }")
+            .expect("a spec");
     for wanted in [
         "formal could not translate it: line 1, formal cannot translate `mine!(v)`",
-        "gap: fn f(v: &mut Vec<u8>, n: u8) -> bool { for _ in 0..n { mine!(v); } n > 3 } -/\nopaque f.any ",
+        "gap: fn f(v: &mut Vec<u8>, n: u8) -> bool { let k = || { mine!(v); 1 }; k(); n > 3 } -/\nopaque f.any ",
         "/-- filled code: a.rs f -/\ndef f.whole (input : (List Int) × Int) : Option (Bool × (List Int))",
         "def f.whole.inputs : ",
     ] {
@@ -4076,14 +4077,12 @@ fn a_macro_of_another_crate_can_return_and_can_change_what_it_receives() {
     );
     let printed = printed.expect("a model");
     assert!(!printed.contains(early), "{printed}");
-    for source in [
-        "fn f(n: u8) -> u8 { let mut s = 0; for i in 0..n { other::go!(i); s += 1; } s }",
-        "fn f(n: u8) -> u8 { loop { other::go!(n); } }",
-    ] {
-        if let Ok(model) = open(source, "f") {
-            panic!("{source}\n{model}");
-        }
-    }
+    let looped = "fn f(n: u8) -> u8 { let mut s = 0; for i in 0..n { other::go!(i); s += 1; } s }";
+    let looped = open(looped, "f").expect("a model");
+    assert!(
+        looped.contains("gap: for i in 0..n { other::go!(i); s += 1; } -/"),
+        "{looped}"
+    );
 }
 
 #[test]
@@ -4139,4 +4138,57 @@ fn an_attribute_that_changes_no_answer_is_read() {
         strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
     }
     assert!(strict("#[other::twice]\nfn f(n: u8) -> u8 { n / 2 }").is_err());
+}
+
+#[test]
+fn code_that_returns_early_can_be_a_gap() {
+    let early = "if let some v'2 := v'1.";
+    for source in [
+        "fn f(v: &[u8]) -> Result<u8, u8> { let mut s = 0; for i in v { other::go!(i); s = other::next(s)?; } Ok(s) }",
+        "fn f(v: &[u8]) -> u8 { let mut s = 0; for i in v { other::go!(i); if *i > 3 { return 1; } s += 1; } s }",
+        "fn f(v: &[u8]) -> u8 { let mut s = 0; loop { other::go!(s); if s > 3 { break; } s += 1; } s }",
+    ] {
+        assert!(strict(source).is_err(), "{source}");
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(early), "{model}");
+        assert!(model.contains("s := v'1.2"), "{model}");
+    }
+    for source in [
+        "fn f(v: &[u8]) -> u8 { let mut s = 0; for i in v { s += 1; { other::go!(i); if *i > 3 { break; } } } s }",
+        "fn f(v: &[u8]) -> u8 { let mut s = 0; 'a: for i in v { for k in v { other::go!(k); if k > i { continue 'a; } } s += 1; } s }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert_eq!(model.matches(" -/\nopaque").count(), 1, "{model}");
+        assert!(!model.contains("\n  for "), "{model}");
+    }
+    let inner =
+        "fn f(v: Option<u8>) -> Option<u8> { v.map(|x| { let y = other::go!(x); return y; }) }";
+    if let Ok(model) = open(inner, "f") {
+        assert!(!model.contains(early), "{model}");
+    }
+}
+
+#[test]
+fn a_variant_that_the_code_imports_hides_a_name_of_the_language() {
+    let source = "enum Act { None, Run }\nfn g(a: Act) -> u8 { match a { Act::None => 1, Act::Run => 2 } }\nfn f(n: u8) -> u8 { use Act::*; match n { 1 => g(None), _ => g(Run) } }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("Act.None"), "{model}");
+    let matched = "enum Act { None, Run }\nfn f(a: Act) -> u8 { use Act::*; match a { None => 1, Run => 2 } }";
+    let model = strict(matched).unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("none"), "{model}");
+}
+
+#[test]
+fn a_case_becomes_the_number_that_the_code_gives_it() {
+    let source = "enum A { X = 3, Y, Z = -1 }\nfn f(a: A) -> u8 { a as u8 }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    for number in ["then (3)", "then (4)", "else (-1)"] {
+        assert!(model.contains(number), "{number}\n{model}");
+    }
+    for source in [
+        "enum A { X(u8), Y }\nfn f(a: A) -> u8 { a as u8 }",
+        "const K: isize = 4;\nenum A { X = K, Y }\nfn f(a: A) -> u8 { a as u8 }",
+    ] {
+        assert!(strict(source).is_err(), "{source}");
+    }
 }

@@ -255,7 +255,36 @@ impl<'t> Syntax<'t> {
     fn binds(&self, module: &Module, name: &str, skip: Option<&Import>) -> bool {
         let held = self.modules.imports.get(module).into_iter().flatten();
         let mut held = held.filter(|import| Some(*import) != skip);
-        held.any(|import| import.name == name || import.name == "*")
+        held.any(|import| {
+            import.name == name
+                || import.name == "*"
+                    && self
+                        .variants(module, import)
+                        .is_none_or(|variants| variants.contains(&name))
+        })
+    }
+
+    /// The names that `import` brings in when it takes each variant of a type of these files.
+    fn variants(&self, module: &Module, import: &Import) -> Option<Vec<&'t str>> {
+        let (_, path) = import.path.split_last()?;
+        let first = path.first()?;
+        let mut from = module.clone();
+        let found = loop {
+            let found = self.reached(&["choice"], &from, path, Some(import), STEPS);
+            let inside = from.last().is_some_and(|last| last.starts_with(BODY));
+            let mut held = self.modules.imports.get(&from).into_iter().flatten();
+            if !found.is_empty() || !inside || held.any(|held| held.name == *first) {
+                break found;
+            }
+            from.pop();
+        };
+        let [choice] = found.as_slice() else {
+            return None;
+        };
+        let body = self.form(*choice)?.part("body")?;
+        let cases = Self::children(body);
+        let names = cases.iter().map(|case| case.child_by_field_name("name"));
+        names.map(|name| Some(self.text(name?))).collect()
     }
 
     fn choices(&self, module: &Module, path: &[String], skip: &Import) -> Vec<Node<'t>> {

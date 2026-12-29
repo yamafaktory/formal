@@ -156,6 +156,9 @@ mod printed;
 #[path = "../../../tests/fixtures/model/ranges/code.rs"]
 mod ranges;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/ranked/code.rs"]
+mod ranked;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/reached/code.rs"]
 mod reached;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1391,6 +1394,18 @@ fn lending_run(function: &str, x: &Value) -> Option<Run> {
     }))
 }
 
+fn ranked_run(function: &str, x: &Value) -> Option<Run> {
+    let own: fn(u8) -> u16 = match function {
+        "packed" => ranked::packed,
+        "wrapped_level" => ranked::wrapped_level,
+        "hidden_none" => ranked::hidden_none,
+        "same_number" => ranked::same_number,
+        _ => return None,
+    };
+    let n = fitted(x);
+    Some(Box::new(move || json!(own(n))))
+}
+
 fn paths_run(function: &str, x: &Value) -> Option<Run> {
     if function == "failed" {
         let n = fitted(x);
@@ -1885,13 +1900,14 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 40] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 41] = [
     views_run,
     order_run,
     holding_run,
     lending_run,
     redefined_run,
     paths_run,
+    ranked_run,
     pathed_run,
     awaited_run,
     called_run,
@@ -2288,7 +2304,7 @@ folders!(
     again, basics, bits, bounds, broad, changes, closures, errors, awaited, called, expanded,
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
-    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, paths, redefined,
+    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, paths, ranked, redefined,
     lending, holding, patterns, phrases, pointers, printed, readings, structures, text, traits,
     views, order, wide
 );

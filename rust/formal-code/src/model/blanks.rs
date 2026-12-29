@@ -63,37 +63,92 @@ pub(super) fn is_known(name: &str) -> bool {
             .any(|(names, _)| names.contains(&name))
 }
 
-fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
-    let mut inside = looped;
-    match node.kind() {
-        "closure_expression" | "async_block" => return false,
-        "return_expression" | "try_expression" | "yield_expression" => return true,
-        "break_expression" | "continue_expression" => {
-            let mut cursor = node.walk();
-            let labelled = node
-                .children(&mut cursor)
-                .any(|child| child.kind() == "label");
-            return labelled || !looped;
+/// How code can leave the code around it: by a `return` or a `?`, or by a jump to a loop.
+#[derive(Clone, Copy, Default)]
+struct Exits {
+    returns: bool,
+    jumps: bool,
+}
+
+impl Exits {
+    fn any(self) -> bool {
+        self.returns || self.jumps
+    }
+
+    fn or(self, other: Self) -> Self {
+        Self {
+            returns: self.returns || other.returns,
+            jumps: self.jumps || other.jumps,
         }
-        "loop_expression" | "while_expression" | "for_expression" => inside = true,
+    }
+}
+
+/// Whether a loop or a block of `gap` takes the jump `node`. A jump without a label ends the nearest
+/// loop.
+fn stays(syntax: &Syntax<'_>, node: Node<'_>, gap: Node<'_>) -> bool {
+    let label = |node: Node<'_>| {
+        let mut cursor = node.walk();
+        let mut children = node.children(&mut cursor);
+        let label = children.find(|child| child.kind() == "label");
+        label.map(|label| syntax.text(label).to_string())
+    };
+    let wanted = label(node);
+    let inside = std::iter::successors(node.parent(), Node::parent).take_while(|held| {
+        held.start_byte() >= gap.start_byte() && held.end_byte() <= gap.end_byte()
+    });
+    let mut inside = inside.take_while(|held| !is_body(held.kind()));
+    inside.any(|held| match &wanted {
+        Some(_) => label(held) == wanted,
+        None => LOOPS.contains(&held.kind()),
+    })
+}
+
+/// How `node`, which `gap` holds, can leave the gap.
+fn exits(syntax: &Syntax<'_>, node: Node<'_>, gap: Node<'_>) -> Exits {
+    let mut found = Exits::default();
+    match node.kind() {
+        "closure_expression" | "async_block" => return found,
+        "return_expression" | "try_expression" => found.returns = true,
+        "yield_expression" => found.jumps = true,
+        "break_expression" | "continue_expression" => found.jumps = !stays(syntax, node, gap),
         "macro_invocation" => {
-            let name = last_name(syntax, node);
             if is_assembly(syntax, node) {
-                return false;
+                return found;
             }
+            let name = last_name(syntax, node);
             let text = without_marks(name, &without_literals(syntax, node));
-            if WRITES.contains(&name) {
-                let leaves = ["?", "return", "break", "continue"];
-                return leaves.iter().any(|word| text.contains(word));
-            }
-            let leaves = ["?", "return", "break", "continue", "&mut", "await"];
-            return !SAFE.contains(&name) || leaves.iter().any(|word| text.contains(word));
+            let holds = |words: &[&str]| words.iter().any(|word| text.contains(word));
+            let known = WRITES.contains(&name) || SAFE.contains(&name);
+            let changes = !WRITES.contains(&name) && holds(&["&mut", "await"]);
+            return Exits {
+                returns: !known || holds(&["?", "return"]),
+                jumps: known && (changes || holds(&["break", "continue"]))
+                    || !known && is_looped(node) && !stays(syntax, node, gap),
+            };
         }
         _ => {}
     }
     let mut cursor = node.walk();
     node.named_children(&mut cursor)
-        .any(|child| exits(syntax, child, inside))
+        .fold(found, |found, child| found.or(exits(syntax, child, gap)))
+}
+
+const LOOPS: [&str; 3] = ["loop_expression", "while_expression", "for_expression"];
+
+/// The nearest function, closure, `async` block or loop around `node` whose kind `wanted` takes.
+fn around(node: Node<'_>, wanted: impl Fn(&str) -> bool) -> Option<Node<'_>> {
+    let mut around = std::iter::successors(node.parent(), Node::parent);
+    around.find(|held| wanted(held.kind()))
+}
+
+fn is_body(kind: &str) -> bool {
+    ["function_item", "closure_expression", "async_block"].contains(&kind)
+}
+
+/// Whether a loop of the same function or closure holds `node`.
+fn is_looped(node: Node<'_>) -> bool {
+    let held = around(node, |kind| is_body(kind) || LOOPS.contains(&kind));
+    held.is_some_and(|held| LOOPS.contains(&held.kind()))
 }
 
 fn last_name<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> &'t str {
@@ -108,27 +163,6 @@ fn is_assembly(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
     let text = without_literals(syntax, node);
     let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
     last_name(syntax, node) == "asm" && !words.any(|word| ["label", "noreturn"].contains(&word))
-}
-
-/// Whether `node` is a macro of another crate, which can return from the function around it. In a
-/// loop it could also end the loop, and in a closure or an `async` block it could end that.
-fn is_leaving_macro(node: Node<'_>) -> bool {
-    if node.kind() != "macro_invocation" {
-        return false;
-    }
-    let mut around = std::iter::successors(node.parent(), Node::parent);
-    let end = around.find(|held| {
-        matches!(
-            held.kind(),
-            "function_item"
-                | "closure_expression"
-                | "async_block"
-                | "loop_expression"
-                | "while_expression"
-                | "for_expression"
-        )
-    });
-    end.is_some_and(|end| end.kind() == "function_item")
 }
 
 /// The names that the macro `node` receives and that the code after it uses. A macro that stands as
@@ -181,6 +215,18 @@ impl<'t> Translator<'_, 't> {
         why: &Refusal,
         wanted: bool,
     ) -> Outcome<Option<Value>> {
+        let leaves = exits(self.syntax, node, node);
+        if leaves.returns
+            && !leaves.jumps
+            && !LOOPS.contains(&node.kind())
+            && let Some(inner) = self.part_that_stays(node)
+        {
+            let mut blanks = self.reach.blanks.borrow_mut();
+            blanks.remove(&node.id());
+            blanks.insert(inner, why.clone());
+            self.reach.parted.set(self.reach.parted.get() + 1);
+            return Err(why.clone());
+        }
         let known = self.reach.size();
         let found = self.stands_in(node, why, wanted);
         let stuck = found.is_err() && self.reach.size() == known;
@@ -196,7 +242,7 @@ impl<'t> Translator<'_, 't> {
 
     fn part_that_stays(&self, node: Node<'t>) -> Option<usize> {
         let tests = |node: Node<'t>| matches!(node.kind(), "let_condition" | "let_chain");
-        if !exits(self.syntax, node, false) && !tests(node) {
+        if !exits(self.syntax, node, node).any() && !tests(node) {
             return None;
         }
         let mut cursor = node.walk();
@@ -215,7 +261,7 @@ impl<'t> Translator<'_, 't> {
                 continue;
             }
             let part = self.syntax.plain(child);
-            if exits(self.syntax, part, false) || tests(part) || part.kind() == "arguments" {
+            if exits(self.syntax, part, part).any() || tests(part) || part.kind() == "arguments" {
                 if let Some(found) = self.part_that_stays(part) {
                     return Some(found);
                 }
@@ -243,11 +289,13 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
-        let is_macro = is_leaving_macro(node);
-        let leaving = is_macro && !is_assembly(self.syntax, node);
-        if !leaving && exits(self.syntax, node, false) {
+        let is_macro = node.kind() == "macro_invocation";
+        let leaves = exits(self.syntax, node, node);
+        let body = around(node, is_body).filter(|body| body.kind() == "function_item");
+        if leaves.jumps || leaves.returns && body.is_none() {
             return Ok(None);
         }
+        let leaving = leaves.returns;
         let mut around = std::iter::successors(Some(node), Node::parent);
         let Some(function) = around.find(|node| node.kind() == "function_item") else {
             return Ok(None);
