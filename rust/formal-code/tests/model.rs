@@ -937,6 +937,18 @@ fn a_rust_name_is_the_one_that_its_module_imports() {
         ("use crate::c::*;\nfn f(t: T) -> bool { t.y }", "y : Bool"),
         ("use crate::a::g as h;\nfn f(n: i64) -> i64 { h(n) }", "* 3"),
         (
+            "use crate::a::g;\nfn f(n: i64) -> i64 { g(crate::b::g(n)) }",
+            "* 3",
+        ),
+        (
+            "use crate::a::g;\nfn f(n: i64) -> i64 { g(crate::b::g(n)) }",
+            "- 1",
+        ),
+        (
+            "use crate::a::g;\nfn f(n: i64) -> i64 { g(crate::b::g(n)) }",
+            "← g_2 (",
+        ),
+        (
             "mod inner { pub fn g(n: i64) -> i64 { n + 9 } }\nuse crate::a::g;\nfn f(n: i64) -> i64 { g(n) }",
             "* 3",
         ),
@@ -950,7 +962,6 @@ fn a_rust_name_is_the_one_that_its_module_imports() {
         "use other::a;\nfn f(n: i64) -> i64 { a::g(n) }",
         "use other::String;\nfn f(s: String) -> String { s }",
         "use crate::a::T;\nuse crate::b;\nfn f(t: T, u: b::T) -> i64 { t.x }",
-        "use crate::a::g;\nfn f(n: i64) -> i64 { g(crate::b::g(n)) }",
         "#[cfg(some_name)]\nuse crate::a::g;\n#[cfg(not(some_name))]\nuse crate::b::g;\nfn f(n: i64) -> i64 { g(n) }",
         "mod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { h(n) }",
         "#[cfg(some_name)]\nmod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
@@ -7135,4 +7146,21 @@ fn a_function_of_other_code_can_be_given_by_its_path() {
         assert!(!model.contains("with the code at"), "{source}\n{model}");
         assert!(model.contains(called), "{source}\n{model}");
     }
+}
+
+#[test]
+fn two_functions_of_one_name_in_two_modules_stay_apart() {
+    let source = "mod a { pub fn all(k: u8) -> u8 { k / 2 } pub fn twice(k: u8) -> u8 { all(k) } }\nmod b { pub fn all(k: u8) -> u8 { crate::a::all(k) / 3 } }\nfn all(k: u8) -> u8 { a::all(k) + b::all(k) + a::twice(k) }\nfn f(k: u8) -> u8 { all(k) }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    let of = |name: &str| {
+        let start = format!("\ndef {name} (");
+        let body = model.split_once(&start).map(|(_, rest)| rest);
+        body.and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_default()
+    };
+    assert!(of("all").contains("← all_2 (k)"), "{model}");
+    assert!(of("all").contains("← all_3 (k)"), "{model}");
+    assert!(of("all_2").contains("Int.tdiv k 2"), "{model}");
+    assert!(of("all_3").contains("← all_2 (k)"), "{model}");
+    assert!(of("twice").contains("← all_2 (k)"), "{model}");
 }

@@ -425,10 +425,17 @@ impl<'t> Translator<'_, 't> {
         if let Some(taken) = self.apart(node, name) {
             plain = format!("{plain}'{taken}");
         }
-        match instance {
-            Some(instance) => format!("{plain}'{}", instance.at + 1),
-            None => plain,
+        let copy = instance.map_or_else(String::new, |at| format!("'{}", at.at + 1));
+        let taken = |lean: &str| {
+            let home = self.homes.get(&format!("{lean} "));
+            home.is_some_and(|home| *home != node.id())
+        };
+        let first = format!("{plain}{copy}");
+        if !self.checked() || !taken(&first) {
+            return first;
         }
+        let mut others = (2..).map(|at| format!("{plain}_{at}{copy}"));
+        others.find(|lean| !taken(lean)).unwrap_or(first)
     }
 
     pub(super) fn function(
