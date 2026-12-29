@@ -3261,3 +3261,118 @@ fn a_helper_of_one_type_leaves_the_helper_of_a_longer_name() {
     let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("(LongE.fits "), "{model}");
 }
+
+#[test]
+fn a_call_on_an_unknown_type_is_one_that_lean_knows_nothing_about() {
+    let cases = [
+        (
+            "trait It { fn len(&self) -> usize; }\nstruct C<I> { it: I }\nimpl<I: It> It for C<I> { fn len(&self) -> usize { 7 } }\nimpl<I: It> C<I> { fn f(&self) -> usize { self.it.len() } }",
+            "C::f",
+            "opaque It_len.any",
+            "return 7",
+        ),
+        (
+            "trait Zero { fn zero() -> Self; }\nfn f<T: Zero>(t: T) -> T { T::zero() }",
+            "f",
+            "(Zero_zero outside')",
+            "_line_",
+        ),
+        (
+            "fn f(n: u32) -> (u8, u16) { (other::to::<u8>(n), other::to::<u16>(n)) }",
+            "f",
+            "other_to_u16",
+            "_line_",
+        ),
+    ];
+    for (source, name, held, never) in cases {
+        let model = open(source, name).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(!model.contains(never), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_type_that_a_call_writes_and_the_model_cannot_follow_is_refused() {
+    let sources = [
+        "fn g(n: u8) -> u8 { n }\nfn f(n: u8) -> u8 { g::<u8>(n) }",
+        "fn g<T>(t: T) -> T { t }\nfn f(n: u8) -> u8 { g::<u16>(n) }",
+        "fn g<T, U>(t: T, u: U) -> T { t }\nfn f(n: u8) -> u8 { g::<u8>(n, n) }",
+        "trait Z { fn z() -> u8; }\ntrait Y { fn z() -> u8; }\nimpl Z for u8 { fn z() -> u8 { 1 } }\nimpl Y for u8 { fn z() -> u8 { 2 } }\nfn f() -> u8 { u8::z() }",
+    ];
+    for source in sources {
+        assert!(strict(source).is_err(), "{source}");
+    }
+    let two = "trait Z { fn z() -> u8; }\ntrait Y { fn z() -> u8; }\nimpl Z for u8 { fn z() -> u8 { 1 } }\nimpl Y for u8 { fn z() -> u8 { 2 } }\nfn f() -> u8 { <u8 as Y>::z() }";
+    let model = strict(two).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("return 2") && !model.contains("return 1"),
+        "{model}"
+    );
+}
+
+#[test]
+fn a_type_that_decides_what_equal_means_is_never_compared_by_its_fields() {
+    let bodies = [
+        "a.contains(&a[0])",
+        "a.starts_with(a)",
+        "a.ends_with(a)",
+        "a.strip_prefix(a).is_some()",
+        "{ let mut b = a.to_vec(); b.dedup(); b.is_empty() }",
+        "a.iter().eq(a.iter())",
+    ];
+    for body in bodies {
+        let source = format!(
+            "struct Q(u8);\nimpl PartialEq for Q {{ fn eq(&self, o: &Q) -> bool {{ false }} }}\nfn f(a: &[Q]) -> bool {{ {body} }}"
+        );
+        assert!(strict(&source).is_err(), "{source}");
+        let floats = source.replace("[Q]", "[f32]");
+        for helper in [
+            "List.contains",
+            "Lang.startsWith",
+            "Lang.endsWith",
+            "Lang.sameList",
+        ] {
+            let model = open(&floats, "f").unwrap_or_else(|why| panic!("{floats}\n{why}"));
+            assert!(!model.contains(helper), "{model}");
+        }
+    }
+}
+
+#[test]
+fn a_copy_that_the_code_defines_itself_is_never_the_value_itself() {
+    let cases = [
+        ("&R", "R", "a.clone()"),
+        ("&Vec<R>", "Vec<R>", "a.clone()"),
+        ("&Pair", "Pair", "a.clone()"),
+        ("&[R]", "Vec<R>", "a.to_vec()"),
+        ("&Option<R>", "Option<R>", "a.clone()"),
+        ("&[R]", "Vec<R>", "a.iter().cloned().collect()"),
+        ("R", "Vec<R>", "vec![a; 3]"),
+    ];
+    for (takes, gives, body) in cases {
+        let source = format!(
+            "struct R(u8);\nimpl Clone for R {{ fn clone(&self) -> R {{ R(9) }} }}\n#[derive(Clone)]\nstruct Pair {{ r: R, n: u8 }}\nfn f(a: {takes}) -> {gives} {{ {body} }}"
+        );
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("return a\n"), "{source}\n{model}");
+        assert!(!model.contains("replicate"), "{source}\n{model}");
+    }
+    let other = "struct R(u8);\nimpl Clone for R { fn clone(&self) -> R { R(9) } }\nfn f(a: &R, b: &Vec<u8>) -> (Vec<u8>, R) { (b.clone(), a.clone()) }";
+    let model = open(other, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains(" : (List Int) := b\n"), "{model}");
+}
+
+#[test]
+fn a_call_through_a_trait_runs_the_function_of_the_trait() {
+    let cases = ["<S as T>::go(&s)", "T::go(&s)", "<S as T>::st()"];
+    for call in cases {
+        let source = format!(
+            "struct S;\ntrait T {{ fn go(&self) -> u8 {{ 4 }} fn st() -> u8 {{ 4 }} }}\nimpl T for S {{}}\nimpl S {{ fn go(&self) -> u8 {{ 8 }} fn st() -> u8 {{ 8 }} }}\nfn f(s: S) -> u8 {{ {call} }}"
+        );
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(
+            model.contains("return 4") && !model.contains("return 8"),
+            "{model}"
+        );
+    }
+}

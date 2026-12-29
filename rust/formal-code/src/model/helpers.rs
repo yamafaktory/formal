@@ -11,6 +11,14 @@ pub(super) fn defined(name: &str) -> bool {
     HELPERS.contains(&format!("def Lang.{name} "))
 }
 
+/// Whether the helper compares two items of a list, or two keys that it reads from them.
+pub(super) fn compares(name: &str) -> bool {
+    let start = format!("def Lang.{name} ");
+    let line = HELPERS.lines().find(|line| line.starts_with(&start));
+    let compared = |line: &str| line.contains("[BEq α]") || line.contains("[BEq β]");
+    name == "List.contains" || line.is_some_and(compared)
+}
+
 fn lemma_of(name: &str) -> String {
     format!("theorem Lang.{name}_monotone ")
 }

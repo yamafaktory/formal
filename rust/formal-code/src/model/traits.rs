@@ -4,13 +4,17 @@ use tree_sitter::Node;
 
 use super::{
     generic::Instance,
+    syntax::Syntax,
     translate::{
         Outcome,
         Translator,
         Value,
         refusal,
     },
-    types::Type,
+    types::{
+        Type,
+        width_of,
+    },
 };
 
 impl<'t> Translator<'_, 't> {
@@ -45,7 +49,7 @@ impl<'t> Translator<'_, 't> {
             let held = self.syntax.text(held);
             found.push((held.rsplit("::").next().unwrap_or(held), name));
         }
-        for child in super::syntax::Syntax::children(node) {
+        for child in Syntax::children(node) {
             self.owners(child, found);
         }
     }
@@ -74,7 +78,11 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn first_of(&mut self, node: Node<'t>, name: &str, held: &str) -> Outcome<Type> {
-        let types = self.types_of(held);
+        let mut types = self.types_of(held);
+        if self.reach.open {
+            let around = self.owner(node).map(|owner| self.syntax.text(owner));
+            types.retain(|(at, _)| Some(self.syntax.text(*at)) != around);
+        }
         let Some((at, ty)) = types.first() else {
             if let Some(ty) = self.stands_outside(held) {
                 return Ok(ty);
@@ -95,15 +103,33 @@ impl<'t> Translator<'_, 't> {
         ty: &Type,
         name: &str,
     ) -> Outcome<Option<(Node<'t>, bool)>> {
+        self.written_for(node, ty, name, None)
+    }
+
+    fn written_for(
+        &mut self,
+        node: Node<'t>,
+        ty: &Type,
+        name: &str,
+        traits: Option<&[String]>,
+    ) -> Outcome<Option<(Node<'t>, bool)>> {
         let head = self.types.head(ty);
         if !self.syntax.has_modules() || matches!(head, Type::Open(_) | Type::Never) {
             return Ok(None);
         }
         let plain = self.types.name(ty).is_none();
+        let wanted = |held: Option<&str>| {
+            traits.is_none_or(|traits| traits.iter().any(|name| Some(name.as_str()) == held))
+        };
         let mut own = Vec::new();
         let mut given = Vec::new();
         for function in self.syntax.named("function", name) {
-            if let Some(held) = self.default_of(function) {
+            let default = self.default_of(function);
+            let around = default.map(str::to_string);
+            if !wanted(around.or_else(|| self.trait_of(function)).as_deref()) {
+                continue;
+            }
+            if let Some(held) = default {
                 let types = self.types_of(held);
                 if types.iter().any(|(_, held)| self.types.head(held) == head) {
                     given.push((function, true));
@@ -113,7 +139,9 @@ impl<'t> Translator<'_, 't> {
                     node,
                     &format!("`{name}` is written for every type that a bound allows"),
                 ));
-            } else if plain && let Some(owner) = self.owner(function) {
+            } else if (plain || traits.is_some())
+                && let Some(owner) = self.owner(function)
+            {
                 let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
                 let owner = self.ty(owner);
                 self.from = from;
@@ -125,16 +153,114 @@ impl<'t> Translator<'_, 't> {
         let found = if own.is_empty() { given } else { own };
         match found.as_slice() {
             [] => Ok(None),
-            _ if plain && self.syntax.language.has_in_library(name) => Err(refusal(
-                node,
-                &format!("the library of the language may have a `{name}` of its own"),
-            )),
+            _ if plain && traits.is_none() && self.syntax.language.has_in_library(name) => {
+                Err(refusal(
+                    node,
+                    &format!("the library of the language may have a `{name}` of its own"),
+                ))
+            }
             [only] => Ok(Some(*only)),
             _ => Err(refusal(
                 node,
                 &format!("formal needs one plain function `{name}` in this file"),
             )),
         }
+    }
+
+    /// The type that a path like `T`, `u8`, `Trait` or `<T as Trait>` names, and the traits of the
+    /// file that can hold a function called through it.
+    fn path_type(
+        &mut self,
+        path: Node<'t>,
+        held: Option<Node<'t>>,
+        name: &str,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Option<(Type, Option<Vec<String>>)>> {
+        let text = self.syntax.text(path);
+        if let Some(held) = held {
+            let held = self.own_trait_in(&self.from, self.syntax.text(held));
+            let held = held.ok_or_else(|| self.unknown(path))?;
+            return Ok(Some((self.ty(path)?, Some(vec![held]))));
+        }
+        let generic = self.generics.iter().find(|(held, _)| *held == text);
+        if let Some((_, ty)) = generic.cloned() {
+            let around = std::iter::successors(path.parent(), Node::parent);
+            let mut functions = around.filter(|held| held.kind() == "function_item");
+            let Some(function) = functions.next() else {
+                return Ok(None);
+            };
+            if self.language.setting("self") == Some(text) {
+                let held = self.default_of(function).map(str::to_string);
+                return Ok(Some((ty, held.map(|held| vec![held]))));
+            }
+            let declared = self.declared(function)?;
+            let bounds = declared.iter().filter(|(held, _)| *held == text);
+            let traits = bounds
+                .flat_map(|(_, bounds)| bounds.split('+'))
+                .filter_map(|bound| self.own_trait_in(&self.from, bound))
+                .collect();
+            return Ok(Some((ty, Some(traits))));
+        }
+        if let Some(width) = width_of(text) {
+            return Ok(Some((Type::Int(width.name), None)));
+        }
+        let own = self.language.setting("self") == Some(text);
+        if own || !self.look(&["record", "choice"], text).is_empty() {
+            let ty = self.known(path, text)?;
+            let held = self.types.name(&ty).is_some() && self.holds(&ty, name);
+            return Ok((!held).then_some((ty, None)));
+        }
+        let Some(held) = self.own_trait_in(&self.from, text) else {
+            return Ok(None);
+        };
+        let Some(first) = arguments.first() else {
+            return Ok(None);
+        };
+        let (lines, fresh) = (self.frame.lines.len(), self.fresh);
+        let ty = self.value(*first)?.ty;
+        self.frame.lines.truncate(lines);
+        self.fresh = fresh;
+        Ok(Some((ty, Some(vec![held]))))
+    }
+
+    pub(super) fn of_written_type(
+        &mut self,
+        node: Node<'t>,
+        path: Node<'t>,
+        name: &'t str,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Option<Value>> {
+        let held = self.syntax.form(node).and_then(|form| form.part("trait"));
+        let written = !self.syntax.named("function", name).is_empty();
+        if held.is_none() && !written || !self.syntax.has_modules() {
+            return Ok(None);
+        }
+        let named = self.own_trait_in(&self.from, self.syntax.text(path));
+        let Some((ty, traits)) = self.path_type(path, held, name, arguments)? else {
+            return Ok(None);
+        };
+        let found = self.written_for(node, &ty, name, traits.as_deref())?;
+        let Some((function, default)) = found else {
+            return match held {
+                Some(_) => Err(self.unknown(node)),
+                None => Ok(None),
+            };
+        };
+        let parameters = function.child_by_field_name("parameters");
+        let own = parameters.map_or_else(Vec::new, Syntax::children);
+        if named.is_some() && own.first().is_none_or(|own| own.kind() != "self_parameter") {
+            return Ok(None);
+        }
+        let mut all = arguments.to_vec();
+        let lent = self.inner_arguments(node, &mut all)?;
+        let values = self.values(&all)?;
+        let done = if default {
+            let instance = self.with_self(function, &ty)?;
+            self.translated(node, name, function, Some(instance))?
+        } else {
+            self.copied_for(node, name, function, &values, Vec::new())?
+        };
+        self.run(node, &done, &all, values, &lent, 0).map(Some)
     }
 
     pub(super) fn own_method(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {

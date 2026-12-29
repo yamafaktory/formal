@@ -241,7 +241,7 @@ impl<'t> Translator<'_, 't> {
         self.own_trait_in(&self.from, bounds)
     }
 
-    fn own_trait_in(&self, from: &Module, bounds: &str) -> Option<String> {
+    pub(super) fn own_trait_in(&self, from: &Module, bounds: &str) -> Option<String> {
         let free = &self.syntax.language.free_bounds;
         let held = self.bounds(bounds);
         let mut held = held.into_iter().filter(|bound| !free.contains(bound));
@@ -311,10 +311,20 @@ impl<'t> Translator<'_, 't> {
         functions: Vec<(&'t str, Type)>,
     ) -> Outcome<Rc<Done>> {
         let extra = self.captured_by(&functions);
+        let given = self.given_types(node, function)?;
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
         let copy = self.copy(node, name, function, values, functions);
         self.from = from;
-        let Some((copy, signature)) = copy? else {
+        let copy = copy?;
+        for (name, ty) in &given {
+            let held = copy.as_ref().and_then(|(copy, _)| {
+                let mut generics = copy.generics.iter();
+                generics.find(|(held, _)| held == name)
+            });
+            let (_, held) = held.ok_or_else(|| self.unknown(node))?;
+            self.same(node, ty, held)?;
+        }
+        let Some((copy, signature)) = copy else {
             return self.translated(node, name, function, None);
         };
         if copy.generics.iter().all(|(_, ty)| self.is_settled(ty)) {
@@ -349,6 +359,33 @@ impl<'t> Translator<'_, 't> {
             lent,
             counts,
         }))
+    }
+
+    fn given_types(&mut self, node: Node<'t>, function: Node<'t>) -> Outcome<Vec<(&'t str, Type)>> {
+        let given = self.syntax.form(node).and_then(|form| form.part("given"));
+        let Some(given) = given else {
+            return Ok(Vec::new());
+        };
+        let own = function.child_by_field_name("type_parameters");
+        let own = own.map_or_else(Vec::new, Syntax::children);
+        let names: Vec<&'t str> = own
+            .into_iter()
+            .filter(|held| held.kind() != "lifetime_parameter")
+            .filter_map(|held| held.child_by_field_name("name"))
+            .map(|name| self.syntax.text(name))
+            .collect();
+        let given = Syntax::children(given).into_iter();
+        let given: Vec<Node<'t>> = given.filter(|held| held.kind() != "lifetime").collect();
+        if names.len() != given.len() {
+            return Err(self.unknown(node));
+        }
+        let mut found = Vec::new();
+        for (name, held) in names.into_iter().zip(given) {
+            if self.syntax.text(held) != "_" {
+                found.push((name, self.ty(held)?));
+            }
+        }
+        Ok(found)
     }
 
     pub(super) fn is_settled(&self, ty: &Type) -> bool {

@@ -1187,3 +1187,23 @@ function = "downward"
 [[case]]
 file = "awaited/code.rs"
 function = "copied"
+
+[[case]]
+file = "pathed/code.rs"
+function = "written"
+
+[[case]]
+file = "pathed/code.rs"
+function = "through_a_trait"
+
+[[case]]
+file = "pathed/code.rs"
+function = "default_weights"
+
+[[case]]
+file = "pathed/code.rs"
+function = "built"
+
+[[case]]
+file = "pathed/code.rs"
+function = "done"

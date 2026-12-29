@@ -1,8 +1,11 @@
 //! The forms of a file, as the query of its language names them.
 
-use std::collections::{
-    HashMap,
-    HashSet,
+use std::{
+    cell::Cell,
+    collections::{
+        HashMap,
+        HashSet,
+    },
 };
 
 use streaming_iterator::StreamingIterator;
@@ -73,6 +76,7 @@ const NAMED: [&str; 10] = [
 pub(super) struct Syntax<'t> {
     forms: HashMap<usize, Form<'t>>,
     calls: HashMap<usize, Form<'t>>,
+    pub(super) own_copies: Cell<bool>,
     pub(super) language: &'t Language,
     source: &'t str,
     pub(super) root: Node<'t>,
@@ -171,6 +175,7 @@ impl<'t> Syntax<'t> {
         let mut syntax = Self {
             forms,
             calls,
+            own_copies: Cell::new(false),
             language,
             source,
             root: tree.root_node(),
@@ -274,11 +279,18 @@ impl<'t> Syntax<'t> {
         self.source.get(node.byte_range()).unwrap_or_default()
     }
 
+    /// Whether `node` copies a value, in code where a type decides itself what a copy is.
+    fn is_copied(&self, node: Node<'t>) -> bool {
+        let name = self.own_call(node).and_then(|form| form.part("name"));
+        self.own_copies.get()
+            && name.is_some_and(|name| matches!(self.text(name), "clone" | "cloned"))
+    }
+
     pub(super) fn plain(&self, node: Node<'t>) -> Node<'t> {
         let mut node = node;
         while let Some(form) = self.form(node) {
             match form.part("value") {
-                Some(inner) if form.kind == "group" => node = inner,
+                Some(inner) if form.kind == "group" && !self.is_copied(node) => node = inner,
                 _ => break,
             }
         }

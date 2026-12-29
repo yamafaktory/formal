@@ -31,6 +31,7 @@
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name) @record
 (struct_item (visibility_modifier)? @_seen name: (_) @record.name type_parameters: (_) @record.generic (where_clause)? @record.generic) @record
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (ordered_field_declaration_list (visibility_modifier)? @_seen . type: (_) @record.item ("," . (visibility_modifier)? @_seen . type: (_) @record.item)*)) @record
+(struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (ordered_field_declaration_list . "(" @_seen . ")" @_seen)) @record
 (struct_item (visibility_modifier)? @_seen name: (_) @record.name type_parameters: (_) @record.generic (where_clause)? @record.generic body: (ordered_field_declaration_list (visibility_modifier)? @_seen . type: (_) @record.item ("," . (visibility_modifier)? @_seen . type: (_) @record.item)*)) @record
 (field_declaration (visibility_modifier)? @_seen name: (_) @field.name type: (_) @field.type) @field
 (enum_item (visibility_modifier)? @_seen !type_parameters name: (_) @choice.name body: (_) @choice.body) @choice
@@ -85,6 +86,7 @@
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
 (compound_assignment_expr left: (unary_expression "*" @_seen . [(identifier) (self)] @update.name) operator: _ @update.operator right: (_) @update.value) @update
 (unit_expression) @skip
+((tuple_pattern) @skip (#eq? @skip "()"))
 (if_expression condition: (_) @if.condition consequence: (_) @if.then alternative: (else_clause (_) @if.else)? ) @if
 (return_expression (_)? @return.value) @return
 ((for_expression (label)? @each.label pattern: (tuple_pattern . [(identifier) "_"] @each.index . [(identifier) "_"] @each.name .)
@@ -131,6 +133,8 @@
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.left . "," . (_) @check.right ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_eq_" "debug_assert_eq_"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @check.left . "," . (_) @check.right ("," . (_) @_seen)*)) @check (#any-of? @_name "assert_ne_" "debug_assert_ne_") (#set! operator "different"))
 (call_expression function: (identifier) @call.name arguments: (_) @call.arguments) @call
+((call_expression function: (scoped_identifier path: (_) @bound.type name: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @bound (#eq? @_name "max_value") (#any-of? @bound.type "u8" "u16" "u32" "u64" "u128" "usize" "i8" "i16" "i32" "i64" "i128" "isize") (#set! is "high"))
+((call_expression function: (scoped_identifier path: (_) @bound.type name: (_) @_name) arguments: (arguments . "(" . ")" .) @_seen) @bound (#eq? @_name "min_value") (#any-of? @bound.type "u8" "u16" "u32" "u64" "u128" "usize" "i8" "i16" "i32" "i64" "i128" "isize") (#set! is "low"))
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MAX") (#set! is "high"))
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "BITS") (#set! is "bits"))
 ((scoped_identifier path: (_) @bound.type name: (_) @_name) @bound (#eq? @_name "MIN") (#set! is "low"))
@@ -178,12 +182,15 @@
 
 (field_expression value: (_) @get.value field: (field_identifier) @get.name) @get
 (struct_expression name: (_) @make.type body: (field_initializer_list . "{" . [(field_initializer) (shorthand_field_initializer)]? @make.entry ("," . [(field_initializer) (shorthand_field_initializer)] @make.entry)* (base_field_initializer ".." @_seen (_) @make.base)?)) @make
+(struct_expression name: (_) @make.type body: (field_initializer_list . "{" @_seen . "}" @_seen)) @make
 (field_initializer field: (field_identifier) @entry.name value: (_) @entry.value) @entry
 (shorthand_field_initializer (identifier) @entry.name) @entry
 ((scoped_identifier path: (_) @_seen name: (_) @_seen) @unwritten (#any-of? @unwritten "fmt::Error" "std::fmt::Error" "core::fmt::Error"))
 (scoped_identifier path: (identifier) @case.type name: (identifier) @case.name) @case
 (scoped_type_identifier path: (_) @case.type name: (type_identifier) @case.name) @case
 ((call_expression function: (scoped_identifier path: (_) @cast.type name: (_) @_name) arguments: (arguments . (_) @cast.value .)) @cast (#set! is "from") (#eq? @_name "from") (#any-of? @cast.type "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize"))
+(call_expression function: (scoped_identifier path: (bracketed_type (qualified_type type: (_) @call.type alias: (_) @call.trait) @_seen) @_seen name: (identifier) @call.name) arguments: (_) @call.arguments) @call
+(call_expression function: (generic_function function: (scoped_identifier path: (bracketed_type (qualified_type type: (_) @call.type alias: (_) @call.trait) @_seen) @_seen name: (identifier) @call.name) type_arguments: (type_arguments) @call.given) arguments: (_) @call.arguments) @call
 (call_expression function: (scoped_identifier path: (_) @call.type name: (identifier) @call.name) arguments: (_) @call.arguments) @call
 (call_expression function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) arguments: (_) @call.arguments) @call
 (assignment_expression left: [(field_expression) (index_expression)] @assign.place right: (_) @assign.value) @assign
@@ -212,6 +219,9 @@
 ([(trait_item name: (_) @unlike.name) (struct_item name: (_) @unlike.name) (enum_item name: (_) @unlike.name) (union_item name: (_) @unlike.name) (type_item name: (_) @unlike.name)] @unlike)
 (for_expression (label)? @each.label pattern: [(tuple_pattern) (reference_pattern) (tuple_struct_pattern) (struct_pattern) (slice_pattern)] @each.pattern value: (_) @each.value body: (_) @each.body) @each
 ((call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (_) @call.name) type_arguments: (type_arguments "<" @_seen . (_) @call.wanted . ">" @_seen)) arguments: (_) @call.arguments) @call (#any-of? @call.name "collect" "sum" "product"))
+(call_expression function: (generic_function function: (identifier) @call.name type_arguments: (type_arguments) @call.given) arguments: (_) @call.arguments) @call
+(call_expression function: (generic_function function: (scoped_identifier path: (_) @call.type name: (identifier) @call.name) type_arguments: (type_arguments) @call.given) arguments: (_) @call.arguments) @call
+(call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) type_arguments: (type_arguments) @call.given) arguments: (_) @call.arguments) @call
 (range_expression . (_) @range.from . ".." @_seen .) @range
 (range_expression . ".." @_seen . (_) @range.to .) @range
 (scoped_identifier path: (_) @case.type name: (identifier) @case.name) @case

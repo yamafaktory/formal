@@ -130,6 +130,26 @@ fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) 
     }
 }
 
+/// Whether `path` calls a function of a trait that the file declares, so that the trait decides
+/// which function runs.
+fn through_own_trait(path: Node<'_>, inner: Node<'_>, source: &str) -> bool {
+    let Some(alias) = inner.child_by_field_name("alias") else {
+        return false;
+    };
+    let calls = path.parent().is_some_and(|above| {
+        let called = above.child_by_field_name("function") == Some(path);
+        called && matches!(above.kind(), "call_expression" | "generic_function")
+    });
+    let alias = &source[alias.byte_range()];
+    let alias = alias.split('<').next().unwrap_or(alias).trim();
+    let name = alias.rsplit("::").next().unwrap_or(alias);
+    let after = |at: usize| source[at..].chars().next();
+    let whole = |at: usize| !after(at).is_some_and(|next| next.is_alphanumeric() || next == '_');
+    let declared = format!("trait {name}");
+    let mut places = source.match_indices(&declared);
+    calls && places.any(|(at, _)| whole(at + declared.len()))
+}
+
 fn unbracketed(node: Node<'_>, source: &str) -> Option<String> {
     if node.kind() != "bracketed_type" {
         return None;
@@ -140,6 +160,7 @@ fn unbracketed(node: Node<'_>, source: &str) -> Option<String> {
         return None;
     }
     let ty = match inner.kind() {
+        "qualified_type" if through_own_trait(path, inner, source) => return None,
         "qualified_type" => inner.child_by_field_name("type")?,
         _ => inner,
     };

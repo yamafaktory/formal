@@ -6,7 +6,10 @@ use tree_sitter::Node;
 
 use super::{
     closures::Taken,
-    helpers::defined,
+    helpers::{
+        compares,
+        defined,
+    },
     lean::holds_refused,
     order::ORDER,
     syntax::Form,
@@ -515,6 +518,7 @@ impl<'t> Translator<'_, 't> {
             ));
         }
         let text = if let Some(times) = form.part("times") {
+            self.copied(node, &values[0].ty)?;
             let times = self.value(times)?;
             self.integer(node, &times)?;
             format!(
@@ -584,8 +588,18 @@ impl<'t> Translator<'_, 't> {
                 "formal needs a size here that is a number or comes from a length",
             ));
         }
+        if key.rsplit('.').next().is_some_and(Self::is_cloning) {
+            for value in values {
+                self.copied(node, &value.ty)?;
+            }
+        }
         self.applied(node, key, entries, values, arguments)
             .map(Some)
+    }
+
+    fn compared(&mut self, node: Node<'t>, helper: &str, item: &[Type]) -> Outcome<()> {
+        let held = if compares(helper) { item } else { &[] };
+        held.iter().try_for_each(|ty| self.equal(node, ty))
     }
 
     pub(super) fn applied(
@@ -648,6 +662,7 @@ impl<'t> Translator<'_, 't> {
             }
             let values = self.tests_in(values, &takes, &closures);
             let (values, stopping) = self.filled_in(node, key, &values, &takes, &closures)?;
+            self.compared(node, helper, &item)?;
             let ty = self.word(gives, &item).ok_or_else(|| self.unknown(node))?;
             let texts: Vec<String> = call
                 .split(' ')

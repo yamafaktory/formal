@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    outside::WITH,
     syntax::Form,
     translate::{
         Outcome,
@@ -190,6 +191,8 @@ impl<'t> Translator<'_, 't> {
                 if self.reach.open {
                     let mut handles = self.reach.handles.borrow_mut();
                     handles.insert(ty.id(), word.clone());
+                    let copies = self.syntax.own_copies.get() || word == "clone";
+                    self.syntax.own_copies.set(copies);
                 }
                 return Err(refusal(
                     *ty,
@@ -198,6 +201,31 @@ impl<'t> Translator<'_, 't> {
             }
         }
         Ok(())
+    }
+
+    /// Refuses to copy a value of `ty` when the code decides itself what a copy of it is.
+    pub(super) fn copied(&self, node: Node<'t>, ty: &Type) -> Outcome<()> {
+        let own = format!("{WITH}a function `clone` of its own");
+        let mut own = self
+            .outer_types
+            .iter()
+            .filter(|(_, whole)| whole.ends_with(&own));
+        let mut held = Vec::new();
+        self.types
+            .settled(ty, self.integer)
+            .unwrap_or_else(|| ty.clone())
+            .outside(&mut held);
+        if own.any(|(name, _)| held.contains(name)) {
+            return Err(refusal(
+                node,
+                "the code decides itself what a copy of this value is",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_cloning(name: &str) -> bool {
+        CLONING.contains(&name)
     }
 
     fn has_word(&self, node: Node<'t>, is: &impl Fn(&str) -> bool) -> bool {

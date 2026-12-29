@@ -132,6 +132,9 @@ mod outcomes;
 #[path = "../../../tests/fixtures/model/passed/code.rs"]
 mod passed;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/pathed/code.rs"]
+mod pathed;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/patterns/code.rs"]
 mod patterns;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1211,6 +1214,19 @@ fn given_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
+fn pathed_run(function: &str, x: &Value) -> Option<Run> {
+    let own: fn(u32) -> u32 = match function {
+        "written" => pathed::written,
+        "through_a_trait" => pathed::through_a_trait,
+        "default_weights" => pathed::default_weights,
+        "built" => pathed::built,
+        "done" => pathed::done,
+        _ => return None,
+    };
+    let n = fitted(x);
+    Some(Box::new(move || json!(own(n))))
+}
+
 fn snaked_run(function: &str, x: &Value) -> Option<Run> {
     Some(match function {
         "snaked" => {
@@ -1661,7 +1677,8 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 33] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 34] = [
+    pathed_run,
     awaited_run,
     called_run,
     expanded_run,
@@ -2057,6 +2074,6 @@ folders!(
     again, basics, bits, bounds, broad, changes, closures, errors, awaited, called, expanded,
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
-    generic, inner, keyed, lists, loops, named, outcomes, passed, patterns, phrases, pointers,
-    printed, readings, structures, text, traits, wide
+    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, patterns, phrases,
+    pointers, printed, readings, structures, text, traits, wide
 );

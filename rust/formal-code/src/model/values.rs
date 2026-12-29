@@ -23,6 +23,7 @@ use super::{
         Translator,
         Value,
         refusal,
+        unit,
     },
     types::{
         Type,
@@ -142,6 +143,16 @@ impl<'t> Translator<'_, 't> {
         self.builtin(node, form)?;
         let part = |name: &str| form.part(name).ok_or_else(|| self.unknown(node));
         match form.kind {
+            "group" => {
+                let saved = self.clone();
+                let value = self.value(part("value")?)?;
+                if self.copied(node, &value.ty).is_ok() {
+                    return Ok(value);
+                }
+                self.back_to(saved);
+                let call = self.syntax.own_call(node);
+                self.call(node, call.ok_or_else(|| self.unknown(node))?)
+            }
             "number" => self.number(node),
             "true" | "false" => Ok(Value {
                 text: form.kind.to_string(),
@@ -379,6 +390,7 @@ impl<'t> Translator<'_, 't> {
             "call" => self.call(node, form),
             "get" => self.get(node, form),
             "make" => self.made(node, form),
+            "skip" if self.syntax.text(node) == "()" => Ok(unit()),
             "case" => {
                 let (ty, name) = (part("type")?, part("name")?);
                 let owner = self.syntax.text(ty);
@@ -539,6 +551,12 @@ impl<'t> Translator<'_, 't> {
             .into_iter()
             .filter(|node| !self.syntax.has_modules() || self.owner(*node).is_none())
             .collect();
+        let records = self.look(&["record"], name);
+        if let ([], [record]) = (found.as_slice(), records.as_slice())
+            && record.child_by_field_name("body").is_none()
+        {
+            return self.build(node, name, None, &[]);
+        }
         let [constant] = found.as_slice() else {
             return Err(refusal(
                 node,
@@ -923,12 +941,15 @@ impl<'t> Translator<'_, 't> {
         &mut self,
         node: Node<'t>,
         ty: Node<'t>,
-        name: &str,
+        name: &'t str,
         arguments: &[Node<'t>],
     ) -> Outcome<Option<Value>> {
         if self.syntax.has_modules() && self.syntax.is_own_module(&self.from, self.syntax.text(ty))
         {
             return Ok(None);
+        }
+        if let Some(value) = self.of_written_type(node, ty, name, arguments)? {
+            return Ok(Some(value));
         }
         if let Some(value) = self.of_memory(node, ty, name, arguments)? {
             return Ok(Some(value));
@@ -968,7 +989,7 @@ impl<'t> Translator<'_, 't> {
         &mut self,
         node: Node<'t>,
         form: &Form<'t>,
-        name: &str,
+        name: &'t str,
         arguments: &[Node<'t>],
     ) -> Outcome<Option<Value>> {
         if let Some(ty) = form.part("type") {
@@ -1318,6 +1339,26 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
+    fn on_receiver(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        name: &'t str,
+        receiver: Node<'t>,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Option<Value>> {
+        if let Some(value) = self.call_of_trait(node, name, receiver, arguments)? {
+            return Ok(Some(value));
+        }
+        if let Some(value) = self.made_text(node, name, receiver, arguments)? {
+            return Ok(Some(value));
+        }
+        if name == "collect" && self.checked() {
+            return self.collected(node, form, receiver);
+        }
+        Ok(None)
+    }
+
     fn call_made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
@@ -1334,23 +1375,14 @@ impl<'t> Translator<'_, 't> {
             self.no_unread(node, receiver, name)?;
         }
         if let Some(receiver) = form.part("receiver")
-            && let Some(value) = self.call_of_trait(node, name, receiver, &arguments)?
-        {
-            return Ok(value);
-        }
-        if let Some(receiver) = form.part("receiver")
-            && let Some(value) = self.made_text(node, name, receiver, &arguments)?
-        {
-            return Ok(value);
-        }
-        if name == "collect"
-            && self.checked()
-            && let Some(receiver) = form.part("receiver")
-            && let Some(value) = self.collected(node, form, receiver)?
+            && let Some(value) = self.on_receiver(node, form, name, receiver, &arguments)?
         {
             return Ok(value);
         }
         if let Some(value) = self.called(node, form, name, &arguments)? {
+            if form.part("given").is_some() {
+                return Err(self.unknown(node));
+            }
             let Some(wanted) = form.part("wanted") else {
                 return Ok(value);
             };
@@ -1390,7 +1422,11 @@ impl<'t> Translator<'_, 't> {
             if let Some((owner, case)) = self.lone_case(node, name)? {
                 return self.build(node, &owner, Some(&case), &arguments);
             }
-            if self.functions(name).is_empty() && self.declares(name) {
+            let own_type = self.language.setting("self") == Some(name);
+            if own_type && form.part("given").is_some() {
+                return Err(self.unknown(node));
+            }
+            if own_type || self.functions(name).is_empty() && self.declares(name) {
                 return self.of_type(node, name, &arguments);
             }
             None

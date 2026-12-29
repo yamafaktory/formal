@@ -283,6 +283,28 @@ impl Type {
         }
     }
 
+    pub(super) fn outside(&self, names: &mut Vec<String>) {
+        match self {
+            Type::Outside(name) => names.push(name.to_string()),
+            Type::Shape(shape) => {
+                let fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                fields.for_each(|(_, ty)| ty.outside(names));
+                shape.arguments.iter().for_each(|ty| ty.outside(names));
+            }
+            Type::Option(inner)
+            | Type::List(inner)
+            | Type::Array(inner, _)
+            | Type::Set(inner, _)
+            | Type::Named(_, inner) => inner.outside(names),
+            Type::Result(a, b) | Type::Map(a, b, _) => {
+                a.outside(names);
+                b.outside(names);
+            }
+            Type::Tuple(parts) => parts.iter().for_each(|part| part.outside(names)),
+            _ => {}
+        }
+    }
+
     pub(super) fn can_link(&self, changes: usize) -> bool {
         if changes == 0 {
             return false;

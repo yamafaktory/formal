@@ -325,6 +325,7 @@ pub(super) fn functions(found: &[Foreign]) -> String {
 
 impl<'t> Translator<'_, 't> {
     fn is_outside(&self, path: &str) -> bool {
+        let path = path.trim_start_matches("::");
         let base = path.split('<').next().unwrap_or(path).trim();
         let first = base.split("::").next().unwrap_or(base);
         let word = |word: &str| {
@@ -372,6 +373,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn whole_path(&self, path: &str) -> String {
+        let path = path.trim_start_matches("::");
         let (first, rest) = match path.find("::") {
             Some(at) => path.split_at(at),
             None => path.split_at(path.find('<').unwrap_or(path.len())),
@@ -485,6 +487,26 @@ impl<'t> Translator<'_, 't> {
         found.map(|call| call.whole.clone())
     }
 
+    /// The unknown type that `name` stands for: a parameter of the code, or `Self`.
+    fn unknown_owner(&self, name: &str) -> Option<String> {
+        let held = self.generics.iter().find(|(held, _)| *held == name);
+        let own = self.frame.owner.as_ref().filter(|_| name == "Self");
+        let Type::Outside(owner) = self.types.head(held.map(|(_, ty)| ty).or(own)?) else {
+            return None;
+        };
+        let whole = self.outer_types.iter().find(|(held, _)| **held == *owner);
+        whole.map(|(_, whole)| whole.clone())
+    }
+
+    fn outside_whole(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Called>> {
+        let given = form.part("given").map(|given| self.syntax.text(given));
+        let called = self.outside_name(node, form)?;
+        Ok(called.map(|called| Called {
+            whole: called.whole + given.unwrap_or_default(),
+            ..called
+        }))
+    }
+
     fn outside_name(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Called>> {
         let Some(name) = form.part("name") else {
             return Ok(None);
@@ -493,6 +515,17 @@ impl<'t> Translator<'_, 't> {
         if let Some(ty) = form.part("type") {
             let path = self.syntax.text(ty);
             let whole = format!("{path}::{text}");
+            if let Some(owner) = self.unknown_owner(path) {
+                return Ok(Some(Called {
+                    gives: None,
+                    whole: format!("{owner}::{text}"),
+                    receiver: None,
+                    stops: !self.syntax.named("function", text).is_empty(),
+                }));
+            }
+            if form.part("trait").is_some() {
+                return Ok(None);
+            }
             return Ok(self.is_outside(&whole).then(|| Called {
                 whole: self.whole_path(&whole),
                 receiver: None,
@@ -514,14 +547,12 @@ impl<'t> Translator<'_, 't> {
         let Some(whole) = self.outer_owner(node, &value)? else {
             return Ok(self.added_method(receiver, value, text));
         };
-        if !whole.starts_with("dyn ") && !self.syntax.named("function", text).is_empty() {
-            return Ok(None);
-        }
+        let own = !whole.starts_with("dyn ") && !self.syntax.named("function", text).is_empty();
         Ok(Some(Called {
             gives: self.promised_by(&whole, text),
             whole: format!("{whole}::{text}"),
             receiver: Some(value),
-            stops: STOPS.contains(&text),
+            stops: own || STOPS.contains(&text),
         }))
     }
 
@@ -564,7 +595,7 @@ impl<'t> Translator<'_, 't> {
         if let Some(value) = self.explained(node, form)? {
             return Ok(Some(value));
         }
-        let Ok(Some(called)) = self.outside_name(node, form) else {
+        let Ok(Some(called)) = self.outside_whole(node, form) else {
             return Ok(None);
         };
         let last = called.whole.rsplit("::").next().unwrap_or_default();
@@ -1056,9 +1087,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         };
         let name = self.syntax.text(name);
-        if !self.syntax.named("function", name).is_empty() {
-            return Ok(None);
-        }
+        let own = !self.syntax.named("function", name).is_empty();
         let mut values = vec![value];
         for argument in Syntax::children(arguments) {
             if self.is_closure(argument) || self.can_write(argument) {
@@ -1066,7 +1095,7 @@ impl<'t> Translator<'_, 't> {
             }
             values.push(self.value(argument)?);
         }
-        let stops = STOPS.contains(&name);
+        let stops = own || STOPS.contains(&name);
         let whole = self.here(node, &format!("{owner}::{name}"));
         self.asked(node, whole, &values, None, stops).map(Some)
     }

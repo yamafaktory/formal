@@ -332,6 +332,10 @@ impl<'t> Translator<'_, 't> {
         let whole = &subject.text;
         match form.kind {
             "any" => Ok(None),
+            "skip" if self.syntax.text(node) == "()" => {
+                self.same(node, &subject.ty, &Type::Unit)?;
+                Ok(None)
+            }
             "bind" => {
                 let name = form.part("name").ok_or_else(|| self.unknown(node))?;
                 self.found(node, self.syntax.text(name), subject, found)?;
