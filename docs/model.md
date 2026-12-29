@@ -47,6 +47,10 @@ of the same function can give two answers. These assumptions are not checked:
 - An attribute macro in the table of `language.toml` leaves the function as written.
 - The build is the default one of Cargo, on Linux x86-64. When the default features leave the function out, **formal** reads the crate
   with all its features. The model says so.
+- A value goes away without an effect, except when its type has a `drop` of its own in this code. **formal** refuses a function where such
+  a value goes away.
+- A lent iterator is the list of what is left of it. **formal** refuses a call that uses it up, except a loop and the calls that take the
+  next items.
 - An `async` function runs to its end where the code awaits it. A cancelled future has no model.
 
 ## References
@@ -75,7 +79,21 @@ These faults gave a wrong model while we wrote the engine. Look for them in each
   the same inputs, and the answers must match. Add a sample there for each new thing that an exact model can hold.
 - `formal-code/examples/model.rs` prints the model of one function. Use it to try a change.
 
-Record a model again with `formal model`, from the folder of its fixture. Read what moves.
+`FORMAL_RECORD_MODELS=1 cargo test -p formal-code --test model each_recorded` writes the recorded models again. Read what moves.
+
+`scripts/library-names.py` makes `library_names` from the sources of the Rust library. Run it again for each new version of Rust.
+
+## What formal does not translate in Rust
+
+**formal** refuses the function, or holds the part as unknown:
+
+- Inline assembly, procedural macros, and a macro that the files at hand do not define.
+- `spawn`, `select!`, and a future that nothing awaits.
+- The content of a `Cell`, a `RefCell` or a lock.
+- A function where a value with a `drop` of its own goes away.
+- A reference that unknown code can keep, or an iterator that an unknown call moves.
+- A trait of the code on a type of the library, when the library has a method of the same name.
+- A type that the text alone does not settle.
 
 ## Coverage
 

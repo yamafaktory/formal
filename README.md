@@ -326,6 +326,18 @@ Three things keep the loop cheap:
   `positivity` and `nlinarith`. A proof recovered this way appears under `recovered`
   and never goes back to the agent.
 
+### Start from the code: `formal model`
+
+`formal model <file> <function>` writes the model for you, from Go, Python or Rust code:
+
+```console
+formal model ring.py wrap > Ring.lean
+```
+
+The spec holds the function, its inputs and a `code:` line. Add the properties, then run `formal check` with `--run` to compare the
+model with the code. When **formal** cannot translate a part, the model holds it as unknown and the command says which part.
+**formal** refuses a function that it cannot model faithfully. [docs/model.md](docs/model.md) says what a model assumes.
+
 ### One command: `formal check`
 
 `formal check <spec>` runs the whole loop on a Lean spec in one process, with no server.

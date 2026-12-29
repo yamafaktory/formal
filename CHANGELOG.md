@@ -2,6 +2,15 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.36.0
+
+### Added
+
+- `formal model <file> <function>` writes a Lean spec that models a function of Go, Python or Rust code. The spec carries the `code:` line, the inputs and their bounds, so `formal check` compares the model with the real code at once. You add the properties.
+- When **formal** cannot translate a part of the code, the model holds that part as unknown and the command names it on standard error. A property of such a model holds whatever the unknown part answers. **formal** compares no model of this kind with the code.
+- When no faithful model exists, the command prints the line and the reason. Rust support is not complete: `docs/model.md` lists what **formal** does not translate.
+- A spec can import `Formal.Unicode`, the letter tables of Rust, and `Formal.Recursion`, which helps Lean accept a function that calls itself. The models that `formal model` writes use both.
+
 ## 3.35.4
 
 Nothing changes for a user. `bench/hunt.py` runs an agent on two tasks from KiviDB, with and without **formal**. Both were right 6 times out of 6, and **formal** cost 1.7 times as much. `bench/hunts/README.md` has the results.

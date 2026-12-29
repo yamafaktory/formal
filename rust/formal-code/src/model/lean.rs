@@ -353,6 +353,7 @@ const TAKEN: [&str; 17] = [
 ];
 
 pub(super) fn defined(name: &str) -> String {
+    let name = &*allowed(name);
     let helper = width_of(name).is_some() || TAKEN.contains(&name);
     if helper || KEYWORDS.contains(&name) {
         format!("{name}'")
