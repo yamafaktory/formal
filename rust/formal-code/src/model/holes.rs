@@ -69,10 +69,15 @@ impl Hole {
             [only] => only.clone(),
             parts => format!("({})", parts.join(", ")),
         };
+        let given_here = match names.as_slice() {
+            [only] => only.clone(),
+            parts => format!("({})", parts.join(", ")),
+        };
+        let after = format!("Lang.afterCall n \"{name}\" {given_here}");
         let kept = self.gives.iter().zip(&answers);
         let kept: Vec<String> = kept
             .map(|(ty, name)| fitted(ty, name, 9).unwrap_or_else(|| name.clone()))
-            .chain(["n + 1".to_string()])
+            .chain([after])
             .collect();
         let kept = match kept.as_slice() {
             [only] => only.clone(),

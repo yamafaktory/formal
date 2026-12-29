@@ -2549,7 +2549,7 @@ fn a_call_outside_the_file_is_one_that_lean_knows_nothing_about() {
         );
         assert!(!model.contains("/-- code: "), "{source}\n{model}");
         assert!(
-            model.contains("outside' := outside' + 1"),
+            model.contains("outside' := (Lang.afterCall outside' \""),
             "{source}\n{model}"
         );
         assert!(
@@ -3804,7 +3804,8 @@ fn a_value_with_a_drop_of_its_own_goes_away_in_a_step_that_can_stop() {
         let ends = |line: &&str| line.trim_start().starts_with("return ");
         assert!(lines.iter().any(ends), "{model}");
         for pair in lines.windows(2).filter(|pair| ends(&pair[1])) {
-            assert_eq!(pair[0].trim(), "outside' := outside' + 1", "{model}");
+            let step = "outside' := (Lang.afterCall outside' \"B_drop'\" ";
+            assert!(pair[0].trim().starts_with(step), "{model}");
         }
         assert!(body.contains("← (B_drop' outside')"), "{model}");
     }
@@ -5234,4 +5235,28 @@ fn the_rest_of_a_function_starts_before_a_pointer_that_it_uses() {
 fn a_rest_that_can_hand_out_a_reference_to_what_changes_stays_refused() {
     let source = "fn f(n: u8, v: &mut Vec<u8>) -> &mut u8 { let m = n / 2; mine!(v); &mut v[m] }";
     assert!(gapped(source).is_err());
+}
+
+#[test]
+fn an_unknown_call_can_depend_on_what_the_calls_before_it_got() {
+    let model = open("fn f(n: u8) -> u8 { other::set(n, 3); other::get() }", "f").unwrap();
+    for wanted in [
+        "outside' := (Lang.afterCall outside' \"other_set\" (n, 3))",
+        "outside' := (Lang.afterCall outside' \"other_get\" ())",
+        "opaque Lang.afterCall ",
+    ] {
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+    }
+    let model = open(
+        "fn f(n: u8) { let r: Result<u8, u8> = Ok(n); other::set(r, Ok::<u8, u8>(n)); }",
+        "f",
+    )
+    .unwrap();
+    assert!(model.contains(": (Lang.Result Int Int))"), "{model}");
+    let source = "static mut P: u8 = 0;\nfn f(n: u8) -> u8 { unsafe { P = n; } unsafe { P } }";
+    let model = open(source, "f").unwrap();
+    assert!(
+        model.contains("(Lang.afterCall outside' \"f_line_2\" n)"),
+        "{model}"
+    );
 }

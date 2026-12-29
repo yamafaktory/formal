@@ -45,6 +45,7 @@ pub(super) fn needed(body: &str) -> String {
         .filter_map(|block| {
             let own = block.strip_prefix("def Lang.");
             let own = own.or_else(|| block.strip_prefix("inductive Lang."));
+            let own = own.or_else(|| block.strip_prefix("opaque Lang."));
             let name = words(own?).next()?;
             Some((name, block.trim_end()))
         })

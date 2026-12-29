@@ -35,8 +35,9 @@ the tactic for a function that calls itself.
 
 ## What an open model assumes
 
-An unknown part becomes an `opaque` function in Lean. Lean knows its type and nothing else. Each call gets a new number, so two calls
-of the same function can give two answers. These assumptions are not checked:
+An unknown part becomes an `opaque` function in Lean. Lean knows its type and nothing else. Each call gets a number
+that stands for all the calls before it and for what they got. So two calls of the same function can give two answers, and the answer of
+`other::get()` can depend on what `other::set(n)` got. These assumptions are not checked:
 
 - A call of outside code returns or panics. It does not run forever.
 - Outside code changes only what it can reach through a `&mut`. A type with `Cell`, `RefCell` or a lock can change behind a `&`. The

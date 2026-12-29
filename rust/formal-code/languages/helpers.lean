@@ -1,3 +1,5 @@
+opaque Lang.afterCall {α : Type} (n : Int) (call : String) (given : α) : Int := n + 1
+
 def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 
 def Lang.item {α : Type} (xs : List α) (i : Int) : Option α :=

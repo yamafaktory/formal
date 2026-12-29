@@ -131,16 +131,12 @@ impl<'t> Translator<'_, 't> {
             changes: 0,
             leaves: false,
         });
+        let at = self.answers.len() - 1;
         let texts: Vec<String> = values
             .iter()
             .map(|value| format!(" {}", value.text))
             .collect();
-        let action = format!(
-            "(⦃{}⦄ {}{})",
-            self.answers.len() - 1,
-            count.text,
-            texts.concat()
-        );
+        let action = format!("(⦃{}⦄ {}{})", at, count.text, texts.concat());
         let answer = if stops {
             self.bind(&action, gives)
         } else {
@@ -149,7 +145,23 @@ impl<'t> Translator<'_, 't> {
             self.line(format!("let {text} : {ty} := {action}"));
             Value { text, ty: gives }
         };
-        self.line(format!("{COUNT} := {COUNT} + 1"));
+        let passed: Vec<String> = values
+            .iter()
+            .map(|value| {
+                if is_built(&value.text) {
+                    format!("({} : {})", value.text, self.lean_type(&value.ty))
+                } else {
+                    value.text.clone()
+                }
+            })
+            .collect();
+        let passed = match passed.as_slice() {
+            [only] => only.clone(),
+            parts => format!("({})", parts.join(", ")),
+        };
+        self.line(format!(
+            "{COUNT} := (Lang.afterCall {COUNT} \"⦃{at}⦄\" {passed})"
+        ));
         Ok(answer)
     }
 
@@ -300,4 +312,10 @@ impl<'t> Translator<'_, 't> {
         let whole = format!("{owner} from");
         self.asked(node, whole, &[value], Some(wanted), true)
     }
+}
+
+/// Whether `text` is more than a name or a number, so that Lean may need its type.
+fn is_built(text: &str) -> bool {
+    let plain = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '\'');
+    text == "none" || !text.chars().all(plain)
 }
