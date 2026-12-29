@@ -272,11 +272,15 @@ impl<'t> Translator<'_, 't> {
             let Some(pattern) = form.and_then(|form| form.part("pattern")) else {
                 continue;
             };
+            let value = PLACES.get(at).and_then(|name| self.find(name));
+            let value = value.ok_or_else(|| self.unknown(child))?;
+            if self.reach.open && matches!(self.types.head(&value.ty), Type::Outside(_)) {
+                self.outside_parts(child, pattern, &value)?;
+                continue;
+            }
             if !self.mutable(pattern).is_empty() {
                 return Err(self.unknown(child));
             }
-            let value = PLACES.get(at).and_then(|name| self.find(name));
-            let value = value.ok_or_else(|| self.unknown(child))?;
             self.unpack(child, pattern, value, None)?;
         }
         Ok(())
@@ -393,6 +397,9 @@ impl<'t> Translator<'_, 't> {
 
     fn inner_body(&mut self, node: Node<'t>, body: Node<'t>, result: &Type) -> Outcome<()> {
         self.bodies.push(body);
+        if self.reach.open {
+            self.unknown_constants(node)?;
+        }
         self.unpack_parameters(node)?;
         if self.syntax.has_modules() {
             if self.buries(node) {

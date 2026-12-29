@@ -133,7 +133,7 @@ impl<'t> Translator<'_, 't> {
             for held in split(inner.unwrap_or(text), ',') {
                 let (name, bounds) = held.split_once(':').unwrap_or((held, ""));
                 let name = name.trim();
-                if name.starts_with('\'') {
+                if name.starts_with('\'') || self.reach.open && name.starts_with("const ") {
                     continue;
                 }
                 let plain = |letter: char| letter.is_alphanumeric() || letter == '_';
@@ -151,6 +151,26 @@ impl<'t> Translator<'_, 't> {
             }
         }
         Ok(found)
+    }
+
+    pub(super) fn constants(&self, node: Node<'t>) -> Vec<(&'t str, &'static str)> {
+        let own = node.child_by_field_name("type_parameters");
+        let around = self.around(node);
+        let around = around.and_then(|held| held.child_by_field_name("type_parameters"));
+        let mut found = Vec::new();
+        for list in own.into_iter().chain(around) {
+            let mut cursor = list.walk();
+            for held in list.named_children(&mut cursor) {
+                let part = |name: &str| held.child_by_field_name(name);
+                if held.kind() == "const_parameter"
+                    && let (Some(name), Some(ty)) = (part("name"), part("type"))
+                    && let Some(width) = width_of(self.syntax.text(ty))
+                {
+                    found.push((self.syntax.text(name), width.name));
+                }
+            }
+        }
+        found
     }
 
     pub(super) fn around(&self, node: Node<'t>) -> Option<Node<'t>> {

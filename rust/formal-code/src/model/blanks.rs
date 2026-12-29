@@ -52,6 +52,8 @@ const SAFE: [&str; 24] = [
     "warn",
 ];
 
+const WAITS: [&str; 3] = ["join", "select", "try_join"];
+
 pub(super) fn is_known(name: &str) -> bool {
     SAFE.contains(&name)
         || super::outside::MACROS
@@ -77,6 +79,10 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
             let name = name.map_or("", |name| syntax.text(name));
             let name = name.rsplit("::").next().unwrap_or(name);
             let text = without_literals(syntax, node);
+            if WAITS.contains(&name) {
+                let leaves = ["?", "return", "break", "continue"];
+                return leaves.iter().any(|word| text.contains(word));
+            }
             let leaves = ["?", "return", "break", "continue", "&mut", "await"];
             return !SAFE.contains(&name) || leaves.iter().any(|word| text.contains(word));
         }
@@ -115,7 +121,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
-        if exits(self.syntax, node, false) || node.kind() == "closure_expression" {
+        if exits(self.syntax, node, false) {
             return Ok(None);
         }
         let mut around = std::iter::successors(Some(node), Node::parent);

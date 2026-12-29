@@ -2983,3 +2983,45 @@ fn a_write_inside_a_macro_is_not_missed() {
         assert!(!overwrites(&model), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_parameter_of_an_outside_type_a_constant_parameter_and_a_returned_function_are_unknown() {
+    let cases = [
+        (
+            "fn f(State(s): State<u8>, Path(id): Path<String>) -> usize { id.len() }",
+            "let id : ",
+        ),
+        (
+            "fn f(Json(mut b): Json<App>) -> usize { b.add(1); b.len() }",
+            "let b : ",
+        ),
+        (
+            "fn f<const N: usize>(v: [u8; N]) -> usize { N + v.len() }",
+            "let N : Int := ",
+        ),
+        (
+            "fn f(n: u8) -> impl Fn(u8) -> u8 { move |x| x / 2 + n / 2 }",
+            "(f_line_1 outside' n)",
+        ),
+        (
+            "async fn f(n: u8) -> u8 { let mut k = n; tokio::select! { x = other::a(n) => { k = x; }, _ = other::b() => {} } k }",
+            "k := v'1.2",
+        ),
+    ];
+    for (source, held) in cases {
+        assert!(strict(source).is_err(), "{source}");
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(model.contains("A model of"), "{source}\n{model}");
+    }
+    let refused = [
+        "fn f(n: u8) -> u8 { let mut k = n; let mut g = move |x: u8| other::go(&mut k, x); g(3); k }",
+        "async fn f(n: u8) -> u8 { let mut k = n; loop { tokio::select! { x = other::a(n) => { k = x; break; }, _ = other::b() => {} } } k }",
+        "async fn f(n: u8) -> u8 { tokio::select! { x = other::a(n) => { return x; }, _ = other::b() => {} } n }",
+    ];
+    for source in refused {
+        if let Ok(model) = open(source, "f") {
+            panic!("{source}\n{model}");
+        }
+    }
+}

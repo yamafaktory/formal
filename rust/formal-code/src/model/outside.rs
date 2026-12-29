@@ -249,8 +249,9 @@ pub(super) fn declarations(types: &[(String, String)]) -> String {
         };
         let _ = write!(
             text,
-            "/-- A value of {}, {more}. -/\nstructure {name} where\n  id : Nat\n  deriving \
-             DecidableEq, Repr, Inhabited\n\n",
+            "/-- A value of {}, {more}. `id` says which value it is, not what it holds: two equal \
+             ones can hold different things at different times. -/\nstructure {name} where\n  id : \
+             Nat\n  deriving DecidableEq, Repr, Inhabited\n\n",
             spoken(whole)
         );
     }
@@ -329,6 +330,12 @@ impl<'t> Translator<'_, 't> {
         let plain = node.kind() == "pointer_type" || FLOATS.contains(&text);
         if self.reach.open && plain {
             return Some(self.foreign_type(text));
+        }
+        if self.reach.open
+            && node.kind() == "array_type"
+            && let Some(item) = node.child_by_field_name("element")
+        {
+            return self.ty(item).ok().map(|ty| Type::List(Box::new(ty)));
         }
         if self.reach.open && node.kind() == "dynamic_type" {
             return Some(self.foreign_type(text));
@@ -853,6 +860,29 @@ impl<'t> Translator<'_, 't> {
             place.row + 1,
             place.column + 1
         )
+    }
+
+    pub(super) fn unknown_constants(&mut self, node: Node<'t>) -> Outcome<()> {
+        for (name, width) in self.constants(node) {
+            let whole = self.here(node, &format!("the constant `{name}`"));
+            let value = self.asked(node, whole, &[], Some(Type::Int(width)), false)?;
+            self.introduce(name, &value);
+        }
+        Ok(())
+    }
+
+    pub(super) fn outside_parts(
+        &mut self,
+        node: Node<'t>,
+        pattern: Node<'t>,
+        value: &Value,
+    ) -> Outcome<()> {
+        for name in Writers::names(self.syntax, pattern) {
+            let whole = self.here(node, &format!("the part `{name}`"));
+            let part = self.asked(node, whole, std::slice::from_ref(value), None, false)?;
+            self.introduce(name, &part);
+        }
+        Ok(())
     }
 
     fn outside_macro(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
