@@ -7365,3 +7365,40 @@ fn a_receiver_with_a_type_is_the_value_in_it() {
     let copies = "struct A { n: u8 }\nimpl Clone for A { fn clone(&self) -> A { A { n: 9 } } }\nimpl A { fn f(self: std::sync::Arc<Self>) -> u8 { let t = self.clone(); t.n } }";
     assert!(strict(copies).is_err());
 }
+
+#[test]
+fn a_closure_that_answers_nothing_changes_its_variables() {
+    for (body, changed) in [
+        ("k.map(|a| n = a); n", "n := "),
+        ("k.map(|a| { n = a; }); n", "n := "),
+        ("k.map(|a| n = a).unwrap_or_else(|| n = 4); n", "n := 4"),
+        ("k.map(|a| n += a).is_some() as u8 + n", "n := "),
+    ] {
+        let source = format!("fn f(k: Option<u8>) -> u8 {{ let mut n = 0; {body} }}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(changed), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn append_empties_the_list_that_it_takes() {
+    let source = "struct S { a: Vec<u8>, b: Vec<u8> }\nimpl S { fn f(&mut self) { self.a.append(&mut self.b); } }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("List.append") && model.contains("b := []"),
+        "{model}"
+    );
+}
+
+#[test]
+fn a_local_of_an_unknown_type_can_keep_what_a_call_lends_it() {
+    let body = "let mut b = [0u8; 8]; c.go(&mut b); b[0] = 3; c.stop(); b[0]";
+    let local = format!("fn f(n: u8) -> u8 {{ let mut c = other::P::new(n); {body} }}");
+    let model = open(&local, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(renewed(&model, "b") > 1, "{model}");
+    assert!(model.contains("let mut c :"), "{model}");
+    let given = format!("fn f(c: &mut other::P) -> u8 {{ {body} }}");
+    let model = open(&given, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(renewed(&model, "b"), 0, "{model}");
+}

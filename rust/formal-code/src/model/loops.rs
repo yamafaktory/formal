@@ -285,6 +285,14 @@ impl<'t> Translator<'_, 't> {
         };
         let place = self.place(receiver)?;
         self.replaces(node, &place.value.ty);
+        let mut arguments = arguments.to_vec();
+        let emptied = if key == "list.append" {
+            let lent = self.lent_arguments(node, &mut arguments)?;
+            Some(*lent.first().ok_or_else(|| self.unknown(node))?)
+        } else {
+            None
+        };
+        let arguments = arguments.as_slice();
         let mut values = match arguments {
             [only] if range_form(self.syntax, *only).is_some() => {
                 self.with_ends(node, place.value.clone(), *only)?
@@ -311,6 +319,11 @@ impl<'t> Translator<'_, 't> {
         };
         let root = self.variable(node, place.name)?.text;
         self.store_in(&place, &root, &changed.text);
+        if let Some(emptied) = emptied {
+            let ty = place.value.ty.clone();
+            let text = "[]".to_string();
+            self.put(node, emptied, &Value { text, ty })?;
+        }
         Ok(answer)
     }
 }

@@ -56,21 +56,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         }
         let mut arguments = arguments.to_vec();
-        let mut lent = self.inner_arguments(node, &mut arguments)?;
-        for argument in &arguments {
-            let name = self
-                .root(*argument)
-                .filter(|name| self.syntax.text(*argument) == *name);
-            let own = name.is_some_and(|name| {
-                let held = self
-                    .find(name)
-                    .is_some_and(|held| held.text == escaped(name));
-                held && self.frame.lent.contains(&name)
-            });
-            if !lent.contains(argument) && (own || self.reads_lent_field(*argument)?) {
-                lent.push(*argument);
-            }
-        }
+        let lent = self.lent_arguments(node, &mut arguments)?;
         let known = match name {
             "take" => arguments.len() == 1,
             "replace" | "swap" => arguments.len() == 2,
@@ -98,6 +84,30 @@ impl<'t> Translator<'_, 't> {
             return Ok(Some(unit()));
         }
         Ok(Some(old))
+    }
+
+    /// The arguments that a call gets as a place it can change, without the `&mut` in front.
+    pub(super) fn lent_arguments(
+        &mut self,
+        node: Node<'t>,
+        arguments: &mut [Node<'t>],
+    ) -> Outcome<Vec<Node<'t>>> {
+        let mut lent = self.inner_arguments(node, arguments)?;
+        for argument in arguments.iter() {
+            let name = self
+                .root(*argument)
+                .filter(|name| self.syntax.text(*argument) == *name);
+            let own = name.is_some_and(|name| {
+                let held = self
+                    .find(name)
+                    .is_some_and(|held| held.text == escaped(name));
+                held && self.frame.lent.contains(&name)
+            });
+            if !lent.contains(argument) && (own || self.reads_lent_field(*argument)?) {
+                lent.push(*argument);
+            }
+        }
+        Ok(lent)
     }
 
     pub(super) fn exact(&mut self, node: Node<'t>) -> Option<u64> {
@@ -277,7 +287,7 @@ impl<'t> Translator<'_, 't> {
         children.any(|child| self.has_word(child, is))
     }
 
-    fn put(&mut self, node: Node<'t>, at: Node<'t>, value: &Value) -> Outcome<()> {
+    pub(super) fn put(&mut self, node: Node<'t>, at: Node<'t>, value: &Value) -> Outcome<()> {
         self.reads_twice(at)?;
         let place = self.place(at)?;
         self.changeable(node, place.name)?;

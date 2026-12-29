@@ -328,7 +328,11 @@ impl<'t> Translator<'_, 't> {
             self.unpack(node, pattern, item.clone(), None)?;
         }
         let wanted = name != "for_each";
-        let value = self.inside(body, wanted)?;
+        let value = if wanted {
+            self.body_answer(body)?
+        } else {
+            self.inside(body, false)?
+        };
         let answer = match value {
             Some(value) if value.ty == Type::Never => return Err(self.unknown(node)),
             Some(value) => value,

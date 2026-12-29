@@ -49,6 +49,23 @@ impl<'s, 't> Translator<'s, 't> {
         }
     }
 
+    /// The answer of the body of a closure. A body that ends in `;` or in a `for` answers nothing, and
+    /// so does an empty one.
+    pub(super) fn body_answer(&mut self, body: Node<'t>) -> Outcome<Option<Value>> {
+        let block = self.syntax.plain(body);
+        let last = Syntax::children(block).last().copied();
+        let empty = last.is_none_or(|last| {
+            let text = self.syntax.text(last);
+            let statement = last.kind() == "expression_statement" && text.trim_end().ends_with(';');
+            statement
+                || ["for_expression", "let_declaration", "while_expression"].contains(&last.kind())
+        });
+        if block.kind() != "block" || !empty {
+            return self.inside(body, true);
+        }
+        Ok(Some(self.inside(body, false)?.unwrap_or_else(unit)))
+    }
+
     pub(super) fn statements(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let mut children = Syntax::children(node);
         children.retain(|child| child.kind() != "label");

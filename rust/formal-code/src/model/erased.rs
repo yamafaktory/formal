@@ -664,6 +664,19 @@ fn closed(node: Node<'_>, source: &str) -> Option<String> {
     })
 }
 
+/// A closure that only assigns, such as `|a| n = a`, with its body in a block.
+fn assigning(node: Node<'_>, source: &str) -> Option<String> {
+    let above = node.parent()?;
+    let assigns = matches!(
+        node.kind(),
+        "assignment_expression" | "compound_assignment_expr"
+    );
+    let whole = above.kind() == "closure_expression"
+        && above.child_by_field_name("body") == Some(node)
+        && above.child_by_field_name("return_type").is_none();
+    (assigns && whole).then(|| format!("{{ {}; }}", &source[node.byte_range()]))
+}
+
 fn open_range(call: Node<'_>) -> Option<(usize, usize)> {
     if call.kind() != "call_expression" {
         return None;
@@ -876,6 +889,7 @@ fn expanded(
     }
     if let Some(text) = unbracketed(node, source)
         .or_else(|| closed(node, source))
+        .or_else(|| assigning(node, source))
         .or_else(|| awaited_block(node, source))
         .or_else(|| unpinned(node, source))
         .or_else(|| indexed(node, source))

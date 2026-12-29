@@ -363,6 +363,8 @@ impl<'t> Translator<'_, 't> {
                 "the code decides itself what happens when a value that can change this one goes away",
             ));
         }
+        let why = refusal(node, "code outside the file can change this value");
+        self.declared_mutable(std::iter::once(name), &why)?;
         let function = self.open.last().map_or("", String::as_str);
         let whole = format!("{function}::{name}{WITH}each change through a reference to it");
         let ty = held.ty.clone();
@@ -437,6 +439,7 @@ impl<'t> Translator<'_, 't> {
         others.any(|(at, name)| {
             *at < last
                 && *name != loose.name
+                && runs_before(node, *at, last)
                 && (self.is_risky(node) || !is_parameter(self.syntax, node, name))
                 && self.can_hold(name)
         })
@@ -464,6 +467,28 @@ impl<'t> Translator<'_, 't> {
         self.refresh_rest(node, false)?;
         Ok(held.text)
     }
+}
+
+/// Whether `node` runs code on the name at `at` before it reads the one at `last`. To name a value
+/// or to lend it runs nothing.
+fn runs_before(node: Node<'_>, at: usize, last: usize) -> bool {
+    const NAMES: [&str; 5] = [
+        "identifier",
+        "mutable_specifier",
+        "parenthesized_expression",
+        "reference_expression",
+        "self",
+    ];
+    let above = std::iter::successors(Some(found_at(node, at)), Node::parent);
+    let mut above = above.take_while(|held| *held != node && held.end_byte() <= last);
+    above.any(|held| {
+        let method = held.kind() == "field_expression"
+            && held.parent().is_some_and(|call| {
+                call.kind() == "call_expression"
+                    && call.child_by_field_name("function") == Some(held)
+            });
+        !method && !NAMES.contains(&held.kind())
+    })
 }
 
 fn found_at(node: Node<'_>, at: usize) -> Node<'_> {

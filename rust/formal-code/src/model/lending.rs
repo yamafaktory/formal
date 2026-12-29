@@ -160,14 +160,16 @@ impl<'t> Translator<'_, 't> {
         changed.dedup();
         let fixed = self.fixed_among(function, &changed);
         let fixed: Vec<&str> = fixed.into_iter().map(|at| changed[at]).collect();
+        let mut keeper = false;
         for name in &changed {
+            if lent.iter().any(|(_, place)| place.name == *name) {
+                continue;
+            }
             let ty = self.variable(node, name)?.ty;
-            let outside = matches!(self.types.head(&ty), Type::Outside(_));
-            if !(lent.iter().any(|(_, place)| place.name == *name)
-                || outside && fixed.contains(name))
-            {
+            if !matches!(self.types.head(&ty), Type::Outside(_)) {
                 return Err(why.clone());
             }
+            keeper |= !fixed.contains(name);
         }
         let paths: Vec<&str> = lent.iter().map(|(path, _)| *path).collect();
         let free = self.keeps_none(node, &paths);
@@ -185,10 +187,12 @@ impl<'t> Translator<'_, 't> {
         {
             return Err(why.clone());
         }
-        if lends_raw(self.syntax.text(node)) {
-            if !self.is_loose(&loose, why)? {
-                return Err(why.clone());
-            }
+        let raw = lends_raw(self.syntax.text(node));
+        keeper &= standard.is_none();
+        if (keeper || raw) && !self.is_loose(&loose, why)? {
+            return Err(why.clone());
+        }
+        if keeper || raw {
             self.keeps |= changed.iter().any(|name| self.frame.lent.contains(name));
         }
         self.declared_mutable(lent.iter().map(|(_, place)| place.name), why)?;

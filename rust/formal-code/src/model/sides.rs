@@ -193,7 +193,7 @@ impl<'t> Translator<'_, 't> {
         if Syntax::taken(form).is_empty() {
             let body = form.part("body").ok_or_else(|| self.unknown(step))?;
             let kept = self.frame.scope.len();
-            let value = self.inside(body, true)?;
+            let value = self.body_answer(body)?;
             self.frame.scope.truncate(kept);
             let value = value.filter(|value| value.ty != Type::Never);
             let value = value.ok_or_else(|| self.unknown(step))?;
