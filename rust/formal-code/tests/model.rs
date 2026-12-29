@@ -4444,3 +4444,38 @@ fn a_literal_of_an_outside_type_translates_the_value_of_each_field() {
         }
     }
 }
+
+#[test]
+fn a_constant_of_a_type_is_a_pattern() {
+    let types = "#[derive(PartialEq, Clone, Copy)]\nstruct Cat;\nimpl Cat { const LU: u8 = 41; const LL: u8 = 42; }\nenum Act { Go, Stop }\nimpl Act { const TOP: u8 = 43; }\n";
+    for (function, held) in [
+        (
+            "fn f(n: u8) -> u8 { match n { Cat::LU => 1, Cat::LL => 2, _ => 3 } }",
+            "42",
+        ),
+        (
+            "fn f(n: u8) -> u8 { match n { Cat::LU | Cat::LL => 1, _ => 3 } }",
+            "42",
+        ),
+        (
+            "fn f(n: Option<u8>) -> u8 { match n { Some(Cat::LL) => 1, _ => 3 } }",
+            "42",
+        ),
+        (
+            "impl Cat { fn f(n: u8) -> bool { matches!(n, Self::LU) } }",
+            "41",
+        ),
+        (
+            "fn f(n: u8) -> u8 { match n { Act::TOP => 1, _ => 3 } }",
+            "43",
+        ),
+        (
+            "fn f(a: Act) -> u8 { match a { Act::Go => 1, Act::Stop => 3 } }",
+            "",
+        ),
+    ] {
+        let source = format!("{types}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{model}");
+    }
+}

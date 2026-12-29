@@ -408,6 +408,7 @@ impl<'t> Translator<'_, 't> {
                 self.same(node, &subject.ty, &Type::Option(Box::new(item)))?;
                 Ok(Some(format!("(Option.isNone {whole})")))
             }
+            "case" if self.is_constant_of_type(node, form) => self.equals(node, subject).map(Some),
             "shape" | "case" | "none" => self.shaped(node, form, subject, found),
             "tuple" => {
                 let items: Vec<Node<'t>> = form.all("item").collect();
@@ -527,6 +528,19 @@ impl<'t> Translator<'_, 't> {
             self.found(node, self.syntax.text(*name), &value, found)?;
         }
         Ok((!tests.is_empty()).then(|| format!("({})", tests.join(" && "))))
+    }
+
+    /// Whether the path `node` names a constant that an `impl` gives a type. A struct has no
+    /// variants, and a variant hides a constant with its name.
+    fn is_constant_of_type(&mut self, node: Node<'t>, form: &Form<'t>) -> bool {
+        let (Some(owner), Some(name)) = (form.part("type"), form.part("name")) else {
+            return false;
+        };
+        let owner = self.known(node, self.syntax.text(owner));
+        let Ok(Type::Shape(shape)) = owner.map(|owner| self.types.head(&owner)) else {
+            return false;
+        };
+        shape.record || shape.variant(self.syntax.text(name)).is_none()
     }
 
     fn equals(&mut self, node: Node<'t>, subject: &Value) -> Outcome<String> {
