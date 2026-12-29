@@ -5,6 +5,8 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    ROOM,
+    Refusal,
     closures::LATE,
     generic::Instance,
     lazy::reaches,
@@ -324,8 +326,23 @@ impl<'t> Translator<'_, 't> {
         }
         if !self.done.iter().any(|held| held.name == lean) {
             let saved = self.reach.open.then(|| self.clone());
-            let known = self.reach.size();
-            if let Err(why) = self.function(name, function, instance.clone()) {
+            let mut known = self.reach.size();
+            let outer = self.learnt_around();
+            if self.reach.open {
+                self.blamed = None;
+            }
+            let mut written = self.function(name, function, instance.clone());
+            while let (Err(why), Some(saved)) = (&written, &saved)
+                && self.reach.size() < ROOM
+                && self.learnt_around() == outer
+                && (self.reach.size() > known || self.leaves_blamed(why))
+            {
+                known = self.reach.size();
+                *self = saved.clone();
+                self.blamed = None;
+                written = self.function(name, function, instance.clone());
+            }
+            if let Err(why) = written {
                 let blamed = self.blamed.as_ref().filter(|(_, held)| *held == why);
                 let narrower = self.reach.size() < DEEP
                     && blamed
@@ -340,6 +357,16 @@ impl<'t> Translator<'_, 't> {
         }
         let done = self.done.iter().find(|held| held.name == lean);
         done.map(Rc::clone).ok_or_else(|| self.unknown(node))
+    }
+
+    /// Leaves the part that `why` blames unknown. It fails when formal tried that before.
+    fn leaves_blamed(&self, why: &Refusal) -> bool {
+        let blamed = self.blamed.as_ref().filter(|(_, held)| held == why);
+        self.reach.size() < DEEP
+            && blamed.is_some_and(|(node, held)| {
+                let mut blanks = self.reach.blanks.borrow_mut();
+                blanks.insert(*node, held.clone()).is_none()
+            })
     }
 
     pub(super) fn run(

@@ -176,6 +176,16 @@ impl<'t> Translator<'_, 't> {
         self.reach.callers.borrow().contains(&function.id())
     }
 
+    /// What formal learnt about the functions around the code that it reads now. While it stays the
+    /// same, only the function that failed needs another try.
+    pub(super) fn learnt_around(&self) -> (Vec<bool>, usize) {
+        let callers = self.reach.callers.borrow();
+        let around = self.calling.iter();
+        let around = around.chain([&self.frame.function, &self.frame.closure]);
+        let ends = self.reach.endings.borrow().len() + self.reach.handles.borrow().len();
+        (around.map(|node| callers.contains(node)).collect(), ends)
+    }
+
     fn outside_whole(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Called>> {
         let given = form.part("given").map(|given| self.syntax.text(given));
         let called = self.outside_name(node, form)?;
