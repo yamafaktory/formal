@@ -78,10 +78,12 @@ mod written;
 use build::{
     BUILD,
     WHOLE_BUILD,
+    asked_alone,
     assumed,
     default_features,
     every_feature,
     undecided,
+    with_theirs,
 };
 use language::{
     FILES,
@@ -146,23 +148,25 @@ pub struct Part {
 }
 
 /// The features of its crate that formal reads a file with.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Features {
     /// Those that a build turns on when it names none.
     Default,
     /// All that the crate has.
     All,
+    /// These, with those that they turn on, and without the default ones.
+    Only(Vec<String>),
 }
 
 /// `file`, which holds `text`, then each other file of its project that it can name.
 #[must_use]
 pub fn project(file: &Path, text: &str) -> Vec<Part> {
-    project_with(file, text, Features::Default)
+    project_with(file, text, &Features::Default)
 }
 
 /// The same as [`project`], with the features that the caller chooses.
 #[must_use]
-pub fn project_with(file: &Path, text: &str, features: Features) -> Vec<Part> {
+pub fn project_with(file: &Path, text: &str, features: &Features) -> Vec<Part> {
     let shown = file.display().to_string();
     let own = Part {
         file: shown.clone(),
@@ -178,11 +182,11 @@ pub fn project_with(file: &Path, text: &str, features: Features) -> Vec<Part> {
         .and_then(|end| end.to_str())
         .unwrap_or_default();
     if let Some(layout) = &loaded.language.modules {
-        let features = match features {
-            Features::Default => default_features,
-            Features::All => every_feature,
-        };
-        let parts = layout.parts(&whole, text, end, features);
+        let parts = layout.parts(&whole, text, end, &|manifest| match features {
+            Features::Default => default_features(manifest),
+            Features::All => every_feature(manifest),
+            Features::Only(names) => with_theirs(manifest, names.clone()),
+        });
         let mut parts = parts.unwrap_or(vec![own]);
         parts[0].file = shown;
         return parts;
@@ -261,7 +265,8 @@ fn decided(parts: Vec<Part>, name: &str, version: Option<&str>) -> Result<String
 }
 
 /// The model of the function `name` of `file`, which holds `text`, read with its project. When the
-/// default features of its crate leave the function out, formal reads it with all of them.
+/// default features of its crate leave the function out, formal reads it with all of them. When
+/// those leave it out too, formal reads it with only the features that a condition asks for.
 ///
 /// # Errors
 ///
@@ -275,15 +280,35 @@ pub fn model_in(
     let found = decided(project(file, text), name, version);
     let Err(why) = &found else { return found };
     let unread = format!("formal cannot translate `{name}`:");
-    if !why.what.starts_with(ABSENT) && !why.what.starts_with(&unread) {
+    let is_out = |why: &Refusal| {
+        let mut starts = [ABSENT, &unread, "`#![cfg("].into_iter();
+        starts.any(|start| why.what.starts_with(start))
+    };
+    if !is_out(why) {
         return found;
     }
-    let whole = decided(project_with(file, text, Features::All), name, version);
+    let whole = decided(project_with(file, text, &Features::All), name, version);
     let whole = whole.map(|text| text.replace(BUILD, WHOLE_BUILD));
-    match whole {
-        Err(why) if why.what.starts_with(ABSENT) || why.what.starts_with(&unread) => found,
-        whole => whole,
+    if !whole.as_ref().is_err_and(is_out) {
+        return whole;
     }
+    for names in asked_alone(text).into_iter().take(DEEPEST) {
+        let parts = project_with(file, text, &Features::Only(names));
+        let Some(mut on) = parts[0].features.clone() else {
+            break;
+        };
+        on.sort();
+        let build = if on.is_empty() {
+            "no features on Linux x86-64".to_string()
+        } else {
+            format!("only the features `{}` on Linux x86-64", on.join("`, `"))
+        };
+        let alone = decided(parts, name, version).map(|text| text.replace(BUILD, &build));
+        if !alone.as_ref().is_err_and(is_out) {
+            return alone;
+        }
+    }
+    found
 }
 
 /// The model of `name` in the build where each condition on it holds, when formal cannot decide it.

@@ -154,9 +154,13 @@ pub(super) fn subject(node: Node<'_>) -> Option<Node<'_>> {
 }
 
 pub(super) fn default_features(manifest: &toml::Table) -> Vec<String> {
+    with_theirs(manifest, vec!["default".to_string()])
+}
+
+/// The features `waiting`, with each one that they turn on.
+pub(super) fn with_theirs(manifest: &toml::Table, mut waiting: Vec<String>) -> Vec<String> {
     let table = manifest.get("features").and_then(toml::Value::as_table);
     let mut found: Vec<String> = Vec::new();
-    let mut waiting = vec!["default".to_string()];
     while let Some(name) = waiting.pop() {
         if name.contains(':') || name.contains('/') || found.contains(&name) {
             continue;
@@ -180,6 +184,48 @@ pub(super) fn every_feature(manifest: &toml::Table) -> Vec<String> {
         .chain(optional)
         .map(|(name, _)| name.clone())
         .collect()
+}
+
+/// The features that each condition of `text` asks for, when it also asks that another one is off.
+pub(super) fn asked_alone(text: &str) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    for (at, start) in text.match_indices("cfg(") {
+        let rest = &text[at + start.len()..];
+        let (mut depth, mut quoted) = (1, false);
+        let end = rest.find(|letter: char| {
+            match letter {
+                '"' => quoted = !quoted,
+                '(' if !quoted => depth += 1,
+                ')' if !quoted => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        let (mut on, mut off) = (Vec::new(), Vec::new());
+        named(end.map_or("", |end| &rest[..end]), &mut on, &mut off);
+        on.sort();
+        if !off.is_empty() && !found.contains(&on) {
+            found.push(on);
+        }
+    }
+    found
+}
+
+fn named(condition: &str, on: &mut Vec<String>, off: &mut Vec<String>) {
+    let condition = condition.trim();
+    if let Some((name, inner)) = condition.split_once('(') {
+        for part in parts(inner.strip_suffix(')').unwrap_or(inner)) {
+            if name.trim() == "not" {
+                named(part, off, on);
+            } else {
+                named(part, on, off);
+            }
+        }
+    } else if let Some((name, value)) = condition.split_once('=')
+        && name.trim() == "feature"
+    {
+        on.push(value.trim().trim_matches('"').to_string());
+    }
 }
 
 #[cfg(test)]

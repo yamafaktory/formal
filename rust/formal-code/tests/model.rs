@@ -3183,6 +3183,37 @@ fn a_function_of_a_feature_that_is_off_is_read_with_all_features() {
 }
 
 #[test]
+fn a_function_that_a_feature_turns_off_is_read_without_that_feature() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = "pub fn f(n: u8) -> u8 { n }\n#[cfg(all(not(feature = \"std\"), feature = \"small\"))]\npub fn g(n: u8) -> u8 { h(n) }\n#[cfg(feature = \"tiny\")]\nfn h(n: u8) -> u8 { n / 3 }\n#[cfg(not(feature = \"tiny\"))]\nfn h(n: u8) -> u8 { n / 5 }\n#[cfg(all(not(feature = \"std\"), not(feature = \"small\")))]\npub fn k(n: u8) -> u8 { n }\n#[cfg(all(not(feature = \"tiny\"), feature = \"small\", not(feature = \"std\")))]\npub fn l(n: u8) -> u8 { n }\n#[cfg(all(windows, not(feature = \"std\")))]\npub fn m(n: u8) -> u8 { n }\n";
+    let whole =
+        "#![cfg(all(not(feature = \"std\"), feature = \"small\"))]\npub fn p(n: u8) -> u8 { n }\n";
+    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[features]\ndefault = [\"std\"]\nstd = []\nsmall = [\"tiny\"]\ntiny = []\n";
+    std::fs::create_dir(folder.path().join("src")).expect("a folder");
+    std::fs::write(folder.path().join("Cargo.toml"), manifest).expect("a file");
+    let file = folder.path().join("src/lib.rs");
+    std::fs::write(&file, source).expect("a file");
+    let model = model_in(&file, source, "g", None).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("with only the features `small`, `tiny` on Linux"),
+        "{model}"
+    );
+    assert!(model.contains(" 3") && !model.contains(" 5"), "{model}");
+    let model = model_in(&file, source, "k", None).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("with no features on Linux"), "{model}");
+    for name in ["l", "m"] {
+        let why = model_in(&file, source, name, None).expect_err("no build holds it");
+        assert_eq!(why.to_string(), format!("there is no function `{name}`"));
+    }
+    std::fs::write(&file, whole).expect("a file");
+    let model = model_in(&file, whole, "p", None).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("with only the features `small`, `tiny` on Linux"),
+        "{model}"
+    );
+}
+
+#[test]
 fn two_functions_of_one_name_are_told_apart_by_what_their_traits_hold() {
     let source = "struct V(u8);\nimpl From<u8> for V { fn from(n: u8) -> Self { V(n) } }\nimpl From<bool> for V { fn from(n: bool) -> Self { V(7) } }\n";
     let why = strict_of(source, "V::from").expect_err("two functions");

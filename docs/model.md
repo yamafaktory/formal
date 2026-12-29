@@ -46,7 +46,8 @@ of the same function can give two answers. These assumptions are not checked:
 - A clone of an outside value equals that value.
 - An attribute macro in the table of `language.toml` leaves the function as written.
 - The build is the default one of Cargo, on Linux x86-64. When the default features leave the function out, **formal** reads the crate
-  with all its features. The model says so.
+  with all its features. When those leave it out too, **formal** reads the crate with only the features that a condition asks for. The
+  model says which build it describes.
 - A value goes away without an effect, except when its type has a `drop` of its own in this code. Then the model runs a step before each
   `return`. The step stands for unknown code that can stop. **formal** refuses the function when the value can reach another one. A
   lifetime, a pointer, a type parameter, a shared value or a cell in its type is enough for that.

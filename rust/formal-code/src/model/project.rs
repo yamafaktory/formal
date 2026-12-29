@@ -92,7 +92,7 @@ impl Layout {
         file: &Path,
         text: &str,
         end: &str,
-        features: fn(&toml::Table) -> Vec<String>,
+        features: &dyn Fn(&toml::Table) -> Vec<String>,
     ) -> Option<Vec<Part>> {
         let home = file.ancestors().skip(1).find(|folder| {
             self.manifest(folder)
