@@ -4339,3 +4339,18 @@ fn a_method_with_the_name_of_a_local_does_not_read_it() {
     let model = open(shown, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains(" t := "), "{model}");
 }
+
+#[test]
+fn a_type_parameter_hides_a_trait_with_its_name() {
+    let traits = "trait Float { const OFF: i32; fn low() -> u8 { 143 } }\ntrait Bits: Copy { const OFF: i32; fn low() -> u8; }\nimpl Float for f32 { const OFF: i32 = 4242; }\n";
+    let constant = format!(
+        "{traits}fn f<Float: Bits>(s: Float, e: i64) -> i64 {{ e - i64::from(Float::OFF) }}"
+    );
+    let model = open(&constant, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("opaque"), "{model}");
+    assert!(!model.contains("4242"), "{model}");
+    let call = format!("{traits}fn f<Float: Bits>(s: Float) -> u8 {{ Float::low() }}");
+    let model = open(&call, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("opaque"), "{model}");
+    assert!(!model.contains("143"), "{model}");
+}

@@ -145,7 +145,7 @@ impl<'t> Translator<'_, 't> {
                 if self.reach.open && extra.is_some() && !known {
                     continue;
                 }
-                if !name.chars().all(plain) || self.declares(name) {
+                if !name.chars().all(plain) || self.declares(name) && !self.is_only_trait(name) {
                     return Err(self.unknown(part));
                 }
                 match found.iter_mut().find(|(held, _)| *held == name) {
@@ -159,6 +159,15 @@ impl<'t> Translator<'_, 't> {
             }
         }
         Ok(found)
+    }
+
+    /// Whether `name` names a trait here and nothing else. A type parameter with that name hides it.
+    fn is_only_trait(&self, name: &str) -> bool {
+        let held = self.look(&["record", "choice", "alias", "shortened", "unlike"], name);
+        self.reach.open
+            && !held.is_empty()
+            && held.iter().all(|held| held.kind() == "trait_item")
+            && !self.syntax.foreign(&self.from, name)
     }
 
     pub(super) fn constants(&self, node: Node<'t>) -> Vec<(&'t str, &'static str)> {
