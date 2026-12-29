@@ -251,6 +251,16 @@ const TAKERS: [&str; 11] = [
     "map_while",
 ];
 
+/// Whether `node` is the one argument of a method that calls it with one value.
+fn is_taken(node: Node<'_>, source: &str) -> bool {
+    let given = node
+        .parent()
+        .filter(|given| given.kind() == "arguments" && given.named_child_count() == 1);
+    let method = given.and_then(|given| given.parent()?.child_by_field_name("function"));
+    let method = method.and_then(|function| function.child_by_field_name("field"));
+    method.is_some_and(|method| TAKERS.contains(&&source[method.byte_range()]))
+}
+
 /// Whether `node` is the path of a function that the file does not declare, given to a method that
 /// calls it with one value.
 fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
@@ -263,12 +273,7 @@ fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
         return false;
     };
     let owner = owner.trim();
-    let method = node
-        .parent()
-        .filter(|given| given.kind() == "arguments" && given.named_child_count() == 1);
-    let method = method.and_then(|given| given.parent()?.child_by_field_name("function"));
-    let method = method.and_then(|function| function.child_by_field_name("field"));
-    let taken = method.is_some_and(|method| TAKERS.contains(&&source[method.byte_range()]));
+    let taken = is_taken(node, source);
     let plain = taken
         && !PASSED.contains(&path)
         && name.starts_with(|letter: char| letter.is_lowercase())

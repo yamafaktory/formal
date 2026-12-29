@@ -5374,3 +5374,18 @@ fn what_a_parameter_refers_to_keeps_no_reference_to_what_the_function_holds() {
         assert!(open(source, "f").is_err(), "{source}");
     }
 }
+
+#[test]
+fn a_closure_with_a_name_that_calls_outside_code_runs_where_the_code_calls_it() {
+    for source in [
+        "fn f(n: u8) -> u8 { let c = |e: u8| -> u8 { let _ = other::close(1); e }; if n > 3 { return c(n); } c(2) }",
+        "fn f(v: Option<u8>) -> Option<other::B> { let g = |x: u8| other::go(x); v.map(g) }",
+        "fn f(v: Vec<u8>, l: impl Fn(u8) -> other::B) -> Vec<other::B> { let g = |x| l(x); v.into_iter().map(g).collect() }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
+    let wide = "fn f(n: u8) -> u64 { let c = |e: u8| -> u64 { other::close(e); 200 }; c(n) * 2 }";
+    let model = open(wide, "f").unwrap();
+    assert!(model.contains("(u64 (200 * 2))"), "{model}");
+}

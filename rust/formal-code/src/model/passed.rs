@@ -315,7 +315,8 @@ impl<'t> Translator<'_, 't> {
             .ok_or_else(|| self.unknown(node))?;
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
         let parameters = Syntax::taken(form);
-        let mut leaves = form.part("result").is_some() || parameters.len() != arguments.len();
+        let result = form.part("result");
+        let mut leaves = parameters.len() != arguments.len();
         self.syntax.within(body, &mut |form| {
             leaves |= matches!(form.kind, "return" | "attempt");
         });
@@ -354,7 +355,16 @@ impl<'t> Translator<'_, 't> {
             };
             given.push((pattern, Some(self.syntax.text(pattern)), held));
         }
-        self.at_home(kept, |own| own.inlined(closure, body, given))
+        self.at_home(kept, |own| {
+            let result = result.map(|ty| own.ty(ty)).transpose()?;
+            let value = own.inlined(closure, body, given)?;
+            let Some(result) = result.filter(|_| value.ty != Type::Never) else {
+                return Ok(value);
+            };
+            let value = own.coerced(value, &result);
+            own.same(closure, &value.ty, &result)?;
+            Ok(value)
+        })
     }
 
     fn inlined(

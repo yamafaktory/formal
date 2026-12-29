@@ -133,7 +133,7 @@ impl<'t> Translator<'_, 't> {
         let mut walked = Vec::new();
         self.leaves(base, &mut walked);
         for (_, step) in steps {
-            self.syntax.within(*step, &mut |form| {
+            self.syntax.within(self.closure_of(*step), &mut |form| {
                 hidden |= matches!(form.kind, "return" | "attempt");
                 let mut changed = self.assigned(form);
                 changed.extend(self.lends(form));
@@ -143,10 +143,17 @@ impl<'t> Translator<'_, 't> {
         !hidden
     }
 
+    /// The closure that `step` names, or `step` itself.
+    pub(super) fn closure_of(&self, step: Node<'t>) -> Node<'t> {
+        let held = self.held_closure(self.syntax.plain(step));
+        held.map_or(step, |at| self.closures[at].node)
+    }
+
     pub(super) fn changes_around(&self, step: Node<'t>) -> bool {
         if self.callable(step).is_some() {
             return true;
         }
+        let step = self.closure_of(step);
         let body = self.syntax.form(self.syntax.plain(step));
         let body = body.and_then(|form| form.part("body"));
         body.is_some_and(|body| {
@@ -185,7 +192,7 @@ impl<'t> Translator<'_, 't> {
         let Type::List(item) = self.types.head(&base.ty) else {
             return Ok(None);
         };
-        let keeps = |(_, step): &(&str, Node<'t>)| self.owns_copies(*step);
+        let keeps = |(_, step): &(&str, Node<'t>)| self.owns_copies(self.closure_of(*step));
         if changing && steps.iter().any(keeps) {
             return Ok(None);
         }
@@ -275,6 +282,13 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn staged(&mut self, node: Node<'t>, name: &str, item: Value) -> Outcome<Value> {
         let closure = self.syntax.plain(node);
+        if let Some(at) = self.held_closure(closure)
+            && self.changes_around(closure)
+        {
+            let kept = self.closures[at].clone();
+            let inner = kept.node;
+            return self.at_home(kept, |own| own.staged(inner, name, item));
+        }
         let form = self.syntax.form(closure);
         let Some(form) = form.filter(|form| form.kind == "closure") else {
             if let Some(function) = self.callable(closure) {
@@ -293,9 +307,10 @@ impl<'t> Translator<'_, 't> {
         };
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
         let parameters = Syntax::taken(form);
-        let ([parameter], None) = (parameters.as_slice(), form.part("result")) else {
+        let [parameter] = parameters.as_slice() else {
             return Err(self.unknown(node));
         };
+        let result = form.part("result").map(|ty| self.ty(ty)).transpose()?;
         let mut pattern = *parameter;
         if let Some(held) = self.syntax.form(pattern)
             && held.kind == "parameter"
@@ -322,6 +337,14 @@ impl<'t> Translator<'_, 't> {
             Some(value) => value,
             None if wanted => return Err(self.unknown(node)),
             None => super::translate::unit(),
+        };
+        let answer = match result {
+            Some(result) => {
+                let answer = self.coerced(answer, &result);
+                self.same(node, &answer.ty, &result)?;
+                answer
+            }
+            None => answer,
         };
         let answer = if wanted { self.fixed(&answer) } else { answer };
         self.frame.scope.truncate(kept);

@@ -160,7 +160,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn calls_outside(&self, step: Node<'t>) -> bool {
-        let body = self.syntax.form(self.syntax.plain(step));
+        let body = self.syntax.form(self.syntax.plain(self.closure_of(step)));
         let body = body.and_then(|form| form.part("body"));
         self.callable(step).is_some()
             || body.is_some_and(|body| self.reach.callers.borrow().contains(&body.id()))
@@ -180,6 +180,11 @@ impl<'t> Translator<'_, 't> {
         let closure = self.syntax.plain(step);
         if let Some(function) = self.callable(closure) {
             return self.call_unknown(step, function, item.into_iter().collect());
+        }
+        if let Some(at) = self.held_closure(closure) {
+            let kept = self.closures[at].clone();
+            let inner = kept.node;
+            return self.at_home(kept, |own| own.run_step(inner, item));
         }
         let form = self
             .syntax
