@@ -1294,6 +1294,24 @@ impl<'t> Translator<'_, 't> {
         Ok(value)
     }
 
+    fn no_unread(&mut self, node: Node<'t>, receiver: Node<'t>, name: &str) -> Outcome<()> {
+        if !self.unread_impl(None, name) {
+            return Ok(());
+        }
+        let (lines, fresh) = (self.frame.lines.len(), self.fresh);
+        let ty = self.value(receiver)?.ty;
+        self.frame.lines.truncate(lines);
+        self.fresh = fresh;
+        let owner = self.types.name(&ty);
+        if self.unread_impl(owner.as_deref(), name) {
+            return Err(refusal(
+                node,
+                &format!("the code writes `{name}` for a type that formal cannot read"),
+            ));
+        }
+        Ok(())
+    }
+
     fn call_made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
@@ -1305,6 +1323,9 @@ impl<'t> Translator<'_, 't> {
             && let Some(Type::Function(at)) = self.find(name).map(|held| held.ty)
         {
             return self.run_closure(node, at, &arguments);
+        }
+        if let Some(receiver) = form.part("receiver") {
+            self.no_unread(node, receiver, name)?;
         }
         if let Some(receiver) = form.part("receiver")
             && let Some(value) = self.call_of_trait(node, name, receiver, &arguments)?

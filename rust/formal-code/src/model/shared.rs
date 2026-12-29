@@ -30,12 +30,57 @@ fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut cursor).collect()
 }
 
+const KEPT: [&str; 18] = [
+    "async_trait",
+    "automatically_derived",
+    "bench",
+    "builder",
+    "diesel",
+    "export_name",
+    "ignore",
+    "instrument",
+    "link_name",
+    "link_section",
+    "no_mangle",
+    "schema",
+    "should_panic",
+    "sqlx",
+    "strum",
+    "target_feature",
+    "test",
+    "validate",
+];
+
+const PATHS: [&str; 8] = [
+    "async_trait::async_trait",
+    "axum::debug_handler",
+    "tokio::main",
+    "tokio::test",
+    "tracing::instrument",
+    "utoipa::path",
+    "unsafe",
+    "test_log::test",
+];
+
+fn keeps_code(text: &str) -> bool {
+    let inner = text.trim_start_matches(['#', '[', '!', ' ']);
+    let end = inner.find(|letter: char| !(letter.is_alphanumeric() || "_:".contains(letter)));
+    let name = &inner[..end.unwrap_or(inner.len())];
+    KEPT.contains(&name) || PATHS.contains(&name)
+}
+
 pub(super) fn trusted(tree: &Tree, whole: &str) -> Option<String> {
     let mut found = Vec::new();
     let mut left = vec![tree.root_node()];
     while let Some(node) = left.pop() {
         if node.kind() == "unsafe" {
             found.push((node.byte_range(), " ".repeat(node.byte_range().len())));
+        }
+        if node.kind() == "attribute_item" && keeps_code(&whole[node.byte_range()]) {
+            let text = &whole[node.byte_range()];
+            let blank = |letter: char| if letter == '\n' { '\n' } else { ' ' };
+            found.push((node.byte_range(), text.chars().map(blank).collect()));
+            continue;
         }
         if node.kind() == "macro_invocation"
             && let Some(text) = left_early(node, whole)

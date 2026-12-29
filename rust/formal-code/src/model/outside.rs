@@ -500,13 +500,15 @@ impl<'t> Translator<'_, 't> {
             && let Some(name) = form.part("name")
             && self.knows(&format!("list.{}", self.syntax.text(name)))
             && let (Some(receiver), Some(value)) = (form.part("receiver"), &called.receiver)
-            && self.kind_of(value) != Some("list")
+            && !self.listed.contains(&node.id())
         {
             let items = self.outside_items(node, value.clone())?;
             let receiver = self.syntax.plain(receiver).id();
             let before = self.clone();
             let link = self.given.insert(receiver, items);
+            self.listed.push(node.id());
             let answer = self.call_here(node, form);
+            self.listed.pop();
             match link {
                 Some(link) => self.given.insert(receiver, link),
                 None => self.given.remove(&receiver),
@@ -1097,12 +1099,28 @@ impl<'t> Translator<'_, 't> {
         let Some(function) = around.find(|node| node.kind() == "function_item") else {
             return true;
         };
-        let Some(name) = function.child_by_field_name("name") else {
+        let part = |name: &str| function.child_by_field_name(name);
+        let (Some(name), Some(body)) = (part("name"), part("body")) else {
             return true;
         };
-        let plain = |letter: char| !letter.is_alphanumeric() && letter != '_';
-        let words = self.syntax.text(function).split(plain);
-        words.filter(|word| *word == self.syntax.text(name)).count() > 1
+        self.names(body, self.syntax.text(name))
+    }
+
+    fn names(&self, node: Node<'t>, name: &str) -> bool {
+        if matches!(
+            node.kind(),
+            "identifier" | "field_identifier" | "token_tree"
+        ) {
+            let prefix = node
+                .parent()
+                .and_then(|above| above.child_by_field_name("path"));
+            let words = self.syntax.text(node);
+            let mut words = words.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+            return prefix != Some(node) && words.any(|word| word == name);
+        }
+        let mut cursor = node.walk();
+        node.named_children(&mut cursor)
+            .any(|child| self.names(child, name))
     }
 
     fn blame_around(&mut self, node: Node<'t>, why: &Refusal) {

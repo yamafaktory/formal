@@ -2888,3 +2888,68 @@ fn the_code_in_a_comment_of_a_model_cannot_end_the_comment() {
         "{model}"
     );
 }
+
+#[test]
+fn a_call_that_gives_code_to_an_unknown_list_ends() {
+    let sources = [
+        "fn f(n: u8) -> usize { let d = other::all(n); d.iter().filter(|(_, inside)| **inside).count() }",
+        "fn f(n: u8) -> usize { other::all(n).iter().filter(|x| x.weird()).map(|x| x.odd()).count() }",
+    ];
+    for source in sources {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("A model of"), "{source}\n{model}");
+    }
+    let chain = ".route(1, other::get(1))".repeat(24);
+    let source = format!("fn f(n: u8) -> u8 {{ let r = other::Router::new(){chain}; n }}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert_eq!(
+        model.matches(":= (other_get outside' ").count(),
+        24,
+        "{model}"
+    );
+}
+
+#[test]
+fn code_written_for_a_type_named_by_its_path_or_by_a_reference_is_not_missed() {
+    let types = "mod a { pub struct P { pub n: u8 } }\nstruct Q { n: u8 }\ntrait M { fn m(&self) -> u8 { 7 } }\n";
+    let read = format!(
+        "{types}impl M for a::P {{ fn m(&self) -> u8 {{ 3 }} }}\nfn f(p: &a::P) -> u8 {{ p.m() }}"
+    );
+    let model = strict(&read).unwrap_or_else(|why| panic!("{read}\n{why}"));
+    assert!(model.contains("return 3"), "{model}");
+    let refused = [
+        "impl Clone for a::P { fn clone(&self) -> a::P { a::P { n: 0 } } }\nfn f(p: &a::P) -> u8 { p.clone().n }",
+        "impl M for Q {}\nimpl M for &Q { fn m(&self) -> u8 { 9 } }\nfn f(q: &Q) -> u8 { (&q).m() }",
+        "impl M for u8 {}\nimpl M for &u8 { fn m(&self) -> u8 { 9 } }\nfn f(q: &u8) -> u8 { (&q).m() }",
+    ];
+    for source in refused {
+        let source = format!("{types}{source}");
+        if let Ok(model) = strict(&source) {
+            panic!("{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn an_attribute_of_a_known_crate_that_keeps_the_function_as_written_opens_the_model_only() {
+    for attribute in [
+        "#[tokio::main]",
+        "#[tracing::instrument(skip(n))]",
+        "#[utoipa::path(get, path = \"/x\")]",
+        "#[target_feature(enable = \"avx2\")]",
+    ] {
+        let source = format!("{attribute}\nfn f(n: u8) -> u8 {{ n }}");
+        assert!(strict(&source).is_err(), "{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("return n"), "{source}\n{model}");
+    }
+    for attribute in [
+        "#[hidden]",
+        "#[memoize]",
+        "#[derivative(Clone)]",
+        "#[other::main]",
+    ] {
+        let source = format!("{attribute}\nfn f(n: u8) -> u8 {{ n }}");
+        assert!(open(&source, "f").is_err(), "{source}");
+    }
+}

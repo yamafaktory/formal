@@ -246,7 +246,7 @@ impl<'t> Translator<'_, 't> {
             return Err(refusal(*own, &why));
         }
         for word in &self.syntax.language.skipped {
-            if !self.owned(Some(name), word).is_empty() {
+            if !self.owned(Some(name), word).is_empty() || self.unread_impl(Some(name), word) {
                 self.unlike.push((*own, name.to_string(), word.clone()));
             }
         }
@@ -497,6 +497,21 @@ impl<'t> Translator<'_, 't> {
                 })
             })
             .collect()
+    }
+
+    pub(super) fn unread_impl(&self, owner: Option<&str>, name: &str) -> bool {
+        self.syntax.named("function", name).iter().any(|function| {
+            let mut around = std::iter::successors(function.parent(), Node::parent);
+            let written = around.find(|node| matches!(node.kind(), "impl_item" | "function_item"));
+            let written = written.filter(|node| node.kind() == "impl_item");
+            let Some(written) = written.filter(|node| self.syntax.form(*node).is_none()) else {
+                return false;
+            };
+            let ty = written.child_by_field_name("type");
+            let text = ty.map_or("", |ty| self.syntax.text(ty));
+            let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+            owner.is_none_or(|owner| words.any(|word| word == owner))
+        })
     }
 
     pub(super) fn equal(&mut self, node: Node<'t>, ty: &Type) -> Outcome<()> {

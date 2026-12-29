@@ -20,11 +20,11 @@
 (self_parameter "&"? @_seen (self) @_self) @receiver
 (self_parameter . (mutable_specifier) @receiver.own . (self) @_self) @receiver
 (self) @name
-(impl_item !type_parameters trait: (_) @owner.trait "for" @_seen type: [(type_identifier) (primitive_type) (array_type) (tuple_type)] @owner.name body: (_) @_body) @owner
+(impl_item !type_parameters trait: (_) @owner.trait "for" @_seen type: [(type_identifier) (scoped_type_identifier) (primitive_type) (array_type) (tuple_type)] @owner.name body: (_) @_body) @owner
 ((impl_item type_parameters: (_) @owner.generic trait: (_) @owner.trait "for" @_seen type: (type_identifier) @owner.name (where_clause)? @owner.generic body: (_) @_body) @owner (#set! is "blanket"))
-(impl_item !type_parameters !trait type: (type_identifier) @owner.name body: (_) @_body) @owner
-(impl_item type_parameters: (_)? @owner.generic !trait type: (generic_type type: (type_identifier) @owner.name) @owner.whole (where_clause)? @owner.generic body: (_) @_body) @owner
-(impl_item type_parameters: (_)? @owner.generic trait: (_) @owner.trait "for" @_seen type: (generic_type type: (type_identifier) @owner.name) @owner.whole (where_clause)? @owner.generic body: (_) @_body) @owner
+(impl_item !type_parameters !trait type: [(type_identifier) (scoped_type_identifier)] @owner.name body: (_) @_body) @owner
+(impl_item type_parameters: (_)? @owner.generic !trait type: (generic_type type: [(type_identifier) (scoped_type_identifier)] @owner.name) @owner.whole (where_clause)? @owner.generic body: (_) @_body) @owner
+(impl_item type_parameters: (_)? @owner.generic trait: (_) @owner.trait "for" @_seen type: (generic_type type: [(type_identifier) (scoped_type_identifier)] @owner.name) @owner.whole (where_clause)? @owner.generic body: (_) @_body) @owner
 ((trait_item !type_parameters name: (_) @unlike.name) @unlike (#set! is "trait"))
 (struct_item (visibility_modifier)? @_seen !type_parameters name: (_) @record.name body: (field_declaration_list) @record.body) @record
 (struct_item (visibility_modifier)? @_seen name: (_) @record.name type_parameters: (_) @record.generic (where_clause)? @record.generic body: (field_declaration_list) @record.body) @record

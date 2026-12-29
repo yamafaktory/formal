@@ -303,6 +303,7 @@ impl Type {
             | Self::Char
             | Self::Text(_)
             | Self::Unit
+            | Self::Opaque(_)
             | Self::Itself(_) => false,
             Self::Option(inner)
             | Self::List(inner)
