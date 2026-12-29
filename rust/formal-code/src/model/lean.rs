@@ -595,15 +595,17 @@ pub(super) struct Unknown<'a> {
 
 impl Unknown<'_> {
     fn doc(&self, code: &str) -> String {
-        if self.types.is_empty() && self.calls.is_empty() && self.holes.is_empty() {
-            return format!("/-- code: {code} -/\n");
-        }
         let more = if self.keeps {
             " Its answer can refer to a value that it changes, and the model gives that value as it \
              is when the function returns."
         } else {
             ""
         };
+        if self.types.is_empty() && self.calls.is_empty() && self.holes.is_empty() {
+            let more = more.trim_start();
+            let line = if more.is_empty() { "" } else { "\n" };
+            return format!("/-- code: {code}{line}{more} -/\n");
+        }
         format!(
             "/-- A model of {code}. It calls or holds what formal knows nothing about.{more} -/\n"
         )

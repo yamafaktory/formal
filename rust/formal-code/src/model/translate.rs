@@ -401,6 +401,9 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     pub(super) fn ty(&mut self, node: Node<'t>) -> Outcome<Type> {
+        if let Some(ty) = self.lent_answer(node) {
+            return ty;
+        }
         self.own_type(node)
             .or_else(|why| self.outside_type(self.syntax.plain(node)).ok_or(why))
             .or_else(|why| {

@@ -305,6 +305,16 @@ impl Type {
         }
     }
 
+    /// Whether an unknown answer that comes with `changes` changed values is more than `()`.
+    pub(super) fn can_hold(&self, changes: usize) -> bool {
+        let parts = match self {
+            Self::Tuple(parts) => parts.as_slice(),
+            only => std::slice::from_ref(only),
+        };
+        let answers = &parts[..parts.len() - changes.min(parts.len())];
+        changes > 0 && answers.iter().any(|ty| *ty != Self::Unit)
+    }
+
     pub(super) fn can_link(&self, changes: usize) -> bool {
         if changes == 0 {
             return false;

@@ -996,7 +996,6 @@ fn a_change_that_the_caller_sees_is_given_back() {
         "fn f(n: &mut i64, k: &mut i64) { let mut m = n; if *k > 1 { m = k; } *m = 1; }",
         "fn f(p: &mut Option<i64>) { if let Some(n) = p { *n = 1; } }",
         "fn f(p: &mut Option<i64>) { match p { Some(n) => { *n = 1; } None => {} } }",
-        "fn f(p: &mut P) -> &mut i64 { &mut p.x }",
         "fn f(p: &mut P, k: &mut P) { let mut n = &mut p.x; *n = 1; n = &mut k.x; *n = 2; }",
         "fn f(p: &mut P, c: bool) { let n = if c { &mut p.x } else { &mut p.l[0] }; *n = 1; }",
         "fn f(v: Vec<(i64, i64)>) -> i64 { let mut v = v; if let Some((a, _)) = v.last_mut() { *a = 1; } v[0].0 }",
@@ -3098,7 +3097,7 @@ fn a_default_function_of_a_trait_without_types_reads_an_unknown_self() {
 
 #[test]
 fn a_result_that_formal_cannot_match_leaves_only_the_last_part_unknown() {
-    let source = "struct S { n: u8, k: Option<u8> }\nimpl S { fn f(&mut self) -> Result<&mut u8, u8> { self.n = 4; match &mut self.k { Some(k) => Ok(k), None => Err(3) } } }";
+    let source = "struct S { n: u8, k: Option<u8> }\nimpl S { fn f(&mut self) -> other::Held<&mut u8> { self.n = 4; match &mut self.k { Some(k) => Ok(k), None => Err(3) } } }";
     let model = open(source, "S::f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("self := { self with n := 4 }"), "{model}");
     assert!(model.contains("self := v'1.2"), "{model}");
@@ -3416,4 +3415,87 @@ fn a_value_taken_out_leaves_the_default_that_the_code_writes() {
     assert!(model.contains("return ({ n := 7 } : S)"), "{model}");
     assert!(model.contains("let v'1 ← S_default ()"), "{model}");
     assert!(model.contains("s := v'1"), "{model}");
+}
+
+const HELD: &str = "struct S { n: u8, v: Vec<u8> }\nimpl S { fn n_mut(&mut self) -> &mut u8 { &mut self.n } fn v_mut(&mut self, k: usize) -> Option<&mut u8> { self.v.get_mut(k) } }\n";
+
+#[test]
+fn an_answer_that_lends_a_place_gives_its_value_when_the_function_returns() {
+    let cases = [
+        ("fn f(s: &mut S) -> &mut u8 { &mut s.n }", "return (s.n, s)"),
+        (
+            "fn f(s: &mut S) -> &mut u8 { s.n = 3; s.n_mut() }",
+            "let v'1 ← S_n_mut (s)",
+        ),
+        (
+            "fn f(s: &mut S) -> &mut u8 { let r = &mut s.n; *r = 3; r }",
+            "s := { s with n := r }",
+        ),
+        (
+            "fn f(s: &mut S) -> Option<&mut u8> { s.v.iter_mut().find(|x| **x == 3) }",
+            "Lang.firstOf s.v",
+        ),
+    ];
+    for (function, held) in cases {
+        let source = format!("{HELD}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{model}");
+        assert!(
+            model
+                .contains("/-- code: a.rs f\nIts answer can refer to a value that it changes, and"),
+            "{model}"
+        );
+    }
+}
+
+#[test]
+fn a_write_through_a_lent_answer_is_never_lost() {
+    let functions = [
+        "fn f(s: &mut S) -> u8 { *s.n_mut() = 3; s.n }",
+        "fn f(s: &mut S) -> u8 { let r = s.n_mut(); *r = 3; s.n }",
+        "fn f(s: &mut S) -> u8 { if let Some(r) = s.v_mut(0) { *r = 3; } s.n }",
+        "fn f(s: &mut S) -> u8 { s.v_mut(0).map(|r| *r = 3); s.n }",
+        "fn f(s: &mut S) -> &mut u8 { *s.n_mut() = 3; s.n_mut() }",
+        "fn f(s: &mut S) -> &mut u8 { let r = s.n_mut(); *r = 3; r }",
+        "fn f(s: &mut S) -> &mut u8 { let r = hidden(s); *r = 3; r }",
+        "fn f(s: &mut S) -> (&mut u8, u8) { let r = s.n_mut(); *r = 3; (r, 1) }",
+        "fn f(s: &mut S) -> Option<&mut u8> { s.v_mut(0).map(|r| { *r = 3; r }) }",
+        "fn f(s: &mut S) -> Option<&mut u8> { s.v.iter_mut().map(|r| { *r = 3; r }).next() }",
+        "fn f(s: &mut S) -> Option<&mut u8> { let g = S::v_mut; g(s, 0).map(|r| { *r = 3; r }) }",
+    ];
+    for function in functions {
+        let source = format!("{HELD}{function}");
+        assert!(strict(&source).is_err(), "{function}");
+        if let Ok(model) = open(&source, "f") {
+            assert!(
+                model.contains("Nothing here says how"),
+                "{function}\n{model}"
+            );
+            assert!(overwrites(&model), "{function}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_path_from_the_root_and_a_default_of_an_alias_mean_the_type_of_the_library() {
+    let cases = [
+        "type R<T> = ::core::result::Result<T, E>;\nfn f(n: u8) -> R<u8> { if n > 3 { Ok(n) } else { Err(E::A) } }",
+        "type R<T, B = E> = std::result::Result<T, B>;\nfn f(n: u8) -> R<u8> { if n > 3 { Ok(n) } else { Err(E::A) } }",
+        "type R<A, B> = Result<B, A>;\nfn f(n: u8) -> R<E, u8> { if n > 3 { Ok(n) } else { Err(E::A) } }",
+        "struct S { p: alloc::sync::Arc<[u8]>, q: ::std::vec::Vec<u8> }\nfn f(s: &S) -> usize { s.p.len() + s.q.len() }",
+        "fn f(n: u8) -> ::std::option::Option<u8> { Some(n) }",
+    ];
+    for code in cases {
+        let source = format!("enum E {{ A, B }}\n{code}");
+        strict(&source).unwrap_or_else(|why| panic!("{code}\n{why}"));
+    }
+    let refused = [
+        "type R<T, B = E> = std::result::Result<T, B>;\nfn f(n: u8) -> R<u8> { if n > 3 { Ok(n) } else { Err(4) } }",
+        "type R<T, B> = std::result::Result<T, B>;\nfn f(n: u8) -> R<u8> { Ok(n) }",
+        "mod sync { struct Arc<T> { t: T } }\nfn f(s: sync::Arc<[u8]>) -> usize { s.len() }",
+    ];
+    for code in refused {
+        let source = format!("enum E {{ A, B }}\n{code}");
+        assert!(strict(&source).is_err(), "{code}");
+    }
 }

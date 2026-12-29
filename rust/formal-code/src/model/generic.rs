@@ -595,22 +595,34 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.syntax.altered(self.syntax.text(name), *own) {
             return Err(refusal(node, &why));
         }
-        let names: Vec<&'t str> = Syntax::children(names)
-            .into_iter()
-            .map(|name| self.syntax.text(name))
-            .collect();
+        let part = |name: Node<'t>, part: &str| name.child_by_field_name(part);
+        let names = Syntax::children(names);
+        let name_of = |name: &Node<'t>| self.syntax.text(part(*name, "name").unwrap_or(*name));
+        let texts: Vec<&'t str> = names.iter().map(name_of).collect();
         let mut held = Vec::new();
         for argument in Syntax::children(arguments) {
             held.push(self.ty(argument)?);
         }
+        let more = names.iter().skip(held.len());
+        let more: Option<Vec<Node<'t>>> = more.map(|name| part(*name, "default_type")).collect();
         let depth = self.open.len();
-        if names.len() != held.len() || self.open.iter().any(|open| open == "shortened") {
-            return Err(self.unknown(node));
-        }
+        let known = names.len() >= held.len() && !self.open.iter().any(|open| open == "shortened");
+        let more = more.filter(|_| known).ok_or_else(|| self.unknown(node))?;
         self.open.push("shortened".to_string());
-        let generics = std::mem::replace(&mut self.generics, names.into_iter().zip(held).collect());
+        let generics = texts.iter().copied().zip(held).collect();
+        let generics = std::mem::replace(&mut self.generics, generics);
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(*own));
-        let ty = self.ty(ty);
+        let mut defaults = Vec::new();
+        for default in &more {
+            defaults.push(self.ty(*default));
+        }
+        let given = texts.len() - more.len();
+        let defaults: Outcome<Vec<Type>> = defaults.into_iter().collect();
+        let ty = defaults.and_then(|defaults| {
+            self.generics
+                .extend(texts[given..].iter().copied().zip(defaults));
+            self.ty(ty)
+        });
         self.from = from;
         self.generics = generics;
         self.open.truncate(depth);

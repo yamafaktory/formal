@@ -1279,3 +1279,39 @@ function = "generic_sums"
 [[case]]
 file = "redefined/code.rs"
 function = "three_products"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::size_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::byte_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::item_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::scanned_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::either_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::raised_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::through_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::parts_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::best_mut"

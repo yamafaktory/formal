@@ -403,7 +403,11 @@ impl<'t> Translator<'_, 't> {
                 }
                 Ok(self.bind(&value.text, item))
             }
-            "call" => self.call(node, form),
+            "call" => match self.lent_whole(node, form) {
+                Some(list) => self.value(list),
+                None => self.call(node, form),
+            },
+            "lent" => self.placed(node, form),
             "get" => self.get(node, form),
             "make" => self.made(node, form),
             "skip" if self.syntax.text(node) == "()" => Ok(unit()),
@@ -1209,6 +1213,9 @@ impl<'t> Translator<'_, 't> {
             }
             self.awaited.push(node.id());
         }
+        if self.lends_answer(function) && !self.is_placed(node) {
+            return Err(self.unknown(node));
+        }
         let lean = self.lean_name(name, function, instance.as_ref());
         self.settled_home(function, &format!("{lean} "))?;
         if let Some(running) = self.frame.running.clone()
@@ -1382,7 +1389,7 @@ impl<'t> Translator<'_, 't> {
         let (Some(name), Some(arguments)) = (form.part("name"), form.part("arguments")) else {
             return Err(self.unknown(node));
         };
-        let name = self.syntax.text(name);
+        let name = self.reading(node, form, self.syntax.text(name));
         let mut arguments = Syntax::children(arguments);
         if form.part("type").is_none()
             && form.part("receiver").is_none()

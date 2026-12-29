@@ -42,6 +42,7 @@ mod package;
 mod passed;
 mod patterns;
 mod pinned;
+mod placed;
 mod prepared;
 mod project;
 mod ranges;

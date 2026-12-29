@@ -1261,9 +1261,11 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn is_final(&self, node: Node<'t>) -> bool {
-        let [_] = self.calling.as_slice() else {
-            return false;
-        };
+        self.calling.len() == 1 && self.is_last(node)
+    }
+
+    /// Whether the function answers with `node` and does nothing after it.
+    pub(super) fn is_last(&self, node: Node<'t>) -> bool {
         let mut below = node;
         while let Some(above) = below.parent() {
             let mut cursor = above.walk();
@@ -1371,7 +1373,8 @@ impl<'t> Translator<'_, 't> {
                     .ok_or_else(|| refusal(call.node, "formal cannot tell the type of each value"))
             };
             let gives = settled(&call.gives)?;
-            let linked = gives.can_link(call.changes);
+            let linked = gives.can_link(call.changes)
+                || gives.can_hold(call.changes) && self.is_lending(call.node);
             self.keeps |= linked;
             if linked && !self.is_final(call.node) {
                 let why = refusal(

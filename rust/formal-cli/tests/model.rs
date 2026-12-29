@@ -108,6 +108,9 @@ mod keyed;
 #[path = "../../../tests/fixtures/model/laid/code.rs"]
 mod laid;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/lending/code.rs"]
+mod lending;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/letters/code.rs"]
 mod letters;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1230,6 +1233,56 @@ fn pathed_run(function: &str, x: &Value) -> Option<Run> {
     Some(Box::new(move || json!(own(n))))
 }
 
+fn lending_run(function: &str, x: &Value) -> Option<Run> {
+    let item = |held: &lending::Item| json!({"id": held.id, "count": held.count});
+    let shelf = move |held: &lending::Shelf| {
+        let items: Vec<Value> = held.items.iter().map(item).collect();
+        json!({"size": held.size, "bytes": held.bytes, "items": items, "best": held.best})
+    };
+    let read = |held: &Value| lending::Shelf {
+        size: fitted(&held["size"]),
+        bytes: octets(&held["bytes"]),
+        items: held["items"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|item| lending::Item {
+                id: fitted(&item["id"]),
+                count: fitted(&item["count"]),
+            })
+            .collect(),
+        best: (!held["best"].is_null()).then(|| fitted(&held["best"])),
+    };
+    let function = function.strip_prefix("Shelf::")?.to_string();
+    let alone = ["size_mut", "raised_mut", "parts_mut", "best_mut"].contains(&function.as_str());
+    let (mut held, given) = if alone {
+        (read(x), Value::Null)
+    } else {
+        (read(&x[0]), x[1].clone())
+    };
+    Some(Box::new(move || {
+        let answer = match function.as_str() {
+            "size_mut" => json!(held.size_mut()),
+            "byte_mut" => json!(held.byte_mut(size(&given))),
+            "item_mut" => json!(held.item_mut(fitted(&given)).map(|held| item(held))),
+            "scanned_mut" => {
+                let answer = held.scanned_mut(fitted(&given)).map(|held| item(held));
+                result(answer, |bad| json!(bad))
+            }
+            "either_mut" => json!(held.either_mut(given.as_bool().expect("a flag"))),
+            "raised_mut" => json!(held.raised_mut()),
+            "through_mut" => json!(held.through_mut(size(&given))),
+            "parts_mut" => {
+                let (first, second) = held.parts_mut();
+                json!([first, second])
+            }
+            "best_mut" => result(held.best_mut().map(|held| *held), |bad| json!(bad)),
+            _ => panic!("no answer for {function}"),
+        };
+        json!([answer, shelf(&held)])
+    }))
+}
+
 fn redefined_run(function: &str, x: &Value) -> Option<Run> {
     let own: fn(u8, u8) -> u8 = match function {
         "lower" => redefined::lower,
@@ -1706,7 +1759,8 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 35] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 36] = [
+    lending_run,
     redefined_run,
     pathed_run,
     awaited_run,
@@ -2104,6 +2158,6 @@ folders!(
     again, basics, bits, bounds, broad, changes, closures, errors, awaited, called, expanded,
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
-    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, redefined, patterns,
-    phrases, pointers, printed, readings, structures, text, traits, wide
+    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, redefined, lending,
+    patterns, phrases, pointers, printed, readings, structures, text, traits, wide
 );
