@@ -185,6 +185,12 @@ impl<'t> Translator<'_, 't> {
         {
             return Err(why.clone());
         }
+        if lends_raw(self.syntax.text(node)) {
+            if !self.is_loose(&loose, why)? {
+                return Err(why.clone());
+            }
+            self.keeps |= changed.iter().any(|name| self.frame.lent.contains(name));
+        }
         self.declared_mutable(lent.iter().map(|(_, place)| place.name), why)?;
         let answer = gives.or(standard);
         let answer = answer.unwrap_or_else(|| self.types.open());
@@ -210,4 +216,10 @@ impl<'t> Translator<'_, 't> {
             ty: answer,
         })
     }
+}
+
+/// Whether the code gives away a raw pointer. The code that gets it can keep it, whatever it answers.
+pub(super) fn lends_raw(text: &str) -> bool {
+    let pointers = ["*mut", "*const", "&raw ", "addr_of", "as_mut_ptr"];
+    pointers.iter().any(|word| text.contains(word))
 }

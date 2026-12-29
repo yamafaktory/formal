@@ -9,6 +9,7 @@ use tree_sitter::Node;
 use super::{
     Refusal,
     labels::Slot,
+    lending::lends_raw,
     outside::WITH,
     shared::{
         Writers,
@@ -371,13 +372,14 @@ impl<'t> Translator<'_, 't> {
         let standard = self.standard_call(node);
         let can_write = !changed.is_empty() && standard.is_none();
         let loose = self.loose_after(node, &changed);
-        if wanted
-            && can_write
-            && !Writers::is_read(self.syntax, node, function)
+        let raw = lends_raw(self.syntax.text(node));
+        if can_write
+            && (raw || wanted && !Writers::is_read(self.syntax, node, function))
             && !self.is_loose(&loose, why)?
         {
             return Ok(None);
         }
+        self.keeps |= raw && changed.iter().any(|name| self.frame.lent.contains(name));
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
         if Writers::strangers(self.syntax, &[node], known) {
             return Ok(None);

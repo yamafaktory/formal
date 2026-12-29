@@ -4444,7 +4444,7 @@ fn a_type_without_a_lifetime_keeps_no_reference_to_a_local() {
     );
     let model = open(&lent, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("gap: other::go!(i, s, b) -/"), "{model}");
-    let refused = [
+    let kept = [
         format!(
             "struct S {{ at: *mut u8, k: other::Path, n: u8 }}\nimpl S {{ fn put(&mut self, n: u8) {{ self.n = n; }} }}\nfn f(s: &mut S, n: u8) -> u8 {{ {body} }}"
         ),
@@ -4453,10 +4453,9 @@ fn a_type_without_a_lifetime_keeps_no_reference_to_a_local() {
         ),
         own.replace("s.put(1);", "unsafe { s.put(1); }"),
     ];
-    for source in refused {
-        if let Ok(model) = open(&source, "f") {
-            panic!("{source}\n{model}");
-        }
+    for source in kept {
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(renewed(&model, "b") > 0, "{source}\n{model}");
     }
 }
 
@@ -4646,9 +4645,8 @@ fn a_number_made_by_a_cast_keeps_no_reference() {
         open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
     }
     let pointer = "fn f(b: u8) -> usize { let mut v = vec![b, 3]; let k = other::at(&mut v) as *mut u8; other::go(k); v.len() }";
-    if let Ok(model) = open(pointer, "f") {
-        panic!("{model}");
-    }
+    let model = open(pointer, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(renewed(&model, "v") > 0, "{model}");
 }
 
 #[test]
@@ -5406,12 +5404,14 @@ fn what_a_parameter_refers_to_keeps_no_reference_to_what_the_function_holds() {
         let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
         assert!(overwrites(&model), "{source}\n{model}");
     }
+    let shadowed = "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { let mut r = other::make(); r.close(v); r.go(); v.len() }";
+    assert!(open(shadowed, "f").is_err());
     for source in [
-        "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { let mut r = other::make(); r.close(v); r.go(); v.len() }",
         "struct S { r: *mut Vec<u8>, k: other::R }\nfn f(v: &mut Vec<u8>, r: &mut S) -> usize { other::go(r, v); v.len() }",
         "fn f(v: &mut Vec<u8>, r: &mut other::R) -> usize { unsafe { other::t() }; r.close(v); v.len() }",
     ] {
-        assert!(open(source, "f").is_err(), "{source}");
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(renewed(&model, "v") > 0, "{source}\n{model}");
     }
 }
 
@@ -6587,7 +6587,8 @@ fn a_value_that_unknown_code_can_still_hold_changes_before_each_use() {
         assert!(renewed(&model, held) >= times, "{source}\n{model}");
     }
     let raw = "struct T { r: *mut Vec<u8>, k: other::R }\nfn f(v: &mut Vec<u8>, r: &mut T) -> usize { go(r, v); v.len() }";
-    assert!(open(&format!("{head}{raw}"), "f").is_err());
+    let model = open(&format!("{head}{raw}"), "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(renewed(&model, "v") > 0, "{model}");
 }
 
 #[test]
@@ -6835,7 +6836,8 @@ fn a_raw_borrow_can_change_its_value() {
     ] {
         let source = format!("fn f(n: u8) -> u8 {{ let mut v = n; {body} }}");
         let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
-        assert!(model.contains("  v := v'1.2"), "{source}\n{model}");
+        assert!(model.contains("  v := v'"), "{source}\n{model}");
+        assert!(renewed(&model, "v") > 0, "{source}\n{model}");
     }
 }
 
@@ -7287,4 +7289,45 @@ fn a_method_is_found_through_the_deref_of_the_code() {
     let source = format!("{head}fn f(d: &mut D) {{ d.push(1); }}");
     let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
     assert!(model.contains("d := v'1"), "{model}");
+}
+
+#[test]
+fn a_raw_pointer_changes_its_variable_at_any_time() {
+    for (function, name, times) in [
+        (
+            "unsafe fn f(b: u8) -> u8 { let mut v = b; let r = other::ffi(&mut v as *mut u8, 3); if r == 0 { return 0; } v }",
+            "v",
+            2,
+        ),
+        (
+            "fn f(b: &mut u8) -> u8 { let r = unsafe { other::ffi(b as *mut u8, 3) }; if r == 0 { return 0; } *b }",
+            "b",
+            2,
+        ),
+        (
+            "fn f(b: u8) -> u8 { let mut v = b; let p = &raw mut v; v = 5; let r = unsafe { other::read(p) }; r }",
+            "v",
+            3,
+        ),
+        (
+            "fn f(b: u8) -> u8 { let mut v = b; let p = std::ptr::addr_of_mut!(v); other::go(p); v }",
+            "v",
+            1,
+        ),
+    ] {
+        let model = open(function, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(renewed(&model, name) >= times, "{function}\n{model}");
+    }
+}
+
+#[test]
+fn two_variables_of_one_name_keep_their_own_references() {
+    let source = "fn f(b: u8) -> u8 { let mut v = b; let p = other::P::new(&mut v); let r = { let v = 5u8; p.go(); v }; r / 2 + v }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(renewed(&model, "v") > 0, "{model}");
+    assert!(!model.contains("(f_v outside' v_'"), "{model}");
+    let arms = "fn f(b: u8, k: other::K) -> u8 { let mut v = b; let p = other::P::new(&mut v); match k.n() { Some(w) if w > v => p.go(), _ => {} } v }";
+    if let Ok(model) = open(arms, "f") {
+        assert!(renewed(&model, "v") > 1, "{model}");
+    }
 }

@@ -26,6 +26,12 @@ use super::{
 pub(super) struct Loose {
     function: usize,
     name: String,
+    /// The code that declares the variable, or 0 for a parameter. There is none when the function
+    /// declares the name once, so that the name is enough.
+    binder: Option<usize>,
+    /// Whether a raw pointer can reach the variable. Other code can then use it at any time, also
+    /// while the function changes it.
+    raw: bool,
     /// Where the function can meet a changed value first: at the call, or at the loop around it.
     from: usize,
     call: (usize, usize),
@@ -87,25 +93,25 @@ impl<'t> Translator<'_, 't> {
         let Some(function) = function.filter(|_| self.reach.open && own) else {
             return Vec::new();
         };
-        if self.is_risky(node) || self.names_pointer(self.syntax.text(function), &mut Vec::new()) {
-            return Vec::new();
-        }
+        let raw = self.has_pointers(node, function);
         let asked = self.calling.len() == 1;
-        let followed = names.iter().all(|name| {
+        let names = names.iter().filter(|name| self.find(name).is_some());
+        let followed = names.clone().all(|name| {
             !self.is_pointer(name)
                 && (asked || !self.frame.lent.contains(name))
                 && (self.changeable(node, name).is_ok() || self.is_hidden(name))
-                && self.find(name).is_some()
-                && self.bindings(function, name) <= 1
+                && (!self.frame.lent.contains(name) || self.bindings(function, name) <= 1)
         });
         if !followed {
             return Vec::new();
         }
         let looped = around.iter().rfind(|above| LOOPS.contains(&above.kind()));
         let from = looped.map_or(node.start_byte(), Node::start_byte);
-        let loose = names.iter().map(|name| Loose {
+        let loose = names.map(|name| Loose {
             function: self.frame.function,
             name: (*name).to_string(),
+            binder: Some(self.binder(node, name)),
+            raw,
             from,
             call: (node.start_byte(), node.end_byte()),
         });
@@ -128,11 +134,14 @@ impl<'t> Translator<'_, 't> {
         if names.iter().any(|name| self.bindings(outer, name) > 1) {
             return false;
         }
+        let raw = self.has_pointers(node, outer);
         let looped = around.iter().rfind(|above| LOOPS.contains(&above.kind()));
         let from = looped.map_or(node.start_byte(), Node::start_byte);
         let loose = names.iter().map(|name| Loose {
             function,
             name: (*name).to_string(),
+            binder: None,
+            raw,
             from,
             call: (node.start_byte(), node.end_byte()),
         });
@@ -142,6 +151,10 @@ impl<'t> Translator<'_, 't> {
         true
     }
 
+    fn has_pointers(&self, node: Node<'t>, function: Node<'t>) -> bool {
+        self.is_risky(node) || self.names_pointer(self.syntax.text(function), &mut Vec::new())
+    }
+
     fn bindings(&self, node: Node<'t>, name: &str) -> usize {
         let pattern = node.child_by_field_name("pattern");
         let own = pattern.is_some_and(|held| Writers::names(self.syntax, held).contains(&name));
@@ -149,6 +162,64 @@ impl<'t> Translator<'_, 't> {
         inner.fold(usize::from(own), |sum, child| {
             sum + self.bindings(child, name)
         })
+    }
+
+    /// Whether the name of `loose` means that variable at `node`.
+    fn is_same(&self, loose: &Loose, node: Node<'t>) -> bool {
+        let held = loose.binder;
+        held.is_none_or(|held| held == self.binder(node, &loose.name))
+    }
+
+    /// The code that declares the variable `name` for `node`, or 0 for a parameter.
+    fn binder(&self, node: Node<'t>, name: &str) -> usize {
+        let binds = |held: Node<'t>| {
+            let pattern = held.child_by_field_name("pattern");
+            let pattern = pattern.and_then(|pattern| match pattern.kind() {
+                "match_pattern" => pattern.named_child(0),
+                _ => Some(pattern),
+            });
+            pattern.is_some_and(|pattern| Writers::names(self.syntax, pattern).contains(&name))
+        };
+        let mut inner = node;
+        while let Some(above) = inner.parent() {
+            let part = |field: &str| above.child_by_field_name(field);
+            let found = match above.kind() {
+                "function_item" => return 0,
+                "block" => {
+                    let before = |held: &Node<'t>| held.end_byte() <= inner.start_byte();
+                    let mut held = Syntax::children(above).into_iter().filter(before);
+                    held.rfind(|held| held.kind() == "let_declaration" && binds(*held))
+                }
+                "for_expression" => (part("body") == Some(inner) && binds(above)).then_some(above),
+                "match_arm" => (part("pattern") != Some(inner) && binds(above)).then_some(above),
+                "let_chain" => {
+                    let before = |held: &Node<'t>| held.end_byte() <= inner.start_byte();
+                    let mut held = Syntax::children(above).into_iter().filter(before);
+                    held.rfind(|held| held.kind() == "let_condition" && binds(*held))
+                }
+                "if_expression" | "while_expression"
+                    if part("consequence").or(part("body")) == Some(inner) =>
+                {
+                    let test = part("condition");
+                    let held = test.map_or_else(Vec::new, |test| match test.kind() {
+                        "let_chain" => Syntax::children(test),
+                        _ => vec![test],
+                    });
+                    let mut held = held.into_iter();
+                    held.rfind(|held| held.kind() == "let_condition" && binds(*held))
+                }
+                "closure_expression" => {
+                    let held = part("parameters").filter(|held| *held != inner);
+                    held.filter(|held| Writers::names(self.syntax, *held).contains(&name))
+                }
+                _ => None,
+            };
+            if let Some(found) = found {
+                return found.id();
+            }
+            inner = above;
+        }
+        0
     }
 
     /// Whether the model already treats each of `loose` as a value that other code can change. When
@@ -216,8 +287,20 @@ impl<'t> Translator<'_, 't> {
         }
         self.uses(node, !whole, &mut uses);
         let mut fresh: Vec<&'t str> = Vec::new();
+        for held in loose
+            .iter()
+            .filter(|held| held.raw && held.from <= node.start_byte())
+        {
+            let known = self.find_name(&held.name);
+            fresh.extend(known.filter(|_| self.is_same(held, node)));
+        }
+        fresh.sort_unstable();
+        fresh.dedup();
         for held in &loose {
-            let mut own = uses.names.iter().filter(|(_, name)| *name == held.name);
+            let mut own = uses
+                .names
+                .iter()
+                .filter(|(at, name)| *name == held.name && self.is_same(held, found_at(node, *at)));
             let Some((_, name)) = own.next() else {
                 continue;
             };
@@ -255,6 +338,7 @@ impl<'t> Translator<'_, 't> {
                     && !self.is_gone(loose)
                     && loose.from <= node.end_byte()
                     && loose.name == held.name
+                    && self.is_same(loose, node)
             });
             let seen = names.contains(&held.name);
             if is_loose && !seen && (all || self.frame.lent.contains(&held.name)) {
@@ -262,6 +346,11 @@ impl<'t> Translator<'_, 't> {
             }
         }
         names
+    }
+
+    pub(super) fn find_name(&self, name: &str) -> Option<&'t str> {
+        let mut scope = self.frame.scope.iter().rev();
+        scope.find(|held| held.name == name).map(|held| held.name)
     }
 
     fn renew(&mut self, node: Node<'t>, name: &'t str) -> Outcome<()> {
@@ -348,7 +437,7 @@ impl<'t> Translator<'_, 't> {
         others.any(|(at, name)| {
             *at < last
                 && *name != loose.name
-                && !is_parameter(self.syntax, node, name)
+                && (self.is_risky(node) || !is_parameter(self.syntax, node, name))
                 && self.can_hold(name)
         })
     }
@@ -375,6 +464,10 @@ impl<'t> Translator<'_, 't> {
         self.refresh_rest(node, false)?;
         Ok(held.text)
     }
+}
+
+fn found_at(node: Node<'_>, at: usize) -> Node<'_> {
+    node.descendant_for_byte_range(at, at).unwrap_or(node)
 }
 
 /// Whether `name` is a parameter of the function around `node`. A parameter holds no reference to a

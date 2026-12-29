@@ -384,6 +384,19 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// Whether `node` is a variable that the call takes over. The function does not see what the call
+    /// changes in it, unless the value holds a reference to another variable.
+    fn is_given_away(&self, node: Node<'t>, ty: &Type) -> bool {
+        let name = self.syntax.text(node);
+        let held = self.find_name(name).and_then(|name| self.find(name));
+        matches!(ty, Type::Shape(_))
+            && held.is_some()
+            && self.changeable(node, name).is_err()
+            && !self.frame.lent.contains(&name)
+            && !self.is_pointer(name)
+            && !holds_lent(ty)
+    }
+
     /// Whether a method can change `receiver` in place.
     fn is_changeable(&self, receiver: Node<'t>) -> bool {
         let root = self.root(receiver);
@@ -461,6 +474,7 @@ impl<'t> Translator<'_, 't> {
                 self.types.unify(&value.ty, ty);
             }
             let lent = reads.is_none()
+                && !self.is_given_away(argument, &head)
                 && (inner.is_some()
                     || self.points(argument)
                     || self.can_write(argument)
@@ -679,7 +693,8 @@ impl<'t> Translator<'_, 't> {
                 let Some(value) = form.part("value") else {
                     return Ok(None);
                 };
-                let value = self.value(value)?;
+                let inner = value;
+                let value = self.value(inner)?;
                 let owner = self.outer_owner(node, &value)?;
                 let (whole, ty) = match form.part("type") {
                     Some(ty) => (format!("as {}", self.syntax.text(ty)), self.ty(ty)?),
@@ -691,6 +706,15 @@ impl<'t> Translator<'_, 't> {
                 let outside = matches!(self.types.head(&ty), Type::Outside(_));
                 if owner.is_none() && !outside {
                     return Ok(None);
+                }
+                let pointer = whole.starts_with("as *");
+                if owner.is_none() && pointer && (self.points(inner) || self.can_write(inner)) {
+                    let why = refusal(node, "code outside the file can change this value");
+                    let place = self.lent_place(inner, &why)?;
+                    let lent = [(self.syntax.text(inner), place)];
+                    let answer =
+                        self.asked_lending(node, whole, &[value], Some(ty), &lent, &why)?;
+                    return Ok(Some(answer));
                 }
                 let float = owner
                     .as_deref()
@@ -1212,4 +1236,17 @@ struct Called {
     stops: bool,
     /// The type of each parameter, when a value of it can only read.
     reads: Vec<Option<Type>>,
+}
+
+fn holds_lent(ty: &Type) -> bool {
+    let mut found = false;
+    if let Type::Shape(shape) = ty {
+        let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+        found = !shape.lends.is_empty() || fields.any(|(_, ty)| holds_lent(ty));
+    }
+    let _ = ty.with_parts(&mut |part| {
+        found |= holds_lent(part);
+        Some(part.clone())
+    });
+    found
 }

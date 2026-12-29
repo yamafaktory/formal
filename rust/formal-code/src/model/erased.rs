@@ -776,6 +776,23 @@ fn without_library(node: Node<'_>, source: &str) -> Option<String> {
     (known && !hidden).then(|| format!("{name}{}", &source[path.end_byte()..node.end_byte()]))
 }
 
+/// The operator that `addr_of_mut!(place)` and `addr_of!(place)` stand for.
+fn raw_address(node: Node<'_>, source: &str) -> Option<String> {
+    let path = &source[node.child_by_field_name("macro")?.byte_range()];
+    let path = path.trim_start_matches("::");
+    let (before, name) = path.rsplit_once("::").unwrap_or(("", path));
+    let operator = match name {
+        "addr_of" => "&raw const",
+        "addr_of_mut" => "&raw mut",
+        _ => return None,
+    };
+    let known = ["", "ptr", "std::ptr", "core::ptr"].contains(&before)
+        && !source.contains(&format!("macro_rules! {name}"));
+    let text = &source[node.byte_range()];
+    let place = text.split_once('(')?.1.strip_suffix(')')?.trim();
+    known.then(|| format!("({operator} {place})"))
+}
+
 /// The text of one name, written as a literal.
 fn spelled(node: Node<'_>, source: &str) -> Option<String> {
     let text = &source[node.byte_range()];
@@ -829,7 +846,8 @@ fn expanded(
             found.push(Call::of(start, end, text));
             return;
         }
-        if let Some(text) = without_library(node, source) {
+        let known = without_library(node, source).or_else(|| raw_address(node, source));
+        if let Some(text) = known {
             found.push(Call::of(start, node.end_byte(), text));
             return;
         }
