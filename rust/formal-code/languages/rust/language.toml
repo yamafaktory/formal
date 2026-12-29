@@ -650,6 +650,7 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "integer.ilog" = ["logIn item item <- u32"]
 "integer.checked_ilog" = ["logIn item item -> u32?"]
 [changing]
+"text.write_fmt" = ["List.append text text -> text", "wrote text text -> wrote"]
 "text.write_str" = ["List.append text text -> text", "wrote text text -> wrote"]
 "text.write_char" = ["pushed text char -> text", "wrote text char -> wrote"]
 "list.retain" = ["those list item>bool -> list"]
@@ -705,6 +706,7 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 
 [macros]
 "format!" = "format_"
+"format_args!" = "format_args_"
 "vec!" = "    "
 "write!" = "write_"
 "writeln!" = "writeln_"

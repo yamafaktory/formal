@@ -41,6 +41,8 @@ struct Shown {
     zeros: bool,
     width: usize,
     base: Option<char>,
+    /// A way to write a value that formal does not know.
+    other: Option<String>,
 }
 
 fn shown_as(text: &str) -> Option<Shown> {
@@ -97,7 +99,16 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
                     let plain = letters.all(|letter| letter.is_alphanumeric() || letter == '_');
                     plain.then(|| From::Named(from.to_string()))?
                 };
-                found.push(Piece::Held(from, shown_as(shown)?));
+                let elsewhere = shown.contains(['$', '*']);
+                let shown = match shown_as(shown) {
+                    Some(shown) => shown,
+                    None if elsewhere => return None,
+                    None => Shown {
+                        other: Some(shown.to_string()),
+                        ..Shown::default()
+                    },
+                };
+                found.push(Piece::Held(from, shown));
             }
             '}' => return None,
             letter => plain.push(letter),
@@ -109,8 +120,25 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn formatted(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let lazy = self.syntax.text(node).starts_with("format_args_");
+        if lazy && !self.keeps_arguments(node) {
+            return Err(self.unknown(node));
+        }
+        let start = self.frame.lines.len();
         let parts = self.parts_of(node, form)?;
+        let stops = |(_, line): &(usize, String)| line.contains(" ← ");
+        if lazy && !self.reach.open && self.frame.lines[start..].iter().any(stops) {
+            return Err(self.unknown(node));
+        }
         Ok(self.whole_text(&parts))
+    }
+
+    /// Whether the function around `node` never asks the arguments of a format for `as_str`, which
+    /// tells whether they hold values. Then they are the text that they write.
+    pub(super) fn keeps_arguments(&self, node: Node<'t>) -> bool {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        function.is_some_and(|function| !self.syntax.text(function).contains("as_str"))
     }
 
     fn parts_of(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Vec<Part>> {
@@ -126,7 +154,17 @@ impl<'t> Translator<'_, 't> {
                 )
             })?;
         let items: Vec<Node<'t>> = form.all("item").collect();
-        let values = self.values(&items)?;
+        let named = |item: &Node<'t>| (item.kind() == "assignment_expression").then_some(*item);
+        let part = |item: Node<'t>, name| item.child_by_field_name(name);
+        let labels: Vec<Option<&str>> = items
+            .iter()
+            .map(|item| Some(self.syntax.text(part(named(item)?, "left")?)))
+            .collect();
+        let items = items.iter().map(|item| {
+            let value = named(item).and_then(|item| part(item, "right"));
+            value.unwrap_or(*item)
+        });
+        let values = self.values(&items.collect::<Vec<_>>())?;
         let mut parts = Vec::new();
         let mut next = 0;
         for piece in pieces {
@@ -144,7 +182,10 @@ impl<'t> Translator<'_, 't> {
                     values.get(next - 1).cloned()
                 }
                 From::At(at) => values.get(at).cloned(),
-                From::Named(name) => Some(self.of_name(node, &name)?),
+                From::Named(name) => match labels.iter().position(|held| *held == Some(&*name)) {
+                    Some(at) => values.get(at).cloned(),
+                    None => Some(self.of_name(node, &name)?),
+                },
             };
             let value = value.ok_or_else(|| self.unknown(node))?;
             let part = match self.display_of(&value.ty) {
@@ -246,6 +287,23 @@ impl<'t> Translator<'_, 't> {
         ))
     }
 
+    fn written_as(&mut self, node: Node<'t>, value: &Value, way: &str) -> Outcome<String> {
+        if !self.reach.open {
+            return Err(refusal(
+                node,
+                "formal does not translate this way to write a value yet",
+            ));
+        }
+        let owner = match self.outer_owner(node, value)? {
+            Some(owner) => owner,
+            None => self.kind_of(value).unwrap_or("value").to_string(),
+        };
+        let whole = format!("{owner}{WITH}its value written as `{way}`");
+        let text = Type::Text(Units::Characters);
+        let values = std::slice::from_ref(value);
+        Ok(self.asked(node, whole, values, Some(text), true)?.text)
+    }
+
     fn laid_out(&mut self, node: Node<'t>, value: &Value, shown: &Shown) -> Outcome<String> {
         if *shown == Shown::default()
             && let Some(text) = self.text_of_outside(node, value)?
@@ -254,6 +312,12 @@ impl<'t> Translator<'_, 't> {
         }
         let number = self.types.number();
         let head = self.types.head(&value.ty);
+        if let Some(way) = &shown.other {
+            return match head {
+                Type::Int(_) | Type::Bool if way == "?" => self.shown(node, value),
+                _ => self.written_as(node, value, way),
+            };
+        }
         let number = matches!(head, Type::Int(_))
             || matches!(head, Type::Open(_)) && self.types.unify(&value.ty, &number);
         let text = match (shown.base, &head) {
@@ -323,6 +387,7 @@ mod tests {
             zeros,
             width,
             base,
+            other: None,
         };
         for (text, wanted) in [
             ("", Some(Shown::default())),

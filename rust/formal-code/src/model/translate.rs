@@ -495,6 +495,28 @@ impl<'s, 't> Translator<'s, 't> {
             })
     }
 
+    fn plain_type(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {
+        Ok(
+            match form.setting("is").unwrap_or_else(|| self.syntax.text(node)) {
+                "bool" => Type::Bool,
+                "text" => Type::Text(self.units()),
+                "arguments" if self.keeps_arguments(node) => Type::Text(self.units()),
+                "char" => Type::Char,
+                "fault" => self.fault(),
+                "unit" => Type::Unit,
+                "unread" => Type::Opaque(UNREAD),
+                "unwritten" => Type::Opaque(UNWRITTEN),
+                "wrote" => wrote(),
+                "order" => return self.order(node),
+                "int" => Type::Int("int"),
+                name => match width_of(name) {
+                    Some(width) => Type::Int(width.name),
+                    None => return self.known(node, name),
+                },
+            },
+        )
+    }
+
     fn own_type(&mut self, node: Node<'t>) -> Outcome<Type> {
         let node = self.syntax.plain(node);
         let own = self.syntax.text(node);
@@ -536,22 +558,7 @@ impl<'s, 't> Translator<'s, 't> {
             ));
         }
         Ok(match form.kind {
-            "type" | "name" => match form.setting("is").unwrap_or_else(|| self.syntax.text(node)) {
-                "bool" => Type::Bool,
-                "text" => Type::Text(self.units()),
-                "char" => Type::Char,
-                "fault" => self.fault(),
-                "unit" => Type::Unit,
-                "unread" => Type::Opaque(UNREAD),
-                "unwritten" => Type::Opaque(UNWRITTEN),
-                "wrote" => wrote(),
-                "order" => return self.order(node),
-                "int" => Type::Int("int"),
-                name => match width_of(name) {
-                    Some(width) => Type::Int(width.name),
-                    None => return self.known(node, name),
-                },
-            },
+            "type" | "name" => return self.plain_type(node, form),
             "array_type" => {
                 let item = self.ty(item.ok_or_else(|| self.unknown(node))?)?;
                 let length = form.part("length").ok_or_else(|| self.unknown(node))?;

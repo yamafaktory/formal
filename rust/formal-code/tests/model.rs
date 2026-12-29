@@ -1222,8 +1222,8 @@ fn a_call_that_changes_a_value_and_an_open_loop_are_followed_or_refused() {
             "format!(",
         ),
         (
-            "fn f(n: i64) -> String { format!(\"{m}\", m = n) }",
-            "cannot translate",
+            "fn format_args_(n: &str) -> String { String::new() }\nfn f(n: i64) -> String { format_args!(\"{n}\").to_string() }",
+            "format_args!(",
         ),
         (
             "struct str { n: i64 }\nfn f(v: Vec<String>) -> usize { v.iter().map(str::len).count() }",
@@ -2960,10 +2960,17 @@ fn an_attribute_of_a_known_crate_that_keeps_the_function_as_written_opens_the_mo
 
 #[test]
 fn a_write_inside_a_macro_is_not_missed() {
-    let writes = [
-        "println!(\"{:?}\", w.pop());",
+    for write in [
         "let s = format!(\"{:?}\", w.pop());",
         "other::go(format!(\"{:?}\", w.pop()));",
+    ] {
+        let source = format!("fn f(v: Vec<u8>) -> usize {{ let mut w = v; {write} w.len() }}");
+        assert!(strict(&source).is_err(), "{source}");
+        let model = open(&source, "f").unwrap();
+        assert!(model.contains("w := (List.dropLast"), "{source}\n{model}");
+    }
+    let writes = [
+        "println!(\"{:?}\", w.pop());",
         "tracing::info!(x = w.pop(), \"a\");",
         "debug!(\"{}\", { w = Vec::new(); 3 });",
         "debug!(\"{}\", { w[0] += 3; 3 });",
@@ -5495,4 +5502,46 @@ fn a_choice_inside_a_pattern_gives_each_name_the_value_of_the_first_match() {
     let guarded = "fn f(s: (Option<(u8, u8)>, u8)) -> u8 { match s { (Some((n, _) | (_, n)), _) if n > 5 => n, _ => 0 } }";
     let model = strict(guarded).unwrap();
     assert_eq!(model.matches("> 5").count(), 2, "{model}");
+}
+
+#[test]
+fn the_arguments_of_a_format_are_the_text_that_they_write() {
+    let head = "use core::fmt; struct E { m: String }";
+    for source in [
+        "fn e(m: fmt::Arguments<'_>) -> E { E { m: m.to_string() } } fn f(n: u8) -> E { e(format_args!(\"bad {n}\")) }",
+        "fn f(n: u8, w: &mut fmt::Formatter) -> fmt::Result { w.write_fmt(format_args!(\"bad {n}\")) }",
+        "fn f(n: u8) -> String { format!(\"{a} {} {n} {a}\", n / 2, a = n / 3) }",
+        "fn f(n: u8, b: bool) -> String { format!(\"{n:?} {:?}\", b) }",
+        "fn f(n: i64) -> String { format!(\"{m}\", m = n) }",
+    ] {
+        let source = format!("{head} {source}");
+        strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    let optional = "fn f(n: u8, m: u8) -> bool { let a = format_args!(\"x{}\", n); let b = format_args!(\"y{}\", m); a.as_str() == b.as_str() }";
+    let model = open(optional, "f").unwrap();
+    assert!(!model.contains("List Char) :="), "{model}");
+    assert!(!model.contains("(a == b)"), "{model}");
+}
+
+#[test]
+fn a_way_to_write_a_value_that_formal_does_not_know_gives_an_unknown_text() {
+    for body in [
+        "format!(\"{:?} b\", v)",
+        "format!(\"{v:#?} b\")",
+        "format!(\"{:>8.3} b\", other::float(n))",
+    ] {
+        let source = format!("fn f(v: Vec<u8>, n: u8) -> String {{ {body} }}");
+        assert!(strict(&source).is_err(), "{body}");
+        let model = open(&source, "f").unwrap();
+        assert!(!model.contains("with the code at"), "{body}\n{model}");
+        assert!(model.contains("(\" b\".toList)"), "{body}\n{model}");
+        assert!(!model.contains('⟪'), "{body}\n{model}");
+    }
+    for body in [
+        "format!(\"{:1$}\", n, 3)",
+        "format!(\"{:.*}\", 3, other::float(n))",
+    ] {
+        let source = format!("fn f(n: u8) -> String {{ {body} }}");
+        assert!(strict(&source).is_err(), "{body}");
+    }
 }
