@@ -534,6 +534,9 @@ fn mentioned(body: &[Token], found: &mut Vec<String>) {
 
 fn words_of(tokens: &[Token], found: &mut HashSet<String>) {
     for (at, token) in tokens.iter().enumerate() {
+        if token.opens("[") && at > 0 && tokens[at - 1].is("#") {
+            continue;
+        }
         words_of(&token.inner, found);
         let small = token
             .text

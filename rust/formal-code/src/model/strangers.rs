@@ -209,8 +209,9 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    pub(super) fn promised_by(&self, owner: &str, name: &str) -> Option<Type> {
-        let held = owner.strip_prefix("dyn ")?;
+    /// The signature of `name` in the trait of the code that `owner` stands for.
+    fn signature_in(&self, owner: &str, name: &str) -> Option<&'t str> {
+        let held = owner.strip_prefix("dyn ").unwrap_or(owner);
         let held = held.split('+').next()?.trim();
         let [own] = self.look(&["unlike"], held)[..] else {
             return None;
@@ -218,7 +219,30 @@ impl<'t> Translator<'_, 't> {
         let text = self.syntax.text(own);
         let at = text.find(&format!("fn {name}("))?;
         let signature = &text[at..];
-        let signature = &signature[..signature.find([';', '{'])?];
+        Some(&signature[..signature.find([';', '{'])?])
+    }
+
+    /// The types that the trait of `owner` writes for the parameters of `name`, after the receiver.
+    pub(super) fn wanted_by(&self, owner: &str, name: &str) -> Vec<&'t str> {
+        let Some(signature) = self.signature_in(owner, name) else {
+            return Vec::new();
+        };
+        let whole = signature.split("->").next().unwrap_or(signature);
+        let inner = whole.split_once('(').map_or("", |(_, inner)| inner);
+        let inner = inner.trim_end().strip_suffix(')').unwrap_or_default();
+        let mut depth = 0;
+        let parts = inner.split(|letter| {
+            depth += i32::from("(<[".contains(letter)) - i32::from(")>]".contains(letter));
+            letter == ',' && depth == 0
+        });
+        let parts = parts.skip(1).filter(|part| !part.trim().is_empty());
+        parts
+            .map(|part| part.split_once(':').map_or("", |(_, ty)| ty.trim()))
+            .collect()
+    }
+
+    pub(super) fn promised_by(&self, owner: &str, name: &str) -> Option<Type> {
+        let signature = self.signature_in(owner, name)?;
         match signature.split_once("->") {
             Some((_, gives)) => self.type_named(gives),
             None => Some(Type::Unit),

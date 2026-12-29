@@ -4854,3 +4854,32 @@ fn a_parameter_behind_dyn_takes_the_type_that_the_call_gives() {
     assert!(model.contains("(dyn_other_T_from outside' a)"), "{model}");
     assert!(model.contains("(dyn_other_T_from' outside' b)"), "{model}");
 }
+
+#[test]
+fn a_parameter_that_only_reads_keeps_no_way_to_write() {
+    let own = "pub trait Gen { fn name(&self, n: &str) -> String; fn any(&self, n: other::N) -> other::N; }\nfn long(k: &str) -> usize { k.len() }\n";
+    for source in [
+        "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> String { let name = gen.name(cmd.get()); cmd.go(); name }",
+        "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> String { let name = gen.name(cmd.get().unwrap()); cmd.go(); name }",
+        "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> String { let k: &str = cmd.get(); let name = gen.name(k); cmd.go(); name }",
+        "fn f(cmd: &mut other::C) -> usize { let k = long(cmd.get()); cmd.go(); k }",
+    ] {
+        let source = format!("{own}{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+    }
+    let source = "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> usize { let k = gen.any(cmd.get()); cmd.go(); k.len() }";
+    if let Ok(model) = open(&format!("{own}{source}"), "f") {
+        assert!(model.contains("the code at"), "{model}");
+    }
+}
+
+#[test]
+fn a_condition_in_a_macro_keeps_its_words() {
+    let source = "macro_rules! pick { ($n:expr) => { match $n { #[cfg(target_has_atomic = \"8\")] 1 => 5, #[cfg(target_os = \"windows\")] 2 => 6, k => k } }; }\nfn f(n: u8) -> u8 { pick!(n) }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("pure 5") && !model.contains("pure 6"),
+        "{model}"
+    );
+}

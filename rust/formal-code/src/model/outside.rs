@@ -27,6 +27,7 @@ use super::{
     patterns::Found,
     shared::{
         Writers,
+        is_plain_type,
         never_stops,
         without_literals,
     },
@@ -173,6 +174,7 @@ impl<'t> Translator<'_, 't> {
             if let Some(owner) = self.unknown_owner(path) {
                 return Ok(Some(Called {
                     gives: None,
+                    reads: Vec::new(),
                     whole: format!("{owner}::{text}"),
                     receiver: None,
                     stops: true,
@@ -187,6 +189,7 @@ impl<'t> Translator<'_, 't> {
                 whole: self.whole_path(&whole),
                 receiver: None,
                 gives: None,
+                reads: Vec::new(),
                 stops: true,
             }));
         }
@@ -198,6 +201,7 @@ impl<'t> Translator<'_, 't> {
                 whole: self.whole_path(text),
                 receiver: None,
                 gives: None,
+                reads: Vec::new(),
                 stops: true,
             }));
         };
@@ -212,6 +216,11 @@ impl<'t> Translator<'_, 't> {
         Ok(Some(Called {
             gives: self.promised_by(&whole, text),
             stops: own || !QUIET.contains(&text) && !FLOATS.contains(&whole.as_str()),
+            reads: {
+                let wanted = self.wanted_by(&whole, text).into_iter();
+                let plain = wanted.map(|text| Some(text).filter(|text| is_plain_type(text)));
+                plain.map(|text| self.type_named(text?)).collect()
+            },
             whole: format!("{whole}::{text}"),
             receiver: Some(value),
         }))
@@ -235,6 +244,7 @@ impl<'t> Translator<'_, 't> {
             whole: format!("{kind}::{name}"),
             receiver: Some(value),
             gives: None,
+            reads: Vec::new(),
             stops: !QUIET.contains(&name),
         })
     }
@@ -298,7 +308,8 @@ impl<'t> Translator<'_, 't> {
             whole = self.here(node, &whole);
         }
         let mut values: Vec<Value> = called.receiver.into_iter().collect();
-        for argument in arguments {
+        for (at, argument) in arguments.into_iter().enumerate() {
+            let reads = called.reads.get(at).cloned().flatten();
             let lent = self
                 .syntax
                 .form(argument)
@@ -311,7 +322,11 @@ impl<'t> Translator<'_, 't> {
             }
             let value = self.value(inner.unwrap_or(argument))?;
             let head = self.types.head(&value.ty);
-            let lent = inner.is_some() || self.points(argument) || self.can_write(argument);
+            if let (Type::Open(_), Some(ty)) = (&head, &reads) {
+                self.types.unify(&value.ty, ty);
+            }
+            let lent = reads.is_none()
+                && (inner.is_some() || self.points(argument) || self.can_write(argument));
             if lent && !matches!(head, Type::Outside(_)) || self.reads_lent_field(argument)? {
                 return Err(refusal(
                     argument,
@@ -797,4 +812,6 @@ struct Called {
     receiver: Option<Value>,
     gives: Option<Type>,
     stops: bool,
+    /// The type of each parameter, when a value of it can only read.
+    reads: Vec<Option<Type>>,
 }

@@ -154,6 +154,19 @@ fn left_early(node: Node<'_>, whole: &str) -> Option<String> {
     Some(format!("if !({test}) {{ return Err(anyhow!({rest})); }}"))
 }
 
+/// The words of a type whose values give no way to change another value.
+const PLAIN: [&str; 20] = [
+    "Option", "Result", "String", "Vec", "bool", "char", "f32", "f64", "i128", "i16", "i32", "i64",
+    "i8", "isize", "str", "u128", "u16", "u32", "u64", "u8",
+];
+
+/// Whether no value of the type that `text` writes can change another value.
+pub(super) fn is_plain_type(text: &str) -> bool {
+    let words = text.split(|letter: char| !letter.is_alphanumeric() && !"_'".contains(letter));
+    let mut words = words.filter(|word| !word.is_empty() && !word.starts_with('\''));
+    !text.contains('*') && words.all(|word| PLAIN.contains(&word) || word == "usize")
+}
+
 pub(super) struct Writers<'t>(HashSet<&'t str>);
 
 impl<'t> Writers<'t> {
@@ -203,6 +216,8 @@ impl<'t> Writers<'t> {
                     self.name(syntax, parameters);
                 }
             }
+            ("let_declaration", Some(_))
+                if part("type").is_some_and(|ty| is_plain_type(syntax.text(ty))) => {}
             (_, Some(pattern)) => {
                 if value.is_some_and(|value| self.carries(syntax, value))
                     || syntax.text(pattern).contains("ref mut ")
