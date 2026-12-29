@@ -320,6 +320,7 @@ impl<'t> Translator<'_, 't> {
                 };
                 self.fork(node, &format!("(!{test})"), &mut first, None, false)?;
             }
+            (Some(_), None) if self.reach.open && self.checked() => {}
             (Some(_), None) => return Err(self.unknown(node)),
         }
         for (name, value) in &found {

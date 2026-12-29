@@ -375,6 +375,10 @@ impl<'t> Translator<'_, 't> {
         for end in [&low, &high].into_iter().flatten() {
             self.indexes(node, end)?;
         }
+        let ends = [low.as_ref(), high.as_ref()];
+        if let Some(part) = self.outside_slice(node, form, &whole, ends)? {
+            return Ok(part);
+        }
         let head = self.types.head(&whole.ty);
         let list = matches!(head, Type::List(_));
         if !list && !matches!(head, Type::Text(_)) {

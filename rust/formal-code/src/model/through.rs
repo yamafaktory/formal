@@ -210,6 +210,26 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn slice_place(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Place<'t>> {
         let from = form.part("value").ok_or_else(|| self.unknown(node))?;
         let mut place = self.place(from)?;
+        if self.reach.open && self.outer_owner(node, &place.value)?.is_some() {
+            let whole = place.value.clone();
+            let mut ends = Vec::new();
+            for end in ["from", "to"] {
+                let end = form.part(end).map(|end| self.value(end)).transpose()?;
+                ends.push(end.map(|end| self.held(end)));
+            }
+            let held = [ends[0].as_ref(), ends[1].as_ref()];
+            let held = self.outside_slice(node, form, &whole, held)?;
+            let held = held.ok_or_else(|| self.unknown(node))?;
+            let ends = ends.into_iter().flatten().map(|end| end.text);
+            let from: Vec<String> = std::iter::once(whole.text).chain(ends).collect();
+            place.value = held.clone();
+            place.path.push(Step::Apart {
+                from: format!("({})", from.join(", ")),
+                field: "index".to_string(),
+                held,
+            });
+            return Ok(place);
+        }
         if !matches!(self.types.head(&place.value.ty), Type::List(_)) {
             return Err(self.unknown(node));
         }

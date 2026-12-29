@@ -6948,3 +6948,45 @@ fn an_operator_of_an_unknown_type_is_a_question() {
         assert!(model.contains(asked), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_call_a_slice_and_a_pattern_of_an_unknown_value_are_questions() {
+    for (body, asked) in [
+        (
+            "let g = o.table; g(k, 2)",
+            "(other_O_table_answer_call outside' g k 2)",
+        ),
+        ("(o.f)(k)", "_answer_call outside' "),
+        ("let s = &o[1..]; s.go(k)", "(other_O_index outside' v'1 1)"),
+        ("let s = &o.v[..=2]; s.go(k)", "_index outside' v'1 2)"),
+        (
+            "other::go(&mut o[1..]); o.sum()",
+            "\"index changes\" ((o, 1), ",
+        ),
+        (
+            "let mut v = vec![k]; let g = o.f; g(&mut v); v[0]",
+            "  v := v'",
+        ),
+        (
+            "let other::Item(p, q) = o.item(); let r: u8 = p; r",
+            "(other_Item_holds_p outside' ",
+        ),
+        (
+            "let other::Item { p, .. } = o.item(); let r: u8 = p; r",
+            "(other_Item_holds_p outside' ",
+        ),
+        (
+            "match o.item() { other::E::B { n, .. } => n, _ => 0 }",
+            "(other_E_B_holds_n' outside' ",
+        ),
+        (
+            "match o.item() { other::E::A(K) => K, _ => 0 }",
+            "    pure 7",
+        ),
+    ] {
+        let source = format!("const K: u8 = 7;\nfn f(o: &mut other::O, k: u8) -> u8 {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(asked), "{source}\n{model}");
+    }
+}

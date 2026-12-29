@@ -241,6 +241,16 @@ impl<'t> Translator<'_, 't> {
             return Ok((missing || outside).then(|| self.called_by_path(&whole)));
         }
         let Some(receiver) = form.part("receiver") else {
+            if let Some(held) = self.find(text) {
+                let owner = self.outer_owner(node, &held)?;
+                return Ok(owner.map(|owner| Called {
+                    whole: format!("{owner} call"),
+                    receiver: Some(held),
+                    gives: None,
+                    stops: true,
+                    reads: Vec::new(),
+                }));
+            }
             let free = self.find(text).is_none() && !self.frame.locals.contains(&text);
             let outside = free && self.is_outside(text);
             let missing = free && !outside && self.is_missing(text);
@@ -672,6 +682,28 @@ impl<'t> Translator<'_, 't> {
         self.asked(node, whole, &values, None, true).map(Some)
     }
 
+    /// The part between two ends of `whole`, when formal does not know the type of `whole`.
+    pub(super) fn outside_slice(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        whole: &Value,
+        ends: [Option<&Value>; 2],
+    ) -> Outcome<Option<Value>> {
+        if !self.reach.open {
+            return Ok(None);
+        }
+        let Some(owner) = self.outer_owner(node, whole)? else {
+            return Ok(None);
+        };
+        let [from, to] = ends.map(|end| end.map_or("", |_| "_"));
+        let last = form.setting("last").map_or("", |_| "=");
+        let name = format!("{owner}::index {from}..{last}{to}");
+        let mut values = vec![whole.clone()];
+        values.extend(ends.into_iter().flatten().cloned());
+        self.asked(node, name, &values, None, true).map(Some)
+    }
+
     pub(super) fn outside_operator(
         &mut self,
         node: Node<'t>,
@@ -1044,7 +1076,11 @@ impl<'t> Translator<'_, 't> {
         let whole = self.whole_path(path);
         let mut names = Vec::new();
         self.leaves(node, &mut names);
-        names.retain(|name| !path.split("::").any(|word| word == *name));
+        self.short_entries(node, &mut names);
+        names.retain(|name| {
+            let constant = name.starts_with(char::is_uppercase) || self.defines(name);
+            !constant && !path.split("::").any(|word| word == *name)
+        });
         for name in names {
             let held = self.asked(
                 node,

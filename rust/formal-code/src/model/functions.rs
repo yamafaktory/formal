@@ -157,6 +157,21 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// The names that a pattern gives to the fields it lists without a pattern of their own.
+    pub(super) fn short_entries(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
+        if let Some(form) = self.syntax.form(node)
+            && form.kind == "entry"
+            && form.part("value").is_none()
+            && let Some(name) = form.part("name")
+            && !names.contains(&self.syntax.text(name))
+        {
+            names.push(self.syntax.text(name));
+        }
+        for child in Syntax::children(node) {
+            self.short_entries(child, names);
+        }
+    }
+
     pub(super) fn leaves(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
         if self
             .syntax
