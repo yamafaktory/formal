@@ -1,5 +1,10 @@
 //! The source of a package, rewritten once and ready for each way to read it.
 
+use std::{
+    collections::HashSet,
+    rc::Rc,
+};
+
 use tree_sitter::{
     Parser,
     Tree,
@@ -31,7 +36,10 @@ use super::{
     outside::Reach,
     placed,
     settled,
-    shared::trusted,
+    shared::{
+        risky,
+        trusted,
+    },
     syntax::Syntax,
 };
 use crate::{
@@ -86,6 +94,7 @@ pub(super) struct Prepared<'p> {
     macros: Vec<(&'static str, &'static str)>,
     round: usize,
     conditioned: bool,
+    risky: Rc<HashSet<String>>,
 }
 
 impl<'p> Prepared<'p> {
@@ -138,6 +147,7 @@ impl<'p> Prepared<'p> {
             macros,
             round: 0,
             conditioned,
+            risky: Rc::default(),
         };
         prepared.rewrite()?;
         Ok(prepared)
@@ -185,6 +195,7 @@ impl<'p> Prepared<'p> {
     }
 
     pub(super) fn open(&mut self) -> Result<(), Refusal> {
+        self.risky = Rc::new(risky(&self.tree, &self.whole));
         if let Some(text) = trusted(&self.tree, &self.whole) {
             self.whole = text;
             self.tree = self.parsed(None)?;
@@ -225,6 +236,7 @@ impl<'p> Prepared<'p> {
         let reach = Reach {
             open: open && language.modules.is_some(),
             gap,
+            risky: Rc::clone(&self.risky),
             ..Reach::default()
         };
         let place = (self.parts[0].file.as_str(), name);

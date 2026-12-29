@@ -81,6 +81,23 @@ fn keeps_code(text: &str) -> bool {
     KEPT.contains(&name) || PATHS.contains(&name)
 }
 
+/// The names of the functions that are `unsafe` or hold `unsafe` code.
+pub(super) fn risky(tree: &Tree, whole: &str) -> HashSet<String> {
+    let mut found = HashSet::new();
+    let mut left = vec![tree.root_node()];
+    while let Some(node) = left.pop() {
+        if node.kind() == "unsafe" {
+            let mut around = std::iter::successors(node.parent(), Node::parent);
+            let function = around.find(|held| held.kind() == "function_item");
+            let name = function.and_then(|function| function.child_by_field_name("name"));
+            found.extend(name.map(|name| whole[name.byte_range()].to_string()));
+        }
+        let mut cursor = node.walk();
+        left.extend(node.children(&mut cursor));
+    }
+    found
+}
+
 pub(super) fn trusted(tree: &Tree, whole: &str) -> Option<String> {
     let mut found = Vec::new();
     let mut left = vec![tree.root_node()];

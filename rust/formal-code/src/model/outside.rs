@@ -120,6 +120,8 @@ pub(super) struct Reach {
     pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
     pub(super) handles: Rc<RefCell<HashMap<usize, String>>>,
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
+    /// The names of the functions that hold `unsafe` code.
+    pub(super) risky: Rc<HashSet<String>>,
     /// The code that each unknown part stands for, by the name of the part.
     pub(super) sources: Rc<RefCell<HashMap<String, String>>>,
 }

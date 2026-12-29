@@ -173,6 +173,26 @@ pub(super) fn functions(found: &[Foreign], sources: &HashMap<String, String>) ->
     found.iter().map(|held| held.render(sources)).collect()
 }
 
+/// The types of the library that own what they hold.
+const OWNED: [&str; 16] = [
+    "Child",
+    "CString",
+    "Duration",
+    "ExitStatus",
+    "File",
+    "Instant",
+    "IpAddr",
+    "Ipv4Addr",
+    "Ipv6Addr",
+    "OsString",
+    "PathBuf",
+    "SocketAddr",
+    "SystemTime",
+    "TcpListener",
+    "TcpStream",
+    "UdpSocket",
+];
+
 impl<'t> Translator<'_, 't> {
     fn blame_around(&mut self, node: Node<'t>, why: &Refusal) {
         self.blame_from(node.parent(), why);
@@ -218,6 +238,89 @@ impl<'t> Translator<'_, 't> {
             self.settle_free(name, answers, types, marked);
         }
         self.name_answers(answers, lines)
+    }
+
+    /// `ty` with a plain type in the place of each type that cannot hold a reference to a local: a
+    /// type of the code without a lifetime, and an owned type of the library. Code that is `unsafe`
+    /// can go around this with a pointer.
+    fn without_owned(&self, ty: &Type, node: Node<'t>) -> Type {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        let name = function.and_then(|function| function.child_by_field_name("name"));
+        if name.is_none_or(|name| self.reach.risky.contains(self.syntax.text(name))) {
+            return ty.clone();
+        }
+        self.owned_as_plain(ty)
+    }
+
+    fn owned_as_plain(&self, ty: &Type) -> Type {
+        let owned = match ty {
+            Type::Outside(name) => self.is_owned_by_library(name),
+            Type::Shape(shape) => {
+                shape.arguments.is_empty() && self.has_no_lifetime(&shape.name, &mut Vec::new())
+            }
+            _ => false,
+        };
+        if owned {
+            return Type::Bool;
+        }
+        let parts = ty.with_parts(&mut |part| Some(self.owned_as_plain(part)));
+        parts.unwrap_or_else(|| ty.clone())
+    }
+
+    fn is_owned_by_library(&self, name: &str) -> bool {
+        let mut types = self.outer_types.iter();
+        let whole = types.find(|(held, _)| held == name).map(|(_, whole)| whole);
+        let Some(whole) = whole else {
+            return false;
+        };
+        let mut makers = ["::from()", "::new()", "::now()"].iter();
+        let made = makers.find_map(|maker| whole.strip_suffix(maker));
+        let whole = made.unwrap_or(whole);
+        let path = if whole.contains("::") {
+            Some(whole.to_string())
+        } else {
+            self.syntax.imported(&self.from, whole)
+        };
+        path.is_some_and(|path| {
+            let (first, last) = (path.split("::").next(), path.rsplit("::").next());
+            let mut roots = self.syntax.language.standard.iter();
+            roots.any(|root| Some(root.as_str()) == first)
+                && last.is_some_and(|last| OWNED.contains(&last))
+        })
+    }
+
+    /// Whether the declaration of `name`, and that of each type of the code it holds, has neither a
+    /// lifetime nor a pointer. Lifetimes come first after the name, and formal reads the code
+    /// with blanks in their place.
+    fn has_no_lifetime(&self, name: &str, seen: &mut Vec<String>) -> bool {
+        if seen.iter().any(|held| held == name) {
+            return true;
+        }
+        seen.push(name.to_string());
+        let home = self.homes.get(name);
+        let kinds = ["record", "choice"].iter();
+        let mut found = kinds.flat_map(|kind| self.syntax.named(kind, name));
+        let Some(own) = found.find(|own| Some(&own.id()) == home) else {
+            return false;
+        };
+        let text = self.syntax.text(own);
+        let Some(called) = own.child_by_field_name("name") else {
+            return false;
+        };
+        let after = &text[called.end_byte() - own.start_byte()..];
+        let head = after.split(['{', '(', ';']).next().unwrap_or(after);
+        let plain = head.strip_prefix('<').map_or_else(
+            || ["", " "].contains(&head),
+            |inner| inner.starts_with(char::is_alphabetic),
+        );
+        let pointers = ["*mut", "*const", "NonNull", "AtomicPtr"];
+        if !plain || pointers.iter().any(|word| text.contains(word)) {
+            return false;
+        }
+        let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        let mut inner = words.filter(|word| *word != name && self.homes.contains_key(*word));
+        inner.all(|word| self.has_no_lifetime(word, seen))
     }
 
     fn settle_free(&mut self, name: &str, answers: usize, types: usize, marked: usize) {
@@ -286,7 +389,8 @@ impl<'t> Translator<'_, 't> {
             };
             let gives = settled(&call.gives)?;
             let lending = self.is_lending(call.node);
-            let (goes_on, early) = gives.without_early(call.leaves);
+            let held = self.without_owned(&gives, call.node);
+            let (goes_on, early) = held.without_early(call.leaves);
             let linked = goes_on.can_link(call.changes)
                 || goes_on.can_hold(call.changes) && lending
                 || call.leaves && lending;
