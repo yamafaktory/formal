@@ -115,6 +115,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) outer_types: Vec<(String, String)>,
     pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) recursive: Vec<String>,
+    /// The code that computes with a value of an unknown type, which must then be a number.
+    pub(super) numbered: Vec<(Node<'t>, Type)>,
     pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
     pub(super) chosen: Vec<String>,
     pub(super) copies: Vec<super::generic::Copy<'t>>,
@@ -220,6 +222,7 @@ impl<'s, 't> Translator<'s, 't> {
             outer_types: Vec::new(),
             generics: Vec::new(),
             recursive: Vec::new(),
+            numbered: Vec::new(),
             instances: Vec::new(),
             chosen: Vec::new(),
             copies: Vec::new(),
@@ -607,7 +610,14 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     pub(super) fn same(&mut self, node: Node<'t>, left: &Type, right: &Type) -> Outcome<()> {
+        let mut unknown = Vec::new();
+        self.types.unknowns(left, &mut unknown);
+        self.types.unknowns(right, &mut unknown);
+        unknown.retain(|ty| !self.types.is_number(ty));
         if self.types.unify(left, right) {
+            unknown.retain(|ty| self.types.is_number(ty));
+            self.numbered
+                .extend(unknown.into_iter().map(|ty| (node, ty)));
             Ok(())
         } else {
             Err(refusal(

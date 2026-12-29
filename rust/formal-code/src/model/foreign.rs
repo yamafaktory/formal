@@ -174,7 +174,23 @@ pub(super) fn functions(found: &[Foreign], sources: &HashMap<String, String>) ->
 
 impl<'t> Translator<'_, 't> {
     fn blame_around(&mut self, node: Node<'t>, why: &Refusal) {
-        let mut above = node.parent();
+        self.blame_from(node.parent(), why);
+    }
+
+    /// The first code that computes with a part of `gives` whose type is still unknown.
+    fn computed_with(&self, gives: &Type) -> Option<Node<'t>> {
+        let mut left = Vec::new();
+        self.types.unknowns(gives, &mut left);
+        let mut numbered = self.numbered.iter();
+        let found = numbered.find(|(_, ty)| {
+            let mut part = Vec::new();
+            self.types.unknowns(ty, &mut part);
+            part.iter().any(|ty| left.contains(ty))
+        });
+        found.map(|(node, _)| *node)
+    }
+
+    fn blame_from(&mut self, mut above: Option<Node<'t>>, why: &Refusal) {
         while let Some(held) = above {
             let known = self.reach.blanks.borrow().contains_key(&held.id());
             if held.kind() == "function_item" {
@@ -205,7 +221,10 @@ impl<'t> Translator<'_, 't> {
                     node,
                     "formal cannot tell the type of the answer of code outside the file",
                 );
-                self.blame_around(node, &why);
+                match self.computed_with(&gives) {
+                    Some(held) => self.blame_from(Some(held), &why),
+                    None => self.blame_around(node, &why),
+                }
                 return Err(why);
             }
         }

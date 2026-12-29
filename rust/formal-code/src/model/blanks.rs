@@ -277,7 +277,7 @@ impl<'t> Translator<'_, 't> {
         };
         self.declared_mutable(writes.iter().map(|(name, _)| *name), why)?;
         let answer = if wanted {
-            self.types.open()
+            self.cast_answer(node)
         } else {
             Type::Unit
         };
@@ -354,6 +354,14 @@ impl<'t> Translator<'_, 't> {
             reads.push(value);
         }
         Some((reads, writes))
+    }
+
+    /// The type of an unknown value. The code gives it when `node` is a cast.
+    fn cast_answer(&mut self, node: Node<'t>) -> Type {
+        let form = self.syntax.form(node).filter(|form| form.kind == "cast");
+        let wanted = form.and_then(|form| form.part("type"));
+        let cast = wanted.and_then(|wanted| self.cast_type(wanted).ok());
+        cast.unwrap_or_else(|| self.types.open())
     }
 
     fn changed_by(

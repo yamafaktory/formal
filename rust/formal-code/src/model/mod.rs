@@ -249,6 +249,17 @@ pub fn open_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<S
     prepared.read(name, true)
 }
 
+/// What [`any_model`] gives, or else what [`assuming`] gives.
+fn decided(parts: Vec<Part>, name: &str, version: Option<&str>) -> Result<String, Refusal> {
+    let found = any_model(&parts, name, version);
+    match &found {
+        Err(why) if undecided(&why.what).is_some() => {
+            assuming(parts, name, version).unwrap_or(found)
+        }
+        _ => found,
+    }
+}
+
 /// The model of the function `name` of `file`, which holds `text`, read with its project. When the
 /// default features of its crate leave the function out, formal reads it with all of them.
 ///
@@ -261,17 +272,14 @@ pub fn model_in(
     name: &str,
     version: Option<&str>,
 ) -> Result<String, Refusal> {
-    let found = any_model(&project(file, text), name, version);
+    let found = decided(project(file, text), name, version);
     let Err(why) = &found else { return found };
-    if undecided(&why.what).is_some() {
-        return assuming(project(file, text), name, version).unwrap_or(found);
-    }
     let unread = format!("formal cannot translate `{name}`:");
     if !why.what.starts_with(ABSENT) && !why.what.starts_with(&unread) {
         return found;
     }
-    let parts = project_with(file, text, Features::All);
-    let whole = any_model(&parts, name, version).map(|text| text.replacen(BUILD, WHOLE_BUILD, 1));
+    let whole = decided(project_with(file, text, Features::All), name, version);
+    let whole = whole.map(|text| text.replace(BUILD, WHOLE_BUILD));
     match whole {
         Err(why) if why.what.starts_with(ABSENT) || why.what.starts_with(&unread) => found,
         whole => whole,
@@ -291,7 +299,7 @@ fn assuming(
                 let build = format!("{BUILD}, where {} holds", held.join(" and "));
                 return text
                     .contains(BUILD)
-                    .then(|| Ok(text.replacen(BUILD, &build, 1)));
+                    .then(|| Ok(text.replace(BUILD, &build)));
             }
             Err(why) => why,
         };

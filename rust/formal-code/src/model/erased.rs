@@ -298,6 +298,19 @@ pub(super) fn conditioned<'b>(
         .any(|child| conditioned(child, source, build))
 }
 
+/// The first of the attributes that stand together with `node`.
+fn first_attribute(node: Node<'_>) -> Node<'_> {
+    let mut first = node;
+    let mut before = node.prev_named_sibling();
+    while let Some(held) = before.filter(|held| held.is_extra() || held.kind() == node.kind()) {
+        if held.kind() == node.kind() {
+            first = held;
+        }
+        before = held.prev_named_sibling();
+    }
+    first
+}
+
 fn conditions<'b>(
     node: Node<'_>,
     near: Option<&Near>,
@@ -313,7 +326,8 @@ fn conditions<'b>(
                 if let Some(subject) = subject(node) {
                     let comma = subject.next_sibling().filter(|next| next.kind() == ",");
                     let end = comma.map_or(subject.end_byte(), |comma| comma.end_byte());
-                    found.push((node.start_byte().min(subject.start_byte()), end));
+                    let first = first_attribute(node);
+                    found.push((first.start_byte().min(subject.start_byte()), end));
                 }
             }
             _ => {}

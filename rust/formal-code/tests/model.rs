@@ -3680,9 +3680,9 @@ fn a_function_is_found_by_each_word_of_the_path_of_its_type() {
 #[test]
 fn a_function_with_a_flag_of_a_build_script_is_read_where_its_condition_holds() {
     let folder = tempfile::tempdir().expect("a folder");
-    let source = "#[cfg(fast)]\npub fn f(n: u8) -> u8 { g(n) }\n#[cfg(fast)]\nfn g(n: u8) -> u8 { n / 2 }\n#[cfg(not(fast))]\nfn g(n: u8) -> u8 { n / 3 }\n#[cfg(any(fast, unix))]\npub fn h(n: u8) -> u8 { n }\npub fn k(n: u8) -> u8 { if cfg!(slow) { 1 } else { n } }\n";
+    let source = "#[cfg(fast)]\npub fn f(n: u8) -> u8 { g(n) }\n#[cfg(fast)]\nfn g(n: u8) -> u8 { n / 2 }\n#[cfg(not(fast))]\nfn g(n: u8) -> u8 { n / 3 }\n#[cfg(any(fast, unix))]\npub fn h(n: u8) -> u8 { n }\n#[cfg(fast)]\n#[cfg(feature = \"more\")]\npub fn m(n: u8) -> u8 { n }\n#[cfg(all(fast, feature = \"more\"))]\npub fn p(n: u8) -> u8 { other::see(n) }\npub fn k(n: u8) -> u8 { if cfg!(slow) { 1 } else { n } }\n";
     std::fs::create_dir(folder.path().join("src")).expect("a folder");
-    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n";
+    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[features]\nmore = []\n";
     std::fs::write(folder.path().join("Cargo.toml"), manifest).expect("a file");
     let file = folder.path().join("src/lib.rs");
     std::fs::write(&file, source).expect("a file");
@@ -3694,8 +3694,15 @@ fn a_function_with_a_flag_of_a_build_script_is_read_where_its_condition_holds() 
         model.contains("(Int.tdiv n 2)") && !model.contains("n 3"),
         "{model}"
     );
+    let both = "with all features on Linux x86-64, where cfg(fast) holds";
+    let model = read("m");
+    assert!(model.contains(both), "{model}");
     assert!(!read("h").contains("where"));
-    assert!(!read("k").contains("where"));
+    let model = read("k");
+    assert!(!model.contains("where"), "{model}");
+    let model = read("p");
+    let both = "with all features on Linux x86-64, where cfg(all(fast, feature = \"more\")) holds";
+    assert_eq!(model.matches(both).count(), 2, "{model}");
 }
 
 #[test]
@@ -4098,4 +4105,38 @@ fn a_call_of_another_function_with_the_same_name_is_not_a_call_of_the_function_i
             panic!("{source}\n{model}");
         }
     }
+}
+
+#[test]
+fn a_number_whose_type_is_unknown_leaves_a_gap_where_the_code_computes_with_it() {
+    for (source, gaps) in [
+        (
+            "fn f(n: u8) -> usize { let r = other::size(n); (r >> 8) as usize }",
+            vec!["gap: (r >> 8) as usize"],
+        ),
+        (
+            "fn f(n: u8) -> u8 { let r = other::size(n); let l = r.len as usize - other::least(0) as usize; if l > 3 { 1 } else { 2 } }",
+            vec!["gap: r.len as usize", "gap: other::least(0) as usize"],
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for gap in gaps {
+            assert!(model.contains(&format!("{gap} -/")), "{gap}\n{model}");
+        }
+    }
+    let known = open(
+        "fn f(n: u8) -> u16 { let r = other::size(n); let k: u16 = r; r >> 8 }",
+        "f",
+    );
+    let known = known.expect("a model");
+    assert_eq!(known.matches(" -/\nopaque").count(), 1, "{known}");
+}
+
+#[test]
+fn an_attribute_that_changes_no_answer_is_read() {
+    for attribute in ["proc_macro_derive(Show)", "mutants::skip"] {
+        let source = format!("#[{attribute}]\nfn f(n: u8) -> u8 {{ n / 2 }}");
+        strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    assert!(strict("#[other::twice]\nfn f(n: u8) -> u8 { n / 2 }").is_err());
 }
