@@ -12,6 +12,7 @@ use super::{
     },
     lean::holds_refused,
     order::ORDER,
+    outside::WITH,
     syntax::Form,
     translate::{
         Outcome,
@@ -509,9 +510,10 @@ impl<'t> Translator<'_, 't> {
             let held = self.ty(held)?;
             self.same(node, &ty, &held)?;
         }
-        if let Some(times) = form.part("times")
-            && !self.settled_size(times)
-        {
+        let settled = form
+            .part("times")
+            .is_none_or(|times| self.settled_size(times));
+        if let Some(times) = form.part("times").filter(|_| !settled && !self.reach.open) {
             return Err(refusal(
                 times,
                 "formal needs a size here that is a number or comes from a length",
@@ -520,7 +522,13 @@ impl<'t> Translator<'_, 't> {
         let text = if let Some(times) = form.part("times") {
             self.copied(node, &values[0].ty)?;
             let times = self.value(times)?;
+            if self.checked() {
+                self.same(node, &times.ty, &Type::Int("usize"))?;
+            }
             self.integer(node, &times)?;
+            if !settled {
+                self.asks_room(node, &times)?;
+            }
             format!(
                 "(List.replicate (Int.toNat {}) {})",
                 times.text, values[0].text
@@ -530,6 +538,15 @@ impl<'t> Translator<'_, 't> {
             format!("[{}]", texts.join(", "))
         };
         Ok(Value { text, ty })
+    }
+
+    /// Asks whether the memory has room for `size` items. The program stops when it has none, and
+    /// nothing tells the size where that happens.
+    fn asks_room(&mut self, node: Node<'t>, size: &Value) -> Outcome<()> {
+        let whole = format!("memory{WITH}room for so many items");
+        let size = std::slice::from_ref(size);
+        self.asked(node, whole, size, Some(Type::Unit), true)?;
+        Ok(())
     }
 
     pub(super) fn one_of(
@@ -583,10 +600,14 @@ impl<'t> Translator<'_, 't> {
                 .last()
                 .is_some_and(|size| self.settled_size(*size))
         {
-            return Err(refusal(
-                node,
-                "formal needs a size here that is a number or comes from a length",
-            ));
+            let size = values.last().filter(|_| self.reach.open);
+            let size = size.ok_or_else(|| {
+                refusal(
+                    node,
+                    "formal needs a size here that is a number or comes from a length",
+                )
+            })?;
+            self.asks_room(node, size)?;
         }
         self.applied(node, key, entries, values, arguments)
             .map(Some)

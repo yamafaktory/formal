@@ -42,13 +42,11 @@ impl<'s, 't> Translator<'s, 't> {
 
     pub(super) fn inside(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let node = self.syntax.plain(node);
-        let Some(form) = self.syntax.form(node) else {
-            return Err(self.unknown(node));
-        };
-        if form.kind != "block" {
-            return self.last(node, wanted);
+        match self.syntax.form(node) {
+            Some(form) if form.kind == "block" => self.statements(node, wanted),
+            None if node.kind() != "macro_invocation" => Err(self.unknown(node)),
+            _ => self.last(node, wanted),
         }
-        self.statements(node, wanted)
     }
 
     pub(super) fn statements(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {

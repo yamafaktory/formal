@@ -4597,3 +4597,45 @@ fn a_closure_for_outside_code_can_use_another_closure() {
         }
     }
 }
+
+#[test]
+fn a_macro_that_writes_is_the_whole_arm_of_a_match() {
+    for source in [
+        "fn f(n: u8) { match n { 0 => print!(\"a\"), k => println!(\"{k}\") } }",
+        "fn f(v: &[u8]) -> usize { let mut n = 0; for e in v { match e { 0 => print!(\"a\"), _ => n += 1 } } n }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+        assert!(model.contains("(print"), "{model}");
+    }
+}
+
+#[test]
+fn a_list_of_a_computed_size_asks_first_whether_there_is_room() {
+    for (source, held) in [
+        (
+            "fn f(n: usize) -> Vec<u8> { vec![7u8; n] }",
+            "List.replicate (Int.toNat n) 7",
+        ),
+        (
+            "fn f(n: usize) -> Option<Vec<u8>> { let k = n.checked_mul(2)?; Some(vec![7u8; k]) }",
+            "List.replicate (Int.toNat k) 7",
+        ),
+        (
+            "fn f(n: usize) -> Vec<u8> { let mut v = Vec::with_capacity(n); v.push(3); v }",
+            "++ [3]",
+        ),
+        ("fn f(x: &[u8], n: usize) -> Vec<u8> { x.repeat(n) }", "x"),
+        (
+            "fn f(b: &[u8]) -> Result<Vec<u8>, other::E> { Ok(vec![0u8; other::len(b)?]) }",
+            "List.replicate",
+        ),
+    ] {
+        let why = strict(source).expect_err(source);
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("room for so many items"), "{why}\n{model}");
+        assert!(model.contains(held), "{model}");
+        assert!(!model.contains("the code at"), "{model}");
+        assert!(model.matches("← (other_len").count() <= 1, "{model}");
+    }
+}
