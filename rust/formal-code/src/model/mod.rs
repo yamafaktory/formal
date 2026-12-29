@@ -16,6 +16,7 @@ mod blanks;
 mod borrows;
 mod branches;
 mod build;
+mod callbacks;
 mod calls;
 mod circles;
 mod closures;

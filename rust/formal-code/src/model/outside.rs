@@ -333,28 +333,8 @@ impl<'t> Translator<'_, 't> {
         }
         let arguments = form.part("arguments");
         let arguments = arguments.map_or_else(Vec::new, Syntax::children);
-        if arguments.iter().any(|argument| self.is_closure(*argument))
-            && let Some(name) = form.part("name")
-            && self.knows(&format!("list.{}", self.syntax.text(name)))
-            && let (Some(receiver), Some(value)) = (form.part("receiver"), &called.receiver)
-            && !self.listed.contains(&node.id())
-            && self.is_walked(node, self.syntax.text(name))
-        {
-            let items = self.outside_items(node, value.clone())?;
-            let receiver = self.syntax.plain(receiver).id();
-            let before = self.clone();
-            let link = self.given.insert(receiver, items);
-            self.listed.push(node.id());
-            let answer = self.call_here(node, form);
-            self.listed.pop();
-            match link {
-                Some(link) => self.given.insert(receiver, link),
-                None => self.given.remove(&receiver),
-            };
-            match answer {
-                Ok(answer) => return Ok(Some(answer)),
-                Err(_) => self.back_to(before),
-            }
+        if let Some(answer) = self.items_of(node, form, &called, &arguments)? {
+            return Ok(Some(answer));
         }
         let mut stops = called.stops;
         let mut whole = called.whole;
@@ -366,7 +346,7 @@ impl<'t> Translator<'_, 't> {
             whole = self.here(node, &whole);
         }
         let mut values: Vec<Value> = called.receiver.into_iter().collect();
-        let (mut places, mut changing) = (Vec::new(), None);
+        let (mut places, mut changing, mut back) = (Vec::new(), None, None);
         for (at, argument) in arguments.into_iter().enumerate() {
             let reads = called.reads.get(at).cloned().flatten();
             let lent = self
@@ -375,7 +355,11 @@ impl<'t> Translator<'_, 't> {
                 .filter(|form| form.kind == "lent");
             let inner = lent.and_then(|form| form.part("value"));
             if self.is_closure(argument) && self.callable(argument).is_none() {
-                values.extend(self.captured(argument)?);
+                match self.captured(argument) {
+                    Ok(captured) => values.extend(captured),
+                    Err(why) if back.is_none() => back = Some((argument, why)),
+                    Err(why) => return Err(why),
+                }
                 stops |= !never_stops(self.syntax, self.syntax.plain(argument));
                 continue;
             }
@@ -402,15 +386,57 @@ impl<'t> Translator<'_, 't> {
             }
             values.push(value);
         }
-        let answer = match changing {
-            Some(why) => self.asked_lending(node, whole, &values, called.gives, &places, &why)?,
-            None => self.asked(node, whole, &values, called.gives, stops)?,
+        let answer = match (changing, back) {
+            (Some(_), Some((_, why))) => return Err(why),
+            (None, Some((closure, why))) => {
+                let closure = self.syntax.plain(closure);
+                self.called_back(node, closure, whole, &values, called.gives, &why)?
+            }
+            (Some(why), None) => {
+                self.asked_lending(node, whole, &values, called.gives, &places, &why)?
+            }
+            (None, None) => self.asked(node, whole, &values, called.gives, stops)?,
         };
         self.owns(node, &answer.ty);
         if self.syntax.is_awaited(node) {
             self.awaited.push(node.id());
         }
         Ok(Some(answer))
+    }
+
+    /// The answer of a method of a list that formal knows, on the items of a value that no file here
+    /// holds.
+    fn items_of(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        called: &Called,
+        arguments: &[Node<'t>],
+    ) -> Outcome<Option<Value>> {
+        if arguments.iter().any(|argument| self.is_closure(*argument))
+            && let Some(name) = form.part("name")
+            && self.knows(&format!("list.{}", self.syntax.text(name)))
+            && let (Some(receiver), Some(value)) = (form.part("receiver"), &called.receiver)
+            && !self.listed.contains(&node.id())
+            && self.is_walked(node, self.syntax.text(name))
+        {
+            let items = self.outside_items(node, value.clone())?;
+            let receiver = self.syntax.plain(receiver).id();
+            let before = self.clone();
+            let link = self.given.insert(receiver, items);
+            self.listed.push(node.id());
+            let answer = self.call_here(node, form);
+            self.listed.pop();
+            match link {
+                Some(link) => self.given.insert(receiver, link),
+                None => self.given.remove(&receiver),
+            };
+            match answer {
+                Ok(answer) => return Ok(Some(answer)),
+                Err(_) => self.back_to(before),
+            }
+        }
+        Ok(None)
     }
 
     /// What the closure `kept` captures, when it changes nothing and each name it uses still means

@@ -138,7 +138,7 @@ impl<'t> Translator<'_, 't> {
         names
     }
 
-    fn every_name(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
+    pub(super) fn every_name(&self, node: Node<'t>, names: &mut Vec<&'t str>) {
         if node.kind() == "identifier" {
             names.push(self.syntax.text(node));
         }

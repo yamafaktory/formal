@@ -317,7 +317,7 @@ impl<'t> Translator<'_, 't> {
 }
 
 /// Whether `text` is more than a name or a number, so that Lean may need its type.
-fn is_built(text: &str) -> bool {
+pub(super) fn is_built(text: &str) -> bool {
     let plain = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '\'');
     text == "none" || !text.chars().all(plain)
 }

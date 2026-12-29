@@ -6295,3 +6295,67 @@ fn a_copy_of_a_closure_is_the_closure_in_code_with_a_clone_of_its_own() {
         panic!("{source}\n{model}");
     }
 }
+
+#[test]
+fn a_closure_that_changes_values_runs_each_time_that_unknown_code_calls_it() {
+    let head = "use other::Attr;\nstruct S { v: Vec<u8>, n: u8 }\n";
+    for (function, held) in [
+        (
+            "fn f(t: &Attr) -> u8 { let mut n = 0u8; t.nested(|m| { n += 1; }); n }",
+            &[
+                "let v'4 ← (u8 (n + 1))",
+                "outside' := (Lang.afterCall v'8.2 \"other_Attr_nested_calls_back gets\" ())",
+            ][..],
+        ),
+        (
+            "fn f(t: &Attr) -> Result<u8, other::E> { let mut n = 0u8; t.nested(|m| { if m.path() != 3 { return Err(m.error(\"x\")); } n = 2; Ok(()) })?; Ok(n) }",
+            &[
+                "return ((Lang.Result.error v'6), n, outside')",
+                "return ((Lang.Result.ok ()), n, outside')",
+            ],
+        ),
+        (
+            "fn f(t: &Attr) -> Vec<u8> { let mut v = Vec::new(); t.each(|k: u8| { if k > 3 { v.push(k); } }); v }",
+            &["v := (v ++ [v'1])"],
+        ),
+        (
+            "fn f(t: &Attr, s: &mut S) { t.each(|k: u8| { s.v.push(k); s.n = k; }); }",
+            &["s := { s with n := v'1 }", "return (s, outside')"],
+        ),
+        (
+            "fn f(t: &Attr) -> usize { let mut v = vec![1u8]; t.each(|k: u8| { v.push(k); let mut v = vec![k]; v.push(2); }); v.len() }",
+            &["return (v, outside')"],
+        ),
+        (
+            "fn f(t: &Attr) -> u8 { let mut n = 0u8; let mut o = 0u8; t.each(|k: u8| { t.each(|j: u8| { n += j; }); o = n / 2; }); o }",
+            &["return (n, o, outside')"],
+        ),
+    ] {
+        let source = format!("{head}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for line in held
+            .iter()
+            .chain(&["for _ in Lang.Forever.forever do", "break"])
+        {
+            assert!(model.contains(line), "{line}\n{source}\n{model}");
+        }
+    }
+    for function in [
+        "fn f(t: &Attr) -> u8 { let mut n = 0u8; let r = t.lazy(|k: u8| { n += k; }); r.run(); n }",
+        "fn f(t: &Attr) -> u8 { let mut n = 0u8; let r = std::panic::catch_unwind(|| { n += 1; other::go(); }); n }",
+        "fn f(t: &Attr) -> u8 { let mut n = 0u8; std::thread::scope(|s| { s.spawn(|| { n += 1; other::go(); }).join().is_err(); }); n }",
+        "fn f(t: &Attr) -> u8 { let mut n = 0u8; t.each(move |k: u8| { n += k; }); n }",
+        "fn f(t: &Attr) -> u8 { let mut n = 0u8; t.each(&mut n, || { n += 1; }); n }",
+    ] {
+        let source = format!("{head}{function}");
+        if let Ok(model) = open(&source, "f") {
+            let loops =
+                ["lazy", "catch_unwind", "spawn", "each"].map(|name| format!("{name}_calls_back"));
+            assert!(
+                loops.iter().all(|name| !model.contains(name)),
+                "{source}\n{model}"
+            );
+            assert!(overwrites(&model), "{source}\n{model}");
+        }
+    }
+}
