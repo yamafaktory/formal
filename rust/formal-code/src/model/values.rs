@@ -26,6 +26,15 @@ use super::{
 const TABLE: usize = 2000;
 pub(super) const DEEP: usize = 60;
 
+/// Whether Rust would warn about a variable of this name, so that it names a constant.
+fn is_constant_name(name: &str) -> bool {
+    let plain =
+        |letter: char| letter.is_ascii_uppercase() || letter.is_ascii_digit() || letter == '_';
+    name.len() > 1
+        && name.starts_with(|letter: char| letter.is_ascii_uppercase())
+        && name.chars().all(plain)
+}
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn values(&mut self, nodes: &[Node<'t>]) -> Outcome<Vec<Value>> {
         let mut held: Vec<Value> = Vec::new();
@@ -642,13 +651,40 @@ impl<'t> Translator<'_, 't> {
         {
             return self.build(node, name, None, &[]);
         }
-        let [constant] = found.as_slice() else {
-            return Err(refusal(
-                node,
-                &format!("formal does not know what `{name}` holds here"),
-            ));
+        let missing = || {
+            let what = format!("formal does not know what `{name}` holds here");
+            refusal(node, &what)
         };
-        self.constant_value(node, name, *constant)
+        match found.as_slice() {
+            [constant] => self.constant_or_unknown(node, name, *constant),
+            [] if self.reach.open && self.checked() && is_constant_name(name) => {
+                let whole = self.whole_path(name);
+                self.asked(node, whole, &[], None, false)
+            }
+            _ => Err(missing()),
+        }
+    }
+
+    /// What a constant holds. When formal cannot read that, it is an unknown value of its type.
+    fn constant_or_unknown(
+        &mut self,
+        node: Node<'t>,
+        name: &str,
+        constant: Node<'t>,
+    ) -> Outcome<Value> {
+        let before = self.reach.open.then(|| (self.clone(), self.reach.size()));
+        let (why, before, known) = match (self.constant_value(node, name, constant), before) {
+            (Err(why), Some((before, known))) => (why, before, known),
+            (value, _) => return value,
+        };
+        if self.reach.size() != known || !self.checked() {
+            return Err(why);
+        }
+        self.back_to(before);
+        let ty = constant.child_by_field_name("type");
+        let ty = ty.map(|ty| self.ty(ty)).transpose()?;
+        let whole = self.whole_path(name);
+        self.asked(node, whole, &[], ty, false)
     }
 
     fn owned_constant(&self, owner: &str, name: &str) -> Option<Node<'t>> {

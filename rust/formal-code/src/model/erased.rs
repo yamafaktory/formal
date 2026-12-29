@@ -703,6 +703,43 @@ fn named_first(node: Node<'_>, source: &str) -> Option<String> {
     }
 }
 
+/// The macros of the standard library that formal reads.
+const LIBRARY: [&str; 21] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "matches",
+    "panic",
+    "print",
+    "println",
+    "stringify",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// A macro of the standard library without its path, which the prelude makes needless.
+fn without_library(node: Node<'_>, source: &str) -> Option<String> {
+    let path = node.child_by_field_name("macro")?;
+    let whole = source[path.byte_range()].trim_start_matches("::");
+    let (library, name) = whole.split_once("::")?;
+    let own = [format!("mod {library} "), format!("mod {library};")];
+    let hidden = source.contains(&format!("macro_rules! {name}"))
+        || own.iter().any(|own| source.contains(own));
+    let known = ["std", "core", "alloc"].contains(&library) && LIBRARY.contains(&name);
+    (known && !hidden).then(|| format!("{name}{}", &source[path.end_byte()..node.end_byte()]))
+}
+
 /// The text of one name, written as a literal.
 fn spelled(node: Node<'_>, source: &str) -> Option<String> {
     let text = &source[node.byte_range()];
@@ -754,6 +791,10 @@ fn expanded(
         if let Some(text) = expander.expanded(node, source) {
             let end = node.end_byte();
             found.push(Call::of(start, end, text));
+            return;
+        }
+        if let Some(text) = without_library(node, source) {
+            found.push(Call::of(start, node.end_byte(), text));
             return;
         }
         if let Some(text) = joined(node, source).or_else(|| quoted(node, source)) {

@@ -7062,3 +7062,55 @@ fn code_that_nests_very_deep_does_not_stop_formal() {
     let model = strict(&format!("fn f(a: u64) -> u64 {{ {sum} }}"));
     assert!(model.expect("a model").contains("def f ("));
 }
+
+#[test]
+fn a_macro_of_the_library_can_have_its_path() {
+    for (path, plain) in [
+        (
+            "fn f(n: usize) -> Vec<u8> { std::vec![0; n] }",
+            "fn f(n: usize) -> Vec<u8> { vec![0; n] }",
+        ),
+        (
+            "fn f(n: u8) -> u8 { ::core::assert!(n > 3); n }",
+            "fn f(n: u8) -> u8 { assert!(n > 3); n }",
+        ),
+        (
+            "fn f(n: u8) -> String { alloc::format!(\"{n}\") }",
+            "fn f(n: u8) -> String { format!(\"{n}\") }",
+        ),
+        (
+            "fn f(n: u8) -> u8 { if core::matches!(n, 3 | 4) { 1 } else { std::unreachable!() } }",
+            "fn f(n: u8) -> u8 { if matches!(n, 3 | 4) { 1 } else { unreachable!() } }",
+        ),
+    ] {
+        let body = |source: &str| {
+            let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+            let body = model
+                .split_once("\ndef f (")
+                .map(|(_, body)| body.to_string());
+            body.expect("a model")
+        };
+        assert_eq!(body(path), body(plain));
+    }
+    let own = "mod std { macro_rules! two { () => { 2 } } pub(crate) use two as vec; }\nfn f() -> u8 { std::vec!() }";
+    let model = open(own, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("with the code at"), "{model}");
+}
+
+#[test]
+fn a_static_that_formal_cannot_read_is_an_unknown_value_of_its_type() {
+    let head = "struct Lock { n: other::Cell }\nstatic LOCKS: [Lock; 4] = [const { Lock { n: other::Cell::new(0) } }; 4];\nstatic TABLE: [u8; 4] = include!(\"t.rs\");\nstatic mut COUNT: u8 = other::first();\n";
+    for (body, held) in [
+        ("LOCKS.len()", ": (List Lock) := (LOCKS outside')"),
+        ("TABLE[k] as usize", ": (List Int) := (TABLE outside')"),
+        ("unsafe { COUNT as usize }", " := (COUNT outside')"),
+        ("NOWHERE.go(k)", ": NOWHERE_answer := (NOWHERE outside')"),
+    ] {
+        let source = format!("{head}fn f(k: usize) -> usize {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    let lost = open("fn f(k: u8) -> u8 { k + nowhere }", "f");
+    assert!(lost.is_ok_and(|model| model.contains("what `nowhere` holds")));
+}
