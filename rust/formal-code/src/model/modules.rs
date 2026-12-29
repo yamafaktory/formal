@@ -98,7 +98,7 @@ impl<'t> Syntax<'t> {
                     item = node;
                 }
                 Some(form) if form.kind == "function" && self.has_modules() => {
-                    if item.parent() != form.part("body") {
+                    if item.parent() != form.part("body") && !self.is_alone(item, node) {
                         inner.push(BURIED.to_string());
                     }
                     inner.push(body_of(node));
@@ -114,6 +114,31 @@ impl<'t> Syntax<'t> {
         let mut module = own.cloned().unwrap_or_default();
         module.extend(inner);
         module
+    }
+
+    /// Whether only the block that declares `item` names it in `function`. Then the declaration means
+    /// the same at the top of the function.
+    fn is_alone(&self, item: Node<'t>, function: Node<'t>) -> bool {
+        let form = self.form(item);
+        let form = form.filter(|form| matches!(form.kind, "constant" | "function"));
+        let name = form.and_then(|form| form.part("name"));
+        let (Some(name), Some(block)) = (name, item.parent()) else {
+            return false;
+        };
+        let name = self.text(name);
+        let text = self.text(function);
+        let start = function.start_byte();
+        let around = [
+            &text[..block.start_byte() - start],
+            &text[block.end_byte() - start..],
+        ];
+        let mut around = around
+            .into_iter()
+            .flat_map(|text| text.split(|letter: char| !letter.is_alphanumeric() && letter != '_'));
+        let again = self.named("constant", name).into_iter();
+        let mut again = again.chain(self.named("function", name));
+        !around.any(|word| word == name)
+            && !again.any(|held| held != item && block.byte_range().contains(&held.start_byte()))
     }
 
     pub(super) fn read_imports(&mut self, files: Vec<Module>) {

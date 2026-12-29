@@ -4387,3 +4387,23 @@ fn a_default_method_of_a_trait_has_a_self_of_an_unknown_type() {
     let changed = method("fn f(&mut self, n: u8) -> u8 { self.put(n); self.put(n); n }");
     assert!(changed.contains("opaque"), "{changed}");
 }
+
+#[test]
+fn a_constant_of_an_inner_block_counts_when_only_that_block_names_it() {
+    for source in [
+        "fn f(r: bool, n: u8) -> u8 { while r { const H: u8 = 3; if n == H { break; } const J: u8 = H + 1; return J; } 1 }",
+        "fn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } n }",
+        "fn f(n: u8) -> u8 { if n > 7 { fn low(n: u8) -> u8 { n / 2 } return low(n); } n }",
+    ] {
+        strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    for source in [
+        "const H: u8 = 9;\nfn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } H }",
+        "use other::*;\nfn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } H }",
+        "fn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } else { const H: u8 = 4; return H; } }",
+        "fn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; if n > 8 { const H: u8 = 5; return H; } return H; } n }",
+    ] {
+        let why = strict(source).expect_err(source);
+        assert!(why.to_string().contains("inner block"), "{source}\n{why}");
+    }
+}
