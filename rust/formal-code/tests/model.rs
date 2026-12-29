@@ -4832,3 +4832,25 @@ fn a_name_that_two_blocks_declare_means_the_nearest_one() {
     let why = strict(source).expect_err(source);
     assert!(why.to_string().contains("inner block"), "{source}\n{why}");
 }
+
+#[test]
+fn a_parameter_behind_dyn_takes_the_type_that_the_call_gives() {
+    let own = "trait T { fn size(&self) -> u8; }\nstruct A(u8);\nimpl T for A { fn size(&self) -> u8 { self.0 / 2 } }\nstruct B;\nimpl T for B { fn size(&self) -> u8 { 7 } }\nfn g(t: &dyn T, n: u8) -> u8 { t.size() / n }\n";
+    let source = format!("{own}fn f(n: u8) -> u8 {{ g(&A(n), 1) + g(&B, 2) }}");
+    let model = strict(&source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("tdiv") && model.contains('7'), "{model}");
+    let outside = "fn put(n: u8, b: &mut dyn std::io::Write) { b.write_all(&[n]); }\n";
+    for source in [
+        "fn f(mut o: std::fs::File) { put(3, &mut o); put(4, &mut o); }",
+        "fn f(p: &std::path::Path) -> Result<u8, std::io::Error> { let mut o = std::fs::File::create(p)?; put(3, &mut o); Ok(3) }",
+    ] {
+        let source = format!("{outside}{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+        assert!(model.contains("def put"), "{model}");
+    }
+    let two = "fn g(a: &dyn other::T, b: &dyn other::T) -> bool { a.size() == b.size() }\nfn f(a: other::A, b: other::B) -> bool { g(&a, &b) }";
+    let model = open(two, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(dyn_other_T_from outside' a)"), "{model}");
+    assert!(model.contains("(dyn_other_T_from' outside' b)"), "{model}");
+}

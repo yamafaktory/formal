@@ -471,6 +471,10 @@ impl<'t> Translator<'_, 't> {
             };
             generics.push((name, ty));
         }
+        for name in self.behind_dyn(function, values) {
+            free = true;
+            generics.push((name, self.types.open()));
+        }
         if !free {
             return Ok(None);
         }
@@ -496,6 +500,48 @@ impl<'t> Translator<'_, 't> {
         Ok(Some((copy, signature)))
     }
 
+    /// The `dyn` types of the parameters that a call gives one other type. A call of the function
+    /// then does what it does with a parameter of that type.
+    fn behind_dyn(&self, function: Node<'t>, values: &[Value]) -> Vec<&'t str> {
+        let mut found: Vec<(&'t str, Type)> = Vec::new();
+        let parameters = function.child_by_field_name("parameters");
+        let parameters = parameters.map_or_else(Vec::new, Syntax::children);
+        if parameters.len() != values.len() {
+            return Vec::new();
+        }
+        for (parameter, value) in parameters.into_iter().zip(values) {
+            let ty = parameter.child_by_field_name("type");
+            let inner = ty.filter(|ty| ty.kind() == "reference_type");
+            let inner = inner.and_then(|ty| ty.child_by_field_name("type"));
+            let Some(inner) = inner.filter(|ty| ty.kind() == "dynamic_type") else {
+                continue;
+            };
+            let name = self.syntax.text(inner);
+            let changes = ty.is_some_and(|ty| self.syntax.text(ty).contains("mut "));
+            let given = self.types.head(&value.ty);
+            let strange = changes && matches!(given, Type::Outside(_));
+            if !strange && self.own_trait(name.trim_start_matches("dyn ")).is_none() {
+                return Vec::new();
+            }
+            let is_other = match &given {
+                Type::Open(_) => false,
+                Type::Outside(held) => !held.starts_with("dyn "),
+                _ => true,
+            };
+            let mut same = found.iter().filter(|(held, _)| *held == name);
+            if !is_other || same.any(|(_, ty)| *ty != given) {
+                return Vec::new();
+            }
+            found.push((name, given));
+        }
+        if self.syntax.text(function).matches("dyn ").count() != found.len() {
+            return Vec::new();
+        }
+        found.sort_by_key(|(name, _)| *name);
+        found.dedup_by_key(|(name, _)| *name);
+        found.into_iter().map(|(name, _)| name).collect()
+    }
+
     fn no_clash(
         &self,
         node: Node<'t>,
@@ -507,6 +553,10 @@ impl<'t> Translator<'_, 't> {
         let mut traits = Vec::new();
         for (_, bounds) in self.declared(function)? {
             traits.extend(self.own_trait_in(&from, &bounds));
+        }
+        for (name, _) in generics {
+            let bounds = name.strip_prefix("dyn ");
+            traits.extend(bounds.and_then(|bounds| self.own_trait_in(&from, bounds)));
         }
         let mut shapes = Vec::new();
         for (_, ty) in generics {

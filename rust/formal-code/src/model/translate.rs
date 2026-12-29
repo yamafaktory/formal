@@ -488,6 +488,10 @@ impl<'s, 't> Translator<'s, 't> {
 
     fn own_type(&mut self, node: Node<'t>) -> Outcome<Type> {
         let node = self.syntax.plain(node);
+        let own = self.syntax.text(node);
+        if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == own) {
+            return Ok(ty.clone());
+        }
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         let item = form.part("item");
         let first = self
@@ -496,10 +500,6 @@ impl<'s, 't> Translator<'s, 't> {
             .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
             .next()
             .unwrap_or_default();
-        let own = self.syntax.text(node);
-        if let Some((_, ty)) = self.generics.iter().find(|(name, _)| *name == own) {
-            return Ok(ty.clone());
-        }
         if own == "_" {
             return Ok(self.types.open());
         }
