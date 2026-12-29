@@ -11,6 +11,7 @@ use super::{
     outside::WITH,
     shared::{
         Writers,
+        mentioned,
         without_literals,
     },
     syntax::Syntax,
@@ -181,10 +182,18 @@ fn redeclared<'t>(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> Ve
 
 /// Whether the code can read the local `name` after `node`.
 fn is_read_after(syntax: &Syntax<'_>, name: &str, node: Node<'_>, function: Node<'_>) -> bool {
-    let after = &syntax.text(function)[node.end_byte() - function.start_byte()..];
-    let mut words = after.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+    let mut after = HashSet::new();
+    let mut left = vec![function];
+    while let Some(held) = left.pop() {
+        if held.start_byte() >= node.end_byte() {
+            mentioned(syntax, held, &mut after);
+        } else if held.end_byte() > node.end_byte() {
+            let mut cursor = held.walk();
+            left.extend(held.named_children(&mut cursor));
+        }
+    }
     let mut outer = std::iter::successors(node.parent(), Node::parent);
-    words.any(|word| word == name)
+    after.contains(name)
         || outer.any(|held| LOOPS.contains(&held.kind()) || held.kind() == "closure_expression")
 }
 

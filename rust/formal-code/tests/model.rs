@@ -4329,3 +4329,13 @@ fn a_type_without_a_lifetime_keeps_no_reference_to_a_local() {
         }
     }
 }
+
+#[test]
+fn a_method_with_the_name_of_a_local_does_not_read_it() {
+    let source = "struct S { n: u8 }\nfn f(s: &mut S, v: &[u8]) -> usize { let mut iter = other::parts(v); while let Some(p) = iter.next() { other::go!(p, s); } v.iter().count() + s.n as usize }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("s := v'2.2.1"), "{model}");
+    let shown = "fn f(n: u8) -> u8 { let mut t = 0u8; while n > 3 { other::go!(t); } println!(\"{t}\"); if n > 7 { return other::text(format!(\"{t:?}\")); } 1 }";
+    let model = open(shown, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains(" t := "), "{model}");
+}

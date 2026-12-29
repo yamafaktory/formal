@@ -474,7 +474,7 @@ impl<'t> Writers<'t> {
 }
 
 /// The names in `node` that can mean a local. A method, a field and a part of a path cannot.
-fn mentioned<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
+pub(super) fn mentioned<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
     match node.kind() {
         "identifier" | "self" | "shorthand_field_identifier" => {
             let before = node.prev_sibling().map(|before| before.kind());
