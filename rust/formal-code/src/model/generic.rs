@@ -140,6 +140,10 @@ impl<'t> Translator<'_, 't> {
                     continue;
                 }
                 let plain = |letter: char| letter.is_alphanumeric() || letter == '_';
+                let known = found.iter().any(|(held, _)| *held == name);
+                if self.reach.open && extra.is_some() && !known {
+                    continue;
+                }
                 if !name.chars().all(plain) || self.declares(name) {
                     return Err(self.unknown(part));
                 }

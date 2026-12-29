@@ -9,6 +9,7 @@ use tree_sitter::{
 
 use super::{
     blanks::is_known,
+    referenced::for_reference,
     syntax::Syntax,
 };
 
@@ -98,6 +99,9 @@ pub(super) fn trusted(tree: &Tree, whole: &str) -> Option<String> {
         {
             found.push((node.byte_range(), text));
             continue;
+        }
+        if node.kind() == "impl_item" {
+            found.extend(for_reference(node, whole));
         }
         let mut cursor = node.walk();
         left.extend(node.children(&mut cursor));

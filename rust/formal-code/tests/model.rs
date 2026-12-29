@@ -2571,7 +2571,11 @@ fn a_call_outside_the_file_is_one_that_lean_knows_nothing_about() {
 }
 
 fn strict(source: &str) -> Result<String, Refusal> {
-    model("a.rs", source, "f", None)
+    strict_of(source, "f")
+}
+
+fn strict_of(source: &str, name: &str) -> Result<String, Refusal> {
+    model("a.rs", source, name, None)
 }
 
 #[test]
@@ -3108,4 +3112,48 @@ fn a_quoted_piece_of_code_is_an_unknown_answer_made_from_what_it_names() {
     let source = "use quote::quote;\nfn f(n: usize, t: &syn::Type) -> proc_macro2::TokenStream { if n > 3 { quote! { return #t? } } else { quote! { b } } }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("(quote outside' t)"), "{model}");
+}
+
+#[test]
+fn a_pinned_receiver_changes_like_a_plain_one() {
+    let source = "use std::pin::Pin;\nstruct P { n: u8 }\nimpl P { fn g(self: Pin<&mut Self>) { self.get_mut().n = 3; } fn f(mut self: Pin<&mut Self>) -> u8 { self.as_mut().g(); self.n } }";
+    let model = strict_of(source, "P::f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("{ self with n := 3 }"), "{model}");
+    let own =
+        "struct Pin<T>(T);\nstruct P { n: u8 }\nimpl P { fn f(self: Pin<&mut Self>) -> u8 { 1 } }";
+    assert!(strict_of(own, "P::f").is_err());
+}
+
+#[test]
+fn a_function_that_gives_its_changed_receiver_can_name_the_type() {
+    for ty in ["Self", "B"] {
+        let source = format!(
+            "struct B {{ n: u8 }}\nimpl B {{ fn f(&mut self, n: u8) -> &mut {ty} {{ self.n = n; self }} }}"
+        );
+        let model = strict_of(&source, "B::f").unwrap_or_else(|why| panic!("{why}"));
+        assert!(model.contains("return self"), "{model}");
+    }
+}
+
+#[test]
+fn a_trait_written_for_a_reference_changes_what_it_refers_to() {
+    let held = "struct S { n: u8 }\ntrait T { type Q; fn f(self) -> u8; fn me(self) -> Self::Q; }\nimpl<'a> T for &'a mut S { type Q = Self; fn f(self) -> u8 { self.n = 1; 3 } fn me(self) -> Self::Q { self.n = 2; self } }\n";
+    let model = open(held, "S::f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("return (3, self)"), "{model}");
+    let user = format!("{held}fn g(s: &mut S) -> u8 {{ let q = s.me(); q.n = 9; s.n }}");
+    let given = open(&user, "g");
+    assert!(
+        given
+            .as_ref()
+            .map_or(true, |model| model.contains("s := v'")),
+        "{given:?}"
+    );
+    assert!(strict_of(held, "S::f").is_err());
+}
+
+#[test]
+fn a_bound_on_another_type_tells_nothing_about_the_inputs() {
+    let source = "trait It { type Item; fn next(&mut self) -> Option<Self::Item>; fn f<F>(&mut self, mut k: F) -> bool where Self: Sized, F: FnMut(Self::Item) -> bool { while let Some(v) = self.next() { if !k(v) { return false; } } true } }";
+    let model = open(source, "It::f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("return (false, self, outside')"), "{model}");
 }

@@ -114,7 +114,12 @@ impl Build<'_> {
 /// The code that the attribute `node` is about.
 pub(super) fn subject(node: Node<'_>) -> Option<Node<'_>> {
     let above = node.parent()?;
-    if above.kind() == "match_arm" {
+    let whole = [
+        "match_arm",
+        "field_initializer",
+        "shorthand_field_initializer",
+    ];
+    if whole.contains(&above.kind()) {
         return Some(above);
     }
     let mut next = node.next_named_sibling()?;

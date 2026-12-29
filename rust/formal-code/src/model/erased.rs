@@ -22,6 +22,7 @@ use super::{
     },
     language::Language,
     macros::Expander,
+    pinned::unpinned,
     waiting::{
         awaited_block,
         joined,
@@ -208,7 +209,10 @@ fn expanded(
         }
         return;
     }
-    if let Some(text) = unbracketed(node, source).or_else(|| awaited_block(node, source)) {
+    if let Some(text) = unbracketed(node, source)
+        .or_else(|| awaited_block(node, source))
+        .or_else(|| unpinned(node, source))
+    {
         let (start, end) = (node.start_byte(), node.end_byte());
         found.push(Call::of(start, end, text));
         return;
@@ -279,15 +283,20 @@ fn chained(function: Node<'_>, source: &str) -> Option<[(usize, usize); 2]> {
         return None;
     }
     let result = function.child_by_field_name("return_type")?;
-    let words: Vec<&str> = source[result.byte_range()]
-        .trim_start_matches('&')
-        .split_whitespace()
-        .filter(|word| !word.starts_with('\''))
-        .collect();
+    let plain = |node: Node<'_>| -> String {
+        let words = source[node.byte_range()].trim_start_matches('&');
+        let words = words.split_whitespace();
+        words.filter(|word| !word.starts_with('\'')).collect()
+    };
+    let owner = function.parent().and_then(|held| held.parent());
+    let owner = owner.filter(|owner| owner.kind() == "impl_item");
+    let owner = owner.and_then(|owner| owner.child_by_field_name("type"));
+    let own = |name: &str| name == "Self" || owner.is_some_and(|owner| plain(owner) == name);
     let body = function.child_by_field_name("body")?;
     let mut cursor = body.walk();
     let last = body.named_children(&mut cursor).last()?;
-    let given = result.kind() == "reference_type" && words == ["mut", "Self"];
+    let given =
+        result.kind() == "reference_type" && plain(result).strip_prefix("mut").is_some_and(own);
     if !given || last.kind() != "self" || returns(body) {
         return None;
     }
@@ -334,6 +343,8 @@ fn gather(
             let before = at.checked_sub(1).and_then(|at| children.get(at));
             let plus = after.or(before.filter(|held| held.kind() == "+"));
             found.extend(plus.map(|plus| (plus.start_byte(), plus.end_byte())));
+            let lead = before.filter(|held| matches!(held.kind(), "for" | "::"));
+            found.extend(lead.map(|lead| (lead.start_byte(), lead.end_byte())));
         }
     }
 }
@@ -348,6 +359,9 @@ fn empty(node: Node<'_>, language: &Language) -> bool {
     }
     if node.named_child_count() == 0 || !holds(&language.hollow) {
         return false;
+    }
+    if let Some(bounds) = node.child_by_field_name("bounds") {
+        return empty(bounds, language);
     }
     let mut cursor = node.walk();
     node.named_children(&mut cursor)

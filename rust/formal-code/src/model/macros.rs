@@ -323,10 +323,21 @@ fn until(input: &[Token], ends: &[&str]) -> usize {
     input.len()
 }
 
+const OPENS_TYPE: [&str; 8] = [
+    "const", "dyn", "extern", "fn", "for", "impl", "mut", "unsafe",
+];
+
 fn until_type(input: &[Token]) -> usize {
     let mut depth = 0;
     for (at, token) in input.iter().enumerate() {
+        let before = at.checked_sub(1).map(|before| &input[before]);
+        let ends = |held: &Token| match held.kind {
+            Kind::Word => !OPENS_TYPE.contains(&held.text.as_str()),
+            Kind::Group => true,
+            _ => held.is(">"),
+        };
         match token.text.as_str() {
+            _ if depth == 0 && token.kind == Kind::Word && before.is_some_and(ends) => return at,
             _ if token.kind == Kind::Group && token.text == "{" => return at,
             _ if token.kind == Kind::Group || token.kind == Kind::Literal => {}
             "<" => depth += 1,

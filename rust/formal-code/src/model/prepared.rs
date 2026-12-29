@@ -230,3 +230,38 @@ fn build<'b>(parts: &'b [Part], rows: &'b [usize]) -> impl Fn(usize) -> Build<'b
             .as_deref(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewriting_adds_no_error_to_the_tree() {
+        let sources = [
+            "fn g<F>(k: F) where F: for<'a> Fn(&'a u8) -> u8 {}",
+            "fn g(n: &u8) { S::<'_>::new(n); h::<'_>(n); }",
+            "fn g() -> P { P { a: 1, #[cfg(feature = \"x\")] b: 2, } }",
+            "fn g() -> P { P { a, #[cfg(feature = \"x\")] b } }",
+            "fn g<T>(t: T) where T: 'static, {}",
+            "fn g<T: 'static, U>(t: T) where U: Copy + 'static {}",
+            "macro_rules! m { ($t:ty) => { impl A for $t {} }; (wide $t:ty) => { impl B for $t {} }; } m!(u8); m!(wide a::N);",
+            "impl<'a> T for &'a mut S { fn f(self) -> Self { self } }",
+            "impl P { fn f(mut self: Pin<&mut Self>) { self.as_mut().g(); self.set(P); } }",
+        ];
+        for source in sources {
+            let part = Part {
+                file: "a.rs".to_string(),
+                text: source.to_string(),
+                module: Vec::new(),
+                features: None,
+            };
+            let parts = [part];
+            let mut prepared = Prepared::of(&parts, None).expect("a tree");
+            let clean = !prepared.tree.root_node().has_error();
+            assert!(clean, "{source}\n{}", prepared.whole);
+            prepared.open().expect("a tree");
+            let clean = !prepared.tree.root_node().has_error();
+            assert!(clean, "{source}\n{}", prepared.whole);
+        }
+    }
+}
