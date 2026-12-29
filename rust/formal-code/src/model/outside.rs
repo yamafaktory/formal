@@ -7,6 +7,7 @@ use std::{
         RefCell,
     },
     collections::{
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -122,6 +123,8 @@ pub(super) struct Reach {
     pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
     pub(super) handles: Rc<RefCell<HashMap<usize, String>>>,
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
+    /// The types whose own `drop` runs before a function returns, with the function.
+    pub(super) endings: Rc<RefCell<BTreeSet<(usize, String)>>>,
     /// The names of the functions that hold `unsafe` code.
     pub(super) risky: Rc<HashSet<String>>,
     /// The code that each unknown part stands for, by the name of the part.
@@ -141,6 +144,7 @@ impl Reach {
             + self.parted.get()
             + self.written.borrow().len()
             + self.handles.borrow().len()
+            + self.endings.borrow().len()
     }
 }
 

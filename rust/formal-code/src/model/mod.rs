@@ -355,6 +355,7 @@ fn settled(
 ) -> Result<String, Refusal> {
     loop {
         let known = reach.size();
+        let ended = reach.endings.borrow().len();
         let mut translator = Translator::new(syntax, reach.clone())?;
         if conditioned {
             translator.chosen.push(BUILD.to_string());
@@ -364,6 +365,9 @@ fn settled(
             return Err(why);
         }
         let Err(why) = &written else {
+            if reach.endings.borrow().len() > ended {
+                continue;
+            }
             return written;
         };
         if let Some((node, held)) = blamed

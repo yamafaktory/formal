@@ -244,13 +244,18 @@ impl<'t> Translator<'_, 't> {
     /// type of the code without a lifetime, and an owned type of the library. Code that is `unsafe`
     /// can go around this with a pointer.
     fn without_owned(&self, ty: &Type, node: Node<'t>) -> Type {
-        let mut around = std::iter::successors(Some(node), Node::parent);
-        let function = around.find(|node| node.kind() == "function_item");
-        let name = function.and_then(|function| function.child_by_field_name("name"));
-        if name.is_none_or(|name| self.reach.risky.contains(self.syntax.text(name))) {
+        if self.is_risky(node) {
             return ty.clone();
         }
         self.owned_as_plain(ty)
+    }
+
+    /// Whether the function around `node` holds `unsafe` code.
+    pub(super) fn is_risky(&self, node: Node<'t>) -> bool {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        let name = function.and_then(|function| function.child_by_field_name("name"));
+        name.is_none_or(|name| self.reach.risky.contains(self.syntax.text(name)))
     }
 
     fn owned_as_plain(&self, ty: &Type) -> Type {
@@ -293,7 +298,7 @@ impl<'t> Translator<'_, 't> {
     /// Whether the declaration of `name`, and that of each type of the code it holds, has neither a
     /// lifetime nor a pointer. Lifetimes come first after the name, and formal reads the code
     /// with blanks in their place.
-    fn has_no_lifetime(&self, name: &str, seen: &mut Vec<String>) -> bool {
+    pub(super) fn has_no_lifetime(&self, name: &str, seen: &mut Vec<String>) -> bool {
         if seen.iter().any(|held| held == name) {
             return true;
         }

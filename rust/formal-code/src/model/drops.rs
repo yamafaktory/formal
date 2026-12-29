@@ -6,6 +6,7 @@ use super::{
     outside::WITH,
     syntax::Syntax,
     translate::{
+        Outcome,
         Translator,
         refusal,
     },
@@ -13,6 +14,22 @@ use super::{
 };
 
 const DROP: &str = "drop";
+
+/// The types of the library that can share a value, or change one that is lent.
+const SHARED: [&str; 12] = [
+    "Arc",
+    "Cell",
+    "LazyLock",
+    "Mutex",
+    "OnceCell",
+    "OnceLock",
+    "Rc",
+    "RefCell",
+    "RwLock",
+    "UnsafeCell",
+    "Weak",
+    "dyn",
+];
 
 /// The calls that only wrap the value that they take.
 const WRAPS: [&str; 5] = ["Err", "Ok", "Some", "Box::new", "Self"];
@@ -85,22 +102,32 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    /// Remembers that the function holds a value whose `drop` runs before the function returns. No
-    /// model of the function is right then, not even one with unknown parts.
+    /// Remembers that the function holds a value whose `drop` runs before the function returns. An
+    /// open model runs unknown code before each `return` then. When the value can reach another one,
+    /// no model of the function is right.
     pub(super) fn owns(&self, node: Node<'t>, ty: &Type) {
         if self.drops(ty) && !self.is_handed_back(node) {
-            self.runs_drop(node);
+            self.runs_drop(node, ty, self.frame.function);
         }
     }
 
     /// Remembers the same for a value that the code replaces or takes out of a place.
     pub(super) fn replaces(&self, node: Node<'t>, ty: &Type) {
         if self.drops(ty) {
-            self.runs_drop(node);
+            self.runs_drop(node, ty, self.frame.function);
         }
     }
 
-    fn runs_drop(&self, node: Node<'t>) {
+    fn runs_drop(&self, node: Node<'t>, ty: &Type, function: usize) {
+        if self.reach.open && function != 0 && !self.is_risky(node) && self.reaches_nothing(ty) {
+            let mut endings = self.reach.endings.borrow_mut();
+            let kinds = self
+                .dropping
+                .iter()
+                .filter(|name| self.holds_type(ty, name));
+            endings.extend(kinds.map(|name| (function, (*name).to_string())));
+            return;
+        }
         let mut dropped = self.reach.dropped.borrow_mut();
         dropped.get_or_insert_with(|| {
             refusal(
@@ -108,6 +135,79 @@ impl<'t> Translator<'_, 't> {
                 "the code decides itself what happens when this value goes away",
             )
         });
+    }
+
+    /// Runs the `drop` of each type that the function lets go, as code that nothing is known about.
+    /// The code can stop. It changes no value of the function, because the value reaches none.
+    pub(super) fn ends_values(&mut self, node: Node<'t>) -> Outcome<()> {
+        let function = self.frame.function;
+        let endings = self.reach.endings.borrow();
+        let own = endings.iter().filter(|(held, _)| *held == function);
+        let own: Vec<String> = own.map(|(_, name)| name.clone()).collect();
+        drop(endings);
+        for name in own {
+            let whole = format!("{name}::drop{WITH}the code that runs when it goes away");
+            self.asked(node, whole, &[], Some(Type::Unit), true)?;
+        }
+        Ok(())
+    }
+
+    fn holds_type(&self, ty: &Type, name: &str) -> bool {
+        let mut held = Vec::new();
+        self.own_types(ty, &mut held);
+        held.iter().any(|held| last(held) == name)
+    }
+
+    /// The names of the types in `ty`, with those in the fields of each.
+    fn own_types(&self, ty: &Type, found: &mut Vec<String>) {
+        let ty = self
+            .types
+            .settled(ty, self.integer)
+            .unwrap_or_else(|| self.types.head(ty));
+        match &ty {
+            Type::Outside(name) | Type::Itself(name) | Type::Named(name, _) => {
+                found.push(name.to_string());
+            }
+            Type::Shape(shape) if !found.contains(&shape.name) => {
+                found.push(shape.name.clone());
+                let fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                for (_, ty) in fields {
+                    self.own_types(ty, found);
+                }
+            }
+            _ => {}
+        }
+        let _ = ty.with_parts(&mut |part| {
+            self.own_types(part, found);
+            Some(part.clone())
+        });
+    }
+
+    /// Whether no value of the type `ty` holds a reference, a pointer or a value that it shares.
+    fn reaches_nothing(&self, ty: &Type) -> bool {
+        let mut held = Vec::new();
+        self.own_types(ty, &mut held);
+        held.iter().all(|name| {
+            let mut seen = Vec::new();
+            let kinds = ["record", "choice"].iter();
+            let mut own = kinds.flat_map(|kind| self.syntax.named(kind, last(name)));
+            own.next().is_none() && !self.dropping.contains(&last(name))
+                || self.has_no_lifetime(last(name), &mut seen)
+                    && seen.iter().all(|name| self.shares_nothing(name))
+        })
+    }
+
+    fn shares_nothing(&self, name: &str) -> bool {
+        let kinds = ["record", "choice"].iter();
+        let mut found = kinds.flat_map(|kind| self.syntax.named(kind, name));
+        found.all(|own| {
+            let text = self.syntax.text(own);
+            let generic = own.child_by_field_name("type_parameters").is_some();
+            let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+            !generic
+                && !text.contains('&')
+                && !words.any(|word| SHARED.contains(&word) || word.starts_with("Atomic"))
+        })
     }
 
     pub(super) fn owns_parameters(&self, function: Node<'t>, parameters: &[(&'t str, Type)]) {
@@ -124,10 +224,10 @@ impl<'t> Translator<'_, 't> {
                 .map_or("self", |name| self.syntax.text(name));
             let held = parameters.iter().find(|(held, _)| *held == name);
             let body = function.child_by_field_name("body");
-            if held.is_some_and(|(_, ty)| self.drops(ty))
+            if let Some((_, ty)) = held.filter(|(_, ty)| self.drops(ty))
                 && !body.is_some_and(|body| self.gives_at_end(body, name))
             {
-                self.runs_drop(child);
+                self.runs_drop(child, ty, function.id());
             }
         }
     }

@@ -3758,9 +3758,10 @@ fn a_write_inside_code_that_formal_cannot_translate_is_not_lost() {
 }
 
 #[test]
-fn a_value_with_a_drop_of_its_own_must_not_go_away() {
+fn a_value_with_a_drop_of_its_own_goes_away_in_a_step_that_can_stop() {
     let types = "struct B(u8);\nimpl Drop for B { fn drop(&mut self) { if self.0 > 3 { panic!() } } }\nstruct H { b: Option<B>, n: u8 }\nstruct E(u8);\nimpl Drop for E { fn drop(&mut self) {} }\n";
-    let refused = [
+    let stepped = [
+        "fn f(v: &[u8]) -> u8 { let mut s = 0; for x in v { if *x == 0 { return s; } let b = B(*x); s = b.0; } s }",
         "fn f(n: u8) -> u8 { let b = B(n); b.0 }",
         "fn f(b: B) -> u8 { b.0 }",
         "fn f(h: H) -> u8 { h.n }",
@@ -3769,11 +3770,45 @@ fn a_value_with_a_drop_of_its_own_must_not_go_away() {
         "fn f(n: u8) -> Option<B> { let b = B(n); if n > 9 { return None; } Some(b) }",
         "fn g(n: u8) -> B { B(n) }\nfn f(n: u8) -> u8 { g(n).0 }",
     ];
-    for function in refused {
+    for function in stepped {
         let source = format!("{types}{function}");
-        let why = open(&source, "f").expect_err(function);
+        let why = strict(&source).expect_err(function);
         assert!(why.to_string().contains("goes away"), "{function}\n{why}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        let (_, body) = model.split_once("\ndef f (").expect("a model");
+        let (body, _) = body.split_once("\n\n").expect("its end");
+        let lines: Vec<&str> = body.lines().collect();
+        let ends = |line: &&str| line.trim_start().starts_with("return ");
+        assert!(lines.iter().any(ends), "{model}");
+        for pair in lines.windows(2).filter(|pair| ends(&pair[1])) {
+            assert_eq!(pair[0].trim(), "outside' := outside' + 1", "{model}");
+        }
+        assert!(body.contains("← (B_drop' outside')"), "{model}");
     }
+    let drop = "{ fn drop(&mut self) { other::go(self.n); } }";
+    let refused = [
+        ("struct G<'a> { n: u8, v: &'a mut Vec<u8> }", "G<'_>"),
+        ("struct G { n: u8, p: *mut u8 }", "G"),
+        (
+            "struct G { n: u8, c: std::rc::Rc<std::cell::RefCell<u8>> }",
+            "G",
+        ),
+        ("struct G { n: u8, c: std::sync::Arc<other::Shared> }", "G"),
+        ("struct G { n: u8, c: Box<dyn Fn()> }", "G"),
+        (
+            "struct C { c: std::cell::Cell<u8> }\nstruct G { n: u8, c: Option<C> }",
+            "G",
+        ),
+    ];
+    for (declared, ty) in refused {
+        let source =
+            format!("{declared}\nimpl Drop for {ty} {drop}\nfn f(g: {ty}) -> u8 {{ g.n }}");
+        assert!(open(&source, "f").is_err(), "{source}");
+    }
+    let source = format!(
+        "struct G {{ n: u8 }}\nimpl Drop for G {drop}\nfn f(n: u8) -> u8 {{ let g = G {{ n }}; unsafe {{ other::go() }}; g.n }}"
+    );
+    assert!(open(&source, "f").is_err(), "{source}");
     let kept = [
         "fn f(n: u8) -> B { let b = B(n); b }",
         "fn f(n: u8) -> Option<B> { if n > 3 { None } else { Some(B(n)) } }",
