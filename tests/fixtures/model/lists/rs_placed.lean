@@ -17,9 +17,9 @@ def placed (input : (List Int) × Int) : Option (List Int) := do
   let v'1 : Int := «at»
   let v'2 ← (Lang.item ys v'1)
   ys := (List.set ys (Int.toNat v'1) 7)
-  let v'3 ← (Lang.item ys 0)
-  let v'4 ← (Lang.item xs «at»)
-  let v'5 ← (i64 (v'3 + v'4))
+  let v'3 ← (Lang.item xs «at»)
+  let v'4 ← (Lang.item ys 0)
+  let v'5 ← (i64 (v'4 + v'3))
   ys := (List.set ys (Int.toNat 0) v'5)
   let v'6 ← (Lang.item xs 0)
   ys := (ys ++ [v'6])

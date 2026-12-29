@@ -143,11 +143,27 @@ impl<'t> Translator<'_, 't> {
                 && let Some(owner) = self.owner(function)
             {
                 let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
-                let owner = self.ty(owner);
+                let whole = self.around(function);
+                let whole = whole.and_then(|held| held.child_by_field_name("type"));
+                let named = self.declares(self.syntax.text(owner));
+                let owner = self.ty(whole.unwrap_or(owner));
                 self.from = from;
-                if owner.is_ok_and(|owner| self.types.head(&owner) == head) {
-                    own.push((function, false));
+                match owner {
+                    Ok(owner) if self.types.head(&owner) == head => own.push((function, false)),
+                    Ok(owner) if plain && self.can_meet(&owner, &head) => {
+                        return Err(refusal(
+                            node,
+                            &format!("formal cannot tell whether this is the `{name}` of the code"),
+                        ));
+                    }
+                    Err(why) if !named => return Err(why),
+                    _ => {}
                 }
+            } else if (plain || traits.is_some())
+                && self.owner(function).is_none()
+                && Syntax::is_in_trait(function)
+            {
+                return Err(self.unknown(function));
             }
         }
         let found = if own.is_empty() { given } else { own };
@@ -164,6 +180,24 @@ impl<'t> Translator<'_, 't> {
                 node,
                 &format!("formal needs one plain function `{name}` in this file"),
             )),
+        }
+    }
+
+    /// Whether a method for `owner` can be the one that a value of the type `held` gets.
+    fn can_meet(&self, owner: &Type, held: &Type) -> bool {
+        let mut open = Vec::new();
+        self.types.unknowns(owner, &mut open);
+        self.types.unknowns(held, &mut open);
+        let owner = self.types.head(owner);
+        match (&owner, held) {
+            (Type::List(a) | Type::Array(a, _), Type::List(b) | Type::Array(b, _)) => {
+                !open.is_empty() || self.types.head(a) == self.types.head(b)
+            }
+            _ => {
+                !open.is_empty()
+                    && (matches!(owner, Type::Open(_))
+                        || std::mem::discriminant(&owner) == std::mem::discriminant(held))
+            }
         }
     }
 

@@ -182,6 +182,9 @@ impl<'t> Translator<'_, 't> {
         if !self.knows(&key) {
             return Err(refusal(node, &format!("formal does not know `{key}`")));
         }
+        if kind == "list" && !matches!(name, "len" | "clone" | "is_empty") {
+            self.uses_up(node, receiver)?;
+        }
         if kind == "list" && self.moves(receiver, name) {
             return Err(refusal(
                 node,
@@ -377,7 +380,9 @@ impl<'t> Translator<'_, 't> {
         }
         let action = format!("{} ({})", defined(&done.name), texts.join(", "));
         let answer = self.bind(&action, done.gives());
-        self.give_back(node, done, arguments, &answer)
+        let answer = self.give_back(node, done, arguments, &answer)?;
+        self.owns(node, &answer.ty);
+        Ok(answer)
     }
 
     pub(super) fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {

@@ -2520,7 +2520,7 @@ fn a_call_outside_the_file_is_one_that_lean_knows_nothing_about() {
     let cases = [
         (
             "fn f(s: &str) -> bool { regex::matches(s) }",
-            "opaque regex_matches (n : Int) (x0 : (List Char)) : Bool",
+            "opaque regex_matches (n : Int) (x0 : (List Char)) : Option Bool",
         ),
         (
             "fn f(r: &regex::Regex, s: &str) -> bool { r.is_match(s) }",
@@ -2903,7 +2903,7 @@ fn a_call_that_gives_code_to_an_unknown_list_ends() {
     let source = format!("fn f(n: u8) -> u8 {{ let r = other::Router::new(){chain}; n }}");
     let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
     assert_eq!(
-        model.matches(":= (other_get outside' ").count(),
+        model.matches("← (other_get outside' ").count(),
         24,
         "{model}"
     );
@@ -3705,4 +3705,102 @@ fn a_type_or_a_function_that_lean_would_reject_gets_another_form() {
     let source = "fn f(v: &[ext::S]) -> usize { let s: std::collections::HashSet<_> = v.iter().map(|x| x.as_str()).collect(); s.len() }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(!model.contains("Lang.setOf"), "{model}");
+}
+
+#[test]
+fn a_write_inside_code_that_formal_cannot_translate_is_not_lost() {
+    let types = "struct Ct { n: u8 }\nimpl Ct { fn len(&mut self) -> u8 { self.n += 1; self.n } }\nstruct P { x: u8, y: u8 }\n";
+    let cases = [
+        (
+            "fn f(b: u8) -> Vec<u8> { let mut a = vec![b, 3]; a.sort_unstable_by(|a, b| b.cmp(a)); a }",
+            "a := v'",
+        ),
+        (
+            "fn f(b: u8) -> usize { let mut a = vec![b, 3]; a.dedup_by(|a, b| a == b); a.len() }",
+            "a := v'",
+        ),
+        (
+            "fn f(b: u8) -> Vec<u8> { let mut v = vec![b, 3]; (v[0], v[1]) = (v[1], v[0]); v }",
+            "v := v'",
+        ),
+        (
+            "fn f(b: u8) -> u8 { let (mut x, mut y) = (b, 1u8); [x, y] = [y, x]; x }",
+            "x := v'",
+        ),
+        (
+            "fn f(b: u8) -> u8 { let mut p = P { x: b, y: 1 }; (p.x, p.y) = (p.y, p.x); p.x }",
+            "p := v'",
+        ),
+        (
+            "fn f(b: u8) -> u8 { let mut c = Ct { n: b }; println!(\"{}\", c.len()); c.n }",
+            "c := v'",
+        ),
+    ];
+    for (function, written) in cases {
+        let source = format!("{types}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(written), "{model}");
+    }
+}
+
+#[test]
+fn a_value_with_a_drop_of_its_own_must_not_go_away() {
+    let types = "struct B(u8);\nimpl Drop for B { fn drop(&mut self) { if self.0 > 3 { panic!() } } }\nstruct H { b: Option<B>, n: u8 }\nstruct E(u8);\nimpl Drop for E { fn drop(&mut self) {} }\n";
+    let refused = [
+        "fn f(n: u8) -> u8 { let b = B(n); b.0 }",
+        "fn f(b: B) -> u8 { b.0 }",
+        "fn f(h: H) -> u8 { h.n }",
+        "fn f(h: &mut H) { h.b = None; }",
+        "fn f(v: &mut Vec<B>) { v.clear(); }",
+        "fn f(n: u8) -> Option<B> { let b = B(n); if n > 9 { return None; } Some(b) }",
+        "fn g(n: u8) -> B { B(n) }\nfn f(n: u8) -> u8 { g(n).0 }",
+    ];
+    for function in refused {
+        let source = format!("{types}{function}");
+        let why = open(&source, "f").expect_err(function);
+        assert!(why.to_string().contains("goes away"), "{function}\n{why}");
+    }
+    let kept = [
+        "fn f(n: u8) -> B { let b = B(n); b }",
+        "fn f(n: u8) -> Option<B> { if n > 3 { None } else { Some(B(n)) } }",
+        "fn f(b: &B) -> u8 { b.0 }",
+        "fn f(h: &mut H) { h.n = 1; }",
+        "fn f(n: u8) -> u8 { let e = E(n); e.0 }",
+    ];
+    for function in kept {
+        let source = format!("{types}{function}");
+        strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+    }
+}
+
+#[test]
+fn a_method_that_the_code_gives_a_type_of_the_library_is_not_replaced() {
+    let sources = [
+        "trait S { fn sum(&self) -> u8; }\nimpl S for Vec<u8> { fn sum(&self) -> u8 { 4 } }\nfn f(v: Vec<u8>) -> u8 { v.sum() }",
+        "trait S { fn sum(&self) -> u8; }\nimpl S for [u8] { fn sum(&self) -> u8 { 4 } }\nfn f(v: &[u8]) -> u8 { v.sum() }",
+        "trait S { fn first(&self) -> u8; }\nimpl<T> S for Vec<T> { fn first(&self) -> u8 { 4 } }\nfn f(v: Vec<u8>) -> u8 { v.first() }",
+    ];
+    for source in sources {
+        assert!(strict(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn an_own_clone_runs_in_each_copy_of_the_library() {
+    let types = "struct W(u8);\nimpl Clone for W { fn clone(&self) -> W { W(self.0 + 1) } }\n";
+    let functions = [
+        "fn f(a: &mut [W], b: &[W]) { a.clone_from_slice(b); }",
+        "fn f(a: &[W]) -> Vec<W> { a.into() }",
+        "fn f(a: &mut Vec<W>, b: &[W]) { a.extend_from_slice(b); }",
+    ];
+    for function in functions {
+        let source = format!("{types}{function}");
+        assert!(strict(&source).is_err(), "{function}");
+        if let Ok(model) = open(&source, "f") {
+            assert!(
+                !model.contains(" ++ ") && !model.contains("List.append"),
+                "{model}"
+            );
+        }
+    }
 }

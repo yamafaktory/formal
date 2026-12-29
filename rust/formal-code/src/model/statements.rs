@@ -5,6 +5,7 @@ use tree_sitter::Node;
 use super::{
     lean::escaped,
     lists::Change,
+    places::Place,
     syntax::{
         Form,
         Syntax,
@@ -317,6 +318,7 @@ impl<'s, 't> Translator<'s, 't> {
             if place.in_list() {
                 self.owes(node, place.name, Change::Items);
             }
+            self.replaces(node, &place.value.ty);
             let root = self.variable(node, place.name)?;
             self.store(&root.text, &place.with(&root.text, &value.text));
             return Ok(());
@@ -343,6 +345,16 @@ impl<'s, 't> Translator<'s, 't> {
         }
     }
 
+    /// Gives the variable of a loop its next value. A language whose functions are one scope keeps
+    /// it after the loop.
+    fn bring(&mut self, node: Node<'t>, name: &'t str, value: &Value) -> Outcome<()> {
+        if self.hoists() && self.find(name).is_some() {
+            return self.set(node, name, value);
+        }
+        self.introduce(name, value);
+        Ok(())
+    }
+
     fn set(&mut self, node: Node<'t>, name: &'t str, value: &Value) -> Outcome<()> {
         if name == "_" && !self.hoists() {
             return Ok(());
@@ -355,8 +367,25 @@ impl<'s, 't> Translator<'s, 't> {
         let held = self.variable(node, name)?;
         let value = self.coerced(value.clone(), &held.ty);
         self.same(node, &value.ty, &held.ty)?;
+        self.replaces(node, &held.ty);
         self.store(&held.text, &value.text);
         Ok(())
+    }
+
+    /// Whether an update runs its right side before it reads the place, as Rust does when the place
+    /// holds a number or a truth value.
+    fn reads_late(&mut self, place: Node<'t>) -> Outcome<bool> {
+        if !self.checked() {
+            return Ok(false);
+        }
+        let saved = self.clone();
+        let ty = self.place(place).map(|place| place.value.ty);
+        let head = ty.map(|ty| self.types.head(&ty));
+        self.back_to(saved);
+        Ok(matches!(
+            head?,
+            Type::Int(_) | Type::Bool | Type::Open(_) | Type::Outside(_)
+        ))
     }
 
     fn update(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
@@ -367,9 +396,17 @@ impl<'s, 't> Translator<'s, 't> {
                 let value = self.value(value)?;
                 Some(self.fixed(&value))
             }
+            Some(value) if self.reads_late(place)? => Some(self.value(value)?),
             _ => None,
         };
+        let at = self.frame.lines.len();
         let place = self.place(place)?;
+        let writes = |(_, line): &(usize, String)| !line.trim_start().starts_with("let ");
+        let early = if self.frame.lines[at..].iter().any(writes) {
+            early.map(|early| self.keep(early, at))
+        } else {
+            early
+        };
         self.changeable(node, place.name)?;
         let left = place.value.clone();
         let list = matches!(self.types.head(&left.ty), Type::List(_));
@@ -479,8 +516,8 @@ impl<'s, 't> Translator<'s, 't> {
         others: &[Node<'t>],
         wanted: bool,
     ) -> Outcome<Option<Value>> {
-        let steps = self.steps(condition)?;
-        let test = self.test(&steps)?.unwrap_or_else(|| "true".to_string());
+        let mut steps = self.steps(condition)?;
+        let test = self.test(&mut steps)?.unwrap_or_else(|| "true".to_string());
         let mut first = |own: &mut Self| own.after(&steps, Some(then), wanted);
         let Some((next, rest)) = others.split_first() else {
             return self.fork(node, &test, &mut first, None, wanted);
@@ -565,8 +602,17 @@ impl<'s, 't> Translator<'s, 't> {
         };
         let index = form.part("index").map(|index| self.syntax.text(index));
         self.builtin(node, form)?;
-        let walked = self.walked(form)?;
+        let drained = self.drained(form)?;
+        let walked = if drained.is_some() {
+            None
+        } else {
+            self.walked(form)?
+        };
         let (items, ty) = match (form.part("from"), form.part("to"), form.part("value")) {
+            _ if let Some(place) = &drained => match self.types.head(&place.value.ty) {
+                Type::List(item) => (place.value.text.clone(), *item),
+                _ => return Err(self.unknown(node)),
+            },
             _ if let Some(walked) = &walked => (walked.places.clone(), walked.ty.clone()),
             (from, Some(to), _) => {
                 self.steady(node, name, to, body)?;
@@ -594,6 +640,12 @@ impl<'s, 't> Translator<'s, 't> {
         self.enter(node, form, body)?;
         self.line(format!("for {held} in {items} do"));
         self.frame.depth += 1;
+        if let Some(place) = drained {
+            let place = self.renewed(node, place)?;
+            let root = self.variable(node, place.name)?.text;
+            let rest = format!("(List.tail {})", place.value.text);
+            self.store(&root, &place.with(&root, &rest));
+        }
         if let Some(walked) = walked {
             held = self.item_walked(node, walked, &held)?;
         }
@@ -610,11 +662,11 @@ impl<'s, 't> Translator<'s, 't> {
                 ty,
             };
             if form.setting("over") == Some("index") {
-                self.introduce(name, &at);
+                self.bring(node, name, &at)?;
             } else {
                 for (name, value) in [(index, at), (name, item)] {
                     if name != "_" {
-                        self.introduce(name, &value);
+                        self.bring(node, name, &value)?;
                     }
                 }
             }
@@ -624,7 +676,7 @@ impl<'s, 't> Translator<'s, 't> {
             }
             self.unpack(node, pattern, Value { text: held, ty }, None)?;
         } else if name != "_" {
-            self.introduce(name, &Value { text: held, ty });
+            self.bring(node, name, &Value { text: held, ty })?;
         }
         let value = self.inside(body, false)?;
         self.frame.scope.truncate(kept);
@@ -633,6 +685,33 @@ impl<'s, 't> Translator<'s, 't> {
         self.frame.depth -= 1;
         self.leave(body);
         Ok(())
+    }
+
+    /// The lent iterator that a loop takes its items from.
+    fn drained(&mut self, form: &Form<'t>) -> Outcome<Option<Place<'t>>> {
+        let Some(value) = form.part("value").filter(|_| self.checked()) else {
+            return Ok(None);
+        };
+        let value = self.syntax.plain(value);
+        let inner = self.syntax.form(value).filter(|form| form.kind == "lent");
+        let inner = inner.and_then(|form| form.part("value"));
+        let held = self.held_by(inner.unwrap_or(value));
+        let lent = inner.is_some_and(|_| self.can_write(value)) || held.lent;
+        if !lent || held.turns == Some(false) {
+            return Ok(None);
+        }
+        let place = self.place(inner.unwrap_or(value))?;
+        if held.turns.is_none() || form.part("index").is_some() {
+            return match self.types.head(&place.value.ty) {
+                Type::List(_) => Err(refusal(
+                    value,
+                    "formal does not follow an iterator that a call moves forward",
+                )),
+                _ => Ok(None),
+            };
+        }
+        self.changeable(value, place.name)?;
+        Ok(Some(place))
     }
 
     fn items(&mut self, node: Node<'t>, form: &Form<'t>, list: &Value) -> Outcome<(String, Type)> {

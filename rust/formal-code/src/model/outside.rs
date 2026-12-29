@@ -40,13 +40,10 @@ use super::{
 
 pub(super) const COUNT: &str = "outside'";
 
-const STOPS: [&str; 6] = [
-    "expect",
-    "expect_err",
-    "unwrap",
-    "unwrap_err",
-    "unwrap_unchecked",
-    "index",
+/// The calls that no type of the library stops on.
+const QUIET: [&str; 12] = [
+    "as_bytes", "as_ref", "as_slice", "as_str", "is_empty", "is_err", "is_none", "is_ok",
+    "is_some", "len", "ok", "err",
 ];
 
 const MARKS: [(&str, &str); 11] = [
@@ -114,6 +111,7 @@ pub(super) struct Reach {
     pub(super) hopeless: Rc<RefCell<HashSet<usize>>>,
     pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
     pub(super) handles: Rc<RefCell<HashMap<usize, String>>>,
+    pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
 }
 
 impl Reach {
@@ -153,7 +151,7 @@ impl<'t> Translator<'_, 't> {
                     gives: None,
                     whole: format!("{owner}::{text}"),
                     receiver: None,
-                    stops: !self.syntax.named("function", text).is_empty(),
+                    stops: true,
                 }));
             }
             if form.part("trait").is_some() {
@@ -165,7 +163,7 @@ impl<'t> Translator<'_, 't> {
                 whole: self.whole_path(&whole),
                 receiver: None,
                 gives: None,
-                stops: missing,
+                stops: true,
             }));
         }
         let Some(receiver) = form.part("receiver") else {
@@ -176,7 +174,7 @@ impl<'t> Translator<'_, 't> {
                 whole: self.whole_path(text),
                 receiver: None,
                 gives: None,
-                stops: missing,
+                stops: true,
             }));
         };
         let value = self.value(receiver)?;
@@ -189,9 +187,9 @@ impl<'t> Translator<'_, 't> {
             || bare == whole && !self.syntax.named("function", text).is_empty();
         Ok(Some(Called {
             gives: self.promised_by(&whole, text),
+            stops: own || !QUIET.contains(&text) && !FLOATS.contains(&whole.as_str()),
             whole: format!("{whole}::{text}"),
             receiver: Some(value),
-            stops: own || STOPS.contains(&text),
         }))
     }
 
@@ -213,7 +211,7 @@ impl<'t> Translator<'_, 't> {
             whole: format!("{kind}::{name}"),
             receiver: Some(value),
             gives: None,
-            stops: false,
+            stops: !QUIET.contains(&name),
         })
     }
 
@@ -299,6 +297,7 @@ impl<'t> Translator<'_, 't> {
             values.push(value);
         }
         let answer = self.asked(node, whole, &values, called.gives, stops)?;
+        self.owns(node, &answer.ty);
         if self.syntax.is_awaited(node) {
             self.awaited.push(node.id());
         }
@@ -383,7 +382,7 @@ impl<'t> Translator<'_, 't> {
             });
         }
         let whole = self.here(node, word);
-        let why = self.asked(node, whole, &given, Some(bad.clone()), false)?;
+        let why = self.asked(node, whole, &given, Some(bad.clone()), true)?;
         Ok(Some(Value {
             text: format!(
                 "(if {missing} then (Lang.Result.error {}) else (Lang.Result.ok {kept}))",
@@ -393,7 +392,7 @@ impl<'t> Translator<'_, 't> {
         }))
     }
 
-    fn can_write(&self, node: Node<'t>) -> bool {
+    pub(super) fn can_write(&self, node: Node<'t>) -> bool {
         let mut function = node;
         while function.kind() != "function_item" {
             let Some(outer) = function.parent() else {
@@ -473,8 +472,7 @@ impl<'t> Translator<'_, 't> {
                     float.then(|| self.foreign_type(&owner))
                 };
                 let whole = format!("{owner}::{word}");
-                self.asked(node, whole, &values, gives, !tests && !float)
-                    .map(Some)
+                self.asked(node, whole, &values, gives, !float).map(Some)
             }
             "get" | "part" => {
                 let (Some(value), Some(name)) =
@@ -568,7 +566,7 @@ impl<'t> Translator<'_, 't> {
         };
         let values = self.captured(node)?;
         let whole = self.here(node, &format!("{name}!"));
-        self.asked(node, whole, &values, gives, false).map(Some)
+        self.asked(node, whole, &values, gives, true).map(Some)
     }
 
     fn outside_method(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
@@ -595,7 +593,7 @@ impl<'t> Translator<'_, 't> {
             }
             values.push(self.value(argument)?);
         }
-        let stops = own || STOPS.contains(&name);
+        let stops = own || !QUIET.contains(&name);
         let whole = self.here(node, &format!("{owner}::{name}"));
         self.asked(node, whole, &values, None, stops).map(Some)
     }
@@ -663,13 +661,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(list);
         };
         let gives = Type::List(Box::new(self.types.open()));
-        self.asked(
-            node,
-            format!("{owner} in turn"),
-            &[list],
-            Some(gives),
-            false,
-        )
+        self.asked(node, format!("{owner} in turn"), &[list], Some(gives), true)
     }
 
     pub(super) fn outside_pattern(

@@ -126,6 +126,7 @@ impl<'t> Translator<'_, 't> {
             texts.push(value);
         }
         let text = self.assembled(&ty, variant, texts);
+        self.owns(node, &ty);
         Ok(Value { text, ty })
     }
 

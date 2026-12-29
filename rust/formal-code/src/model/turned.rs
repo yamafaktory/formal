@@ -148,6 +148,9 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(node));
         };
         if from == wanted {
+            if matches!(self.types.head(&from), Type::List(_) | Type::Array(..)) {
+                self.copied(node, &from)?;
+            }
             return Ok(value);
         }
         if let Some(function) = self.turning(&from, &wanted) {

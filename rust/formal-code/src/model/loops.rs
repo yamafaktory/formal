@@ -35,8 +35,8 @@ impl<'t> Translator<'_, 't> {
         let kept = self.frame.scope.len();
         let condition = form.part("condition");
         let value = if let Some(condition) = condition {
-            let steps = self.steps(condition)?;
-            let test = self.test(&steps)?.unwrap_or_else(|| "true".to_string());
+            let mut steps = self.steps(condition)?;
+            let test = self.test(&mut steps)?.unwrap_or_else(|| "true".to_string());
             let mut first = |own: &mut Self| own.after(&steps, Some(body), false);
             let mut second = |own: &mut Self| {
                 own.line("break".to_string());
@@ -97,6 +97,7 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(node));
         };
         let place = self.place(receiver)?;
+        self.replaces(node, &place.value.ty);
         let mut values = self.received(place.value.clone(), ("", ""), arguments)?;
         self.changeable(node, place.name)?;
         for value in &mut values {

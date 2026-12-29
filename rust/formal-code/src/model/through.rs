@@ -18,6 +18,7 @@ use super::{
         Outcome,
         Translator,
         Value,
+        refusal,
     },
     types::{
         Type,
@@ -196,6 +197,7 @@ impl<'t> Translator<'_, 't> {
         place.value = self.bind(&found, whole.ty);
         place.path.push(Step::Slice {
             from: low,
+            to: high,
             held: place.value.text.clone(),
         });
         Ok(place)
@@ -433,6 +435,7 @@ impl<'t> Translator<'_, 't> {
         if let Some((_, inner)) = numbered {
             value = self.syntax.plain(inner);
         }
+        let list_kind = self.syntax.form(value).map(|form| form.kind);
         let list = match self.syntax.form(value) {
             Some(form) if form.kind == "lent" => form.part("value"),
             _ => self
@@ -448,6 +451,13 @@ impl<'t> Translator<'_, 't> {
         let Type::List(item) = self.types.head(&whole.ty) else {
             return Err(self.unknown(list));
         };
+        let turns = self.held_by(list).turns != Some(false);
+        if matches!(&list_kind, Some("lent")) && turns {
+            return Err(refusal(
+                list,
+                "formal does not follow an iterator that a call moves forward",
+            ));
+        }
         let ty = if numbered.is_some() {
             Type::Tuple(vec![Type::Int("usize"), (*item).clone()])
         } else {
@@ -468,7 +478,7 @@ impl<'t> Translator<'_, 't> {
         walked: Walked<'t>,
         at: &str,
     ) -> Outcome<String> {
-        let mut place = walked.list;
+        let mut place = self.renewed(node, walked.list)?;
         let item = walked.item;
         let held = self.bind(
             &format!("(Lang.item {} {at})", place.value.text),

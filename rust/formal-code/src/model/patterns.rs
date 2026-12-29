@@ -56,15 +56,25 @@ impl<'t> Translator<'_, 't> {
         Ok(steps)
     }
 
-    pub(super) fn test(&mut self, steps: &[Step<'t>]) -> Outcome<Option<String>> {
-        let Some((step, rest)) = steps.split_first() else {
+    /// The test of all the steps. A step that takes a value apart keeps that value, because the
+    /// code computes it once and `after` reads it again.
+    pub(super) fn test(&mut self, steps: &mut [Step<'t>]) -> Outcome<Option<String>> {
+        let Some((step, rest)) = steps.split_first_mut() else {
             return Ok(None);
         };
+        if let Step::Let(pattern, value) = step {
+            let value = self.pointed_value(*value)?;
+            *step = Step::Match(*pattern, self.held(value));
+        }
         let mut found = Vec::new();
         let own = self.step(step, &mut found)?;
         if rest.is_empty() {
             return Ok(own);
         }
+        let later: Vec<bool> = rest
+            .iter()
+            .map(|step| matches!(step, Step::Let(..)))
+            .collect();
         let name = self.fresh();
         let own = own.unwrap_or_else(|| "true".to_string());
         self.line(format!("let {name} ← if {own} then"));
@@ -74,24 +84,41 @@ impl<'t> Translator<'_, 't> {
             self.introduce(name, value);
         }
         let others = self.test(rest)?.unwrap_or_else(|| "true".to_string());
-        self.line(format!("pure {others}"));
+        let mut parts = vec![others];
+        let mut values = Vec::new();
+        for (step, _) in rest.iter_mut().zip(later).filter(|(_, later)| *later) {
+            if let Step::Match(pattern, value) = step {
+                if self.reference_of(&value.text).is_some() {
+                    return Err(self.unknown(*pattern));
+                }
+                parts.push(value.text.clone());
+                values.push(value);
+            }
+        }
+        let count = parts.len();
+        for (at, value) in values.into_iter().enumerate() {
+            value.text = projection(&name, at + 1, count);
+        }
+        let whole = |parts: &[String]| match parts {
+            [only] => only.clone(),
+            _ => format!("({})", parts.join(", ")),
+        };
+        self.line(format!("pure {}", whole(&parts)));
         self.frame.scope.truncate(kept);
         self.frame.depth -= 1;
         self.line("else".to_string());
+        parts.fill("default".to_string());
+        parts[0] = "false".to_string();
         self.frame
             .lines
-            .push((self.frame.depth + 1, "pure false".to_string()));
-        Ok(Some(name))
+            .push((self.frame.depth + 1, format!("pure {}", whole(&parts))));
+        Ok(Some(projection(&name, 0, count)))
     }
 
     fn step(&mut self, step: &Step<'t>, found: &mut Found<'t>) -> Outcome<Option<String>> {
         match step {
             Step::Match(pattern, value) => self.pattern(*pattern, value, found),
-            Step::Let(pattern, value) => {
-                let value = self.pointed_value(*value)?;
-                let value = self.held(value);
-                self.pattern(*pattern, &value, found)
-            }
+            Step::Let(pattern, _) => Err(self.unknown(*pattern)),
             Step::Test(node) => {
                 let value = self.value(*node)?;
                 self.same(*node, &value.ty, &Type::Bool)?;
@@ -222,7 +249,7 @@ impl<'t> Translator<'_, 't> {
             (Some(pattern), Some(subject)) => {
                 steps.push(Step::Match(*pattern, subject.clone()));
                 steps.extend(form.part("guard").map(Step::Test));
-                self.test(&steps)?
+                self.test(&mut steps)?
             }
             (None, subject) => Some(self.cases(*arm, form, subject)?),
             _ => return Err(self.unknown(*arm)),
@@ -292,6 +319,12 @@ impl<'t> Translator<'_, 't> {
             (Some(_), None) => return Err(self.unknown(node)),
         }
         for (name, value) in &found {
+            if self.hoists() && self.find(name).is_some() {
+                return Err(refusal(
+                    node,
+                    &format!("a pattern gives `{name}` another value"),
+                ));
+            }
             self.introduce(name, value);
         }
         Ok(())

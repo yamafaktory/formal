@@ -231,8 +231,6 @@ impl<'t> Writers<'t> {
         }
         let mut open = HashSet::new();
         mutable(syntax, function, &mut open);
-        let mut inner = Self(HashSet::new());
-        inner.bound(syntax, node);
         let mut changed = Vec::new();
         let mut rest = vec![node];
         while let Some(held) = rest.pop() {
@@ -240,7 +238,7 @@ impl<'t> Writers<'t> {
             let name = syntax.text(held);
             let is_name = matches!(held.kind(), "identifier" | "self");
             let carrier = self.0.contains(name);
-            if !is_name || inner.0.contains(name) || !(carrier || open.contains(name)) {
+            if !is_name || !(carrier || open.contains(name)) || Self::is_inner(syntax, held, node) {
                 continue;
             }
             if can_change(syntax, held, node, carrier) {
@@ -294,6 +292,43 @@ impl<'t> Writers<'t> {
         for child in children(node) {
             self.bound(syntax, child);
         }
+    }
+
+    /// Whether a name stands for something that `whole` itself binds around it.
+    fn is_inner(syntax: &Syntax<'t>, held: Node<'t>, whole: Node<'t>) -> bool {
+        let name = syntax.text(held);
+        let binds = |node: Option<Node<'t>>| {
+            node.is_some_and(|node| {
+                let mut names = Self(HashSet::new());
+                names.name(syntax, node);
+                names.0.contains(name)
+            })
+        };
+        let mut below = held;
+        while below != whole {
+            let Some(above) = below.parent() else {
+                return false;
+            };
+            let part = |name: &str| above.child_by_field_name(name);
+            let inner = match above.kind() {
+                "closure_expression" => binds(part("parameters")),
+                "match_arm" => binds(part("pattern")),
+                "for_expression" => part("body") == Some(below) && binds(part("pattern")),
+                "block" => children(above)
+                    .into_iter()
+                    .take_while(|child| child.start_byte() < below.start_byte())
+                    .any(|child| {
+                        child.kind() == "let_declaration"
+                            && binds(child.child_by_field_name("pattern"))
+                    }),
+                _ => false,
+            };
+            if inner {
+                return true;
+            }
+            below = above;
+        }
+        false
     }
 
     pub(super) fn is_read(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> bool {
@@ -368,7 +403,7 @@ impl<'t> Writers<'t> {
                 let function = node.child_by_field_name("function");
                 let name = function.and_then(|name| name.child_by_field_name("field"));
                 let name = name.map(|name| syntax.text(name));
-                if name.is_some_and(|name| READS.contains(&name)) {
+                if name.is_some_and(|name| only_reads(syntax, name)) {
                     return false;
                 }
                 let receiver = function.and_then(|name| name.child_by_field_name("value"));
@@ -399,6 +434,27 @@ fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>
     }
 }
 
+/// Whether a call of `name` leaves its receiver as it is. A function of the code with that name can
+/// do anything.
+fn only_reads(syntax: &Syntax<'_>, name: &str) -> bool {
+    READS.contains(&name) && syntax.named("function", name).is_empty()
+}
+
+/// Whether a part of a pattern is what an assignment in `whole` writes to.
+fn is_target(node: Node<'_>, whole: Node<'_>) -> bool {
+    let mut below = node;
+    while below != whole
+        && let Some(above) = below.parent()
+    {
+        match above.kind() {
+            "assignment_expression" => return above.child_by_field_name("left") == Some(below),
+            "block" | "closure_expression" | "arguments" => return false,
+            _ => below = above,
+        }
+    }
+    false
+}
+
 fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: bool) -> bool {
     let mut below = name;
     while let Some(above) = below.parent() {
@@ -411,7 +467,7 @@ fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: boo
                 });
                 if call.is_some() {
                     let method = part("field").map_or("", |name| syntax.text(name));
-                    return !READS.contains(&method);
+                    return !only_reads(syntax, method);
                 }
             }
             "index_expression" => {
@@ -436,7 +492,7 @@ fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: boo
             "match_expression" | "let_condition" | "let_declaration" | "for_expression" => {
                 return carrier && below == name || syntax.text(above).contains("ref mut ");
             }
-            _ => return carrier && below == name,
+            _ => return carrier && below == name || is_target(above, whole),
         }
         if below == whole {
             return carrier && below == name;
@@ -481,10 +537,10 @@ fn token_changes(syntax: &Syntax<'_>, name: Node<'_>, carrier: bool) -> bool {
     let before = whole[..start].trim_end();
     let marked = before.ends_with("mut") && !before.ends_with("_mut");
     let after = &whole[start + name.end_byte() - name.start_byte()..];
-    marked || followed_by_change(after).unwrap_or(carrier && nested)
+    marked || followed_by_change(syntax, after).unwrap_or(carrier && nested)
 }
 
-fn followed_by_change(after: &str) -> Option<bool> {
+fn followed_by_change(syntax: &Syntax<'_>, after: &str) -> Option<bool> {
     let mut rest = after.trim_start();
     let mut whole = true;
     loop {
@@ -497,7 +553,7 @@ fn followed_by_change(after: &str) -> Option<bool> {
             let end = inner.find(plain).unwrap_or(inner.len());
             rest = inner[end..].trim_start();
             if rest.starts_with('(') || rest.starts_with("::") {
-                return Some(!READS.contains(&&inner[..end]));
+                return Some(!only_reads(syntax, &inner[..end]));
             }
         } else if rest.starts_with('[') {
             let mut depth = 0;
@@ -544,7 +600,7 @@ pub(super) fn never_stops(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
         "call_expression" => node
             .child_by_field_name("function")
             .and_then(|name| name.child_by_field_name("field"))
-            .is_some_and(|name| READS.contains(&syntax.text(name))),
+            .is_some_and(|name| only_reads(syntax, syntax.text(name))),
         _ => false,
     };
     quiet

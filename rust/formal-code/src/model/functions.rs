@@ -74,8 +74,14 @@ impl<'t> Translator<'_, 't> {
         let mut changed: Vec<&'t str> = Vec::new();
         self.syntax.within(body, &mut |form| {
             changed.extend(self.lends(form));
-            for name in self.assigned(form) {
-                if form.kind == "assign" && hoists && !set.contains(&name) {
+            let looped = hoists && form.kind == "each";
+            let names = if looped {
+                self.looped_names(form)
+            } else {
+                self.assigned(form)
+            };
+            for name in names {
+                if (looped || form.kind == "assign" && hoists) && !set.contains(&name) {
                     set.push(name);
                 } else {
                     changed.push(name);
@@ -85,17 +91,22 @@ impl<'t> Translator<'_, 't> {
         changed
     }
 
+    fn looped_names(&self, form: &Form<'t>) -> Vec<&'t str> {
+        let names = form.part("name").into_iter().chain(form.part("index"));
+        let mut found: Vec<&'t str> = names.map(|name| self.syntax.text(name)).collect();
+        if let Some(pattern) = form.part("pattern") {
+            self.leaves(pattern, &mut found);
+        }
+        found
+    }
+
     fn locals(&self, body: Node<'t>) -> Vec<&'t str> {
         let mut found = Vec::new();
         if self.hoists() {
             self.syntax.within(body, &mut |form| {
                 found.extend(self.assigned(form));
                 if matches!(form.kind, "each" | "bind") {
-                    let names = form.part("name").into_iter().chain(form.part("index"));
-                    found.extend(names.map(|name| self.syntax.text(name)));
-                    if let Some(pattern) = form.part("pattern") {
-                        self.leaves(pattern, &mut found);
-                    }
+                    found.extend(self.looped_names(form));
                 }
             });
         }
@@ -572,6 +583,7 @@ impl<'t> Translator<'_, 't> {
         let mut changed = self.all_changes(node, &signature);
         let locals = self.locals(signature.body);
         let parameters = self.known_parameters(signature.parameters, &lent);
+        self.owns_parameters(node, &parameters);
         let result = self.promised(signature.result);
         let free = self.free(node, &lent, &parameters, &mut changed);
         let scope = parameters.iter().map(|(name, ty)| Held {

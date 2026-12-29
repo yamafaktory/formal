@@ -588,11 +588,6 @@ impl<'t> Translator<'_, 't> {
                 "formal needs a size here that is a number or comes from a length",
             ));
         }
-        if key.rsplit('.').next().is_some_and(Self::is_cloning) {
-            for value in values {
-                self.copied(node, &value.ty)?;
-            }
-        }
         self.applied(node, key, entries, values, arguments)
             .map(Some)
     }
@@ -600,6 +595,15 @@ impl<'t> Translator<'_, 't> {
     fn compared(&mut self, node: Node<'t>, helper: &str, item: &[Type]) -> Outcome<()> {
         let held = if compares(helper) { item } else { &[] };
         held.iter().try_for_each(|ty| self.equal(node, ty))
+    }
+
+    fn copied_by(&self, node: Node<'t>, key: &str, values: &[Value]) -> Outcome<()> {
+        if !key.rsplit('.').next().is_some_and(Self::is_cloning) {
+            return Ok(());
+        }
+        values
+            .iter()
+            .try_for_each(|value| self.copied(node, &value.ty))
     }
 
     pub(super) fn applied(
@@ -610,6 +614,7 @@ impl<'t> Translator<'_, 't> {
         values: &[Value],
         arguments: &[Node<'t>],
     ) -> Outcome<Value> {
+        self.copied_by(node, key, values)?;
         let skipped = values.len() - arguments.len();
         let closures: Vec<Option<Node<'t>>> = (0..values.len())
             .map(|at| Some(arguments[at.checked_sub(skipped)?]))

@@ -17,9 +17,19 @@ use super::{
 #[derive(Clone)]
 pub(super) enum Step {
     Field(String),
-    Item { at: String, held: String },
-    Entry { key: String, held: String },
-    Slice { from: String, held: String },
+    Item {
+        at: String,
+        held: String,
+    },
+    Entry {
+        key: String,
+        held: String,
+    },
+    Slice {
+        from: String,
+        to: String,
+        held: String,
+    },
     Held(String),
 }
 
@@ -59,7 +69,7 @@ pub(super) fn changed(root: &str, path: &[Step], value: &str) -> String {
             let value = changed(held, rest, value);
             format!("(Lang.withEntry {from} {key} {value})")
         }
-        Some((Step::Slice { from: at, held }, rest)) => {
+        Some((Step::Slice { from: at, held, .. }, rest)) => {
             let value = changed(held, rest, value);
             format!("(Lang.putBack {from} {at} {value})")
         }
@@ -146,6 +156,34 @@ impl<'t> Translator<'_, 't> {
             at: at.text,
             held: place.value.text.clone(),
         });
+        Ok(place)
+    }
+
+    /// The place with each value on the way read again, for a loop that changes it in each turn.
+    pub(super) fn renewed(&mut self, node: Node<'t>, mut place: Place<'t>) -> Outcome<Place<'t>> {
+        let mut at_now = self.variable(node, place.name)?.text;
+        for step in &mut place.path {
+            match step {
+                Step::Field(name) => at_now = format!("{at_now}.{name}"),
+                Step::Item { at, held } => {
+                    at_now = self
+                        .bind(&format!("(Lang.item {at_now} {at})"), Type::Unit)
+                        .text;
+                    held.clone_from(&at_now);
+                }
+                Step::Slice { from, to, held } => {
+                    let cut = format!("(Lang.cut {at_now} {from} {to})");
+                    at_now = self.bind(&cut, Type::Unit).text;
+                    held.clone_from(&at_now);
+                }
+                Step::Held(held) => {
+                    at_now = format!("(Option.getD {at_now} default)");
+                    held.clone_from(&at_now);
+                }
+                Step::Entry { .. } => return Err(self.unknown(node)),
+            }
+        }
+        place.value.text = at_now;
         Ok(place)
     }
 }

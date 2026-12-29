@@ -215,6 +215,12 @@ impl<'t> Syntax<'t> {
         }
     }
 
+    /// Whether the code writes this function for a type that has no plain name.
+    pub(super) fn is_in_trait(function: Node<'t>) -> bool {
+        let around = function.parent().and_then(|body| body.parent());
+        around.is_some_and(|held| held.child_by_field_name("trait").is_some())
+    }
+
     pub(super) fn named(&self, kind: &str, name: &str) -> Vec<Node<'t>> {
         let held = self.names.get(name).map_or(&[][..], Vec::as_slice);
         let held = held.iter().filter(|(held, _)| *held == kind);

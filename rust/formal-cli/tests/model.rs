@@ -191,6 +191,10 @@ mod turned;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/views/code.rs"]
 mod views;
+
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/order/code.rs"]
+mod order;
 #[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/wide/code.rs"]
 mod wide;
@@ -1292,6 +1296,21 @@ fn holding_run(function: &str, x: &Value) -> Option<Run> {
     }))
 }
 
+fn order_run(function: &str, x: &Value) -> Option<Run> {
+    let items = octets(&x[0]);
+    let count: u8 = fitted(&x[1]);
+    match function {
+        "two_taken" => Some(Box::new(move || json!(order::two_taken(&items, count)))),
+        "counted_up" => Some(Box::new(move || json!(order::counted_up(&items, count)))),
+        "rest_marked" => Some(Box::new(move || json!(order::rest_marked(&items, count)))),
+        "row_marked" => Some(Box::new(move || json!(order::row_marked(&items, count)))),
+        "left_after" => Some(Box::new(move || json!(order::left_after(&items, count)))),
+        "added_late" => Some(Box::new(move || json!(order::added_late(&items, count)))),
+        "turned_back" => Some(Box::new(move || json!(order::turned_back(&items, count)))),
+        _ => None,
+    }
+}
+
 fn views_run(function: &str, x: &Value) -> Option<Run> {
     let header = |held: &Value| {
         let cells = octets(&held["flags"]["cells"]);
@@ -1845,8 +1864,9 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 38] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 39] = [
     views_run,
+    order_run,
     holding_run,
     lending_run,
     redefined_run,
@@ -2247,5 +2267,6 @@ folders!(
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
     generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, redefined, lending,
-    holding, patterns, phrases, pointers, printed, readings, structures, text, traits, views, wide
+    holding, patterns, phrases, pointers, printed, readings, structures, text, traits, views,
+    order, wide
 );

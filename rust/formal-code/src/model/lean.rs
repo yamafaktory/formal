@@ -579,8 +579,11 @@ impl Definition {
             let _ = writeln!(text, "  {word} {name} : {} := {value}", bare(&ty.lean()));
         }
         for (depth, line) in &self.lines {
-            let own = format!("← {} (", self.name);
-            let line = line.replace(&own, &format!("← {}{suffix} (", self.name));
+            let line = renamed(
+                line,
+                &format!("{} (", self.name),
+                &format!("{}{suffix} (", self.name),
+            );
             let _ = writeln!(text, "{}{line}", "  ".repeat(depth + 1));
         }
         if self.recursive {

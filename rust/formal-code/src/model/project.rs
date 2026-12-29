@@ -27,6 +27,7 @@ pub(super) struct Layout {
     folder: String,
     roots: Vec<String>,
     index: String,
+    programs: String,
 }
 
 const MOST_FILES: usize = 4000;
@@ -73,7 +74,16 @@ impl Layout {
         if root || words.last() == Some(&self.index) {
             words.pop();
         }
-        words.insert(0, crate_name.to_string());
+        let program = words.len() > 1 && words[0] == self.programs;
+        if program {
+            let name = words.remove(1);
+            words[0] = format!("{}/{name}", self.programs);
+            if words.last().is_some_and(|last| self.roots.contains(last)) {
+                words.pop();
+            }
+        } else {
+            words.insert(0, crate_name.to_string());
+        }
         Some(words)
     }
 

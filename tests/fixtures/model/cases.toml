@@ -1359,3 +1359,39 @@ function = "Header::light"
 [[case]]
 file = "views/code.rs"
 function = "stamped"
+
+[[case]]
+file = "order/code.rs"
+function = "two_taken"
+
+[[case]]
+file = "order/code.rs"
+function = "counted_up"
+
+[[case]]
+file = "order/code.rs"
+function = "rest_marked"
+
+[[case]]
+file = "order/code.rs"
+function = "row_marked"
+
+[[case]]
+file = "order/code.rs"
+function = "left_after"
+
+[[case]]
+file = "order/code.rs"
+function = "added_late"
+
+[[case]]
+file = "order/code.rs"
+function = "turned_back"
+
+[[case]]
+file = "order/code.py"
+function = "last_seen"
+
+[[case]]
+file = "order/code.py"
+function = "loop_changed"

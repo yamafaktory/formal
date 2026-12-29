@@ -24,7 +24,7 @@ def Lang.turnedLeft {α : Type} (xs : List α) (n : Int) : Option (List α) :=
   if n ≤ Int.ofNat xs.length then some (xs.drop n.toNat ++ xs.take n.toNat) else none
 
 def Lang.turnedRight {α : Type} (xs : List α) (n : Int) : Option (List α) :=
-  turnedLeft xs (Int.ofNat xs.length - n)
+  if n ≤ Int.ofNat xs.length then turnedLeft xs (Int.ofNat xs.length - n) else none
 
 def Lang.withoutSwapped {α : Type} (xs : List α) (n : Int) : List α :=
   match xs.getLast? with

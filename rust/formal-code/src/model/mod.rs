@@ -17,6 +17,7 @@ mod calls;
 mod circles;
 mod closures;
 mod collected;
+mod drops;
 mod edits;
 mod erased;
 mod faults;
@@ -68,6 +69,7 @@ mod through;
 mod traits;
 mod translate;
 mod turned;
+mod turns;
 mod types;
 mod values;
 mod waiting;
@@ -331,6 +333,9 @@ fn settled(
             translator.chosen.push(BUILD.to_string());
         }
         let (written, blamed) = translator.spec(file, name);
+        if let Some(why) = reach.dropped.borrow_mut().take() {
+            return Err(why);
+        }
         let Err(why) = &written else {
             return written;
         };

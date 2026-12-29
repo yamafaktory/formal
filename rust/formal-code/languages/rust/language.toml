@@ -152,6 +152,7 @@ standard = ["std", "core", "alloc"]
 manifest = "Cargo.toml"
 folder = "src"
 roots = ["lib", "main"]
+programs = "bin"
 index = "mod"
 
 [around]

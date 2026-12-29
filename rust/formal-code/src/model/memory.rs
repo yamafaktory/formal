@@ -19,14 +19,17 @@ use super::{
     },
 };
 
-const CLONING: [&str; 15] = [
+const CLONING: [&str; 18] = [
     "clone_from",
+    "clone_from_slice",
     "clone_into",
     "cloned",
     "concat",
     "cycle",
     "extend_from_slice",
     "fill",
+    "from",
+    "into",
     "into_owned",
     "make_mut",
     "repeat",
@@ -226,11 +229,14 @@ impl<'t> Translator<'_, 't> {
             .iter()
             .filter(|(_, whole)| whole.ends_with(&own));
         let mut held = Vec::new();
+        let mut open = Vec::new();
+        self.types.unknowns(ty, &mut open);
+        let unread = !open.is_empty() && self.syntax.own_copies.get();
         self.types
             .settled(ty, self.integer)
             .unwrap_or_else(|| ty.clone())
             .outside(&mut held);
-        if own.any(|(name, _)| held.contains(name)) {
+        if unread || own.any(|(name, _)| held.contains(name)) {
             return Err(refusal(
                 node,
                 "the code decides itself what a copy of this value is",
@@ -263,6 +269,7 @@ impl<'t> Translator<'_, 't> {
         let place = self.place(at)?;
         self.changeable(node, place.name)?;
         self.same(node, &value.ty, &place.value.ty)?;
+        self.replaces(node, &value.ty);
         let root = self.variable(node, place.name)?.text;
         self.store(&root, &place.with(&root, &value.text));
         Ok(())

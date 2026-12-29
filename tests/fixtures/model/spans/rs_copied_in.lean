@@ -53,10 +53,11 @@ def copied_in (input : (List Int) × (List Int) × Int) : Option (List Int) := d
   held := (Lang.putBack held 1 (List.set v'13 (Int.toNat 0) 8))
   let v'15 ← (Lang.cut held 1 3)
   for v'16 in (Lang.range 0 (Int.ofNat (List.length v'15))) do
-    let v'17 ← (Lang.item v'15 v'16)
-    let mut item : Int := v'17
+    let v'17 ← (Lang.cut held 1 3)
+    let v'18 ← (Lang.item v'17 v'16)
+    let mut item : Int := v'18
     item := (Int.tdiv item 2)
-    held := (Lang.putBack held 1 (List.set v'15 (Int.toNat v'16) item))
+    held := (Lang.putBack held 1 (List.set v'17 (Int.toNat v'16) item))
     pure ()
   return held
 

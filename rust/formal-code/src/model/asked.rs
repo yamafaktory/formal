@@ -243,7 +243,7 @@ impl<'t> Translator<'_, 't> {
             text: made.text,
             ty: held.ty,
         };
-        self.asked(node, format!("{owner}::from"), &[value], Some(ty), false)
+        self.asked(node, format!("{owner}::from"), &[value], Some(ty), true)
     }
 
     pub(super) fn here(&self, node: Node<'t>, whole: &str) -> String {
@@ -277,7 +277,7 @@ impl<'t> Translator<'_, 't> {
         let gives = whole.split_once("->").map(|(_, gives)| gives.to_string());
         let gives = gives.and_then(|gives| self.type_named(&gives));
         values.insert(0, function);
-        self.asked(node, format!("{whole} call"), &values, gives, false)
+        self.asked(node, format!("{whole} call"), &values, gives, true)
     }
 
     pub(super) fn turned_into(
@@ -292,6 +292,6 @@ impl<'t> Translator<'_, 't> {
         };
         let owner = self.outer_owner(node, &made)?.unwrap_or_default();
         let whole = format!("{owner} from");
-        self.asked(node, whole, &[value], Some(wanted), false)
+        self.asked(node, whole, &[value], Some(wanted), true)
     }
 }

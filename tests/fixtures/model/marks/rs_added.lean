@@ -41,13 +41,13 @@ def Marks_with (input : Marks × Int) : Option Marks := do
   let v'1 ← (usize (8 * 4))
   let v'3 ← (Lang.nonzero v'1)
   let v'4 ← (usize (Int.tdiv v'2 v'3))
-  let v'5 ← (Lang.item mask v'4)
+  let v'5 ← (Lang.within u32.bits (Int.tmod v'2 v'3))
   let v'7 : Int := (usize.wrap byte)
   let v'6 ← (usize (8 * 4))
   let v'8 ← (Lang.nonzero v'6)
   let v'9 ← (usize (Int.tdiv v'7 v'8))
-  let v'10 ← (Lang.within u32.bits (Int.tmod v'7 v'8))
-  mask := (List.set mask (Int.toNat v'4) (Lang.eitherBits v'5 (u32.wrap (1 * 2 ^ (Int.toNat v'10)))))
+  let v'10 ← (Lang.item mask v'9)
+  mask := (List.set mask (Int.toNat v'9) (Lang.eitherBits v'10 (u32.wrap (1 * 2 ^ (Int.toNat v'5)))))
   return ({ mask := mask } : Marks)
 
 /-- code: code.rs added -/

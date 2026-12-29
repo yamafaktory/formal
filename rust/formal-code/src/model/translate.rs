@@ -121,6 +121,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
     pub(super) chosen: Vec<String>,
     pub(super) copies: Vec<super::generic::Copy<'t>>,
+    pub(super) dropping: Vec<&'t str>,
     pub(super) unlike: Vec<(Node<'t>, String, String)>,
     pub(super) bodies: Vec<Node<'t>>,
     pub(super) closures: Vec<Kept<'t>>,
@@ -225,6 +226,7 @@ impl<'s, 't> Translator<'s, 't> {
             instances: Vec::new(),
             chosen: Vec::new(),
             copies: Vec::new(),
+            dropping: Vec::new(),
             unlike: Vec::new(),
             bodies: Vec::new(),
             closures: Vec::new(),
@@ -237,6 +239,7 @@ impl<'s, 't> Translator<'s, 't> {
         file: &str,
         name: &str,
     ) -> (Outcome<String>, Option<(usize, Refusal)>) {
+        self.dropping = self.dropping_types();
         let written = self.whole_spec(file, name);
         (written, self.blamed)
     }
