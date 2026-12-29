@@ -1,8 +1,11 @@
 //! A call to a macro that the code writes, turned into the text that the macro stands for.
 
-use std::collections::{
-    HashMap,
-    HashSet,
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    rc::Rc,
 };
 
 use tree_sitter::{
@@ -260,8 +263,8 @@ fn write(tokens: &[Token], text: &mut String) {
 
 #[derive(Clone, Debug)]
 enum Held {
-    Tokens(Vec<Token>),
-    Many(Vec<Bound>),
+    Tokens(Rc<Vec<Token>>),
+    Many(Rc<Vec<Bound>>),
 }
 
 type Bound = HashMap<String, Held>;
@@ -414,8 +417,9 @@ fn matched(pattern: &[Token], input: &[Token], bound: &mut Bound) -> Option<usiz
             }
             let mut held = Vec::new();
             names(repeat.inner, &mut held);
+            let rounds = Rc::new(rounds);
             for name in held {
-                bound.insert(name, Held::Many(rounds.clone()));
+                bound.insert(name, Held::Many(Rc::clone(&rounds)));
             }
             at += repeat.length;
             continue;
@@ -439,7 +443,7 @@ fn matched(pattern: &[Token], input: &[Token], bound: &mut Bound) -> Option<usiz
                     apart: true,
                 }];
             }
-            bound.insert(name.text.clone(), Held::Tokens(held));
+            bound.insert(name.text.clone(), Held::Tokens(Rc::new(held)));
             taken += length;
             at += 4;
             continue;
@@ -472,7 +476,7 @@ fn written(body: &[Token], bound: &Bound, renamed: &dyn Fn(&str) -> String) -> O
                 Some(Held::Many(rounds)) => Some(rounds),
                 _ => None,
             });
-            let rounds: Vec<&Vec<Bound>> = rounds.collect();
+            let rounds: Vec<&Rc<Vec<Bound>>> = rounds.collect();
             let count = rounds.first()?.len();
             if rounds.iter().any(|round| round.len() != count) {
                 return None;
@@ -495,7 +499,7 @@ fn written(body: &[Token], bound: &Bound, renamed: &dyn Fn(&str) -> String) -> O
         {
             match bound.get(&name.text) {
                 Some(Held::Tokens(held)) => {
-                    let mut held = held.clone();
+                    let mut held = held.to_vec();
                     if let Some(first) = held.first_mut() {
                         first.apart |= dollar.apart;
                     }

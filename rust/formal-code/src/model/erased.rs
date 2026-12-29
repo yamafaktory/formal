@@ -299,10 +299,13 @@ fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
 /// A call of `for_each` on the items of a list that the code can change, written as a loop.
 fn for_items(node: Node<'_>, source: &str) -> Option<String> {
     let text = |node: Node<'_>| &source[node.byte_range()];
+    if node.kind() != "call_expression" || !text(node).contains(".iter_mut()") {
+        return None;
+    }
     let above = node.parent()?;
     let alone = above.kind() == "expression_statement"
         || above.kind() == "block" && node.next_named_sibling().is_none();
-    if node.kind() != "call_expression" || !alone {
+    if !alone {
         return None;
     }
     let function = node.child_by_field_name("function")?;
@@ -520,10 +523,10 @@ fn spelled(node: Node<'_>, source: &str) -> Option<String> {
 
 /// A macro of a block that no code there calls any more, written as nothing.
 fn spent(node: Node<'_>, source: &str) -> Option<String> {
-    let block = node.parent()?;
-    if node.kind() != "macro_definition" || block.kind() != "block" {
+    if node.kind() != "macro_definition" {
         return None;
     }
+    let block = node.parent().filter(|block| block.kind() == "block")?;
     let name = &source[node.child_by_field_name("name")?.byte_range()];
     let (before, after) = (
         block.start_byte()..node.start_byte(),
