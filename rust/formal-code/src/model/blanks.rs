@@ -52,7 +52,7 @@ const SAFE: [&str; 24] = [
     "warn",
 ];
 
-const WAITS: [&str; 3] = ["join", "select", "try_join"];
+const WRITES: [&str; 5] = ["join", "select", "try_join", "write", "writeln"];
 
 pub(super) fn is_known(name: &str) -> bool {
     SAFE.contains(&name)
@@ -79,7 +79,7 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
             let name = name.map_or("", |name| syntax.text(name));
             let name = name.rsplit("::").next().unwrap_or(name);
             let text = without_literals(syntax, node);
-            if WAITS.contains(&name) {
+            if WRITES.contains(&name) {
                 let leaves = ["?", "return", "break", "continue"];
                 return leaves.iter().any(|word| text.contains(word));
             }
@@ -114,10 +114,51 @@ impl<'t> Translator<'_, 't> {
         let found = self.stands_in(node, why, wanted);
         let stuck = found.is_err() && self.reach.size() == known;
         if stuck || matches!(found, Ok(None)) {
+            if let Some(inner) = self.part_that_stays(node) {
+                self.reach.blanks.borrow_mut().insert(inner, why.clone());
+            }
             self.reach.hopeless.borrow_mut().insert(node.id());
             return Err(why.clone());
         }
         found.map(|found| found.filter(|_| wanted))
+    }
+
+    fn part_that_stays(&self, node: Node<'t>) -> Option<usize> {
+        let tests = |node: Node<'t>| matches!(node.kind(), "let_condition" | "let_chain");
+        if !exits(self.syntax, node, false) && !tests(node) {
+            return None;
+        }
+        let mut cursor = node.walk();
+        let mut ahead = cursor.goto_first_child();
+        while ahead {
+            let child = cursor.node();
+            let field = cursor.field_name();
+            ahead = cursor.goto_next_sibling();
+            let skipped = matches!(field, Some("pattern" | "type" | "macro" | "alternative"))
+                || field == Some("function") && child.kind() != "field_expression"
+                || matches!(
+                    child.kind(),
+                    "block" | "match_block" | "label" | "token_tree" | "field_identifier"
+                );
+            if !child.is_named() || skipped {
+                continue;
+            }
+            let part = self.syntax.plain(child);
+            if exits(self.syntax, part, false) || tests(part) || part.kind() == "arguments" {
+                if let Some(found) = self.part_that_stays(part) {
+                    return Some(found);
+                }
+            } else if !self.reach.blanks.borrow().contains_key(&part.id())
+                && !self.reach.hopeless.borrow().contains(&part.id())
+                && self
+                    .syntax
+                    .form(part)
+                    .is_some_and(|form| form.kind != "number")
+            {
+                return Some(part.id());
+            }
+        }
+        None
     }
 
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
