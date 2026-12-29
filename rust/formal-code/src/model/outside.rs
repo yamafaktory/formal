@@ -514,7 +514,13 @@ impl<'t> Translator<'_, 't> {
             };
             function = outer;
         }
-        Writers::of(self.syntax, function, &self.plain.borrow()).carries(self.syntax, node)
+        let mut names: Vec<&str> = self.frame.scope.iter().map(|held| held.name).collect();
+        names.retain(|name| {
+            let mut held = self.frame.scope.iter().filter(|held| held.name == *name);
+            held.all(|held| matches!(self.types.head(&held.ty), Type::Outside(_)))
+        });
+        let plain = self.plain.borrow();
+        Writers::without(self.syntax, function, &plain, &names).carries(self.syntax, node)
     }
 
     pub(super) fn outside_value(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {

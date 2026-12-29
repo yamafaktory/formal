@@ -350,6 +350,9 @@ impl<'t> Translator<'_, 't> {
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
         let copy = self.copy(node, name, function, values, functions);
         self.from = from;
+        if copy.is_ok() && self.answers_owned(function) {
+            self.plain.borrow_mut().insert(node.id());
+        }
         let copy = copy?;
         for (name, ty) in &given {
             let held = copy.as_ref().and_then(|(copy, _)| {

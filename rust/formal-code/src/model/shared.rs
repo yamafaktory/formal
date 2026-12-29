@@ -172,23 +172,34 @@ pub(super) struct Writers<'t>(HashSet<&'t str>, HashSet<usize>);
 
 impl<'t> Writers<'t> {
     pub(super) fn of(syntax: &Syntax<'t>, function: Node<'t>, plain: &HashSet<usize>) -> Self {
+        Self::without(syntax, function, plain, &[])
+    }
+
+    /// The names that can write to a value other than what the parameters `skipped` refer to.
+    pub(super) fn without(
+        syntax: &Syntax<'t>,
+        function: Node<'t>,
+        plain: &HashSet<usize>,
+        skipped: &[&str],
+    ) -> Self {
         let mut held = Self(HashSet::new(), plain.clone());
         loop {
             let known = held.0.len();
-            held.gather(syntax, function);
+            held.gather(syntax, function, skipped);
             if held.0.len() == known {
                 return held;
             }
         }
     }
 
-    fn gather(&mut self, syntax: &Syntax<'t>, node: Node<'t>) {
+    fn gather(&mut self, syntax: &Syntax<'t>, node: Node<'t>, skipped: &[&str]) {
         let part = |name: &str| node.child_by_field_name(name);
         let value = part("value");
         match (node.kind(), part("pattern")) {
             ("parameter", Some(pattern)) => {
                 let ty = part("type").map_or("", |ty| syntax.text(ty));
-                if ty.contains('&') && ty.contains("mut ") {
+                let outer = skipped.contains(&syntax.text(pattern));
+                if ty.contains('&') && ty.contains("mut ") && !outer {
                     self.name(syntax, pattern);
                 }
             }
@@ -236,7 +247,7 @@ impl<'t> Writers<'t> {
             _ => {}
         }
         for child in children(node) {
-            self.gather(syntax, child);
+            self.gather(syntax, child, skipped);
         }
     }
 

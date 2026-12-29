@@ -4922,6 +4922,9 @@ fn a_parameter_that_only_reads_keeps_no_way_to_write() {
         assert!(!model.contains("the code at"), "{model}");
     }
     let source = "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> usize { let k = gen.any(cmd.get()); cmd.go(); k.len() }";
+    let model = open(&format!("{own}{source}"), "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("the code at"), "{model}");
+    let source = "fn f<G: Gen>(gen: G, v: &mut Vec<u8>) -> usize { let k = gen.any(v.iter_mut()); v.push(1); other::go(k); v.len() }";
     if let Ok(model) = open(&format!("{own}{source}"), "f") {
         assert!(model.contains("the code at"), "{model}");
     }
@@ -6024,5 +6027,68 @@ fn unknown_code_that_changes_a_value_answers_its_new_value() {
     ] {
         let source = format!("{head} {function}");
         assert!(open(&source, "f").is_err(), "{source}");
+    }
+}
+
+#[test]
+fn an_answer_that_holds_no_reference_changes_nothing_when_unknown_code_gets_it() {
+    let head = "#[derive(Clone, Copy)] struct P { a: u8 } struct L<'a> { a: &'a mut u8 } struct S { p: P, n: u8 } impl P { fn next(self) -> Self { P { a: self.a / 2 } } } impl S { fn p(&self) -> P { self.p } fn o(&self) -> Option<P> { Some(self.p) } fn l(&mut self) -> L<'_> { L { a: &mut self.n } } fn r(&mut self) -> &mut u8 { &mut self.n } }";
+    for (function, held) in [
+        (
+            "fn f(s: &mut S) -> u8 { let p = s.p(); other::go(p); s.n }",
+            "(other_go outside' p)",
+        ),
+        (
+            "fn f(s: &mut S) -> u8 { let p = s.p().next(); other::go(p); s.n }",
+            "(other_go outside' p)",
+        ),
+        (
+            "fn f(s: &mut S) -> u8 { let p = s.o(); other::go(p); s.n }",
+            "(other_go outside' p)",
+        ),
+    ] {
+        let source = format!("{head} {function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    for function in [
+        "fn f(s: &mut S) -> u8 { let p = s.l(); other::go(p); s.n }",
+        "fn f(s: &mut S) -> u8 { let p = s.r(); other::go(p); s.n }",
+    ] {
+        let source = format!("{head} {function}");
+        if let Ok(model) = open(&source, "f") {
+            assert!(overwrites(&model), "{source}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn what_comes_from_a_value_of_another_crate_changes_no_value_of_the_code() {
+    let head = "use other::{go, Term}; struct S { n: u8, v: Vec<u8> }";
+    for (function, held) in [
+        (
+            "fn f(t: &mut Term, s: &mut S) -> u8 { let p = t.part(); go(p); s.n }",
+            "(other_go outside' p)",
+        ),
+        (
+            "fn f(t: &mut Term, r: &mut dyn R) { if let Some(k) = t.next() { let p = k.part(); r.open(p); } }",
+            "(dyn_R_open outside' r p)",
+        ),
+    ] {
+        let source = format!("{head} {function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    for function in [
+        "fn f(t: &mut Term, s: &mut S) -> usize { let p = s.v.iter_mut(); go(p); s.v.len() }",
+        "fn f(t: &mut Term, s: &mut S) -> usize { let p = t.part(&mut s.v); go(p); s.v.len() }",
+        "fn f(t: &mut Term, s: &mut S) -> usize { let t = &mut s.v; go(t); s.v.len() }",
+        "fn f(t: &mut Term, s: &mut S) -> usize { let k = s; let p = &mut k.v; go(p); k.v.len() }",
+        "fn f(t: &mut Term, s: &mut S) -> usize { let p = t.part(s); go(p); s.v.len() }",
+    ] {
+        let source = format!("{head} {function}");
+        if let Ok(model) = open(&source, "f") {
+            assert!(overwrites(&model), "{source}\n{model}");
+        }
     }
 }

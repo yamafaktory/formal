@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use tree_sitter::Node;
 
 use super::{
+    shared::is_plain_type,
     syntax::Syntax,
     translate::Translator,
 };
@@ -151,6 +152,23 @@ impl<'t> Lends<'_, 't> {
 }
 
 impl<'t> Translator<'_, 't> {
+    /// Whether the written answer of `function` names only types that can hold no reference.
+    pub(super) fn answers_owned(&self, function: Node<'t>) -> bool {
+        let Some(answer) = function.child_by_field_name("return_type") else {
+            return true;
+        };
+        let text = self.syntax.text(answer);
+        let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        let mut words = words.filter(|word| !word.is_empty());
+        !text.contains(['&', '*'])
+            && words.all(|word| {
+                let own = above(function, "impl_item").filter(|_| word == "Self");
+                let own = own.and_then(|held| held.child_by_field_name("type"));
+                let word = own.map_or(word, |own| self.syntax.text(own));
+                is_plain_type(word) || self.has_no_lifetime(word, &mut Vec::new())
+            })
+    }
+
     /// Whether nothing in the function around `node` can hold a `&mut` to a value that the function
     /// reads later. Only such a holder can change that value when it goes away.
     pub(super) fn lends_nothing(&self, node: Node<'t>) -> bool {
