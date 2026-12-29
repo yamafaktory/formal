@@ -637,7 +637,7 @@ fn only_reads(syntax: &Syntax<'_>, name: &str) -> bool {
 }
 
 /// Whether `node` gives a name to one value of a text, as in `format!("{n}", n = 3)`.
-pub(super) fn is_label(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
+pub(super) fn is_label<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> bool {
     let call = node
         .parent()
         .filter(|above| above.kind() == "arguments")
@@ -662,7 +662,7 @@ fn is_target(node: Node<'_>, whole: Node<'_>) -> bool {
     false
 }
 
-fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: bool) -> bool {
+fn can_change<'t>(syntax: &Syntax<'t>, name: Node<'t>, whole: Node<'t>, carrier: bool) -> bool {
     let mut below = name;
     while let Some(above) = below.parent() {
         let part = |name: &str| above.child_by_field_name(name);
@@ -710,7 +710,7 @@ fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: boo
     true
 }
 
-pub(super) fn without_literals(syntax: &Syntax<'_>, node: Node<'_>) -> String {
+pub(super) fn without_literals<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> String {
     if matches!(
         node.kind(),
         "string_literal" | "raw_string_literal" | "char_literal"
@@ -728,7 +728,7 @@ pub(super) fn without_literals(syntax: &Syntax<'_>, node: Node<'_>) -> String {
     found + &text[at - node.start_byte()..]
 }
 
-fn token_changes(syntax: &Syntax<'_>, name: Node<'_>, carrier: bool) -> bool {
+fn token_changes<'t>(syntax: &Syntax<'t>, name: Node<'t>, carrier: bool) -> bool {
     let mut around = std::iter::successors(name.parent(), Node::parent);
     let Some(call) = around.find(|node| node.kind() == "macro_invocation") else {
         return true;
@@ -782,7 +782,7 @@ fn followed_by_change(syntax: &Syntax<'_>, after: &str) -> Option<bool> {
     (set || !whole).then_some(set)
 }
 
-pub(super) fn never_stops(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
+pub(super) fn never_stops<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> bool {
     let quiet = match node.kind() {
         "closure_expression"
         | "closure_parameters"

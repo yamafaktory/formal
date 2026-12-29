@@ -472,7 +472,7 @@ fn found_at(node: Node<'_>, at: usize) -> Node<'_> {
 
 /// Whether `name` is a parameter of the function around `node`. A parameter holds no reference to a
 /// variable that the function still uses, because what it refers to lives longer than the function.
-fn is_parameter(syntax: &Syntax<'_>, node: Node<'_>, name: &str) -> bool {
+fn is_parameter<'t>(syntax: &Syntax<'t>, node: Node<'t>, name: &str) -> bool {
     let mut around = std::iter::successors(Some(node), Node::parent);
     let function = around.find(|node| node.kind() == "function_item");
     let list = function.and_then(|function| function.child_by_field_name("parameters"));

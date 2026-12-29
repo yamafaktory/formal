@@ -91,8 +91,8 @@ impl Exits {
 
 /// Whether a loop or a block of `gap` takes the jump `node`. A jump without a label ends the nearest
 /// loop.
-fn stays(syntax: &Syntax<'_>, node: Node<'_>, gap: Node<'_>) -> bool {
-    let label = |node: Node<'_>| {
+fn stays<'t>(syntax: &Syntax<'t>, node: Node<'t>, gap: Node<'t>) -> bool {
+    let label = |node: Node<'t>| {
         let mut cursor = node.walk();
         let mut children = node.children(&mut cursor);
         let label = children.find(|child| child.kind() == "label");
@@ -110,7 +110,7 @@ fn stays(syntax: &Syntax<'_>, node: Node<'_>, gap: Node<'_>) -> bool {
 }
 
 /// How `node`, which `gap` holds, can leave the gap.
-fn exits(syntax: &Syntax<'_>, node: Node<'_>, gap: Node<'_>) -> Exits {
+fn exits<'t>(syntax: &Syntax<'t>, node: Node<'t>, gap: Node<'t>) -> Exits {
     let mut found = Exits::default();
     match node.kind() {
         "closure_expression" | "async_block" => return found,
@@ -168,7 +168,7 @@ fn last_name<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> &'t str {
 
 /// Whether `node` is assembly that goes on with the code after it. Only `noreturn` and a `label`
 /// operand let it do something else.
-fn is_assembly(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
+fn is_assembly<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> bool {
     let text = without_literals(syntax, node);
     let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
     last_name(syntax, node) == "asm" && !words.any(|word| ["label", "noreturn"].contains(&word))
@@ -189,11 +189,11 @@ fn redeclared<'t>(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> Ve
 }
 
 /// Whether the code can read the local `name` after `node`.
-pub(super) fn is_read_after(
-    syntax: &Syntax<'_>,
+pub(super) fn is_read_after<'t>(
+    syntax: &Syntax<'t>,
     name: &str,
-    node: Node<'_>,
-    function: Node<'_>,
+    node: Node<'t>,
+    function: Node<'t>,
 ) -> bool {
     let mut after = HashSet::new();
     let mut left = vec![function];

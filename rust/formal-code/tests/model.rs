@@ -7331,3 +7331,37 @@ fn two_variables_of_one_name_keep_their_own_references() {
         assert!(renewed(&model, "v") > 1, "{model}");
     }
 }
+
+#[test]
+fn a_receiver_with_a_type_is_the_value_in_it() {
+    let head = "use std::{pin::Pin, rc::Rc, sync::Arc};\nstruct A { n: u8 }\n";
+    for (receiver, body) in [
+        ("self: Box<Self>", "self.n"),
+        ("self: Rc<Self>", "self.n"),
+        ("self: Arc<Self>", "self.n"),
+        ("self: &std::sync::Arc<Self>", "self.n"),
+        ("self: &Self", "self.n"),
+        ("self: Self", "self.n"),
+    ] {
+        let source = format!("{head}impl A {{ fn f({receiver}) -> u8 {{ {body} }} }}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("return self.n"), "{source}\n{model}");
+    }
+    for (receiver, body) in [
+        ("self: &mut Self", "self.n = 3;"),
+        ("mut self: Pin<&mut Self>", "self.n = 3;"),
+        (
+            "self: Pin<&mut Self>",
+            "let t = Pin::get_mut(self); t.n = 3;",
+        ),
+    ] {
+        let source = format!("{head}impl A {{ fn f({receiver}) {{ {body} }} }}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("with n := 3"), "{source}\n{model}");
+    }
+    let own =
+        "struct Arc<T>(T);\nstruct A { n: u8 }\nimpl A { fn f(self: Arc<Self>) -> u8 { self.n } }";
+    assert!(strict(own).is_err());
+    let copies = "struct A { n: u8 }\nimpl Clone for A { fn clone(&self) -> A { A { n: 9 } } }\nimpl A { fn f(self: std::sync::Arc<Self>) -> u8 { let t = self.clone(); t.n } }";
+    assert!(strict(copies).is_err());
+}

@@ -20,6 +20,7 @@ use super::{
     erased::INNER,
     language::Language,
     modules::{
+        Found,
         Module,
         Modules,
     },
@@ -86,6 +87,7 @@ pub(super) struct Syntax<'t> {
     names: Names<'t>,
     pub(super) binders: Vec<Binder<'t>>,
     pub(super) modules: Modules,
+    pub(super) found: Found<'t>,
 }
 
 fn inner_attributes(root: Node<'_>) -> Vec<Node<'_>> {
@@ -185,6 +187,7 @@ impl<'t> Syntax<'t> {
             names: HashMap::new(),
             binders: Vec::new(),
             modules: Modules::default(),
+            found: Found::default(),
         };
         let mut names = HashMap::new();
         syntax.index(syntax.root, &mut names);

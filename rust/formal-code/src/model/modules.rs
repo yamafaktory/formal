@@ -1,6 +1,9 @@
 //! What a name refers to, in a language where each file is a module and imports its names.
 
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+};
 
 use tree_sitter::Node;
 
@@ -31,7 +34,7 @@ fn plain(module: &Module) -> Module {
     held.cloned().collect()
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct Import {
     pub(super) path: Vec<String>,
     pub(super) name: String,
@@ -41,6 +44,18 @@ pub(super) struct Import {
 pub(super) struct Modules {
     pub(super) files: Vec<Module>,
     imports: HashMap<Module, Vec<Import>>,
+}
+
+type Asked = (Module, Vec<String>, Option<Import>, usize);
+type Case = (String, String);
+
+/// What the names that formal looks up refer to. A chain of `use a::*` reaches one module on many
+/// paths, so each answer is kept.
+#[derive(Default)]
+pub(super) struct Found<'t> {
+    homes: RefCell<HashMap<usize, Module>>,
+    items: RefCell<HashMap<(String, Asked), Vec<Node<'t>>>>,
+    cases: RefCell<HashMap<(Module, String, usize), Vec<Case>>>,
 }
 
 pub(super) fn imports(text: &str) -> Vec<Import> {
@@ -88,6 +103,16 @@ impl<'t> Syntax<'t> {
     }
 
     pub(super) fn module_of(&self, node: Node<'t>) -> Module {
+        if let Some(known) = self.found.homes.borrow().get(&node.id()) {
+            return known.clone();
+        }
+        let module = self.home(node);
+        let mut homes = self.found.homes.borrow_mut();
+        homes.insert(node.id(), module.clone());
+        module
+    }
+
+    fn home(&self, node: Node<'t>) -> Module {
         let mut inner = Vec::new();
         let mut below = node;
         let mut item = node;
@@ -169,6 +194,7 @@ impl<'t> Syntax<'t> {
 
     pub(super) fn read_imports(&mut self, files: Vec<Module>) {
         self.modules.files = files;
+        self.found = Found::default();
         let mut uses = Vec::new();
         self.uses(self.root, &mut uses);
         for node in uses {
@@ -196,6 +222,7 @@ impl<'t> Syntax<'t> {
             (module.clone(), held.collect())
         });
         self.modules.imports = longer.collect();
+        self.found = Found::default();
     }
 
     /// The path in the standard library that `path` reaches through the names that these files
@@ -406,6 +433,25 @@ impl<'t> Syntax<'t> {
         skip: Option<&Import>,
         steps: usize,
     ) -> Vec<Node<'t>> {
+        let asked = (from.clone(), path.to_vec(), skip.cloned(), steps);
+        let asked = (kinds.join(" "), asked);
+        if let Some(known) = self.found.items.borrow().get(&asked) {
+            return known.clone();
+        }
+        let found = self.reach(kinds, from, path, skip, steps);
+        let mut items = self.found.items.borrow_mut();
+        items.insert(asked, found.clone());
+        found
+    }
+
+    fn reach(
+        &self,
+        kinds: &[&str],
+        from: &Module,
+        path: &[String],
+        skip: Option<&Import>,
+        steps: usize,
+    ) -> Vec<Node<'t>> {
         let Some((name, above)) = path.split_last() else {
             return Vec::new();
         };
@@ -447,10 +493,7 @@ impl<'t> Syntax<'t> {
             return self.case_through(from, above, name);
         }
         loop {
-            let mut found = Vec::new();
-            self.cases_in(&from, name, STEPS, &mut found);
-            found.sort();
-            found.dedup();
+            let found = self.cases_in(&from, name, STEPS);
             if let [only] = found.as_slice() {
                 let kinds = ["choice"];
                 let same = only.0.contains("::")
@@ -473,10 +516,7 @@ impl<'t> Syntax<'t> {
     ) -> Option<(String, String)> {
         loop {
             if let Some(module) = self.module(&from, above, None, STEPS) {
-                let mut found = Vec::new();
-                self.cases_in(&module, name, STEPS, &mut found);
-                found.sort();
-                found.dedup();
+                let mut found = self.cases_in(&module, name, STEPS);
                 return found.pop().filter(|_| found.is_empty());
             }
             let inside = from.last().is_some_and(|last| last.starts_with(BODY));
@@ -487,13 +527,21 @@ impl<'t> Syntax<'t> {
         }
     }
 
-    fn cases_in(
-        &self,
-        module: &Module,
-        name: &str,
-        steps: usize,
-        found: &mut Vec<(String, String)>,
-    ) {
+    fn cases_in(&self, module: &Module, name: &str, steps: usize) -> Vec<Case> {
+        let asked = (module.clone(), name.to_string(), steps);
+        if let Some(known) = self.found.cases.borrow().get(&asked) {
+            return known.clone();
+        }
+        let mut found = Vec::new();
+        self.gather_cases(module, name, steps, &mut found);
+        found.sort();
+        found.dedup();
+        let mut cases = self.found.cases.borrow_mut();
+        cases.insert(asked, found.clone());
+        found
+    }
+
+    fn gather_cases(&self, module: &Module, name: &str, steps: usize, found: &mut Vec<Case>) {
         for import in self.modules.imports.get(module).into_iter().flatten() {
             let Some((last, above)) = import.path.split_last() else {
                 continue;
@@ -530,7 +578,7 @@ impl<'t> Syntax<'t> {
             if let Some(steps) = steps.checked_sub(1)
                 && let Some(inner) = self.module(module, above, Some(import), steps)
             {
-                self.cases_in(&inner, wanted, steps, found);
+                found.extend(self.cases_in(&inner, wanted, steps));
             }
         }
     }
