@@ -7,6 +7,7 @@ use super::{
         escaped,
         typed,
     },
+    outside::WITH,
     syntax::Form,
     translate::{
         Outcome,
@@ -21,6 +22,11 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let ty = form.part("type").ok_or_else(|| self.unknown(node))?;
         let entries: Vec<Node<'t>> = form.all("entry").collect();
+        if form.part("base").is_none()
+            && let Some(outside) = self.outside_owner(node, ty)?
+        {
+            return self.made_outside(node, self.syntax.text(ty), outside, &entries);
+        }
         let (name, variant) = self.cased(node, ty)?;
         let (name, variant) = (name.as_str(), variant.as_deref());
         if let Some(base) = form.part("base") {
@@ -64,6 +70,60 @@ impl<'t> Translator<'_, 't> {
         Ok(names.into_iter().zip(self.values(&parts)?).collect())
     }
 
+    /// The type of the literal that `ty` names, when no file here declares it. The last word of a path
+    /// is a variant when the one before names a type too.
+    fn outside_owner(&mut self, node: Node<'t>, ty: Node<'t>) -> Outcome<Option<Type>> {
+        let name = self.syntax.text(ty);
+        let plain = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | ':');
+        let own = name.split("::").any(|word| word == "Self");
+        if !self.reach.open || own || !name.chars().all(plain) {
+            return Ok(None);
+        }
+        let upper = |word: &str| word.starts_with(char::is_uppercase);
+        let above = ty.child_by_field_name("path");
+        let above = above.filter(|above| {
+            let above = self.syntax.text(*above);
+            upper(above.rsplit("::").next().unwrap_or(above))
+        });
+        let owner = above.unwrap_or(ty);
+        let generic = self.generics.iter().any(|(held, _)| *held == name);
+        if generic
+            || self.lone_case(node, name)?.is_some()
+            || self.declares(name)
+            || self.declares(self.syntax.text(owner))
+        {
+            return Ok(None);
+        }
+        let found = self.ty(owner)?;
+        Ok(matches!(self.types.head(&found), Type::Outside(_)).then_some(found))
+    }
+
+    /// A value of a type whose fields no file here tells. Only the value is unknown then, and each
+    /// field goes into it. A field that can hold a reference to change through gives a refusal.
+    fn made_outside(
+        &mut self,
+        node: Node<'t>,
+        name: &str,
+        ty: Type,
+        entries: &[Node<'t>],
+    ) -> Outcome<Value> {
+        let lends = |entry: &Node<'t>| {
+            let text = self.syntax.text(*entry);
+            let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+            words.any(|word| word == "mut" || self.frame.lent.contains(&word))
+        };
+        if !self.reach.open || entries.iter().any(lends) {
+            return Err(self.unknown(node));
+        }
+        self.hands_over(node, &ty)?;
+        self.owns(node, &ty);
+        let (names, values): (Vec<_>, Vec<_>) = self.entries(entries)?.into_iter().unzip();
+        let names: Option<Vec<String>> = names.into_iter().collect();
+        let names = names.ok_or_else(|| self.unknown(node))?;
+        let whole = format!("{name}{WITH}the fields {}", names.join(", "));
+        self.asked(node, whole, &values, Some(ty), false)
+    }
+
     pub(super) fn build(
         &mut self,
         node: Node<'t>,
@@ -84,6 +144,9 @@ impl<'t> Translator<'_, 't> {
             self.new.push(node.id());
             let text = format!("[{}]", texts.join(", "));
             return Ok(Value { text, ty });
+        }
+        if matches!(self.types.head(&ty), Type::Outside(_)) {
+            return self.made_outside(node, name, ty, entries);
         }
         let Type::Shape(shape) = self.types.head(&ty) else {
             return Err(self.unknown(node));

@@ -4417,3 +4417,30 @@ fn a_function_can_import_the_variants_of_its_own_enum() {
         assert!(!model.contains("Option Int := none"), "{model}");
     }
 }
+
+#[test]
+fn a_literal_of_an_outside_type_translates_the_value_of_each_field() {
+    for (source, held) in [
+        (
+            "fn f(n: u8, s: &[u8]) -> other::Entry { other::Entry { at: n / 2, size: s.len() } }",
+            "Int.tdiv n 2",
+        ),
+        (
+            "fn f(n: u8) -> other::Cursor { let low = 3; other::Cursor::Margins { low, top: n + low } }",
+            "n + low",
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{model}");
+        assert!(model.contains("with the fields"), "{model}");
+        assert!(!model.contains("the code at"), "{model}");
+    }
+    for source in [
+        "fn f(b: &mut Vec<u8>) -> usize { let e = other::Entry { at: b, n: 3 }; e.go(); b.len() }",
+        "fn f(n: u8) -> usize { let mut b = vec![n]; let e = other::Entry { at: &mut b, n: 3 }; e.go(); b.len() }",
+    ] {
+        if let Ok(model) = open(source, "f") {
+            assert!(model.contains("b := "), "{source}\n{model}");
+        }
+    }
+}
