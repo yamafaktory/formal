@@ -54,7 +54,28 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
     }
     let held: HashSet<&str> = words(source).collect();
     let mut own = HashSet::new();
-    redefined(tree.root_node(), source, &language.standard, &mut own);
+    let mut renamed = Vec::new();
+    redefined(
+        tree.root_node(),
+        source,
+        &language.standard,
+        &mut own,
+        &mut renamed,
+    );
+    if own.contains(EACH) {
+        return Vec::new();
+    }
+    let mut known = 0;
+    while known != own.len() {
+        known = own.len();
+        let hides = |from: &str| own.contains(ANY) || own.contains(from);
+        let more: Vec<&str> = renamed
+            .iter()
+            .filter(|(from, _)| hides(from))
+            .map(|(_, name)| *name)
+            .collect();
+        own.extend(more);
+    }
     let macros = language.macros.iter();
     macros
         .map(|(name, call)| (name.as_str(), call.as_str()))
@@ -165,11 +186,20 @@ fn chosen(text: &str) -> Option<String> {
     None
 }
 
+/// Stands for all the names that a crate outside the files can bring through `use other::*`.
+const ANY: &str = "*";
+
+/// Stands for all the macros of a crate that `macro_use` brings, which hide those of the language.
+const EACH: &str = "#";
+
+/// The names of the macros that the files define or import. `renamed` gets each name that the crate
+/// imports from itself, with the name it has there.
 fn redefined<'s>(
     node: Node<'_>,
     source: &'s str,
     standard: &[String],
     found: &mut HashSet<&'s str>,
+    renamed: &mut Vec<(&'s str, &'s str)>,
 ) {
     let mut cursor = node.walk();
     match node.kind() {
@@ -180,21 +210,47 @@ fn redefined<'s>(
                     .flat_map(|name| words(&source[name.byte_range()])),
             );
         }
+        "extern_crate_declaration" => {
+            let name = node.child_by_field_name("name");
+            let name = name.map_or("", |name| &source[name.byte_range()]);
+            if !standard.iter().any(|held| held == name) {
+                let above = std::iter::successors(node.prev_sibling(), Node::prev_sibling);
+                let above = above.take_while(|above| above.kind() == "attribute_item");
+                for attribute in above.map(|above| &source[above.byte_range()]) {
+                    let names = attribute.split_once("macro_use").map(|(_, names)| names);
+                    match names.and_then(|names| names.split_once('(')) {
+                        Some((_, names)) => found.extend(words(names)),
+                        None => found.extend(names.map(|_| EACH)),
+                    }
+                }
+            }
+        }
         "use_declaration" => {
             let path = node.child_by_field_name("argument");
             let path = path.map_or("", |path| &source[path.byte_range()]);
             let own = ["crate", "self", "super"];
             let home = path.split("::").next().unwrap_or_default().trim();
-            let renames = own.contains(&home) || is_standard(path, source, standard);
-            let given = imports(path).into_iter().filter(|import| {
-                !renames || import.path.last().is_none_or(|last| *last != import.name)
-            });
-            let given: HashSet<String> = given.map(|import| import.name).collect();
-            found.extend(words(path).filter(|word| given.contains(*word)));
+            let library = is_standard(path, source, standard);
+            let word = |wanted: &str| {
+                let all = wanted == ANY;
+                let found = words(path).find(|word| *word == wanted);
+                if all { Some(ANY) } else { found }
+            };
+            for import in imports(path) {
+                let from = import.path.last().and_then(|last| word(last));
+                let (Some(from), Some(name)) = (from, word(&import.name)) else {
+                    continue;
+                };
+                if own.contains(&home) {
+                    renamed.push((from, name));
+                } else if !library || from != name {
+                    found.insert(name);
+                }
+            }
         }
         _ => {
             for child in node.named_children(&mut cursor) {
-                redefined(child, source, standard, found);
+                redefined(child, source, standard, found, renamed);
             }
         }
     }

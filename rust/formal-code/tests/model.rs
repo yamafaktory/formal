@@ -5,6 +5,11 @@ use std::{
     env,
     fs,
     path::Path,
+    sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    },
+    thread,
 };
 
 use formal_code::model::{
@@ -384,12 +389,14 @@ fn each_recorded_model_is_what_formal_writes() {
     let cases = fs::read_to_string(root.join("cases.toml")).expect("the cases");
     let cases: Cases = toml::from_str(&cases).expect("a list of cases");
     let mut names = HashSet::new();
-    for Case { file, function } in cases.case {
-        let alone = !file.ends_with("code.rs") || names.insert(function.clone());
+    for Case { file, function } in &cases.case {
+        let alone = !file.ends_with("code.rs") || names.insert(function);
         assert!(alone, "two Rust samples are named {function}");
-        let source = fs::read_to_string(root.join(&file)).expect("the code");
+    }
+    let holds = |Case { file, function }: &Case| {
+        let source = fs::read_to_string(root.join(file)).expect("the code");
         let (folder, code) = file.split_once('/').expect("a folder");
-        let text = model(code, &source, &function, None).expect("a model");
+        let text = model(code, &source, function, None).expect("a model");
         let name = format!(
             "{}_{}.lean",
             code.trim_start_matches("code."),
@@ -401,7 +408,17 @@ fn each_recorded_model_is_what_formal_writes() {
         }
         let held = fs::read_to_string(&recorded).unwrap_or_default();
         assert_eq!(held, text, "{file} {function}");
-    }
+    };
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, |count| count.get().min(8)) {
+            scope.spawn(|| {
+                while let Some(case) = cases.case.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    holds(case);
+                }
+            });
+        }
+    });
 }
 
 #[test]
@@ -5881,6 +5898,11 @@ fn an_import_hides_a_macro_only_when_it_brings_its_name() {
         "use crate::vec::Item; mod vec { pub struct Item; }",
         "use crate::vec; mod vec { pub struct Item; }",
         "use other::{format::A, vec::{self as list, B}};",
+        "use crate::m::make as vec; mod m { pub fn make() {} }",
+        "use crate::m::make as vec; mod m { pub fn make() {} } use std::fmt::*;",
+        "#[macro_use] extern crate std;",
+        "#[macro_use(log)] extern crate other;",
+        "extern crate other;",
     ] {
         let source = format!("{head} {body}");
         strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
@@ -5890,6 +5912,11 @@ fn an_import_hides_a_macro_only_when_it_brings_its_name() {
         "use other::{a, b::vec};",
         "use other::a as vec;",
         "use crate::a as vec; pub use other::a;",
+        "use crate::m::vec; mod m { pub use other::*; }",
+        "use crate::m::a as vec; mod m { pub use other::*; }",
+        "use crate::m::b as vec; mod m { pub use super::a as b; } pub use other::a;",
+        "#[macro_use] extern crate other;",
+        "#[macro_use(vec)] extern crate other;",
         "use crate::vec; mod m { pub use other::vec; }",
     ] {
         let source = format!("{head} {body}");
