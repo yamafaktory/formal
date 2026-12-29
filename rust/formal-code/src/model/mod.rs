@@ -9,6 +9,7 @@ use std::{
 };
 
 mod aims;
+mod apart;
 mod asked;
 mod bits;
 mod blanks;

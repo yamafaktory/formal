@@ -1369,10 +1369,6 @@ fn a_name_means_what_the_nearest_function_declares() {
     let outer = "fn g(n: i64) -> i64 { n + 100 }\n";
     for (source, why) in [
         (
-            "fn f(n: i64) -> i64 { if n > 1 { fn g(n: i64) -> i64 { n } return g(n); } g(n) }",
-            "inner block",
-        ),
-        (
             "fn f(n: i64) -> i64 { if n > 1 { use other::g; return g(n); } g(n) }",
             "inner block",
         ),
@@ -4466,15 +4462,12 @@ fn a_constant_of_an_inner_block_counts_when_only_that_block_names_it() {
     ] {
         strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
     }
-    for source in [
-        "const H: u8 = 9;\nfn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } H }",
-        "use other::*;\nfn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } H }",
-        "fn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } else { const H: u8 = 4; return H; } }",
-        "fn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; if n > 8 { const H: u8 = 5; return H; } return H; } n }",
-    ] {
-        let why = strict(source).expect_err(source);
-        assert!(why.to_string().contains("inner block"), "{source}\n{why}");
-    }
+    let source = "use other::*;\nfn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } H }";
+    let why = strict(source).expect_err(source);
+    assert!(
+        why.to_string().contains("what `H` holds"),
+        "{source}\n{why}"
+    );
 }
 
 #[test]
@@ -4792,4 +4785,46 @@ fn a_function_handed_on_under_the_same_name_ends() {
     let thread = std::thread::Builder::new().stack_size(1 << 24);
     let done = thread.spawn(move || open(source, "f").map(|model| model.contains("def f (")));
     assert_eq!(done.expect("a thread").join().expect("an end"), Ok(true));
+}
+
+#[test]
+fn a_name_that_two_blocks_declare_means_the_nearest_one() {
+    for (source, answers) in [
+        (
+            "fn g(n: i64) -> i64 { n + 100 }\nfn f(n: i64) -> i64 { if n > 1 { fn g(n: i64) -> i64 { n } return g(n); } g(n) }",
+            vec!["← g_0_33 (n)", "← g (n)"],
+        ),
+        (
+            "const H: u8 = 9;\nfn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } H }",
+            vec!["return 3", "return 9"],
+        ),
+        (
+            "fn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; return H; } else { const H: u8 = 4; return H; } }",
+            vec!["return 3", "return 4"],
+        ),
+        (
+            "fn f(n: u8) -> u8 { if n > 7 { const H: u8 = 3; if n > 8 { const H: u8 = 5; return H; } return H; } n }",
+            vec!["return 5", "return 3", "return n"],
+        ),
+        (
+            "fn f(n: u8) -> u8 { if n > 3 { type T = u16; let k: T = 300; return (k / 100) as u8; } else { type T = u8; let k: T = 9; return k; } }",
+            vec!["300", "9"],
+        ),
+        (
+            "pub enum K { A, B(u8) }\nfn f(k: K) -> u8 { if true { use K::*; match k { A => 1, B(n) => n } } else { 0 } }",
+            vec!["1", "0"],
+        ),
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let (_, mut body) = model.split_once("\ndef f (").expect("a model");
+        for answer in answers {
+            let at = body
+                .find(answer)
+                .unwrap_or_else(|| panic!("{answer}\n{model}"));
+            body = &body[at + answer.len()..];
+        }
+    }
+    let source = "fn f(n: u8) -> u8 { fn low(n: u8) -> u8 { n } if n > 7 { fn low(n: u8) -> u8 { n / 2 } let low = 3; return low; } low(n) }";
+    let why = strict(source).expect_err(source);
+    assert!(why.to_string().contains("inner block"), "{source}\n{why}");
 }

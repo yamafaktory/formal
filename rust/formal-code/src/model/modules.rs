@@ -119,13 +119,36 @@ impl<'t> Syntax<'t> {
     /// Whether only the block that declares `item` names it in `function`. Then the declaration means
     /// the same at the top of the function.
     fn is_alone(&self, item: Node<'t>, function: Node<'t>) -> bool {
-        let form = self.form(item);
-        let form = form.filter(|form| matches!(form.kind, "constant" | "function"));
-        let name = form.and_then(|form| form.part("name"));
-        let (Some(name), Some(block)) = (name, item.parent()) else {
+        const KINDS: [&str; 5] = ["alias", "choice", "constant", "function", "record"];
+        let Some((form, block)) = self.form(item).zip(item.parent()) else {
             return false;
         };
-        let name = self.text(name);
+        let names: Vec<String> = match (form.kind, form.part("name"), form.part("path")) {
+            ("uses", _, Some(path)) => {
+                let mut names = Vec::new();
+                for import in imports(self.text(path)) {
+                    if import.name != "*" {
+                        names.push(import.name);
+                        continue;
+                    }
+                    let owner = import.path.iter().rev().find(|word| *word != "*");
+                    let owner = owner.map_or_else(Vec::new, |owner| self.named("choice", owner));
+                    let [owner] = owner.as_slice() else {
+                        return false;
+                    };
+                    let cases = owner
+                        .child_by_field_name("body")
+                        .map_or_else(Vec::new, Self::children);
+                    let cases = cases
+                        .into_iter()
+                        .filter_map(|case| case.child_by_field_name("name"));
+                    names.extend(cases.map(|case| self.text(case).to_string()));
+                }
+                names
+            }
+            (kind, Some(name), _) if KINDS.contains(&kind) => vec![self.text(name).to_string()],
+            _ => return false,
+        };
         let text = self.text(function);
         let start = function.start_byte();
         let around = [
@@ -135,10 +158,13 @@ impl<'t> Syntax<'t> {
         let mut around = around
             .into_iter()
             .flat_map(|text| text.split(|letter: char| !letter.is_alphanumeric() && letter != '_'));
-        let again = self.named("constant", name).into_iter();
-        let mut again = again.chain(self.named("function", name));
-        !around.any(|word| word == name)
-            && !again.any(|held| held != item && block.byte_range().contains(&held.start_byte()))
+        let again = names.iter().flat_map(|name| {
+            let kinds = KINDS.iter();
+            kinds.flat_map(|kind| self.named(kind, name))
+        });
+        let mut again = again.filter(|held| *held != item);
+        !around.any(|word| names.iter().any(|name| name == word))
+            && !again.any(|held| block.byte_range().contains(&held.start_byte()))
     }
 
     pub(super) fn read_imports(&mut self, files: Vec<Module>) {
