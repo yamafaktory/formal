@@ -4479,3 +4479,33 @@ fn a_constant_of_a_type_is_a_pattern() {
         assert!(model.contains(held), "{model}");
     }
 }
+
+#[test]
+fn a_borrowed_or_owned_value_is_the_value_itself() {
+    let types = "use std::borrow::Cow;\nenum E { Custom(Cow<'static, str>), Other(u8) }\n";
+    for function in [
+        "fn f(n: u8) -> E { if n > 3 { return E::Custom(\"no\".into()); } E::Other(n) }",
+        "fn f(n: u8) -> E { E::Custom(Cow::Borrowed(\"no\")) }",
+        "fn f<'a>(s: &'a str) -> Cow<'a, str> { if s.is_empty() { Cow::Owned(String::from(\"no\")) } else { Cow::Borrowed(s) } }",
+        "fn f(s: Cow<'_, str>) -> usize { s.len() }",
+        "fn f(s: Cow<str>) -> String { s.into_owned() }",
+        "fn f(s: Cow<'_, [u8]>) -> Vec<u8> { s.into_owned() }",
+        "fn f<'a>(b: &'a [u8]) -> Cow<'a, [u8]> { Cow::Borrowed(&b[1..]) }",
+    ] {
+        let source = format!("{types}{function}");
+        strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+    }
+    for function in [
+        "fn f(s: Cow<'_, str>) -> u8 { match s { Cow::Borrowed(_) => 1, Cow::Owned(_) => 2 } }",
+        "fn f(s: Cow<'_, str>) -> bool { matches!(s, Cow::Borrowed(_)) }",
+        "fn f(s: &Cow<'_, str>) -> bool { s.is_borrowed() }",
+    ] {
+        let source = format!("{types}{function}");
+        if let Ok(model) = strict(&source) {
+            panic!("{function}\n{model}");
+        }
+    }
+    let own = "struct Cow<T> { n: T, k: u8 }\nfn f(c: Cow<u8>) -> u8 { c.k }";
+    let why = strict(own).expect_err("a type of its own");
+    assert!(why.to_string().contains("meaning of its own"), "{why}");
+}

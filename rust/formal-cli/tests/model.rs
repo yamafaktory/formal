@@ -1400,6 +1400,8 @@ fn ranked_run(function: &str, x: &Value) -> Option<Run> {
         "wrapped_level" => ranked::wrapped_level,
         "hidden_none" => ranked::hidden_none,
         "same_number" => ranked::same_number,
+        "graded" => ranked::graded,
+        "stepped" => ranked::stepped,
         _ => return None,
     };
     let n = fitted(x);

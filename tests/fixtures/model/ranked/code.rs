@@ -56,3 +56,39 @@ pub fn same_number(n: u8) -> u16 {
     let held = &act;
     u16::from(n == Act::Wait as u8) + *held as u16
 }
+
+struct Grade;
+
+impl Grade {
+    const LOW: u8 = 3;
+    const TOP: u8 = Self::LOW * 7;
+}
+
+pub fn graded(n: u8) -> u16 {
+    match n {
+        Grade::LOW => 1,
+        Grade::TOP => 2,
+        _ if n > Grade::TOP => 3,
+        _ => 4,
+    }
+}
+
+pub fn stepped(n: u8) -> u16 {
+    enum Step {
+        Even(u8),
+        Odd,
+    }
+    use Step::*;
+    let mut step = if n % 2 == 0 { Even(n) } else { Odd };
+    let mut sum = 0u16;
+    while sum < 40 {
+        const ADD: u16 = 9;
+        sum += ADD;
+        step = match step {
+            Even(k) if k > 6 => Even(k - 5),
+            Even(_) => return sum,
+            Odd => Even(20),
+        };
+    }
+    sum + 1
+}

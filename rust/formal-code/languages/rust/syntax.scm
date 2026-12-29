@@ -69,7 +69,7 @@
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @set_type.item . ">" @_seen)) @set_type (#match? @_name "^((::)?((std|core|alloc)::)?collections::)?HashSet$"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#match? @_name "^((::)?((std|core|alloc)::)?collections::)?BTreeMap$") (#set! order "kept"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @map_type.item . "," . (_) @map_type.value . ">" @_seen)) @map_type (#match? @_name "^((::)?((std|core|alloc)::)?collections::)?HashMap$"))
-((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @boxed.item . ">" @_seen)) @boxed (#match? @_name "^((::)?(std|core|alloc)::(boxed|rc|sync)::)?(Box|Rc|Arc)$"))
+((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @boxed.item . ">" @_seen)) @boxed (#match? @_name "^((::)?(std|core|alloc)::(boxed|rc|sync|borrow)::)?(Box|Rc|Arc|Cow)$"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @result_type.item . "," . (_) @result_type.error . ">" @_seen)) @result_type (#eq? @_name "Result"))
 ((generic_type type: (_) @_name type_arguments: (type_arguments "<" @_seen . (_) @option_type.item . ">" @_seen)) @option_type (#eq? @_name "Option"))
 
