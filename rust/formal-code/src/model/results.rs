@@ -70,6 +70,13 @@ impl<'t> Translator<'_, 't> {
             text: format!("(Option.getD {held} default)"),
             ty: item,
         };
+        if self
+            .syntax
+            .form(inner)
+            .is_some_and(|form| form.kind == "rest")
+        {
+            return Ok(Some(test));
+        }
         Ok(Some(match self.pattern(inner, &value, found)? {
             Some(inner) => format!("({test} && {inner})"),
             None => test,

@@ -4,7 +4,10 @@ use tree_sitter::Node;
 
 use super::{
     lean::Table,
-    syntax::Form,
+    syntax::{
+        Form,
+        Syntax,
+    },
     translate::{
         Outcome,
         Translator,
@@ -124,6 +127,83 @@ impl<'t> Translator<'_, 't> {
             }
             found
         })
+    }
+
+    fn negated(&mut self, node: Node<'t>, form: &Form<'t>, value: &Value) -> Outcome<Value> {
+        if let Some(value) = self.own_sign(node, form.kind, value)? {
+            return Ok(value);
+        }
+        if self.reach.open && matches!(self.types.head(&value.ty), Type::Open(_)) {
+            if !self.is_truth(node) {
+                let owner = self.outer_owner(node, value)?;
+                let owner = owner.ok_or_else(|| self.unknown(node))?;
+                return self.asked(
+                    node,
+                    format!("{owner}::not"),
+                    std::slice::from_ref(value),
+                    None,
+                    true,
+                );
+            }
+            self.types.unify(&value.ty, &Type::Bool);
+        }
+        if self.language.setting("flip") == Some(form.kind)
+            && self.types.head(&value.ty) != Type::Bool
+        {
+            return self.flip(node, value);
+        }
+        self.same(node, &value.ty, &Type::Bool)?;
+        Ok(Value {
+            text: format!("(!{})", value.text),
+            ty: Type::Bool,
+        })
+    }
+
+    /// Whether the code around `node` takes only a truth there.
+    fn is_truth(&self, node: Node<'t>) -> bool {
+        const TESTS: [&str; 7] = [
+            "all",
+            "any",
+            "filter",
+            "is_some_and",
+            "map_or",
+            "position",
+            "retain",
+        ];
+        let Some(above) = node.parent() else {
+            return false;
+        };
+        let part = |name: &str| above.child_by_field_name(name);
+        match above.kind() {
+            "parenthesized_expression" => self.is_truth(above),
+            "binary_expression" => {
+                let mark = part("operator").map(|mark| self.syntax.text(mark));
+                matches!(mark, Some("&&" | "||"))
+            }
+            "if_expression" | "while_expression" => part("condition") == Some(node),
+            "let_chain" | "match_pattern" => true,
+            "unary_expression" => self.syntax.text(above).starts_with('!') && self.is_truth(above),
+            "let_declaration" => part("type").is_some_and(|ty| self.syntax.text(ty) == "bool"),
+            "return_expression" => self.types.head(&self.frame.result) == Type::Bool,
+            "closure_expression" => {
+                let call = above.parent().and_then(|given| given.parent());
+                let method = call.and_then(|call| call.child_by_field_name("function"));
+                let name = method.and_then(|method| method.child_by_field_name("field"));
+                name.is_some_and(|name| TESTS.contains(&self.syntax.text(name)))
+            }
+            "block" => {
+                let last = Syntax::children(above).last() == Some(&node);
+                let function = above.parent().map(|held| held.kind());
+                last && match function {
+                    Some("function_item") => self.types.head(&self.frame.result) == Type::Bool,
+                    Some("closure_expression") => above.parent().is_some_and(|held| {
+                        held.child_by_field_name("body") == Some(above) && self.is_truth(above)
+                    }),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     /// The answer of an operator. An operator that the code does not hold takes the sides that
@@ -340,19 +420,7 @@ impl<'t> Translator<'_, 't> {
             }
             "not" => {
                 let value = self.value(part("value")?)?;
-                if let Some(value) = self.own_sign(node, form.kind, &value)? {
-                    return Ok(value);
-                }
-                if self.language.setting("flip") == Some(form.kind)
-                    && self.types.head(&value.ty) != Type::Bool
-                {
-                    return self.flip(node, &value);
-                }
-                self.same(node, &value.ty, &Type::Bool)?;
-                Ok(Value {
-                    text: format!("(!{})", value.text),
-                    ty: Type::Bool,
-                })
+                self.negated(node, form, &value)
             }
             "binary" => {
                 let (left, right) = (part("left")?, part("right")?);

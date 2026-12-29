@@ -236,8 +236,139 @@ const PASSED: [&str; 7] = [
     "ToString::to_string",
 ];
 
+/// The methods whose one function takes one value.
+const TAKERS: [&str; 11] = [
+    "and_then",
+    "any",
+    "all",
+    "filter_map",
+    "find_map",
+    "flat_map",
+    "for_each",
+    "is_some_and",
+    "map",
+    "map_err",
+    "map_while",
+];
+
+/// Whether `node` is the path of a function that the file does not declare, given to a method that
+/// calls it with one value.
+fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
+    if node.kind() != "scoped_identifier" {
+        return false;
+    }
+    let path = &source[node.byte_range()];
+    let mut words = path.rsplit("::");
+    let (Some(name), Some(owner)) = (words.next(), words.next()) else {
+        return false;
+    };
+    let owner = owner.trim();
+    let method = node
+        .parent()
+        .filter(|given| given.kind() == "arguments" && given.named_child_count() == 1);
+    let method = method.and_then(|given| given.parent()?.child_by_field_name("function"));
+    let method = method.and_then(|function| function.child_by_field_name("field"));
+    let taken = method.is_some_and(|method| TAKERS.contains(&&source[method.byte_range()]));
+    let letter = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let known = ["struct", "enum", "union", "trait", "mod", "type"]
+        .iter()
+        .any(|kind| {
+            let declared = format!("{kind} {owner}");
+            source
+                .match_indices(&declared)
+                .any(|(at, _)| !source[at + declared.len()..].starts_with(letter))
+        });
+    taken
+        && !known
+        && !PASSED.contains(&path)
+        && name.starts_with(|letter: char| letter.is_lowercase())
+        && owner.starts_with(char::is_uppercase)
+        && !["Self", "Some", "String", "Vec"].contains(&owner)
+        && path
+            .chars()
+            .all(|letter| letter.is_alphanumeric() || "_:".contains(letter))
+}
+
+/// The names that the pattern `node` makes mutable, with the place of the word that does it. There
+/// are none when the pattern also borrows.
+fn mixed<'s>(node: Node<'_>, source: &'s str, found: &mut Vec<(usize, usize, &'s str)>) -> bool {
+    if matches!(node.kind(), "ref_pattern" | "macro_invocation") {
+        return false;
+    }
+    if node.kind() == "mut_pattern" {
+        let (Some(word), Some(name)) = (node.child(0), node.named_child(1)) else {
+            return false;
+        };
+        found.push((
+            word.start_byte(),
+            name.start_byte(),
+            &source[name.byte_range()],
+        ));
+        return name.kind() == "identifier" && !source[node.byte_range()].contains('\n');
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .all(|child| mixed(child, source, found))
+}
+
+/// A branch whose pattern makes a name mutable, written with a copy that the branch changes.
+fn unmixed(node: Node<'_>, source: &str) -> Option<String> {
+    let part = |name: &str| node.child_by_field_name(name);
+    let (pattern, body) = match node.kind() {
+        "match_arm" => {
+            let whole = part("pattern")?;
+            let guard = whole.child_by_field_name("condition");
+            let pattern = whole.named_child(0).filter(|held| Some(*held) != guard)?;
+            (pattern, part("value")?)
+        }
+        "if_expression" | "while_expression" => {
+            let held = part("condition").filter(|held| held.kind() == "let_condition")?;
+            let body = part("consequence").or(part("body"))?;
+            (held.child_by_field_name("pattern")?, body)
+        }
+        "closure_expression" => (part("parameters")?, part("body")?),
+        "for_expression" => (part("pattern")?, part("body")?),
+        "let_declaration" => {
+            part("alternative")?;
+            (part("pattern")?, node)
+        }
+        _ => return None,
+    };
+    let mut names = Vec::new();
+    if !mixed(pattern, source, &mut names) || names.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    let mut at = node.start_byte();
+    let mut seen: Vec<&str> = Vec::new();
+    for (start, end, name) in names {
+        text += &source[at..start];
+        at = end;
+        if !seen.contains(&name) {
+            seen.push(name);
+        }
+    }
+    let copies = seen.iter().map(|name| format!(" let mut {name} = {name};"));
+    let copies: String = copies.collect();
+    if body == node {
+        return Some(format!("{text}{}{copies}", &source[at..node.end_byte()]));
+    }
+    let (start, end) = (body.start_byte(), body.end_byte());
+    let inner = &source[start..end];
+    text += &source[at..start];
+    let changed = match inner.strip_prefix('{').filter(|_| body.kind() == "block") {
+        Some(rest) => format!("{{{copies}{rest}"),
+        None => format!("{{{copies} {inner} }}"),
+    };
+    Some(text + &changed + &source[end..node.end_byte()])
+}
+
 /// A function of a trait of the library that is given by its path, written as a closure.
 fn closed(node: Node<'_>, source: &str) -> Option<String> {
+    if is_passed_outside(node, source) {
+        let path = &source[node.byte_range()];
+        return Some(format!("|formal_held| {path}(formal_held)"));
+    }
     let path = &source[node.byte_range()];
     let given = node.kind() == "scoped_identifier"
         && PASSED.contains(&path)
@@ -414,6 +545,7 @@ fn expanded(
         .or_else(|| told_apart(node, source))
         .or_else(|| with_paths(node, source))
         .or_else(|| named_first(node, source))
+        .or_else(|| unmixed(node, source))
         .or_else(|| spent(node, source))
     {
         let (start, end) = (node.start_byte(), node.end_byte());

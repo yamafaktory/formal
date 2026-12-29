@@ -789,6 +789,18 @@ impl<'t> Translator<'_, 't> {
         self.asked(node, format!("{owner} in turn"), &[list], Some(gives), true)
     }
 
+    /// What the pattern `node` finds in a `Cow`. A model holds only that value, and not whether
+    /// the `Cow` owns it.
+    fn held_or_lent(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let ty = node.child_by_field_name("type")?;
+        let path = self.whole_path(self.syntax.text(ty));
+        let path = path.strip_prefix("std::borrow::").unwrap_or(&path);
+        let known = matches!(path, "Cow::Owned" | "Cow::Borrowed");
+        let own = !self.syntax.named("choice", "Cow").is_empty();
+        let held = node.kind() == "tuple_struct_pattern" && node.named_child_count() == 2;
+        (known && !own && held).then(|| node.named_child(1))?
+    }
+
     pub(super) fn outside_pattern(
         &mut self,
         node: Node<'t>,
@@ -806,6 +818,17 @@ impl<'t> Translator<'_, 't> {
             let subject = std::slice::from_ref(subject);
             let test = self.asked(node, whole, subject, Some(Type::Bool), false)?;
             return Ok(Some(test.text));
+        }
+        if let Some(inner) = self.held_or_lent(node) {
+            let whole = format!("{} matches", self.whole_path("std::borrow::Cow::Owned"));
+            let one = std::slice::from_ref(subject);
+            let owned = self.asked(node, whole, one, Some(Type::Bool), false)?.text;
+            let lent = self.syntax.text(node).contains("Borrowed");
+            let test = if lent { format!("(!{owned})") } else { owned };
+            return Ok(Some(match self.pattern(inner, subject, found)? {
+                Some(more) => format!("({test} && {more})"),
+                None => test,
+            }));
         }
         let Some(form) = form else {
             return Ok(None);

@@ -1135,10 +1135,6 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
             "cannot translate",
         ),
         (
-            "fn f(v: &[i64]) -> usize { v.iter().map(|mut n| { n = &3; n }).count() }",
-            "cannot translate",
-        ),
-        (
             "fn f(v: &[Option<i64>]) -> Option<i64> { v.iter().map(|n| *n).sum() }",
             "match the types",
         ),
@@ -1155,6 +1151,10 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
         assert!(refused.contains(why), "{source}\n{refused}");
     }
     for (source, wanted) in [
+        (
+            "fn f(v: &[i64]) -> usize { v.iter().map(|mut n| { n = &3; n }).count() }",
+            "let mut n'2 : Int := v'1\n    n'2 := 3\n    return n'2",
+        ),
         (
             "fn f(v: &[i64]) -> Vec<i64> { v.iter().map(|n| n + 1).rev().collect() }",
             "Lang.eachOrStop",
@@ -1456,15 +1456,15 @@ fn a_closure_with_a_name_keeps_what_it_held_when_it_was_written() {
             "fn g(n: &mut i64) { *n = 1; }\nfn f(v: &mut [i64]) { v.iter_mut().for_each(g) }",
             "",
         ),
-        (
-            "fn f(v: &[(i64, i64)]) -> i64 { for (mut a, b) in v.iter().copied() { a += b; } 3 }",
-            "cannot translate",
-        ),
     ] {
         let refused = refusal("a.rs", source, "f");
         assert!(refused.contains(why), "{source}\n{refused}");
     }
     for (source, wanted) in [
+        (
+            "fn f(v: &[(i64, i64)]) -> i64 { for (mut a, b) in v.iter().copied() { a += b; } 3 }",
+            "let v'3 ← (i64 (a'2 + b))\n    a'2 := v'3",
+        ),
         (
             "fn f(n: i64) -> i64 { let mut c = 0; let mut g = |m: i64| { c += m; c }; g(n) }",
             "  c := v'",
@@ -5273,4 +5273,65 @@ fn a_name_that_lean_keeps_for_itself_gets_another_spelling() {
         assert!(model.contains(&format!("  {name}' : Int")), "{model}");
         assert!(model.contains(&format!("s.{name}'")), "{model}");
     }
+}
+
+#[test]
+fn the_sign_of_an_unknown_answer_is_the_other_truth_only_where_the_code_needs_a_truth() {
+    for source in [
+        "fn f(s: &other::S) -> u8 { if !s.has(3) && s.ok() { 1 } else { 2 } }",
+        "fn f(s: &other::S) -> bool { !s.has(3) }",
+        "fn f(s: &other::S) -> bool { let r = !s.has(3) && s.ok(); r }",
+        "fn f(v: &[other::A]) -> bool { v.iter().any(|a| !a.path().is(\"x\")) }",
+        "fn f(c: Option<other::A>) -> bool { c.map_or(false, |a| !a.ok()) }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains("(!v'"), "{source}\n{model}");
+    }
+    let source = "fn f(b: u8) -> u8 { let r = !other::t(b); r }";
+    let model = open(source, "f").unwrap();
+    assert!(!model.contains("(!v'"), "{model}");
+}
+
+#[test]
+fn two_dots_match_what_a_built_in_case_holds() {
+    let source = "fn f(n: Option<u8>, r: Result<u8, u8>) -> u8 { match n { Some(..) => 1, None => match r { Ok(..) => 2, Err(..) => 3 } } }";
+    let model = strict(source).unwrap();
+    assert!(model.contains("(Option.isSome n)"), "{model}");
+    assert!(model.contains("(Lang.isGood r)"), "{model}");
+}
+
+#[test]
+fn a_name_that_a_pattern_makes_mutable_is_a_copy_that_changes() {
+    for source in [
+        "fn f(c: Option<Vec<u8>>) -> usize { match c { Some(mut s) => { s.push(1); s.len() } None => 0 } }",
+        "fn f(c: Option<u8>) -> u8 { match c { Some(mut s) if s < 9 => { s += 1; s } _ => 0 } }",
+        "fn f(c: Option<u8>) -> u8 { if let Some(mut s) = c { s /= 2; return s; } 7 }",
+        "fn f(c: Option<u8>) -> u8 { let Some(mut s) = c else { return 1; }; s /= 2; s }",
+        "enum K { P(u8), R }\nfn f(k: K) -> u8 { match k { K::P(mut a) => { a /= 2; a } K::R => 3 } }",
+        "fn f(v: Vec<u8>) -> Vec<u8> { v.into_iter().map(|mut x| { x /= 2; x }).collect() }",
+        "fn f(v: Vec<u8>) -> u8 { let mut t = 0; for mut x in v { x /= 2; t |= x; } t }",
+    ] {
+        strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+}
+
+#[test]
+fn an_outside_function_that_is_passed_by_its_path_gets_each_value() {
+    for source in [
+        "fn f(r: Result<u8, u8>) -> Result<u8, other::E> { r.map_err(other::E::from) }",
+        "fn f(n: u8) -> Option<other::B> { n.checked_add(1).and_then(other::B::new) }",
+        "fn f<T: other::Tr>(v: &[u8]) -> Vec<T> { v.iter().copied().map(T::made).collect() }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_pattern_on_a_cow_finds_its_value_and_not_who_owns_it() {
+    let source = "use std::borrow::Cow;\nfn f(c: Cow<'static, str>) -> usize { match c { Cow::Owned(mut s) => { s.push('a'); s.len() } Cow::Borrowed(s) => s.len() } }";
+    let model = open(source, "f").unwrap();
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(model.contains("Cow_Owned_matches"), "{model}");
 }
