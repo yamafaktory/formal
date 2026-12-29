@@ -474,6 +474,10 @@ impl<'s, 't> Translator<'s, 't> {
         if let Some(ty) = self.lent_answer(node) {
             return ty;
         }
+        let above = node.parent().map(|above| above.kind());
+        if node.kind() == "never_type" && above == Some("function_item") {
+            return Ok(Type::Never);
+        }
         self.own_type(node)
             .or_else(|why| self.outside_type(self.syntax.plain(node)).ok_or(why))
             .or_else(|why| {

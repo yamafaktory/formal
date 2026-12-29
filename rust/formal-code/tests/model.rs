@@ -4763,3 +4763,24 @@ fn a_loop_can_give_a_value_of_each_type() {
         assert!(model.contains(start), "{model}");
     }
 }
+
+#[test]
+fn a_call_that_never_returns_stands_where_a_value_is_wanted() {
+    let stop = "fn stop(k: u8) -> ! { panic!(\"no {}\", k) }\n";
+    for source in [
+        "fn f(n: Option<u8>) -> u8 { n.unwrap_or_else(|| stop(3)) }",
+        "fn f(n: Option<u8>) -> u8 { match n { Some(k) => k, None => stop(3) } }",
+        "fn f(n: Option<u8>) -> u8 { let end = || panic!(\"no\"); match n { Some(k) => k, None => end() } }",
+        "fn f(n: Option<u8>) -> u8 { let end = || panic!(\"no\"); n.unwrap_or_else(|| end()) }",
+        "fn f(n: Option<u8>) -> u8 { let k = if n.is_none() { stop(3) } else { 4 }; k }",
+        "fn f(n: Option<u8>) -> u8 { if n.is_none() { stop(3); } n.unwrap_or(2) }",
+    ] {
+        let source = format!("{stop}{source}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let (_, body) = model.split_once("\ndef f (").expect("a model");
+        assert!(body.contains("none\n"), "{model}");
+    }
+    let early = "fn f(n: Option<u8>) -> u8 { let end = || { return 3; }; match n { Some(k) => k, None => end() } }";
+    let model = strict(early).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("=> 3) ())"), "{model}");
+}

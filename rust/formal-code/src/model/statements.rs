@@ -184,6 +184,10 @@ impl<'s, 't> Translator<'s, 't> {
             }
             _ => {
                 let value = self.value(node)?;
+                if value.ty == Type::Never {
+                    self.line("none".to_string());
+                    return Ok(Some(never()));
+                }
                 Ok(wanted.then_some(value))
             }
         }

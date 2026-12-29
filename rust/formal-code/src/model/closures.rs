@@ -34,6 +34,8 @@ pub(super) enum Taken {
 pub(super) struct Closure {
     pub(super) text: String,
     pub(super) stops: bool,
+    /// Whether it stops each time, so that it gives no value.
+    pub(super) ends: bool,
 }
 
 fn made_from(key: &str) -> Option<Type> {
@@ -117,6 +119,7 @@ impl<'t> Translator<'_, 't> {
                 names.join(", ")
             ),
             stops: true,
+            ends: false,
         })
     }
 
@@ -167,6 +170,10 @@ impl<'t> Translator<'_, 't> {
         let takes: Vec<Type> = values.iter().map(|value| value.ty.clone()).collect();
         let gives = self.types.open();
         let made = self.closure_at(at, &takes, &gives)?;
+        let ends = made.stops && made.ends && matches!(self.types.head(&gives), Type::Open(_));
+        if ends {
+            self.types.unify(&gives, &Type::Unit);
+        }
         if self.types.settled(&gives, self.integer).is_none() {
             return Err(self.unknown(node));
         }
@@ -178,7 +185,7 @@ impl<'t> Translator<'_, 't> {
         };
         let text = format!("({} {texts})", made.text);
         Ok(if made.stops {
-            self.bind(&text, gives)
+            self.bind(&text, if ends { Type::Never } else { gives })
         } else {
             Value { text, ty: gives }
         })
@@ -252,6 +259,7 @@ impl<'t> Translator<'_, 't> {
         Ok(Closure {
             text: format!("(fun {} => {})", names.join(" "), answer.text),
             stops: false,
+            ends: false,
         })
     }
 
@@ -338,7 +346,9 @@ impl<'t> Translator<'_, 't> {
         if parameters.len() != takes.len() {
             return Err(self.unknown(node));
         }
-        if let Some(ty) = form.part("result") {
+        if let Some(ty) = form.part("result")
+            && ty.kind() != "never_type"
+        {
             let ty = self.ty(ty)?;
             self.same(node, &ty, gives)?;
         }
@@ -392,29 +402,48 @@ impl<'t> Translator<'_, 't> {
         inner.scope.truncate(kept);
         self.frame.scope = inner.scope;
         done?;
+        Ok(self.written_closure(&names, gives, inner.lines))
+    }
+
+    fn written_closure(
+        &mut self,
+        names: &[String],
+        gives: &Type,
+        lines: Vec<(usize, String)>,
+    ) -> Closure {
         let names = if names.is_empty() {
             "(_ : Unit)".to_string()
         } else {
             names.join(" ")
         };
-        if let [(_, line)] = inner.lines.as_slice()
+        if let [(_, line)] = lines.as_slice()
             && let Some(value) = line.strip_prefix("return ")
         {
-            return Ok(Closure {
+            return Closure {
                 text: format!("(fun {names} => {value})"),
                 stops: false,
-            });
+                ends: false,
+            };
         }
-        let stops = inner.lines.iter().any(|(_, line)| can_stop(line));
+        let stops = lines.iter().any(|(_, line)| can_stop(line));
+        let ends = !lines.iter().any(|(_, line)| line.starts_with("return "));
         let start = if stops { "do" } else { "Id.run do" };
         let text = self.fresh();
-        self.line(format!("let {text} := fun {names} => {start}"));
+        let ty = if stops && ends {
+            format!(
+                " : {} → Option {}",
+                names.replace(") (", ") → ("),
+                self.lean_type(gives)
+            )
+        } else {
+            String::new()
+        };
+        self.line(format!("let {text}{ty} := fun {names} => {start}"));
         let depth = self.frame.depth + 1;
-        let lines = inner.lines.into_iter();
         self.frame
             .lines
-            .extend(lines.map(|(at, line)| (depth + at, line)));
-        Ok(Closure { text, stops })
+            .extend(lines.into_iter().map(|(at, line)| (depth + at, line)));
+        Closure { text, stops, ends }
     }
 
     pub(super) fn owns_copies(&self, node: Node<'t>) -> bool {

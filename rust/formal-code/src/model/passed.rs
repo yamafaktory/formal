@@ -391,7 +391,11 @@ impl<'t> Translator<'_, 't> {
         let made: Vec<String> = made.map(str::to_string).collect();
         self.frame.covered.extend(made);
         match value {
-            Some(value) if value.ty == Type::Never => Err(self.unknown(node)),
+            Some(value) if value.ty == Type::Never => {
+                let last = self.frame.lines.last();
+                let stops = last.is_some_and(|(at, line)| *at == depth && line == "none");
+                stops.then_some(value).ok_or_else(|| self.unknown(node))
+            }
             Some(value) => Ok(self.held(value)),
             None => Ok(super::translate::unit()),
         }

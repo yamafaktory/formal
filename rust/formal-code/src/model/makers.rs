@@ -146,6 +146,7 @@ impl<'t> Translator<'_, 't> {
         Ok(Closure {
             text: format!("(fun {} => {})", heads.join(" "), made.text),
             stops: false,
+            ends: false,
         })
     }
 
