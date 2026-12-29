@@ -689,13 +689,17 @@ impl<'t> Translator<'_, 't> {
         let Some(form) = self.syntax.form(node) else {
             return Ok(None);
         };
-        if !matches!(form.kind, "shape" | "case" | "name") {
+        let built_in = matches!(form.kind, "some" | "none" | "good" | "bad")
+            && matches!(self.types.head(&subject.ty), Type::Outside(_));
+        if !built_in && !matches!(form.kind, "shape" | "case" | "name") {
             return Ok(None);
         }
         let text = self.syntax.text(node);
         let path = text.find(['(', '{', ' ']).map_or(text, |at| &text[..at]);
         let last = path.rsplit("::").next().unwrap_or(path);
-        if !last.starts_with(char::is_uppercase) || self.outer_owner(node, subject)?.is_none() {
+        let outside = built_in
+            || last.starts_with(char::is_uppercase) && self.outer_owner(node, subject)?.is_some();
+        if !outside {
             return Ok(None);
         }
         let whole = self.whole_path(path);

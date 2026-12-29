@@ -4272,3 +4272,30 @@ fn a_value_whose_type_nothing_tells_gets_an_unknown_one() {
     }
     assert!(strict("fn f(n: u8) -> u8 { let r = Vec::new(); n / 2 }").is_err());
 }
+
+#[test]
+fn a_built_in_pattern_can_test_a_value_of_an_unknown_type() {
+    for (source, held) in [
+        (
+            "fn f(k: other::Held) -> u8 { match k { Ok(x) => 1, _ => 2 } }",
+            "Ok_matches",
+        ),
+        (
+            "fn f(k: other::Held) -> u8 { if let Some(x) = k { return other::go(x); } 2 }",
+            "Some_holds_x",
+        ),
+        (
+            "fn f(k: other::Held) -> u8 { match k { None => 1, _ => 2 } }",
+            "None_matches",
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{held}\n{model}");
+    }
+}
+
+#[test]
+fn a_text_names_a_local_only_between_braces() {
+    let plain = "fn f(w: &[String], n: u8) -> usize { let mut t = 0; if n > 3 { let lib = 2; t = lib; } let p = w.iter().map(|a| { other::go!(\"a lib={}\", a); 1usize }).max(); t + p.unwrap() }";
+    open(plain, "f").unwrap_or_else(|why| panic!("{why}"));
+}

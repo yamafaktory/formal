@@ -467,8 +467,10 @@ fn mentioned<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t st
         }
         "scoped_identifier" => {}
         "string_literal" | "raw_string_literal" => {
-            let text = syntax.text(node);
-            found.extend(text.split(|letter: char| !letter.is_alphanumeric() && letter != '_'));
+            let inside = syntax.text(node).split('{').skip(1);
+            let inside = inside.map(|part| part.split('}').next().unwrap_or(part));
+            let letter = |letter: char| !letter.is_alphanumeric() && letter != '_';
+            found.extend(inside.flat_map(|part| part.split(letter)));
         }
         _ => {
             for child in children(node) {
