@@ -1236,6 +1236,44 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let link = form
+            .part("receiver")
+            .and_then(|held| self.outside_link(held));
+        let value = self.call_here(node, form);
+        if let Some(link) = link {
+            self.given.remove(&link);
+        }
+        value
+    }
+
+    fn outside_link(&mut self, receiver: Node<'t>) -> Option<usize> {
+        let receiver = self.syntax.plain(receiver);
+        let id = receiver.id();
+        let known = self.links.borrow().get(&id).copied();
+        let form = self.syntax.form(receiver)?;
+        if !self.reach.open
+            || form.part("receiver").is_none()
+            || known == Some(false)
+            || self.given.contains_key(&id)
+        {
+            return None;
+        }
+        let saved = self.clone();
+        let value = self.value(receiver);
+        let outside = value.ok().filter(|value| {
+            let head = self.types.head(&value.ty);
+            matches!(head, Type::Outside(_) | Type::Open(_))
+        });
+        self.links.borrow_mut().insert(id, outside.is_some());
+        let Some(value) = outside else {
+            self.back_to(saved);
+            return None;
+        };
+        self.given.insert(id, value);
+        Some(id)
+    }
+
+    pub(super) fn call_here(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let saved = self.reach.open.then(|| self.clone());
         let value = match (self.call_made(node, form), saved) {
             (Err(why), Some(saved)) => {

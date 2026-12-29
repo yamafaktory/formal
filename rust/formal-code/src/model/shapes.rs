@@ -10,6 +10,7 @@ use super::{
         typed,
     },
     modules::ORDERS,
+    outside::WITH,
     syntax::{
         Form,
         Syntax,
@@ -223,6 +224,10 @@ impl<'t> Translator<'_, 't> {
             .syntax
             .text(own_name.ok_or_else(|| self.unknown(*own))?);
         self.settled_home(*own, name)?;
+        let handle = self.reach.handles.borrow().get(&own.id()).cloned();
+        if let Some(word) = handle {
+            return Ok(self.foreign_type(&format!("{name}{WITH}a function `{word}` of its own")));
+        }
         if let Some((_, ty)) = self.shapes.iter().find(|(held, _)| held == name) {
             let ty = ty.clone();
             return Ok(self.opened(&ty));

@@ -1,6 +1,7 @@
 //! The translation of the forms of a function into the lines of a Lean `do` block.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     rc::Rc,
 };
@@ -102,6 +103,7 @@ pub(super) struct Translator<'s, 't> {
     pub(super) blamed: Option<(usize, Refusal)>,
     pub(super) calling: Vec<usize>,
     pub(super) keeps: bool,
+    pub(super) links: Rc<RefCell<HashMap<usize, bool>>>,
     pub(super) hopeless: HashMap<(usize, usize, usize), Refusal>,
     pub(super) answers: Vec<Call<'t>>,
     pub(super) foreigners: Vec<Foreign>,
@@ -202,6 +204,7 @@ impl<'s, 't> Translator<'s, 't> {
             blamed: None,
             calling: Vec::new(),
             keeps: false,
+            links: Rc::default(),
             hopeless: HashMap::new(),
             answers: Vec::new(),
             foreigners: Vec::new(),

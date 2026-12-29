@@ -113,6 +113,7 @@ pub(super) struct Reach {
     pub(super) blanks: Rc<RefCell<HashMap<usize, Refusal>>>,
     pub(super) hopeless: Rc<RefCell<HashSet<usize>>>,
     pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
+    pub(super) handles: Rc<RefCell<HashMap<usize, String>>>,
 }
 
 impl Reach {
@@ -121,6 +122,7 @@ impl Reach {
             + self.blanks.borrow().len()
             + self.hopeless.borrow().len()
             + self.written.borrow().len()
+            + self.handles.borrow().len()
     }
 }
 
@@ -199,8 +201,8 @@ impl Foreign {
             ""
         };
         let doc = format!(
-            "/-- What `{}` answers{stops}. Nothing here says how. `n` counts the calls. -/\n",
-            self.whole
+            "/-- What {} answers{stops}. Nothing here says how. `n` counts the calls. -/\n",
+            spoken(&self.whole)
         );
         let gives = self.gives.lean();
         let gives = if self.stops {
@@ -224,12 +226,31 @@ impl Foreign {
     }
 }
 
+fn spoken(whole: &str) -> String {
+    let said = match whole.split_once(WITH) {
+        Some((head, more)) => format!("`{head}` with {more}"),
+        None => format!("`{whole}`"),
+    };
+    commented(&said)
+}
+
+pub(super) fn commented(text: &str) -> String {
+    text.replace("-/", "- /").replace("/-", "/ -")
+}
+
 pub(super) fn declarations(types: &[(String, String)]) -> String {
     let mut text = String::new();
     for (name, whole) in types {
+        let more = if whole.contains(WITH) {
+            "which formal knows nothing about"
+        } else {
+            "which no file here holds"
+        };
         let _ = write!(
             text,
-            "/-- A value of `{whole}`, which no file here holds. -/\nstructure {name} where\n  id : Nat\n  deriving DecidableEq, Repr, Inhabited\n\n"
+            "/-- A value of {}, {more}. -/\nstructure {name} where\n  id : Nat\n  deriving \
+             DecidableEq, Repr, Inhabited\n\n",
+            spoken(whole)
         );
     }
     text
@@ -334,7 +355,7 @@ impl<'t> Translator<'_, 't> {
         Some(self.foreign_type(&whole))
     }
 
-    fn foreign_type(&mut self, whole: &str) -> Type {
+    pub(super) fn foreign_type(&mut self, whole: &str) -> Type {
         let whole: String = whole.split_whitespace().collect::<Vec<_>>().join(" ");
         let found = self.outer_types.iter().find(|(_, held)| *held == whole);
         let name = found.map(|(name, _)| name.clone());
@@ -479,14 +500,17 @@ impl<'t> Translator<'_, 't> {
             && let Some(name) = form.part("name")
             && self.knows(&format!("list.{}", self.syntax.text(name)))
             && let (Some(receiver), Some(value)) = (form.part("receiver"), &called.receiver)
-            && !self.given.contains_key(&self.syntax.plain(receiver).id())
+            && self.kind_of(value) != Some("list")
         {
             let items = self.outside_items(node, value.clone())?;
             let receiver = self.syntax.plain(receiver).id();
             let before = self.clone();
-            self.given.insert(receiver, items);
-            let answer = self.call(node, form);
-            self.given.remove(&receiver);
+            let link = self.given.insert(receiver, items);
+            let answer = self.call_here(node, form);
+            match link {
+                Some(link) => self.given.insert(receiver, link),
+                None => self.given.remove(&receiver),
+            };
             match answer {
                 Ok(answer) => return Ok(Some(answer)),
                 Err(_) => self.back_to(before),

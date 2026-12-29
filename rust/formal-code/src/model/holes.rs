@@ -15,6 +15,7 @@ use super::{
     lent::Done,
     outside::{
         COUNT,
+        commented,
         fitted,
     },
     translate::{
@@ -194,9 +195,7 @@ impl<'t> Translator<'_, 't> {
         let line = why
             .line
             .map_or_else(String::new, |line| format!("line {line}, "));
-        let why = format!("{line}{}", why.what)
-            .replace("-/", "- /")
-            .replace("/-", "/ -");
+        let why = commented(&format!("{line}{}", why.what));
         self.holes.push(Hole {
             name: defined(&lean),
             takes,

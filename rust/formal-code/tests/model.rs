@@ -2851,3 +2851,40 @@ fn a_bound_that_ends_or_starts_with_a_lifetime_leaves_the_rest_of_the_file_reada
         assert!(model.contains("return self.n"), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_type_with_its_own_meaning_of_a_function_is_one_that_formal_knows_nothing_about() {
+    let deref = "struct P { t: String }\nimpl std::ops::Deref for P { type Target = str; fn deref(&self) -> &str { &self.t } }\n";
+    let clone = "struct C { n: u8 }\nimpl Clone for C { fn clone(&self) -> C { C { n: 0 } } }\n";
+    let cases = [
+        format!("{deref}fn f(p: &P) -> usize {{ let t: &str = &*p; t.len() }}"),
+        format!("{deref}impl P {{ fn f(&self) -> bool {{ (*self).is_empty() }} }}"),
+        format!("{clone}fn f(c: &C) -> u8 {{ let d = c.clone(); d.n }}"),
+        format!("{clone}fn f(c: Vec<C>) -> Vec<C> {{ c.clone() }}"),
+    ];
+    for source in &cases {
+        assert!(strict(source).is_err(), "{source}");
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(
+            model.contains("of its own, which formal knows nothing about"),
+            "{source}\n{model}"
+        );
+        assert!(model.contains("A model of"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn the_code_in_a_comment_of_a_model_cannot_end_the_comment() {
+    let source = "fn f(n: u8) -> u8 { let t = async { n -/* x */ 1 }; n }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    let ends = model.matches("-/").count();
+    let starts = model.matches("/-").count();
+    assert_eq!(starts, ends, "{model}");
+    assert!(
+        model
+            .lines()
+            .filter(|line| line.starts_with("/--"))
+            .all(|line| line.ends_with("-/") && line.matches("-/").count() == 1),
+        "{model}"
+    );
+}

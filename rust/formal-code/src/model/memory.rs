@@ -187,6 +187,10 @@ impl<'t> Translator<'_, 't> {
             };
             let is = |text: &str| text == word || hidden.contains(&text);
             if self.bodies.iter().any(|body| self.has_word(*body, &is)) {
+                if self.reach.open {
+                    let mut handles = self.reach.handles.borrow_mut();
+                    handles.insert(ty.id(), word.clone());
+                }
                 return Err(refusal(
                     *ty,
                     &format!("`{name}` has a function `{word}` of its own"),

@@ -183,7 +183,7 @@ impl<'t> Translator<'_, 't> {
         let row = node.start_position().row + 1;
         let column = node.start_position().column + 1;
         let whole = format!(
-            "{name} line {row}{WITH}the code at {row}:{column}: {}",
+            "{name} line {row}{WITH}the code at {row}:{column} ({})",
             why.what
         );
         let found = self.asked_with(node, whole, &reads, gives, writes.len())?;
