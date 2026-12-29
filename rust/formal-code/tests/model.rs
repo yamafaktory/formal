@@ -6808,3 +6808,41 @@ fn an_unknown_index_that_can_be_a_range_gives_no_item() {
     let model = open(item, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("(Lang.item v r)"), "{model}");
 }
+
+#[test]
+fn a_raw_borrow_can_change_its_value() {
+    for body in [
+        "other::go(&raw mut v); v",
+        "unsafe { std::ptr::write(&raw mut v, 9); } v",
+        "other::mac!(&raw mut v); v",
+    ] {
+        let source = format!("fn f(n: u8) -> u8 {{ let mut v = n; {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("  v := v'1.2"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_drop_through_a_pointer_changes_what_the_function_lends() {
+    let types = "pub struct P { p: *mut u8, n: u8 }\nimpl Drop for P { fn drop(&mut self) { unsafe { *self.p = 9; } } }\nimpl P { fn new(p: &mut u8) -> P { P { p, n: 1 } } fn n(&self) -> u8 { self.n } }\n";
+    for (function, name) in [
+        (
+            "fn f(mut x: u8) -> u8 { let g = P::new(&mut x); drop(g); x }",
+            "x",
+        ),
+        ("fn f(x: &mut u8) -> u8 { let g = P::new(x); g.n() }", "x"),
+        (
+            "fn f(n: u8) -> u8 { let mut v = n; let g = P { p: &raw mut v, n }; drop(g); v }",
+            "v",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut v = n; let g = P { p: std::ptr::addr_of_mut!(v), n }; drop(g); v }",
+            "v",
+        ),
+    ] {
+        let source = format!("{types}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(renewed(&model, name) > 0, "{source}\n{model}");
+        assert!(model.contains("(P_drop' outside')"), "{source}\n{model}");
+    }
+}

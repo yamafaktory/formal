@@ -125,9 +125,7 @@ impl<'t> Translator<'_, 't> {
         let Some(outer) = outer.filter(|_| !around.iter().any(inner)) else {
             return false;
         };
-        if self.names_pointer(self.syntax.text(outer), &mut Vec::new())
-            || names.iter().any(|name| self.bindings(outer, name) > 1)
-        {
+        if names.iter().any(|name| self.bindings(outer, name) > 1) {
             return false;
         }
         let looped = around.iter().rfind(|above| LOOPS.contains(&above.kind()));

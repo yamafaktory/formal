@@ -516,7 +516,7 @@ impl<'t> Writers<'t> {
             "identifier" | "self" | "shorthand_field_identifier" => {
                 self.0.contains(syntax.text(node))
             }
-            "reference_expression" => syntax.text(node)[1..].trim_start().starts_with("mut "),
+            "reference_expression" => is_marked(node),
             "unary_expression" | "binary_expression" | "index_expression" => false,
             "field_expression" => node.child_by_field_name("value").is_some_and(|value| {
                 value.kind() != "self"
@@ -568,12 +568,15 @@ pub(super) fn mentioned<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut Has
     }
 }
 
-fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
+/// Whether a `mut` stands in `node` itself, such as in `&mut v` or in `&raw mut v`.
+fn is_marked(node: Node<'_>) -> bool {
     let mut cursor = node.walk();
-    let marked = node
-        .children(&mut cursor)
-        .any(|child| child.kind() == "mutable_specifier");
-    if marked && node.kind() != "reference_expression" && node.kind() != "reference_type" {
+    node.children(&mut cursor)
+        .any(|child| child.kind() == "mutable_specifier")
+}
+
+fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
+    if is_marked(node) && node.kind() != "reference_expression" && node.kind() != "reference_type" {
         let mut names = Writers(HashSet::new(), HashSet::new());
         names.name(syntax, node.child_by_field_name("pattern").unwrap_or(node));
         found.extend(names.0);
@@ -685,7 +688,7 @@ fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: boo
             }
             "parenthesized_expression" | "try_expression" => {}
             "reference_expression" => {
-                return syntax.text(above)[1..].trim_start().starts_with("mut ");
+                return is_marked(above);
             }
             "assignment_expression" if is_label(syntax, above) => return false,
             "assignment_expression" | "compound_assignment_expr" => {

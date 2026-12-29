@@ -122,7 +122,7 @@ impl<'t> Translator<'_, 't> {
         let apart = || !self.is_risky(node) && self.reaches_nothing(ty);
         if self.reach.open
             && function != 0
-            && (apart() || self.lends_nothing(node) || self.loosens(node, ty, function))
+            && (apart() || self.lends_nothing(node) || self.loosens(node, function))
         {
             let mut endings = self.reach.endings.borrow_mut();
             let kinds = self
@@ -180,13 +180,7 @@ impl<'t> Translator<'_, 't> {
 
     /// Whether the model can follow what the `drop` of the value that `node` makes changes. Each
     /// value that the function lends gets an unknown one before each later use.
-    fn loosens(&self, node: Node<'t>, ty: &Type, function: usize) -> bool {
-        let mut held = Vec::new();
-        self.own_types(ty, &mut held);
-        let points = |name: &String| self.names_pointer(last(name), &mut Vec::new());
-        if self.is_risky(node) || held.iter().any(points) {
-            return false;
-        }
+    fn loosens(&self, node: Node<'t>, function: usize) -> bool {
         let names = self.lent_by_name(node);
         let names = names.filter(|(_, caller)| !caller || self.calling.len() == 1);
         names.is_some_and(|(names, _)| self.loosen_all(node, function, &names))
