@@ -331,6 +331,9 @@ impl<'t> Translator<'_, 't> {
     /// What the closure `kept` captures, when it changes nothing and each name it uses still means
     /// here what it meant where the code wrote it.
     fn captured_unchanged(&self, kept: &Kept<'t>) -> Option<Vec<Value>> {
+        if self.syntax.form(kept.node)?.kind != "closure" {
+            return None;
+        }
         let text = self.syntax.text(kept.node);
         let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
         let same = words.all(|word| {

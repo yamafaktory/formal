@@ -4784,3 +4784,12 @@ fn a_call_that_never_returns_stands_where_a_value_is_wanted() {
     let model = strict(early).unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("=> 3) ())"), "{model}");
 }
+
+#[test]
+fn a_function_handed_on_under_the_same_name_ends() {
+    let source =
+        "fn f<F: FnMut()>(user: F) { g(user); }\nfn g<F: FnMut()>(user: F) { other::go(user); }\n";
+    let thread = std::thread::Builder::new().stack_size(1 << 24);
+    let done = thread.spawn(move || open(source, "f").map(|model| model.contains("def f (")));
+    assert_eq!(done.expect("a thread").join().expect("an end"), Ok(true));
+}
