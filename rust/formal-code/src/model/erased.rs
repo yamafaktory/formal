@@ -30,6 +30,7 @@ use super::{
     },
     language::Language,
     macros::Expander,
+    modules::imports,
     moving::standing,
     pinned::unpinned,
     quoted::quoted,
@@ -182,12 +183,14 @@ fn redefined<'s>(
         "use_declaration" => {
             let path = node.child_by_field_name("argument");
             let path = path.map_or("", |path| &source[path.byte_range()]);
-            if is_standard(path, source, standard) {
-                let given = path.split(" as ").skip(1);
-                found.extend(given.filter_map(|rest| words(rest).next()));
-            } else {
-                found.extend(words(path));
-            }
+            let own = ["crate", "self", "super"];
+            let home = path.split("::").next().unwrap_or_default().trim();
+            let renames = own.contains(&home) || is_standard(path, source, standard);
+            let given = imports(path).into_iter().filter(|import| {
+                !renames || import.path.last().is_none_or(|last| *last != import.name)
+            });
+            let given: HashSet<String> = given.map(|import| import.name).collect();
+            found.extend(words(path).filter(|word| given.contains(*word)));
         }
         _ => {
             for child in node.named_children(&mut cursor) {

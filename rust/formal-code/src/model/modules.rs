@@ -33,8 +33,8 @@ fn plain(module: &Module) -> Module {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Import {
-    path: Vec<String>,
-    name: String,
+    pub(super) path: Vec<String>,
+    pub(super) name: String,
 }
 
 #[derive(Default)]
@@ -43,7 +43,7 @@ pub(super) struct Modules {
     imports: HashMap<Module, Vec<Import>>,
 }
 
-fn imports(text: &str) -> Vec<Import> {
+pub(super) fn imports(text: &str) -> Vec<Import> {
     let mut found = Vec::new();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     branch(&text, &[], &mut found);

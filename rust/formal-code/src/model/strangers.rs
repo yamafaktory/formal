@@ -5,7 +5,10 @@ use tree_sitter::Node;
 use super::{
     asked::FLOATS,
     foreign::plain,
-    lean::typed,
+    lean::{
+        marked_apart,
+        typed,
+    },
     modules::ORDERS,
     outside::WITH,
     shared::is_plain_type,
@@ -116,7 +119,8 @@ impl<'t> Translator<'_, 't> {
             node.kind(),
             "type_identifier" | "scoped_type_identifier" | "generic_type"
         );
-        let plain = node.kind() == "pointer_type" || FLOATS.contains(&text);
+        let kinds = ["pointer_type", "macro_invocation"];
+        let plain = kinds.contains(&node.kind()) || FLOATS.contains(&text);
         if self.reach.open && plain {
             return Some(self.foreign_type(text));
         }
@@ -171,12 +175,12 @@ impl<'t> Translator<'_, 't> {
                 .count()
                 > 0;
             if own {
-                name.push('\'');
+                marked_apart(&mut name);
             }
             while self.outer_types.iter().any(|(held, _)| *held == name)
                 || self.foreigners.iter().any(|held| held.name == name)
             {
-                name.push('\'');
+                marked_apart(&mut name);
             }
             self.outer_types.push((name.clone(), whole));
             name

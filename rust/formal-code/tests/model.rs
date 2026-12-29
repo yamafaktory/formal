@@ -5872,3 +5872,67 @@ fn a_text_written_to_a_value_of_another_crate_is_a_call_with_that_text() {
         assert!(!model.contains("with the code at"), "{source}\n{model}");
     }
 }
+
+#[test]
+fn an_import_hides_a_macro_only_when_it_brings_its_name() {
+    let body = "fn f(n: u8) -> String { let v = vec![n]; format!(\"a{}\", v.len()) }";
+    for head in [
+        "use other::vec::Item;",
+        "use crate::vec::Item; mod vec { pub struct Item; }",
+        "use crate::vec; mod vec { pub struct Item; }",
+        "use other::{format::A, vec::{self as list, B}};",
+    ] {
+        let source = format!("{head} {body}");
+        strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    for head in [
+        "use other::vec;",
+        "use other::{a, b::vec};",
+        "use other::a as vec;",
+        "use crate::a as vec; pub use other::a;",
+        "use crate::vec; mod m { pub use other::vec; }",
+    ] {
+        let source = format!("{head} {body}");
+        assert!(strict(&source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_macro_that_names_a_type_gives_a_type_that_no_file_holds() {
+    let source = "use syn::Token; fn f(s: ParseStream) -> syn::Result<u8> { let mut n = 0u8; while !s.is_empty() { s.parse::<Token![,]>()?; let k: Token![as] = s.parse()?; n = 3; } Ok(n) }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("with the code at"), "{model}");
+}
+
+#[test]
+fn a_parse_that_code_outside_the_file_does_answers_a_value_or_an_error() {
+    for (source, wanted) in [
+        (
+            "fn f(s: syn::parse::ParseStream) -> syn::Result<u8> { let k = s.parse::<syn::Ident>()?; if k.go() { return Ok(1); } Ok(2) }",
+            "Option (Lang.Result syn_Ident syn_Error)",
+        ),
+        (
+            "fn f(s: &str) -> u8 { match s.parse::<std::net::IpAddr>() { Ok(a) => 1, Err(_) => 2 } }",
+            "(x0 : (List Char)) : Option (Lang.Result std_net_IpAddr ",
+        ),
+        (
+            "fn f(s: &other::Line) -> u8 { s.parse::<u8>().unwrap() / 2 }",
+            "(x0 : other_Line) : Option (Option Int)",
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(wanted), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn two_calls_named_after_a_word_of_lean_get_names_that_lean_reads() {
+    let source = "fn f(x: &X, y: Y) -> u8 { let a: u8 = from(y); let b: u8 = from(3); let c: u8 = from(x); a / 2 }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("»'"), "{model}");
+    assert!(
+        model.contains("«from'» outside'") && model.contains("«from''» outside'"),
+        "{model}"
+    );
+}

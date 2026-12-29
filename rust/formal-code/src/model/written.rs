@@ -118,6 +118,9 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
     Some(found)
 }
 
+/// The types whose `parse` answers with an error of `syn`.
+const PARSERS: [&str; 2] = ["ParseStream", "ParseBuffer"];
+
 const BUILDERS: [&str; 5] = [
     ".debug_struct(",
     ".debug_tuple(",
@@ -311,8 +314,29 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(node));
         };
         let value = self.value(receiver)?;
+        let named = self.syntax.text(ty);
+        if self.reach.open
+            && !matches!(self.types.head(&value.ty), Type::Text(_))
+            && let Some(owner) = self.outer_owner(node, &value)?
+        {
+            let bad = PARSERS.iter().any(|name| owner.ends_with(name));
+            let gives = if bad {
+                let bad = self.foreign_type("syn::Error");
+                Some(Type::Result(Box::new(self.ty(ty)?), Box::new(bad)))
+            } else {
+                None
+            };
+            let whole = format!("{owner}::parse::<{named}>");
+            return self.asked(node, whole, &[value], gives, true);
+        }
         self.same(node, &value.ty, &Type::Text(Units::Characters))?;
         let ty = self.ty(ty)?;
+        if self.reach.open && matches!(self.types.head(&ty), Type::Outside(_)) {
+            let bad = self.foreign_type(&format!("<{named} as FromStr>::Err"));
+            let gives = Type::Result(Box::new(ty), Box::new(bad));
+            let whole = format!("str::parse::<{named}>");
+            return self.asked(node, whole, &[value], Some(gives), true);
+        }
         if let Some(function) = self.reads_text(&ty) {
             let done = self.translated(node, "from_str", function, None)?;
             return self.run(node, &done, &[], vec![value], &[], 0);

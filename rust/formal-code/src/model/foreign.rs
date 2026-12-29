@@ -9,7 +9,10 @@ use tree_sitter::Node;
 
 use super::{
     Refusal,
-    lean::escaped,
+    lean::{
+        escaped,
+        marked_apart,
+    },
     outside::WITH,
     translate::{
         Outcome,
@@ -472,7 +475,7 @@ impl<'t> Translator<'_, 't> {
                 stops: call.stops,
             };
             if self.is_function_here(&found.name) {
-                found.name.push('\'');
+                marked_apart(&mut found.name);
             }
             while self
                 .foreigners
@@ -480,7 +483,7 @@ impl<'t> Translator<'_, 't> {
                 .any(|held| held.name == found.name && *held != found)
                 || self.outer_types.iter().any(|(name, _)| *name == found.name)
             {
-                found.name.push('\'');
+                marked_apart(&mut found.name);
             }
             let mark = format!("⦃{}⦄", from + at);
             for (_, line) in &mut *lines {

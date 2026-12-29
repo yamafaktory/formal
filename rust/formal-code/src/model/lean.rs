@@ -343,6 +343,12 @@ pub(super) fn escaped(name: &str) -> String {
     }
 }
 
+/// Tells `name` apart from the same name of another thing, inside the quotes that `escaped` adds.
+pub(super) fn marked_apart(name: &mut String) {
+    let end = name.strip_suffix('»').map_or(name.len(), str::len);
+    name.insert(end, '\'');
+}
+
 /// The functions of Lean that a model calls by a plain name, and the ones that Lean gives to each
 /// type.
 const CALLED: [&str; 9] = [
