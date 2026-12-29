@@ -58,6 +58,31 @@ fn declared<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 impl<'t> Translator<'_, 't> {
+    /// The values that the branches of an `if` give, when the line `at` starts with `text` one that
+    /// gives a value.
+    fn branches(&self, at: usize, text: &str) -> Option<Vec<&str>> {
+        text.strip_prefix("← if ")?;
+        let lines = &self.frame.lines[at..];
+        let depth = lines.first()?.0;
+        let within = |(deep, line): &&(usize, String)| *deep > depth || line.starts_with("else");
+        let inner = lines.iter().skip(1).take_while(within);
+        let given = inner.filter(|(deep, _)| *deep == depth + 1);
+        let given: Vec<&str> = given
+            .filter_map(|(_, line)| line.strip_prefix("pure "))
+            .collect();
+        (given.len() > 1).then_some(given)
+    }
+
+    fn together(&self, parts: &[&str], deep: usize) -> Origin {
+        let mut origins = parts.iter().map(|part| self.origin(part, deep));
+        let first = origins.next().unwrap_or(Origin::Mixed);
+        if origins.all(|origin| origin == first) {
+            first
+        } else {
+            Origin::Mixed
+        }
+    }
+
     fn origin(&self, text: &str, deep: usize) -> Origin {
         if text.contains('⦃') {
             return Origin::Outside;
@@ -80,14 +105,19 @@ impl<'t> Translator<'_, 't> {
                 continue;
             }
             let mut depth = self.frame.depth;
-            let mut lines = self.frame.lines.iter().rev();
-            let held = lines.find_map(|(deep, line)| {
+            let mut lines = self.frame.lines.iter().enumerate().rev();
+            let held = lines.find_map(|(at, (deep, line))| {
                 depth = depth.min(*deep);
-                declared(line, word).filter(|_| *deep == depth)
+                let held = declared(line, word).filter(|_| *deep == depth);
+                held.map(|held| (at, held))
+            });
+            let held = held.map(|(at, held)| match self.branches(at, held) {
+                Some(parts) => self.together(&parts, deep - 1),
+                None => self.origin(held, deep - 1),
             });
             let origin = match held {
-                Some(held) if own && self.origin(held, deep - 1) != Origin::Inside => Origin::Mixed,
-                Some(held) => self.origin(held, deep - 1),
+                Some(origin) if own && origin != Origin::Inside => Origin::Mixed,
+                Some(origin) => origin,
                 None if own && self.frame.closure == 0 => Origin::Inside,
                 None => Origin::Mixed,
             };

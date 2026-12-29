@@ -6846,3 +6846,17 @@ fn a_drop_through_a_pointer_changes_what_the_function_lends() {
         assert!(model.contains("(P_drop' outside')"), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_callback_can_give_its_own_variable_a_new_value() {
+    let start = "use std::collections::HashSet;\nconst A: &str = \"x\";\nfn f(d: other::K, n: u8) -> Result<(), other::E> { let mut s: HashSet<&'static str> = HashSet::new(); d.each(|m| { let key = if m.n() > n { A } else { ";
+    let end = " }; if !s.insert(key) { return Err(m.error(format_args!(\"bad `{}`\", key))); } Ok(()) })?; Ok(()) }";
+    let source = format!("{start}m.name(){end}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("let mut key : "), "{model}");
+    assert!(model.contains("      key := v'"), "{model}");
+    let source = format!("{start}\"y\"{end}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("let key : "), "{model}");
+    assert!(!model.contains("key := v'1"), "{model}");
+}

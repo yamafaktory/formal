@@ -161,12 +161,18 @@ impl<'t> Translator<'_, 't> {
         self.asked(node, whole, &values, gives, true)
     }
 
-    /// The names that the closure can change. Each is a value of the function that nothing else holds.
-    fn lent_to(&self, closure: Node<'t>, body: Node<'t>, why: &Refusal) -> Outcome<Vec<&'t str>> {
+    /// The names in `body` that formal learnt to write.
+    fn learnt_in(&self, body: Node<'t>) -> Vec<&'t str> {
         let mut inside: Vec<&'t str> = Vec::new();
         self.every_name(body, &mut inside);
         let written = self.reach.written.borrow();
         inside.retain(|name| written.contains(&(body.id(), (*name).to_string())));
+        inside
+    }
+
+    /// The names that the closure can change. Each is a value of the function that nothing else holds.
+    fn lent_to(&self, closure: Node<'t>, body: Node<'t>, why: &Refusal) -> Outcome<Vec<&'t str>> {
+        let mut inside = self.learnt_in(body);
         inside.extend(self.changes_in(body));
         let mut seen: HashSet<&str> = HashSet::new();
         inside.retain(|name| self.find(name).is_some() && seen.insert(*name));
@@ -313,6 +319,7 @@ impl<'t> Translator<'_, 't> {
         frame.owner.clone_from(&self.frame.owner);
         frame.changed = self.changes_in(body);
         frame.changed.extend(lent);
+        frame.changed.extend(self.learnt_in(body));
         frame.function = body.id();
         frame.closure = body.id();
         frame.running.clone_from(&self.frame.running);
