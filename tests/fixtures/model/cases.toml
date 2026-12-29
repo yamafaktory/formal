@@ -1447,3 +1447,7 @@ function = "graded"
 [[case]]
 file = "ranked/code.rs"
 function = "stepped"
+
+[[case]]
+file = "ranked/code.rs"
+function = "filled_forward"

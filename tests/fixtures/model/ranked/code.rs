@@ -92,3 +92,33 @@ pub fn stepped(n: u8) -> u16 {
     }
     sum + 1
 }
+
+fn put(room: &mut [u8], n: u8) -> usize {
+    let far = usize::from(n % 4) + 1;
+    room[..far].fill(n);
+    far
+}
+
+fn fill_all(room: &mut [u8], first: u8) -> u16 {
+    let mut rest = room;
+    let mut turns = 0;
+    let mut n = first;
+    while !rest.is_empty() {
+        rest[0] = 1;
+        let far = put(rest, n);
+        rest = &mut rest[far..];
+        n /= 3;
+        turns += 1;
+    }
+    turns
+}
+
+pub fn filled_forward(n: u8) -> u16 {
+    let mut room = [0u8; 9];
+    let turns = fill_all(&mut room, n);
+    let mut sum = turns * 1000;
+    for (at, held) in room.iter().enumerate() {
+        sum += u16::from(*held) * (at as u16 + 1);
+    }
+    sum
+}

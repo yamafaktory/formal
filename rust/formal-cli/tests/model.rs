@@ -1402,6 +1402,7 @@ fn ranked_run(function: &str, x: &Value) -> Option<Run> {
         "same_number" => ranked::same_number,
         "graded" => ranked::graded,
         "stepped" => ranked::stepped,
+        "filled_forward" => ranked::filled_forward,
         _ => return None,
     };
     let n = fitted(x);

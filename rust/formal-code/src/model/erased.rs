@@ -22,6 +22,7 @@ use super::{
     },
     language::Language,
     macros::Expander,
+    moving::standing,
     pinned::unpinned,
     waiting::{
         awaited_block,
@@ -301,6 +302,7 @@ fn expanded(
         .or_else(|| awaited_block(node, source))
         .or_else(|| unpinned(node, source))
         .or_else(|| indexed(node, source))
+        .or_else(|| standing(node, source))
     {
         let (start, end) = (node.start_byte(), node.end_byte());
         found.push(Call::of(start, end, text));

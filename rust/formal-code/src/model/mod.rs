@@ -41,6 +41,7 @@ mod making;
 mod maps;
 mod memory;
 mod modules;
+mod moving;
 mod names;
 mod numbers;
 mod order;

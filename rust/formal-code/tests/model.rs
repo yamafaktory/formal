@@ -4708,3 +4708,35 @@ fn an_item_read_without_a_check_is_read_with_one() {
     let model = open(own, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("← S_get_unchecked (s, i)"), "{model}");
 }
+
+#[test]
+fn a_mutable_slice_that_moves_forward_is_a_place_in_the_first_one() {
+    let step = "fn w(o: &mut [u8]) -> usize { if o.len() > 0 { o[0] = 1; 1 } else { 0 } }\n";
+    for (source, same) in [
+        (
+            "fn f(o: &mut [u8]) -> usize { let mut p = o; let mut n = 0; while !p.is_empty() { p[0] = 7; p = &mut p[1..]; n += 1; } n }",
+            "fn f(o: &mut [u8]) -> usize { let mut p_at: usize = 0; let mut n = 0; while !o[p_at..].is_empty() { o[p_at..][0] = 7; p_at += o[p_at..].len() - o[p_at..][1..].len(); n += 1; } n }",
+        ),
+        (
+            "fn f(mut p: &mut [u8], n: usize) -> usize { let k = w(p); p = &mut std::mem::take(&mut p)[k..]; w(&mut *p) + n }",
+            "fn f(p: &mut [u8], n: usize) -> usize { let mut p_at: usize = 0; let k = w(&mut p[p_at..]); p_at += p[p_at..].len() - p[p_at..][k..].len(); w(&mut p[p_at..]) + n }",
+        ),
+    ] {
+        let source = format!("{step}{source}");
+        let found = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let wanted = strict(&format!("{step}{same}")).unwrap_or_else(|why| panic!("{same}\n{why}"));
+        assert_eq!(found, wanted);
+    }
+    for source in [
+        "fn f(o: &mut [u8]) -> &mut [u8] { let mut p = o; p = &mut p[1..]; p }",
+        "fn f(o: &mut [u8]) { let mut p = o; p = &mut p[1..]; let mut g = || p[0] = 1; g(); }",
+        "fn f(o: &mut [u8], q: &mut [u8]) { let mut p = o; p = &mut p[1..]; p = q; p[0] = 1; }",
+        "fn f(o: &mut [u8]) { let mut p = o; p = &mut p[1..]; { let p = 3; other::go(p); } p[0] = 1; }",
+        "fn f(o: &mut [u8], p_at: usize) { let mut p = o; p = &mut p[p_at..]; p[0] = 1; }",
+    ] {
+        if let Ok(model) = open(source, "f") {
+            assert!(!model.contains("p_at +"), "{source}\n{model}");
+            assert!(!model.contains("let mut p_at"), "{source}\n{model}");
+        }
+    }
+}
