@@ -5143,6 +5143,9 @@ fn a_choice_starts_with_the_case_that_the_code_marks() {
         "fn f(n: u8) -> V { W::default().v }",
         "fn f(s: &mut V) -> V { std::mem::take(s) }",
     ] {
+        let before = "macro_rules! one { () => { 1 } }\nfn g(s: &str) -> bool { (s) == stringify!(A) && one!() == 1 }\n";
+        let later = strict(&format!("{before}{own}{source}\n{before}").replacen("fn g", "fn h", 1));
+        assert!(later.is_ok_and(|model| model.contains("V.Err")), "{source}");
         let model = strict(&format!("{own}{source}"));
         let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
         assert!(model.contains("V.Err"), "{source}\n{model}");

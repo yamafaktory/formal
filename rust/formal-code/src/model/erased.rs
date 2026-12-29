@@ -118,7 +118,8 @@ pub(super) fn erased<'b>(
     if !macros.is_empty() || language.modules.is_some() {
         expanded(tree.root_node(), near, source, macros, expander, &mut calls);
     }
-    calls.retain(|call: &Call| {
+    calls.sort_by_key(|call: &Call| (call.start, call.end));
+    calls.retain(|call| {
         let mut found = found.iter();
         !found.any(|(start, end)| *start <= call.start && call.end <= *end)
     });
