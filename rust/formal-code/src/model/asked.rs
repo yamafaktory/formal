@@ -116,6 +116,11 @@ impl<'t> Translator<'_, 't> {
         let gives = gives
             .or_else(|| self.float_answer(&whole))
             .unwrap_or_else(|| self.types.open());
+        let unnumbered = self.reach.unnumbered.borrow().contains(&node.id());
+        if unnumbered && matches!(self.types.head(&gives), Type::Open(_)) {
+            let unknown = self.unnamed_answer(&whole, 0);
+            self.types.unify(&gives, &unknown);
+        }
         self.answers.push(Call {
             node,
             name: plain(&whole),

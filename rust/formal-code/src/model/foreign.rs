@@ -360,11 +360,13 @@ impl<'t> Translator<'_, 't> {
             }
             if !self.is_settled(&gives) {
                 let node = self.answers[at].node;
+                let named = self.reach.unnumbered.borrow_mut().insert(node.id());
                 let why = refusal(
                     node,
                     "formal cannot tell the type of the answer of code outside the file",
                 );
                 match self.computed_with(&gives) {
+                    _ if named => {}
                     Some(held) => self.blame_from(Some(held), &why),
                     None => self.blame_around(node, &why),
                 }

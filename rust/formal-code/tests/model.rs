@@ -4176,11 +4176,19 @@ fn a_number_whose_type_is_unknown_leaves_a_gap_where_the_code_computes_with_it()
     for (source, gaps) in [
         (
             "fn f(n: u8) -> usize { let r = other::size(n); (r >> 8) as usize }",
-            vec!["gap: (r >> 8) as usize"],
+            vec![
+                "gap: other::size",
+                "gap: other::size()::shr",
+                "gap: as usize",
+            ],
         ),
         (
             "fn f(n: u8) -> u8 { let r = other::size(n); let l = r.len as usize - other::least(0) as usize; if l > 3 { 1 } else { 2 } }",
-            vec!["gap: r.len as usize", "gap: other::least(0) as usize"],
+            vec![
+                "gap: other::size().len",
+                "gap: other::least",
+                "gap: as usize",
+            ],
         ),
     ] {
         let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
@@ -5006,4 +5014,28 @@ fn a_call_of_outside_code_runs_once() {
             "{source}\n{model}"
         );
     }
+}
+
+#[test]
+fn an_answer_of_an_unknown_type_meets_a_number() {
+    for source in [
+        "fn f(d: i32) -> bool { other::io(d) == 0 }",
+        "fn f(d: i32) -> i32 { if other::io(d) == -1 { 1 } else { 2 } }",
+        "fn f(d: i32) -> bool { let r = other::io(d); r != 0 && r < 7 }",
+        "fn f(d: i32) -> u16 { let r = other::io(d); r as u16 }",
+        "fn f(p: &other::P) -> bool { p.feat() & 4 != 0 }",
+        "fn f<T>(n: u8) -> bool { std::mem::align_of::<T>() >= 8 }",
+        "fn f(p: &other::P) -> u16 { (p.y - p.top) as u16 }",
+        "fn f(p: &other::P) -> other::F { other::F::A | other::F::B }",
+        "fn f(p: other::P, k: other::P) -> bool { (p ^ k) << 2 != 0 }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+    }
+    let source = "fn g(n: i32) -> i32 { n }\nfn f(d: i32) -> bool { let r = other::io(d); r == 0 && g(r) == 1 }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("Option Int") && model.contains("== 0"),
+        "{model}"
+    );
 }

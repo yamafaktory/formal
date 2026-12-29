@@ -54,7 +54,7 @@ const QUIET: [&str; 12] = [
     "is_some", "len", "ok", "err",
 ];
 
-const MARKS: [(&str, &str); 11] = [
+const MARKS: [(&str, &str); 16] = [
     ("==", "eq"),
     ("!=", "ne"),
     ("<", "lt"),
@@ -66,6 +66,11 @@ const MARKS: [(&str, &str); 11] = [
     ("*", "mul"),
     ("/", "div"),
     ("%", "rem"),
+    ("&", "bitand"),
+    ("|", "bitor"),
+    ("^", "bitxor"),
+    ("<<", "shl"),
+    (">>", "shr"),
 ];
 
 pub(super) const WITH: &str = " with ";
@@ -126,6 +131,8 @@ pub(super) struct Reach {
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
     /// The types whose own `drop` runs before a function returns, with the function.
     pub(super) endings: Rc<RefCell<BTreeSet<(usize, String)>>>,
+    /// The calls whose answer meets a number, while nothing tells which type of number it is.
+    pub(super) unnumbered: Rc<RefCell<HashSet<usize>>>,
     /// The names of the functions that hold `unsafe` code.
     pub(super) risky: Rc<HashSet<String>>,
     /// The code that each unknown part stands for, by the name of the part.
@@ -146,6 +153,7 @@ impl Reach {
             + self.written.borrow().len()
             + self.handles.borrow().len()
             + self.endings.borrow().len()
+            + self.unnumbered.borrow().len()
     }
 }
 
