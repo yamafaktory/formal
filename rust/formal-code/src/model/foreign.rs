@@ -43,6 +43,8 @@ pub(super) struct Call<'t> {
     pub(super) fixed: Vec<usize>,
     /// Whether the last part of the answer is what the function around it returns at once.
     pub(super) leaves: bool,
+    /// Whether the code after the call shows that the answer keeps no reference to a changed value.
+    pub(super) free: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -457,7 +459,7 @@ impl<'t> Translator<'_, 't> {
             let lending = self.is_lending(call.node);
             let held = self.without_owned(&gives, call.node);
             let (mut goes_on, early) = held.without_early(call.leaves);
-            if self.is_thrown_away(call.node) || self.is_counted(call.node) {
+            if call.free || self.is_thrown_away(call.node) || self.is_counted(call.node) {
                 goes_on = goes_on.without_answers(call.changes);
             }
             let apart = self.apart.borrow().contains(&call.node.id());

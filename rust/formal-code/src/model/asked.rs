@@ -131,6 +131,7 @@ impl<'t> Translator<'_, 't> {
             changes: 0,
             fixed: Vec::new(),
             leaves: false,
+            free: false,
         });
         let at = self.answers.len() - 1;
         let texts: Vec<String> = values

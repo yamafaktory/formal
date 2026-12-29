@@ -37,23 +37,14 @@ impl<'t> Translator<'_, 't> {
                 others.all(|side| side.kind() == "integer_literal")
             })
         };
-        let mut below = node;
-        while let Some(above) = below.parent() {
-            match above.kind() {
-                "try_expression" | "await_expression" | "parenthesized_expression" => {}
-                "field_expression" if part(above, "value") == Some(below) => {
-                    let name = part(above, "field").map(|name| self.syntax.text(name));
-                    if !name.is_some_and(|name| ["expect", "unwrap"].contains(&name)) {
-                        return false;
-                    }
-                }
-                "call_expression" if part(above, "function") == Some(below) => {}
-                "let_declaration" => break,
-                _ => return compared(below),
-            }
-            below = above;
-        }
-        let Some(pattern) = below.parent().and_then(|held| part(held, "pattern")) else {
+        let top = self.handed_up(node);
+        let above = top
+            .parent()
+            .filter(|above| above.kind() == "let_declaration");
+        let Some(above) = above else {
+            return compared(top);
+        };
+        let Some(pattern) = part(above, "pattern") else {
             return false;
         };
         let mut around = std::iter::successors(Some(node), Node::parent);
@@ -79,6 +70,29 @@ impl<'t> Translator<'_, 't> {
         uses > 0
     }
 
+    /// The largest expression around `node` whose value is the answer of `node`, or a part of it that
+    /// the code goes on with.
+    pub(super) fn handed_up(&self, node: Node<'t>) -> Node<'t> {
+        let part = |node: Node<'t>, name: &str| node.child_by_field_name(name);
+        let mut below = node;
+        while let Some(above) = below.parent() {
+            let goes_on = match above.kind() {
+                "try_expression" | "await_expression" | "parenthesized_expression" => true,
+                "field_expression" if part(above, "value") == Some(below) => {
+                    let name = part(above, "field").map(|name| self.syntax.text(name));
+                    name.is_some_and(|name| ["expect", "unwrap"].contains(&name))
+                }
+                "call_expression" => part(above, "function") == Some(below),
+                _ => false,
+            };
+            if !goes_on {
+                break;
+            }
+            below = above;
+        }
+        below
+    }
+
     pub(super) fn lent_place(&mut self, node: Node<'t>, why: &Refusal) -> Outcome<Place<'t>> {
         let place = self.place(node).map_err(|_| why.clone())?;
         self.changeable(node, place.name)?;
@@ -93,7 +107,7 @@ impl<'t> Translator<'_, 't> {
         whole: String,
         values: &[Value],
         gives: Option<Type>,
-        lent: &[Place<'t>],
+        lent: &[(&'t str, Place<'t>)],
         why: &Refusal,
     ) -> Outcome<Value> {
         let mut around = std::iter::successors(Some(node), Node::parent);
@@ -102,7 +116,7 @@ impl<'t> Translator<'_, 't> {
         let mut changed = self
             .changed_by(node, function, false)
             .ok_or_else(|| why.clone())?;
-        changed.extend(lent.iter().map(|place| place.name));
+        changed.extend(lent.iter().map(|(_, place)| place.name));
         changed.sort_unstable();
         changed.dedup();
         let fixed = self.fixed_among(function, &changed);
@@ -110,32 +124,41 @@ impl<'t> Translator<'_, 't> {
         for name in &changed {
             let ty = self.variable(node, name)?.ty;
             let outside = matches!(self.types.head(&ty), Type::Outside(_));
-            if !(lent.iter().any(|place| place.name == *name) || outside && fixed.contains(name)) {
+            if !(lent.iter().any(|(_, place)| place.name == *name)
+                || outside && fixed.contains(name))
+            {
                 return Err(why.clone());
             }
         }
+        let paths: Vec<&str> = lent.iter().map(|(path, _)| *path).collect();
+        let free = self.keeps_none(node, &paths);
+        if free {
+            self.plain.borrow_mut().insert(node.id());
+        }
         let standard = self.standard_call(node);
         if standard.is_none()
+            && !free
             && !self.is_thrown_away(node)
             && !self.is_counted(node)
             && !Writers::is_read(self.syntax, node, function)
         {
             return Err(why.clone());
         }
-        self.declared_mutable(lent.iter().map(|place| place.name), why)?;
+        self.declared_mutable(lent.iter().map(|(_, place)| place.name), why)?;
         let answer = gives.or(standard);
         let answer = answer.unwrap_or_else(|| self.types.open());
         let mut parts = vec![answer.clone()];
-        parts.extend(lent.iter().map(|place| place.value.ty.clone()));
+        parts.extend(lent.iter().map(|(_, place)| place.value.ty.clone()));
         let count = parts.len();
         let at = self.answers.len();
         let found = self.asked_with(node, whole, values, Type::Tuple(parts), lent.len())?;
+        self.answers[at].free = free;
         let places = lent.iter().enumerate();
         self.answers[at].fixed = places
-            .filter(|(_, place)| fixed.contains(&place.name))
+            .filter(|(_, (_, place))| fixed.contains(&place.name))
             .map(|(at, _)| at)
             .collect();
-        for (at, place) in lent.iter().enumerate() {
+        for (at, (_, place)) in lent.iter().enumerate() {
             let root = self.variable(node, place.name)?.text;
             let part = projection(&found.text, at + 1, count);
             self.store(&root, &place.with(&root, &part));

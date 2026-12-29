@@ -390,7 +390,7 @@ impl<'t> Translator<'_, 't> {
                 }
                 let place = self.lent_place(inner.unwrap_or(argument), &why)?;
                 value.clone_from(&place.value);
-                places.push(place);
+                places.push((self.syntax.text(inner.unwrap_or(argument)), place));
                 changing = Some(why);
             }
             values.push(value);
