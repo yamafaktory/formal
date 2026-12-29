@@ -88,6 +88,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) integer: &'static str,
     pub(super) types: Types,
     pub(super) marked: Vec<Type>,
+    /// The code that needs a type of `marked`, by its place there.
+    pub(super) needing: HashMap<usize, usize>,
     pub(super) fresh: usize,
     pub(super) position: Option<i128>,
     pub(super) open: Vec<String>,
@@ -199,6 +201,7 @@ impl<'s, 't> Translator<'s, 't> {
             integer: language.setting("integer").unwrap_or("int"),
             types: Types::default(),
             marked: Vec::new(),
+            needing: HashMap::new(),
             fresh: 0,
             position: None,
             open: Vec::new(),

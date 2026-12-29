@@ -709,17 +709,23 @@ impl<'t> Translator<'_, 't> {
             let start = rest[at..].starts_with('⧘');
             let inner = &rest[at + '⟦'.len_utf8()..];
             let end = inner.find(['⟧', '⟫', '⧽', '⧛', '⧙']).unwrap_or(inner.len());
-            let ty = inner[..end]
-                .parse::<usize>()
-                .ok()
-                .and_then(|at| self.types.settled(&self.marked[at], self.integer))
-                .ok_or_else(|| refusal(node, "formal cannot tell the type of each value"))?;
+            let at = inner[..end].parse::<usize>().unwrap_or_default();
+            let needing = self.needing.get(&at).filter(|_| self.reach.open);
+            let ty = self.types.settled(&self.marked[at], self.integer);
+            let ty =
+                ty.ok_or_else(|| refusal(node, "formal cannot tell the type of each value"))?;
             text += &match &ty {
-                ty if turned => Self::turner(ty).ok_or_else(|| refusal(node, NO_TURN))?,
+                ty if turned => Self::turner(ty).ok_or_else(|| {
+                    self.reach.apart.borrow_mut().extend(needing);
+                    refusal(node, NO_TURN)
+                })?,
                 ty if start => self.blank_text(ty).unwrap_or("default".to_string()),
-                ty if blank => self
-                    .blank_text(ty)
-                    .ok_or_else(|| refusal(node, NO_DEFAULT))?,
+                ty if blank => self.blank_text(ty).ok_or_else(|| {
+                    let why = refusal(node, NO_DEFAULT);
+                    let mut blanks = self.reach.blanks.borrow_mut();
+                    blanks.extend(needing.map(|node| (*node, why.clone())));
+                    why
+                })?,
                 Type::Int(name) if width => (*name).to_string(),
                 _ => ty.lean(),
             };

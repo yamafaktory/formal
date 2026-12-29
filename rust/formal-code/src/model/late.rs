@@ -106,13 +106,18 @@ impl<'t> Translator<'_, 't> {
         }
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let value = self.value(receiver)?;
+        if self.reach.apart.borrow().contains(&node.id()) {
+            return self.never_told(node, name, value).map(Some);
+        }
         let head = self.types.head(&value.ty);
         let found = match (name, &head) {
             ("parse", Type::Text(Units::Characters)) => {
                 self.reads_numbers();
-                Some(self.turned_later(value, UNREAD))
+                Some(self.turned_later(node, value, UNREAD))
             }
-            ("try_into", Type::Int(_) | Type::List(_)) => Some(self.turned_later(value, UNFIT)),
+            ("try_into", Type::Int(_) | Type::List(_)) => {
+                Some(self.turned_later(node, value, UNFIT))
+            }
             (_, Type::Int(number)) if operator.is_none() && name != "parse" => {
                 let width = width_of(number).ok_or_else(|| self.unknown(node))?;
                 let size = width.bits as usize / 8;
@@ -140,8 +145,16 @@ impl<'t> Translator<'_, 't> {
         Ok(found)
     }
 
-    fn turned_later(&mut self, value: Value, error: &'static str) -> Value {
+    /// What `name` gives for `value`, when no line tells a type that formal can turn it into.
+    fn never_told(&mut self, node: Node<'t>, name: &str, value: Value) -> Outcome<Value> {
+        let kind = self.kind_of(&value).unwrap_or("value");
+        let whole = format!("{kind}::{name}");
+        self.asked(node, whole, &[value], None, true)
+    }
+
+    fn turned_later(&mut self, node: Node<'t>, value: Value, error: &'static str) -> Value {
         let wanted = self.types.open();
+        self.needing.insert(self.marked.len(), node.id());
         self.marked
             .push(Type::Tuple(vec![value.ty, wanted.clone()]));
         Value {

@@ -7027,3 +7027,38 @@ fn a_loop_over_a_type_with_its_own_next_calls_it_until_it_answers_nothing() {
         assert!(model.contains(rest), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_type_that_no_line_tells_makes_a_question_of_the_call() {
+    for (source, asked) in [
+        (
+            "fn f(p: &str) -> other::Date { let d = p.parse().unwrap(); other::keep(3); let e: other::Date = d; e }",
+            "(text_parse outside' p)",
+        ),
+        (
+            "fn f(k: u64) -> other::Small { let d = k.try_into().unwrap(); let e: other::Small = d; e }",
+            "(u64_try_into outside' k)",
+        ),
+        (
+            "fn f(p: &str) -> usize { let v: Vec<_> = p.split(',').map(|k| k.parse().unwrap()).collect(); other::all(v) }",
+            "(text_parse outside' k)",
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(asked), "{source}\n{model}");
+    }
+    let taken = "fn f(x: &mut other::X, k: u8) -> u8 { let z = std::mem::take(&mut x.n); let w = z; w.go() + k }";
+    let model = open(taken, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("gap: std::mem::take(&mut x.n) -/"),
+        "{model}"
+    );
+}
+
+#[test]
+fn code_that_nests_very_deep_does_not_stop_formal() {
+    let sum = vec!["a"; 1000].join(" + ");
+    let model = strict(&format!("fn f(a: u64) -> u64 {{ {sum} }}"));
+    assert!(model.expect("a model").contains("def f ("));
+}

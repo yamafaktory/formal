@@ -105,7 +105,7 @@ fn rewritten<'b>(
     erased((tree, near), language, whole, known, build, &expander)
 }
 
-fn refuse(what: String) -> Refusal {
+pub(super) fn refuse(what: String) -> Refusal {
     Refusal {
         file: None,
         line: None,

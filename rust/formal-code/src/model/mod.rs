@@ -250,7 +250,24 @@ fn placed(
 ///
 /// A [`Refusal`] when formal cannot translate the function exactly.
 pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
-    Prepared::of(parts, version)?.read(name, false)
+    deep(|| Prepared::of(parts, version)?.read(name, false))
+}
+
+/// The stack that a translation gets. Code nests as deep as its author likes, and each level takes
+/// a part of it.
+const STACK: usize = 1 << 28;
+
+/// What `work` gives on a thread with a stack of its own.
+fn deep(work: impl FnOnce() -> Result<String, Refusal> + Send) -> Result<String, Refusal> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK);
+        let started = thread.spawn_scoped(scope, work);
+        let started =
+            started.map_err(|why| prepared::refuse(format!("formal cannot start a thread: {why}")));
+        started?
+            .join()
+            .unwrap_or_else(|why| std::panic::resume_unwind(why))
+    })
 }
 
 /// The same as [`model`], but a type or a function that no part holds becomes one that Lean knows
@@ -260,14 +277,16 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
 ///
 /// A [`Refusal`] when formal cannot translate the rest of the function exactly.
 pub fn open_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
-    let mut prepared = Prepared::of(parts, version)?;
-    prepared.open()?;
-    prepared.read(name, true)
+    deep(|| {
+        let mut prepared = Prepared::of(parts, version)?;
+        prepared.open()?;
+        prepared.read(name, true)
+    })
 }
 
 /// What [`any_model`] gives, or else what [`assuming`] gives.
 fn decided(parts: Vec<Part>, name: &str, version: Option<&str>) -> Result<String, Refusal> {
-    let found = any_model(&parts, name, version);
+    let found = exact_or_open(&parts, name, version);
     match &found {
         Err(why) if undecided(&why.what).is_some() => {
             assuming(parts, name, version).unwrap_or(found)
@@ -284,6 +303,15 @@ fn decided(parts: Vec<Part>, name: &str, version: Option<&str>) -> Result<String
 ///
 /// The [`Refusal`] of [`any_model`].
 pub fn model_in(
+    file: &Path,
+    text: &str,
+    name: &str,
+    version: Option<&str>,
+) -> Result<String, Refusal> {
+    deep(|| model_here(file, text, name, version))
+}
+
+fn model_here(
     file: &Path,
     text: &str,
     name: &str,
@@ -331,7 +359,7 @@ fn assuming(
 ) -> Option<Result<String, Refusal>> {
     let mut held: Vec<String> = Vec::new();
     for _ in 0..DEEPEST {
-        let why = match any_model(&parts, name, version) {
+        let why = match exact_or_open(&parts, name, version) {
             Ok(text) => {
                 let build = format!("{BUILD}, where {} holds", held.join(" and "));
                 return text
@@ -358,6 +386,10 @@ fn assuming(
 ///
 /// The [`Refusal`] of [`open_model`].
 pub fn any_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
+    deep(|| exact_or_open(parts, name, version))
+}
+
+fn exact_or_open(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
     let mut prepared = Prepared::of(parts, version)?;
     prepared.read(name, false).or_else(|_| {
         prepared.open()?;
@@ -373,6 +405,16 @@ pub fn any_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<St
 ///
 /// A [`Refusal`] when formal cannot read the types of the function either.
 pub fn gap_in(
+    file: &Path,
+    text: &str,
+    name: &str,
+    version: Option<&str>,
+    why: &Refusal,
+) -> Result<String, Refusal> {
+    deep(|| gap_here(file, text, name, version, why))
+}
+
+fn gap_here(
     file: &Path,
     text: &str,
     name: &str,

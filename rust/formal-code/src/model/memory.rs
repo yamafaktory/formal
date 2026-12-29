@@ -292,6 +292,7 @@ impl<'t> Translator<'_, 't> {
         let text = match self.blank_text(ty) {
             Some(text) => text,
             None if self.types.settled(ty, self.integer).is_none() => {
+                self.needing.insert(self.marked.len(), node.id());
                 self.marked.push(ty.clone());
                 format!("⧼{}⧽", self.marked.len() - 1)
             }
