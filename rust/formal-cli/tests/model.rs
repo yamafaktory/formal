@@ -1392,8 +1392,8 @@ fn lending_run(function: &str, x: &Value) -> Option<Run> {
 }
 
 fn paths_run(function: &str, x: &Value) -> Option<Run> {
-    let n = fitted(x);
     if function == "failed" {
+        let n = fitted(x);
         return Some(Box::new(move || json!(paths::failed(n))));
     }
     let own: fn(u8) -> u8 = match function {
@@ -1405,6 +1405,7 @@ fn paths_run(function: &str, x: &Value) -> Option<Run> {
         "sized" => paths::sized,
         _ => return None,
     };
+    let n = fitted(x);
     Some(Box::new(move || json!(own(n))))
 }
 

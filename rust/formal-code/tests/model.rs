@@ -3992,3 +3992,23 @@ fn a_type_named_by_a_path_is_built_matched_and_answered() {
         assert!(model.contains("PhantomData"), "{model}");
     }
 }
+
+#[test]
+fn functions_of_one_name_get_names_that_tell_them_apart() {
+    let source = "trait T { fn g(&self) -> u8; }\n\
+         impl T for &str { fn g(&self) -> u8 { 1 } }\n\
+         impl T for [u8; 2] { fn g(&self) -> u8 { self[0] } }\n\
+         struct S;\n\
+         impl S {\n#[cfg(one)]\nfn g(&self) -> u8 { 3 }\n#[cfg(not(one))]\nfn g(&self) -> u8 { 4 }\n}";
+    let why = refusal("a.rs", source, "g");
+    let wanted = "4 functions named `g`: &str.T.g, [u8;2].T.g, S.g@7, S.g@9";
+    assert!(why.ends_with(wanted), "{why}");
+    let array = open(source, "[u8;2].T.g").expect("a model");
+    assert!(array.contains("self : List Int := input"), "{array}");
+    assert!(array.contains("code: a.rs [u8;2].T.g -/"), "{array}");
+    let text = open(source, "&str.T.g").expect("a model");
+    assert!(
+        text.contains("some 1") || text.contains("return 1"),
+        "{text}"
+    );
+}

@@ -2,10 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{
-        HashMap,
-        HashSet,
-    },
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -245,11 +242,15 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn whole_spec(&mut self, file: &str, name: &str) -> Outcome<String> {
+        let line = name.rsplit_once('@');
+        let line = line.and_then(|(name, line)| Some((name, line.parse::<usize>().ok()?)));
+        let (name, line) = line.map_or((name, None), |(name, line)| (name, Some(line)));
         let own = name.rsplit(['.', ':', '#']).next().unwrap_or(name);
         let above = name[..name.len() - own.len()].split(['.', ':', '#']);
         let above: Vec<&str> = above.filter(|word| !word.is_empty()).collect();
         let mut functions = self.syntax.named("function", own);
         functions.retain(|node| self.syntax.first(*node));
+        functions.retain(|node| line.is_none_or(|line| node.start_position().row + 1 == line));
         let exact = |node: &Node<'t>| {
             let around = self.around_words(*node);
             above.iter().all(|word| {
@@ -291,13 +292,7 @@ impl<'s, 't> Translator<'s, 't> {
                     |why| format!("formal cannot translate `{name}`: {why}"),
                 )
             } else {
-                let spell = |node: &Node<'t>| self.spelled(*node, own);
-                let mut names: Vec<String> = functions.iter().map(spell).collect();
-                let apart: HashSet<&String> = names.iter().collect();
-                if apart.len() < names.len() {
-                    let apart = functions.iter();
-                    names = apart.map(|node| self.spelled_apart(*node, own)).collect();
-                }
+                let names = self.names_apart(&functions, own);
                 format!(
                     "the file has {} functions named `{own}`: {}",
                     functions.len(),
@@ -310,7 +305,11 @@ impl<'s, 't> Translator<'s, 't> {
                 what,
             });
         };
-        let whole = self.whole(*node, own);
+        let whole = if self.is_for_unnamed(*node) {
+            self.spelled_apart(*node, own)
+        } else {
+            self.whole(*node, own)
+        };
         let called = self.syntax.text(self.name_of(*node)?);
         if let Some(why) = self.reach.gap.clone() {
             let entry = self.whole_gap(called, *node, why)?;
@@ -339,23 +338,59 @@ impl<'s, 't> Translator<'s, 't> {
         .ok_or_else(|| refusal(*node, "formal translated nothing"))
     }
 
-    fn spelled_apart(&self, function: Node<'t>, name: &str) -> String {
-        let around = std::iter::successors(function.parent(), Node::parent);
-        let mut forms = around.filter_map(|node| self.syntax.form(node));
-        let held = forms.find(|form| form.kind == "owner").and_then(|form| {
-            let name = form.part("whole").or(form.part("name"))?;
-            Some((name, form.part("trait")?))
+    /// Whether the code writes this function for a type that has no plain name, such as `&str`.
+    fn is_for_unnamed(&self, function: Node<'t>) -> bool {
+        let above = function.parent().and_then(|body| body.parent());
+        let above = above.filter(|held| held.kind() == "impl_item");
+        above.is_some_and(|held| {
+            let ty = held.child_by_field_name("type");
+            let unnamed = ty.is_some_and(|ty| {
+                matches!(ty.kind(), "array_type" | "tuple_type" | "reference_type")
+            });
+            unnamed || self.syntax.form(held).is_none()
+        })
+    }
+
+    /// A name for each of `functions` that no other one has.
+    fn names_apart(&self, functions: &[Node<'t>], own: &str) -> Vec<String> {
+        let twice =
+            |names: &[String], name: &String| names.iter().filter(|held| *held == name).count() > 1;
+        let names = functions.iter().map(|node| self.spelled(*node, own));
+        let names: Vec<String> = names.collect();
+        if !names.iter().any(|name| twice(&names, name)) {
+            return names;
+        }
+        let names = functions.iter().map(|node| self.spelled_apart(*node, own));
+        let names: Vec<String> = names.collect();
+        let lined = names.iter().zip(functions).map(|(name, node)| {
+            let line = node.start_position().row + 1;
+            if twice(&names, name) {
+                format!("{name}@{line}")
+            } else {
+                name.clone()
+            }
         });
-        let Some((owner, held)) = held.filter(|_| self.syntax.has_modules()) else {
+        lined.collect()
+    }
+
+    fn spelled_apart(&self, function: Node<'t>, name: &str) -> String {
+        let mut around = std::iter::successors(function.parent(), Node::parent);
+        let held = around.find(|node| node.kind() == "impl_item");
+        let owner = held.and_then(|held| held.child_by_field_name("type"));
+        let Some(owner) = owner.filter(|_| self.syntax.has_modules()) else {
             return self.spelled(function, name);
         };
+        let held = held.and_then(|held| held.child_by_field_name("trait"));
         let plain = |node: Node<'t>| -> String {
             let text = self.syntax.text(node);
             let end = text.find('<').unwrap_or(text.len());
             let start = text[..end].rfind("::").map_or(0, |at| at + 2);
             text[start..].split_whitespace().collect()
         };
-        format!("{}.{}.{name}", plain(owner), plain(held))
+        match held {
+            Some(held) => format!("{}.{}.{name}", plain(owner), plain(held)),
+            None => format!("{}.{name}", plain(owner)),
+        }
     }
 
     fn around_names(&self, function: Node<'t>) -> Vec<&'t str> {
@@ -400,6 +435,9 @@ impl<'s, 't> Translator<'s, 't> {
     fn spelled(&self, function: Node<'t>, name: &str) -> String {
         if !self.syntax.has_modules() {
             return self.whole(function, name);
+        }
+        if self.is_for_unnamed(function) {
+            return self.spelled_apart(function, name);
         }
         let mut words = self.around_names(function);
         words.reverse();

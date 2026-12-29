@@ -202,7 +202,10 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn owner_type(&mut self, function: Node<'t>) -> Outcome<Option<Type>> {
         let Some(owner) = self.owner(function) else {
-            return Ok(None);
+            let above = function.parent().and_then(|body| body.parent());
+            let above = above.filter(|held| held.kind() == "impl_item");
+            let ty = above.and_then(|held| held.child_by_field_name("type"));
+            return ty.map(|ty| self.ty(ty)).transpose();
         };
         let whole = self
             .around(function)
