@@ -118,7 +118,7 @@ impl<'t> Translator<'_, 't> {
             self.fixed(&answer)
         };
         let root = self.variable(node, place.name)?.text;
-        self.store(&root, &place.with(&root, &changed.text));
+        self.store_in(&place, &root, &changed.text);
         Ok(answer)
     }
 }

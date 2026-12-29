@@ -247,7 +247,7 @@ impl<'t> Translator<'_, 't> {
         };
         let root = self.variable(node, place.name)?.text;
         let whole = format!("({} ++ {text})", place.value.text);
-        self.store(&root, &place.with(&root, &whole));
+        self.store_in(&place, &root, &whole);
         Ok(Value {
             text: answer,
             ty: wrote(),

@@ -201,6 +201,14 @@ impl<'s, 't> Translator<'s, 't> {
         }
     }
 
+    /// The type that a `&mut` points at, or the type itself.
+    fn behind_mut(ty: Node<'t>) -> Node<'t> {
+        let inner = ty.child_by_field_name("type");
+        let inner =
+            inner.filter(|_| ty.kind() == "reference_type" && Self::is_mutable_reference(ty));
+        inner.unwrap_or(ty)
+    }
+
     fn declare(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
         if let (Some(name), Some(value)) = (form.part("name"), form.part("value"))
             && self
@@ -222,9 +230,8 @@ impl<'s, 't> Translator<'s, 't> {
             self.loosen(name);
             return Ok(());
         }
-        if let (true, Some(value), Some(ty)) =
-            (self.reach.open, form.part("value"), form.part("type"))
-        {
+        let wanted = form.part("type").map(Self::behind_mut);
+        if let (true, Some(value), Some(ty)) = (self.reach.open, form.part("value"), wanted) {
             let ty = self.ty(ty)?;
             self.heads_for(value, &ty);
         }
@@ -239,7 +246,10 @@ impl<'s, 't> Translator<'s, 't> {
             _ => return Err(self.unknown(node)),
         };
         let mut value = value;
-        if let Some(ty) = form.part("type") {
+        if let Some(ty) = wanted
+            .filter(|_| form.part("value").is_some())
+            .or(form.part("type"))
+        {
             let ty = self.ty(ty)?;
             value = self.coerced(value, &ty);
             self.same(node, &value.ty, &ty)?;
@@ -333,7 +343,7 @@ impl<'s, 't> Translator<'s, 't> {
             }
             self.replaces(node, &place.value.ty);
             let root = self.variable(node, place.name)?;
-            self.store(&root.text, &place.with(&root.text, &value.text));
+            self.store_in(&place, &root.text, &value.text);
             return Ok(());
         }
         match (form.part("name"), form.part("pattern")) {
@@ -452,7 +462,7 @@ impl<'s, 't> Translator<'s, 't> {
         };
         self.same(node, &value.ty, &left.ty)?;
         let root = self.variable(node, place.name)?;
-        self.store(&root.text, &place.with(&root.text, &value.text));
+        self.store_in(&place, &root.text, &value.text);
         Ok(())
     }
 
@@ -663,7 +673,7 @@ impl<'s, 't> Translator<'s, 't> {
             let place = self.renewed(node, place)?;
             let root = self.variable(node, place.name)?.text;
             let rest = format!("(List.tail {})", place.value.text);
-            self.store(&root, &place.with(&root, &rest));
+            self.store_in(&place, &root, &rest);
         }
         if let Some(walked) = walked {
             held = self.item_walked(node, walked, &held)?;
@@ -811,9 +821,34 @@ impl<'s, 't> Translator<'s, 't> {
         let at = self.frame.lines.len();
         let high = self.value(to)?;
         let low = self.keep(low, at);
+        if let Some(found) = self.range_outside(node, form, &low, &high)? {
+            return Ok(found);
+        }
         self.same(node, &low.ty, &high.ty)?;
         let high = Self::ended(form, high.text);
         Ok((format!("(Lang.range {} {high})", low.text), low.ty))
+    }
+
+    /// The steps between two ends, when one of them has a type that formal does not know.
+    fn range_outside(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        low: &Value,
+        high: &Value,
+    ) -> Outcome<Option<(String, Type)>> {
+        let outside = |end: &&Value| matches!(self.types.head(&end.ty), Type::Outside(_));
+        let Some(end) = [low, high].into_iter().find(outside) else {
+            return Ok(None);
+        };
+        let ty = end.ty.clone();
+        let owner = self.outer_owner(node, end)?.unwrap_or_default();
+        let last = form.setting("last").map_or("", |_| " and its end");
+        let whole = format!("{owner} steps{last}");
+        let gives = Type::List(Box::new(ty.clone()));
+        let values = [low.clone(), high.clone()];
+        let steps = self.asked(node, whole, &values, Some(gives), true)?;
+        Ok(Some((steps.text, ty)))
     }
 
     /// The value before the lines from `at` on, when one of them can change a variable.

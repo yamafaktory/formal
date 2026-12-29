@@ -284,7 +284,7 @@ impl<'t> Translator<'_, 't> {
         self.same(node, &value.ty, &place.value.ty)?;
         self.replaces(node, &value.ty);
         let root = self.variable(node, place.name)?.text;
-        self.store(&root, &place.with(&root, &value.text));
+        self.store_in(&place, &root, &value.text);
         Ok(())
     }
 

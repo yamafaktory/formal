@@ -98,7 +98,9 @@ impl<'t> Translator<'_, 't> {
         let mut node = node;
         while self.reach.open {
             let saved = self.clone();
-            if let Ok(place) = self.place(node) {
+            if let Ok(place) = self.place(node)
+                && !place.is_apart()
+            {
                 let outside = matches!(self.types.head(&place.value.ty), Type::Outside(_));
                 return outside.then_some(place);
             }
@@ -123,12 +125,10 @@ impl<'t> Translator<'_, 't> {
         let Some(owner) = self.outer_owner(node, &held)? else {
             return Ok(None);
         };
-        let why = self.unknown(node);
         self.changeable(node, place.name)?;
         let gives = Type::List(Box::new(self.types.open()));
         let whole = format!("{owner} in turn");
-        let lent = [(place.name, place)];
-        self.asked_lending(node, whole, &[held], Some(gives), &lent, &why)
+        self.asked(node, whole, &[held], Some(gives), true)
             .map(Some)
     }
 
@@ -203,7 +203,7 @@ impl<'t> Translator<'_, 't> {
         for (at, (_, place)) in lent.iter().enumerate() {
             let root = self.variable(node, place.name)?.text;
             let part = projection(&found.text, at + 1, count);
-            self.store(&root, &place.with(&root, &part));
+            self.store_in(place, &root, &part);
         }
         Ok(Value {
             text: projection(&found.text, 0, count),

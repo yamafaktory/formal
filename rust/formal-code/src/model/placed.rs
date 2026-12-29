@@ -208,7 +208,7 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn is_mutable_reference(node: Node<'t>) -> bool {
+    pub(super) fn is_mutable_reference(node: Node<'t>) -> bool {
         let mut cursor = node.walk();
         let mut children = node.children(&mut cursor);
         children.any(|child| child.kind() == "mutable_specifier")
@@ -371,8 +371,17 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn placed(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
-        let value = form.part("value").filter(|_| self.is_placed(node));
-        self.value(value.ok_or_else(|| self.unknown(node))?)
+        let value = form.part("value").ok_or_else(|| self.unknown(node))?;
+        if self.is_placed(node) {
+            return self.value(value);
+        }
+        let place = self.place(value)?;
+        if !place.is_apart() {
+            return Err(self.unknown(node));
+        }
+        self.changeable(node, place.name)?;
+        self.outer_owner(node, &place.value)?;
+        Ok(place.value)
     }
 
     /// The method that reads what `name` lends, when the call lends its answer to the caller.

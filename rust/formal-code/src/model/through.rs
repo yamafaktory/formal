@@ -10,6 +10,7 @@ use super::{
     places::{
         Place,
         Step,
+        changed,
     },
     syntax::{
         Form,
@@ -70,12 +71,28 @@ impl<'t> Translator<'_, 't> {
         let mut held = self.frame.pointers.iter().rev();
         let held = held.find(|(name, _)| name == root);
         if let Some((_, to)) = held.cloned() {
-            let value = to.place.with(&to.root, root);
-            self.store(&to.root, &value);
+            self.store_in(&to.place, &to.root, root);
         } else if self.reaches_outside(root, value) {
             let name = root.to_string();
             self.line(format!(
                 "{COUNT} := (Lang.afterCall {COUNT} \"{name} changes\" {name})"
+            ));
+        }
+    }
+
+    /// Puts `value` in `place`, a part of what the variable `root` holds. A part of an outside value
+    /// is no part of the model, so the model tells later unknown code about its new value.
+    pub(super) fn store_in(&mut self, place: &Place<'t>, root: &str, value: &str) {
+        let apart = |step: &Step| matches!(step, Step::Apart { .. });
+        let Some(at) = place.path.iter().rposition(apart) else {
+            self.store(root, &place.with(root, value));
+            return;
+        };
+        if let Step::Apart { from, field, held } = &place.path[at] {
+            let ty = self.lean_type(&held.ty);
+            let value = changed(&held.text, &place.path[at + 1..], value);
+            self.line(format!(
+                "{COUNT} := (Lang.afterCall {COUNT} \"{field} changes\" ({from}, ({value} : {ty})))"
             ));
         }
     }
@@ -416,7 +433,7 @@ impl<'t> Translator<'_, 't> {
             held: value.text.clone(),
         });
         let root = self.variable(node, place.name)?.text;
-        self.store(&root, &place.with(&root, &value.text));
+        self.store_in(&place, &root, &value.text);
         place.value = value;
         Ok(place)
     }
@@ -490,6 +507,14 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// Whether `node` names a parameter that is a `&mut` itself. A `let` moves that reference, so
+    /// the new name changes what the caller gets back.
+    fn is_lent_whole(&self, node: Node<'t>) -> bool {
+        let name = self.syntax.text(node);
+        let held = self.find(name).filter(|_| self.frame.lent.contains(&name));
+        held.is_some_and(|held| !matches!(self.types.head(&held.ty), Type::Outside(_)))
+    }
+
     pub(super) fn pointed_value(&mut self, node: Node<'t>) -> Outcome<Value> {
         if !self.checked() {
             return self.value(node);
@@ -503,12 +528,20 @@ impl<'t> Translator<'_, 't> {
             return Ok(value);
         }
         let form = self.syntax.form(plain);
+        if form.is_some_and(|form| form.kind == "name") && self.is_lent_whole(plain) {
+            let place = self.place(plain)?;
+            self.changeable(node, place.name)?;
+            return self.referred(node, place);
+        }
         if let Some(form) = form
             && form.kind == "lent"
             && let Some(inner) = form.part("value")
         {
             let place = self.place(inner)?;
             self.changeable(node, place.name)?;
+            if place.is_apart() {
+                return Ok(self.named(&place.value));
+            }
             return self.referred(node, place);
         }
         if self.call_named(plain, &POINTING).is_some()

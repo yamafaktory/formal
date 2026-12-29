@@ -521,6 +521,9 @@ impl<'t> Translator<'_, 't> {
                 if let Some(cut) = self.cut_by(node, &values[0], &values[1])? {
                     return Ok(self.bind(&cut.text, cut.ty));
                 }
+                if let Some(value) = self.outside_index(node, &values[0], &values[1], "index")? {
+                    return Ok(value);
+                }
                 let item = self.types.open();
                 let head = self.types.head(&values[0].ty);
                 if let Type::Map(key, held, _) = head {

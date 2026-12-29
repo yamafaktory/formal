@@ -288,7 +288,7 @@ impl<'t> Translator<'_, 't> {
             self.same(node, &place.value.ty, &ty)?;
             let root = self.variable(node, place.name)?.text;
             let value = projection(&answer.text, first + order, count);
-            self.store(&root, &place.with(&root, &value));
+            self.store_in(&place, &root, &value);
         }
         Ok(if first == 0 {
             super::translate::unit()

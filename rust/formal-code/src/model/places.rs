@@ -46,6 +46,12 @@ pub(super) enum Step {
         at: usize,
         count: usize,
     },
+    /// The field `field` of the outside value `from`, which the model read as `held`.
+    Apart {
+        from: String,
+        field: String,
+        held: Value,
+    },
 }
 
 #[derive(Clone)]
@@ -58,6 +64,11 @@ pub(super) struct Place<'t> {
 impl Place<'_> {
     pub(super) fn with(&self, root: &str, value: &str) -> String {
         changed(root, &self.path, value)
+    }
+
+    pub(super) fn is_apart(&self) -> bool {
+        let mut path = self.path.iter();
+        path.any(|step| matches!(step, Step::Apart { .. }))
     }
 
     pub(super) fn in_list(&self) -> bool {
@@ -151,6 +162,7 @@ impl<'t> Translator<'_, 't> {
         let at = form
             .part("at")
             .map(|at| format!("x{}", self.syntax.text(at)));
+        let at_place = at.is_some();
         let name = form
             .part("name")
             .map(|name| self.syntax.text(name).to_string())
@@ -185,6 +197,22 @@ impl<'t> Translator<'_, 't> {
             });
             return Ok(place);
         }
+        let called = node
+            .parent()
+            .and_then(|above| above.child_by_field_name("function"));
+        if self.reach.open
+            && called != Some(node)
+            && let Some(owner) = self.outer_owner(node, &place.value)?
+        {
+            let from = place.value.text.clone();
+            let field = name.trim_start_matches('x').to_string();
+            let field = if at_place { field } else { name };
+            let whole = format!("{owner}.{field}");
+            let held = self.asked(node, whole, &[place.value], None, false)?;
+            place.value = held.clone();
+            place.path.push(Step::Apart { from, field, held });
+            return Ok(place);
+        }
         place.value = self.field(node, &place.value, &name)?;
         place.path.push(Step::Field(escaped(&name)));
         Ok(place)
@@ -200,6 +228,17 @@ impl<'t> Translator<'_, 't> {
                 node,
                 "another name can hold the list that this line changes",
             ));
+        }
+        if self.reach.open && self.outer_owner(node, &place.value)?.is_some() {
+            let at = self.value(at)?;
+            let at = self.held(at);
+            let from = format!("({}, {})", place.value.text, at.text);
+            let held = self.outside_index(node, &place.value, &at, "index_mut")?;
+            let held = held.ok_or_else(|| self.unknown(node))?;
+            place.value = held.clone();
+            let field = "index".to_string();
+            place.path.push(Step::Apart { from, field, held });
+            return Ok(place);
         }
         let item = self.types.open();
         let list = Type::List(Box::new(item.clone()));
@@ -239,7 +278,9 @@ impl<'t> Translator<'_, 't> {
                     held.clone_from(&at_now);
                 }
                 Step::Part { at, count } => at_now = projection(&at_now, *at, *count),
-                Step::Entry { .. } | Step::Case { .. } => return Err(self.unknown(node)),
+                Step::Entry { .. } | Step::Case { .. } | Step::Apart { .. } => {
+                    return Err(self.unknown(node));
+                }
             }
         }
         place.value.text = at_now;

@@ -652,6 +652,26 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// What an index into `list` gives, when formal does not know the type of `list`. The method is
+    /// `index`, or `index_mut` when the code can change the item.
+    pub(super) fn outside_index(
+        &mut self,
+        node: Node<'t>,
+        list: &Value,
+        at: &Value,
+        method: &str,
+    ) -> Outcome<Option<Value>> {
+        if !self.reach.open {
+            return Ok(None);
+        }
+        let Some(owner) = self.outer_owner(node, list)? else {
+            return Ok(None);
+        };
+        let whole = format!("{owner}::{method}");
+        let values = [list.clone(), at.clone()];
+        self.asked(node, whole, &values, None, true).map(Some)
+    }
+
     pub(super) fn outside_operator(
         &mut self,
         node: Node<'t>,
@@ -690,6 +710,11 @@ impl<'t> Translator<'_, 't> {
         left: &Value,
         right: &Value,
     ) -> Outcome<Option<Value>> {
+        let own =
+            |ty: &Type| matches!(self.types.head(ty), Type::Open(_)) && !self.types.is_number(ty);
+        if own(&left.ty) && self.reach.open {
+            self.outer_owner(node, left)?;
+        }
         if !self.reach.open || !matches!(self.types.head(&left.ty), Type::Outside(_)) {
             return Ok(None);
         }

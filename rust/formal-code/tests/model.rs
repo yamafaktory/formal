@@ -1008,8 +1008,6 @@ fn a_change_that_the_caller_sees_is_given_back() {
         assert!(written.contains(wanted), "{source}\n{written}");
     }
     let accepted: Vec<&str> = [
-        "fn f(p: &mut P) -> i64 { let q = p; q.x = 1; q.x }",
-        "fn f(n: &mut i64) -> i64 { let m = n; *m = 1; 2 }",
         "fn f(n: &mut i64, k: &mut i64) { let mut m = n; if *k > 1 { m = k; } *m = 1; }",
         "fn f(p: &mut P, k: &mut P) { let mut n = &mut p.x; *n = 1; n = &mut k.x; *n = 2; }",
         "fn f(p: &mut P, c: bool) { let n = if c { &mut p.x } else { &mut p.l[0] }; *n = 1; }",
@@ -6603,7 +6601,8 @@ fn a_write_through_a_reference_that_unknown_code_gives_is_never_lost() {
                 set.is_some_and(|(name, _)| ["w", "x"].contains(&name))
             });
             let unknown = model.contains("with the code at") && !model.contains("let w ");
-            let asked = model.matches("_at outside'").count() > 1;
+            let asked = model.matches("_at outside'").count() > 1
+                || model.matches("_index outside'").count() > 1;
             assert!(changed || unknown || asked, "{source}\n{model}");
         }
     }
@@ -6638,7 +6637,14 @@ fn a_write_into_an_outside_value_counts_for_each_later_answer() {
             "for i in o.iter_mut() { *i = n; } o.sum()",
             "\"i changes\" i",
         ),
-        ("let w = o.list(); w.push(n); w[0]", "\"w changes\" w"),
+        (
+            "let w: Vec<u8> = o.list(); w.push(n); w[0]",
+            "\"w changes\" w",
+        ),
+        (
+            "let w = o.list(); w.push(n); w[0]",
+            "(other_O_list_answer_push outside' w n)",
+        ),
         ("o.n = n; o.sum()", "\"n changes\" (o, "),
         ("*o.at() = n; o.sum()", "\"value changes\" ("),
         (
@@ -6649,8 +6655,8 @@ fn a_write_into_an_outside_value_counts_for_each_later_answer() {
             "let w = o.get(); let a = other::num(); if n > 3 { *w = a; } o.sum()",
             "\"w changes\" w",
         ),
-        ("o[3] = n; o.sum()", "(other_O_index_mut outside' o 3 "),
-        ("o.n += n; o.sum()", "← (other_O_n outside' o "),
+        ("o[3] = n; o.sum()", "(other_O_index_mut outside' o 3)"),
+        ("o.n += n; o.sum()", "\"n changes\" (o, (v'3 "),
     ] {
         let source = format!("fn f(o: &mut other::O, n: u8) -> u8 {{ {body} }}");
         let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
@@ -6859,4 +6865,86 @@ fn a_callback_can_give_its_own_variable_a_new_value() {
     let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
     assert!(model.contains("let key : "), "{model}");
     assert!(!model.contains("key := v'1"), "{model}");
+}
+
+#[test]
+fn a_part_of_an_outside_value_can_be_lent() {
+    let own = "fn own(v: &mut u8) { *v = 9; }\nfn owns(v: &mut Vec<u8>) { v.push(9); }\n";
+    for (body, told) in [
+        ("own(&mut x.n); x.sum()", "\"n changes\" (x, (v'2 : Int))"),
+        (
+            "owns(&mut x.l); x.sum()",
+            "\"l changes\" (x, (v'2 : (List Int)))",
+        ),
+        (
+            "other::go(&mut x.n); x.sum()",
+            "\"n changes\" (x, (v'2.2 : ",
+        ),
+        (
+            "let y: &mut u8 = &mut x.n; *y = k; x.sum()",
+            "\"y changes\" y",
+        ),
+        (
+            "let (a, b) = (&mut x.n, &mut x.m); *a = k; *b = 3; x.sum()",
+            "\"value changes\" (a, ",
+        ),
+        ("for i in &mut x.l { *i = k; } x.sum()", "\"i changes\" i"),
+        (
+            "other::go(&mut x.l[2]); x.sum()",
+            "\"index changes\" ((v'1, 2), ",
+        ),
+    ] {
+        let source = format!("{own}fn f(x: &mut other::X, k: u8) -> u8 {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(told), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_moved_mutable_reference_still_changes_what_the_caller_holds() {
+    for (source, back) in [
+        (
+            "fn f(n: &mut i64) -> i64 { let m = n; *m = 1; 2 }",
+            "  n := m",
+        ),
+        (
+            "fn f(n: &mut u8, k: u8) -> u8 { let m: &mut u8 = n; *m = k; *m }",
+            "  n := m",
+        ),
+        (
+            "struct P { x: i64 }\nfn f(p: &mut P) -> i64 { let q = p; q.x = 1; q.x }",
+            "  p := q",
+        ),
+        (
+            "fn f(k: u8) -> u8 { let mut v = k; let y: &mut u8 = &mut v; *y = 3; v }",
+            "  v := y",
+        ),
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(back), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn an_operator_of_an_unknown_type_is_a_question() {
+    for (body, asked) in [
+        (
+            "o.n += k; o.sum()",
+            "(other_O_n_answer_add_assign outside' v'1 v'2)",
+        ),
+        (
+            "let w = o.list(); w[0]",
+            "(other_O_list_answer_index outside' w 0)",
+        ),
+        (
+            "let mut t = 0u8; for i in 0..o.len() { t += o.at(i); } t",
+            "(other_O_at outside' o i)",
+        ),
+    ] {
+        let source = format!("fn f(o: &mut other::O, k: u8) -> u8 {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(asked), "{source}\n{model}");
+    }
 }
