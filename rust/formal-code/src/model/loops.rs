@@ -228,13 +228,12 @@ impl<'t> Translator<'_, 't> {
         let receiver = form.part("receiver");
         let name = form.part("name").map(|name| self.syntax.text(name));
         let held = self.syntax.language.changing.iter();
-        let mut held = held.filter(|(_, entries)| {
-            takes(entries)
-                == form
-                    .part("arguments")
-                    .map(Syntax::children)
-                    .map(|held| held.len())
+        let given = form.part("arguments").map(Syntax::children);
+        let given = given.map(|held| match held.as_slice() {
+            [only] if range_form(self.syntax, *only).is_some() => 2,
+            held => held.len(),
         });
+        let mut held = held.filter(|(_, entries)| takes(entries) == given);
         form.kind == "call"
             && receiver.is_some_and(|node| {
                 self.points(node)
@@ -242,6 +241,35 @@ impl<'t> Translator<'_, 't> {
                     || self.syntax.form(node).is_some_and(Form::is_place)
             })
             && held.any(|(key, _)| key.rsplit('.').next() == name)
+    }
+
+    /// `whole`, and where `range` starts and ends in it.
+    pub(super) fn with_ends(
+        &mut self,
+        node: Node<'t>,
+        whole: Value,
+        range: Node<'t>,
+    ) -> Outcome<Vec<Value>> {
+        let form = range_form(self.syntax, range).ok_or_else(|| self.unknown(node))?;
+        let whole = self.held(whole);
+        let mut ends = Vec::new();
+        for end in ["from", "to"] {
+            let end = form.part(end).map(|end| self.value(end)).transpose()?;
+            ends.push(end.map(|end| self.held(end)));
+        }
+        let place = |text: String| Value {
+            text,
+            ty: Type::Int("usize"),
+        };
+        let high = match ends.pop().flatten() {
+            Some(high) => Value {
+                text: Self::ended(form, high.text),
+                ty: high.ty,
+            },
+            None => self.length(node, &whole)?,
+        };
+        let low = ends.pop().flatten();
+        Ok(vec![whole, low.unwrap_or_else(|| place("0".into())), high])
     }
 
     pub(super) fn change(
@@ -257,12 +285,18 @@ impl<'t> Translator<'_, 't> {
         };
         let place = self.place(receiver)?;
         self.replaces(node, &place.value.ty);
-        let mut values = self.received(place.value.clone(), ("", ""), arguments)?;
+        let mut values = match arguments {
+            [only] if range_form(self.syntax, *only).is_some() => {
+                self.with_ends(node, place.value.clone(), *only)?
+            }
+            _ => self.received(place.value.clone(), ("", ""), arguments)?,
+        };
         self.changeable(node, place.name)?;
         for value in &mut values {
             *value = self.held(value.clone());
         }
         values[0] = self.fixed(&values[0]);
+        self.has_room(node, key, &values, arguments)?;
         let answer = match answer {
             [] => unit(),
             entries => self.applied(node, key, entries, &values, arguments)?,
@@ -279,6 +313,11 @@ impl<'t> Translator<'_, 't> {
         self.store_in(&place, &root, &changed.text);
         Ok(answer)
     }
+}
+
+pub(super) fn range_form<'s, 't>(syntax: &'s Syntax<'t>, node: Node<'t>) -> Option<&'s Form<'t>> {
+    let form = syntax.form(syntax.plain(node));
+    form.filter(|form| form.kind == "range")
 }
 
 fn takes(entries: &[String]) -> Option<usize> {

@@ -7195,3 +7195,45 @@ fn a_field_can_hold_a_range_and_texts_can_be_joined() {
         assert!(model.contains(wanted), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_part_of_a_list_can_be_taken_out_or_lent() {
+    for (source, wanted) in [
+        (
+            "fn f(v: &mut Vec<u8>, n: usize) { v.drain(..n); }",
+            "← (Lang.withoutPart v'2 0 n)",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>, n: usize) -> Vec<u8> { v.drain(1..=n).collect() }",
+            "Int := (n + 1)",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>) -> u8 { let mut t = 0; for k in v.drain(..) { t ^= k; } t }",
+            "← (Lang.withoutPart v'",
+        ),
+        (
+            "fn f(s: &mut String, n: usize) { s.drain(..n); }",
+            "← (Lang.withoutLetters v'2 0 n)",
+        ),
+        ("fn f(v: &mut Vec<u8>) { v.resize(9, 7); }", " 9 7)"),
+        (
+            "fn f(v: &mut Vec<u8>) { v.reserve(9); v.push(1); }",
+            "(Lang.roomFor ",
+        ),
+        (
+            "fn f(v: &mut [u8], n: usize) -> Option<usize> { let w = v.get_mut(1..n)?; w[0] = 1; Some(w.len()) }",
+            "v := (Lang.putBack v v'2 w)",
+        ),
+        (
+            "fn f(v: &[u8]) -> Vec<u8> { let mut r = v.to_owned(); r[0] = 1; r }",
+            "r := (List.set r (Int.toNat 0) 1)",
+        ),
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(wanted), "{source}\n{model}");
+    }
+    let source = "fn f(v: &mut Vec<u8>, n: usize) { v.resize(n, 7); }";
+    assert!(strict(source).is_err());
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("room for so many items"), "{model}");
+}

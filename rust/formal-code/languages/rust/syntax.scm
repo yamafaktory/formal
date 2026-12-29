@@ -239,6 +239,7 @@
 (call_expression function: (generic_function function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name) type_arguments: (type_arguments) @call.given) arguments: (_) @call.arguments) @call
 (range_expression . (_) @range.from . ".." @_seen .) @range
 (range_expression . ".." @_seen . (_) @range.to .) @range
+(range_expression . ".." @_seen .) @range
 ((assignment_expression left: (range_expression . ".." @_seen .) @_seen "=" @_seen right: (_) @range.to) @range (#set! last "in"))
 (scoped_identifier path: (_) @case.type name: (identifier) @case.name) @case
 (const_block body: (_) @group.value) @group

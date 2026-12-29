@@ -6,6 +6,7 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    loops::range_form,
     outside::COUNT,
     places::{
         Place,
@@ -291,6 +292,12 @@ impl<'t> Translator<'_, 't> {
         }
         place.value = self.fixed(&place.value);
         let whole = place.value.clone();
+        if let ("get_mut", Some(range), Type::List(_)) =
+            (name, argument, self.types.head(&whole.ty))
+            && range_form(self.syntax, range).is_some()
+        {
+            return self.lent_part(node, place, range).map(Some);
+        }
         let key = argument.map(|key| self.value(key)).transpose()?;
         let key = key.map(|key| self.fixed(&key));
         let kind = match self.types.head(&whole.ty) {
@@ -342,6 +349,35 @@ impl<'t> Translator<'_, 't> {
         Ok(Some((option, place)))
     }
 
+    /// The part `range` of the list at `place`, which is not there when the list is too short.
+    fn lent_part(
+        &mut self,
+        node: Node<'t>,
+        mut place: Place<'t>,
+        range: Node<'t>,
+    ) -> Outcome<(Value, Place<'t>)> {
+        let ends = self.with_ends(node, place.value.clone(), range)?;
+        let [whole, low, high] = ends.as_slice() else {
+            return Err(self.unknown(node));
+        };
+        let (low, high) = (self.fixed(low).text, self.fixed(high).text);
+        let option = self.named(&Value {
+            text: format!("(Lang.cut {} {low} {high})", whole.text),
+            ty: Type::Option(Box::new(whole.ty.clone())),
+        });
+        let held = format!("(Option.getD {} default)", option.text);
+        place.path.push(Step::Slice {
+            from: low,
+            to: high,
+            held: held.clone(),
+        });
+        place.value = Value {
+            text: held,
+            ty: whole.ty.clone(),
+        };
+        Ok((option, place))
+    }
+
     fn held_place(&mut self, mut place: Place<'t>) -> Option<(Value, Place<'t>)> {
         let Type::Option(item) = self.types.head(&place.value.ty) else {
             return None;
@@ -386,8 +422,12 @@ impl<'t> Translator<'_, 't> {
             self.bind(&option.text, place.value.ty.clone())
         };
         let text = place.value.text.clone();
-        if let Some(Step::Item { held, .. } | Step::Entry { held, .. } | Step::Held(held)) =
-            place.path.last_mut()
+        if let Some(
+            Step::Item { held, .. }
+            | Step::Entry { held, .. }
+            | Step::Slice { held, .. }
+            | Step::Held(held),
+        ) = place.path.last_mut()
         {
             *held = text;
         }

@@ -741,6 +741,11 @@ def Lang.filledOr {α : Type} (x : Option α) (y : α) : Option α := some (x.ge
 
 def Lang.emptyFor {α : Type} (_ : Int) : List α := []
 
+def Lang.roomFor {α : Type} (xs : List α) (_ : Int) : List α := xs
+
+def Lang.resized {α : Type} (xs : List α) (n : Int) (x : α) : List α :=
+  xs.take n.toNat ++ List.replicate (n.toNat - xs.length) x
+
 def Lang.repeatedText (text : List Char) (n : Int) : Option (List Char) :=
   if Int.ofNat (Lang.size text) * n ≤ 9223372036854775807 then
     some (if text.isEmpty then [] else (List.replicate n.toNat text).flatten)
@@ -1306,6 +1311,16 @@ def Lang.withText (text : List Char) (n : Int) (part : List Char) : Option (List
 
 def Lang.withLetter (text : List Char) (n : Int) (c : Char) : Option (List Char) :=
   withText text n [c]
+
+def Lang.withoutPart {α : Type} (xs : List α) (a b : Int) : Option (List α) :=
+  if 0 ≤ a ∧ a ≤ b ∧ b ≤ Int.ofNat xs.length then some (xs.take a.toNat ++ xs.drop b.toNat)
+  else none
+
+def Lang.withoutLetters (text : List Char) (a b : Int) : Option (List Char) := do
+  if b < a then none
+  let (first, _) ← cutAt text a
+  let (_, last) ← cutAt text b
+  some (first ++ last)
 
 def Lang.cutTo (text : List Char) (n : Int) : Option (List Char) :=
   if n ≥ Int.ofNat (size text) then some text else (cutAt text n).map (·.1)

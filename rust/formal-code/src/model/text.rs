@@ -229,7 +229,16 @@ pub(super) fn of_letters(text: &str) -> String {
     }
 }
 
-const ROOMY: [&str; 3] = ["list.repeat", "String::with_capacity", "Vec::with_capacity"];
+const ROOMY: [&str; 8] = [
+    "String::with_capacity",
+    "Vec::with_capacity",
+    "list.repeat",
+    "list.reserve",
+    "list.reserve_exact",
+    "list.resize",
+    "text.reserve",
+    "text.reserve_exact",
+];
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn units(&self) -> Units {
@@ -606,23 +615,33 @@ impl<'t> Translator<'_, 't> {
         let Some(entries) = self.syntax.language.library.get(key) else {
             return Ok(None);
         };
-        if ROOMY.contains(&key)
-            && self.checked()
-            && !arguments
-                .last()
-                .is_some_and(|size| self.settled_size(*size))
-        {
-            let size = values.last().filter(|_| self.reach.open);
-            let size = size.ok_or_else(|| {
-                refusal(
-                    node,
-                    "formal needs a size here that is a number or comes from a length",
-                )
-            })?;
-            self.asks_room(node, size)?;
-        }
+        self.has_room(node, key, values, arguments)?;
         self.applied(node, key, entries, values, arguments)
             .map(Some)
+    }
+
+    /// Asks whether the memory holds what the call `key` needs, unless its size is settled.
+    pub(super) fn has_room(
+        &mut self,
+        node: Node<'t>,
+        key: &str,
+        values: &[Value],
+        arguments: &[Node<'t>],
+    ) -> Outcome<()> {
+        let Some(size) = arguments.first() else {
+            return Ok(());
+        };
+        if !ROOMY.contains(&key) || !self.checked() || self.settled_size(*size) {
+            return Ok(());
+        }
+        let asked = values.get(values.len() - arguments.len());
+        let asked = asked.filter(|_| self.reach.open).ok_or_else(|| {
+            refusal(
+                node,
+                "formal needs a size here that is a number or comes from a length",
+            )
+        })?;
+        self.asks_room(node, asked)
     }
 
     fn compared(&mut self, node: Node<'t>, helper: &str, item: &[Type]) -> Outcome<()> {
