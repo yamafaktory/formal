@@ -66,7 +66,7 @@ impl<'t> Translator<'_, 't> {
             _ => {}
         }
         let head = self.types.head(ty);
-        if self.is_unsized(&head) {
+        if matches!(head, Type::Outside(_)) {
             self.aims.insert(node.id(), head);
             return;
         }
@@ -106,7 +106,7 @@ impl<'t> Translator<'_, 't> {
         if !self.reach.open
             || held == wanted
             || matches!(held, Type::Open(_) | Type::Never)
-            || !self.is_unsized(&wanted)
+            || !(self.is_unsized(&wanted) || self.is_outcome(&held, &wanted))
         {
             return Ok(value);
         }
@@ -114,5 +114,23 @@ impl<'t> Translator<'_, 't> {
             return Err(refusal(node, "code outside the file can change this value"));
         }
         self.turned_into(node, value, wanted)
+    }
+
+    /// Whether the code writes an outcome where its answer has a type that no file here holds, such
+    /// as an alias of `Result`.
+    fn is_outcome(&mut self, held: &Type, wanted: &Type) -> bool {
+        let Type::Outside(name) = wanted else {
+            return false;
+        };
+        let bad = match held {
+            Type::Option(_) => return true,
+            Type::Result(_, bad) => bad,
+            _ => return false,
+        };
+        if matches!(self.types.head(bad), Type::Open(_)) {
+            let fault = self.fault_of(name);
+            self.types.unify(bad, &fault);
+        }
+        true
     }
 }

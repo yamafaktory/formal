@@ -78,20 +78,37 @@ impl<'t> Translator<'_, 't> {
         self.attempted(node, &value)
     }
 
+    /// An unknown value that `?` reads, as the outcome that it stands for.
+    fn branched(&mut self, node: Node<'t>, value: &Value, result: &Type) -> Outcome<Value> {
+        let head = self.types.head(&value.ty);
+        let asked = matches!(head, Type::Open(_)) && self.answered(&value.ty).is_some();
+        let outside = matches!(head, Type::Outside(_));
+        if !asked && !outside {
+            return Ok(value.clone());
+        }
+        let good = Box::new(self.types.open());
+        let ty = match self.types.head(result) {
+            Type::Result(_, bad) => Type::Result(good, bad),
+            Type::Option(_) => Type::Option(good),
+            Type::Outside(name) => Type::Result(good, Box::new(self.fault_of(&name))),
+            _ => return Ok(value.clone()),
+        };
+        if outside {
+            return self.in_branches(node, value.clone(), ty);
+        }
+        self.same(node, &value.ty, &ty)?;
+        Ok(value.clone())
+    }
+
     pub(super) fn attempted(&mut self, node: Node<'t>, value: &Value) -> Outcome<Value> {
         let result = self.frame.result.clone();
         let other = Box::new(self.types.open());
-        if matches!(self.types.head(&value.ty), Type::Open(_))
-            && self.answered(&value.ty).is_some()
-            && let Type::Result(_, bad) = self.types.head(&result)
-        {
-            let ty = Type::Result(Box::new(self.types.open()), bad);
-            self.same(node, &value.ty, &ty)?;
-        }
+        let value = &self.branched(node, value, &result)?;
         if let Type::Result(good, bad) = self.types.head(&value.ty) {
+            let outside = matches!(self.types.head(&result), Type::Outside(_));
             let turned = self.turns(&result, &bad);
             let wrapped = self.wraps(&result, &bad);
-            if turned.is_none() && wrapped.is_none() {
+            if turned.is_none() && wrapped.is_none() && !outside {
                 self.same(node, &result, &Type::Result(other, bad.clone()))?;
             }
             if value.text == WRITTEN {
@@ -109,7 +126,12 @@ impl<'t> Translator<'_, 't> {
             } else if let Some(ty) = wrapped {
                 held = self.asked_from(node, held, ty)?;
             }
-            self.answer(node, &format!("(Lang.Result.error {})", held.text))?;
+            if outside {
+                let whole = self.asked_from(node, held, result)?;
+                self.answer(node, &whole.text)?;
+            } else {
+                self.answer(node, &format!("(Lang.Result.error {})", held.text))?;
+            }
             self.frame.depth -= 1;
             return Ok(Value {
                 text: format!("(Option.getD (Lang.good {}) default)", value.text),

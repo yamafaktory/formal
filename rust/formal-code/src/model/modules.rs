@@ -104,6 +104,7 @@ impl<'t> Syntax<'t> {
                     inner.push(body_of(node));
                     item = node;
                 }
+                Some(form) if matches!(form.kind, "owner" | "unlike") => item = node,
                 _ => {}
             }
             below = node;

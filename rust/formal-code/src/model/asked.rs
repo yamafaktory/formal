@@ -227,6 +227,12 @@ impl<'t> Translator<'_, 't> {
         )))
     }
 
+    pub(super) fn in_branches(&mut self, node: Node<'t>, value: Value, ty: Type) -> Outcome<Value> {
+        let owner = self.outer_owner(node, &value)?.unwrap_or_default();
+        let whole = format!("{owner} in branches");
+        self.asked(node, whole, &[value], Some(ty), false)
+    }
+
     pub(super) fn asked_from(&mut self, node: Node<'t>, held: Value, ty: Type) -> Outcome<Value> {
         let made = Value {
             text: held.text,

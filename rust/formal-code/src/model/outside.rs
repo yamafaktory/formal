@@ -24,6 +24,7 @@ use super::{
         never_stops,
         without_literals,
     },
+    strangers::UNSIZED,
     syntax::{
         Form,
         Syntax,
@@ -182,7 +183,10 @@ impl<'t> Translator<'_, 't> {
         let Some(whole) = self.outer_owner(node, &value)? else {
             return Ok(self.added_method(receiver, value, text));
         };
-        let own = !whole.starts_with("dyn ") && !self.syntax.named("function", text).is_empty();
+        let bare = whole.strip_prefix(UNSIZED).unwrap_or(&whole);
+        let last = bare.rsplit("::").next().unwrap_or(bare).trim();
+        let own = !self.syntax.named("unlike", last).is_empty()
+            || bare == whole && !self.syntax.named("function", text).is_empty();
         Ok(Some(Called {
             gives: self.promised_by(&whole, text),
             whole: format!("{whole}::{text}"),

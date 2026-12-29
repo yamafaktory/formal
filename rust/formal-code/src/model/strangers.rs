@@ -151,6 +151,10 @@ impl<'t> Translator<'_, 't> {
         Some(self.foreign_type(&whole))
     }
 
+    pub(super) fn fault_of(&mut self, name: &str) -> Type {
+        self.foreign_type(&format!("the fault of {name}"))
+    }
+
     pub(super) fn foreign_type(&mut self, whole: &str) -> Type {
         let whole: String = whole.split_whitespace().collect::<Vec<_>>().join(" ");
         let found = self.outer_types.iter().find(|(_, held)| *held == whole);
