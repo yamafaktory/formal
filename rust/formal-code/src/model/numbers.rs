@@ -189,6 +189,9 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn negate(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let inner = form.part("value").ok_or_else(|| self.unknown(node))?;
+        if self.reach.open && form.kind == "negate" && inner.kind() == "float_literal" {
+            return self.float(inner, "-");
+        }
         let value = self.value(inner)?;
         if let Some(value) = self.own_sign(node, form.kind, &value)? {
             return Ok(value);

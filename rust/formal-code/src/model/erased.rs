@@ -219,6 +219,44 @@ fn open_range(call: Node<'_>) -> Option<(usize, usize)> {
     misread.then(|| (body.start_byte(), call.end_byte()))
 }
 
+/// An item read without a check, written as one read with a check. Both give the same item where
+/// the code keeps the rules of the language, and the second one stops elsewhere.
+fn indexed(whole: Node<'_>, source: &str) -> Option<String> {
+    let behind = whole.kind() == "unary_expression" && source[whole.byte_range()].starts_with('*');
+    let node = if behind { whole.named_child(0)? } else { whole };
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let function = node.child_by_field_name("function")?;
+    let list = function.child_by_field_name("value")?;
+    let name = function.child_by_field_name("field")?;
+    let lent = match &source[name.byte_range()] {
+        "get_unchecked" => "&",
+        "get_unchecked_mut" => "&mut ",
+        _ => return None,
+    };
+    let arguments = node.child_by_field_name("arguments")?;
+    let at = arguments.named_child(0)?;
+    let own = source.contains("fn get_unchecked")
+        || source.contains("Deref for") && source.contains("Index");
+    if own || arguments.named_child_count() != 1 {
+        return None;
+    }
+    let item = format!(
+        "{}[{}]",
+        &source[list.byte_range()],
+        &source[at.byte_range()]
+    );
+    let text = if behind {
+        item
+    } else {
+        format!("({lent}{item})")
+    };
+    let lines = |text: &str| text.matches('\n').count();
+    let more = lines(&source[whole.byte_range()]) - lines(&text);
+    Some(format!("{text}{}", "\n".repeat(more)))
+}
+
 fn expanded(
     node: Node<'_>,
     near: Option<&Near>,
@@ -262,6 +300,7 @@ fn expanded(
         .or_else(|| closed(node, source))
         .or_else(|| awaited_block(node, source))
         .or_else(|| unpinned(node, source))
+        .or_else(|| indexed(node, source))
     {
         let (start, end) = (node.start_byte(), node.end_byte());
         found.push(Call::of(start, end, text));

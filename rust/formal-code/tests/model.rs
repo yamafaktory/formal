@@ -4670,3 +4670,41 @@ fn a_list_of_a_computed_size_asks_first_whether_there_is_room() {
         assert!(model.matches("← (other_len").count() <= 1, "{model}");
     }
 }
+
+#[test]
+fn a_negative_number_with_a_point_is_one_unknown_number() {
+    for source in [
+        "const A: f64 = -7.0e-09;\nfn f(x: f64) -> f64 { x * A }",
+        "fn f(x: f64) -> f64 { let y: f64 = -7.0e-09; x * y }",
+        "fn f(x: f32) -> bool { x < -7.0e-09 }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{model}");
+        assert!(model.contains("-7.0e-09"), "{model}");
+    }
+}
+
+#[test]
+fn an_item_read_without_a_check_is_read_with_one() {
+    for (source, same) in [
+        (
+            "fn f(v: &[u8], i: usize) -> u8 { unsafe { *v.get_unchecked(i) } }",
+            "fn f(v: &[u8], i: usize) -> u8 { unsafe { v[i] } }",
+        ),
+        (
+            "fn f(v: &mut [u8], i: usize) { unsafe { *v.get_unchecked_mut(i) = 3; } }",
+            "fn f(v: &mut [u8], i: usize) { unsafe { v[i] = 3; } }",
+        ),
+        (
+            "fn f(v: &[u8], i: usize) -> usize { unsafe { v.get_unchecked(i..).len() } }",
+            "fn f(v: &[u8], i: usize) -> usize { unsafe { v[i..].len() } }",
+        ),
+    ] {
+        let found = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let wanted = open(same, "f").unwrap_or_else(|why| panic!("{same}\n{why}"));
+        assert_eq!(found, wanted);
+    }
+    let own = "struct S(u8);\nimpl S { fn get_unchecked(&self, i: usize) -> u8 { self.0 } }\nfn f(s: S, i: usize) -> u8 { s.get_unchecked(i) }";
+    let model = open(own, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("← S_get_unchecked (s, i)"), "{model}");
+}

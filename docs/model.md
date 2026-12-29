@@ -42,7 +42,8 @@ of the same function can give two answers. These assumptions are not checked:
 - Outside code changes only what it can reach through a `&mut`. A type with `Cell`, `RefCell` or a lock can change behind a `&`. The
   model does not follow such a change inside an outside value.
 - A value of an outside type is only an identity. Two equal ones can hold different things at different times.
-- Code in `unsafe` keeps the rules of Rust.
+- Code in `unsafe` keeps the rules of Rust. The model reads `get_unchecked` as an index with a check, so it stops where the index is out of
+  range.
 - A clone of an outside value equals that value.
 - An attribute macro in the table of `language.toml` leaves the function as written.
 - The build is the default one of Cargo, on Linux x86-64. When the default features leave the function out, **formal** reads the crate

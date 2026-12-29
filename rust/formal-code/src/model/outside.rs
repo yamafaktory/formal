@@ -449,13 +449,7 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn outside_value(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
         match node.kind() {
             "macro_invocation" => return self.outside_macro(node),
-            "float_literal" => {
-                let text = self.syntax.text(node);
-                let ty = FLOATS.iter().find(|ty| text.ends_with(**ty));
-                let ty = ty.map(|ty| self.foreign_type(ty));
-                let whole = format!("{NUMBER}{text}");
-                return self.asked(node, whole, &[], ty, false).map(Some);
-            }
+            "float_literal" => return self.float(node, "").map(Some),
             "call_expression" => return self.outside_method(node),
             _ => {}
         }
@@ -574,6 +568,13 @@ impl<'t> Translator<'_, 't> {
             self.introduce(name, &part);
         }
         Ok(())
+    }
+
+    pub(super) fn float(&mut self, node: Node<'t>, sign: &str) -> Outcome<Value> {
+        let text = self.syntax.text(node);
+        let ty = FLOATS.iter().find(|ty| text.ends_with(**ty));
+        let ty = ty.map(|ty| self.foreign_type(ty));
+        self.asked(node, format!("{NUMBER}{sign}{text}"), &[], ty, false)
     }
 
     fn outside_macro(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
