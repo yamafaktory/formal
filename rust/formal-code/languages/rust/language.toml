@@ -299,7 +299,7 @@ programs = "bin"
 index = "mod"
 
 [around]
-attribute_item = ["allow(", "automatically_derived", "arg(", "mutants::skip", "proc_macro", "proc_macro_attribute", "proc_macro_derive(", "stable(", "unsafe(no_mangle)", "unstable(", "clap(", "command(", "error(", "from", "source", "cold", "deny(", "deprecated", "deprecated(", "derive(", "doc(", "expect(", "forbid(", "inline", "inline(", "must_use", "must_use(", "must_use =", "deprecated =", "doc =", "doc_cfg(", "default", "no_mangle", "no_panic", "no_panic::no_panic", "non_exhaustive", "repr(", "rustfmt::skip", "serde(", "track_caller", "warn("]
+attribute_item = ["allow(", "optimize(", "automatically_derived", "arg(", "mutants::skip", "proc_macro", "proc_macro_attribute", "proc_macro_derive(", "stable(", "unsafe(no_mangle)", "unstable(", "clap(", "command(", "error(", "from", "source", "cold", "deny(", "deprecated", "deprecated(", "derive(", "doc(", "expect(", "forbid(", "inline", "inline(", "must_use", "must_use(", "must_use =", "deprecated =", "doc =", "doc_cfg(", "default", "no_mangle", "no_panic", "no_panic::no_panic", "non_exhaustive", "repr(", "rustfmt::skip", "serde(", "track_caller", "warn("]
 inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(", "doc =", "expect(", "feature(", "forbid(", "no_main", "no_std", "recursion_limit =", "warn("]
 
 [declared]

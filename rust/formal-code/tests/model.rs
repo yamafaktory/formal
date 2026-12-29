@@ -4354,3 +4354,16 @@ fn a_type_parameter_hides_a_trait_with_its_name() {
     assert!(model.contains("opaque"), "{model}");
     assert!(!model.contains("143"), "{model}");
 }
+
+#[test]
+fn a_hint_about_the_size_of_the_code_changes_nothing() {
+    for hint in [
+        "#[optimize(size)]",
+        "#[cfg_attr(feature = \"nightly\", optimize(size))]",
+    ] {
+        let source = format!(
+            "struct S {{ n: u8 }}\nimpl S {{ #[inline]\n{hint}\nfn f(&mut self, n: u8) {{ self.n = n; }} }}"
+        );
+        open(&source, "f").unwrap_or_else(|why| panic!("{hint}\n{why}"));
+    }
+}
