@@ -296,10 +296,12 @@ impl<'t> Writers<'t> {
 
     pub(super) fn strangers(
         syntax: &Syntax<'t>,
-        node: Node<'t>,
+        nodes: &[Node<'t>],
         known: impl Fn(&str) -> bool,
     ) -> bool {
-        let mut function = node;
+        let Some(mut function) = nodes.first().copied() else {
+            return false;
+        };
         while function.kind() != "function_item" {
             let Some(outer) = function.parent() else {
                 return true;
@@ -309,9 +311,11 @@ impl<'t> Writers<'t> {
         let mut names = Self(HashSet::new(), HashSet::new());
         names.bound(syntax, function);
         let mut inner = Self(HashSet::new(), HashSet::new());
-        inner.bound(syntax, node);
         let mut words = HashSet::new();
-        mentioned(syntax, node, &mut words);
+        for node in nodes {
+            inner.bound(syntax, *node);
+            mentioned(syntax, *node, &mut words);
+        }
         let mut words = words.into_iter();
         words.any(|word| names.0.contains(word) && !inner.0.contains(word) && !known(word))
     }

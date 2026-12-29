@@ -70,7 +70,7 @@ impl<'t> Translator<'_, 't> {
             .collect()
     }
 
-    fn drops(&self, ty: &Type) -> bool {
+    pub(super) fn drops(&self, ty: &Type) -> bool {
         if self.dropping.is_empty() {
             return false;
         }

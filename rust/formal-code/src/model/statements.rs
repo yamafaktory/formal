@@ -52,15 +52,19 @@ impl<'s, 't> Translator<'s, 't> {
     pub(super) fn statements(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let mut children = Syntax::children(node);
         children.retain(|child| child.kind() != "label");
-        let Some((last, before)) = children.split_last() else {
-            return Ok(None);
-        };
-        for child in before {
+        let asked = self.is_asked_body(node);
+        for (at, child) in children.iter().enumerate() {
+            if asked && self.starts_rest(at, &children[at..])? {
+                return Ok(Some(never()));
+            }
+            if at + 1 == children.len() {
+                return self.last(*child, wanted);
+            }
             if self.last(*child, false)?.is_some() {
                 return Ok(Some(never()));
             }
         }
-        self.last(*last, wanted)
+        Ok(None)
     }
 
     pub(super) fn last(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {

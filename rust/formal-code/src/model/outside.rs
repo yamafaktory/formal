@@ -25,6 +25,7 @@ use super::{
     blanks::without_marks,
     passed::Kept,
     patterns::Found,
+    rest::Rest,
     shared::{
         Writers,
         is_plain_type,
@@ -121,6 +122,8 @@ pub(super) struct Reach {
     pub(super) open: bool,
     /// Why the asked function itself is one unknown part.
     pub(super) gap: Option<Refusal>,
+    /// Whether the rest of the asked function can become one unknown part.
+    pub(super) cuts: bool,
     pub(super) callers: Rc<RefCell<HashSet<usize>>>,
     pub(super) blanks: Rc<RefCell<HashMap<usize, Refusal>>>,
     pub(super) hopeless: Rc<RefCell<HashSet<usize>>>,
@@ -131,6 +134,9 @@ pub(super) struct Reach {
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
     /// The types whose own `drop` runs before a function returns, with the function.
     pub(super) endings: Rc<RefCell<BTreeSet<(usize, String)>>>,
+    /// The statement of the asked function that formal reads.
+    pub(super) at: Rc<Cell<usize>>,
+    pub(super) rest: Rc<RefCell<Option<Rest>>>,
     /// The calls whose answer meets a number, while nothing tells which type of number it is.
     pub(super) unnumbered: Rc<RefCell<HashSet<usize>>>,
     /// The names of the functions that hold `unsafe` code.
@@ -373,7 +379,7 @@ impl<'t> Translator<'_, 't> {
 
     fn captured(&self, closure: Node<'t>) -> Outcome<Vec<Value>> {
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
-        let strange = Writers::strangers(self.syntax, closure, known);
+        let strange = Writers::strangers(self.syntax, &[closure], known);
         let changes = self.changes_around(closure) && !self.calls_outside(closure);
         let body = self.syntax.form(self.syntax.plain(closure));
         let body = body.and_then(|form| form.part("body"));

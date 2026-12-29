@@ -58,6 +58,7 @@ mod project;
 mod ranges;
 mod redefined;
 mod referenced;
+mod rest;
 mod results;
 mod shapes;
 mod shared;
@@ -356,8 +357,9 @@ pub fn any_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<St
     })
 }
 
-/// A spec that holds the whole function `name` of `file` as one unknown part, for the reason `why`.
-/// It gives the types, the inputs and the code, so that a person or an agent can write the rest.
+/// A spec that holds the function `name` of `file` up to the statement that formal cannot
+/// translate, and the rest as one unknown part. When that fails, the whole function is one unknown
+/// part, for the reason `why`. It gives the types, the inputs and the code, so that a person or an agent can write the rest.
 ///
 /// # Errors
 ///
@@ -372,7 +374,19 @@ pub fn gap_in(
     let parts = project(file, text);
     let mut prepared = Prepared::of(&parts, version)?;
     prepared.open()?;
-    prepared.read_with(name, true, Some(why.clone()))
+    let rest = Reach {
+        open: true,
+        cuts: true,
+        ..Reach::default()
+    };
+    prepared.read_with(name, rest).or_else(|_| {
+        let whole = Reach {
+            open: true,
+            gap: Some(why.clone()),
+            ..Reach::default()
+        };
+        prepared.read_with(name, whole)
+    })
 }
 
 fn settled(
@@ -382,6 +396,7 @@ fn settled(
     (file, name): (&str, &str),
 ) -> Result<String, Refusal> {
     loop {
+        reach.at.set(0);
         let known = reach.size();
         let ended = reach.endings.borrow().len();
         let mut translator = Translator::new(syntax, reach.clone())?;
@@ -389,7 +404,11 @@ fn settled(
             translator.chosen.push(BUILD.to_string());
         }
         let (written, blamed) = translator.spec(file, name);
-        if let Some(why) = reach.dropped.borrow_mut().take() {
+        let dropped = reach.dropped.borrow_mut().take();
+        if let Some(why) = dropped {
+            if reach.leaves_rest(&why) {
+                continue;
+            }
             return Err(why);
         }
         let Err(why) = &written else {
@@ -406,6 +425,9 @@ fn settled(
             reach.blanks.borrow_mut().insert(node, held);
         }
         if reach.size() == known || known > ROOM {
+            if undecided(&why.what).is_none() && reach.leaves_rest(why) {
+                continue;
+            }
             return written;
         }
     }

@@ -135,6 +135,17 @@ impl<'t> Translator<'_, 't> {
     }
 
     /// The asked function as one unknown part, and the definition whose inputs the spec lists.
+    /// Whether the answer of `function` can refer to what the function can change.
+    pub(super) fn hands_out(&self, function: Node<'t>) -> bool {
+        let form = self.syntax.form(function);
+        let Some(result) = form.and_then(|form| form.part("result")) else {
+            return false;
+        };
+        let text = self.syntax.text(result);
+        text.contains('&') && text.contains("mut ")
+            || !self.lent_names(function).is_empty() && self.can_keep(result, &mut Vec::new())
+    }
+
     pub(super) fn whole_gap(
         &mut self,
         name: &'t str,
@@ -179,15 +190,7 @@ impl<'t> Translator<'_, 't> {
         self.from = from;
         let signature = signature?;
         let mut lent = self.lent_names(node);
-        let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
-        let result = form.part("result");
-        let writes = result.is_some_and(|ty| {
-            let text = self.syntax.text(ty);
-            text.contains('&') && text.contains("mut ")
-        });
-        let linked = writes
-            || !lent.is_empty() && result.is_some_and(|ty| self.can_keep(ty, &mut Vec::new()));
-        if passed || linked || self.open.contains(&lean) || node.has_error() {
+        if passed || self.hands_out(node) || self.open.contains(&lean) || node.has_error() {
             return Err(why);
         }
         lent.push(COUNT);

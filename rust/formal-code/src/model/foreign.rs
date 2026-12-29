@@ -441,6 +441,7 @@ impl<'t> Translator<'_, 't> {
                     call.node,
                     "code that formal cannot translate can keep a reference to what it changes",
                 );
+                self.is_at(call.node);
                 self.blame_around(call.node, &why);
                 return Err(why);
             }

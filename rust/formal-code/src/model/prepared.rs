@@ -205,15 +205,14 @@ impl<'p> Prepared<'p> {
     }
 
     pub(super) fn read(&self, name: &str, open: bool) -> Result<String, Refusal> {
-        self.read_with(name, open, None)
+        let reach = Reach {
+            open,
+            ..Reach::default()
+        };
+        self.read_with(name, reach)
     }
 
-    pub(super) fn read_with(
-        &self,
-        name: &str,
-        open: bool,
-        gap: Option<Refusal>,
-    ) -> Result<String, Refusal> {
+    pub(super) fn read_with(&self, name: &str, reach: Reach) -> Result<String, Refusal> {
         let language = &self.loaded.language;
         let starts = line_starts(&self.whole, &self.rows);
         let root = |part: &Part| match part.module.as_slice() {
@@ -234,10 +233,9 @@ impl<'p> Prepared<'p> {
             modules,
         );
         let reach = Reach {
-            open: open && language.modules.is_some(),
-            gap,
+            open: reach.open && language.modules.is_some(),
             risky: Rc::clone(&self.risky),
-            ..Reach::default()
+            ..reach
         };
         let place = (self.parts[0].file.as_str(), name);
         let written = settled(&syntax, &reach, self.conditioned, place);

@@ -296,7 +296,7 @@ impl<'t> Translator<'_, 't> {
         None
     }
 
-    fn named_after(&self, node: Node<'t>, why: &Refusal) -> String {
+    pub(super) fn named_after(&self, node: Node<'t>, why: &Refusal) -> String {
         let name = self.open.last().map_or("", String::as_str);
         let at = node.start_position();
         let (row, column) = (at.row + 1, at.column + 1);
@@ -327,7 +327,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         }
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
-        if Writers::strangers(self.syntax, node, known) {
+        if Writers::strangers(self.syntax, &[node], known) {
             return Ok(None);
         }
         let mut names = Vec::new();

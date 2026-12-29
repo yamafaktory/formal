@@ -292,6 +292,12 @@ impl<'t> Syntax<'t> {
         self.source.get(node.byte_range()).unwrap_or_default()
     }
 
+    /// The code from the start of `first` to the end of `last`.
+    pub(super) fn between(&self, first: Node<'t>, last: Node<'t>) -> &'t str {
+        let range = first.start_byte()..last.end_byte();
+        self.source.get(range).unwrap_or_default()
+    }
+
     /// Whether `node` copies a value, in code where a type decides itself what a copy is.
     fn is_copied(&self, node: Node<'t>) -> bool {
         let name = self.own_call(node).and_then(|form| form.part("name"));

@@ -5184,3 +5184,54 @@ fn the_input_and_output_of_the_library_answer_what_it_declares() {
         assert!(!model.contains("std_io_Error"), "{model}");
     }
 }
+
+fn gapped(source: &str) -> Result<String, Refusal> {
+    let file = std::path::Path::new("a.rs");
+    let why = model_in(file, source, "f", None).expect_err("a refusal");
+    gap_in(file, source, "f", None, &why)
+}
+
+#[test]
+fn a_refused_function_keeps_what_comes_before_the_code_that_formal_cannot_translate() {
+    let source = "fn f(n: u8, v: &mut Vec<u8>) -> u8 { if n > 9 { return 1; } let m = n + 1; let k = || { mine!(v); 1 }; k(); m }";
+    let model = gapped(source).unwrap();
+    for wanted in [
+        "gap: let k = || { mine!(v); 1 }; k(); m -/",
+        "(u8 (n + 1))",
+        "return (1, v, outside')",
+        "(n : Int) (x0 : Int) (x1 : (List Int)) (x2 : Int) : Option (Int × (List Int))",
+    ] {
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+    }
+}
+
+#[test]
+fn the_rest_of_a_function_gets_each_value_that_can_reach_it() {
+    let source = "fn f(n: u8, v: &mut Vec<u8>) -> u8 { let c = n / 2; let d = n / 3; let k = || { mine!(v); 1 }; k(); d }";
+    let model = gapped(source).unwrap();
+    let call = model.lines().find(|line| line.contains("← (f_line_1"));
+    let call = call.unwrap_or_else(|| panic!("{model}"));
+    for name in ["c", "d", "n", "v"] {
+        let given = call
+            .trim_end_matches(')')
+            .split(' ')
+            .any(|word| word == name);
+        assert!(given, "{name}\n{call}");
+    }
+}
+
+#[test]
+fn the_rest_of_a_function_starts_before_a_pointer_that_it_uses() {
+    let source = "fn f() -> u8 { let mut n = 1u8; let p = &mut n; other::set(p); n }";
+    let model = gapped(source).unwrap();
+    assert!(
+        model.contains("gap: let p = &mut n; other::set(p); n -/"),
+        "{model}"
+    );
+}
+
+#[test]
+fn a_rest_that_can_hand_out_a_reference_to_what_changes_stays_refused() {
+    let source = "fn f(n: u8, v: &mut Vec<u8>) -> &mut u8 { let m = n / 2; mine!(v); &mut v[m] }";
+    assert!(gapped(source).is_err());
+}
