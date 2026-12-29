@@ -305,6 +305,25 @@ impl<'t> Writers<'t> {
         Some(changed)
     }
 
+    /// The names that `node` can change if each of them is a reference.
+    pub(super) fn passed(syntax: &Syntax<'t>, node: Node<'t>) -> Vec<&'t str> {
+        let mut names = Vec::new();
+        let mut rest = vec![node];
+        while let Some(held) = rest.pop() {
+            rest.extend(children(held));
+            let name = syntax.text(held);
+            if matches!(held.kind(), "identifier" | "self")
+                && !names.contains(&name)
+                && !Self::is_bound(held, node)
+                && !Self::is_inner(syntax, held, node)
+                && can_change(syntax, held, node, true)
+            {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     pub(super) fn strangers(
         syntax: &Syntax<'t>,
         nodes: &[Node<'t>],

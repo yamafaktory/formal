@@ -188,7 +188,12 @@ fn redeclared<'t>(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> Ve
 }
 
 /// Whether the code can read the local `name` after `node`.
-fn is_read_after(syntax: &Syntax<'_>, name: &str, node: Node<'_>, function: Node<'_>) -> bool {
+pub(super) fn is_read_after(
+    syntax: &Syntax<'_>,
+    name: &str,
+    node: Node<'_>,
+    function: Node<'_>,
+) -> bool {
     let mut after = HashSet::new();
     let mut left = vec![function];
     while let Some(held) = left.pop() {
@@ -273,6 +278,7 @@ impl<'t> Translator<'_, 't> {
             self.reach.parted.set(self.reach.parted.get() + 1);
             return Err(why.clone());
         }
+        self.covers(node);
         let known = self.reach.size();
         let found = self.stands_in(node, why, wanted);
         let stuck = found.is_err() && self.reach.size() == known;
@@ -334,8 +340,8 @@ impl<'t> Translator<'_, 't> {
         )
     }
 
-    fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
-        let is_macro = node.kind() == "macro_invocation";
+    /// How `node` leaves what is around it, unless one unknown part cannot do that here.
+    fn exits_of(&self, node: Node<'t>) -> Option<Exits> {
         let leaves = exits(self.syntax, node, node);
         let body = around(node, is_body).filter(|body| {
             let inner = body.child_by_field_name("body");
@@ -345,9 +351,14 @@ impl<'t> Translator<'_, 't> {
         });
         let plain = self.frame.loops > 0 && matches!(self.frame.slots.last(), Some(Slot::None));
         let stuck = leaves.jumps || leaves.turns && (!plain || self.frame.switched);
-        if stuck || leaves.returns && body.is_none() {
+        (!stuck && (!leaves.returns || body.is_some())).then_some(leaves)
+    }
+
+    fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
+        let is_macro = node.kind() == "macro_invocation";
+        let Some(leaves) = self.exits_of(node) else {
             return Ok(None);
-        }
+        };
         let leaving = leaves.returns;
         let mut around = std::iter::successors(Some(node), Node::parent);
         let Some(function) = around.find(|node| node.kind() == "function_item") else {
@@ -358,7 +369,12 @@ impl<'t> Translator<'_, 't> {
         };
         let standard = self.standard_call(node);
         let can_write = !changed.is_empty() && standard.is_none();
-        if wanted && can_write && !Writers::is_read(self.syntax, node, function) {
+        let loose = self.loose_after(node, &changed);
+        if wanted
+            && can_write
+            && !Writers::is_read(self.syntax, node, function)
+            && !self.is_loose(&loose, why)?
+        {
             return Ok(None);
         }
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
@@ -370,7 +386,10 @@ impl<'t> Translator<'_, 't> {
             let Some(pattern) = node.child_by_field_name("pattern") else {
                 return Ok(None);
             };
-            if !changed.is_empty() && !Writers::only_read(self.syntax, pattern, function) {
+            if !changed.is_empty()
+                && !Writers::only_read(self.syntax, pattern, function)
+                && !self.is_loose(&loose, why)?
+            {
                 return Ok(None);
             }
             names = Writers::names(self.syntax, pattern);
@@ -408,6 +427,7 @@ impl<'t> Translator<'_, 't> {
         let at = self.answers.len();
         let found = self.asked_with(node, whole, &reads, gives, writes.len())?;
         self.answers[at].leaves = leaving;
+        self.answers[at].loose = loose;
         let changed: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
         self.answers[at].fixed = self.fixed_among(function, &changed);
         for (at, (_, value)) in writes.iter().enumerate() {
@@ -532,11 +552,17 @@ impl<'t> Translator<'_, 't> {
         declares: bool,
     ) -> Option<Vec<&'t str>> {
         let holders = Writers::of(self.syntax, function, &self.plain.borrow());
-        let mut changed = holders.changed(self.syntax, node, &self.frame.lent)?;
+        let mut lent = self.frame.lent.clone();
+        let scope = self.frame.scope.iter().map(|held| held.name);
+        lent.extend(scope.filter(|name| !self.is_pointer(name) && self.is_only_given(name)));
+        let mut changed = holders.changed(self.syntax, node, &lent)?;
         changed.extend(self.referring(node, function));
+        changed.extend(self.returned_by(node));
         if declares {
             changed.extend(redeclared(self.syntax, node, function));
         }
+        changed.sort_unstable();
+        changed.dedup();
         Some(changed)
     }
 

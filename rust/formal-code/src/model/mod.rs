@@ -30,6 +30,7 @@ mod foreign;
 mod functions;
 mod generic;
 mod helpers;
+mod hidden;
 mod holes;
 mod labels;
 mod language;
@@ -41,6 +42,7 @@ mod lends;
 mod lent;
 mod lists;
 mod loops;
+mod loose;
 mod macros;
 mod makers;
 mod making;
@@ -401,11 +403,14 @@ fn settled(
     conditioned: bool,
     (file, name): (&str, &str),
 ) -> Result<String, Refusal> {
+    let mut pruned = false;
     loop {
         reach.at.set(0);
+        reach.needed.borrow_mut().clear();
         reach.uncounted.borrow_mut().clear();
         let known = reach.size();
-        let ended = reach.endings.borrow().len();
+        let later = |reach: &Reach| reach.endings.borrow().len() + reach.loose.borrow().len();
+        let ended = later(reach);
         let mut translator = Translator::new(syntax, reach.clone())?;
         if conditioned {
             translator.chosen.push(BUILD.to_string());
@@ -419,7 +424,12 @@ fn settled(
             return Err(why);
         }
         let Err(why) = &written else {
-            if reach.endings.borrow().len() > ended {
+            if later(reach) > ended {
+                continue;
+            }
+            if !pruned && reach.loose.borrow().len() > reach.needed.borrow().len() {
+                pruned = true;
+                reach.loose.replace(reach.needed.take());
                 continue;
             }
             return written;

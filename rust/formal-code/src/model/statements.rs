@@ -72,6 +72,10 @@ impl<'s, 't> Translator<'s, 't> {
         if !self.reach.open {
             return self.own_last(node, wanted);
         }
+        if let Err(why) = self.refresh(node) {
+            self.blamed_on(node, &why);
+            return Err(why);
+        }
         let blank = self.reach.blanks.borrow().get(&node.id()).cloned();
         if let Some(why) = blank
             && !self.reach.hopeless.borrow().contains(&node.id())
@@ -290,7 +294,7 @@ impl<'s, 't> Translator<'s, 't> {
             escaped(name)
         };
         self.line(format!("{word} {text} : {ty} := {}", value.text));
-        let fixed = self.checked() && points.is_none() && !refers;
+        let fixed = self.checked() && points.is_none() && !refers && !self.is_given(&value.text);
         self.point(&text, points);
         self.frame.scope.push(Held {
             name,
@@ -335,7 +339,12 @@ impl<'s, 't> Translator<'s, 't> {
         match (form.part("name"), form.part("pattern")) {
             (Some(name), None) => {
                 let name = self.syntax.text(name);
-                if !self.syntax.text(node).starts_with('*') && self.is_pointer(name) {
+                let from = form.part("value").filter(|_| self.checked());
+                let second = !self.syntax.text(node).starts_with('*')
+                    && (self.is_pointer(name)
+                        || from.is_some_and(|from| self.makes_second(from, &value.ty))
+                            && !self.is_given(&value.text));
+                if second {
                     return Err(self.unknown(node));
                 }
                 self.set(node, name, &value)

@@ -55,9 +55,10 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn answer(&mut self, node: Node<'t>, value: &str) -> Outcome<()> {
         self.ends_values(node)?;
+        let value = self.before_refresh(node, value)?;
         let mut parts = Vec::new();
         if self.frame.lent.is_empty() || self.types.head(&self.frame.result) != Type::Unit {
-            parts.push(value.to_string());
+            parts.push(value);
         }
         for name in self.frame.lent.clone() {
             let held = self.frame.scope.iter().find(|held| held.name == name);

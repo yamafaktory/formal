@@ -13,6 +13,7 @@ use super::{
         escaped,
         marked_apart,
     },
+    loose::Loose,
     outside::WITH,
     translate::{
         Outcome,
@@ -45,6 +46,10 @@ pub(super) struct Call<'t> {
     pub(super) leaves: bool,
     /// Whether the code after the call shows that the answer keeps no reference to a changed value.
     pub(super) free: bool,
+    /// The changed values that the answer can still change.
+    pub(super) loose: Vec<Loose>,
+    /// The variables that the code changes if they are references.
+    pub(super) passes: Vec<(&'t str, Type)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -456,6 +461,12 @@ impl<'t> Translator<'_, 't> {
                     .ok_or_else(|| refusal(call.node, "formal cannot tell the type of each value"))
             };
             let gives = settled(&call.gives)?;
+            let takes = call.takes.iter().map(settled).collect::<Outcome<_>>()?;
+            let lost = refusal(
+                call.node,
+                "code that formal cannot translate can change a value through a reference",
+            );
+            self.keeps_track(&call, &lost)?;
             let lending = self.is_lending(call.node);
             let held = self.without_owned(&gives, call.node);
             let (mut goes_on, early) = held.without_early(call.leaves);
@@ -472,14 +483,16 @@ impl<'t> Translator<'_, 't> {
                     call.node,
                     "code that formal cannot translate can keep a reference to what it changes",
                 );
-                self.is_at(call.node);
-                self.blame_around(call.node, &why);
-                return Err(why);
+                if repeats || !self.is_loose(&call.loose, &why)? {
+                    self.is_at(call.node);
+                    self.blame_around(call.node, &why);
+                    return Err(why);
+                }
             }
             let mut found = Foreign {
                 whole: call.whole,
                 name: escaped(&call.name),
-                takes: call.takes.iter().map(settled).collect::<Outcome<_>>()?,
+                takes,
                 gives,
                 stops: call.stops,
             };

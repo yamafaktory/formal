@@ -1,0 +1,229 @@
+//! The references that unknown code gives. The model holds what such a reference points at as a value
+//! of its own, and code that receives the reference again can change that value.
+
+use tree_sitter::Node;
+
+use super::{
+    Refusal,
+    foreign::Call,
+    outside::COUNT,
+    shared::{
+        Writers,
+        is_plain_type,
+    },
+    syntax::Syntax,
+    translate::{
+        Outcome,
+        Translator,
+    },
+    types::Type,
+};
+
+const DEEP: usize = 24;
+
+/// Where the value of a Lean expression comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// Only from the answer of unknown code.
+    Outside,
+    /// From such an answer, and perhaps from a variable of the code too.
+    Mixed,
+    Inside,
+}
+
+/// The variables that `text` uses, without what follows a dot.
+fn words(text: &str) -> Vec<&str> {
+    let part = |letter: char| letter.is_alphanumeric() || "_'.«»".contains(letter);
+    let words = text.split(|letter: char| !part(letter));
+    let words = words.filter(|word| word.starts_with(|letter: char| !letter.is_ascii_digit()));
+    words
+        .map(|word| word.split('.').next().unwrap_or(word))
+        .collect()
+}
+
+/// What the line gives to the variable `name`, when it declares that variable.
+fn declared<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    if let Some(rest) = line.strip_prefix("for ") {
+        let (held, rest) = rest.split_once(" in ")?;
+        return (held == name).then_some(rest);
+    }
+    let rest = line.strip_prefix("let ")?;
+    let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+    let rest = rest.strip_prefix(name)?.strip_prefix(' ')?;
+    let ends = [rest.find(":= "), rest.find("← ")]
+        .into_iter()
+        .flatten()
+        .min()?;
+    Some(&rest[ends..])
+}
+
+impl<'t> Translator<'_, 't> {
+    fn origin(&self, text: &str, deep: usize) -> Origin {
+        if text.contains('⦃') {
+            return Origin::Outside;
+        }
+        let open = ["if ", "match ", "default"];
+        if deep == 0
+            || open
+                .iter()
+                .any(|start| text[text.find(' ').map_or(0, |at| at + 1)..].starts_with(start))
+        {
+            return Origin::Mixed;
+        }
+        let mut found = None;
+        for word in words(text) {
+            if word == COUNT {
+                return Origin::Mixed;
+            }
+            let own = self.frame.scope.iter().any(|held| held.text == word);
+            if !own && !word.starts_with("v'") {
+                continue;
+            }
+            let mut depth = self.frame.depth;
+            let mut lines = self.frame.lines.iter().rev();
+            let held = lines.find_map(|(deep, line)| {
+                depth = depth.min(*deep);
+                declared(line, word).filter(|_| *deep == depth)
+            });
+            let origin = match held {
+                Some(held) if own && self.origin(held, deep - 1) != Origin::Inside => Origin::Mixed,
+                Some(held) => self.origin(held, deep - 1),
+                None if own && self.frame.closure == 0 => Origin::Inside,
+                None => Origin::Mixed,
+            };
+            found = Some(match found {
+                None => origin,
+                Some(held) if held == origin => origin,
+                Some(_) => Origin::Mixed,
+            });
+        }
+        found.unwrap_or(Origin::Inside)
+    }
+
+    /// Whether `text` is a value that unknown code gave and that no variable of the code holds.
+    pub(super) fn is_given(&self, text: &str) -> bool {
+        self.reach.open && self.origin(text, DEEP) == Origin::Outside
+    }
+
+    /// Whether each value that the variable `name` ever got came from unknown code.
+    pub(super) fn is_only_given(&self, name: &str) -> bool {
+        let Some(held) = self.find(name).filter(|_| self.reach.open) else {
+            return false;
+        };
+        let lines = self.frame.lines.iter();
+        let mut values = lines.filter_map(|(_, line)| {
+            let given = line.strip_prefix(&held.text);
+            declared(line, &held.text).or(given.and_then(|rest| rest.strip_prefix(" := ")))
+        });
+        let mut found = false;
+        let apart = values.all(|value| {
+            found = true;
+            self.origin(value, DEEP) == Origin::Outside
+        });
+        apart && found
+    }
+
+    /// Whether a variable that gets the value of `node` becomes a second name for what the code can
+    /// change through `node`. A number is only one when `node` gives the reference itself.
+    pub(super) fn makes_second(&self, node: Node<'t>, ty: &Type) -> bool {
+        let small = matches!(self.types.head(ty), Type::Int(_) | Type::Bool | Type::Char);
+        let computed = !matches!(
+            self.syntax.plain(node).kind(),
+            "block" | "identifier" | "if_expression" | "match_expression" | "reference_expression"
+        );
+        !(small && computed) && self.can_write(node)
+    }
+
+    pub(super) fn is_hidden(&self, name: &str) -> bool {
+        let held = self.find(name);
+        !self.frame.lent.contains(&name)
+            && held.is_some_and(|held| self.origin(&held.text, DEEP) != Origin::Inside)
+    }
+
+    /// The variables that `node` can change when they are references that unknown code gave, and that
+    /// the code uses again.
+    pub(super) fn passes(&self, node: Node<'t>) -> Vec<(&'t str, Type)> {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        let Some(function) = function.filter(|_| self.reach.open) else {
+            return Vec::new();
+        };
+        let mut names = Writers::passed(self.syntax, node);
+        names.retain(|name| {
+            self.find(name).is_some()
+                && super::blanks::is_read_after(self.syntax, name, node, function)
+                && !self.is_declared_plain(function, name)
+                && self.is_hidden(name)
+        });
+        let names = names.into_iter();
+        names
+            .filter_map(|name| Some((name, self.find(name)?.ty)))
+            .collect()
+    }
+
+    fn is_declared_plain(&self, node: Node<'t>, name: &str) -> bool {
+        let part = |field: &str| {
+            let part = node.child_by_field_name(field);
+            part.map(|part| self.syntax.text(part))
+        };
+        let own = node.kind() == "let_declaration" && part("pattern") == Some(name);
+        own && part("type").is_some_and(is_plain_type)
+            || Syntax::children(node)
+                .into_iter()
+                .any(|child| self.is_declared_plain(child, name))
+    }
+
+    /// Fails when `call` receives a reference to a value that the model tracks, and does not answer
+    /// the new value. Formal then translates the function again with that value in the answer.
+    pub(super) fn keeps_track(&mut self, call: &Call<'t>, why: &Refusal) -> Outcome<()> {
+        for (name, ty) in &call.passes {
+            let ty = self.types.settled(ty, self.integer);
+            let ty = ty.unwrap_or(Type::Unit);
+            let tracked = match ty {
+                Type::Outside(_) | Type::Unit => false,
+                Type::Int(_) | Type::Bool | Type::Char => self.is_followed(call.node, name),
+                _ => true,
+            };
+            let changed = (call.node.id(), (*name).to_string());
+            if !tracked || self.reach.returned.borrow().contains(&changed) {
+                continue;
+            }
+            self.reach.returned.borrow_mut().insert(changed);
+            let mut blanks = self.reach.blanks.borrow_mut();
+            blanks.entry(call.node.id()).or_insert_with(|| why.clone());
+            return Err(why.clone());
+        }
+        Ok(())
+    }
+
+    /// Whether the function reads what the reference `name` points at with a `*`.
+    fn is_followed(&self, node: Node<'t>, name: &str) -> bool {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        let mut left: Vec<Node<'t>> = function.into_iter().collect();
+        while let Some(held) = left.pop() {
+            let text = self.syntax.text(held);
+            let follows = text.strip_prefix('*').map(str::trim_start) == Some(name);
+            if held.kind() == "unary_expression" && follows {
+                return true;
+            }
+            left.extend(Syntax::children(held));
+        }
+        false
+    }
+
+    /// The names that `node` gives new values, because formal learnt that it receives a reference to
+    /// each of them.
+    pub(super) fn returned_by(&self, node: Node<'t>) -> Vec<&'t str> {
+        let returned = self.reach.returned.borrow();
+        let own = returned.iter().filter(|(id, _)| *id == node.id());
+        let own: Vec<&String> = own.map(|(_, name)| name).collect();
+        let scope = self.frame.scope.iter().map(|held| held.name);
+        let mut names: Vec<&str> = scope
+            .filter(|name| own.iter().any(|held| held == name))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+}

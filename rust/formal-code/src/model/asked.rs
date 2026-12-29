@@ -117,9 +117,18 @@ impl<'t> Translator<'_, 't> {
             .or_else(|| self.float_answer(&whole))
             .unwrap_or_else(|| self.types.open());
         let unnumbered = self.reach.unnumbered.borrow().contains(&node.id());
-        if unnumbered && matches!(self.types.head(&gives), Type::Open(_)) {
-            let unknown = self.unnamed_answer(&whole, 0);
-            self.types.unify(&gives, &unknown);
+        if unnumbered {
+            let answer = match self.types.head(&gives) {
+                Type::Tuple(parts) if node.kind() == "call_expression" => parts.into_iter().next(),
+                only => Some(only),
+            };
+            let answer = answer.filter(|answer| {
+                matches!(self.types.head(answer), Type::Open(_)) && !self.types.is_number(answer)
+            });
+            if let Some(answer) = answer {
+                let unknown = self.unnamed_answer(&whole, 0);
+                self.types.unify(&answer, &unknown);
+            }
         }
         self.answers.push(Call {
             node,
@@ -132,6 +141,8 @@ impl<'t> Translator<'_, 't> {
             fixed: Vec::new(),
             leaves: false,
             free: false,
+            loose: Vec::new(),
+            passes: self.passes(node),
         });
         let at = self.answers.len() - 1;
         let texts: Vec<String> = values

@@ -135,12 +135,14 @@ impl<'t> Translator<'_, 't> {
         if free {
             self.plain.borrow_mut().insert(node.id());
         }
+        let loose = self.loose_after(node, &changed);
         let standard = self.standard_call(node);
         if standard.is_none()
             && !free
             && !self.is_thrown_away(node)
             && !self.is_counted(node)
             && !Writers::is_read(self.syntax, node, function)
+            && !self.is_loose(&loose, why)?
         {
             return Err(why.clone());
         }
@@ -153,6 +155,7 @@ impl<'t> Translator<'_, 't> {
         let at = self.answers.len();
         let found = self.asked_with(node, whole, values, Type::Tuple(parts), lent.len())?;
         self.answers[at].free = free;
+        self.answers[at].loose = loose;
         let places = lent.iter().enumerate();
         self.answers[at].fixed = places
             .filter(|(_, (_, place))| fixed.contains(&place.name))

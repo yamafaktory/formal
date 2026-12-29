@@ -35,6 +35,7 @@ impl<'t> Translator<'_, 't> {
         let kept = self.frame.scope.len();
         let condition = form.part("condition");
         let value = if let Some(condition) = condition {
+            self.refresh(condition)?;
             let mut steps = self.steps(condition)?;
             let test = self.test(&mut steps)?.unwrap_or_else(|| "true".to_string());
             let mut first = |own: &mut Self| own.after(&steps, Some(body), false);

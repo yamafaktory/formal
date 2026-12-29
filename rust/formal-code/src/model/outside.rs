@@ -23,6 +23,10 @@ use super::{
         NUMBER,
     },
     blanks::without_marks,
+    loose::{
+        Covered,
+        Loose,
+    },
     passed::Kept,
     patterns::Found,
     rest::Rest,
@@ -136,6 +140,14 @@ pub(super) struct Reach {
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
     /// The types whose own `drop` runs before a function returns, with the function.
     pub(super) endings: Rc<RefCell<BTreeSet<(usize, String)>>>,
+    /// The variables that unknown code can still change after its call.
+    pub(super) loose: Rc<RefCell<BTreeSet<Loose>>>,
+    /// The parts that formal left unknown, by place. A smaller unknown part inside is gone.
+    pub(super) covered: Rc<RefCell<BTreeSet<Covered>>>,
+    /// Those that the last run needed.
+    pub(super) needed: Rc<RefCell<BTreeSet<Loose>>>,
+    /// The variables that a call changes through a reference that unknown code gave.
+    pub(super) returned: Rc<RefCell<HashSet<(usize, String)>>>,
     /// The statement of the asked function that formal reads.
     pub(super) at: Rc<Cell<usize>>,
     pub(super) rest: Rc<RefCell<Option<Rest>>>,
@@ -165,6 +177,8 @@ impl Reach {
             + self.endings.borrow().len()
             + self.unnumbered.borrow().len()
             + self.apart.borrow().len()
+            + self.loose.borrow().len()
+            + self.returned.borrow().len()
     }
 }
 
@@ -298,7 +312,8 @@ impl<'t> Translator<'_, 't> {
                 .keys()
                 .any(|key| key.rsplit('.').next() == Some(name));
         let own = !self.syntax.named("function", name).is_empty();
-        (still && !known && !own && !self.points(receiver)).then(|| Called {
+        let apart = !self.points(receiver) && !self.can_write(receiver);
+        (still && !known && !own && apart).then(|| Called {
             whole: format!("{kind}::{name}"),
             receiver: Some(value),
             gives: None,

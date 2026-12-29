@@ -99,6 +99,7 @@ impl<'t> Translator<'_, 't> {
         {
             return Err(why.clone());
         }
+        self.refresh_rest(*last, true)?;
         let text = self.syntax.between(*first, *last);
         let reads = self.rest_reads(text).ok_or_else(|| why.clone())?;
         let lent: Vec<&str> = self.frame.lent.clone();
