@@ -166,6 +166,11 @@ impl Reach {
     }
 }
 
+fn plain_words(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+    words.filter(|word| word.starts_with(|letter: char| letter.is_alphabetic() || letter == '_'))
+}
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn needs_count(&self, function: Node<'t>) -> bool {
         self.reach.callers.borrow().contains(&function.id())
@@ -804,12 +809,49 @@ impl<'t> Translator<'_, 't> {
         (known && !own && held).then(|| node.named_child(1))?
     }
 
+    /// A macro of another crate that stands where a pattern stands. It can only test the value, or
+    /// give a value to a name that the code writes in the call.
+    fn macro_pattern(&mut self, node: Node<'t>, subject: &Value) -> Outcome<Option<String>> {
+        let text = self.syntax.text(node);
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let arm = around.find(|node| node.kind() == "match_arm");
+        let parts = ["pattern", "value"].map(|part| arm?.child_by_field_name(part));
+        let [Some(pattern), Some(body)] = parts else {
+            return Err(self.unknown(node));
+        };
+        let guard = pattern.child_by_field_name("condition");
+        let used = guard
+            .into_iter()
+            .chain([body])
+            .map(|node| self.syntax.text(node));
+        let used = used.collect::<Vec<_>>().join(" ");
+        let given = node.named_children(&mut node.walk()).last();
+        let given = given.map_or("", |given| self.syntax.text(given));
+        let mut names = plain_words(given);
+        if names
+            .any(|name| self.find(name).is_some() || plain_words(&used).any(|word| word == name))
+        {
+            return Err(self.unknown(node));
+        }
+        let owner = match self.outer_owner(node, subject)? {
+            Some(owner) => owner,
+            None => self.kind_of(subject).unwrap_or("value").to_string(),
+        };
+        let whole = format!("{owner} matches {text}");
+        let subject = std::slice::from_ref(subject);
+        let answer = self.asked(node, whole, subject, Some(Type::Bool), false)?;
+        Ok(Some(answer.text))
+    }
+
     pub(super) fn outside_pattern(
         &mut self,
         node: Node<'t>,
         subject: &Value,
         found: &mut Found<'t>,
     ) -> Outcome<Option<String>> {
+        if node.kind() == "macro_invocation" {
+            return self.macro_pattern(node, subject);
+        }
         let literals = ["number", "negate", "character", "text", "between"];
         let form = self.syntax.form(node);
         let literal = form.map_or(node.kind() == "float_literal", |form| {

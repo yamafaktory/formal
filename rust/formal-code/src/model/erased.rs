@@ -13,6 +13,10 @@ use super::{
         told_apart,
         with_paths,
     },
+    branches::{
+        is_decided,
+        taken_branches,
+    },
     build::{
         Build,
         Kept,
@@ -96,7 +100,7 @@ fn first_case(node: Node<'_>, source: &str) -> Option<Call> {
     Some(Call::of(node.end_byte(), node.end_byte(), text))
 }
 
-fn is_near(near: Option<&Near>, node: Node<'_>) -> bool {
+pub(super) fn is_near(near: Option<&Near>, node: Node<'_>) -> bool {
     near.is_none_or(|near| near.holds(node))
 }
 
@@ -110,10 +114,13 @@ pub(super) fn erased<'b>(
 ) -> Option<Rewritten> {
     let mut found = Vec::new();
     gather(tree.root_node(), near, language, source, &mut found);
+    let mut calls = Vec::new();
     if language.modules.is_some() {
         conditions(tree.root_node(), near, source, build, &mut found);
+        if source.contains("cfg_if") {
+            taken_branches(tree.root_node(), near, source, build, &mut calls);
+        }
     }
-    let mut calls = Vec::new();
     first_cases(tree.root_node(), near, source, &mut calls);
     if !macros.is_empty() || language.modules.is_some() {
         expanded(tree.root_node(), near, source, macros, expander, &mut calls);
@@ -705,6 +712,9 @@ pub(super) fn conditioned<'b>(
         let kept = build.keeps(text);
         return (text.contains("feature") || text.contains("target") || build.assumes())
             && matches!(kept, Some(Kept::All | Kept::None));
+    }
+    if node.kind() == "macro_invocation" {
+        return is_decided(node, source, &build(node.start_position().row));
     }
     let mut cursor = node.walk();
     node.named_children(&mut cursor)

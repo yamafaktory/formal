@@ -5545,3 +5545,49 @@ fn a_way_to_write_a_value_that_formal_does_not_know_gives_an_unknown_text() {
         assert!(strict(&source).is_err(), "{body}");
     }
 }
+
+#[test]
+fn a_choice_of_the_build_keeps_the_branch_that_the_build_takes() {
+    let body =
+        "if #[cfg(windows)] { let k = 1; } else if #[cfg(unix)] { let k = 2; } else { let k = 3; }";
+    let own = format!("fn f(n: u8) -> u8 {{ cfg_if::cfg_if! {{ {body} }} k }}");
+    let model = strict(&own).unwrap();
+    assert!(model.contains("let k : Int := 2"), "{model}");
+    let last = "use cfg_if::cfg_if; fn f(n: u8) -> u8 { cfg_if! { if #[cfg(windows)] { 1 } else { n / 2 } } }";
+    assert!(strict(last).unwrap().contains("Int.tdiv n 2"));
+    let items = "cfg_if::cfg_if! { if #[cfg(windows)] { fn g() -> u8 { 1 } } else { fn g() -> u8 { 7 } } } fn f() -> u8 { g() }";
+    assert!(strict(items).unwrap().contains('7'));
+    let none = "fn f(n: u8) -> u8 { cfg_if::cfg_if! { if #[cfg(windows)] { return 1; } } n }";
+    assert!(!strict(none).unwrap().contains("return 1"));
+    for unknown in [
+        "fn f(n: u8) -> u8 { cfg_if::cfg_if! { if #[cfg(strange)] { 1 } else { 2 } } }",
+        "macro_rules! cfg_if { ($($t:tt)*) => { 5 } } fn f(n: u8) -> u8 { cfg_if! { if #[cfg(unix)] { 1 } else { 2 } } }",
+        "use other::cfg_if; fn f(n: u8) -> u8 { cfg_if! { if #[cfg(unix)] { 1 } else { 2 } } }",
+    ] {
+        let model = strict(unknown).unwrap_or_default();
+        assert!(
+            !model.contains("return 1") && !model.contains("return 2"),
+            "{unknown}\n{model}"
+        );
+    }
+}
+
+#[test]
+fn a_macro_in_a_pattern_is_an_unknown_test_of_the_value() {
+    let head = "struct E { n: other::Name }";
+    let source = format!(
+        "{head} fn f(e: &E) -> u8 {{ match e.n {{ local_name!(\"a\") => 1, name!(html \"b\") | name!(html \"c\") => 2, _ => 3 }} }}"
+    );
+    let model = open(&source, "f").unwrap();
+    assert!(!model.contains("with the code at"), "{model}");
+    for source in [
+        "fn f(e: &E) -> u8 { match e.n { name!(html) => html, _ => 3 } }",
+        "fn f(e: &E, html: u8) -> u8 { match e.n { name!(html) => 1, _ => 3 } }",
+    ] {
+        let source = format!("{head} {source}");
+        assert!(
+            open(&source, "f").unwrap().contains("with the code at"),
+            "{source}"
+        );
+    }
+}
