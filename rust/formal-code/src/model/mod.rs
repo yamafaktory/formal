@@ -76,8 +76,10 @@ mod written;
 use build::{
     BUILD,
     WHOLE_BUILD,
+    assumed,
     default_features,
     every_feature,
+    undecided,
 };
 use language::{
     FILES,
@@ -194,6 +196,7 @@ pub fn project_with(file: &Path, text: &str, features: Features) -> Vec<Part> {
 }
 
 const ROOM: usize = 400;
+const DEEPEST: usize = 4;
 const ABSENT: &str = "there is no function";
 
 fn placed(
@@ -258,15 +261,48 @@ pub fn model_in(
 ) -> Result<String, Refusal> {
     let found = any_model(&project(file, text), name, version);
     let Err(why) = &found else { return found };
-    if !why.what.starts_with(ABSENT) {
+    if undecided(&why.what).is_some() {
+        return assuming(project(file, text), name, version).unwrap_or(found);
+    }
+    let unread = format!("formal cannot translate `{name}`:");
+    if !why.what.starts_with(ABSENT) && !why.what.starts_with(&unread) {
         return found;
     }
     let parts = project_with(file, text, Features::All);
     let whole = any_model(&parts, name, version).map(|text| text.replacen(BUILD, WHOLE_BUILD, 1));
     match whole {
-        Err(why) if why.what.starts_with(ABSENT) => found,
+        Err(why) if why.what.starts_with(ABSENT) || why.what.starts_with(&unread) => found,
         whole => whole,
     }
+}
+
+/// The model of `name` in the build where each condition on it holds, when formal cannot decide it.
+fn assuming(
+    mut parts: Vec<Part>,
+    name: &str,
+    version: Option<&str>,
+) -> Option<Result<String, Refusal>> {
+    let mut held: Vec<String> = Vec::new();
+    for _ in 0..DEEPEST {
+        let why = match any_model(&parts, name, version) {
+            Ok(text) => {
+                let build = format!("{BUILD}, where {} holds", held.join(" and "));
+                return text
+                    .contains(BUILD)
+                    .then(|| Ok(text.replacen(BUILD, &build, 1)));
+            }
+            Err(why) => why,
+        };
+        let Some(condition) = undecided(&why.what) else {
+            return Some(Err(why));
+        };
+        let words: Vec<&str> = condition.split_whitespace().collect();
+        held.push(format!("cfg({})", words.join(" ")));
+        for part in &mut parts {
+            part.features.as_mut()?.push(assumed(condition));
+        }
+    }
+    None
 }
 
 /// What [`model`] gives, or else what [`open_model`] gives.

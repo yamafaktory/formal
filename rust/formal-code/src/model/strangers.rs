@@ -22,8 +22,8 @@ pub(super) const UNSIZED: &str = "dyn ";
 const UNKNOWN_TYPE: &str = "the unknown type";
 
 impl<'t> Translator<'_, 't> {
-    /// Whether the code names something of its own that no file here holds, such as a type that a
-    /// macro makes.
+    /// Whether the code names something of its own that formal cannot reach, such as a type that a
+    /// macro makes, or a module that only another build has.
     pub(super) fn is_missing(&self, path: &str) -> bool {
         let base = path.split('<').next().unwrap_or(path).trim();
         let mut words = base.trim_end_matches("::").split("::");
@@ -34,7 +34,6 @@ impl<'t> Translator<'_, 't> {
         let first = base.split("::").next().unwrap_or(base);
         let given = |word: &str| self.generics.iter().any(|(held, _)| *held == word);
         let known = PRELUDE.contains(&first) || width_of(first).is_some() || self.knows(base);
-        let last = base.rsplit("::").next().unwrap_or(base);
         let kinds = [
             "record",
             "choice",
@@ -48,9 +47,6 @@ impl<'t> Translator<'_, 't> {
             && !matches!(first, "Self" | "")
             && words.all(|word| letters(word) && !word.is_empty() && !given(word))
             && self.look(&kinds, base).is_empty()
-            && kinds
-                .iter()
-                .all(|kind| self.syntax.named(kind, last).is_empty())
     }
 
     pub(super) fn is_outside(&self, path: &str) -> bool {

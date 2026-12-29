@@ -27,6 +27,20 @@ pub(super) struct Build<'f> {
     pub(super) features: Option<&'f [String]>,
 }
 
+/// How the list of features holds a condition that formal takes to be true.
+pub(super) fn assumed(condition: &str) -> String {
+    let plain: String = condition.split_whitespace().collect();
+    format!("cfg({})", plain.replace(",)", ")"))
+}
+
+/// The condition that formal could not decide, when a refusal is about one.
+pub(super) fn undecided(what: &str) -> Option<&str> {
+    let (text, _) = what
+        .strip_prefix("`#[cfg(")?
+        .split_once(")]` can change what")?;
+    Some(text)
+}
+
 fn parts(text: &str) -> Vec<&str> {
     let (mut depth, mut quoted, mut start) = (0, false, 0);
     let mut found = Vec::new();
@@ -48,8 +62,17 @@ fn parts(text: &str) -> Vec<&str> {
 }
 
 impl Build<'_> {
+    pub(super) fn assumes(&self) -> bool {
+        let mut held = self.features.into_iter().flatten();
+        held.any(|held| held.starts_with("cfg("))
+    }
+
     pub(super) fn holds(&self, text: &str) -> Option<bool> {
         let text = text.trim();
+        let given = assumed(text);
+        if self.features.is_some_and(|held| held.contains(&given)) {
+            return Some(true);
+        }
         if let Some((name, inner)) = text.split_once('(')
             && let Some(inner) = inner.strip_suffix(')')
         {

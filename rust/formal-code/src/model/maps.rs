@@ -16,7 +16,8 @@ use super::{
 impl<'t> Translator<'_, 't> {
     pub(super) fn key(&self, node: Node<'t>, ty: &Type) -> Outcome<()> {
         let settled = self.types.settled(ty, self.integer);
-        if settled.is_none_or(|ty| ty.ordered()) {
+        let outside = self.answered(ty).is_some();
+        if !outside && settled.is_none_or(|ty| ty.ordered()) {
             Ok(())
         } else {
             Err(refusal(

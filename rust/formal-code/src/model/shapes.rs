@@ -282,8 +282,12 @@ impl<'t> Translator<'_, 't> {
             return Err(refusal(node, &what));
         }
         for variant in &mut variants {
-            for (_, ty) in &mut variant.fields {
-                *ty = self.types.resolved(ty);
+            for (name, ty) in std::mem::take(&mut variant.fields) {
+                match Self::circled(node, self.types.resolved(&ty)) {
+                    Ok(ty) => variant.fields.push((name, ty)),
+                    Err(_) if record => hidden.push(name),
+                    Err(why) => return Err(why),
+                }
             }
         }
         let derives = |word: &str| {

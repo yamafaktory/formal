@@ -248,10 +248,12 @@ impl<'s, 't> Translator<'s, 't> {
         let mut functions = self.syntax.named("function", own);
         functions.retain(|node| self.syntax.first(*node));
         let exact = |node: &Node<'t>| {
-            let around = self.around_names(*node);
-            above
-                .iter()
-                .all(|word| around.iter().any(|held| held == word))
+            let around = self.around_words(*node);
+            above.iter().all(|word| {
+                around
+                    .iter()
+                    .any(|held| held.split("::").any(|held| held == *word))
+            })
         };
         let full = name.replace("::", ".").replace('#', ".");
         let whole = |node: &Node<'t>| self.spelled(*node, own) == full;
@@ -347,6 +349,20 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn around_names(&self, function: Node<'t>) -> Vec<&'t str> {
+        let words = self.around_parts(function);
+        let last = words
+            .into_iter()
+            .map(|text| text.rsplit("::").next().unwrap_or(text));
+        last.map(str::trim).collect()
+    }
+
+    fn around_words(&self, function: Node<'t>) -> Vec<&'t str> {
+        let words = self.around_parts(function);
+        let words = words.into_iter().flat_map(|text| text.split("::"));
+        words.map(str::trim).collect()
+    }
+
+    fn around_parts(&self, function: Node<'t>) -> Vec<&'t str> {
         let mut names = Vec::new();
         let mut above = function.parent();
         while let Some(node) = above {
@@ -358,8 +374,7 @@ impl<'s, 't> Translator<'s, 't> {
             {
                 let plain = |part: Node<'t>| {
                     let text = self.syntax.text(part);
-                    let text = text.split('<').next().unwrap_or(text);
-                    text.rsplit("::").next().unwrap_or(text).trim()
+                    text.split('<').next().unwrap_or(text)
                 };
                 names.extend(form.part("trait").map(plain));
                 names.extend(form.part("name").map(plain));

@@ -288,8 +288,9 @@ pub(super) fn conditioned<'b>(
 ) -> bool {
     if matches!(node.kind(), "attribute_item" | INNER) {
         let text = &source[node.byte_range()];
-        let kept = build(node.start_position().row).keeps(text);
-        return (text.contains("feature") || text.contains("target"))
+        let build = build(node.start_position().row);
+        let kept = build.keeps(text);
+        return (text.contains("feature") || text.contains("target") || build.assumes())
             && matches!(kept, Some(Kept::All | Kept::None));
     }
     let mut cursor = node.walk();

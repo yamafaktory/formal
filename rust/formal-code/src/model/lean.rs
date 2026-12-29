@@ -332,8 +332,29 @@ pub(super) fn escaped(name: &str) -> String {
     }
 }
 
+const TAKEN: [&str; 17] = [
+    "Bool",
+    "Char",
+    "Decidable",
+    "DecidableEq",
+    "Float",
+    "Inhabited",
+    "Int",
+    "Lang",
+    "List",
+    "Nat",
+    "Option",
+    "Prop",
+    "Repr",
+    "Sort",
+    "String",
+    "Type",
+    "Unit",
+];
+
 pub(super) fn defined(name: &str) -> String {
-    if KEYWORDS.contains(&name) {
+    let helper = width_of(name).is_some() || TAKEN.contains(&name);
+    if helper || KEYWORDS.contains(&name) {
         format!("{name}'")
     } else {
         escaped(name)
@@ -341,26 +362,7 @@ pub(super) fn defined(name: &str) -> String {
 }
 
 pub(super) fn typed(name: &str) -> String {
-    let taken = [
-        "Bool",
-        "Char",
-        "Decidable",
-        "DecidableEq",
-        "Float",
-        "Inhabited",
-        "Int",
-        "Lang",
-        "List",
-        "Nat",
-        "Option",
-        "Prop",
-        "Repr",
-        "Sort",
-        "String",
-        "Type",
-        "Unit",
-    ];
-    if taken.contains(&name) {
+    if TAKEN.contains(&name) {
         format!("{name}'")
     } else {
         escaped(name)

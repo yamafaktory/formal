@@ -3657,3 +3657,52 @@ fn a_lazy_call_that_nothing_walks_is_not_taken_for_a_list() {
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("(ext_R_in_turn outside' c)"), "{model}");
 }
+
+#[test]
+fn a_function_is_found_by_each_word_of_the_path_of_its_type() {
+    let source = "struct Er(u8);\nimpl From<Er> for std::io::Error { fn from(e: Er) -> std::io::Error { std::io::Error::new(std::io::ErrorKind::Other, e.0) } }";
+    for name in [
+        "io::Error::from",
+        "Error::from",
+        "io::Error::From::from",
+        "from",
+    ] {
+        let model = open(source, name).unwrap_or_else(|why| panic!("{name}\n{why}"));
+        assert!(model.contains("std_io_Error_new outside'"), "{model}");
+    }
+    assert!(open(source, "net::Error::from").is_err());
+}
+
+#[test]
+fn a_function_with_a_flag_of_a_build_script_is_read_where_its_condition_holds() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = "#[cfg(fast)]\npub fn f(n: u8) -> u8 { g(n) }\n#[cfg(fast)]\nfn g(n: u8) -> u8 { n / 2 }\n#[cfg(not(fast))]\nfn g(n: u8) -> u8 { n / 3 }\n#[cfg(any(fast, unix))]\npub fn h(n: u8) -> u8 { n }\npub fn k(n: u8) -> u8 { if cfg!(slow) { 1 } else { n } }\n";
+    std::fs::create_dir(folder.path().join("src")).expect("a folder");
+    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n";
+    std::fs::write(folder.path().join("Cargo.toml"), manifest).expect("a file");
+    let file = folder.path().join("src/lib.rs");
+    std::fs::write(&file, source).expect("a file");
+    let read = |name| model_in(&file, source, name, None).unwrap_or_else(|why| panic!("{why}"));
+    let model = read("f");
+    let said = "with the default features on Linux x86-64, where cfg(fast) holds";
+    assert!(model.contains(said), "{model}");
+    assert!(
+        model.contains("(Int.tdiv n 2)") && !model.contains("n 3"),
+        "{model}"
+    );
+    assert!(!read("h").contains("where"));
+    assert!(!read("k").contains("where"));
+}
+
+#[test]
+fn a_type_or_a_function_that_lean_would_reject_gets_another_form() {
+    let source = "struct At<T> { n: u8, m: PhantomData<*mut T> }\nstruct Entry { next: At<Entry> }\nstruct Local { entry: Entry, n: u8 }\nfn f(l: Local) -> u8 { l.n }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("next : At Entry"), "{model}");
+    let source = "fn u32(n: u8) -> u8 { n / 2 }\nfn f(n: u8) -> u32 { u32(n) as u32 + 1 }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("← u32' (n)"), "{model}");
+    let source = "fn f(v: &[ext::S]) -> usize { let s: std::collections::HashSet<_> = v.iter().map(|x| x.as_str()).collect(); s.len() }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("Lang.setOf"), "{model}");
+}
