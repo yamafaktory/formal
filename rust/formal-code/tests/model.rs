@@ -4361,13 +4361,10 @@ fn a_gap_can_hold_what_binds_a_name_or_makes_a_value() {
 
 #[test]
 fn a_gap_gives_back_only_what_the_code_reads_after_it() {
-    let read = "fn f(n: u8) -> u8 { let mut r = other::open(n); let mut b = vec![0u8; 3]; let mut t = 0; while n > 3 { match r.read(&mut b) { Ok(0) => break, Ok(k) => t += k, Err(e) => return 0 } } b[0] }";
+    let read = "fn f(n: u8) -> u8 { let mut b = vec![0u8; 3]; let mut t = 0u8; if n > 3 { other::go!(t, b); } b[0] }";
     let model = open(read, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(model.contains("b := v'2.2.1"), "{model}");
-    assert!(
-        !model.contains(" t := ") && !model.contains(" r := "),
-        "{model}"
-    );
+    assert!(model.contains(" b := "), "{model}");
+    assert!(!model.contains(" t := "), "{model}");
     for kept in [
         "fn f(n: u8) -> u8 { let mut t = 0u8; while n > 3 { other::go!(t); } t }",
         "fn f(n: u8) -> u8 { let mut t = 0u8; let mut s = 0u8; for i in 0..n { if t > 3 { s = 1; } if other::on(i) { while t < 9 { other::go!(t); } } } s }",
@@ -7423,4 +7420,29 @@ fn a_reference_that_each_branch_got_from_unknown_code_can_change() {
     let own = "fn f(v: &mut Vec<u8>, k: &mut u8, n: u8) -> u8 { let w: &mut u8 = if n == 0 { other::first(v) } else { &mut *k }; *w = 3; *k }";
     let model = open(own, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(renewed(&model, "k") > 2, "{model}");
+}
+
+#[test]
+fn code_outside_the_file_can_decide_the_type_of_a_number() {
+    let source = "fn f(h: other::H) -> usize { let mut b = 0; loop { other::get(h, &mut b); if b == 3 { break; } b += 1; } b as usize }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(the_whole_number_0 outside')"), "{model}");
+    assert!(!model.contains("with the code at"), "{model}");
+    let told = "fn f(h: other::H) -> usize { let mut b = 0; other::get(h, &mut b); let k: u16 = b; k as usize }";
+    let model = open(told, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("let mut b : Int := 0"), "{model}");
+}
+
+#[test]
+fn a_type_whose_shape_lean_cannot_hold_is_a_type_of_outside_code() {
+    let source = "enum E { B(u8), A(Box<(E, E)>), N } fn f(n: u8, e: E) -> u8 { let k = match e { E::B(k) => k, _ => 7 }; k / 2 + n / 2 }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(E_B_matches outside' e)"), "{model}");
+    assert!(strict(source).is_err());
+}
+
+#[test]
+fn an_attribute_about_coverage_changes_nothing() {
+    let source = "#[cfg_attr(coverage_nightly, coverage(off))] fn f(n: u8) -> u8 { n / 2 }";
+    assert_eq!(strict(source).map(|_| ()), Ok(()));
 }

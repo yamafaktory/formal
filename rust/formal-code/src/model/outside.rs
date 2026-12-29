@@ -153,6 +153,8 @@ pub(super) struct Reach {
     pub(super) rest: Rc<RefCell<Option<Rest>>>,
     /// The calls whose answer meets a number, while nothing tells which type of number it is.
     pub(super) unnumbered: Rc<RefCell<HashSet<usize>>>,
+    /// The numbers in the code whose type only code outside the file decides.
+    pub(super) unsized_numbers: Rc<RefCell<HashSet<usize>>>,
     /// The calls such as `get_mut` on a value that no file here holds.
     pub(super) apart: Rc<RefCell<HashSet<usize>>>,
     /// The names of the functions that hold `unsafe` code.
@@ -176,6 +178,7 @@ impl Reach {
             + self.handles.borrow().len()
             + self.endings.borrow().len()
             + self.unnumbered.borrow().len()
+            + self.unsized_numbers.borrow().len()
             + self.apart.borrow().len()
             + self.loose.borrow().len()
             + self.returned.borrow().len()

@@ -176,9 +176,17 @@ impl<'t> Translator<'_, 't> {
         let value = u128::from_str_radix(digits, radix).map_err(|_| self.unknown(node))?;
         self.read.extend(i128::try_from(value));
         let old = radix == 10 && digits.len() > 1 && digits.starts_with('0');
+        let open = suffix.is_empty() && !old;
+        if open && self.reach.unsized_numbers.borrow().contains(&node.id()) {
+            return self.asked(node, format!("the whole number {value}"), &[], None, false);
+        }
         let ty = match width_of(suffix) {
             Some(width) => Type::Int(width.name),
-            None if suffix.is_empty() && !old => self.types.number(),
+            None if open => {
+                let ty = self.types.number();
+                self.literals.push((node, ty.clone()));
+                ty
+            }
             None => return Err(self.unknown(node)),
         };
         Ok(Value {

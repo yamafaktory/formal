@@ -142,6 +142,10 @@ impl Shape {
     }
 }
 
+const CIRCLED: &str =
+    "formal models a type that holds itself only directly, in an `Option` or in a list";
+const MANY_CASES: &str = "has more cases than Lean allows for a type that holds values";
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn declaration(&self, name: &str) -> Vec<Node<'t>> {
         self.look(&["record", "choice", "alias"], name)
@@ -174,8 +178,8 @@ impl<'t> Translator<'_, 't> {
             .text(own_name.ok_or_else(|| self.unknown(*own))?);
         self.settled_home(*own, name)?;
         let handle = self.reach.handles.borrow().get(&own.id()).cloned();
-        if let Some(word) = handle {
-            return Ok(self.foreign_type(&format!("{name}{WITH}a function `{word}` of its own")));
+        if let Some(why) = handle {
+            return Ok(self.foreign_type(&format!("{name}{WITH}{why}")));
         }
         if let Some((_, ty)) = self.shapes.iter().find(|(held, _)| held == name) {
             let ty = ty.clone();
@@ -186,6 +190,7 @@ impl<'t> Translator<'_, 't> {
             {
                 return Ok(Type::Itself(name.into()));
             }
+            self.leaves_unwritten(*own);
             return Err(refusal(*own, &format!("`{name}` holds itself")));
         }
         if own.has_error() {
@@ -224,10 +229,24 @@ impl<'t> Translator<'_, 't> {
         self.from = from;
         self.generics = generics;
         self.open.pop();
+        if let Err(why) = &ty
+            && (why.what == CIRCLED || why.what.ends_with(MANY_CASES))
+        {
+            self.leaves_unwritten(*own);
+        }
         let ty = ty?;
         self.shapes.push((name.to_string(), ty.clone()));
         self.types.close_circle(name, &ty);
         Ok(self.opened(&ty))
+    }
+
+    /// Treats the type that `own` declares as one that no file holds, because Lean cannot hold it the
+    /// way the code writes it.
+    fn leaves_unwritten(&self, own: Node<'t>) {
+        if self.reach.open {
+            let mut handles = self.reach.handles.borrow_mut();
+            handles.insert(own.id(), "a shape that Lean cannot hold".to_string());
+        }
     }
 
     fn opened(&mut self, ty: &Type) -> Type {
@@ -283,8 +302,7 @@ impl<'t> Translator<'_, 't> {
             }
         }
         if variants.len() > MOST_CASES && variants.iter().any(|held| !held.fields.is_empty()) {
-            let what =
-                format!("`{name}` has more cases than Lean allows for a type that holds values");
+            let what = format!("`{name}` {MANY_CASES}");
             return Err(refusal(node, &what));
         }
         for variant in &mut variants {
@@ -356,12 +374,7 @@ impl<'t> Translator<'_, 't> {
             }
             _ => !ty.holds_itself(),
         };
-        plain.then_some(ty).ok_or_else(|| {
-            refusal(
-                node,
-                "formal models a type that holds itself only directly, in an `Option` or in a list",
-            )
-        })
+        plain.then_some(ty).ok_or_else(|| refusal(node, CIRCLED))
     }
 
     fn fields(

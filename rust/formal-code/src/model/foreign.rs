@@ -427,6 +427,9 @@ impl<'t> Translator<'_, 't> {
             if !self.is_settled(&gives) {
                 let node = self.answers[at].node;
                 let named = self.reach.unnumbered.borrow_mut().insert(node.id());
+                if !named {
+                    self.leaves_width_open(&gives, node)?;
+                }
                 let why = refusal(
                     node,
                     "formal cannot tell the type of the answer of code outside the file",
@@ -438,6 +441,27 @@ impl<'t> Translator<'_, 't> {
                 }
                 return Err(why);
             }
+        }
+        Ok(())
+    }
+
+    /// Reads again each number of the code that has the same type as a part of `gives`, as a value whose
+    /// type the code outside the file decides.
+    fn leaves_width_open(&self, gives: &Type, node: Node<'t>) -> Outcome<()> {
+        let mut left = Vec::new();
+        self.types.unknowns(gives, &mut left);
+        let mut asked = self.reach.unsized_numbers.borrow_mut();
+        let known = asked.len();
+        for (literal, ty) in &self.literals {
+            if left.contains(&self.types.head(ty)) {
+                asked.insert(literal.id());
+            }
+        }
+        if asked.len() > known {
+            return Err(refusal(
+                node,
+                "code outside the file decides the type of a number",
+            ));
         }
         Ok(())
     }

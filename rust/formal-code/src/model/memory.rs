@@ -231,7 +231,7 @@ impl<'t> Translator<'_, 't> {
             if self.bodies.iter().any(|body| self.has_word(*body, &is)) {
                 if self.reach.open {
                     let mut handles = self.reach.handles.borrow_mut();
-                    handles.insert(ty.id(), word.clone());
+                    handles.insert(ty.id(), format!("a function `{word}` of its own"));
                     let copies = self.syntax.own_copies.get() || word == "clone";
                     self.syntax.own_copies.set(copies);
                 }

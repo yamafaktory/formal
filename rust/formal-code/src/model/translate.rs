@@ -126,6 +126,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) recursive: Vec<String>,
     /// The code that computes with a value of an unknown type, which must then be a number.
     pub(super) numbered: Vec<(Node<'t>, Type)>,
+    /// The numbers in the code that do not say their type.
+    pub(super) literals: Vec<(Node<'t>, Type)>,
     pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
     pub(super) chosen: Vec<String>,
     pub(super) copies: Vec<super::generic::Copy<'t>>,
@@ -235,6 +237,7 @@ impl<'s, 't> Translator<'s, 't> {
             generics: Vec::new(),
             recursive: Vec::new(),
             numbered: Vec::new(),
+            literals: Vec::new(),
             instances: Vec::new(),
             chosen: Vec::new(),
             copies: Vec::new(),
