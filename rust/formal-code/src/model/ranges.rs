@@ -144,6 +144,14 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// The type of the range `value`, when `name` calls it by the name that the library gives it.
+    pub(super) fn range_held(&mut self, name: Node<'t>, value: &Value) -> Option<Type> {
+        let named = self.is_range(self.syntax.text(name));
+        named
+            .then(|| self.ends(value))?
+            .map(|_| self.types.head(&value.ty))
+    }
+
     pub(super) fn unrolled(&mut self, value: Value) -> Value {
         match self.ends(&value) {
             Some((held, item)) => Value {

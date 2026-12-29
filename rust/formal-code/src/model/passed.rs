@@ -25,7 +25,7 @@ pub(super) struct Kept<'t> {
     owner: Option<Type>,
     generics: Vec<(&'t str, Type)>,
     captured: Vec<(String, Type)>,
-    is_passed: bool,
+    pub(super) is_passed: bool,
 }
 
 #[derive(Default)]

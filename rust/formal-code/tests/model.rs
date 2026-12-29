@@ -6120,3 +6120,56 @@ fn a_default_of_an_unknown_type_is_never_taken_for_a_text() {
         assert!(model.contains(held), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_range_in_a_pattern_gives_its_two_ends() {
+    let head = "use std::ops::Range; struct D { r: Range<usize> }";
+    for (function, held) in [
+        (
+            "fn f(d: &D) -> usize { let Range { start, end } = d.r; end - start }",
+            "let start : Int := v'1.start",
+        ),
+        (
+            "fn f(r: Range<u8>) -> u8 { match r { Range { start: 3, .. } => 1, Range { start, end } => end / 2 } }",
+            "((r.start == 3))",
+        ),
+    ] {
+        let source = format!("{head} {function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    let own = "struct Range { start: u8, end: u8 } fn f(r: Range) -> u8 { let Range { start, end } = r; end / 2 }";
+    assert!(strict(own).is_ok());
+    let other = "struct Range { start: u8, end: u8 } fn f(r: std::ops::Range<u8>) -> u8 { let Range { start, end } = r; end / 2 }";
+    assert!(strict(other).is_err());
+}
+
+#[test]
+fn a_closure_that_owns_its_values_calls_unknown_code_where_it_runs() {
+    let head = "use other::{Layer, Route};";
+    for (function, held) in [
+        (
+            "fn f(l: Layer, r: Route) -> Route { let g = move |r: Route| r.layer(l.clone()); g(r) }",
+            "← (other_Route_layer outside' r'2 l)",
+        ),
+        (
+            "fn f(mut n: u8, l: Layer) -> u8 { let g = move |k: u8| l.go(k, n); n = 5; let a: u8 = g(1); n }",
+            "← (other_Layer_go outside' l k v'1)",
+        ),
+        (
+            "fn f(l: Layer, v: Vec<u8>) -> Vec<u8> { v.into_iter().map(move |r: u8| -> u8 { l.go(r) }).collect() }",
+            "    let v'3 ← (other_Layer_go outside' l r)",
+        ),
+    ] {
+        let source = format!("{head} {function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    let source = format!(
+        "{head} fn f(mut n: u8, l: Layer) -> u8 {{ let mut g = move |k: u8| {{ n = n / 2; l.go(k, n) }}; let a: u8 = g(1); let b: u8 = g(2); n }}"
+    );
+    if let Ok(model) = open(&source, "f") {
+        assert!(model.contains("with the code at"), "{model}");
+    }
+}

@@ -755,9 +755,16 @@ impl<'t> Translator<'_, 't> {
         } else {
             form.part("type").ok_or_else(|| self.unknown(node))?
         };
-        let (name, variant) = self.cased(node, ty)?;
+        let range = self.range_held(ty, subject);
+        let (name, variant) = match &range {
+            Some(_) => (String::new(), None),
+            None => self.cased(node, ty)?,
+        };
         let (name, variant) = (name.as_str(), variant.as_deref());
-        let ty = self.known(node, name)?;
+        let ty = match range {
+            Some(range) => range,
+            None => self.known(node, name)?,
+        };
         self.same(node, &subject.ty, &ty)?;
         let Type::Shape(shape) = &ty else {
             return Err(self.unknown(node));

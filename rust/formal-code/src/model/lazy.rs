@@ -192,7 +192,7 @@ impl<'t> Translator<'_, 't> {
         let Type::List(item) = self.types.head(&base.ty) else {
             return Ok(None);
         };
-        let keeps = |(_, step): &(&str, Node<'t>)| self.owns_copies(self.closure_of(*step));
+        let keeps = |(_, step): &(&str, Node<'t>)| self.changes_copies(self.closure_of(*step));
         if changing && steps.iter().any(keeps) {
             return Ok(None);
         }

@@ -402,6 +402,10 @@ impl<'t> Translator<'_, 't> {
         if self.syntax.form(kept.node)?.kind != "closure" {
             return None;
         }
+        if kept.is_passed {
+            let read = |own: &mut Self| own.captured(kept.node).ok();
+            return self.clone().at_home(kept.clone(), read);
+        }
         let text = self.syntax.text(kept.node);
         let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
         let same = words.all(|word| {

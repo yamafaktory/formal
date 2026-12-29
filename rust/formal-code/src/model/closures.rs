@@ -162,7 +162,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(value);
         }
         let kept = self.closures[at].clone();
-        if !self.owns_copies(kept.node) && self.changes_around(kept.node) {
+        if self.changes_around(kept.node) && !self.changes_copies(kept.node) {
             return self.in_place(node, kept, arguments);
         }
         let values = self.values(arguments)?;
@@ -448,6 +448,13 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn owns_copies(&self, node: Node<'t>) -> bool {
         self.syntax.text(node).starts_with("move")
+    }
+
+    /// Whether the closure `node` changes a value that it owns, and that its next call finds changed.
+    pub(super) fn changes_copies(&self, node: Node<'t>) -> bool {
+        let form = self.syntax.form(self.syntax.plain(node));
+        let body = form.and_then(|form| form.part("body"));
+        self.owns_copies(node) && body.is_none_or(|body| self.changed_inside(node, body).is_err())
     }
 
     pub(super) fn changes_in(&self, body: Node<'t>) -> Vec<&'t str> {
