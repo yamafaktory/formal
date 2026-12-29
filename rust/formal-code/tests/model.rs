@@ -4407,3 +4407,13 @@ fn a_constant_of_an_inner_block_counts_when_only_that_block_names_it() {
         assert!(why.to_string().contains("inner block"), "{source}\n{why}");
     }
 }
+
+#[test]
+fn a_function_can_import_the_variants_of_its_own_enum() {
+    let own = "fn f(n: u8) -> u8 { enum Act { Go, Stop(u8) } use Act::*; let a = if n > 3 { Stop(n) } else { Go }; match a { Go => 1, Stop(k) => k } }";
+    strict(own).unwrap_or_else(|why| panic!("{own}\n{why}"));
+    let hidden = "enum Act { Go }\nfn f(n: u8) -> u8 { enum Act { None, Stop(u8) } use Act::*; let a = if n > 3 { Stop(n) } else { None }; match a { None => 1, Stop(k) => k } }";
+    if let Ok(model) = strict(hidden) {
+        assert!(!model.contains("Option Int := none"), "{model}");
+    }
+}

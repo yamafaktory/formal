@@ -363,6 +363,7 @@ impl<'t> Syntax<'t> {
     }
 
     pub(super) fn imported_case(&self, from: &Module, name: &str) -> Option<(String, String)> {
+        let start = from;
         let mut from = from.clone();
         let path: Vec<String> = name
             .split("::")
@@ -378,7 +379,10 @@ impl<'t> Syntax<'t> {
             found.sort();
             found.dedup();
             if let [only] = found.as_slice() {
-                return Some(only.clone());
+                let kinds = ["choice"];
+                let same = only.0.contains("::")
+                    || self.items(&kinds, start, &only.0) == self.items(&kinds, &from, &only.0);
+                return same.then(|| only.clone());
             }
             let inside = from.last().is_some_and(|last| last.starts_with(BODY));
             if !found.is_empty() || !inside || self.binds(&from, name, None) {
@@ -440,9 +444,14 @@ impl<'t> Syntax<'t> {
                     own.is_some_and(|own| self.text(own) == wanted)
                 });
                 let mut home = self.module_of(node);
+                let own = form.part("name").map(|name| self.text(name).to_string());
                 if holds && plain(&home) == home {
-                    home.extend(form.part("name").map(|name| self.text(name).to_string()));
+                    home.extend(own);
                     found.push((home.join("::"), wanted.to_string()));
+                } else if let Some(own) = own.filter(|_| holds)
+                    && self.items(&["choice"], module, &own) == [node]
+                {
+                    found.push((own, wanted.to_string()));
                 }
             }
             if let Some(steps) = steps.checked_sub(1)
