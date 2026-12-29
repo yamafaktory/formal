@@ -179,7 +179,7 @@ pub(super) fn is_plain_type(text: &str) -> bool {
     !text.contains('*') && words.all(|word| PLAIN.contains(&word) || word == "usize")
 }
 
-/// The names that can write, and the calls whose answer cannot.
+/// The names that can write, and the calls and loops whose answers cannot.
 pub(super) struct Writers<'t>(HashSet<&'t str>, HashSet<usize>);
 
 impl<'t> Writers<'t> {
@@ -242,6 +242,7 @@ impl<'t> Writers<'t> {
             }
             ("let_declaration", Some(_))
                 if part("type").is_some_and(|ty| is_plain_type(syntax.text(ty))) => {}
+            ("for_expression", _) if self.1.contains(&node.id()) => {}
             (_, Some(pattern)) => {
                 if value.is_some_and(|value| self.carries(syntax, value))
                     || syntax.text(pattern).contains("ref mut ")

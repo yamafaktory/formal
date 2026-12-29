@@ -375,7 +375,7 @@ impl<'s, 't> Translator<'s, 't> {
 
     /// Gives the variable of a loop its next value. A language whose functions are one scope keeps
     /// it after the loop.
-    fn bring(&mut self, node: Node<'t>, name: &'t str, value: &Value) -> Outcome<()> {
+    pub(super) fn bring(&mut self, node: Node<'t>, name: &'t str, value: &Value) -> Outcome<()> {
         if self.hoists() && self.find(name).is_some() {
             return self.set(node, name, value);
         }
@@ -617,6 +617,15 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn each(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
+        if let Some(value) = form.part("value")
+            && let Some(own) = self.own_iterator(value)?
+        {
+            return self.each_own(node, form, own);
+        }
+        self.each_listed(node, form)
+    }
+
+    fn each_listed(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
         let Some(body) = form.part("body") else {
             return Err(self.unknown(node));
         };

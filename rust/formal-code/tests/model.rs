@@ -6990,3 +6990,40 @@ fn a_call_a_slice_and_a_pattern_of_an_unknown_value_are_questions() {
         assert!(model.contains(asked), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_loop_over_a_type_with_its_own_next_calls_it_until_it_answers_nothing() {
+    let head = "struct P { n: u8 }\nimpl Iterator for P { type Item = u8; fn next(&mut self) -> Option<u8> { if self.n == 0 { return None; } self.n -= 1; Some(self.n) } }\nstruct H { p: P, t: u8 }\n";
+    for (source, rest) in [
+        (
+            "fn f(p: P) -> u8 { let mut t = 0; for k in p { t = k; } t }",
+            "    v'1 := v'",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut t = 0; for k in (P { n }) { t = k; } t }",
+            "    v'1 := v'",
+        ),
+        (
+            "fn f(p: &mut P) -> u8 { let mut t = 0; for k in p { t = k; } t }",
+            "    p := v'",
+        ),
+        (
+            "fn f(p: &mut P) -> u8 { let mut t = 0; for k in p.by_ref() { t = k; } t }",
+            "    p := v'",
+        ),
+        (
+            "fn f(p: &mut P) -> u8 { let mut t = 0; for k in &mut *p { t = k; } t }",
+            "    p := v'",
+        ),
+        (
+            "fn f(h: &mut H) { for k in &mut h.p { h.t = k; } }",
+            "    h := { h with p := v'",
+        ),
+    ] {
+        let model = strict(&format!("{head}{source}"));
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("← P_next ("), "{source}\n{model}");
+        assert!(model.contains(") then\n      break"), "{source}\n{model}");
+        assert!(model.contains(rest), "{source}\n{model}");
+    }
+}

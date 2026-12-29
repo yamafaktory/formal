@@ -4,6 +4,9 @@ use tree_sitter::Node;
 
 use super::{
     labels::Slot,
+    lean::defined,
+    outside::COUNT,
+    places::Place,
     syntax::{
         Form,
         Syntax,
@@ -16,8 +19,18 @@ use super::{
         never,
         unit,
     },
-    types::Type,
+    types::{
+        Type,
+        projection,
+    },
 };
+
+/// A value whose type has a `next` in the code, and where the loop finds it.
+pub(super) struct OwnIterator<'t> {
+    next: Node<'t>,
+    value: Value,
+    place: Option<Place<'t>>,
+}
 
 pub(super) const FOREVER: &str = "Lang.Forever.forever";
 
@@ -64,6 +77,151 @@ impl<'t> Translator<'_, 't> {
         }
         self.line("none".to_string());
         Ok(Some(never()))
+    }
+
+    /// The place that a loop over `node` walks, when its type has a `next` in the code. The place
+    /// is `None` when the loop takes the value away.
+    pub(super) fn own_iterator(&mut self, node: Node<'t>) -> Outcome<Option<OwnIterator<'t>>> {
+        if !self.checked() {
+            return Ok(None);
+        }
+        let lent = node.kind() == "reference_expression";
+        let changing = lent && Self::is_mutable_reference(node);
+        if lent && !changing {
+            return Ok(None);
+        }
+        let given = node.child_by_field_name("value").filter(|_| changing);
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node);
+        let named = |name: &str| form.and_then(|form| form.part(name));
+        let by_ref = named("name").is_some_and(|name| self.syntax.text(name) == "by_ref");
+        let inner = match form.map(|form| form.kind) {
+            _ if given.is_some() => given,
+            Some("call") if by_ref => named("receiver"),
+            Some("name") if self.is_lent_whole(node) => Some(node),
+            _ => None,
+        };
+        let before = self.clone();
+        let Ok(value) = self.value(inner.unwrap_or(node)) else {
+            self.back_to(before);
+            return Ok(None);
+        };
+        let name = match self.types.head(&value.ty) {
+            Type::Shape(_) => self.types.name(&value.ty),
+            _ => None,
+        };
+        let functions = name.map_or_else(Vec::new, |name| self.owned(Some(&name), "next"));
+        let [next] = functions.as_slice() else {
+            self.back_to(before);
+            return Ok(None);
+        };
+        if self.trait_of(*next).as_deref() != Some("Iterator") {
+            self.back_to(before);
+            return Ok(None);
+        }
+        let place = if let Some(inner) = inner {
+            self.back_to(before);
+            let place = self.place(inner)?;
+            self.changeable(node, place.name)?;
+            Some(place)
+        } else {
+            None
+        };
+        Ok(Some(OwnIterator {
+            next: *next,
+            value,
+            place,
+        }))
+    }
+
+    /// A loop that calls the `next` of the code until it answers nothing.
+    pub(super) fn each_own(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        own: OwnIterator<'t>,
+    ) -> Outcome<()> {
+        let body = form.part("body").filter(|_| form.part("index").is_none());
+        let body = body.ok_or_else(|| self.unknown(node))?;
+        let walked = self.fresh();
+        if own.place.is_none() {
+            let ty = self.lean_type(&own.value.ty);
+            self.line(format!("let mut {walked} : {ty} := {}", own.value.text));
+        }
+        self.enter(node, form, body)?;
+        self.line(format!("for _ in {FOREVER} do"));
+        self.frame.depth += 1;
+        let switched = std::mem::take(&mut self.frame.switched);
+        let kept = self.frame.scope.len();
+        let item = self.next_of(node, own, &walked)?;
+        if let Some(pattern) = form.part("pattern") {
+            if !self.mutable(pattern).is_empty() {
+                return Err(self.unknown(pattern));
+            }
+            self.unpack(node, pattern, item, None)?;
+        } else if let Some(name) = form.part("name").map(|name| self.syntax.text(name))
+            && name != "_"
+        {
+            self.bring(node, name, &item)?;
+        }
+        let value = self.inside(body, false)?;
+        self.frame.scope.truncate(kept);
+        self.close(value.as_ref(), false);
+        self.frame.switched = switched;
+        self.frame.depth -= 1;
+        self.leave(body);
+        Ok(())
+    }
+
+    /// What `next` answers for one turn of a loop, which ends when that is nothing.
+    fn next_of(&mut self, node: Node<'t>, own: OwnIterator<'t>, walked: &str) -> Outcome<Value> {
+        let place = own.place.map(|place| self.renewed(node, place));
+        let place = place.transpose()?;
+        let current = place.as_ref().map_or_else(
+            || Value {
+                text: walked.to_string(),
+                ty: own.value.ty.clone(),
+            },
+            |place| place.value.clone(),
+        );
+        let mut values = vec![current];
+        let done = self.copied_for(node, "next", own.next, &values, Vec::new())?;
+        if done.counts {
+            values.push(self.counted(node)?);
+        }
+        let Type::Option(item) = done.result.clone() else {
+            return Err(self.unknown(node));
+        };
+        if done.lent.first() != Some(&0) || values.len() != done.parameters.len() {
+            return Err(self.unknown(node));
+        }
+        self.same(node, &values[0].ty, &done.parameters[0])?;
+        let texts: Vec<&str> = values.iter().map(|value| value.text.as_str()).collect();
+        let action = format!("{} ({})", defined(&done.name), texts.join(", "));
+        let answer = self.bind(&action, done.gives());
+        let count = done.lent.len() + 1;
+        let rest = projection(&answer.text, 1, count);
+        if let Some(place) = place {
+            let root = self.variable(node, place.name)?.text;
+            self.store_in(&place, &root, &rest);
+        } else {
+            self.line(format!("{walked} := {rest}"));
+        }
+        if done.counts {
+            self.line(format!("{COUNT} := {}", projection(&answer.text, 2, count)));
+        }
+        let found = self.fixed(&Value {
+            text: projection(&answer.text, 0, count),
+            ty: done.result.clone(),
+        });
+        self.line(format!("if (Option.isNone {}) then", found.text));
+        self.frame.depth += 1;
+        self.line("break".to_string());
+        self.frame.depth -= 1;
+        Ok(Value {
+            text: format!("(Option.getD {} default)", found.text),
+            ty: *item,
+        })
     }
 
     pub(super) fn is_changing(&self, form: &Form<'t>) -> bool {

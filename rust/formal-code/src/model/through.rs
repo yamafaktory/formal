@@ -529,7 +529,7 @@ impl<'t> Translator<'_, 't> {
 
     /// Whether `node` names a parameter that is a `&mut` itself. A `let` moves that reference, so
     /// the new name changes what the caller gets back.
-    fn is_lent_whole(&self, node: Node<'t>) -> bool {
+    pub(super) fn is_lent_whole(&self, node: Node<'t>) -> bool {
         let name = self.syntax.text(node);
         let held = self.find(name).filter(|_| self.frame.lent.contains(&name));
         held.is_some_and(|held| !matches!(self.types.head(&held.ty), Type::Outside(_)))
