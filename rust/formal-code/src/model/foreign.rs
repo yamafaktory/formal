@@ -243,6 +243,36 @@ impl<'t> Translator<'_, 't> {
     /// `ty` with a plain type in the place of each type that cannot hold a reference to a local: a
     /// type of the code without a lifetime, and an owned type of the library. Code that is `unsafe`
     /// can go around this with a pointer.
+    /// Whether the statement around `node` throws its answer away.
+    fn is_thrown_away(&self, node: Node<'t>) -> bool {
+        let mut below = node;
+        while let Some(above) = below.parent() {
+            let part = |name: &str| above.child_by_field_name(name);
+            match above.kind() {
+                "try_expression" | "await_expression" | "parenthesized_expression" => {}
+                "field_expression" if part("value") == Some(below) => {}
+                "call_expression" if part("function") == Some(below) => {
+                    let given = part("arguments").map_or(1, |given| given.named_child_count());
+                    if given > 0 {
+                        return false;
+                    }
+                }
+                "expression_statement" => return self.syntax.text(above).ends_with(';'),
+                "let_declaration" => {
+                    return part("pattern").is_some_and(|held| self.syntax.text(held) == "_");
+                }
+                _ => return false,
+            }
+            below = above;
+        }
+        false
+    }
+
+    /// Whether a value of the type `ty` gives no way to change another value.
+    pub(super) fn is_plain(&self, ty: &Type) -> bool {
+        !self.owned_as_plain(&self.types.head(ty)).is_linked()
+    }
+
     fn without_owned(&self, ty: &Type, node: Node<'t>) -> Type {
         if self.is_risky(node) {
             return ty.clone();
@@ -397,7 +427,10 @@ impl<'t> Translator<'_, 't> {
             let gives = settled(&call.gives)?;
             let lending = self.is_lending(call.node);
             let held = self.without_owned(&gives, call.node);
-            let (goes_on, early) = held.without_early(call.leaves);
+            let (mut goes_on, early) = held.without_early(call.leaves);
+            if self.is_thrown_away(call.node) {
+                goes_on = goes_on.without_answers(call.changes);
+            }
             let linked = goes_on.can_link(call.changes)
                 || goes_on.can_hold(call.changes) && lending
                 || call.leaves && lending;

@@ -105,8 +105,8 @@ pub(super) fn trusted(tree: &Tree, whole: &str) -> Option<String> {
         if node.kind() == "unsafe" {
             found.push((node.byte_range(), " ".repeat(node.byte_range().len())));
         }
-        if node.kind() == "attribute_item" && keeps_code(&whole[node.byte_range()]) {
-            let text = &whole[node.byte_range()];
+        let text = &whole[node.byte_range()];
+        if node.kind() == "attribute_item" && text != "#[default]" && keeps_code(text) {
             let blank = |letter: char| if letter == '\n' { '\n' } else { ' ' };
             found.push((node.byte_range(), text.chars().map(blank).collect()));
             continue;

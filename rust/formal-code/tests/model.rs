@@ -1388,10 +1388,6 @@ fn a_name_means_what_the_nearest_function_declares() {
             "fn f(s: &str) -> i64 { struct String { n: i64 } let t: String = String { n: 1 }; t.n }",
             "",
         ),
-        (
-            "fn f(n: i64) -> i64 { macro_rules! assert { ($a:expr) => {}; } assert!(n > 3); n }",
-            "macros",
-        ),
     ] {
         let refused = refusal("a.rs", &format!("{outer}{source}"), "f");
         assert!(refused.contains(why), "{source}\n{refused}");
@@ -5082,4 +5078,84 @@ fn a_value_of_an_outside_type_changes_through_its_own_operator() {
     if let Ok(model) = open(source, "f") {
         assert!(model.contains("the code at"), "{model}");
     }
+}
+
+#[test]
+fn an_answer_that_a_statement_throws_away_keeps_no_reference() {
+    let file = "use std::fs::File;\nuse std::io::Read;\n";
+    for source in [
+        "fn f(p: &str) -> Option<String> { let mut file = File::open(p).ok()?; let mut buf = String::new(); file.read_to_string(&mut buf).ok()?; Some(buf) }",
+        "fn f(p: &str) -> String { let mut file = other::open(p); let mut buf = String::new(); let _ = other::read(&mut buf); buf }",
+        "fn f(p: &str) -> String { let mut buf = String::new(); other::read(p, &mut buf).unwrap(); buf }",
+    ] {
+        let model = open(&format!("{file}{source}"), "f");
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(
+            overwrites(&model) && !model.contains("keep a reference"),
+            "{source}\n{model}"
+        );
+    }
+    for source in [
+        "fn f(p: &str) -> String { let mut keep = other::keep(p); let mut buf = String::new(); keep.hold(&mut buf); keep.go(); buf }",
+        "fn f(p: &str) -> String { let mut buf = String::new(); let k = other::read(p, &mut buf); other::go(k); buf }",
+    ] {
+        if let Ok(model) = open(&format!("{file}{source}"), "f") {
+            assert!(
+                model.contains("keep a reference") || model.contains("the code at"),
+                "{model}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_value_taken_out_of_a_place_cannot_write_to_it() {
+    let own = "use std::mem;\n#[derive(Default)]\npub enum T { #[default] Out, Err, Pipe(Box<dyn std::io::Write>) }\npub struct S { t: T, n: bool }\n";
+    for source in [
+        "fn f(s: &mut S) -> other::W { let t = mem::take(&mut s.t); match t { T::Out => other::W::out(s.n), T::Err => other::W::err(s.n), T::Pipe(p) => other::W::pipe(p) } }",
+        "fn f(s: &mut S) -> other::W { match mem::take(&mut s.t) { T::Out => other::W::out(s.n), T::Err => other::W::err(s.n), T::Pipe(p) => other::W::pipe(Box::new(p)) } }",
+        "fn f(s: &mut S) -> other::W { match mem::replace(&mut s.t, T::Err) { T::Out => other::W::out(s.n), T::Err => other::W::err(s.n), T::Pipe(p) => other::W::pipe(p) } }",
+    ] {
+        let model = open(&format!("{own}{source}"), "f");
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn the_text_of_one_name_is_a_literal() {
+    for source in [
+        "fn f(s: &str) -> u8 { match s { stringify!(A) => 1, _ => 2 } }",
+        "fn f(s: &str) -> u8 { macro_rules! m { ($($v:ident),*) => { match s { $( stringify!($v) => return 1, )* _ => {} } } } m!(A, B); 2 }",
+        "fn f(s: &str) -> bool { s == stringify!(A) }",
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("\"A\""), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_choice_starts_with_the_case_that_the_code_marks() {
+    let own = "#[derive(Default)]\npub enum V { Out, #[default] Err }\n#[derive(Default)]\npub struct W { v: V, n: u8 }\n";
+    for source in [
+        "fn f(n: u8) -> bool { matches!(V::default(), V::Err) }",
+        "fn f(n: u8) -> V { Default::default() }",
+        "fn f(n: u8) -> V { W::default().v }",
+        "fn f(s: &mut V) -> V { std::mem::take(s) }",
+    ] {
+        let model = strict(&format!("{own}{source}"));
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("V.Err"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_macro_of_the_function_hides_the_one_of_the_library() {
+    let source =
+        "fn f(n: i64) -> i64 { macro_rules! assert { ($a:expr) => {}; } assert!(n > 3); n }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("  return n\n") && !model.contains("n > 3"),
+        "{model}"
+    );
 }

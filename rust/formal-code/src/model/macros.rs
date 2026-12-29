@@ -532,6 +532,13 @@ fn mentioned(body: &[Token], found: &mut Vec<String>) {
     }
 }
 
+/// The words of the language that name nothing.
+const WORDS: [&str; 34] = [
+    "_", "as", "async", "await", "box", "break", "const", "continue", "crate", "dyn", "else",
+    "enum", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
+    "pub", "ref", "return", "self", "static", "super", "true", "unsafe", "where", "while",
+];
+
 fn words_of(tokens: &[Token], found: &mut HashSet<String>) {
     for (at, token) in tokens.iter().enumerate() {
         if token.opens("[") && at > 0 && tokens[at - 1].is("#") {
@@ -544,10 +551,7 @@ fn words_of(tokens: &[Token], found: &mut HashSet<String>) {
         let next = tokens.get(at + 1);
         let used = next.is_some_and(|next| next.is("::") || next.is("!") || next.opens("("));
         let given = at > 0 && tokens[at - 1].is("$");
-        let plain = ![
-            "mut", "ref", "box", "_", "crate", "self", "in", "if", "true", "false",
-        ]
-        .contains(&token.text.as_str());
+        let plain = !WORDS.contains(&token.text.as_str());
         if token.kind == Kind::Word && small && plain && !used && !given {
             found.insert(token.text.clone());
         }

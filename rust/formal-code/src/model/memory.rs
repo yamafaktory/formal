@@ -90,6 +90,9 @@ impl<'t> Translator<'_, 't> {
         let old = self.read(first)?;
         let old = self.fixed(&old);
         self.put(node, first, &new)?;
+        if self.is_plain(&old.ty) {
+            self.plain.borrow_mut().insert(node.id());
+        }
         if name == "swap" {
             self.put(node, arguments[1], &old)?;
             return Ok(Some(unit()));

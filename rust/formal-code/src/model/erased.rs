@@ -58,6 +58,44 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
         .collect()
 }
 
+/// Writes the default value that a choice derives as the function that the derive stands for.
+fn first_cases(node: Node<'_>, near: Option<&Near>, source: &str, found: &mut Vec<Call>) {
+    if node.kind() == "enum_item" {
+        found.extend(first_case(node, source));
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if is_near(near, child) && !matches!(child.kind(), "function_item" | "impl_item") {
+            first_cases(child, near, source, found);
+        }
+    }
+}
+
+fn first_case(node: Node<'_>, source: &str) -> Option<Call> {
+    let part = |name: &str| node.child_by_field_name(name);
+    let text = |node: Node<'_>| &source[node.byte_range()];
+    if part("type_parameters").is_some() {
+        return None;
+    }
+    let cases = part("body")?;
+    let mut cursor = cases.walk();
+    let cases: Vec<Node<'_>> = cases.named_children(&mut cursor).collect();
+    let mut marked = (0..cases.len()).filter(|at| text(cases[*at]) == "#[default]");
+    let (Some(at), None) = (marked.next(), marked.next()) else {
+        return None;
+    };
+    let case = cases[at..]
+        .iter()
+        .find(|held| held.kind() == "enum_variant")?;
+    if case.child_by_field_name("body").is_some() {
+        return None;
+    }
+    let (own, case) = (text(part("name")?), text(case.child_by_field_name("name")?));
+    let text = format!(" impl Default for {own} {{ fn default() -> Self {{ {own}::{case} }} }}");
+    Some(Call::of(node.end_byte(), node.end_byte(), text))
+}
+
 fn is_near(near: Option<&Near>, node: Node<'_>) -> bool {
     near.is_none_or(|near| near.holds(node))
 }
@@ -76,6 +114,7 @@ pub(super) fn erased<'b>(
         conditions(tree.root_node(), near, source, build, &mut found);
     }
     let mut calls = Vec::new();
+    first_cases(tree.root_node(), near, source, &mut calls);
     if !macros.is_empty() || language.modules.is_some() {
         expanded(tree.root_node(), near, source, macros, expander, &mut calls);
     }
@@ -289,6 +328,39 @@ fn named_first(node: Node<'_>, source: &str) -> Option<String> {
     }
 }
 
+/// The text of one name, written as a literal.
+fn spelled(node: Node<'_>, source: &str) -> Option<String> {
+    let text = &source[node.byte_range()];
+    let inner = text.strip_prefix("stringify!")?.trim();
+    if node.kind() != "macro_invocation" || source.contains("macro_rules! stringify") {
+        return None;
+    }
+    let name = inner.strip_prefix('(')?.strip_suffix(')')?.trim();
+    let letter = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let plain = !name.is_empty() && name.chars().all(letter) && !text.contains('\n');
+    plain.then(|| format!("\"{name}\""))
+}
+
+/// A macro of a block that no code there calls any more, written as nothing.
+fn spent(node: Node<'_>, source: &str) -> Option<String> {
+    let block = node.parent()?;
+    if node.kind() != "macro_definition" || block.kind() != "block" {
+        return None;
+    }
+    let name = &source[node.child_by_field_name("name")?.byte_range()];
+    let (before, after) = (
+        block.start_byte()..node.start_byte(),
+        node.end_byte()..block.end_byte(),
+    );
+    let calls = |text: &str| {
+        let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        words.any(|word| word == name)
+    };
+    let left = calls(&source[before]) || calls(&source[after]);
+    let lines = source[node.byte_range()].matches('\n').count();
+    (!left).then(|| "\n".repeat(lines))
+}
+
 fn expanded(
     node: Node<'_>,
     near: Option<&Near>,
@@ -297,6 +369,10 @@ fn expanded(
     expander: &Expander<'_>,
     found: &mut Vec<Call>,
 ) {
+    if let Some(text) = spelled(node, source) {
+        found.push(Call::of(node.start_byte(), node.end_byte(), text));
+        return;
+    }
     if node.kind() == "macro_invocation" {
         let text = &source[node.byte_range()];
         let start = node.start_byte();
@@ -337,6 +413,7 @@ fn expanded(
         .or_else(|| told_apart(node, source))
         .or_else(|| with_paths(node, source))
         .or_else(|| named_first(node, source))
+        .or_else(|| spent(node, source))
     {
         let (start, end) = (node.start_byte(), node.end_byte());
         found.push(Call::of(start, end, text));
@@ -394,7 +471,8 @@ fn conditions<'b>(
     found: &mut Vec<(usize, usize)>,
 ) {
     if matches!(node.kind(), "attribute_item" | INNER) {
-        let kept = build(node.start_position().row).keeps(&source[node.byte_range()]);
+        let text = &source[node.byte_range()];
+        let kept = build(node.start_position().row).keeps(text);
         match kept {
             Some(Kept::All) => found.push((node.start_byte(), node.end_byte())),
             Some(Kept::None) if node.kind() != INNER => {

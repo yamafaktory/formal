@@ -326,6 +326,21 @@ impl Type {
     }
 
     /// Whether an unknown answer that comes with `changes` changed values is more than `()`.
+    /// This type of an answer and of the values it changes, with nothing to tell for the answer.
+    pub(super) fn without_answers(&self, changes: usize) -> Self {
+        let Self::Tuple(parts) = self else {
+            return if changes == 0 {
+                Self::Unit
+            } else {
+                self.clone()
+            };
+        };
+        let answers = parts.len() - changes.min(parts.len());
+        let mut parts = parts.clone();
+        parts[..answers].fill(Self::Unit);
+        Self::Tuple(parts)
+    }
+
     pub(super) fn can_hold(&self, changes: usize) -> bool {
         let parts = match self {
             Self::Tuple(parts) => parts.as_slice(),
