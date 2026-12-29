@@ -1,4 +1,4 @@
-opaque Lang.afterCall {α : Type} (n : Int) (call : String) (given : α) : Int := n + 1
+opaque Lang.afterCall {α : Type} (n : Int) (call : String) (got : α) : Int := n + 1
 
 def Lang.nonzero (n : Int) : Option Int := if n = 0 then none else some n
 

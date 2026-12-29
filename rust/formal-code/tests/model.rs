@@ -5260,3 +5260,17 @@ fn an_unknown_call_can_depend_on_what_the_calls_before_it_got() {
         "{model}"
     );
 }
+
+#[test]
+fn a_name_that_lean_keeps_for_itself_gets_another_spelling() {
+    for name in ["ensures", "given", "requires", "throws"] {
+        let model = strict(&format!("fn f({name}: u8) -> u8 {{ {name} / 2 }}")).unwrap();
+        assert!(model.contains(&format!("let «{name}» : Int")), "{model}");
+    }
+    for name in ["mk", "rec"] {
+        let source = format!("struct S {{ {name}: u8 }}\nfn f(s: S) -> u8 {{ s.{name} / 2 }}");
+        let model = strict(&source).unwrap();
+        assert!(model.contains(&format!("  {name}' : Int")), "{model}");
+        assert!(model.contains(&format!("s.{name}'")), "{model}");
+    }
+}

@@ -108,7 +108,7 @@ fn parts(items: &str) -> Vec<&str> {
 }
 
 const UNICODE: &str = "Formal.Unicode.";
-const KEYWORDS: [&str; 138] = [
+const KEYWORDS: [&str; 142] = [
     "StateRefT",
     "abbrev",
     "add_decl_doc",
@@ -139,6 +139,7 @@ const KEYWORDS: [&str; 138] = [
     "elab_stx_quot",
     "else",
     "end",
+    "ensures",
     "eval_prec",
     "eval_prio",
     "example",
@@ -151,6 +152,7 @@ const KEYWORDS: [&str; 138] = [
     "from",
     "fun",
     "generalizing",
+    "given",
     "grind_pattern",
     "have",
     "haveI",
@@ -208,6 +210,7 @@ const KEYWORDS: [&str; 138] = [
     "renaming",
     "repeat",
     "reprove",
+    "requires",
     "return",
     "run_cmd",
     "run_elab",
@@ -234,6 +237,7 @@ const KEYWORDS: [&str; 138] = [
     "theorem",
     "throwError",
     "throwErrorAt",
+    "throws",
     "try",
     "unif_hint",
     "universe",
@@ -339,8 +343,11 @@ pub(super) fn escaped(name: &str) -> String {
     }
 }
 
-/// The functions of Lean that a model calls by a plain name.
-const CALLED: [&str; 7] = ["decide", "default", "max", "min", "none", "pure", "some"];
+/// The functions of Lean that a model calls by a plain name, and the ones that Lean gives to each
+/// type.
+const CALLED: [&str; 9] = [
+    "decide", "default", "max", "min", "mk", "none", "pure", "rec", "some",
+];
 
 const TAKEN: [&str; 17] = [
     "Bool",
