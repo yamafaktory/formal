@@ -384,7 +384,9 @@ impl<'t> Translator<'_, 't> {
         instance: Option<Instance<'t>>,
     ) -> Outcome<()> {
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(node));
+        self.calling.push(node.id());
         let done = self.function_here(name, node, instance);
+        self.calling.pop();
         self.from = from;
         done
     }

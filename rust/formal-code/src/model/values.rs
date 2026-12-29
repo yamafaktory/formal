@@ -33,6 +33,7 @@ use super::{
 };
 
 const TABLE: usize = 2000;
+const DEEP: usize = 60;
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn values(&mut self, nodes: &[Node<'t>]) -> Outcome<Vec<Value>> {
@@ -1177,8 +1178,9 @@ impl<'t> Translator<'_, 't> {
             let known = self.reach.size();
             if let Err(why) = self.function(name, function, instance.clone()) {
                 let blamed = self.blamed.as_ref().filter(|(_, held)| *held == why);
-                let narrower =
-                    blamed.is_some_and(|(node, _)| !self.reach.blanks.borrow().contains_key(node));
+                let narrower = self.reach.size() < DEEP
+                    && blamed
+                        .is_some_and(|(node, _)| !self.reach.blanks.borrow().contains_key(node));
                 let grown = narrower || self.reach.size() > known;
                 let Some(saved) = saved.filter(|_| !grown) else {
                     return Err(why);

@@ -122,6 +122,7 @@ impl<'t> Translator<'_, 't> {
                     let item = own.fixed(&good_item);
                     let found = own.run_step(*step, Some(item.clone()))?;
                     if is_filter {
+                        own.same(node, &found.ty, &Type::Bool)?;
                         format!("(if {} then some {} else none)", found.text, item.text)
                     } else {
                         let wanted = own.side_type(wrap, &gives, &found.ty);

@@ -365,7 +365,8 @@ impl<'t> Translator<'_, 't> {
             ));
         }
         if !self.frame.lent.contains(&COUNT) {
-            self.reach.callers.borrow_mut().insert(function);
+            let around = self.calling.iter().copied().chain([function]);
+            self.reach.callers.borrow_mut().extend(around);
             return Err(refusal(node, "formal counts the calls of this function"));
         }
         Ok(Value {
@@ -478,6 +479,7 @@ impl<'t> Translator<'_, 't> {
             && let Some(name) = form.part("name")
             && self.knows(&format!("list.{}", self.syntax.text(name)))
             && let (Some(receiver), Some(value)) = (form.part("receiver"), &called.receiver)
+            && !self.given.contains_key(&self.syntax.plain(receiver).id())
         {
             let items = self.outside_items(node, value.clone())?;
             let receiver = self.syntax.plain(receiver).id();
