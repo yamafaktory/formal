@@ -6227,3 +6227,32 @@ fn a_later_use_of_a_lent_value_shows_that_the_answer_keeps_no_reference() {
         }
     }
 }
+
+#[test]
+fn an_impl_inside_a_function_is_read_like_one_outside() {
+    for (source, held) in [
+        (
+            "fn f(x: u8) -> u8 { struct B { n: u8 } impl B { fn x(&self) -> u8 { self.n / 2 } } let k = B { n: x }; k.x() }",
+            "B_x (k)",
+        ),
+        (
+            "fn f(x: u8) -> u8 { trait T { fn t(&self) -> u8; } impl T for u8 { fn t(&self) -> u8 { *self / 3 } } x.t() }",
+            "u8_t (x)",
+        ),
+        (
+            "fn f(x: u8) -> bool { struct E { n: u8 } impl PartialEq for E { fn eq(&self, o: &E) -> bool { self.n / 10 == o.n / 10 } } E { n: x } == E { n: 12 } }",
+            "E_eq (({ n := x } : E), ({ n := 12 } : E))",
+        ),
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+    for source in [
+        "struct O { n: u8 } impl O { fn q(&self) -> u8 { self.n / 2 } } fn f(x: u8) -> u8 { { struct O { n: u8 } impl O { fn q(&self) -> u8 { self.n / 5 } } let o = O { n: x }; if o.q() > 3 { return 7; } } let o = O { n: x }; o.q() }",
+        "fn f(x: u8) -> u8 { struct G<'a>(&'a mut u8); impl Drop for G<'_> { fn drop(&mut self) { *self.0 = 3; } } let mut y = x; { let g = G(&mut y); } y }",
+    ] {
+        if let Ok(model) = strict(source) {
+            panic!("{source}\n{model}");
+        }
+    }
+}

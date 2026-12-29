@@ -114,7 +114,7 @@ impl<'s, 't> Translator<'s, 't> {
         };
         match form.kind {
             "skip" | "constant" | "function" | "uses" | "record" | "choice" | "alias"
-            | "unlike" => Ok(None),
+            | "unlike" | "owner" => Ok(None),
             "block" => self.block(node, wanted),
             "let" => self.declare(node, form).map(|()| None),
             "assign" => self.assign(node, form).map(|()| None),
