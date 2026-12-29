@@ -500,7 +500,15 @@ impl<'t> Translator<'_, 't> {
             );
             self.keeps_track(&call, &lost)?;
             let lending = self.is_lending(call.node);
-            let held = self.without_owned(&gives, call.node);
+            let named_later = self.is_named_later(&call.whole);
+            let held = match gives.clone() {
+                Type::Tuple(mut parts) if named_later && call.changes > 0 => {
+                    parts[0] = Type::Outside("".into());
+                    self.without_owned(&Type::Tuple(parts), call.node)
+                }
+                _ if named_later => Type::Outside("".into()),
+                _ => self.without_owned(&gives, call.node),
+            };
             let (mut goes_on, early) = held.without_early(call.leaves);
             if call.free || self.is_thrown_away(call.node) || self.is_counted(call.node) {
                 goes_on = goes_on.without_answers(call.changes);

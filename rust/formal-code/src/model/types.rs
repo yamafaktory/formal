@@ -230,6 +230,27 @@ impl Types {
         }
     }
 
+    /// The first parts of two types that differ.
+    pub(super) fn apart(&self, left: &Type, right: &Type) -> Option<(Type, Type)> {
+        let all = |a: &[Type], b: &[Type]| {
+            let mut pairs = a.iter().zip(b);
+            pairs.find_map(|(a, b)| self.apart(a, b))
+        };
+        match (self.head(left), self.head(right)) {
+            (Type::Option(a), Type::Option(b))
+            | (Type::List(a), Type::List(b))
+            | (Type::Set(a, _), Type::Set(b, _)) => self.apart(&a, &b),
+            (Type::Result(a, c), Type::Result(b, d)) | (Type::Map(a, c, _), Type::Map(b, d, _)) => {
+                self.apart(&a, &b).or_else(|| self.apart(&c, &d))
+            }
+            (Type::Tuple(a), Type::Tuple(b)) => all(&a, &b),
+            (Type::Shape(a), Type::Shape(b)) if a.name == b.name && !a.arguments.is_empty() => {
+                all(&a.arguments, &b.arguments)
+            }
+            (a, b) => (a != b).then_some((a, b)),
+        }
+    }
+
     pub(super) fn settled(&self, ty: &Type, integer: &'static str) -> Option<Type> {
         Some(match self.kept(ty, integer)? {
             Type::Named(_, inner) => *inner,

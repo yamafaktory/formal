@@ -6,6 +6,7 @@ use super::{
     asked::FLOATS,
     foreign::plain,
     lean::{
+        escaped,
         marked_apart,
         typed,
     },
@@ -175,7 +176,11 @@ impl<'t> Translator<'_, 't> {
                 .count()
                 > 0;
             if own {
+                let written = escaped(&name);
                 marked_apart(&mut name);
+                if escaped(&name) == written {
+                    marked_apart(&mut name);
+                }
             }
             while self.outer_types.iter().any(|(held, _)| *held == name)
                 || self.foreigners.iter().any(|held| held.name == name)

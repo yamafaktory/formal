@@ -7477,3 +7477,32 @@ fn a_tuple_of_names_without_a_value_declares_each_of_them() {
     let source = "fn f(n: u8) -> u8 { let (mut a, b); if n > 3 { a = 1; b = 2; } else { a = 3; b = 4; } a += b; a }";
     assert_eq!(strict(source).map(|_| ()), Ok(()));
 }
+
+#[test]
+fn an_outside_type_keeps_apart_from_an_own_one_that_lean_names_differently() {
+    let source = "struct Type { n: u8 } mod m { fn g(k: other::Type) -> u8 { k.go() } pub fn f(t: super::Type, k: other::Type) -> u8 { g(k) / 2 + t.n / 2 } }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(model.matches("structure Type' where").count(), 1, "{model}");
+}
+
+#[test]
+fn an_answer_gets_the_outside_type_that_later_code_gives_it() {
+    let source = "use other::Event; fn f(c: &mut other::C) -> u8 { let mut last: Option<Event> = None; let mut all = Vec::new(); loop { match c.poll() { Ok(Some(e)) => { if e.on() { last = Some(e); } else { if let Some(l) = last.take() { all.push(l); } all.push(e); } } _ => break, } } for e in all.into_iter() { other::go(e); } 1 }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(
+        model.contains("let mut all : (List other_Event)"),
+        "{model}"
+    );
+    let guessed = "fn f(o: &mut other::O, n: u8) -> u8 { let w = o.list(); w.push(n); w[0] }";
+    let model = open(guessed, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("let mut w : other_O_list_answer"), "{model}");
+}
+
+#[test]
+fn an_answer_whose_type_later_code_tells_can_still_hold_a_reference() {
+    let source = "use other::W; fn f(v: &mut Vec<u8>) -> usize { let e = other::wrap(v); if e.on() { return 0; } let mut all: Vec<W> = Vec::new(); all.push(e); other::go(all); v.len() }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("let e : other_W"), "{model}");
+    assert!(renewed(&model, "v") > 1, "{model}");
+}

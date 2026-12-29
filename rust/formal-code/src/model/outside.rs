@@ -153,6 +153,8 @@ pub(super) struct Reach {
     pub(super) rest: Rc<RefCell<Option<Rest>>>,
     /// The calls whose answer meets a number, while nothing tells which type of number it is.
     pub(super) unnumbered: Rc<RefCell<HashSet<usize>>>,
+    /// The outside types that later code gives to unknown answers, by the text that names each answer.
+    pub(super) learnt: Rc<RefCell<HashMap<String, String>>>,
     /// The numbers in the code whose type only code outside the file decides.
     pub(super) unsized_numbers: Rc<RefCell<HashSet<usize>>>,
     /// The calls such as `get_mut` on a value that no file here holds.
@@ -179,6 +181,7 @@ impl Reach {
             + self.endings.borrow().len()
             + self.unnumbered.borrow().len()
             + self.unsized_numbers.borrow().len()
+            + self.learnt.borrow().len()
             + self.apart.borrow().len()
             + self.loose.borrow().len()
             + self.returned.borrow().len()
@@ -355,7 +358,9 @@ impl<'t> Translator<'_, 't> {
     fn called_by_path(&mut self, path: &str) -> Called {
         let whole = self.whole_path(path);
         Called {
-            gives: self.standard_function(&whole),
+            gives: self
+                .standard_function(&whole)
+                .or_else(|| self.type_of_case(path)),
             whole,
             receiver: None,
             reads: Vec::new(),
@@ -1164,6 +1169,9 @@ impl<'t> Translator<'_, 't> {
         let text = self.syntax.text(node);
         let path = text.find(['(', '{', ' ']).map_or(text, |at| &text[..at]);
         let last = path.rsplit("::").next().unwrap_or(path);
+        if form.kind == "shape" {
+            self.names_subject(node, path, subject)?;
+        }
         let outside = built_in
             || last.starts_with(char::is_uppercase) && self.outer_owner(node, subject)?.is_some();
         if !outside {

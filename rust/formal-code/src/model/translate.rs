@@ -649,6 +649,7 @@ impl<'s, 't> Translator<'s, 't> {
                 .extend(unknown.into_iter().map(|ty| (node, ty)));
             Ok(())
         } else {
+            self.learns_type(node, left, right);
             Err(refusal(
                 node,
                 &format!("formal cannot match the types in `{}`", self.short(node)),

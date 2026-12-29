@@ -226,7 +226,7 @@ impl<'t> Translator<'_, 't> {
             return self.foreign_type("f64");
         }
         let more = " part".repeat(order);
-        self.foreign_type(&format!("{whole}(){more}"))
+        self.named_later(&format!("{whole}(){more}"))
     }
 
     pub(super) fn float_beside(&mut self, values: &[Value]) {
