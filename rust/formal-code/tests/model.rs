@@ -4248,3 +4248,27 @@ fn a_gap_gives_back_only_what_the_code_reads_after_it() {
     let both = "fn f(n: u8) -> u8 { let mut r = other::open(n); let mut b = vec![0u8; 3]; while n > 3 { other::go!(r, b); } r.put(1); b[0] }";
     assert!(open(both, "f").is_err());
 }
+
+#[test]
+fn a_method_that_has_the_name_of_a_local_is_not_that_local() {
+    let source = "fn f(w: &[String], n: u8) -> usize { let mut t = 0; if n > 3 { let len = 2; t = len; } let p = w.iter().map(|a| { other::go!(a); a.len() }).max(); t + p.unwrap() }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("gap: w.iter()"), "{model}");
+    let named = "fn f(n: u8) -> u8 { let k = other::go(|| { mine!(\"{m}\"); 1 }); k }";
+    assert!(open(named, "f").is_ok());
+}
+
+#[test]
+fn a_value_whose_type_nothing_tells_gets_an_unknown_one() {
+    for source in [
+        "fn f(n: u8) -> other::Out<Vec<String>> { let mut r = Vec::new(); if n > 3 { r.extend(other::read(n)?.lines().map(str::to_string)); } Ok(r) }",
+        "fn f(n: u8) -> u8 { let r = Vec::new(); other::go(n, &r); n / 2 }",
+        "fn f<T>(g: impl Fn(Option<&T>) -> u8) -> u8 { other::go(None); 1 }",
+    ] {
+        assert!(strict(source).is_err(), "{source}");
+        if let Err(why) = open(source, "f") {
+            panic!("{source}\n{why}");
+        }
+    }
+    assert!(strict("fn f(n: u8) -> u8 { let r = Vec::new(); n / 2 }").is_err());
+}

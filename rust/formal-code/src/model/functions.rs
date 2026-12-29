@@ -616,7 +616,7 @@ impl<'t> Translator<'_, 't> {
         };
         let saved = std::mem::replace(&mut self.frame, frame);
         let copies = self.copies.len();
-        let answers = self.answers.len();
+        let (answers, types, marked) = (self.answers.len(), self.types.count(), self.marked.len());
         self.open.push(lean.clone());
         if functions.is_empty() {
             self.frame.running = self.running(&lean, &parameters, &result, &lent);
@@ -628,7 +628,7 @@ impl<'t> Translator<'_, 't> {
         let mut lines = std::mem::take(&mut self.frame.lines);
         self.settle_answers(answers)?;
         self.settle_copies(copies, &mut lines)?;
-        self.name_answers(answers, &mut lines)?;
+        self.settle_rest(&lean, (answers, types, marked), &mut lines)?;
         self.open.pop();
         let mut settled = self.settled_types(node, &parameters)?;
         settled.extend(self.captured_by(&functions));

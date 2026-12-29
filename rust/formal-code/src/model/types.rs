@@ -114,6 +114,15 @@ impl Types {
         }
     }
 
+    pub(super) fn count(&self) -> usize {
+        self.known.len()
+    }
+
+    /// Whether `ty` is an unknown type that came after the first `count` ones.
+    pub(super) fn is_since(ty: &Type, count: usize) -> bool {
+        matches!(ty, Type::Open(at) if *at >= count)
+    }
+
     pub(super) fn is_number(&self, ty: &Type) -> bool {
         matches!(self.reach(ty), Type::Open(at) if self.numbers[*at])
     }

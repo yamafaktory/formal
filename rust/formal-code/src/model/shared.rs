@@ -277,9 +277,9 @@ impl<'t> Writers<'t> {
         names.bound(syntax, function);
         let mut inner = Self(HashSet::new());
         inner.bound(syntax, node);
-        let mut words = syntax
-            .text(node)
-            .split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        let mut words = HashSet::new();
+        mentioned(syntax, node, &mut words);
+        let mut words = words.into_iter();
         words.any(|word| names.0.contains(word) && !inner.0.contains(word) && !known(word))
     }
 
@@ -452,6 +452,28 @@ impl<'t> Writers<'t> {
             _ => children(node)
                 .into_iter()
                 .any(|child| self.carries(syntax, child)),
+        }
+    }
+}
+
+/// The names in `node` that can mean a local. A method, a field and a part of a path cannot.
+fn mentioned<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
+    match node.kind() {
+        "identifier" | "self" | "shorthand_field_identifier" => {
+            let before = node.prev_sibling().map(|before| before.kind());
+            if before != Some(".") {
+                found.insert(syntax.text(node));
+            }
+        }
+        "scoped_identifier" => {}
+        "string_literal" | "raw_string_literal" => {
+            let text = syntax.text(node);
+            found.extend(text.split(|letter: char| !letter.is_alphanumeric() && letter != '_'));
+        }
+        _ => {
+            for child in children(node) {
+                mentioned(syntax, child, found);
+            }
         }
     }
 }

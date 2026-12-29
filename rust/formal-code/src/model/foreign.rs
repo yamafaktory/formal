@@ -18,6 +18,7 @@ use super::{
     },
     types::{
         Type,
+        Types,
         projection,
         width_of,
     },
@@ -204,6 +205,40 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// Gives an unknown type to each value of an open model whose type no code tells, then names
+    /// each unknown answer. The numbers say how many answers, types and marked types came before
+    /// this function.
+    pub(super) fn settle_rest(
+        &mut self,
+        name: &str,
+        (answers, types, marked): (usize, usize, usize),
+        lines: &mut [(usize, String)],
+    ) -> Outcome<()> {
+        if self.reach.open {
+            self.settle_free(name, answers, types, marked);
+        }
+        self.name_answers(answers, lines)
+    }
+
+    fn settle_free(&mut self, name: &str, answers: usize, types: usize, marked: usize) {
+        let mut held: Vec<Type> = self.marked[marked..].to_vec();
+        held.extend(
+            self.answers[answers..]
+                .iter()
+                .flat_map(|call| call.takes.clone()),
+        );
+        for ty in held {
+            let mut left = Vec::new();
+            self.types.unknowns(&ty, &mut left);
+            left.retain(|ty| !self.types.is_number(ty) && Types::is_since(ty, types));
+            for part in left {
+                let order = self.outer_types.len();
+                let unknown = self.unnamed_answer(name, order);
+                self.types.unify(&part, &unknown);
+            }
+        }
+    }
+
     pub(super) fn settle_answers(&mut self, from: usize) -> Outcome<()> {
         for at in from..self.answers.len() {
             let gives = self.answers[at].gives.clone();
@@ -240,11 +275,7 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    pub(super) fn name_answers(
-        &mut self,
-        from: usize,
-        lines: &mut [(usize, String)],
-    ) -> Outcome<()> {
+    fn name_answers(&mut self, from: usize, lines: &mut [(usize, String)]) -> Outcome<()> {
         let here = self.open.last();
         let repeats = here.is_some_and(|name| self.recursive.contains(name));
         for (at, call) in self.answers.split_off(from).into_iter().enumerate() {
