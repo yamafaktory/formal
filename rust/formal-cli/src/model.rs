@@ -15,6 +15,9 @@ pub(crate) fn run(file: &Path, function: &str, version: Option<&str>) -> ExitCod
     match written(file, function, version) {
         Ok(spec) => {
             let _ = write!(std::io::stdout(), "{spec}");
+            for part in unknown(&spec) {
+                eprintln!("unknown: {part}");
+            }
             ExitCode::SUCCESS
         }
         Err(refusal) => {
@@ -22,6 +25,15 @@ pub(crate) fn run(file: &Path, function: &str, version: Option<&str>) -> ExitCod
             ExitCode::from(REFUSED)
         }
     }
+}
+
+/// Each call and each piece of code that the model says nothing about.
+fn unknown(spec: &str) -> Vec<&str> {
+    let held = spec.lines().filter_map(|line| {
+        let line = line.strip_prefix("/-- What ")?;
+        line.split_once(" answers").map(|(part, _)| part)
+    });
+    held.collect()
 }
 
 fn written(file: &Path, function: &str, version: Option<&str>) -> Result<String, String> {
@@ -40,4 +52,20 @@ fn written(file: &Path, function: &str, version: Option<&str>) -> Result<String,
         let file = refusal.file.unwrap_or(shown.clone());
         format!("{file}{}: {}", line.unwrap_or_default(), refusal.what)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unknown;
+
+    #[test]
+    fn each_unknown_part_is_listed_once() {
+        let spec = "/-- What `ext::go` answers. Nothing here says how. -/\nopaque ext_go : Int\n/-- What `f line 7` with the code at 7:38 (formal does not know `list.x`) answers, or `none` when it stops. -/\n/-- code: a.rs f -/";
+        let held = [
+            "`ext::go`",
+            "`f line 7` with the code at 7:38 (formal does not know `list.x`)",
+        ];
+        assert_eq!(unknown(spec), held);
+        assert!(unknown("/-- code: a.rs f -/").is_empty());
+    }
 }

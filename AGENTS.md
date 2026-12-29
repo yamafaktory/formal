@@ -131,6 +131,7 @@ and keep it up to date in the same pull request.
 |---|---|
 | `docs/checking.md` | how a spec is read, the cache keys, the screen, the second check, the recovery, the lock, `formal check --draft`, or the warm Leans and lanes (`run/`, `verifier/`, `checker/`, `warm.rs`) |
 | `docs/code.md` | the `formal-code` crate or a new language, the inputs formal draws, `formal check --run` and its sandbox filter (`filter.rs`), a second model or the mutants |
+| `docs/model.md` | `formal model`, the engine in `formal-code/src/model/`, or the tables in `formal-code/languages/` |
 | `docs/machines.md` | the walk (`FormalWalk.lean`), the traces or the machine formal adds to a spec |
 | `docs/temporal.md` | `Formal.Temporal`, liveness, reachability, stable properties or the ranks |
 | `docs/invariants.md` | induction, the tactics (`FormalGround.lean`), the learner (`FormalLearn*.lean`) or the memory of the tactics |

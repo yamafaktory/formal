@@ -1,0 +1,109 @@
+# How formal writes a model from source code
+
+`formal model <file> <function>` prints a Lean spec that models one function. An agent then adds the properties, and `formal check`
+does the rest. The engine is in `rust/formal-code/src/model/`. It reads Go, Python and Rust.
+
+## The rule
+
+A model says what the code does, or **formal** says that it does not know. Three answers follow from this rule:
+
+| Answer | What the spec holds | What it means |
+|---|---|---|
+| exact | a `code:` line, and no `opaque` | **formal** translated the whole function |
+| open | `opaque` functions, and "It calls or holds what formal knows nothing about" | a property of the model holds whatever the unknown parts answer |
+| refused | nothing | the command prints the line and the reason |
+
+A wrong model is a defect. A refusal is a gap. When you are not sure what a form means, refuse it.
+
+`formal check` compares an exact model with the real code on many inputs, through its `code:` line. An open model has no such line,
+because Lean cannot run an unknown part.
+
+## The files of a language
+
+`languages/<language>/` holds two tables:
+
+- `syntax.scm` maps the forms of the grammar to the forms of the engine. The first pattern that matches wins. Each named child of a
+  form needs a capture. A child without one makes the form unknown.
+- `language.toml` holds the calls of the library, the types, the operators and the words. It also sorts the constructs that the engine
+  does not read yet. A test fails when a construct has no place.
+
+`languages/helpers.lean` holds the Lean helpers. A model contains only those that it uses. `languages/monotone.lean` holds the lemmas
+that let Lean follow a function that calls itself through a helper.
+
+Two modules on Lean's path help the models. `Formal.Unicode` holds the tables of letters, recorded from Rust. `Formal.Recursion` holds
+the tactic for a function that calls itself.
+
+## What an open model assumes
+
+An unknown part becomes an `opaque` function in Lean. Lean knows its type and nothing else. Each call gets a new number, so two calls
+of the same function can give two answers. These assumptions are not checked:
+
+- A call of outside code returns or panics. It does not run forever.
+- Outside code changes only what it can reach through a `&mut`. A type with `Cell`, `RefCell` or a lock can change behind a `&`. The
+  model does not follow such a change inside an outside value.
+- A value of an outside type is only an identity. Two equal ones can hold different things at different times.
+- Code in `unsafe` keeps the rules of Rust.
+- A clone of an outside value equals that value.
+- An attribute macro in the table of `language.toml` leaves the function as written.
+- The build is the default one of Cargo, on Linux x86-64. When the default features leave the function out, **formal** reads the crate
+  with all its features. The model says so.
+- An `async` function runs to its end where the code awaits it. A cancelled future has no model.
+
+## References
+
+Rust lets one name at a time change a value, so a model needs no memory:
+
+- A function that takes `&mut T` gives the changed value back beside its answer.
+- An answer of type `&mut T` is the value that it refers to, at the time when the function returns. The model says so.
+- A field of type `&mut T` holds the value itself. **formal** refuses each use that could lose a change.
+
+## What can go wrong
+
+These faults gave a wrong model while we wrote the engine. Look for them in each change:
+
+- The code gives an operation a meaning of its own. A type can write its own `Clone`, `PartialEq`, `Ord`, `Deref` or `Default`. Then a
+  call of the library runs that code, also inside `contains`, `dedup` or `to_vec`.
+- A name means something else here. A module, a macro or an import can hide a name of the library.
+- A trait with a bound that **formal** does not know can have a method with the name of a library one.
+- A write happens where the engine does not look. Closures, macros, holders of a reference and patterns all write.
+- An operation can panic. Arithmetic on an unknown number is one example.
+
+## The tests
+
+- `formal-code/tests/model.rs` holds one test for each rule. Each refusal has a sample there.
+- `tests/fixtures/model/<topic>/` holds code and the exact models of its functions. `formal-cli/tests/model.rs` runs that code and Lean on
+  the same inputs, and the answers must match. Add a sample there for each new thing that an exact model can hold.
+- `formal-code/examples/model.rs` prints the model of one function. Use it to try a change.
+
+Record a model again with `formal model`, from the folder of its fixture. Read what moves.
+
+## Coverage
+
+Count a function only when Lean accepts its model. Give three numbers together: the exact models, the open ones, and those that know
+nothing about the whole body. Measure on crates that nobody looked at before.
+
+## Sources
+
+The engine draws on these papers:
+
+- Son Ho, Cédric Fournet, Jonathan Protzenko, Michael Naehrig, Joshua Clune, Patrick Longa, Guillaume Boisseau, Fernando Leal Sánchez,
+  Aymeric Fromherz, Antoine Delignat-Lavaud, "Scaling Verification of Cryptographic Software with Aeneas, Rust, and Lean", 2026,
+  https://arxiv.org/abs/2609.15648. A model without a memory, and unknown functions beside the known ones. Their unknown functions rest on
+  axioms that people review. **formal** allows no axiom, so an unknown answer is an `opaque` function here.
+- Daniel Drodt, "A Complete, Formal Semantics for Rust Source Code", 2026, https://arxiv.org/abs/2610.06003. An awaited future runs like a
+  call.
+- Stephen Ellis, Shuofei Zhu, Nobuko Yoshida, Linhai Song, "Generic Go to Go: Dictionary-Passing, Monomorphisation, and Hybrid", OOPSLA
+  2022, https://arxiv.org/abs/2208.06810. One copy of a generic function for each list of types.
+
+These papers describe other ways from Rust to a proof. The engine takes nothing from them:
+
+- František Farka, Carmine Abate, Sven Linker, Sebastian Ertel, "Corten - Foundational Verification of Rust Programs", 2026,
+  https://arxiv.org/abs/2609.04372.
+- Natalia Klaus, Juan Conejero, Palina Tolmach, "A Rust-to-Lean Verification Pipeline with AI Provers: An Experience Report", 2026,
+  https://arxiv.org/abs/2605.30106.
+- Matthew Britton, Sasha Pak, Alex Potanin, "Refactoring and Equivalence in Rust: Expanding the REM Toolchain with a Novel Approach to
+  Automated Equivalence Proofs", 2026, https://arxiv.org/abs/2601.19207.
+
+Aeneas reads what the Rust compiler produces, so it knows each type and each trait. It needs a crate that compiles, and its own
+toolchain. **formal** reads the text of the file. It needs no toolchain, and the same engine serves other languages. In exchange, it has
+to refuse what the text alone does not settle.
