@@ -737,7 +737,7 @@ impl<'t> Translator<'_, 't> {
             let mut cursor = above.walk();
             let is_last = above.named_children(&mut cursor).last() == Some(below);
             match above.kind() {
-                "return_expression" | "function_item" => return !self.calls_itself(above),
+                "return_expression" | "function_item" => return true,
                 "expression_statement" if !self.syntax.text(above).ends_with(';') => {}
                 "block" | "if_expression" | "match_arm" if is_last => {}
                 "if_expression" if above.child_by_field_name("consequence") == Some(below) => {}

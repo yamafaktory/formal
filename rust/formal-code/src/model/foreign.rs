@@ -171,35 +171,6 @@ pub(super) fn functions(found: &[Foreign], sources: &HashMap<String, String>) ->
 }
 
 impl<'t> Translator<'_, 't> {
-    pub(super) fn calls_itself(&self, node: Node<'t>) -> bool {
-        let mut around = std::iter::successors(Some(node), Node::parent);
-        let Some(function) = around.find(|node| node.kind() == "function_item") else {
-            return true;
-        };
-        let part = |name: &str| function.child_by_field_name(name);
-        let (Some(name), Some(body)) = (part("name"), part("body")) else {
-            return true;
-        };
-        self.names(body, self.syntax.text(name))
-    }
-
-    fn names(&self, node: Node<'t>, name: &str) -> bool {
-        if matches!(
-            node.kind(),
-            "identifier" | "field_identifier" | "token_tree"
-        ) {
-            let prefix = node
-                .parent()
-                .and_then(|above| above.child_by_field_name("path"));
-            let words = self.syntax.text(node);
-            let mut words = words.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
-            return prefix != Some(node) && words.any(|word| word == name);
-        }
-        let mut cursor = node.walk();
-        node.named_children(&mut cursor)
-            .any(|child| self.names(child, name))
-    }
-
     fn blame_around(&mut self, node: Node<'t>, why: &Refusal) {
         let mut above = node.parent();
         while let Some(held) = above {
@@ -253,6 +224,8 @@ impl<'t> Translator<'_, 't> {
         from: usize,
         lines: &mut [(usize, String)],
     ) -> Outcome<()> {
+        let here = self.open.last();
+        let repeats = here.is_some_and(|name| self.recursive.contains(name));
         for (at, call) in self.answers.split_off(from).into_iter().enumerate() {
             let settled = |ty: &Type| {
                 self.types
@@ -263,7 +236,7 @@ impl<'t> Translator<'_, 't> {
             let linked = gives.can_link(call.changes)
                 || gives.can_hold(call.changes) && self.is_lending(call.node);
             self.keeps |= linked;
-            if linked && !self.is_final(call.node) {
+            if linked && (repeats || !self.is_final(call.node)) {
                 let why = refusal(
                     call.node,
                     "code that formal cannot translate can keep a reference to what it changes",

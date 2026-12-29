@@ -4060,3 +4060,24 @@ fn a_macro_of_another_crate_can_return_and_can_change_what_it_receives() {
         }
     }
 }
+
+#[test]
+fn a_call_of_another_function_with_the_same_name_is_not_a_call_of_the_function_itself() {
+    for source in [
+        "pub fn f(bufs: &mut [u8]) -> usize { backend::io::f(bufs) }",
+        "impl<R: Other> Read for &mut R { fn f(&mut self, buf: &mut [u8]) -> usize { (**self).f(buf) } }",
+    ] {
+        assert!(strict(source).is_err(), "{source}");
+        if let Err(why) = open(source, "f") {
+            panic!("{source}\n{why}");
+        }
+    }
+    for source in [
+        "fn f(v: &mut Vec<u8>, n: u8) -> &mut u8 { if n > 3 { let k = f(v, 2); *k = 1; } &mut v[0] }",
+        "fn f<'a>(v: &'a mut Vec<u8>, n: u8) -> Out<'a> { if n > 3 { let k = f(v, 2); drop(k); } other::go(v) }",
+    ] {
+        if let Ok(model) = open(source, "f") {
+            panic!("{source}\n{model}");
+        }
+    }
+}

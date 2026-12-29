@@ -445,6 +445,12 @@ impl<'t> Translator<'_, 't> {
         if recursive && !lines.iter().all(|(_, line)| followed(line)) {
             return Err(endless(node, name));
         }
+        if recursive && self.lends_answer(node) {
+            return Err(refusal(
+                node,
+                "a function that calls itself can go on with a reference that it lends",
+            ));
+        }
         Ok(recursive)
     }
 
