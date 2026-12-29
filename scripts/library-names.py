@@ -1,8 +1,9 @@
-"""List the methods that the Rust library gives its built-in types and its traits.
+"""List the functions that the Rust library writes inside a block, such as an `impl` or a trait.
 
 `formal model` refuses a method of the code on a built-in type when the library has one of the same
-name, because the text of a file does not say which one Rust picks. The names stand in `library_names`
-of `rust/formal-code/languages/rust/language.toml`.
+name, because the text of a file does not say which one Rust picks. A helper inside a function does
+not count, unless it takes `self`. The names stand in `library_names` of
+`rust/formal-code/languages/rust/language.toml`.
 
 The sources come from https://static.rust-lang.org/dist/rust-src-<version>.tar.xz. Give the folder
 `library` in it. With `--write` the script replaces the list, and without it a difference fails.
@@ -15,13 +16,19 @@ import textwrap
 
 FOLDERS = ["core/src", "alloc/src", "std/src/collections", "std/src/num"]
 SKIPPED = ("tests", "stdarch", "core_arch", "core_simd", "benches")
-METHOD = re.compile(
-    r"^(?P<before>[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+|const\s+|async\s+|unsafe\s+|extern\s+\"[^\"]*\"\s+)*)"
-    r"fn\s+(?P<name>\w+)\s*(?:<[^{;]*?>)?\s*\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b",
+FUNCTION = re.compile(
+    r"^(?P<blank>[ \t]+)(?P<before>(?:pub(?:\([^)]*\))?\s+)?"
+    r"(?:default\s+|const\s+|async\s+|unsafe\s+|extern\s+\"[^\"]*\"\s+)*)"
+    r"fn\s+(?P<name>\w+)\s*(?:<[^{;]*?>)?\s*\((?P<own>\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b)?",
     re.MULTILINE,
 )
 TABLE = pathlib.Path(__file__).parent.parent / "rust/formal-code/languages/rust/language.toml"
 LIST = re.compile(r'(library_names = """\n)(.*?)(\n""")', re.DOTALL)
+
+
+def inside_function(text, at):
+    outer = re.findall(r"^[a-z].*", text[:at], re.MULTILINE)
+    return bool(outer) and re.search(r"\bfn ", outer[-1]) is not None
 
 
 def names(library):
@@ -30,9 +37,13 @@ def names(library):
         for path in (library / folder).rglob("*.rs"):
             if any(part.removesuffix(".rs") in SKIPPED for part in path.parts):
                 continue
-            for method in METHOD.finditer(path.read_text(encoding="utf-8")):
-                if "pub(" not in method["before"]:
-                    found.add(method["name"])
+            text = path.read_text(encoding="utf-8")
+            for function in FUNCTION.finditer(text):
+                before = function["before"]
+                outer = function["blank"] == "    " and not inside_function(text, function.start())
+                outer = outer or before.startswith("pub ")
+                if "pub(" not in before and (function["own"] or outer):
+                    found.add(function["name"])
     return sorted(found)
 
 
