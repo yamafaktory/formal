@@ -5452,3 +5452,20 @@ fn a_pattern_that_splits_a_changed_value_changes_each_part() {
     let written = written.unwrap();
     assert!(written.contains(" with y := y }"), "{written}");
 }
+
+#[test]
+fn a_reference_into_a_value_of_another_crate_is_an_unknown_answer() {
+    let head = "use other::{Tok, Slab}; struct S { e: Slab, v: Vec<u8> }";
+    for body in [
+        "let x = s.e.get_mut(i).unwrap(); x.n = 3; s.v.push(1); 1",
+        "if let Some(x) = s.e.get_mut(i) { x.n = 3; return 2; } s.v.push(1); 1",
+        "match s.e.get_mut(i) { Some(x) => x.n = 3, None => return 2 } s.v.push(1); 1",
+        "let x = s.e.entry(i).or_insert(3); s.v.push(1); 1",
+        "s.e.last_mut().unwrap().n = 2; s.v.push(1); 1",
+    ] {
+        let source = format!("{head} fn f(s: &mut S, i: Tok) -> u8 {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{body}\n{why}"));
+        assert!(!model.contains("with the code at"), "{body}\n{model}");
+        assert!(model.contains("s.v ++ [1]"), "{body}\n{model}");
+    }
+}

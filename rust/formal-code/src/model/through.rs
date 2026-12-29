@@ -134,7 +134,11 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn call_named(&self, node: Node<'t>, names: &[&str]) -> Option<(&'t str, Node<'t>)> {
-        let form = self.syntax.form(self.syntax.plain(node))?;
+        let node = self.syntax.plain(node);
+        let form = self.syntax.form(node)?;
+        if self.reach.apart.borrow().contains(&node.id()) {
+            return None;
+        }
         let name = self
             .syntax
             .text(form.part("name").filter(|_| form.kind == "call")?);
@@ -212,6 +216,15 @@ impl<'t> Translator<'_, 't> {
         Ok(place)
     }
 
+    /// Keeps for the next round that the call `node` reads a value that no file here holds.
+    fn is_apart(&mut self, node: Node<'t>, value: &Value) -> Outcome<()> {
+        if self.reach.open && self.outer_owner(node, value)?.is_some() {
+            let node = self.syntax.plain(node);
+            self.reach.apart.borrow_mut().insert(node.id());
+        }
+        Ok(())
+    }
+
     fn option_place(&mut self, node: Node<'t>) -> Outcome<Option<(Value, Place<'t>)>> {
         let node = self.syntax.plain(node);
         let Some(form) = self.syntax.form(node) else {
@@ -240,7 +253,10 @@ impl<'t> Translator<'_, 't> {
         let kind = match self.types.head(&whole.ty) {
             Type::List(_) => "list",
             Type::Map(..) => "map",
-            _ => return Err(self.unknown(node)),
+            _ => {
+                self.is_apart(node, &whole)?;
+                return Err(self.unknown(node));
+            }
         };
         let (option, at) = match (name, &key) {
             ("get_mut", Some(key)) => {
@@ -353,6 +369,7 @@ impl<'t> Translator<'_, 't> {
             .ok_or_else(|| self.unknown(node))?;
         let key = self.argument(entry).ok_or_else(|| self.unknown(node))?;
         let mut place = self.place(map)?;
+        self.is_apart(entry, &place.value)?;
         self.changeable(node, place.name)?;
         let key = self.value(key)?;
         let key = self.fixed(&key);
