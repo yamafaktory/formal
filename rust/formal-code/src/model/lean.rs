@@ -8,6 +8,11 @@ use std::{
 use super::{
     circles,
     faults::FAULT,
+    foreign::{
+        Foreign,
+        declarations,
+        functions,
+    },
     helpers::{
         lemmas,
         needed,
@@ -15,11 +20,6 @@ use super::{
     holes::{
         Hole,
         holes,
-    },
-    outside::{
-        Foreign,
-        declarations,
-        functions,
     },
     shapes::Shape,
     types::{

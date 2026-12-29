@@ -3,7 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
-    outside::UNSIZED,
+    strangers::UNSIZED,
     syntax::Syntax,
     translate::{
         Outcome,

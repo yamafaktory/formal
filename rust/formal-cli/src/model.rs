@@ -66,6 +66,6 @@ mod tests {
             "`f line 7` with the code at 7:38 (formal does not know `list.x`)",
         ];
         assert_eq!(unknown(spec), held);
-        assert!(unknown("/-- code: a.rs f -/").is_empty());
+        assert_eq!(unknown("/-- code: a.rs f -/"), [""; 0]);
     }
 }

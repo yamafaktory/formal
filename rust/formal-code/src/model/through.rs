@@ -6,7 +6,7 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
-    shapes::{
+    places::{
         Place,
         Step,
     },

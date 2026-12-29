@@ -1,0 +1,167 @@
+//! A value of a type of the code, made from its fields.
+
+use tree_sitter::Node;
+
+use super::{
+    lean::{
+        escaped,
+        typed,
+    },
+    syntax::Form,
+    translate::{
+        Outcome,
+        Translator,
+        Value,
+        refusal,
+    },
+    types::Type,
+};
+
+impl<'t> Translator<'_, 't> {
+    pub(super) fn made(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
+        let ty = form.part("type").ok_or_else(|| self.unknown(node))?;
+        let entries: Vec<Node<'t>> = form.all("entry").collect();
+        let (name, variant) = self.cased(node, ty)?;
+        let (name, variant) = (name.as_str(), variant.as_deref());
+        if let Some(base) = form.part("base") {
+            let base = self.value(base)?;
+            let ty = self.known(node, name)?;
+            self.hands_over(node, &ty)?;
+            self.same(node, &base.ty, &ty)?;
+            let base = self.held(base);
+            let mut texts = Vec::new();
+            for (name, value) in self.entries(&entries)? {
+                let name = name.ok_or_else(|| self.unknown(node))?;
+                let held = self.field(node, &base, &name)?;
+                self.same(node, &held.ty, &value.ty)?;
+                texts.push(format!("{} := {}", escaped(&name), value.text));
+            }
+            return Ok(Value {
+                text: format!("{{ {} with {} }}", base.text, texts.join(", ")),
+                ty,
+            });
+        }
+        self.build(node, name, variant, &entries)
+    }
+
+    fn entries(&mut self, nodes: &[Node<'t>]) -> Outcome<Vec<(Option<String>, Value)>> {
+        let mut names = Vec::new();
+        let mut parts = Vec::new();
+        for node in nodes {
+            match self.syntax.form(*node) {
+                Some(form) if form.kind == "entry" => {
+                    let name = form.part("name");
+                    let value = form.part("value").or(name);
+                    names.push(name.map(|name| self.syntax.text(name).to_string()));
+                    parts.push(value.ok_or_else(|| self.unknown(*node))?);
+                }
+                _ => {
+                    names.push(None);
+                    parts.push(*node);
+                }
+            }
+        }
+        Ok(names.into_iter().zip(self.values(&parts)?).collect())
+    }
+
+    pub(super) fn build(
+        &mut self,
+        node: Node<'t>,
+        name: &str,
+        variant: Option<&str>,
+        entries: &[Node<'t>],
+    ) -> Outcome<Value> {
+        let ty = self.known(node, name)?;
+        if let (Type::Named(..), Type::List(item)) = (&ty, self.types.head(&ty)) {
+            let mut texts = Vec::new();
+            for (name, value) in self.entries(entries)? {
+                if name.is_some() {
+                    return Err(self.unknown(node));
+                }
+                self.same(node, &value.ty, &item)?;
+                texts.push(value.text);
+            }
+            self.new.push(node.id());
+            let text = format!("[{}]", texts.join(", "));
+            return Ok(Value { text, ty });
+        }
+        let Type::Shape(shape) = self.types.head(&ty) else {
+            return Err(self.unknown(node));
+        };
+        let fields = match variant {
+            Some(variant) => shape.variant(variant).map(|held| held.fields.as_slice()),
+            None => shape.record.then(|| shape.fields()),
+        };
+        let fields = fields.ok_or_else(|| self.unknown(node))?;
+        self.hands_over(node, &ty)?;
+        let mut given: Vec<Option<Value>> = fields.iter().map(|_| None).collect();
+        if !shape.hidden.is_empty() {
+            return Err(refusal(
+                node,
+                &format!("formal cannot model the field `{}`", shape.hidden[0]),
+            ));
+        }
+        for (at, (name, value)) in self.entries(entries)?.into_iter().enumerate() {
+            let at = match name {
+                Some(name) => fields.iter().position(|(held, _)| *held == name),
+                None => Some(at),
+            };
+            let Some(at) = at.filter(|at| given.get(*at).is_some_and(Option::is_none)) else {
+                return Err(self.unknown(node));
+            };
+            let value = self.behind(node, value, &fields[at].1)?;
+            let value = self.coerced(value, &fields[at].1);
+            self.same(node, &value.ty, &fields[at].1)?;
+            given[at] = Some(value);
+        }
+        let mut texts = Vec::new();
+        for (value, (_, ty)) in given.into_iter().zip(fields) {
+            let value = match value {
+                Some(value) => value.text,
+                None if self.language.setting("missing") == Some("zero") => ty
+                    .zero()
+                    .ok_or_else(|| refusal(node, "formal does not know a value left out here"))?,
+                None => return Err(refusal(node, "a value is left out here")),
+            };
+            texts.push(value);
+        }
+        let text = self.assembled(&ty, variant, texts);
+        Ok(Value { text, ty })
+    }
+
+    pub(super) fn assembled(
+        &mut self,
+        ty: &Type,
+        variant: Option<&str>,
+        texts: Vec<String>,
+    ) -> String {
+        let Type::Shape(shape) = self.types.head(ty) else {
+            return String::new();
+        };
+        let own = typed(&shape.name);
+        match variant {
+            Some(variant) if texts.is_empty() && shape.arguments.is_empty() => {
+                format!("{own}.{}", escaped(variant))
+            }
+            Some(variant) if texts.is_empty() => {
+                let held = self.lean_type(ty);
+                format!("({own}.{} : {held})", escaped(variant))
+            }
+            Some(variant) => format!("({own}.{} {})", escaped(variant), texts.join(" ")),
+            None => {
+                let texts: Vec<String> = shape
+                    .fields()
+                    .iter()
+                    .zip(texts)
+                    .map(|((name, _), text)| format!("{} := {text}", escaped(name)))
+                    .collect();
+                let held = if shape.arguments.is_empty() {
+                    own
+                } else {
+                    self.lean_type(ty)
+                };
+                format!("({{ {} }} : {held})", texts.join(", "))
+            }
+        }
+    }
+}

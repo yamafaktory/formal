@@ -10,14 +10,14 @@ use tree_sitter::Node;
 
 use super::{
     Refusal,
-    generic::Instance,
-    lean::defined,
-    lent::Done,
-    outside::{
-        COUNT,
+    foreign::{
         commented,
         fitted,
     },
+    generic::Instance,
+    lean::defined,
+    lent::Done,
+    outside::COUNT,
     translate::{
         Outcome,
         Translator,

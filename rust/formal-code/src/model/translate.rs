@@ -14,6 +14,10 @@ use tree_sitter::Node;
 use super::{
     ABSENT,
     Refusal,
+    foreign::{
+        Call,
+        Foreign,
+    },
     holes::Hole,
     labels::Slot,
     lean::{
@@ -25,11 +29,7 @@ use super::{
     lent::Done,
     lists::Owed,
     modules::Module,
-    outside::{
-        Call,
-        Foreign,
-        Reach,
-    },
+    outside::Reach,
     passed::Kept,
     syntax::{
         Form,
