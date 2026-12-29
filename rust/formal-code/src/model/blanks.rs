@@ -9,7 +9,10 @@ use tree_sitter::Node;
 use super::{
     Refusal,
     outside::WITH,
-    shared::Writers,
+    shared::{
+        Writers,
+        without_literals,
+    },
     syntax::Syntax,
     translate::{
         Outcome,
@@ -49,6 +52,13 @@ const SAFE: [&str; 24] = [
     "warn",
 ];
 
+pub(super) fn is_known(name: &str) -> bool {
+    SAFE.contains(&name)
+        || super::outside::MACROS
+            .iter()
+            .any(|(names, _)| names.contains(&name))
+}
+
 fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
     let mut inside = looped;
     match node.kind() {
@@ -66,7 +76,7 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
             let name = node.child_by_field_name("macro");
             let name = name.map_or("", |name| syntax.text(name));
             let name = name.rsplit("::").next().unwrap_or(name);
-            let text = syntax.text(node);
+            let text = without_literals(syntax, node);
             let leaves = ["?", "return", "break", "continue", "&mut", "await"];
             return !SAFE.contains(&name) || leaves.iter().any(|word| text.contains(word));
         }

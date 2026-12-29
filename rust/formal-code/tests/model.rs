@@ -2953,3 +2953,33 @@ fn an_attribute_of_a_known_crate_that_keeps_the_function_as_written_opens_the_mo
         assert!(open(&source, "f").is_err(), "{source}");
     }
 }
+
+#[test]
+fn a_write_inside_a_macro_is_not_missed() {
+    let writes = [
+        "println!(\"{:?}\", w.pop());",
+        "let s = format!(\"{:?}\", w.pop());",
+        "other::go(format!(\"{:?}\", w.pop()));",
+        "tracing::info!(x = w.pop(), \"a\");",
+        "debug!(\"{}\", { w = Vec::new(); 3 });",
+        "debug!(\"{}\", { w[0] += 3; 3 });",
+        "debug!(\"{}\", { w.iter_mut().count() });",
+    ];
+    for write in writes {
+        let source = format!("fn f(v: Vec<u8>) -> usize {{ let mut w = v; {write} w.len() }}");
+        assert!(strict(&source).is_err(), "{source}");
+        if let Ok(model) = open(&source, "f") {
+            assert!(overwrites(&model), "{source}\n{model}");
+        }
+    }
+    let reads = [
+        "println!(\"{:?} {}\", w, w.len());",
+        "tracing::info!(x = w.len(), \"a\");",
+        "debug!(\"{}\", w[0] == 3 && w[1] <= 4);",
+    ];
+    for read in reads {
+        let source = format!("fn f(v: Vec<u8>) -> usize {{ let mut w = v; {read} w.len() }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!overwrites(&model), "{source}\n{model}");
+    }
+}

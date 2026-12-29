@@ -7,19 +7,30 @@ use tree_sitter::{
     Tree,
 };
 
-use super::syntax::Syntax;
+use super::{
+    blanks::is_known,
+    syntax::Syntax,
+};
 
-const READS: [&str; 13] = [
+const READS: [&str; 21] = [
     "as_bytes",
     "as_slice",
     "as_str",
     "chars",
     "clone",
     "cloned",
+    "contains",
     "copied",
+    "display",
+    "ends_with",
     "is_empty",
+    "is_err",
+    "is_none",
+    "is_ok",
+    "is_some",
     "iter",
     "len",
+    "starts_with",
     "to_owned",
     "to_string",
     "to_vec",
@@ -417,7 +428,7 @@ fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: boo
                 return part("left") == Some(below) || carrier && below == name;
             }
             "binary_expression" | "type_cast_expression" | "range_expression" => return false,
-            "token_tree" => return true,
+            "token_tree" => return token_changes(syntax, name, carrier),
             "match_expression" | "let_condition" | "let_declaration" | "for_expression" => {
                 return carrier && below == name || syntax.text(above).contains("ref mut ");
             }
@@ -429,6 +440,78 @@ fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: boo
         below = above;
     }
     true
+}
+
+pub(super) fn without_literals(syntax: &Syntax<'_>, node: Node<'_>) -> String {
+    if matches!(
+        node.kind(),
+        "string_literal" | "raw_string_literal" | "char_literal"
+    ) {
+        return "\"\"".to_string();
+    }
+    let text = syntax.text(node);
+    let mut found = String::new();
+    let mut at = node.start_byte();
+    for child in children(node) {
+        found += &text[at - node.start_byte()..child.start_byte() - node.start_byte()];
+        found += &without_literals(syntax, child);
+        at = child.end_byte();
+    }
+    found + &text[at - node.start_byte()..]
+}
+
+fn token_changes(syntax: &Syntax<'_>, name: Node<'_>, carrier: bool) -> bool {
+    let mut around = std::iter::successors(name.parent(), Node::parent);
+    let Some(call) = around.find(|node| node.kind() == "macro_invocation") else {
+        return true;
+    };
+    let word = call
+        .child_by_field_name("macro")
+        .map_or("", |word| syntax.text(word));
+    if !is_known(word.rsplit("::").next().unwrap_or(word)) {
+        return true;
+    }
+    let whole = syntax.text(call);
+    let start = name.start_byte() - call.start_byte();
+    let nested = name.parent().and_then(|tokens| tokens.parent()) != Some(call);
+    let before = whole[..start].trim_end();
+    let marked = before.ends_with("mut") && !before.ends_with("_mut");
+    let after = &whole[start + name.end_byte() - name.start_byte()..];
+    marked || followed_by_change(after).unwrap_or(carrier && nested)
+}
+
+fn followed_by_change(after: &str) -> Option<bool> {
+    let mut rest = after.trim_start();
+    let mut whole = true;
+    loop {
+        if let Some(inner) = rest
+            .strip_prefix('.')
+            .filter(|inner| !inner.starts_with('.'))
+        {
+            let inner = inner.trim_start();
+            let plain = |letter: char| !letter.is_alphanumeric() && letter != '_';
+            let end = inner.find(plain).unwrap_or(inner.len());
+            rest = inner[end..].trim_start();
+            if rest.starts_with('(') || rest.starts_with("::") {
+                return Some(!READS.contains(&&inner[..end]));
+            }
+        } else if rest.starts_with('[') {
+            let mut depth = 0;
+            let end = rest.find(|letter| {
+                depth += i32::from(letter == '[') - i32::from(letter == ']');
+                depth == 0
+            });
+            rest = rest[end? + 1..].trim_start();
+        } else {
+            break;
+        }
+        whole = false;
+    }
+    let shifted = rest.strip_prefix("<<").or(rest.strip_prefix(">>"));
+    let operated = rest.strip_prefix(['+', '-', '*', '/', '%', '&', '|', '^']);
+    let set = shifted.or(operated).unwrap_or(rest).strip_prefix('=');
+    let set = set.is_some_and(|then| !then.starts_with(['=', '>']));
+    (set || !whole).then_some(set)
 }
 
 pub(super) fn never_stops(syntax: &Syntax<'_>, node: Node<'_>) -> bool {

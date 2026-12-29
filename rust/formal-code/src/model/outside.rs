@@ -22,6 +22,7 @@ use super::{
     shared::{
         Writers,
         never_stops,
+        without_literals,
     },
     syntax::{
         Form,
@@ -69,7 +70,7 @@ pub(super) const WITH: &str = " with ";
 
 const FLOATS: [&str; 2] = ["f32", "f64"];
 
-const MACROS: [(&[&str], &str); 7] = [
+pub(super) const MACROS: [(&[&str], &str); 7] = [
     (
         &[
             "concat",
@@ -858,7 +859,7 @@ impl<'t> Translator<'_, 't> {
         let name = node.child_by_field_name("macro");
         let name = name.map_or("", |name| self.syntax.text(name));
         let last = name.rsplit("::").next().unwrap_or(name);
-        let text = self.syntax.text(node);
+        let text = without_literals(self.syntax, node);
         let leaves = ["?", "return", "break", "continue", "&mut", "_mut(", "await"];
         let Some((_, gives)) = MACROS
             .iter()
@@ -867,6 +868,14 @@ impl<'t> Translator<'_, 't> {
         else {
             return Ok(None);
         };
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        let changed = function.and_then(|function| {
+            Writers::of(self.syntax, function).changed(self.syntax, node, &self.frame.lent)
+        });
+        if changed.is_none_or(|changed| !changed.is_empty()) {
+            return Ok(None);
+        }
         let gives = match *gives {
             "text" => Some(Type::Text(self.units())),
             "bytes" => Some(Type::List(Box::new(Type::Int("u8")))),
