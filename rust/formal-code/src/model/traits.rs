@@ -98,7 +98,7 @@ impl<'t> Translator<'_, 't> {
         value.map(Some)
     }
 
-    fn is_blanket(&self, function: Node<'t>) -> bool {
+    pub(super) fn is_blanket(&self, function: Node<'t>) -> bool {
         let around = self
             .around(function)
             .and_then(|held| self.syntax.form(held));

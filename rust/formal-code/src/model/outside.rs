@@ -238,7 +238,11 @@ impl<'t> Translator<'_, 't> {
             }
             let outside = self.is_outside(&whole);
             let missing = !outside && self.is_missing(path) && self.is_missing(&whole);
-            return Ok((missing || outside).then(|| self.called_by_path(&whole)));
+            if missing || outside {
+                return Ok(Some(self.called_by_path(&whole)));
+            }
+            let owner = self.own_named(path);
+            return Ok(owner.and_then(|owner| self.made_for(&owner, text)));
         }
         let Some(receiver) = form.part("receiver") else {
             if let Some(held) = self.find(text) {
@@ -257,6 +261,12 @@ impl<'t> Translator<'_, 't> {
             return Ok((missing || outside).then(|| self.called_by_path(text)));
         };
         let value = self.value(receiver)?;
+        if let Type::Shape(shape) = self.types.head(&value.ty)
+            && self.declares(&shape.name)
+            && let Some(called) = self.made_for(&shape.name, text)
+        {
+            return Ok(Some(called));
+        }
         let Some(whole) = self.outer_owner(node, &value)? else {
             let gives = self.format_flag(receiver, &value, text);
             if gives.is_some() {
@@ -297,6 +307,48 @@ impl<'t> Translator<'_, 't> {
         }))
     }
 
+    /// The name of the type that the files here declare as `path`.
+    fn own_named(&self, path: &str) -> Option<String> {
+        if self.language.setting("self") == Some(path) {
+            return self.types.name(self.frame.owner.as_ref()?);
+        }
+        let base = path.split('<').next()?.trim_end_matches("::");
+        let found = self.look(&["record", "choice"], base);
+        let [only] = found.as_slice() else {
+            return None;
+        };
+        let name = self.syntax.form(*only)?.part("name")?;
+        Some(self.syntax.text(name).to_string())
+    }
+
+    /// The function `name` that no file here writes for its type `owner`.
+    fn made_for(&self, owner: &str, name: &str) -> Option<Called> {
+        self.is_unwritten(owner, name).then(|| Called {
+            whole: format!("{owner}::{name}"),
+            receiver: None,
+            gives: None,
+            stops: true,
+            reads: Vec::new(),
+        })
+    }
+
+    /// Whether no file here writes the function `name` for the type `owner`. A macro makes it then,
+    /// or another type that `owner` stands for holds it.
+    pub(super) fn is_unwritten(&self, owner: &str, name: &str) -> bool {
+        let written = self.syntax.named("function", name);
+        let apart = |function: &Node<'t>| {
+            let held = self.owner(*function).map(|held| self.syntax.text(held));
+            let held = held.and_then(|held| held.split('<').next()?.rsplit("::").next());
+            held.is_some_and(|held| held != owner)
+                && self.default_of(*function).is_none()
+                && !self.is_blanket(*function)
+        };
+        self.syntax.has_modules()
+            && name.starts_with(|first: char| first.is_lowercase() || first == '_')
+            && written.iter().all(apart)
+            && !self.unread_impl(Some(owner), name)
+    }
+
     fn called_by_path(&mut self, path: &str) -> Called {
         let whole = self.whole_path(path);
         Called {
@@ -332,6 +384,14 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// Whether a method can change `receiver` in place.
+    fn is_changeable(&self, receiver: Node<'t>) -> bool {
+        let root = self.root(receiver);
+        let mut scope = self.frame.scope.iter().rev();
+        let held = root.and_then(|root| scope.find(|held| held.name == root));
+        held.is_some_and(|held| !held.fixed)
+    }
+
     pub(super) fn outside_call(
         &mut self,
         node: Node<'t>,
@@ -357,7 +417,13 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         }
         let arguments = form.part("arguments");
-        let arguments = arguments.map_or_else(Vec::new, Syntax::children);
+        let mut arguments = arguments.map_or_else(Vec::new, Syntax::children);
+        let own = form
+            .part("receiver")
+            .filter(|_| called.receiver.is_none() && called.whole.contains("::"));
+        if let Some(own) = own {
+            arguments.insert(0, own);
+        }
         if let Some(answer) = self.items_of(node, form, &called, &arguments)? {
             return Ok(Some(answer));
         }
@@ -395,7 +461,10 @@ impl<'t> Translator<'_, 't> {
                 self.types.unify(&value.ty, ty);
             }
             let lent = reads.is_none()
-                && (inner.is_some() || self.points(argument) || self.can_write(argument));
+                && (inner.is_some()
+                    || self.points(argument)
+                    || self.can_write(argument)
+                    || own == Some(argument) && self.is_changeable(argument));
             if lent && !matches!(head, Type::Outside(_)) || self.reads_lent_field(argument)? {
                 let why = refusal(argument, "code outside the file can change this value");
                 if closures || !lent || self.reads_lent_field(argument)? {

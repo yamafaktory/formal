@@ -324,6 +324,11 @@ impl<'t> Translator<'_, 't> {
         if let Some(length) = self.of_range(node, value, "len", &[])? {
             return Ok(length);
         }
+        if matches!(self.types.head(&value.ty), Type::Shape(_))
+            && let Some(held) = self.dereferenced(node, value)?
+        {
+            return self.length(node, &held);
+        }
         let text = match self.types.head(&value.ty) {
             Type::Text(Units::Characters) if self.language.setting("size") == Some("bytes") => {
                 format!("(Int.ofNat (Lang.size {}))", value.text)

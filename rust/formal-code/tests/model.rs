@@ -7237,3 +7237,54 @@ fn a_part_of_a_list_can_be_taken_out_or_lent() {
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("room for so many items"), "{model}");
 }
+
+#[test]
+fn a_function_that_a_macro_makes_for_an_own_type_is_a_question() {
+    let head = "struct A { n: u8 }\nstruct W { a: A }\nmake_all! { A }\n";
+    for (source, wanted) in [
+        (
+            "fn f(k: u8) -> A { A::new_unchecked(k + 1) }",
+            "← (A_new_unchecked outside' v'1)",
+        ),
+        ("fn f(k: A) -> u8 { k.size() + 1 }", "← (A_size outside' k)"),
+        ("fn f(k: &mut A) -> u8 { k.grow(3); k.n }", "k := v'1.2"),
+        (
+            "fn f(n: u8) -> u8 { let mut k = A { n }; k.grow(3); k.n }",
+            "k := v'1.2",
+        ),
+        (
+            "fn f(w: &mut W) -> u8 { w.a.grow(3); w.a.n }",
+            "w := { w with a := v'1.2 }",
+        ),
+    ] {
+        let source = format!("{head}{source}");
+        assert!(strict(&source).is_err(), "{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(wanted), "{source}\n{model}");
+    }
+    let two = "struct A { n: u8 }\nimpl A { #[cfg(some_name)] fn g(&self) -> u8 { 1 } #[cfg(not(some_name))] fn g(&self) -> u8 { 2 } }\nfn f(a: &A) -> u8 { a.g() }";
+    let model = open(two, "f").unwrap_or_else(|why| panic!("{two}\n{why}"));
+    assert!(model.contains("gap: a.g() -/"), "{model}");
+}
+
+#[test]
+fn a_method_is_found_through_the_deref_of_the_code() {
+    let head = "struct D { v: Vec<u8> }\nimpl std::ops::Deref for D { type Target = Vec<u8>; fn deref(&self) -> &Vec<u8> { &self.v } }\n";
+    for (source, wanted) in [
+        ("fn f(d: &D) -> usize { d.len() }", "← D_deref (d)"),
+        ("fn f(d: &D) -> bool { d.contains(&1) }", "← D_deref (d)"),
+        (
+            "impl D { fn len(&self) -> usize { 7 } }\nfn f(d: &D) -> usize { d.len() }",
+            "← D_len (d)",
+        ),
+    ] {
+        let source = format!("{head}{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("gap: "), "{source}\n{model}");
+        assert!(model.contains(wanted), "{source}\n{model}");
+    }
+    let source = format!("{head}fn f(d: &mut D) {{ d.push(1); }}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("d := v'1"), "{model}");
+}

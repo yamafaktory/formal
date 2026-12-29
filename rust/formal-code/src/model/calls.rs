@@ -455,11 +455,42 @@ impl<'t> Translator<'_, 't> {
         Some(id)
     }
 
+    /// The call of a method that the type of its receiver does not have itself, on the value that
+    /// the `Deref` of the code gives for it.
+    fn through_deref(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Value>> {
+        let (Some(receiver), Some(name)) = (form.part("receiver"), form.part("name")) else {
+            return Ok(None);
+        };
+        let id = self.syntax.plain(receiver).id();
+        if !self.redefines("Deref", "deref") || self.given.contains_key(&id) {
+            return Ok(None);
+        }
+        let before = self.clone();
+        let value = self.value(receiver)?;
+        let owner = self.types.name(&value.ty);
+        if owner.is_some_and(|owner| self.is_unwritten(&owner, self.syntax.text(name)))
+            && let Ok(Some(held)) = self.dereferenced(node, &value)
+        {
+            let held = self.fixed(&held);
+            self.given.insert(id, held);
+            let answer = self.call_made(node, form);
+            self.given.remove(&id);
+            if let Ok(answer) = answer {
+                return Ok(Some(answer));
+            }
+        }
+        self.back_to(before);
+        Ok(None)
+    }
+
     pub(super) fn call_here(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {
         let saved = self.reach.open.then(|| self.clone());
         let value = match (self.call_made(node, form), saved) {
             (Err(why), Some(saved)) => {
                 self.back_to(saved);
+                if let Some(value) = self.through_deref(node, form)? {
+                    return Ok(value);
+                }
                 return self.outside_call(node, form)?.ok_or(why);
             }
             (value, _) => value?,
