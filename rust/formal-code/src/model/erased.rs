@@ -32,6 +32,7 @@ use super::{
     macros::Expander,
     moving::standing,
     pinned::unpinned,
+    quoted::quoted,
     waiting::{
         awaited_block,
         joined,
@@ -674,7 +675,7 @@ fn expanded(
             found.push(Call::of(start, end, text));
             return;
         }
-        if let Some(text) = joined(node, source) {
+        if let Some(text) = joined(node, source).or_else(|| quoted(node, source)) {
             let end = node.end_byte();
             found.push(Call::of(start, end, text));
             return;

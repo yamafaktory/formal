@@ -57,6 +57,7 @@ mod placed;
 mod places;
 mod prepared;
 mod project;
+mod quoted;
 mod ranges;
 mod redefined;
 mod referenced;

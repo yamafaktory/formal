@@ -229,6 +229,22 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
     Lexer { rest: text }.all(None)
 }
 
+/// Each name that a template of `quote!` replaces by a value.
+pub(super) fn interpolated(text: &str) -> Option<Vec<String>> {
+    fn named(held: &[Token], found: &mut Vec<String>) {
+        for (at, token) in held.iter().enumerate() {
+            let marked = at > 0 && held[at - 1].is("#");
+            if token.kind == Kind::Word && marked && !found.contains(&token.text) {
+                found.push(token.text.clone());
+            }
+            named(&token.inner, found);
+        }
+    }
+    let mut found = Vec::new();
+    named(&tokens(text)?, &mut found);
+    Some(found)
+}
+
 pub(super) fn separated(text: &str) -> Option<Vec<String>> {
     let held = tokens(text)?;
     let parts = held.split(|token| token.kind == Kind::Mark && token.text == ",");

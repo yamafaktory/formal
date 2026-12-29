@@ -3121,7 +3121,10 @@ fn a_result_that_formal_cannot_match_leaves_only_the_last_part_unknown() {
 fn a_quoted_piece_of_code_is_an_unknown_answer_made_from_what_it_names() {
     let source = "use quote::quote;\nfn f(n: usize, t: &syn::Type) -> proc_macro2::TokenStream { if n > 3 { quote! { return #t? } } else { quote! { b } } }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(model.contains("(quote outside' t)"), "{model}");
+    assert!(
+        model.contains("(quote_quote outside' (\" return #t? \".toList) t)"),
+        "{model}"
+    );
 }
 
 #[test]
@@ -5774,5 +5777,45 @@ fn a_drop_that_can_change_a_value_of_the_function_never_leaves_it_as_it_was() {
             body.contains(&format!("  {stale} := v'")),
             "{function}\n{model}"
         );
+    }
+}
+
+#[test]
+fn a_template_of_code_is_a_call_that_gets_its_text_and_its_values() {
+    let head =
+        "use quote::{quote, quote_spanned}; use proc_macro2::TokenStream; use syn::parse_quote;";
+    for (function, wanted) in [
+        (
+            "fn f(n: &Ident, v: Vec<Ident>) -> TokenStream { quote! { impl X for #n { #(#v),* } } }",
+            "(quote_quote outside' (\" impl X for #n { #(#v),* } \".toList) n v)",
+        ),
+        (
+            "fn f(n: &Ident) -> TokenStream { quote!(#[doc = \"#v\"] \"a\"# #n #n) }",
+            "(quote_quote outside' (\"#[doc = \\\"#v\\\"] \\\"a\\\"# #n #n\".toList) n)",
+        ),
+        (
+            "fn f(n: &Ident) -> TokenStream { quote_spanned!(n.span()=> #n) }",
+            "(\" #n\".toList) n)",
+        ),
+        (
+            "fn f(n: &Ident) -> Type { parse_quote!(Vec<#n>) }",
+            "(syn_parse_quote outside' (\"Vec<#n>\".toList) n)",
+        ),
+        (
+            "fn f(n: &Ident) -> TokenStream { let mut out = TokenStream::new(); if n.is_x() { out.extend(quote::quote!(a #n)); } out }",
+            "(\"a #n\".toList) n)",
+        ),
+    ] {
+        let source = format!("{head} {function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(wanted), "{source}\n{model}");
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
+    for source in [
+        "use other::quote; fn f(n: &Ident) -> u8 { quote!(a #n) }",
+        "use quote::x; macro_rules! quote { ($($t:tt)*) => { 7 } } fn f(n: u8) -> u8 { quote!(a #n) }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("quote_quote"), "{source}\n{model}");
     }
 }
