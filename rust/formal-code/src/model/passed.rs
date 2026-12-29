@@ -20,7 +20,7 @@ use super::{
 #[derive(Clone)]
 pub(super) struct Kept<'t> {
     pub(super) node: Node<'t>,
-    scope: Vec<Held<'t>>,
+    pub(super) scope: Vec<Held<'t>>,
     from: Module,
     owner: Option<Type>,
     generics: Vec<(&'t str, Type)>,

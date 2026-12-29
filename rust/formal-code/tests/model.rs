@@ -2644,6 +2644,10 @@ fn a_function_given_to_outside_code_shows_all_that_it_reads() {
             "fn f(n: u8, s: &str) -> u8 { other::run(|| n + 1) }",
             "← (other_run outside' n)",
         ),
+        (
+            "fn f(n: u8) -> u8 { let g = |x: u8| x / n; other::run(|x| g(x)) }",
+            "← (other_run outside' n)",
+        ),
     ];
     for (source, held) in cases {
         let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
@@ -2653,7 +2657,6 @@ fn a_function_given_to_outside_code_shows_all_that_it_reads() {
         "fn f(n: u8) -> u8 { let mut k = n; other::run(|x| k = x); k }",
         "fn f(v: &mut Vec<u8>) -> u8 { other::run(|x| v.push(x)) }",
         "fn f(v: &mut Vec<u8>) -> u8 { other::run(|x| other::set(v)) }",
-        "fn f(n: u8) -> u8 { let g = |x: u8| x / n; other::run(|x| g(x)) }",
         "fn f(v: &mut Vec<u8>) -> usize { let g = || v.clear(); other::run(g); v.len() }",
     ];
     for source in refused {
@@ -4538,4 +4541,24 @@ fn an_outside_value_is_written_as_an_unknown_text() {
     let number = "fn f(n: u8) -> String { let k = 3; format!(\"{}{}\", n, k) }";
     let model = strict(number).unwrap_or_else(|why| panic!("{why}"));
     assert!(model.matches("Lang.decimal ").count() >= 2, "{model}");
+}
+
+#[test]
+fn a_closure_for_outside_code_can_use_another_closure() {
+    for source in [
+        "fn f(n: u8) -> u8 { let stop = || panic!(\"no {}\", n); other::made(3).unwrap_or_else(|_| stop()) }",
+        "fn f(n: u8) -> u8 { let two = |k: u8| k / 2 + n; let more = |k: u8| two(k) + 1; other::made(3).unwrap_or_else(|e| more(3)) }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let mut calls = model.lines().filter(|line| line.contains("← (other_made"));
+        assert!(calls.any(|line| line.ends_with(" n)")), "{model}");
+    }
+    for source in [
+        "fn f(n: u8) -> u8 { let mut k = n; let mut more = || { k += 1; k }; let a = other::made(3).unwrap_or_else(|e| more()); a + k }",
+        "fn f(n: u8) -> u8 { let k = n; let two = |a: u8| a / 2 + k; let k = 9u8; other::made(3).unwrap_or_else(|e| two(3)) + k }",
+    ] {
+        if let Ok(model) = open(source, "f") {
+            assert!(!model.contains("unwrap_or_else` with"), "{source}\n{model}");
+        }
+    }
 }

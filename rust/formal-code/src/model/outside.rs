@@ -22,6 +22,7 @@ use super::{
         NUMBER,
     },
     blanks::without_marks,
+    passed::Kept,
     patterns::Found,
     shared::{
         Writers,
@@ -34,6 +35,7 @@ use super::{
         Syntax,
     },
     translate::{
+        Held,
         Outcome,
         Translator,
         Value,
@@ -322,6 +324,18 @@ impl<'t> Translator<'_, 't> {
         Ok(Some(answer))
     }
 
+    /// What the closure `kept` captures, when it changes nothing and each name it uses still means
+    /// here what it meant where the code wrote it.
+    fn captured_unchanged(&self, kept: &Kept<'t>) -> Option<Vec<Value>> {
+        let text = self.syntax.text(kept.node);
+        let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        let same = words.all(|word| {
+            let count = |scope: &[Held<'t>]| scope.iter().filter(|held| held.name == word).count();
+            count(&kept.scope) == count(&self.frame.scope)
+        });
+        same.then(|| self.captured(kept.node).ok()).flatten()
+    }
+
     fn captured(&self, closure: Node<'t>) -> Outcome<Vec<Value>> {
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
         let strange = Writers::strangers(self.syntax, closure, known);
@@ -345,17 +359,24 @@ impl<'t> Translator<'_, 't> {
             if held.name == COUNT || !words.contains(held.name) || !seen.insert(held.name) {
                 continue;
             }
-            if matches!(self.types.head(&held.ty), Type::Function(_)) {
-                return Err(refusal(
-                    closure,
-                    "formal cannot tell when code outside the file calls this function",
-                ));
+            if let Type::Function(at) = self.types.head(&held.ty) {
+                let inner = self.closures[at].clone();
+                let inner = self.captured_unchanged(&inner);
+                values.extend(inner.ok_or_else(|| {
+                    refusal(
+                        closure,
+                        "formal cannot tell when code outside the file calls this function",
+                    )
+                })?);
+                continue;
             }
             values.push(Value {
                 text: held.text.clone(),
                 ty: held.ty.clone(),
             });
         }
+        let mut seen = HashSet::new();
+        values.retain(|value| seen.insert(value.text.clone()));
         Ok(values)
     }
 
