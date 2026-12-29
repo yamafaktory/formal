@@ -3951,3 +3951,44 @@ fn a_function_that_formal_refuses_becomes_one_gap_when_its_types_can_be_read() {
     assert!(!written.contains("/-- code: "), "{written}");
     assert!(gap("fn f(v: &mut Vec<u8>) -> &mut u8 { mine!(v); &mut v[0] }").is_err());
 }
+
+#[test]
+fn a_type_with_a_constant_is_unknown_when_an_impl_is_for_one_value_of_it() {
+    let source = "trait Tr { fn t(&self) -> u8 { 1 } }\nstruct L<const N: usize> { n: u8 }\n\
+         impl Tr for L<3> { fn t(&self) -> u8 { 2 } }\nimpl Tr for L<4> {}\n\
+         fn f(a: &L<4>) -> u8 { a.t() }";
+    let model = open(source, "f").expect("a model");
+    assert!(model.contains("What `L<4>::t` answers"), "{model}");
+    let source = "struct V<const N: usize> { n: u8 }\n\
+         impl<const N: usize> V<N> { fn n(&self) -> usize { N } }\n\
+         fn f(a: &V<4>, b: &V<3>) -> bool { a.n() == b.n() }";
+    let model = open(source, "f").expect("a model");
+    assert_eq!(model.matches("← V_n (").count(), 2, "{model}");
+    assert_eq!(
+        model.matches("(the_constant_N outside')").count(),
+        1,
+        "{model}"
+    );
+}
+
+#[test]
+fn a_type_named_by_a_path_is_built_matched_and_answered() {
+    let own = "mod io { pub struct E(pub u8); pub struct R { pub a: u8 } \
+               pub type Result<T> = std::result::Result<T, E>; }\n";
+    for body in [
+        "fn f(n: u8) -> io::Result<u8> { if n > 3 { Err(io::E(n)) } else { Ok(n) } }",
+        "fn f(n: u8) -> u8 { let io::R { a } = (io::R { a: n }); a }",
+        "fn f(n: Option<u8>) -> Option<io::E> { n.map(io::E) }",
+        "struct Z<T, F = u16> { a: T, b: Option<F> }\nfn f(z: &Z<u8>) -> u8 { z.a }",
+        "use std::marker::PhantomData;\nstruct Q<T> { n: u8, k: PhantomData<T> }\n\
+         fn f(n: u8) -> u8 { let q: Q<u8> = Q { n, k: PhantomData }; q.n }",
+    ] {
+        let source = format!("{own}{body}");
+        strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    let shadowed = "struct PhantomData;\nstruct Q { n: u8, k: PhantomData }\n\
+         fn f(n: u8) -> Q { Q { n, k: PhantomData } }";
+    if let Ok(model) = strict(shadowed) {
+        assert!(model.contains("PhantomData"), "{model}");
+    }
+}

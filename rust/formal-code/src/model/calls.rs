@@ -521,6 +521,9 @@ impl<'t> Translator<'_, 't> {
             None
         } else if let Some(ty) = form.part("type") {
             let text = self.syntax.text(ty);
+            if let Some(path) = self.record_in(ty, name) {
+                return self.build(node, &path, None, &arguments);
+            }
             let ty = self.named_type(ty)?;
             if let Type::Shape(shape) = &ty
                 && shape

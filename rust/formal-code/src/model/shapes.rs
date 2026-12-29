@@ -707,11 +707,20 @@ impl<'t> Translator<'_, 't> {
                 Ok((owner.unwrap_or_default(), case))
             }
             Some(form) if form.kind == "case" => match (form.part("type"), form.part("name")) {
-                (Some(ty), Some(name)) => Ok((text(ty), Some(text(name)))),
+                (Some(ty), Some(name)) => Ok(self
+                    .record_in(ty, self.syntax.text(name))
+                    .map_or_else(|| (text(ty), Some(text(name))), |path| (path, None))),
                 _ => Err(self.unknown(node)),
             },
             _ => Ok((text(ty), None)),
         }
+    }
+
+    /// The path of the record `name` of the module `module`.
+    pub(super) fn record_in(&self, module: Node<'t>, name: &str) -> Option<String> {
+        let path = format!("{}::{name}", self.syntax.text(module));
+        let found = self.syntax.has_modules() && self.look(&["record"], &path).len() == 1;
+        found.then_some(path)
     }
 
     pub(super) fn lone_case(

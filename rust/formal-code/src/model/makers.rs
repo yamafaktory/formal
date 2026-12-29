@@ -31,6 +31,10 @@ impl<'t> Translator<'_, 't> {
             "name" => self.maker_named(node),
             "case" => {
                 let (ty, name) = (form.part("type")?, form.part("name")?);
+                if let Some(path) = self.record_in(ty, self.syntax.text(name)) {
+                    let holds = self.holds_values(&path, None);
+                    return holds.then_some(Maker::Shape(path, None));
+                }
                 let (ty, name) = (self.syntax.text(ty), self.syntax.text(name));
                 let owner = self.owner_named(ty);
                 if self.holds_values(&owner, Some(name)) {

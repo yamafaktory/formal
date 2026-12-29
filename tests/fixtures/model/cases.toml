@@ -1395,3 +1395,31 @@ function = "last_seen"
 [[case]]
 file = "order/code.py"
 function = "loop_changed"
+
+[[case]]
+file = "paths/code.rs"
+function = "quarter"
+
+[[case]]
+file = "paths/code.rs"
+function = "quartered"
+
+[[case]]
+file = "paths/code.rs"
+function = "spread_out"
+
+[[case]]
+file = "paths/code.rs"
+function = "wrapped_path"
+
+[[case]]
+file = "paths/code.rs"
+function = "failed"
+
+[[case]]
+file = "paths/code.rs"
+function = "tagged"
+
+[[case]]
+file = "paths/code.rs"
+function = "sized"

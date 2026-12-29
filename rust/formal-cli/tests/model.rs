@@ -141,6 +141,9 @@ mod passed;
 #[path = "../../../tests/fixtures/model/pathed/code.rs"]
 mod pathed;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/paths/code.rs"]
+mod paths;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/patterns/code.rs"]
 mod patterns;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1388,6 +1391,23 @@ fn lending_run(function: &str, x: &Value) -> Option<Run> {
     }))
 }
 
+fn paths_run(function: &str, x: &Value) -> Option<Run> {
+    let n = fitted(x);
+    if function == "failed" {
+        return Some(Box::new(move || json!(paths::failed(n))));
+    }
+    let own: fn(u8) -> u8 = match function {
+        "quarter" => paths::quarter,
+        "quartered" => paths::quartered,
+        "spread_out" => paths::spread_out,
+        "wrapped_path" => paths::wrapped_path,
+        "tagged" => paths::tagged,
+        "sized" => paths::sized,
+        _ => return None,
+    };
+    Some(Box::new(move || json!(own(n))))
+}
+
 fn redefined_run(function: &str, x: &Value) -> Option<Run> {
     let own: fn(u8, u8) -> u8 = match function {
         "lower" => redefined::lower,
@@ -1864,12 +1884,13 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 39] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 40] = [
     views_run,
     order_run,
     holding_run,
     lending_run,
     redefined_run,
+    paths_run,
     pathed_run,
     awaited_run,
     called_run,
@@ -2266,7 +2287,7 @@ folders!(
     again, basics, bits, bounds, broad, changes, closures, errors, awaited, called, expanded,
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
-    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, redefined, lending,
-    holding, patterns, phrases, pointers, printed, readings, structures, text, traits, views,
-    order, wide
+    generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, paths, redefined,
+    lending, holding, patterns, phrases, pointers, printed, readings, structures, text, traits,
+    views, order, wide
 );

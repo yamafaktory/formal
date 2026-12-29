@@ -60,13 +60,14 @@ pub(super) type Binder<'t> = (Node<'t>, &'t str, bool);
 
 type Names<'t> = HashMap<&'t str, Vec<(&'static str, Node<'t>)>>;
 
-const NAMED: [&str; 10] = [
+const NAMED: [&str; 11] = [
     "alias",
     "choice",
     "constant",
     "function",
     "imports",
     "module",
+    "owner",
     "record",
     "sentinel",
     "shortened",
@@ -225,6 +226,12 @@ impl<'t> Syntax<'t> {
         let held = self.names.get(name).map_or(&[][..], Vec::as_slice);
         let held = held.iter().filter(|(held, _)| *held == kind);
         held.map(|(_, node)| *node).collect()
+    }
+
+    pub(super) fn every<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = Node<'t>> + 'a {
+        let held = self.names.values().flatten();
+        let held = held.filter(move |(held, _)| *held == kind);
+        held.map(|(_, node)| *node)
     }
 
     pub(super) fn part(&self, node: Node<'t>) -> usize {

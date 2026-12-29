@@ -134,6 +134,7 @@ impl<'t> Translator<'_, 't> {
                 .strip_prefix('<')
                 .and_then(|text| text.strip_suffix('>'));
             for held in split(inner.unwrap_or(text), ',') {
+                let held = split(held, '=').first().copied().unwrap_or(held);
                 let (name, bounds) = held.split_once(':').unwrap_or((held, ""));
                 let name = name.trim();
                 if name.starts_with('\'') || self.reach.open && name.starts_with("const ") {
@@ -576,14 +577,18 @@ impl<'t> Translator<'_, 't> {
         };
         let text = self.syntax.text(name);
         if !self.look(&["record", "choice"], text).is_empty() {
+            let given = self.without_constants(text, Syntax::children(arguments));
             let mut types = Vec::new();
-            for argument in Syntax::children(arguments) {
+            for argument in given {
                 types.push(self.ty(argument)?);
             }
             let ty = self.known(node, text)?;
             let Type::Shape(shape) = &ty else {
                 return Err(self.unknown(node));
             };
+            if types.len() < shape.arguments.len() {
+                self.defaults(text, &shape.parameters, &mut types)?;
+            }
             if shape.arguments.len() != types.len() {
                 return Err(self.unknown(node));
             }
@@ -641,6 +646,99 @@ impl<'t> Translator<'_, 't> {
         self.generics = generics;
         self.open.truncate(depth);
         ty
+    }
+
+    /// The parameters of the one type that `name` stands for.
+    fn parameters_of(&self, name: &str) -> Vec<Node<'t>> {
+        let [own] = self.look(&["record", "choice"], name)[..] else {
+            return Vec::new();
+        };
+        let held = own.child_by_field_name("type_parameters");
+        let held = held.map_or_else(Vec::new, Syntax::children).into_iter();
+        held.filter(|held| held.kind() != "lifetime_parameter")
+            .collect()
+    }
+
+    /// The arguments that are types. The model of a type with a constant holds it for each value of
+    /// the constant, so an `impl` for one value would answer for the others. Then nothing changes.
+    fn without_constants(&self, name: &str, arguments: Vec<Node<'t>>) -> Vec<Node<'t>> {
+        let is_constant = |held: &Node<'t>| held.kind() == "const_parameter";
+        let parameters = self.parameters_of(name);
+        if !self.reach.open || !parameters.iter().any(is_constant) {
+            return arguments;
+        }
+        let last = name.rsplit("::").next().unwrap_or(name).trim();
+        let places: Vec<bool> = parameters.iter().map(is_constant).collect();
+        let apart = self.syntax.every("owner").any(|owner| {
+            let form = self.syntax.form(owner);
+            let named = form.and_then(|form| form.part("name"));
+            let whole = form.and_then(|form| form.part("whole"));
+            let held = whole.and_then(|whole| whole.child_by_field_name("type_arguments"));
+            let same = named.is_some_and(|held| {
+                let held = self.syntax.text(held);
+                held.rsplit("::").next() == Some(last)
+            });
+            let own = owner.child_by_field_name("type_parameters");
+            let own: Vec<&str> = own.map_or_else(Vec::new, |own| {
+                let own = Syntax::children(own).into_iter().filter(is_constant);
+                let own = own.filter_map(|held| held.child_by_field_name("name"));
+                own.map(|held| self.syntax.text(held)).collect()
+            });
+            let held = held.map_or_else(Vec::new, Syntax::children);
+            let held = held.into_iter().filter(|held| held.kind() != "lifetime");
+            let mut held = held.zip(&places).filter(|(_, constant)| **constant);
+            same && held.any(|(held, _)| !own.contains(&self.syntax.text(held)))
+        });
+        if apart {
+            return arguments;
+        }
+        let given = arguments
+            .into_iter()
+            .filter(|held| held.kind() != "lifetime");
+        let mut places = places.into_iter();
+        given.filter(|_| !places.next().unwrap_or(false)).collect()
+    }
+
+    /// The types that `name` gives to the parameters that nobody names.
+    fn defaults(&mut self, name: &str, names: &[String], types: &mut Vec<Type>) -> Outcome<()> {
+        let parameters = self.parameters_of(name);
+        let Some(first) = parameters.first() else {
+            return Ok(());
+        };
+        let held = parameters
+            .iter()
+            .filter(|held| held.kind() != "const_parameter");
+        let held: Vec<Node<'t>> = held.copied().collect();
+        if held.len() != names.len() {
+            return Ok(());
+        }
+        let from = std::mem::replace(&mut self.from, self.syntax.module_of(*first));
+        let name_of = |held: &Node<'t>| {
+            let name = held.child_by_field_name("name").unwrap_or(*held);
+            self.syntax.text(name)
+        };
+        let words: Vec<&'t str> = held.iter().map(name_of).collect();
+        let before = words.into_iter().zip(types.iter().cloned()).collect();
+        let generics = std::mem::replace(&mut self.generics, before);
+        let mut found = Ok(());
+        for held in held.iter().skip(types.len()) {
+            let Some(default) = held.child_by_field_name("default_type") else {
+                break;
+            };
+            match self.ty(default) {
+                Ok(ty) => {
+                    self.generics.push((name_of(held), ty.clone()));
+                    types.push(ty);
+                }
+                Err(why) => {
+                    found = Err(why);
+                    break;
+                }
+            }
+        }
+        self.generics = generics;
+        self.from = from;
+        found
     }
 
     pub(super) fn linked(&mut self, node: Node<'t>, name: &str) -> Outcome<Type> {

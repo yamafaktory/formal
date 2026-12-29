@@ -49,7 +49,8 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn builtin(&self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
-        let word = matches!(form.kind, "position" | "true" | "false" | "none").then_some(node);
+        let word =
+            matches!(form.kind, "position" | "true" | "false" | "none" | "empty").then_some(node);
         match form
             .part("builtin")
             .or(word)
@@ -413,6 +414,7 @@ impl<'t> Translator<'_, 't> {
             "get" => self.get(node, form),
             "make" => self.made(node, form),
             "skip" if self.syntax.text(node) == "()" => Ok(unit()),
+            "empty" => Ok(unit()),
             "case" => {
                 let (ty, name) = (part("type")?, part("name")?);
                 let owner = self.syntax.text(ty);
@@ -432,6 +434,9 @@ impl<'t> Translator<'_, 't> {
                     let value = self.constant_value(node, self.syntax.text(name), constant);
                     self.frame.owner = before;
                     return value;
+                }
+                if let Some(path) = self.record_in(ty, self.syntax.text(name)) {
+                    return self.build(node, &path, None, &[]);
                 }
                 self.build(
                     node,

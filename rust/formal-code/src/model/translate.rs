@@ -467,7 +467,7 @@ impl<'s, 't> Translator<'s, 't> {
             return self.linked(node, name);
         }
         if own.contains("::")
-            && form.kind != "case"
+            && !matches!(form.kind, "case" | "applied")
             && !self.syntax.named("module", first).is_empty()
         {
             return Err(self.unknown(node));

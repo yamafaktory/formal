@@ -60,6 +60,7 @@
 
 ((primitive_type) @type (#any-of? @type "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "bool"))
 ((unit_type) @type (#set! is "unit"))
+((generic_type type: (_) @_name type_arguments: (_) @_seen) @type (#match? @_name "^((::)?((std|core|alloc)::)?marker::)?PhantomData$") (#set! is "unit"))
 (reference_type (mutable_specifier)) @unknown
 (reference_type "&" @_seen type: (_) @group.value) @group
 (array_type element: (_) @list_type.item !length) @list_type
@@ -114,6 +115,9 @@
 ((index_expression . (call_expression function: (field_expression value: (_) @item.value field: (field_identifier) @_view) arguments: (arguments . "(" . ")" .) @_seen) . (_) @item.at) @item (#any-of? @_view "as_mut" "as_mut_slice"))
 (index_expression . (_) @item.value . (_) @item.at .) @item
 ((identifier) @none (#eq? @none "None"))
+((identifier) @empty (#eq? @empty "PhantomData"))
+((scoped_identifier path: (_) @_seen name: (_) @_seen) @empty (#match? @empty "^(::)?((std|core|alloc)::)?marker::PhantomData$"))
+((generic_function function: [(identifier) (scoped_identifier)] @_name type_arguments: (_) @_seen) @empty (#match? @_name "^((::)?((std|core|alloc)::)?marker::)?PhantomData$"))
 ((generic_function function: (identifier) @_name type_arguments: (type_arguments "<" @_seen . (_) @none.item . ">" @_seen)) @none (#eq? @_name "None"))
 (identifier) @name
 "_" @any
