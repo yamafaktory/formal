@@ -33,6 +33,71 @@ impl<'t> Translator<'_, 't> {
         None
     }
 
+    /// The constant `name` of the type that the type parameter `word` stands for, or of `Self`. The
+    /// `impl` for that type holds it, or the trait gives it by default. When no file here holds the
+    /// type, its value is unknown.
+    pub(super) fn constant_of_type(
+        &mut self,
+        node: Node<'t>,
+        word: &str,
+        name: &'t str,
+    ) -> Outcome<Option<Value>> {
+        let given = self.generics.iter().find(|(held, _)| *held == word);
+        let given = given.map(|(_, ty)| ty.clone());
+        let own = || self.frame.owner.clone();
+        let is_self = self.language.setting("self") == Some(word);
+        let Some(ty) = given.or_else(|| is_self.then(own).flatten()) else {
+            return Ok(None);
+        };
+        let head = self.types.head(&ty);
+        if matches!(head, Type::Open(_) | Type::Never) {
+            return Ok(None);
+        }
+        let holder = Value {
+            text: String::new(),
+            ty: ty.clone(),
+        };
+        if let Some(owner) = self.outer_owner(node, &holder)? {
+            if !self.reach.open {
+                return Ok(None);
+            }
+            let whole = format!("{owner}::{name}");
+            return self.asked(node, whole, &[], None, false).map(Some);
+        }
+        let mut own = Vec::new();
+        let mut given = Vec::new();
+        for constant in self.syntax.named("constant", name) {
+            if let Some(held) = self.default_of(constant) {
+                let types = self.types_of(held);
+                let mut types = types.into_iter().filter_map(|(_, ty)| ty.ok());
+                if types.any(|ty| self.types.head(&ty) == head) {
+                    given.push(constant);
+                }
+            } else if self.is_blanket(constant) {
+                return Ok(None);
+            } else if let Some(owner) = self.owner(constant) {
+                let from = std::mem::replace(&mut self.from, self.syntax.module_of(constant));
+                let owner = self.ty(owner);
+                self.from = from;
+                if self.types.head(&owner?) == head {
+                    own.push(constant);
+                }
+            }
+        }
+        let found = if own.is_empty() { given } else { own };
+        let [constant] = found.as_slice() else {
+            return Ok(None);
+        };
+        let from = std::mem::replace(&mut self.from, self.syntax.module_of(*constant));
+        let generics = std::mem::take(&mut self.generics);
+        let before = self.frame.owner.replace(ty);
+        let value = self.constant_value(node, name, *constant);
+        self.frame.owner = before;
+        self.generics = generics;
+        self.from = from;
+        value.map(Some)
+    }
+
     fn is_blanket(&self, function: Node<'t>) -> bool {
         let around = self
             .around(function)

@@ -6731,3 +6731,23 @@ fn a_loop_can_change_an_outside_value_through_its_items() {
         assert!(model.contains("\"i changes\" i"), "{source}\n{model}");
     }
 }
+
+#[test]
+fn a_constant_of_a_type_parameter_is_the_one_of_its_type() {
+    let own = "trait Sz { const N: usize; const W: usize = 4; fn all() -> usize { Self::N * Self::W } }\nstruct A; struct B;\nimpl Sz for A { const N: usize = 3; }\nimpl Sz for B { const N: usize = 5; const W: usize = 2; }\nfn t<S: Sz>(k: usize) -> usize { k + S::N * S::W }\n";
+    for (body, held) in [
+        ("t::<A>(1)", ["(3 * 4)"].as_slice()),
+        ("t::<B>(1)", &["(5 * 2)"]),
+        ("A::all() + B::all()", &["(3 * 4)", "(5 * 2)"]),
+    ] {
+        let source = format!("{own}fn f() -> usize {{ {body} }}");
+        let model = strict_of(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for part in held {
+            assert!(model.contains(part), "{source}\n{model}");
+        }
+    }
+    let outside = "fn f<F: other::Fl>(k: u64) -> bool { F::go(k) == F::LOW }";
+    let model = open(outside, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(other_Fl_LOW outside')"), "{model}");
+    assert!(!model.contains("with the code at"), "{model}");
+}

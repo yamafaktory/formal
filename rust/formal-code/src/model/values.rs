@@ -543,6 +543,9 @@ impl<'t> Translator<'_, 't> {
                     self.frame.owner = before;
                     return value;
                 }
+                if let Some(value) = self.constant_of_type(node, owner, self.syntax.text(name))? {
+                    return Ok(value);
+                }
                 if let Some(path) = self.record_in(ty, self.syntax.text(name)) {
                     return self.build(node, &path, None, &[]);
                 }
@@ -617,7 +620,12 @@ impl<'t> Translator<'_, 't> {
         found.next().is_none().then_some(first)
     }
 
-    fn constant_value(&mut self, node: Node<'t>, name: &str, constant: Node<'t>) -> Outcome<Value> {
+    pub(super) fn constant_value(
+        &mut self,
+        node: Node<'t>,
+        name: &str,
+        constant: Node<'t>,
+    ) -> Outcome<Value> {
         if self.open.iter().any(|held| held == name) {
             return Err(self.unknown(node));
         }
