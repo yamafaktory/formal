@@ -4367,3 +4367,23 @@ fn a_hint_about_the_size_of_the_code_changes_nothing() {
         open(&source, "f").unwrap_or_else(|why| panic!("{hint}\n{why}"));
     }
 }
+
+#[test]
+fn a_default_method_of_a_trait_has_a_self_of_an_unknown_type() {
+    let held = |method: &str| {
+        format!(
+            "struct M<P, F> {{ p: P, f: F }}\ntrait Q<I, O> {{ fn low(&self) -> u8 {{ 143 }}\nfn put(&mut self, n: u8);\n{method} }}"
+        )
+    };
+    let method =
+        |method: &str| open(&held(method), "f").unwrap_or_else(|why| panic!("{method}\n{why}"));
+    let plain = method("fn f(&self, n: u8) -> u8 { n + 1 }");
+    assert!(plain.contains("n + 1"), "{plain}");
+    method("fn f(self) -> (Self, u8) where Self: Sized { (self, 2) }");
+    method("fn f<G>(self, map: G) -> M<Self, G> where Self: Sized { M { p: self, f: map } }");
+    let replaced = method("fn f(&self, n: u8) -> u8 { self.low() }");
+    assert!(replaced.contains("opaque"), "{replaced}");
+    assert!(!replaced.contains("143"), "{replaced}");
+    let changed = method("fn f(&mut self, n: u8) -> u8 { self.put(n); self.put(n); n }");
+    assert!(changed.contains("opaque"), "{changed}");
+}

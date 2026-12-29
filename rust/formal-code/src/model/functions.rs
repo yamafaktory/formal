@@ -504,7 +504,10 @@ impl<'t> Translator<'_, 't> {
         if !self.reach.open || matches!(found, Ok(Some(_))) {
             return found;
         }
-        let Some(owner) = self.owner(node) else {
+        let within = node.parent().and_then(|body| body.parent());
+        let within = within.filter(|held| held.kind() == "trait_item");
+        let within = within.and_then(|held| held.child_by_field_name("name"));
+        let Some(owner) = self.owner(node).or(within) else {
             return found;
         };
         Ok(self.stands_outside(self.syntax.text(owner)))
