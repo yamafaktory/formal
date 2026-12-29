@@ -815,8 +815,21 @@ pub(super) fn spec(
     } else {
         String::new()
     };
+    let mut text = heading(namespace, &body, !lemmas.is_empty());
+    text += &samples(&input, numbers);
+    text += &helpers;
+    text += &lemmas;
+    text += &widths(&body);
+    Some(format!("{text}{body}end {namespace}\n"))
+}
+
+/// The number of lines from which Lean can need more depth than it allows by default.
+const MANY_LINES: usize = 200;
+const DEPTH: usize = 8000;
+
+fn heading(namespace: &str, body: &str, recursive: bool) -> String {
     let mut text = String::new();
-    if !lemmas.is_empty() {
+    if recursive {
         text.push_str("import Formal.Recursion\n");
     }
     if body.contains(UNICODE) {
@@ -826,11 +839,13 @@ pub(super) fn spec(
         text.push('\n');
     }
     let _ = writeln!(text, "namespace {namespace}\n");
-    text += &samples(&input, numbers);
-    text += &helpers;
-    text += &lemmas;
-    text += &widths(&body);
-    Some(format!("{text}{body}end {namespace}\n"))
+    if body
+        .split("\n\n")
+        .any(|part| part.lines().count() > MANY_LINES)
+    {
+        let _ = writeln!(text, "set_option maxRecDepth {DEPTH}\n");
+    }
+    text
 }
 
 fn samples(input: &Type, numbers: &[i128]) -> String {

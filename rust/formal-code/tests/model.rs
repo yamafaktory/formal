@@ -5619,3 +5619,73 @@ fn a_value_that_meets_a_type_of_another_crate_turns_into_it() {
         );
     }
 }
+
+#[test]
+fn a_name_of_the_standard_library_reached_through_the_crate_keeps_its_meaning() {
+    let own = "use crate::alloc::{boxed::Box, vec, vec::Vec};\nfn f(v: Vec<u8>, b: Box<u8>) -> usize { let w = vec![1, 2]; let c = Box::new(1); w.len() + v.len() / 2 + *b as usize }";
+    let types = "use crate::alloc::{boxed::Box, vec::Vec};\nfn f(v: Vec<u8>, b: Box<u8>) -> usize { v.len() / 2 + *b as usize }";
+    let other = "use crate::lib::{Box, Vec};\nfn f(v: Vec<u8>, b: Box<u8>) -> usize { v.len() / 2 + *b as usize }";
+    for (root, own) in [
+        ("extern crate alloc;\nmod own;\n", own),
+        ("#[macro_use]\npub extern crate alloc;\nmod own;\n", own),
+        ("extern crate std as alloc;\nmod own;\n", types),
+        (
+            "mod own;\nmod alloc { pub use std::{boxed, vec}; }\n",
+            types,
+        ),
+        (
+            "mod own;\nmod lib { pub use std::vec::Vec; pub use std::boxed::Box; }\n",
+            other,
+        ),
+    ] {
+        let written = in_crate(&[("k::own", own), ("k", root)], "f");
+        let written = written.unwrap_or_else(|why| panic!("{root}: {why}"));
+        assert!(written.contains("List.length"), "{root}\n{written}");
+    }
+    for root in [
+        "mod own;\nmod alloc { pub mod vec { pub struct Vec<T> { pub t: T } impl<T> Vec<T> { pub fn len(&self) -> usize { 7 } } } pub mod boxed { pub use std::boxed::Box; } }\n",
+        "extern crate other as alloc;\nmod own;\n",
+        "mod own;\n",
+        "mod own;\npub use other::alloc;\n",
+    ] {
+        for own in [own, types] {
+            let written = in_crate(&[("k::own", own), ("k", root)], "f");
+            assert!(written.is_err(), "{root}\n{written:?}");
+        }
+    }
+}
+
+#[test]
+fn an_import_from_the_standard_library_keeps_each_macro() {
+    let body = "fn f() -> usize { let v: Vec<u8> = vec![1, 2]; v.len() }";
+    for head in [
+        "use std::vec::Vec;",
+        "use std::vec;",
+        "extern crate alloc; use alloc::{vec, vec::Vec, fmt::Write as _};",
+    ] {
+        let source = format!("{head} {body}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("List.length"), "{source}\n{model}");
+    }
+    for head in [
+        "use other::vec;",
+        "use std::println as vec;",
+        "use std::{println as vec, fmt};",
+        "macro_rules! vec { ($($t:tt)*) => { Vec::new() } }",
+    ] {
+        let source = format!("{head} {body}");
+        let model = strict(&source).unwrap_or_default();
+        assert!(!model.contains("[1, 2]"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_model_with_a_long_definition_gives_lean_more_depth() {
+    let source = |count: usize| {
+        let steps = "if n > 3 { n = n / 2; } else { n = n / 3; }\n".repeat(count);
+        format!("fn f(mut n: u32) -> u32 {{\n{steps}n }}")
+    };
+    let deep = "\nset_option maxRecDepth ";
+    assert!(!strict(&source(2)).expect("a model").contains(deep));
+    assert!(strict(&source(150)).expect("a model").contains(deep));
+}

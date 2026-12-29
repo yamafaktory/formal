@@ -174,13 +174,60 @@ impl<'t> Syntax<'t> {
         for node in uses {
             let module = self.module_of(node);
             let path = self.form(node).and_then(|form| form.part("path"));
-            let found = path.map_or_else(Vec::new, |path| imports(self.text(path)));
+            let mut found = path.map_or_else(Vec::new, |path| imports(self.text(path)));
+            let other = self.form(node).and_then(|form| form.part("name"));
+            if let (Some(other), [only]) = (other, found.as_mut_slice()) {
+                only.name = self.text(other).to_string();
+            }
             self.modules
                 .imports
                 .entry(module)
                 .or_default()
                 .extend(found);
         }
+        let held = &self.modules.imports;
+        let longer = held.iter().map(|(module, held)| {
+            let held = held.iter().map(|import| {
+                let path = self.standard_path(module, &import.path, Some(import), STEPS);
+                let path = path.unwrap_or_else(|| import.path.clone());
+                let name = import.name.clone();
+                Import { path, name }
+            });
+            (module.clone(), held.collect())
+        });
+        self.modules.imports = longer.collect();
+    }
+
+    /// The path in the standard library that `path` reaches through the names that these files
+    /// give to its parts, such as `crate::alloc` after `extern crate alloc`.
+    fn standard_path(
+        &self,
+        from: &Module,
+        path: &[String],
+        skip: Option<&Import>,
+        steps: usize,
+    ) -> Option<Vec<String>> {
+        let steps = steps.checked_sub(1)?;
+        for (place, word) in path.iter().enumerate() {
+            let at = self.module(from, &path[..place], skip, STEPS)?;
+            if matches!(word.as_str(), "crate" | "self" | "super")
+                || self.child(&at, word).is_some()
+            {
+                continue;
+            }
+            if !self.named("module", word).is_empty() {
+                return None;
+            }
+            let import = self.import(&at, word, skip.filter(|_| place == 0));
+            let Some(import) = import else {
+                let standard = self.language.standard.contains(word);
+                return (place == 0 && standard).then(|| path.to_vec());
+            };
+            let rest = path[place + 1..].iter().cloned();
+            let whole: Vec<String> = import.path.iter().cloned().chain(rest).collect();
+            return self.standard_path(&at, &whole, Some(import), steps);
+        }
+        None
     }
 
     fn uses(&self, node: Node<'t>, found: &mut Vec<Node<'t>>) {

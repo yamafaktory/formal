@@ -12,6 +12,8 @@
   return_type: (_)? @function.result (where_clause)? @function.generic body: (_) @function.body) @function (#any-of? @_words "const" "async"))
 (await_expression (_) @await.value "await" @_seen) @await
 (use_declaration (visibility_modifier)? @_seen argument: (_) @uses.path) @uses
+(extern_crate_declaration (visibility_modifier)? @_seen "extern" @_seen (crate) @_seen name: (_) @uses.path !alias) @uses
+(extern_crate_declaration (visibility_modifier)? @_seen "extern" @_seen (crate) @_seen name: (_) @uses.path "as" @_seen alias: (_) @uses.name) @uses
 (mod_item (visibility_modifier)? @_seen name: (_) @module.name body: (_)? @module.body) @module
 (parameter pattern: (identifier) @parameter.name type: (reference_type "&" @_seen (mutable_specifier) @parameter.changes type: (_) @parameter.type)) @parameter
 (parameter (mutable_specifier)? @parameter.own pattern: (identifier) @parameter.name type: (_) @parameter.type) @parameter

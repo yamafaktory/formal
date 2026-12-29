@@ -52,7 +52,7 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
     }
     let held: HashSet<&str> = words(source).collect();
     let mut own = HashSet::new();
-    redefined(tree.root_node(), source, &mut own);
+    redefined(tree.root_node(), source, &language.standard, &mut own);
     let macros = language.macros.iter();
     macros
         .map(|(name, call)| (name.as_str(), call.as_str()))
@@ -163,7 +163,12 @@ fn chosen(text: &str) -> Option<String> {
     None
 }
 
-fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) {
+fn redefined<'s>(
+    node: Node<'_>,
+    source: &'s str,
+    standard: &[String],
+    found: &mut HashSet<&'s str>,
+) {
     let mut cursor = node.walk();
     match node.kind() {
         "macro_definition" => {
@@ -173,13 +178,36 @@ fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) 
                     .flat_map(|name| words(&source[name.byte_range()])),
             );
         }
-        "use_declaration" => found.extend(words(&source[node.byte_range()])),
+        "use_declaration" => {
+            let path = node.child_by_field_name("argument");
+            let path = path.map_or("", |path| &source[path.byte_range()]);
+            if is_standard(path, source, standard) {
+                let given = path.split(" as ").skip(1);
+                found.extend(given.filter_map(|rest| words(rest).next()));
+            } else {
+                found.extend(words(path));
+            }
+        }
         _ => {
             for child in node.named_children(&mut cursor) {
-                redefined(child, source, found);
+                redefined(child, source, standard, found);
             }
         }
     }
+}
+
+/// Whether an import takes its names from the standard library, perhaps through the name that
+/// `extern crate` gives it at the top of the crate.
+fn is_standard(path: &str, source: &str, standard: &[String]) -> bool {
+    let mut roots = path.split("::").map(str::trim);
+    let first = roots.next().unwrap_or_default();
+    let through = first == "crate";
+    let root = if through { roots.next() } else { Some(first) };
+    root.is_some_and(|root| {
+        standard.iter().any(|name| name == root)
+            && !source.contains(&format!("mod {root}"))
+            && (!through || source.contains(&format!("extern crate {root};")))
+    })
 }
 
 /// Whether `path` calls a function of a trait that the file declares, so that the trait decides
