@@ -5039,3 +5039,47 @@ fn an_answer_of_an_unknown_type_meets_a_number() {
         "{model}"
     );
 }
+
+#[test]
+fn a_pattern_can_test_an_answer_of_an_unknown_type() {
+    for source in [
+        "fn f(d: i32) -> u8 { match other::io(d) { 0 => 1, _ => 2 } }",
+        "fn f(d: i32) -> u8 { match other::io(d) { 0 | 1 => 1, 2..=5 => 3, -1 => 4, _ => 2 } }",
+        "fn f(k: other::K) -> u8 { match k.0 { 0 => 1, _ => 2 } }",
+        "fn f(x: f32) -> u8 { match x { 0.0 => 1, _ => 2 } }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{source}\n{model}");
+        assert!(model.contains(" matches 0"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_value_of_an_outside_type_changes_through_its_own_operator() {
+    for (source, call) in [
+        (
+            "fn f(d: other::K) -> other::K { let mut n = d; n |= other::K::A; n }",
+            "other::K::bitor_assign",
+        ),
+        (
+            "fn f(d: i32) -> bool { let mut n = other::io(d); n += 1; n > 3 }",
+            "other::io()::add_assign",
+        ),
+        (
+            "struct S { k: other::K }\nfn f(s: &mut S) { s.k <<= 2; }",
+            "other::K::shl_assign",
+        ),
+        (
+            "fn f(x: f32, y: f32) -> f32 { let mut a = x; a += y; a }",
+            "f32::add",
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("the code at"), "{source}\n{model}");
+        assert!(model.contains(call), "{source}\n{model}");
+    }
+    let source = "fn f(k: &mut u8, d: other::K) -> u8 { let mut n = d; n += &mut *k; *k }";
+    if let Ok(model) = open(source, "f") {
+        assert!(model.contains("the code at"), "{model}");
+    }
+}

@@ -432,7 +432,10 @@ impl<'s, 't> Translator<'s, 't> {
             }
             None => form.setting("operator").ok_or_else(|| self.unknown(node))?,
         };
-        let value = self.operate(node, operator, self.overflow(form), &left, &right)?;
+        let value = match self.outside_update(node, form, &left, &right)? {
+            Some(value) => value,
+            None => self.operate(node, operator, self.overflow(form), &left, &right)?,
+        };
         self.same(node, &value.ty, &left.ty)?;
         let root = self.variable(node, place.name)?;
         self.store(&root.text, &place.with(&root.text, &value.text));

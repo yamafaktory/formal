@@ -571,6 +571,41 @@ impl<'t> Translator<'_, 't> {
         self.asked(node, whole, values, gives, !float).map(Some)
     }
 
+    /// The value that `left` has after an operator of its own type changes it, when no file here
+    /// holds that type.
+    pub(super) fn outside_update(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        left: &Value,
+        right: &Value,
+    ) -> Outcome<Option<Value>> {
+        if !self.reach.open || !matches!(self.types.head(&left.ty), Type::Outside(_)) {
+            return Ok(None);
+        }
+        let (Some(mark), Some(value)) = (form.part("operator"), form.part("value")) else {
+            return Ok(None);
+        };
+        let mark = self.syntax.text(mark).trim_end_matches('=');
+        let Some((_, word)) = MARKS.iter().find(|(held, _)| *held == mark) else {
+            return Ok(None);
+        };
+        if self.points(value) || self.can_write(value) {
+            return Err(self.unknown(node));
+        }
+        let owner = self.outer_owner(node, left)?.unwrap_or_default();
+        let float = FLOATS.contains(&owner.as_str());
+        let whole = if float {
+            format!("{owner}::{word}")
+        } else {
+            format!("{owner}::{word}_assign")
+        };
+        let values = [left.clone(), right.clone()];
+        self.float_beside(&values);
+        self.asked(node, whole, &values, Some(left.ty.clone()), !float)
+            .map(Some)
+    }
+
     pub(super) fn wraps(&mut self, result: &Type, bad: &Type) -> Option<Type> {
         let Type::Result(_, wanted) = self.types.head(result) else {
             return None;
@@ -752,7 +787,19 @@ impl<'t> Translator<'_, 't> {
         subject: &Value,
         found: &mut Found<'t>,
     ) -> Outcome<Option<String>> {
-        let Some(form) = self.syntax.form(node) else {
+        let literals = ["number", "negate", "character", "text", "between"];
+        let form = self.syntax.form(node);
+        let literal = form.map_or(node.kind() == "float_literal", |form| {
+            literals.contains(&form.kind)
+        });
+        if literal && matches!(self.types.head(&subject.ty), Type::Outside(_)) {
+            let owner = self.outer_owner(node, subject)?.unwrap_or_default();
+            let whole = format!("{owner} matches {}", self.syntax.text(node));
+            let subject = std::slice::from_ref(subject);
+            let test = self.asked(node, whole, subject, Some(Type::Bool), false)?;
+            return Ok(Some(test.text));
+        }
+        let Some(form) = form else {
             return Ok(None);
         };
         let built_in = matches!(form.kind, "some" | "none" | "good" | "bad")
