@@ -46,22 +46,48 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
         .collect()
 }
 
+pub(super) struct Near(Vec<(usize, usize)>);
+
+impl Near {
+    fn of(mut changed: Vec<(usize, usize)>) -> Self {
+        changed.sort_unstable();
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for (start, end) in changed {
+            match ranges.last_mut() {
+                Some((_, last)) if start <= *last => *last = end.max(*last),
+                _ => ranges.push((start, end)),
+            }
+        }
+        Self(ranges)
+    }
+
+    fn holds(&self, node: Node<'_>) -> bool {
+        let (start, end) = (node.start_byte(), node.end_byte());
+        let at = self.0.partition_point(|(_, last)| *last < start);
+        self.0.get(at).is_some_and(|(first, _)| *first <= end)
+    }
+}
+
+fn is_near(near: Option<&Near>, node: Node<'_>) -> bool {
+    near.is_none_or(|near| near.holds(node))
+}
+
 pub(super) fn erased<'b>(
-    tree: &Tree,
+    (tree, near): (&Tree, Option<&Near>),
     language: &Language,
     source: &str,
     macros: &[(&str, &str)],
     build: &dyn Fn(usize) -> Build<'b>,
     expander: &Expander<'_>,
-) -> Option<String> {
+) -> Option<(String, Near)> {
     let mut found = Vec::new();
-    gather(tree.root_node(), language, source, &mut found);
+    gather(tree.root_node(), near, language, source, &mut found);
     if language.modules.is_some() {
-        conditions(tree.root_node(), source, build, &mut found);
+        conditions(tree.root_node(), near, source, build, &mut found);
     }
     let mut calls = Vec::new();
     if !macros.is_empty() || language.modules.is_some() {
-        expanded(tree.root_node(), source, macros, expander, &mut calls);
+        expanded(tree.root_node(), near, source, macros, expander, &mut calls);
     }
     calls.retain(|call: &Call| {
         let mut found = found.iter();
@@ -71,28 +97,59 @@ pub(super) fn erased<'b>(
         return None;
     }
     let mut bytes = source.as_bytes().to_vec();
-    for (start, end) in found {
-        for byte in &mut bytes[start..end] {
+    for (start, end) in &found {
+        for byte in &mut bytes[*start..*end] {
             if *byte != b'\n' {
                 *byte = b' ';
             }
         }
     }
+    found.sort_unstable();
+    let mut blanks = found.into_iter().peekable();
+    let mut changed = Vec::new();
     let mut text = Vec::with_capacity(bytes.len());
     let mut at = 0;
     for call in calls {
+        while let Some((start, end)) = blanks.next_if(|(start, _)| *start < call.start) {
+            changed.push((
+                text.len() + start - at.min(start),
+                text.len() + end - at.min(end),
+            ));
+        }
+        while blanks.next_if(|(start, _)| *start < call.end).is_some() {}
         text.extend(&bytes[at..call.start]);
+        let start = text.len();
         text.extend(call.text.as_bytes());
+        changed.push((start, text.len() + call.whole - call.end));
         at = call.end;
     }
+    changed.extend(blanks.map(|(start, end)| {
+        (
+            text.len() + start - at.min(start),
+            text.len() + end - at.min(end),
+        )
+    }));
     text.extend(&bytes[at..]);
-    String::from_utf8(text).ok()
+    Some((String::from_utf8(text).ok()?, Near::of(changed)))
 }
 
 struct Call {
     start: usize,
     end: usize,
+    whole: usize,
     text: String,
+}
+
+impl Call {
+    fn of(start: usize, end: usize, text: String) -> Self {
+        let whole = end;
+        Self {
+            start,
+            end,
+            whole,
+            text,
+        }
+    }
 }
 
 const CHOICE: &str = "match";
@@ -142,9 +199,12 @@ fn redefined<'s>(node: Node<'_>, source: &'s str, found: &mut HashSet<&'s str>) 
 }
 
 fn unbracketed(node: Node<'_>, source: &str) -> Option<String> {
+    if node.kind() != "bracketed_type" {
+        return None;
+    }
     let path = node.parent()?;
     let inner = node.named_child(0)?;
-    if node.kind() != "bracketed_type" || !path.kind().starts_with("scoped_") {
+    if !path.kind().starts_with("scoped_") {
         return None;
     }
     let ty = match inner.kind() {
@@ -169,16 +229,18 @@ fn unbracketed(node: Node<'_>, source: &str) -> Option<String> {
 }
 
 fn open_range(call: Node<'_>) -> Option<(usize, usize)> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
     let closure = call.child_by_field_name("function")?;
     let body = closure.child_by_field_name("body")?;
-    let misread = call.kind() == "call_expression"
-        && closure.kind() == "closure_expression"
-        && body.kind() == "range_expression";
+    let misread = closure.kind() == "closure_expression" && body.kind() == "range_expression";
     misread.then(|| (body.start_byte(), call.end_byte()))
 }
 
 fn expanded(
     node: Node<'_>,
+    near: Option<&Near>,
     source: &str,
     macros: &[(&str, &str)],
     expander: &Expander<'_>,
@@ -189,12 +251,12 @@ fn expanded(
         let start = node.start_byte();
         if let Some(text) = expander.expanded(node, source) {
             let end = node.end_byte();
-            found.push(Call { start, end, text });
+            found.push(Call::of(start, end, text));
             return;
         }
         if let Some(text) = joined(node, source) {
             let end = node.end_byte();
-            found.push(Call { start, end, text });
+            found.push(Call::of(start, end, text));
             return;
         }
         for (name, call) in macros {
@@ -203,15 +265,12 @@ fn expanded(
             };
             let wanted = if call.trim().is_empty() { '[' } else { '(' };
             if *call == CHOICE {
-                found.extend(chosen(rest).map(|text| Call {
-                    start,
-                    end: node.end_byte(),
-                    text,
-                }));
+                found.extend(chosen(rest).map(|text| Call::of(start, node.end_byte(), text)));
             } else if rest.starts_with(wanted) {
                 found.push(Call {
                     start,
                     end: start + call.len(),
+                    whole: node.end_byte(),
                     text: (*call).to_string(),
                 });
             }
@@ -220,17 +279,20 @@ fn expanded(
     }
     if let Some(text) = unbracketed(node, source).or_else(|| awaited_block(node, source)) {
         let (start, end) = (node.start_byte(), node.end_byte());
-        found.push(Call { start, end, text });
+        found.push(Call::of(start, end, text));
         return;
     }
     if let Some((start, end)) = open_range(node) {
         let text = format!("{{{}}}", &source[start..end]);
-        found.push(Call { start, end, text });
+        found.push(Call::of(start, end, text));
         return;
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        expanded(child, source, macros, expander, found);
+        if !is_near(near, child) {
+            continue;
+        }
+        expanded(child, near, source, macros, expander, found);
     }
 }
 
@@ -252,6 +314,7 @@ pub(super) fn conditioned<'b>(
 
 fn conditions<'b>(
     node: Node<'_>,
+    near: Option<&Near>,
     source: &str,
     build: &dyn Fn(usize) -> Build<'b>,
     found: &mut Vec<(usize, usize)>,
@@ -273,7 +336,10 @@ fn conditions<'b>(
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        conditions(child, source, build, found);
+        if !is_near(near, child) {
+            continue;
+        }
+        conditions(child, near, source, build, found);
     }
 }
 
@@ -307,7 +373,13 @@ pub(super) fn returns(node: Node<'_>) -> bool {
         || node.named_children(&mut cursor).any(returns)
 }
 
-fn gather(node: Node<'_>, language: &Language, source: &str, found: &mut Vec<(usize, usize)>) {
+fn gather(
+    node: Node<'_>,
+    near: Option<&Near>,
+    language: &Language,
+    source: &str,
+    found: &mut Vec<(usize, usize)>,
+) {
     let text = &source[node.byte_range()];
     let harmless = language.quiet.iter().any(|kind| kind == node.kind())
         && !text.contains("derive(")
@@ -320,7 +392,10 @@ fn gather(node: Node<'_>, language: &Language, source: &str, found: &mut Vec<(us
     let mut cursor = node.walk();
     let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
     for (at, child) in children.iter().enumerate() {
-        gather(*child, language, source, found);
+        if !is_near(near, *child) {
+            continue;
+        }
+        gather(*child, near, language, source, found);
         if empty(*child, language) && child.is_named() {
             let next = children.get(at + 1).filter(|next| next.kind() == ",");
             found.extend(next.map(|next| (next.start_byte(), next.end_byte())));

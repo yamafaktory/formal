@@ -35,8 +35,7 @@ fn written(file: &Path, function: &str, version: Option<&str>) -> Result<String,
     let version = version.or(found.as_ref().map(|(_, version)| version.as_str()));
     let shown = shown.to_string();
     let parts = model::project(file, &source);
-    let strict = model::model(&parts, function, version);
-    let written = strict.or_else(|_| model::open_model(&parts, function, version));
+    let written = model::any_model(&parts, function, version);
     written.map_err(|refusal| {
         let line = refusal.line.map(|line| format!(":{line}"));
         let file = refusal.file.unwrap_or(shown.clone());

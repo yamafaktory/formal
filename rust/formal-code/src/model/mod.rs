@@ -8,11 +8,6 @@ use std::{
     },
 };
 
-use tree_sitter::{
-    Parser,
-    Tree,
-};
-
 mod bits;
 mod blanks;
 mod build;
@@ -44,6 +39,7 @@ mod outside;
 mod package;
 mod passed;
 mod patterns;
+mod prepared;
 mod project;
 mod ranges;
 mod results;
@@ -63,30 +59,17 @@ mod values;
 mod waiting;
 mod written;
 
-use build::{
-    BUILD,
-    Build,
-};
-use erased::{
-    conditioned,
-    erased,
-    usable,
-};
+use build::BUILD;
 use language::{
     FILES,
-    Language,
     load,
 };
-use macros::Expander;
 use outside::Reach;
-use shared::trusted;
+use prepared::Prepared;
 use syntax::Syntax;
 use translate::Translator;
 
-use crate::{
-    GRAMMARS,
-    grammar,
-};
+use crate::grammar;
 
 /// Why formal wrote no model of a function.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -171,7 +154,6 @@ pub fn project(file: &Path, text: &str) -> Vec<Part> {
     std::iter::once(own).chain(others).collect()
 }
 
-const ROUNDS: usize = 64;
 const ROOM: usize = 400;
 
 fn placed(
@@ -199,31 +181,6 @@ fn placed(
     }
 }
 
-fn line_starts(whole: &str, rows: &[usize]) -> Vec<usize> {
-    let ends = whole.match_indices('\n').map(|(at, _)| at + 1);
-    let ends: Vec<usize> = std::iter::once(0).chain(ends).collect();
-    rows.iter().map(|row| ends[*row]).collect()
-}
-
-fn rewritten<'b>(
-    tree: &Tree,
-    language: &Language,
-    whole: &str,
-    (known, rows, round): (&[(&str, &str)], &[usize], usize),
-    build: &dyn Fn(usize) -> Build<'b>,
-) -> Option<String> {
-    let own = match language.modules {
-        Some(_) if round < ROUNDS => macros::macros(tree, whole),
-        _ => Vec::new(),
-    };
-    let expander = Expander {
-        macros: &own,
-        starts: &line_starts(whole, rows),
-        round,
-    };
-    erased(tree, language, whole, known, build, &expander)
-}
-
 /// The text of a Lean spec that models the function `name` of the first of `parts`, as `version`
 /// of its language reads it, or the newest one that formal knows. The function can use what the
 /// other parts hold.
@@ -232,7 +189,7 @@ fn rewritten<'b>(
 ///
 /// A [`Refusal`] when formal cannot translate the function exactly.
 pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
-    modelled_as(parts, name, version, false)
+    Prepared::of(parts, version)?.read(name, false)
 }
 
 /// The same as [`model`], but a type or a function that no part holds becomes one that Lean knows
@@ -242,109 +199,22 @@ pub fn model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String
 ///
 /// A [`Refusal`] when formal cannot translate the rest of the function exactly.
 pub fn open_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
-    modelled_as(parts, name, version, true)
+    let mut prepared = Prepared::of(parts, version)?;
+    prepared.open()?;
+    prepared.read(name, true)
 }
 
-fn modelled_as(
-    parts: &[Part],
-    name: &str,
-    version: Option<&str>,
-    open: bool,
-) -> Result<String, Refusal> {
-    let refuse = |what: String| Refusal {
-        file: None,
-        line: None,
-        what,
-    };
-    let Some((
-        Part {
-            file, text: source, ..
-        },
-        package,
-    )) = parts.split_first()
-    else {
-        return Err(refuse("formal needs a file".to_string()));
-    };
-    let (grammar, loaded) = grammar(file)
-        .and_then(|index| Some((&GRAMMARS[index], load(index)?)))
-        .ok_or_else(|| {
-            refuse(format!(
-                "formal writes a model from {}, and {file} is none of them",
-                modelled().join(", ")
-            ))
-        })?;
-    let language = &loaded.language;
-    let age = match version {
-        Some(version) => language.age(version).ok_or_else(|| {
-            refuse(format!(
-                "formal knows {} {}, and not {version}",
-                grammar.name,
-                language.versions.join(", ")
-            ))
-        })?,
-        None => language.versions.len() - 1,
-    };
-    let mut whole = source.clone();
-    let mut starts = Vec::new();
-    for Part { text, .. } in package {
-        whole.push('\n');
-        starts.push(whole.len());
-        whole += text;
-    }
-    let mut parser = Parser::new();
-    let failed = || refuse(format!("formal could not parse {file}"));
-    let ready = parser.set_language(&(grammar.language)());
-    ready.map_err(|_| failed())?;
-    let mut tree = parser.parse(&whole, None).ok_or_else(failed)?;
-    let rows: Vec<usize> = starts
-        .iter()
-        .map(|start| whole[..*start].matches('\n').count())
-        .collect();
-    let macros = usable(&tree, language, &whole);
-    let build = |row: usize| Build {
-        features: parts[rows.partition_point(|start| *start <= row)]
-            .features
-            .as_deref(),
-    };
-    let conditioned = language.modules.is_some() && conditioned(tree.root_node(), &whole, &build);
-    if open && let Some(text) = trusted(&tree, &whole) {
-        whole = text;
-        tree = parser.parse(&whole, None).ok_or_else(failed)?;
-    }
-    let mut round = 0;
-    while let Some(text) = rewritten(&tree, language, &whole, (&macros, &rows, round), &build) {
-        round += 1;
-        whole = text;
-        tree = parser.parse(&whole, None).ok_or_else(failed)?;
-    }
-    if !macros.is_empty() || language.modules.is_some() {
-        starts = line_starts(&whole, &rows);
-    }
-    let modules = match loaded.language.modules {
-        Some(_) => {
-            let root = |part: &Part| match part.module.as_slice() {
-                [] => vec!["crate".to_string()],
-                held => held.to_vec(),
-            };
-            parts.iter().map(root).collect()
-        }
-        None => Vec::new(),
-    };
-    let syntax = Syntax::read(
-        &tree,
-        &loaded.query,
-        language,
-        age,
-        &whole,
-        starts.clone(),
-        modules,
-    );
-    let reach = Reach {
-        open: open && language.modules.is_some(),
-        ..Reach::default()
-    };
-    let written = settled(&syntax, &reach, conditioned, (file, name));
-    written.map_err(|refusal| placed(refusal, package, &macros, &whole, &starts))
+/// What [`model`] gives, or else what [`open_model`] gives.
+///
+/// # Errors
+///
+/// The [`Refusal`] of [`open_model`].
+pub fn any_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
+    let mut prepared = Prepared::of(parts, version)?;
+    prepared.read(name, false).or_else(|_| {
+        prepared.open()?;
+        prepared.read(name, true)
+    })
 }
 
 fn settled(
