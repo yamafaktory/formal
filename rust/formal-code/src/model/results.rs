@@ -40,6 +40,9 @@ impl<'t> Translator<'_, 't> {
         subject: &Value,
         found: &mut Vec<(&'t str, Value)>,
     ) -> Outcome<Option<String>> {
+        if self.hidden(node, form)?.is_some() {
+            return Err(self.unknown(node));
+        }
         self.builtin(node, form)?;
         let inner = form.part("value").ok_or_else(|| self.unknown(node))?;
         let whole = &subject.text;

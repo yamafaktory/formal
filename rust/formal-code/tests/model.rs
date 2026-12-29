@@ -4176,6 +4176,14 @@ fn a_variant_that_the_code_imports_hides_a_name_of_the_language() {
     let matched = "enum Act { None, Run }\nfn f(a: Act) -> u8 { use Act::*; match a { None => 1, Run => 2 } }";
     let model = strict(matched).unwrap_or_else(|why| panic!("{why}"));
     assert!(!model.contains("none"), "{model}");
+    let some = "enum Act { Some(u8), Run }\nfn f(n: u8) -> u8 { use Act::*; let a = Some(n); match a { Act::Some(k) => k, Act::Run => 2 } }";
+    let model = strict(some).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("Act.Some") && !model.contains("(some"),
+        "{model}"
+    );
+    let taken = "enum Act { Some(u8), Run }\nfn f(a: Act) -> u8 { use Act::*; match a { Some(k) => k, _ => 2 } }";
+    assert!(strict(taken).is_err());
 }
 
 #[test]
