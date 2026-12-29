@@ -4988,3 +4988,22 @@ fn the_size_of_an_unknown_type_is_a_number_nothing_tells() {
             .contains("n + 4")
     );
 }
+
+#[test]
+fn a_call_of_outside_code_runs_once() {
+    for source in [
+        "fn f(p: &other::P) -> f32 { other::g(p) as f32 }",
+        "fn f(p: &other::P) -> f32 { -(other::g(p) as f32) }",
+        "fn f(p: &other::P) -> f32 { other::g(p) as u8 as f32 }",
+        "fn f(p: &other::P) -> other::P { -other::g(p) }",
+        "fn f(p: &other::P) -> f32 { let k: other::K = other::h(1); k.go(other::g(p)) as f32 }",
+        "fn f(p: &other::P) -> f32 { other::g(p).x as f32 }",
+        "fn f(p: &other::P) -> bool { other::g(p).x == 2.0 }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(
+            model.matches("(other_g outside'").count() < 2,
+            "{source}\n{model}"
+        );
+    }
+}

@@ -114,13 +114,9 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.hopeless.get(&place) {
             return Err(why.clone());
         }
-        let form = self.syntax.form(node);
-        let nested = form.is_some_and(|form| matches!(form.kind, "binary" | "get" | "part"));
-        let saved = nested.then(|| self.clone());
+        let saved = self.clone();
         self.own_value(node).or_else(|why| {
-            if let Some(saved) = saved {
-                self.back_to(saved);
-            }
+            self.back_to(saved);
             let found = self.outside_value(node).ok().flatten().ok_or(why);
             if let Err(why) = &found {
                 self.blamed_on(node, why);
