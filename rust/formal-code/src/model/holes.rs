@@ -16,7 +16,10 @@ use super::{
         gap,
     },
     generic::Instance,
-    lean::defined,
+    lean::{
+        Definition,
+        defined,
+    },
     lent::Done,
     outside::COUNT,
     translate::{
@@ -33,7 +36,7 @@ const PLAIN: [&str; 14] = [
 
 #[derive(Clone)]
 pub(super) struct Hole {
-    name: String,
+    pub(super) name: String,
     takes: Vec<Type>,
     gives: Vec<Type>,
     why: String,
@@ -129,6 +132,28 @@ impl<'t> Translator<'_, 't> {
         let mut cursor = node.walk();
         node.named_children(&mut cursor)
             .any(|child| self.can_keep(child, seen))
+    }
+
+    /// The asked function as one unknown part, and the definition whose inputs the spec lists.
+    pub(super) fn whole_gap(
+        &mut self,
+        name: &'t str,
+        node: Node<'t>,
+        why: Refusal,
+    ) -> Outcome<Definition> {
+        self.hole(name, node, None, why.clone())?;
+        let done = self.done.last().cloned().ok_or(why)?;
+        let count = done.parameters.len() - 1;
+        let names = (0..count).map(|at| format!("x{at}"));
+        let names = names.chain([COUNT.to_string()]);
+        Ok(Definition {
+            name: defined(&done.name),
+            parameters: names.zip(done.parameters.iter().cloned()).collect(),
+            result: done.gives(),
+            lines: Vec::new(),
+            changed: Vec::new(),
+            recursive: false,
+        })
     }
 
     pub(super) fn hole(

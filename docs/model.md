@@ -92,6 +92,10 @@ line on `<name>.whole` instead, the function without the count of the calls. `fo
 gaps. It shows that no proof exists, and it does not show a bug in the code. A function that takes or gives a value of an unknown type
 gets no such line.
 
+When **formal** refuses a function, `formal model` writes a spec that holds the whole function as one gap (`gap_in`). It needs the types of
+the function. It writes nothing when the answer can refer to a value that the function changes. Never count such a spec as a model
+when you measure the coverage: `model_in` still refuses the function.
+
 An unpaired definition fails without a sign, so each one that is left out needs a reason. That comes from *Diffo: Differential Auditing
 of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219).
 

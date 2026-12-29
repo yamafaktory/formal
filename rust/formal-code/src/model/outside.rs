@@ -106,6 +106,8 @@ const LEAVES: [&str; 5] = [
 #[derive(Clone, Default)]
 pub(super) struct Reach {
     pub(super) open: bool,
+    /// Why the asked function itself is one unknown part.
+    pub(super) gap: Option<Refusal>,
     pub(super) callers: Rc<RefCell<HashSet<usize>>>,
     pub(super) blanks: Rc<RefCell<HashMap<usize, Refusal>>>,
     pub(super) hopeless: Rc<RefCell<HashSet<usize>>>,

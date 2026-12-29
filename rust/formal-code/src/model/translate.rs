@@ -311,7 +311,13 @@ impl<'s, 't> Translator<'s, 't> {
             });
         };
         let whole = self.whole(*node, own);
-        self.function(self.syntax.text(self.name_of(*node)?), *node, None)?;
+        let called = self.syntax.text(self.name_of(*node)?);
+        if let Some(why) = self.reach.gap.clone() {
+            let entry = self.whole_gap(called, *node, why)?;
+            self.definitions.push(entry);
+        } else {
+            self.function(called, *node, None)?;
+        }
         self.no_own_meaning()?;
         let chosen = self.chosen.iter().map(|held| format!(", with {held}"));
         let chosen: String = chosen.collect();

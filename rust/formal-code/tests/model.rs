@@ -11,6 +11,7 @@ use formal_code::model::{
     Part,
     Refusal,
     declared,
+    gap_in,
     model as model_of,
     model_in,
     open_model,
@@ -3928,4 +3929,25 @@ fn each_gap_names_its_code_and_the_whole_function_can_be_compared_once_it_is_fil
             .expect("a model")
             .contains(".whole")
     );
+}
+
+#[test]
+fn a_function_that_formal_refuses_becomes_one_gap_when_its_types_can_be_read() {
+    let gap = |source: &str| {
+        let file = std::path::Path::new("a.rs");
+        let why = model_in(file, source, "f", None).expect_err("a refusal");
+        gap_in(file, source, "f", None, &why)
+    };
+    let written =
+        gap("fn f(v: &mut Vec<u8>, n: u8) -> bool { mine!(v, n); n > 3 }").expect("a spec");
+    for wanted in [
+        "formal could not translate it: line 1, formal cannot translate `mine!(v, n)`",
+        "gap: fn f(v: &mut Vec<u8>, n: u8) -> bool { mine!(v, n); n > 3 } -/\nopaque f.any ",
+        "/-- filled code: a.rs f -/\ndef f.whole (input : (List Int) × Int) : Option (Bool × (List Int))",
+        "def f.whole.inputs : ",
+    ] {
+        assert!(written.contains(wanted), "{wanted}\n{written}");
+    }
+    assert!(!written.contains("/-- code: "), "{written}");
+    assert!(gap("fn f(v: &mut Vec<u8>) -> &mut u8 { mine!(v); &mut v[0] }").is_err());
 }

@@ -15,13 +15,25 @@ pub(crate) fn run(file: &Path, function: &str, version: Option<&str>) -> ExitCod
     match written(file, function, version) {
         Ok(spec) => {
             let _ = write!(std::io::stdout(), "{spec}");
-            for part in unknown(&spec) {
+            let parts = unknown(&spec);
+            for part in &parts {
                 eprintln!("unknown: {part}");
+            }
+            if !parts.is_empty() {
+                eprintln!(
+                    "Each part has a `gap:` in its comment, with its code. Replace its `opaque` by \
+                     a `def`, then `formal check --run` compares the model with the code."
+                );
             }
             ExitCode::SUCCESS
         }
         Err(refusal) => {
-            eprintln!("formal: {refusal}");
+            eprintln!(
+                "formal: {refusal}\nWrite the model by hand, with `code: {} {function}` in its \
+                 comment, and `formal check --run` compares it with the code. `formal guide` says \
+                 how.",
+                file.display()
+            );
             ExitCode::from(REFUSED)
         }
     }
@@ -30,8 +42,13 @@ pub(crate) fn run(file: &Path, function: &str, version: Option<&str>) -> ExitCod
 /// Each call and each piece of code that the model says nothing about.
 fn unknown(spec: &str) -> Vec<&str> {
     let held = spec.lines().filter_map(|line| {
-        let line = line.strip_prefix("/-- What ")?;
-        line.split_once(" answers").map(|(part, _)| part)
+        if let Some(line) = line.strip_prefix("/-- What ") {
+            return line.split_once(" answers").map(|(part, _)| part);
+        }
+        let line = line.strip_prefix("/-- ")?;
+        let helper = line.contains("` is in the code, and formal could not translate it: ");
+        let (part, _) = line.split_once(". Nothing here says")?;
+        helper.then_some(part)
     });
     held.collect()
 }
@@ -47,6 +64,10 @@ fn written(file: &Path, function: &str, version: Option<&str>) -> Result<String,
     let version = version.or(found.as_ref().map(|(_, version)| version.as_str()));
     let shown = shown.to_string();
     let written = model::model_in(file, &source, function, version);
+    let written = written.or_else(|why| {
+        let gap = model::gap_in(file, &source, function, version, &why);
+        gap.map_err(|_| why)
+    });
     written.map_err(|refusal| {
         let line = refusal.line.map(|line| format!(":{line}"));
         let file = refusal.file.unwrap_or(shown.clone());

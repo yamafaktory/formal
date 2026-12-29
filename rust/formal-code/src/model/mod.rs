@@ -320,6 +320,25 @@ pub fn any_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<St
     })
 }
 
+/// A spec that holds the whole function `name` of `file` as one unknown part, for the reason `why`.
+/// It gives the types, the inputs and the code, so that a person or an agent can write the rest.
+///
+/// # Errors
+///
+/// A [`Refusal`] when formal cannot read the types of the function either.
+pub fn gap_in(
+    file: &Path,
+    text: &str,
+    name: &str,
+    version: Option<&str>,
+    why: &Refusal,
+) -> Result<String, Refusal> {
+    let parts = project(file, text);
+    let mut prepared = Prepared::of(&parts, version)?;
+    prepared.open()?;
+    prepared.read_with(name, true, Some(why.clone()))
+}
+
 fn settled(
     syntax: &Syntax<'_>,
     reach: &Reach,

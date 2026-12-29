@@ -8,7 +8,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 
 - `formal model <file> <function>` writes a Lean spec that models a function of Go, Python or Rust code. The spec carries the `code:` line, the inputs and their bounds, so `formal check` compares the model with the real code at once. You add the properties.
 - When **formal** cannot translate a part of the code, the model holds that part as unknown and the command names it on standard error. A property of such a model holds whatever the unknown part answers. Each unknown part is an `opaque` with a `gap:` in its comment, which shows the code it stands for. Replace each one by a `def`, and `formal check --run` compares the whole function with the code. Until then, `formal check` says that the model is incomplete and names the gaps.
-- When no faithful model exists, the command prints the line and the reason. Rust support is not complete: `docs/model.md` lists what **formal** does not translate.
+- When no faithful model exists, the spec holds the whole function as one gap, with its types, its inputs and its code. When **formal** cannot read the types either, the command prints the line and the reason, and says how to go on by hand. Rust support is not complete: `docs/model.md` lists what **formal** does not translate.
 - A spec can import `Formal.Unicode`, the letter tables of Rust, and `Formal.Recursion`, which helps Lean accept a function that calls itself. The models that `formal model` writes use both.
 
 ## 3.35.4

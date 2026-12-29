@@ -734,6 +734,7 @@ pub(super) fn spec(
         body += &(definition.render("", "") + "\n");
     }
     let doc = unknown.doc(code, entry);
+    let is_gap = unknown.holes.iter().any(|hole| hole.name == entry.name);
     if matches!(entry.result, Type::Option(_)) {
         body += &(entry.render(".run", "") + "\n");
         let _ = writeln!(
@@ -743,7 +744,7 @@ pub(super) fn spec(
             entry.result.lean(),
             entry.name
         );
-    } else {
+    } else if !is_gap {
         body += &(entry.render("", &doc) + "\n");
     }
     let input = entry.input();
