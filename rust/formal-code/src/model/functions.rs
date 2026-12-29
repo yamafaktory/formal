@@ -342,7 +342,13 @@ impl<'t> Translator<'_, 't> {
             Some(value) if value.ty == Type::Never => {}
             Some(value) => {
                 let value = self.coerced(value, result);
-                self.same(body, &value.ty, result)?;
+                let same = self.same(body, &value.ty, result);
+                if let Err(why) = &same
+                    && let Some(last) = Syntax::children(body).last()
+                {
+                    self.blamed_on(self.syntax.plain(*last), why);
+                }
+                same?;
                 self.answer(node, &value.text)?;
             }
             None => {
@@ -410,14 +416,7 @@ impl<'t> Translator<'_, 't> {
             }
             self.from.push(body_of(node));
         }
-        let written = self.whole_body(node, body, result);
-        if let Err(why) = &written
-            && self.reach.open
-            && let Some(last) = Syntax::children(body).last()
-        {
-            self.blamed_on(self.syntax.plain(*last), why);
-        }
-        written
+        self.whole_body(node, body, result)
     }
 
     fn repeats(&self, node: Node<'t>, name: &str, lines: &[(usize, String)]) -> Outcome<bool> {
