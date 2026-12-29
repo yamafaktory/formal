@@ -130,6 +130,51 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// The answer of an operator. An operator that the code does not hold takes the sides that
+    /// are already translated, because a second translation would double the time at each level.
+    fn with_sides(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        operator: &str,
+        sides: [Node<'t>; 2],
+    ) -> Outcome<Value> {
+        let values = self.values(&sides)?;
+        let saved = self.reach.open.then(|| self.clone());
+        self.operated(node, form, operator, &values).or_else(|why| {
+            let Some(saved) = saved else {
+                return Err(why);
+            };
+            self.back_to(saved);
+            let given = self.given.clone();
+            let ids = sides.iter().map(Node::id);
+            self.given.extend(ids.zip(values));
+            let found = self.outside_value(node);
+            self.given = given;
+            found.ok().flatten().ok_or(why)
+        })
+    }
+
+    fn operated(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        operator: &str,
+        values: &[Value],
+    ) -> Outcome<Value> {
+        if let Some(value) = self.own_operator(node, form, values)? {
+            return Ok(value);
+        }
+        if values
+            .iter()
+            .all(|value| self.answered(&value.ty).is_some())
+        {
+            return Err(self.unknown(node));
+        }
+        let overflow = self.overflows(node, form);
+        self.operate(node, operator, overflow, &values[0], &values[1])
+    }
+
     pub(super) fn back_to(&mut self, saved: Self) {
         let hopeless = std::mem::take(&mut self.hopeless);
         let blamed = self.blamed.take();
@@ -334,23 +379,7 @@ impl<'t> Translator<'_, 't> {
                     }
                     return Ok(value);
                 }
-                let values = self.values(&[left, right])?;
-                if let Some(value) = self.own_operator(node, form, &values)? {
-                    return Ok(value);
-                }
-                if values
-                    .iter()
-                    .all(|value| self.answered(&value.ty).is_some())
-                {
-                    return Err(self.unknown(node));
-                }
-                self.operate(
-                    node,
-                    operator,
-                    self.overflows(node, form),
-                    &values[0],
-                    &values[1],
-                )
+                self.with_sides(node, form, operator, [left, right])
             }
             "cast" => {
                 let (value, wanted) = (part("value")?, part("type")?);

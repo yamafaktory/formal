@@ -4885,3 +4885,18 @@ fn a_condition_in_a_macro_keeps_its_words() {
         "{model}"
     );
 }
+
+#[test]
+fn a_long_sum_of_an_outside_type_takes_no_longer_for_each_part() {
+    let sum = vec!["m.a * m.b"; 40].join(" - ");
+    let source = format!(
+        "use core::ops::{{Mul, Sub}};\nuse other::One;\nstruct M<T> {{ a: T, b: T }}\nfn f<T: Copy + Mul<T, Output = T> + Sub<T, Output = T> + One>(m: M<T>) -> T {{ {sum} }}"
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(open(&source, "f")));
+    let model = receiver.recv_timeout(std::time::Duration::from_secs(20));
+    let model = model
+        .expect("a model in time")
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("the code at"), "{model}");
+}
