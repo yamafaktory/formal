@@ -6280,3 +6280,18 @@ fn a_call_passes_the_counter_when_only_the_called_function_showed_that_it_counts
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("← show'1 (v, 3, outside')"), "{model}");
 }
+
+#[test]
+fn a_copy_of_a_closure_is_the_closure_in_code_with_a_clone_of_its_own() {
+    let types = "enum End<E> { No, R(E) }\nstruct Q<E>(E);\nimpl<E> Clone for Q<E> { fn clone(&self) -> Self { other::copy(self) } }\nimpl<E> End<E> { fn map<F, N>(self, f: F) -> End<N> where F: FnOnce(E) -> N + Clone { match self { Self::No => End::No, Self::R(r) => End::R(f(r)) } } }\nstruct M { a: End<u8>, b: End<u8>, q: Q<u8> }\n";
+    let source = format!(
+        "{types}fn f(m: M, k: u8) -> M {{ let g = move |r: u8| r / 2 + k / 2; M {{ a: m.a.map(g.clone()), b: m.b.map(g), q: m.q }} }}"
+    );
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(!model.contains("gap:"), "{model}");
+    assert_eq!(model.matches("← End_map").count(), 2, "{model}");
+    let source = format!("{types}fn f(m: M) -> u8 {{ let a = m.q.clone(); a.0 }}");
+    if let Ok(model) = strict(&source) {
+        panic!("{source}\n{model}");
+    }
+}

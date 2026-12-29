@@ -65,7 +65,15 @@ impl<'t> Translator<'_, 't> {
             || self.callable(node).is_some()
     }
 
+    /// The closure that `node` names. No code can give a closure a `clone` of its own, so a copy of it
+    /// is the same closure.
     pub(super) fn held_closure(&self, node: Node<'t>) -> Option<usize> {
+        let mut node = node;
+        while let Some(form) = self.syntax.form(node).filter(|form| form.kind == "group")
+            && let Some(inner) = form.part("value")
+        {
+            node = inner;
+        }
         let form = self.syntax.form(node).filter(|form| form.kind == "name");
         match form.and_then(|_| self.find(self.syntax.text(node)))?.ty {
             Type::Function(at) => Some(at),
