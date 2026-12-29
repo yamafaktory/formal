@@ -63,6 +63,7 @@ mod shapes;
 mod shared;
 mod shown;
 mod sides;
+mod standard;
 mod statements;
 mod strangers;
 mod syntax;

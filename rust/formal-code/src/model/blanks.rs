@@ -321,7 +321,9 @@ impl<'t> Translator<'_, 't> {
         let Some(changed) = self.changed_by(node, function, is_macro && !wanted) else {
             return Ok(None);
         };
-        if wanted && !changed.is_empty() && !Writers::is_read(self.syntax, node, function) {
+        let standard = self.standard_call(node);
+        let can_write = !changed.is_empty() && standard.is_none();
+        if wanted && can_write && !Writers::is_read(self.syntax, node, function) {
             return Ok(None);
         }
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
@@ -346,7 +348,7 @@ impl<'t> Translator<'_, 't> {
         });
         self.declared_mutable(writes.iter().map(|(name, _)| *name), why)?;
         let answer = if wanted {
-            self.cast_answer(node)
+            standard.unwrap_or_else(|| self.cast_answer(node))
         } else {
             Type::Unit
         };

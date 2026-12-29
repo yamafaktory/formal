@@ -193,25 +193,13 @@ impl<'t> Translator<'_, 't> {
             }
             let outside = self.is_outside(&whole);
             let missing = !outside && self.is_missing(path) && self.is_missing(&whole);
-            return Ok((missing || outside).then(|| Called {
-                whole: self.whole_path(&whole),
-                receiver: None,
-                gives: None,
-                reads: Vec::new(),
-                stops: true,
-            }));
+            return Ok((missing || outside).then(|| self.called_by_path(&whole)));
         }
         let Some(receiver) = form.part("receiver") else {
             let free = self.find(text).is_none() && !self.frame.locals.contains(&text);
             let outside = free && self.is_outside(text);
             let missing = free && !outside && self.is_missing(text);
-            return Ok((missing || outside).then(|| Called {
-                whole: self.whole_path(text),
-                receiver: None,
-                gives: None,
-                reads: Vec::new(),
-                stops: true,
-            }));
+            return Ok((missing || outside).then(|| self.called_by_path(text)));
         };
         let value = self.value(receiver)?;
         let Some(whole) = self.outer_owner(node, &value)? else {
@@ -225,7 +213,10 @@ impl<'t> Translator<'_, 't> {
             self.plain.borrow_mut().insert(node.id());
         }
         Ok(Some(Called {
-            gives: self.promised_by(&whole, text),
+            gives: match self.promised_by(&whole, text) {
+                Some(gives) => Some(gives),
+                None => self.standard_answer(&whole, text),
+            },
             stops: own || !QUIET.contains(&text) && !FLOATS.contains(&whole.as_str()),
             reads: {
                 let wanted = self.wanted_by(&whole, text).into_iter();
@@ -235,6 +226,17 @@ impl<'t> Translator<'_, 't> {
             whole: format!("{whole}::{text}"),
             receiver: Some(value),
         }))
+    }
+
+    fn called_by_path(&mut self, path: &str) -> Called {
+        let whole = self.whole_path(path);
+        Called {
+            gives: self.standard_function(&whole),
+            whole,
+            receiver: None,
+            reads: Vec::new(),
+            stops: true,
+        }
     }
 
     fn added_method(&self, receiver: Node<'t>, value: Value, name: &str) -> Option<Called> {

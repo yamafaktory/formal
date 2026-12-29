@@ -431,7 +431,8 @@ impl<'t> Translator<'_, 't> {
             if self.is_thrown_away(call.node) {
                 goes_on = goes_on.without_answers(call.changes);
             }
-            let linked = goes_on.can_link(call.changes)
+            let apart = self.apart.borrow().contains(&call.node.id());
+            let linked = !apart && goes_on.can_link(call.changes)
                 || goes_on.can_hold(call.changes) && lending
                 || call.leaves && lending;
             self.keeps |= linked || call.changes > 0 && early.is_some_and(Type::is_linked);

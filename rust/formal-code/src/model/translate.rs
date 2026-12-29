@@ -113,6 +113,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) links: Rc<RefCell<HashMap<usize, bool>>>,
     /// The calls whose declared answer cannot change another value.
     pub(super) plain: Rc<RefCell<HashSet<usize>>>,
+    /// The calls of the library that keep no reference to what they get.
+    pub(super) apart: Rc<RefCell<HashSet<usize>>>,
     pub(super) hopeless: HashMap<(usize, usize, usize), Refusal>,
     pub(super) answers: Vec<Call<'t>>,
     pub(super) foreigners: Vec<Foreign>,
@@ -221,6 +223,7 @@ impl<'s, 't> Translator<'s, 't> {
             listed: Vec::new(),
             links: Rc::default(),
             plain: Rc::default(),
+            apart: Rc::default(),
             hopeless: HashMap::new(),
             answers: Vec::new(),
             foreigners: Vec::new(),

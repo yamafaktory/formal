@@ -5162,3 +5162,25 @@ fn a_macro_of_the_function_hides_the_one_of_the_library() {
         "{model}"
     );
 }
+
+#[test]
+fn the_input_and_output_of_the_library_answer_what_it_declares() {
+    let own = "use std::fs::File;\nuse std::io::{self, Read, Write};\n";
+    for source in [
+        "fn f(p: &str) -> io::Result<String> { let mut file = File::open(p)?; let mut buf = String::new(); file.read_to_string(&mut buf)?; Ok(buf) }",
+        "fn f(p: &str) -> io::Result<usize> { let mut file = File::open(p)?; let mut buf = String::new(); let n = file.read_to_string(&mut buf)?; Ok(n + buf.len()) }",
+        "fn f(p: &str) -> Option<String> { let mut file = File::open(p).ok()?; let mut buf = String::new(); match file.read_to_string(&mut buf) { Ok(_) => Some(buf), Err(_) => None } }",
+        "fn f(r: &mut impl Read) -> io::Result<u8> { let mut b = [0u8; 4]; let n = r.read(&mut b)?; if n == 0 { return Ok(0); } Ok(b[0]) }",
+        "fn f<R: Read>(r: &mut R) -> io::Result<u8> { let mut b = [0u8; 4]; let n = r.read(&mut b)?; if n == 0 { return Ok(0); } Ok(b[0]) }",
+        "fn f(r: &mut dyn Read) -> io::Result<u8> { let mut b = [0u8; 4]; r.read_exact(&mut b)?; Ok(b[0]) }",
+        "fn f(s: &str) -> Option<String> { let mut line = String::new(); match io::stdin().read_line(&mut line) { Ok(0) => None, Ok(_) => Some(line), Err(_) => None } }",
+    ] {
+        let model = open(&format!("{own}{source}"), "f");
+        let model = model.unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(overwrites(&model), "{source}\n{model}");
+    }
+    let source = "use other::Read;\nfn f<R: Read>(r: &mut R) -> u8 { let mut b = [0u8; 4]; let n = r.read(&mut b); r.go(); b[0] }";
+    if let Ok(model) = open(source, "f") {
+        assert!(!model.contains("std_io_Error"), "{model}");
+    }
+}
