@@ -38,6 +38,7 @@ impl<'t> Translator<'_, 't> {
             equal: true,
             ordered: false,
             variants: ["Less", "Equal", "Greater"].map(variant).into(),
+            lends: Vec::new(),
             hidden: Vec::new(),
             parameters: Vec::new(),
             arguments: Vec::new(),

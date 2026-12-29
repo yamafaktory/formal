@@ -649,9 +649,8 @@ impl<'t> Translator<'_, 't> {
             }
             let value = self.value(inner.unwrap_or(argument))?;
             let head = self.types.head(&value.ty);
-            if (inner.is_some() || self.points(argument) || self.can_write(argument))
-                && !matches!(head, Type::Outside(_))
-            {
+            let lent = inner.is_some() || self.points(argument) || self.can_write(argument);
+            if lent && !matches!(head, Type::Outside(_)) || self.reads_lent_field(argument)? {
                 return Err(refusal(
                     argument,
                     "code outside the file can change this value",

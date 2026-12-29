@@ -96,6 +96,9 @@ mod generic;
 #[path = "../../../tests/fixtures/model/given/code.rs"]
 mod given;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/holding/code.rs"]
+mod holding;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/inner/code.rs"]
 mod inner;
 #[allow(warnings, clippy::all, clippy::pedantic)]
@@ -1233,6 +1236,56 @@ fn pathed_run(function: &str, x: &Value) -> Option<Run> {
     Some(Box::new(move || json!(own(n))))
 }
 
+fn holding_run(function: &str, x: &Value) -> Option<Run> {
+    let shown = |cells: &[u8], moves: u8| json!({"cells": cells, "moves": moves});
+    let (kind, function) = function.split_once("::")?;
+    if kind == "Pen" {
+        let (mut held, more) = (fitted(&x[0]["x0"]), fitted(&x[1]));
+        return Some(Box::new(move || {
+            let answer = holding::Pen(&mut held).drew(more);
+            json!([answer, {"x0": held}])
+        }));
+    }
+    if function == "opened" {
+        let (mut cells, moves) = (octets(&x[0]), fitted(&x[1]));
+        return Some(Box::new(move || {
+            let made = holding::Tape::opened(&mut cells, moves);
+            let made = shown(made.cells, made.moves);
+            json!([made, cells])
+        }));
+    }
+    let function = function.to_string();
+    let one = x.is_object();
+    let (own, given) = if one {
+        (x.clone(), Value::Null)
+    } else {
+        (x[0].clone(), x[1].clone())
+    };
+    let (mut cells, moves) = (octets(&own["cells"]), fitted(&own["moves"]));
+    Some(Box::new(move || {
+        let mut tape = holding::Tape {
+            cells: &mut cells,
+            moves,
+        };
+        let answer = match function.as_str() {
+            "wrote" => {
+                tape.wrote(fitted(&given));
+                return shown(tape.cells, tape.moves);
+            }
+            "ended" => return json!(tape.ended()),
+            "grown" => json!(tape.grown(fitted(&given))),
+            "nested" => {
+                let inner = tape.nested();
+                shown(inner.cells, inner.moves)
+            }
+            "first_cell" => json!(tape.first_cell()),
+            "emptied" => json!(tape.emptied()),
+            _ => panic!("no answer for {function}"),
+        };
+        json!([answer, shown(tape.cells, tape.moves)])
+    }))
+}
+
 fn lending_run(function: &str, x: &Value) -> Option<Run> {
     let item = |held: &lending::Item| json!({"id": held.id, "count": held.count});
     let shelf = move |held: &lending::Shelf| {
@@ -1759,7 +1812,8 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 36] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 37] = [
+    holding_run,
     lending_run,
     redefined_run,
     pathed_run,
@@ -2159,5 +2213,5 @@ folders!(
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
     generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, redefined, lending,
-    patterns, phrases, pointers, printed, readings, structures, text, traits, wide
+    holding, patterns, phrases, pointers, printed, readings, structures, text, traits, wide
 );

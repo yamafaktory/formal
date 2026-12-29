@@ -34,6 +34,7 @@ impl<'t> Translator<'_, 't> {
                 name: "raised".to_string(),
                 fields: Vec::new(),
             }],
+            lends: Vec::new(),
             hidden: Vec::new(),
             parameters: Vec::new(),
             arguments: Vec::new(),

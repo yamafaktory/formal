@@ -2744,7 +2744,7 @@ fn a_part_that_formal_cannot_translate_gets_what_it_reads_and_changes_what_it_ca
         ),
         (
             "struct K<'a> { v: &'a mut Vec<u8> }\nfn f(k: &K) -> usize { hidden(k); k.v.len() }",
-            "structure K where\n  v : mut_Vec_u8",
+            "structure K where\n  v : List Int",
         ),
         (
             "fn f(v: &mut Vec<u8>) -> usize { v.select_nth_unstable(1); v.len() }",
@@ -3497,5 +3497,66 @@ fn a_path_from_the_root_and_a_default_of_an_alias_mean_the_type_of_the_library()
     for code in refused {
         let source = format!("enum E {{ A, B }}\n{code}");
         assert!(strict(&source).is_err(), "{code}");
+    }
+}
+
+const HOLDER: &str = "struct K<'a> { v: &'a mut Vec<u8>, n: u8 }\nfn add(v: &mut Vec<u8>) { v.push(7); }\nimpl<'a> K<'a> { fn new(v: &'a mut Vec<u8>) -> Self { Self { v, n: 0 } } fn push(&mut self, b: u8) { self.v.push(b); } }\n";
+
+#[test]
+fn a_struct_that_refers_to_a_value_holds_it() {
+    let cases = [
+        (
+            "fn f<'a>(v: &'a mut Vec<u8>) -> K<'a> { v.clear(); K { v, n: 1 } }",
+            "({ v := v, n := 1 } : K)",
+        ),
+        (
+            "fn f(k: &mut K) { k.push(1); add(k.v); }",
+            "k := { k with v := v'",
+        ),
+        (
+            "fn f(k: K) -> usize { k.v.push(3); k.v.len() }",
+            "k := { k with v := (k.v ++ [3]) }",
+        ),
+        (
+            "fn f<'b>(k: &'b mut K) -> K<'b> { K { v: k.v, n: 9 } }",
+            "({ v := k.v, n := 9 } : K)",
+        ),
+        (
+            "struct T<'a>(&'a mut u8);\nfn f(t: &mut T) { *t.0 += 1; }",
+            "t := { t with x0 := v'1 }",
+        ),
+    ];
+    for (function, held) in cases {
+        let source = format!("{HOLDER}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{model}");
+        assert!(
+            model.contains("Where the code refers to a value through"),
+            "{model}"
+        );
+    }
+}
+
+#[test]
+fn a_change_through_a_struct_that_refers_to_a_value_is_never_lost() {
+    let functions = [
+        "fn f(v: &mut Vec<u8>) -> usize { let mut k = K { v, n: 0 }; k.push(3); v.len() }",
+        "fn f(v: &mut Vec<u8>) -> usize { let mut k = K::new(v); k.push(3); v.len() }",
+        "fn f(v: &mut Vec<u8>) -> usize { K::new(v).push(3); v.len() }",
+        "fn f<'a>(k: &mut K<'a>, o: &'a mut Vec<u8>) { k.v = o; k.push(1); }",
+        "fn f<'a>(k: &mut K<'a>, o: &mut K<'a>) { std::mem::swap(&mut k.v, &mut o.v); }",
+        "fn f(k: K) -> usize { let v = k.v; v.push(3); v.len() }",
+        "fn f(k: K) -> usize { hidden::go(k.v); k.v.len() }",
+        "fn f(k: K) -> usize { hidden::go(&mut *k.v); k.v.len() }",
+        "fn f(k: &mut K) -> usize { let K { v, n } = k; v.push(3); k.v.len() }",
+        "fn id<T>(t: T) -> T { t }\nfn f(k: K) -> usize { let v = id(k.v); v.push(3); v.len() }",
+        "fn f(o: Option<K>) -> Option<usize> { o.map(|k| { k.v.push(1); hidden::go(k.v); k.v.len() }) }",
+    ];
+    for function in functions {
+        let source = format!("{HOLDER}{function}");
+        assert!(strict(&source).is_err(), "{function}");
+        if let Ok(model) = open(&source, "f") {
+            assert!(overwrites(&model), "{function}\n{model}");
+        }
     }
 }

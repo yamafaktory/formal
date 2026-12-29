@@ -1315,3 +1315,35 @@ function = "Shelf::parts_mut"
 [[case]]
 file = "lending/code.rs"
 function = "Shelf::best_mut"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::opened"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::wrote"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::grown"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::ended"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::nested"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::first_cell"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::emptied"
+
+[[case]]
+file = "holding/code.rs"
+function = "Pen::drew"

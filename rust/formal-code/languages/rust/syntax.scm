@@ -81,8 +81,8 @@
 ((let_declaration (mutable_specifier)? @let.changes pattern: (identifier) @let.name type: (_)? @let.type !value) @let (#set! is "later"))
 (assignment_expression left: (identifier) @assign.name right: (_) @assign.value) @assign
 (assignment_expression left: (unary_expression "*" @_seen . [(identifier) (self)] @assign.name) right: (_) @assign.value) @assign
-(assignment_expression left: (unary_expression "*" @_seen . [(call_expression) (try_expression)] @assign.place) right: (_) @assign.value) @assign
-(compound_assignment_expr left: (unary_expression "*" @_seen . [(call_expression) (try_expression)] @update.place) operator: _ @update.operator right: (_) @update.value) @update
+(assignment_expression left: (unary_expression "*" @_seen . [(call_expression) (try_expression) (field_expression)] @assign.place) right: (_) @assign.value) @assign
+(compound_assignment_expr left: (unary_expression "*" @_seen . [(call_expression) (try_expression) (field_expression)] @update.place) operator: _ @update.operator right: (_) @update.value) @update
 (compound_assignment_expr left: (identifier) @update.name operator: _ @update.operator right: (_) @update.value) @update
 (compound_assignment_expr left: (unary_expression "*" @_seen . [(identifier) (self)] @update.name) operator: _ @update.operator right: (_) @update.value) @update
 (unit_expression) @skip

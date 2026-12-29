@@ -32,6 +32,7 @@ pub(super) struct Shape {
     pub(super) ordered: bool,
     pub(super) variants: Vec<Variant>,
     pub(super) hidden: Vec<String>,
+    pub(super) lends: Vec<String>,
     pub(super) parameters: Vec<String>,
     pub(super) arguments: Vec<Type>,
 }
@@ -100,6 +101,7 @@ impl Shape {
             ordered: self.ordered,
             variants,
             hidden: self.hidden.clone(),
+            lends: self.lends.clone(),
             parameters: self.parameters.clone(),
             arguments,
         })
@@ -363,6 +365,11 @@ impl<'t> Translator<'_, 't> {
             ordered,
             variants,
             hidden,
+            lends: if record {
+                self.lent_fields(node)
+            } else {
+                Vec::new()
+            },
             arguments: self.generics.iter().map(|(_, ty)| ty.clone()).collect(),
             parameters: self
                 .generics
@@ -714,6 +721,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn field(&mut self, node: Node<'t>, value: &Value, name: &str) -> Outcome<Value> {
+        self.alone(node, value, name)?;
         let head = self.types.head(&value.ty);
         if let Type::Shape(shape) = &head
             && let Some((name, ty)) = shape.fields().iter().find(|(held, _)| held == name)
@@ -779,6 +787,7 @@ impl<'t> Translator<'_, 't> {
         if let Some(base) = form.part("base") {
             let base = self.value(base)?;
             let ty = self.known(node, name)?;
+            self.hands_over(node, &ty)?;
             self.same(node, &base.ty, &ty)?;
             let base = self.held(base);
             let mut texts = Vec::new();
@@ -845,6 +854,7 @@ impl<'t> Translator<'_, 't> {
             None => shape.record.then(|| shape.fields()),
         };
         let fields = fields.ok_or_else(|| self.unknown(node))?;
+        self.hands_over(node, &ty)?;
         let mut given: Vec<Option<Value>> = fields.iter().map(|_| None).collect();
         if !shape.hidden.is_empty() {
             return Err(refusal(
@@ -955,6 +965,9 @@ impl<'t> Translator<'_, 't> {
             ));
         }
         let mut place = self.place(from)?;
+        if self.is_lent_field(&place.value.ty, &name) && Self::is_replaced(node) {
+            return Err(self.unknown(node));
+        }
         place.value = self.field(node, &place.value, &name)?;
         place.path.push(Step::Field(escaped(&name)));
         Ok(place)
@@ -1052,6 +1065,10 @@ impl<'t> Translator<'_, 't> {
         }
         for (at, inner, name) in parts {
             let (field, ty) = fields.get(at).ok_or_else(|| self.unknown(node))?;
+            let named = inner.is_none_or(|inner| self.syntax.text(inner) != "_");
+            if named && shape.lends.contains(field) {
+                return Err(self.unknown(node));
+            }
             let whole = if shape.record {
                 format!("{whole}.{}", escaped(field))
             } else {

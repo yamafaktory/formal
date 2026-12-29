@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    lean::escaped,
     outside::WITH,
     syntax::Form,
     translate::{
@@ -52,7 +53,21 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         }
         let mut arguments = arguments.to_vec();
-        let lent = self.inner_arguments(node, &mut arguments)?;
+        let mut lent = self.inner_arguments(node, &mut arguments)?;
+        for argument in &arguments {
+            let name = self
+                .root(*argument)
+                .filter(|name| self.syntax.text(*argument) == *name);
+            let own = name.is_some_and(|name| {
+                let held = self
+                    .find(name)
+                    .is_some_and(|held| held.text == escaped(name));
+                held && self.frame.lent.contains(&name)
+            });
+            if !lent.contains(argument) && (own || self.reads_lent_field(*argument)?) {
+                lent.push(*argument);
+            }
+        }
         let known = match name {
             "take" => arguments.len() == 1,
             "replace" | "swap" => arguments.len() == 2,

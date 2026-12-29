@@ -258,7 +258,8 @@ impl<'s, 't> Translator<'s, 't> {
     pub(super) fn introduce(&mut self, name: &'t str, value: &Value) {
         let ty = self.lean_type(&value.ty);
         let points = self.reference_of(&value.text);
-        let word = if points.is_some() || self.frame.changed.contains(&name) {
+        let refers = self.refers(&value.ty);
+        let word = if points.is_some() || refers || self.frame.changed.contains(&name) {
             "let mut"
         } else {
             "let"
@@ -275,7 +276,7 @@ impl<'s, 't> Translator<'s, 't> {
             escaped(name)
         };
         self.line(format!("{word} {text} : {ty} := {}", value.text));
-        let fixed = self.checked() && points.is_none();
+        let fixed = self.checked() && points.is_none() && !refers;
         self.point(&text, points);
         self.frame.scope.push(Held {
             name,
@@ -299,7 +300,11 @@ impl<'s, 't> Translator<'s, 't> {
             self.same(node, &value.ty, &ty)?;
         }
         if let Some(place) = form.part("place") {
+            let through = self.syntax.text(node).starts_with('*');
             let place = self.place(place)?;
+            if through && matches!(self.types.head(&place.value.ty), Type::Outside(_)) {
+                return Err(self.unknown(node));
+            }
             self.changeable(node, place.name)?;
             let value = self.coerced(value, &place.value.ty);
             self.same(node, &value.ty, &place.value.ty)?;

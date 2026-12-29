@@ -314,8 +314,18 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
-    fn free(&self, node: Node<'t>, lent: &[&'t str]) -> Vec<&'t str> {
+    /// The parameters that the function can change, with those it changes through a reference.
+    fn free(
+        &self,
+        node: Node<'t>,
+        lent: &[&'t str],
+        parameters: &[(&'t str, Type)],
+        changed: &mut Vec<&'t str>,
+    ) -> Vec<&'t str> {
         let mut free = lent.to_vec();
+        let referring = parameters.iter().filter(|(_, ty)| self.refers(ty));
+        free.extend(referring.map(|(name, _)| *name));
+        changed.extend(&free);
         let form = self.syntax.form(node);
         let lists = form.into_iter().flat_map(|form| form.all("parameters"));
         for child in lists.flat_map(Syntax::children) {
@@ -559,11 +569,10 @@ impl<'t> Translator<'_, 't> {
             lent.push(COUNT);
         }
         let mut changed = self.all_changes(node, &signature);
-        changed.extend(&lent);
-        let free = self.free(node, &lent);
         let locals = self.locals(signature.body);
         let parameters = self.known_parameters(signature.parameters, &lent);
         let result = self.promised(signature.result);
+        let free = self.free(node, &lent, &parameters, &mut changed);
         let scope = parameters.iter().map(|(name, ty)| Held {
             name,
             ty: ty.clone(),

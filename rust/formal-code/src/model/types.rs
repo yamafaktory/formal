@@ -328,6 +328,26 @@ impl Type {
         among || answers.iter().any(Self::is_linked)
     }
 
+    /// Whether a value of this type holds a reference to a value that the code can change.
+    pub(super) fn refers(&self) -> bool {
+        match self {
+            Self::Option(inner)
+            | Self::List(inner)
+            | Self::Array(inner, _)
+            | Self::Set(inner, _)
+            | Self::Named(_, inner) => inner.refers(),
+            Self::Result(a, b) | Self::Map(a, b, _) => a.refers() || b.refers(),
+            Self::Tuple(parts) => parts.iter().any(Self::refers),
+            Self::Shape(shape) => {
+                let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                !shape.lends.is_empty()
+                    || shape.arguments.iter().any(Self::refers)
+                    || fields.any(|(_, ty)| ty.refers())
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn is_linked(&self) -> bool {
         match self {
             Self::Int(_)
@@ -348,6 +368,7 @@ impl Type {
             Self::Shape(shape) => {
                 let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
                 !shape.hidden.is_empty()
+                    || !shape.lends.is_empty()
                     || shape.arguments.iter().any(Self::is_linked)
                     || fields.any(|(_, ty)| ty.is_linked())
             }

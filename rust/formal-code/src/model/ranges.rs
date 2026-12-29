@@ -61,6 +61,7 @@ impl<'t> Translator<'_, 't> {
                     ("end".to_string(), held.clone()),
                 ],
             }],
+            lends: Vec::new(),
             hidden: Vec::new(),
             parameters: vec![PARAMETER.to_string()],
             arguments: vec![held],

@@ -170,9 +170,10 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         };
         let holders = Writers::of(self.syntax, function);
-        let Some(changed) = holders.changed(self.syntax, node, &self.frame.lent) else {
+        let Some(mut changed) = holders.changed(self.syntax, node, &self.frame.lent) else {
             return Ok(None);
         };
+        changed.extend(self.referring(node, function));
         if wanted && !changed.is_empty() && !Writers::is_read(self.syntax, node, function) {
             return Ok(None);
         }

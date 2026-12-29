@@ -400,6 +400,14 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
                     shape.hidden.join(", ")
                 );
             }
+            if !shape.lends.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "/-- Where the code refers to a value through {}, this holds the value itself. A \
+                     change of it shows only in the values that a model gives. -/",
+                    shape.lends.join(", ")
+                );
+            }
             let _ = writeln!(text, "structure {own}{given} where");
             for (name, ty) in shape.fields() {
                 let _ = writeln!(text, "  {} : {}", escaped(name), bare(&ty.lean()));
