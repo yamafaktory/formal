@@ -51,9 +51,10 @@ that stands for all the calls before it and for what they got. So two calls of t
   with all its features. When those leave it out too, **formal** reads the crate with only the features that a condition asks for. The
   model says which build it describes.
 - A value goes away without an effect, except when its type has a `drop` of its own in this code. Then the model runs a step before each
-  `return`. The step stands for unknown code that can stop. The value can reach another one when
-  its type holds a lifetime, a pointer, a type parameter, a shared value or a cell. **formal** refuses the function then, unless
-  nothing in it lends a value mutably. The step runs at the end, also when the value goes away earlier.
+  `return`. The step stands for unknown code that can stop. It runs at the end, also when the value goes away earlier. The value can
+  reach another one when its type holds a lifetime, a type parameter, a shared value or a cell. Then each variable that the function
+  lends gets an unknown value again before each later use. **formal** refuses the function when the type holds a pointer, or when a lent
+  value has no name. A gap that can make such a value also gets the step.
 - A lent iterator is the list of what is left of it. **formal** refuses a call that uses it up, except a loop and the calls that take the
   next items.
 - An `async` function runs to its end where the code awaits it. A cancelled future has no model.
@@ -66,6 +67,19 @@ Rust lets one name at a time change a value, so a model needs no memory:
 - An answer of type `&mut T` is the value that it refers to, at the time when the function returns. The model says so.
 - A field of type `&mut T` holds the value itself. **formal** refuses each use that could lose a change.
 
+## What unknown code can change
+
+- A call of unknown code that receives `&mut v` answers its own answer and the new value of `v`.
+- Its answer can also keep a reference to `v`. When the code uses `v` again, Rust itself proves that nothing holds the reference any
+  more. When the answer is used in between, that use can change `v` first. Then `v` is loose (`loose.rs`): it gets an unknown value again
+  before each later statement that reads it, before the condition of a loop, and before each `return`.
+- A use that hides in the same statement as the call has no place for the new value. The whole statement becomes the gap.
+- A function with `unsafe` code or a raw pointer gets no loose variables. **formal** refuses it.
+- An answer of unknown code can be a `&mut` itself. **formal** follows a write through it (`hidden.rs`) only when every value of that
+  variable comes from unknown code. When it can also be a second name for a variable of the function, the use is a gap that changes both.
+- An unknown macro can hold a `break`, a `continue` or a `return` for the code around it. Its answer says which one ran.
+- A value that the function only compares with whole numbers holds no reference.
+
 ## What can go wrong
 
 These faults gave a wrong model while we wrote the engine. Look for them in each change:
@@ -74,7 +88,8 @@ These faults gave a wrong model while we wrote the engine. Look for them in each
   call of the library runs that code, also inside `contains`, `dedup` or `to_vec`.
 - A name means something else here. A module, a macro or an import can hide a name of the library.
 - A trait with a bound that **formal** does not know can have a method with the name of a library one.
-- A write happens where the engine does not look. Closures, macros, holders of a reference and patterns all write.
+- A write happens where the engine does not look. Closures, macros, holders of a reference and patterns all write. So does a second name
+  for the same place, such as `w` after `let w = q`.
 - An operation can panic. Arithmetic on an unknown number is one example.
 
 ## The tests
@@ -108,14 +123,13 @@ of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219)
 
 **formal** refuses the function, or holds the part as unknown:
 
-- Inline assembly, procedural macros, and a macro that the files at hand do not define. Outside a loop, such a macro is a gap that can
-  return from the function and can change each name it receives. The model assumes that it changes no name that it does not receive, and
+- Inline assembly, procedural macros, and a macro that the files at hand do not define. Such a macro is a gap that can return from the
+  function, end the loop around it, and change each name it receives. The model assumes that it changes no name that it does not receive, and
   that a name it declares again keeps its type.
 - Threads, `spawn`, `select!`, and a future that nothing awaits. Write a state machine for these: `docs/machines.md`.
 - The content of a `Cell`, a `RefCell` or a lock.
-- A function where a value with a `drop` of its own goes away, when the value can reach another one and the function
-  lends a value mutably.
-- A reference that unknown code can keep, or an iterator that an unknown call moves.
+- A function where a value with a `drop` of its own goes away, when its type holds a pointer or the function has `unsafe` code.
+- An iterator that an unknown call moves.
 - A trait of the code on a type of the library, when the library has a method of the same name.
 - A type that the text alone does not settle.
 

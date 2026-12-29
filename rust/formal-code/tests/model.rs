@@ -6253,8 +6253,61 @@ fn a_length_in_a_type_hides_no_reference_from_its_drop() {
     assert!(!model.contains("with the code at"), "{model}");
     let source =
         format!("{types}fn f(n: u8) -> u8 {{ let mut k = n; {{ let w = W::<3, _>(&mut k); }} k }}");
-    if let Ok(model) = open(&source, "f") {
-        assert!(!model.contains("W_drop"), "{model}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("← (W_drop' outside')"), "{model}");
+    assert!(renewed(&model, "k") > 0, "{model}");
+}
+
+#[test]
+fn a_drop_can_change_each_value_that_the_function_lends() {
+    let types = "struct G<'a> { v: &'a mut Vec<u8>, n: u8 }\nimpl<'a> G<'a> { fn new(v: &'a mut Vec<u8>) -> Self { G { v, n: 0 } } }\nimpl Drop for G<'_> { fn drop(&mut self) { if self.n > 3 { panic!(); } self.v.push(9); } }\nstruct A<T> { errors: Option<Vec<T>> }\nimpl<T> Drop for A<T> { fn drop(&mut self) { if self.errors.is_some() { panic!(); } } }\nfn acc<T>() -> A<T> { A { errors: Some(vec![]) } }\n";
+    for (function, name, drop) in [
+        (
+            "fn f(v: &mut Vec<u8>) -> usize { { let g = G { v, n: 0 }; } v.len() }",
+            "v",
+            "G",
+        ),
+        (
+            "fn f(n: u8) -> usize { let mut v = vec![n]; { let g = G::new(&mut v); } let k = v.len(); v.push(1); k }",
+            "v",
+            "G",
+        ),
+        (
+            "fn f(n: u8) -> usize { let mut v = vec![n]; for i in 0..n { let g = G::new(&mut v); } v.len() }",
+            "v",
+            "G",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>, n: u8) -> usize { let g = G::new(v); if n > 3 { return 1; } 2 }",
+            "v",
+            "G",
+        ),
+        (
+            "fn f(g: G, n: u8) -> u8 { let mut t = n; other::go(&mut t); t }",
+            "t",
+            "G",
+        ),
+        (
+            "fn f(s: &[u8]) -> u8 { let mut t = 0u8; let a = acc::<u8>(); for k in s { t = *k / 2; other::go(&mut t); } t }",
+            "t",
+            "A",
+        ),
+    ] {
+        let source = format!("{types}{function}");
+        assert!(strict(&source).is_err(), "{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(renewed(&model, name) > 0, "{source}\n{model}");
+        let step = format!("← ({drop}_drop' outside')");
+        assert!(model.contains(&step), "{source}\n{model}");
+    }
+    for function in [
+        "fn f(n: u8) -> usize { let mut v = vec![n]; let g = G::new(&mut v); 3 }",
+        "fn f(n: u8) -> usize { let g = other::wrap(G::new(&mut vec![n])); 3 }",
+        "fn f(n: u8) -> usize { let a = mine!(acc::<u8>()); 3 }",
+    ] {
+        let source = format!("{types}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("_drop' outside')"), "{source}\n{model}");
     }
 }
 

@@ -367,6 +367,7 @@ impl<'t> Translator<'_, 't> {
         let Some(changed) = self.changed_by(node, function, is_macro && !wanted) else {
             return Ok(None);
         };
+        self.hides_drop(node, wanted);
         let standard = self.standard_call(node);
         let can_write = !changed.is_empty() && standard.is_none();
         let loose = self.loose_after(node, &changed);

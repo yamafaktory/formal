@@ -128,8 +128,91 @@ impl<'t> Lends<'_, 't> {
         true
     }
 
+    /// The name that `node` reads a part of.
+    fn root(&self, mut node: Node<'t>) -> Option<&'t str> {
+        loop {
+            match node.kind() {
+                "identifier" | SELF => return Some(self.syntax.text(node)),
+                "field_expression"
+                | "index_expression"
+                | "unary_expression"
+                | "parenthesized_expression"
+                | "try_expression"
+                | "reference_expression" => {
+                    node = Syntax::children(node)
+                        .into_iter()
+                        .find(|child| child.kind() != "mutable_specifier")?;
+                }
+                "call_expression" => {
+                    let called = node.child_by_field_name("function")?;
+                    if called.kind() != "field_expression" {
+                        return None;
+                    }
+                    node = called;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Adds the names that `node` itself lends, or answers `false` when one of them has no name.
+    fn lent_by(&self, node: Node<'t>, names: &mut Vec<&'t str>) -> bool {
+        match node.kind() {
+            "macro_invocation" => {
+                let mut waiting = vec![node];
+                while let Some(node) = waiting.pop() {
+                    if matches!(node.kind(), "identifier" | SELF) {
+                        names.push(self.syntax.text(node));
+                    }
+                    waiting.extend(Syntax::children(node));
+                }
+                !self.syntax.text(node).contains('{')
+            }
+            "mutable_specifier" => {
+                let around = node.parent();
+                let borrow = around.filter(|around| around.kind() == "reference_expression");
+                let Some(value) = borrow.and_then(|around| around.child_by_field_name("value"))
+                else {
+                    return false;
+                };
+                let root = self.root(value);
+                names.extend(root);
+                root.is_some()
+            }
+            "field_identifier" => {
+                let root = node.parent().and_then(|around| self.root(around));
+                names.extend(root);
+                root.is_some()
+            }
+            SELF => {
+                names.push(SELF);
+                true
+            }
+            "identifier" => {
+                names.push(self.syntax.text(node));
+                !self.syntax.text(node).ends_with("_mut")
+            }
+            _ => false,
+        }
+    }
+
+    /// The names of all the values that `node` lends, when each of them has one.
+    fn lending(&self, node: Node<'t>, names: &mut Vec<&'t str>) -> bool {
+        (!self.lends(node) || self.lent_by(node, names))
+            && Syntax::children(node)
+                .into_iter()
+                .all(|child| self.lending(child, names))
+    }
+
     fn found(&self, node: Node<'t>) -> bool {
-        let here = match node.kind() {
+        self.lends(node)
+            || Syntax::children(node)
+                .into_iter()
+                .any(|child| self.found(child))
+    }
+
+    fn lends(&self, node: Node<'t>) -> bool {
+        match node.kind() {
             "mutable_specifier" => !declares_name(node),
             "macro_invocation" => {
                 let text = self.syntax.text(node);
@@ -144,10 +227,7 @@ impl<'t> Lends<'_, 't> {
             "identifier" | "field_identifier" if self.syntax.text(node).ends_with("_mut") => true,
             "identifier" | SELF => self.uses(node),
             _ => false,
-        };
-        here || Syntax::children(node)
-            .into_iter()
-            .any(|child| self.found(child))
+        }
     }
 }
 
@@ -172,16 +252,27 @@ impl<'t> Translator<'_, 't> {
     /// Whether nothing in the function around `node` can hold a `&mut` to a value that the function
     /// reads later. Only such a holder can change that value when it goes away.
     pub(super) fn lends_nothing(&self, node: Node<'t>) -> bool {
+        self.lends_of(node)
+            .is_some_and(|(lends, body)| !lends.found(body))
+    }
+
+    /// The names of the values that the function around `node` lends as a `&mut`, with those that
+    /// are a `&mut` of the caller. There is no answer when one of the values has no name.
+    pub(super) fn lent_by_name(&self, node: Node<'t>) -> Option<(Vec<&'t str>, bool)> {
+        let (lends, body) = self.lends_of(node)?;
+        let mut names = Vec::new();
+        let whole = lends.lending(body, &mut names);
+        names.sort_unstable();
+        names.dedup();
+        let caller = names.iter().any(|name| lends.lent.contains(name));
+        whole.then_some((names, caller))
+    }
+
+    fn lends_of(&self, node: Node<'t>) -> Option<(Lends<'_, 't>, Node<'t>)> {
         let mut around = std::iter::successors(Some(node), Node::parent);
-        let Some(function) = around.find(|node| node.kind() == "function_item") else {
-            return false;
-        };
-        let (Some(list), Some(body)) = (
-            function.child_by_field_name("parameters"),
-            function.child_by_field_name("body"),
-        ) else {
-            return false;
-        };
+        let function = around.find(|node| node.kind() == "function_item")?;
+        let list = function.child_by_field_name("parameters")?;
+        let body = function.child_by_field_name("body")?;
         let mut lends = Lends {
             syntax: self.syntax,
             changed: HashSet::new(),
@@ -189,6 +280,6 @@ impl<'t> Translator<'_, 't> {
         };
         lends.names(list);
         lends.names(body);
-        !lends.found(body)
+        Some((lends, body))
     }
 }

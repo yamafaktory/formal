@@ -111,6 +111,38 @@ impl<'t> Translator<'_, 't> {
         loose.collect()
     }
 
+    /// Remembers that a value which `node` makes can change each of `names` until it goes away.
+    /// Answers `false` when formal cannot find each use of one of them.
+    pub(super) fn loosen_all(&self, node: Node<'t>, function: usize, names: &[&'t str]) -> bool {
+        let above = std::iter::successors(node.parent(), Node::parent);
+        let around: Vec<Node<'t>> = above
+            .take_while(|above| above.kind() != "function_item")
+            .collect();
+        let inner =
+            |above: &Node<'t>| ["closure_expression", "async_block"].contains(&above.kind());
+        let outer = around.last().map_or(node, |last| *last).parent();
+        let Some(outer) = outer.filter(|_| !around.iter().any(inner)) else {
+            return false;
+        };
+        if self.names_pointer(self.syntax.text(outer), &mut Vec::new())
+            || names.iter().any(|name| self.bindings(outer, name) > 1)
+        {
+            return false;
+        }
+        let looped = around.iter().rfind(|above| LOOPS.contains(&above.kind()));
+        let from = looped.map_or(node.start_byte(), Node::start_byte);
+        let loose = names.iter().map(|name| Loose {
+            function,
+            name: (*name).to_string(),
+            from,
+            call: (node.start_byte(), node.end_byte()),
+        });
+        let loose: Vec<Loose> = loose.collect();
+        self.reach.loose.borrow_mut().extend(loose.iter().cloned());
+        self.reach.needed.borrow_mut().extend(loose);
+        true
+    }
+
     fn bindings(&self, node: Node<'t>, name: &str) -> usize {
         let pattern = node.child_by_field_name("pattern");
         let own = pattern.is_some_and(|held| Writers::names(self.syntax, held).contains(&name));
@@ -237,6 +269,12 @@ impl<'t> Translator<'_, 't> {
         let Some(held) = self.find(name) else {
             return Ok(());
         };
+        if self.is_pointer(name) || self.changeable(node, name).is_err() && !self.is_hidden(name) {
+            return Err(refusal(
+                node,
+                "the code decides itself what happens when a value that can change this one goes away",
+            ));
+        }
         let function = self.open.last().map_or("", String::as_str);
         let whole = format!("{function}::{name}{WITH}each change through a reference to it");
         let ty = held.ty.clone();

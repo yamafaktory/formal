@@ -120,7 +120,10 @@ impl<'t> Translator<'_, 't> {
 
     fn runs_drop(&self, node: Node<'t>, ty: &Type, function: usize) {
         let apart = || !self.is_risky(node) && self.reaches_nothing(ty);
-        if self.reach.open && function != 0 && (apart() || self.lends_nothing(node)) {
+        if self.reach.open
+            && function != 0
+            && (apart() || self.lends_nothing(node) || self.loosens(node, ty, function))
+        {
             let mut endings = self.reach.endings.borrow_mut();
             let kinds = self
                 .dropping
@@ -136,6 +139,57 @@ impl<'t> Translator<'_, 't> {
                 "the code decides itself what happens when this value goes away",
             )
         });
+    }
+
+    /// Remembers the types with a `drop` that an unknown answer of `node` can have. The names in
+    /// `node`, and those in the declarations that they name, tell which ones.
+    pub(super) fn hides_drop(&self, node: Node<'t>, wanted: bool) {
+        let kept = wanted || node.kind() == "let_declaration";
+        if !kept || self.dropping.is_empty() || self.is_handed_back(node) {
+            return;
+        }
+        let mut seen: Vec<&'t str> = Vec::new();
+        let mut waiting = self.words_of(node);
+        while let Some(word) = waiting.pop() {
+            if seen.contains(&word) {
+                continue;
+            }
+            seen.push(word);
+            let kinds = ["record", "choice"].iter();
+            let types = kinds.flat_map(|kind| self.syntax.named(kind, word));
+            waiting.extend(types.flat_map(|own| self.words_of(own)));
+            for function in self.syntax.named("function", word) {
+                let answer = function.child_by_field_name("return_type");
+                let answer = answer.map_or_default(|answer| self.words_of(answer));
+                if answer.contains(&"Self") {
+                    waiting.extend(self.owner(function).map(|own| last(self.syntax.text(own))));
+                }
+                waiting.extend(answer);
+            }
+        }
+        let own = self.dropping.iter().filter(|name| seen.contains(name));
+        let mut endings = self.reach.endings.borrow_mut();
+        endings.extend(own.map(|name| (self.frame.function, (*name).to_string())));
+    }
+
+    fn words_of(&self, node: Node<'t>) -> Vec<&'t str> {
+        let text = self.syntax.text(node);
+        let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        words.filter(|word| !word.is_empty()).collect()
+    }
+
+    /// Whether the model can follow what the `drop` of the value that `node` makes changes. Each
+    /// value that the function lends gets an unknown one before each later use.
+    fn loosens(&self, node: Node<'t>, ty: &Type, function: usize) -> bool {
+        let mut held = Vec::new();
+        self.own_types(ty, &mut held);
+        let points = |name: &String| self.names_pointer(last(name), &mut Vec::new());
+        if self.is_risky(node) || held.iter().any(points) {
+            return false;
+        }
+        let names = self.lent_by_name(node);
+        let names = names.filter(|(_, caller)| !caller || self.calling.len() == 1);
+        names.is_some_and(|(names, _)| self.loosen_all(node, function, &names))
     }
 
     /// Runs the `drop` of each type that the function lets go, as code that nothing is known about.
