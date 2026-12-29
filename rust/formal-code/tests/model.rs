@@ -6092,3 +6092,31 @@ fn what_comes_from_a_value_of_another_crate_changes_no_value_of_the_code() {
         }
     }
 }
+
+#[test]
+fn a_default_of_an_unknown_type_is_never_taken_for_a_text() {
+    let own = "#[derive(Clone, Copy)] struct Span { a: usize, b: usize } struct E { d: other::S, u: Option<Span> } impl E { fn new() -> Self { Self { d: other::x(), u: None } } fn with(mut self, u: Span) -> Self { self.u = Some(u); self } }";
+    for (function, held) in [
+        (
+            "fn f(t: &other::T) -> E { let s = t.prev().find(|t| t.x()).map(|t| t.span()).unwrap_or_default(); E::new().with(s) }",
+            "let s : Span := ",
+        ),
+        (
+            "fn f(o: Option<other::T>) -> other::T { o.unwrap_or_default() }",
+            "(other_T_or_default outside' o)",
+        ),
+        (
+            "fn f(o: Option<Vec<other::T>>) -> usize { o.unwrap_or_default().len() }",
+            "(Lang.orEmpty o)",
+        ),
+        (
+            "fn f(t: &other::T, o: Option<u8>) -> u8 { t.go(); o.unwrap_or_default() }",
+            "(Lang.orZero o)",
+        ),
+    ] {
+        let source = format!("{own} {function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+}

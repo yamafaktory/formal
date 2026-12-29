@@ -50,6 +50,15 @@ impl<'t> Translator<'_, 't> {
         Ok(ty)
     }
 
+    /// Whether nothing here tells what a value of `ty` holds.
+    fn is_unknown(&self, ty: &Type) -> bool {
+        match self.types.head(ty) {
+            Type::Outside(_) => true,
+            Type::Open(_) => !self.types.is_number(ty),
+            _ => false,
+        }
+    }
+
     pub(super) fn reckoned(
         &mut self,
         node: Node<'t>,
@@ -69,6 +78,21 @@ impl<'t> Translator<'_, 't> {
                     value.text
                 );
                 Ok(Some(self.bind(&text, *item)))
+            }
+            ("unwrap_or_default", [], Type::Option(item) | Type::Result(item, _))
+                if self.reach.open && self.is_unknown(&item) =>
+            {
+                let made = Value {
+                    text: value.text.clone(),
+                    ty: (*item).clone(),
+                };
+                let owner = match self.types.head(&item) {
+                    Type::Outside(_) => self.outer_owner(node, &made)?,
+                    _ => None,
+                };
+                let whole = format!("{} or default", owner.as_deref().unwrap_or("value"));
+                self.asked(node, whole, std::slice::from_ref(value), Some(*item), true)
+                    .map(Some)
             }
             ("unwrap_or_default", [], Type::Option(item))
                 if self.checked()
