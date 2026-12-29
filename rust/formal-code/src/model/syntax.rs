@@ -1,6 +1,9 @@
 //! The forms of a file, as the query of its language names them.
 
-use std::collections::HashMap;
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{
@@ -310,9 +313,19 @@ impl<'t> Syntax<'t> {
 }
 
 fn strange(node: Node<'_>, seen: &[Node<'_>], language: &Language) -> bool {
+    let known: HashSet<usize> = seen.iter().map(Node::id).collect();
+    strange_beside(node, seen, &known, language)
+}
+
+fn strange_beside(
+    node: Node<'_>,
+    seen: &[Node<'_>],
+    known: &HashSet<usize>,
+    language: &Language,
+) -> bool {
     let mut cursor = node.walk();
     node.children(&mut cursor).any(|child| {
-        if child.is_extra() || seen.contains(&child) {
+        if child.is_extra() || known.contains(&child.id()) {
             return false;
         }
         if !child.is_named() {
@@ -321,6 +334,6 @@ fn strange(node: Node<'_>, seen: &[Node<'_>], language: &Language) -> bool {
         let holds = |held: &Node<'_>| {
             child.start_byte() <= held.start_byte() && held.end_byte() <= child.end_byte()
         };
-        !seen.iter().any(holds) || strange(child, seen, language)
+        !seen.iter().any(holds) || strange_beside(child, seen, known, language)
     })
 }

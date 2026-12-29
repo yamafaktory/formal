@@ -14,6 +14,7 @@ mod build;
 mod circles;
 mod closures;
 mod collected;
+mod edits;
 mod erased;
 mod faults;
 mod functions;

@@ -218,6 +218,10 @@ fn word(text: &str) -> usize {
         .unwrap_or(text.len())
 }
 
+pub(super) fn newlines(text: &str) -> usize {
+    text.bytes().filter(|byte| *byte == b'\n').count()
+}
+
 fn tokens(text: &str) -> Option<Vec<Token>> {
     Lexer { rest: text }.all(None)
 }

@@ -9,8 +9,11 @@ use super::{
     Part,
     Refusal,
     build::Build,
-    erased::{
+    edits::{
         Near,
+        Rewritten,
+    },
+    erased::{
         conditioned,
         erased,
         usable,
@@ -51,7 +54,7 @@ fn rewritten<'b>(
     whole: &str,
     (known, rows, round): (&[(&str, &str)], &[usize], usize),
     build: &dyn Fn(usize) -> Build<'b>,
-) -> Option<(String, Near)> {
+) -> Option<Rewritten> {
     let own = match language.modules {
         Some(_) if round < ROUNDS => macros::macros(tree, whole),
         _ => Vec::new(),
@@ -140,11 +143,9 @@ impl<'p> Prepared<'p> {
         Ok(prepared)
     }
 
-    fn put(&mut self, text: String) -> Result<(), Refusal> {
+    fn parsed(&mut self, before: Option<&Tree>) -> Result<Tree, Refusal> {
         let failed = || refuse(format!("formal could not parse {}", self.parts[0].file));
-        self.tree = self.parser.parse(&text, None).ok_or_else(failed)?;
-        self.whole = text;
-        Ok(())
+        self.parser.parse(&self.whole, before).ok_or_else(failed)
     }
 
     fn rewrite(&mut self) -> Result<(), Refusal> {
@@ -160,21 +161,33 @@ impl<'p> Prepared<'p> {
                 known,
                 &build(self.parts, &self.rows),
             );
-            let Some((text, changed)) = found else {
+            let Some(Rewritten {
+                text,
+                near: changed,
+                edits,
+            }) = found
+            else {
                 if near.take().is_none() {
                     return Ok(());
                 }
+                self.tree = self.parsed(None)?;
                 continue;
             };
             near = Some(changed);
             self.round += 1;
-            self.put(text)?;
+            self.whole = text;
+            let mut tree = self.tree.clone();
+            for edit in &edits {
+                tree.edit(edit);
+            }
+            self.tree = self.parsed(Some(&tree))?;
         }
     }
 
     pub(super) fn open(&mut self) -> Result<(), Refusal> {
         if let Some(text) = trusted(&self.tree, &self.whole) {
-            self.put(text)?;
+            self.whole = text;
+            self.tree = self.parsed(None)?;
             self.rewrite()?;
         }
         Ok(())

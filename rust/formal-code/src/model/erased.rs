@@ -14,6 +14,12 @@ use super::{
         Kept,
         subject,
     },
+    edits::{
+        Call,
+        Near,
+        Rewritten,
+        applied,
+    },
     language::Language,
     macros::Expander,
     waiting::{
@@ -46,28 +52,6 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
         .collect()
 }
 
-pub(super) struct Near(Vec<(usize, usize)>);
-
-impl Near {
-    fn of(mut changed: Vec<(usize, usize)>) -> Self {
-        changed.sort_unstable();
-        let mut ranges: Vec<(usize, usize)> = Vec::new();
-        for (start, end) in changed {
-            match ranges.last_mut() {
-                Some((_, last)) if start <= *last => *last = end.max(*last),
-                _ => ranges.push((start, end)),
-            }
-        }
-        Self(ranges)
-    }
-
-    fn holds(&self, node: Node<'_>) -> bool {
-        let (start, end) = (node.start_byte(), node.end_byte());
-        let at = self.0.partition_point(|(_, last)| *last < start);
-        self.0.get(at).is_some_and(|(first, _)| *first <= end)
-    }
-}
-
 fn is_near(near: Option<&Near>, node: Node<'_>) -> bool {
     near.is_none_or(|near| near.holds(node))
 }
@@ -79,7 +63,7 @@ pub(super) fn erased<'b>(
     macros: &[(&str, &str)],
     build: &dyn Fn(usize) -> Build<'b>,
     expander: &Expander<'_>,
-) -> Option<(String, Near)> {
+) -> Option<Rewritten> {
     let mut found = Vec::new();
     gather(tree.root_node(), near, language, source, &mut found);
     if language.modules.is_some() {
@@ -96,60 +80,7 @@ pub(super) fn erased<'b>(
     if found.is_empty() && calls.is_empty() {
         return None;
     }
-    let mut bytes = source.as_bytes().to_vec();
-    for (start, end) in &found {
-        for byte in &mut bytes[*start..*end] {
-            if *byte != b'\n' {
-                *byte = b' ';
-            }
-        }
-    }
-    found.sort_unstable();
-    let mut blanks = found.into_iter().peekable();
-    let mut changed = Vec::new();
-    let mut text = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    for call in calls {
-        while let Some((start, end)) = blanks.next_if(|(start, _)| *start < call.start) {
-            changed.push((
-                text.len() + start - at.min(start),
-                text.len() + end - at.min(end),
-            ));
-        }
-        while blanks.next_if(|(start, _)| *start < call.end).is_some() {}
-        text.extend(&bytes[at..call.start]);
-        let start = text.len();
-        text.extend(call.text.as_bytes());
-        changed.push((start, text.len() + call.whole - call.end));
-        at = call.end;
-    }
-    changed.extend(blanks.map(|(start, end)| {
-        (
-            text.len() + start - at.min(start),
-            text.len() + end - at.min(end),
-        )
-    }));
-    text.extend(&bytes[at..]);
-    Some((String::from_utf8(text).ok()?, Near::of(changed)))
-}
-
-struct Call {
-    start: usize,
-    end: usize,
-    whole: usize,
-    text: String,
-}
-
-impl Call {
-    fn of(start: usize, end: usize, text: String) -> Self {
-        let whole = end;
-        Self {
-            start,
-            end,
-            whole,
-            text,
-        }
-    }
+    Some(applied(source, found, calls))
 }
 
 const CHOICE: &str = "match";
