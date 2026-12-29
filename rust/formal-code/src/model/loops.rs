@@ -24,7 +24,7 @@ pub(super) const FOREVER: &str = "Lang.Forever.forever";
 impl<'t> Translator<'_, 't> {
     pub(super) fn forever(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Value>> {
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
-        let slot = self.loop_slot(node, form, body)?;
+        let slot = self.loop_slot(form, body);
         self.enter(node, form, body)?;
         if let (Some(slot), Some(last)) = (&slot, self.frame.slots.last_mut()) {
             *last = Slot::Loop(slot.clone());

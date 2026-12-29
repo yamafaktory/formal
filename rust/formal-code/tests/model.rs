@@ -4740,3 +4740,26 @@ fn a_mutable_slice_that_moves_forward_is_a_place_in_the_first_one() {
         }
     }
 }
+
+#[test]
+fn a_loop_can_give_a_value_of_each_type() {
+    let types = "#[derive(PartialEq)]\npub enum S { Ok, End }\npub struct K { s: S }\n";
+    for (source, start) in [
+        (
+            "fn f(n: u8) -> u8 { let r = loop { if n > 3 { break S::Ok; } break S::End; }; match r { S::Ok => 1, _ => 0 } }",
+            " := (default : S)",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let r = loop { if n > 3 { break Err(S::Ok); } break Ok(K { s: S::End }); }; match r { Ok(_) => 1, Err(_) => 0 } }",
+            " := (default : ",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let r = loop { if n > 3 { break n; } break 7; }; r }",
+            " : Int := (0 : Int)",
+        ),
+    ] {
+        let source = format!("{types}{source}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(start), "{model}");
+    }
+}

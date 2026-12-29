@@ -677,13 +677,14 @@ impl<'t> Translator<'_, 't> {
     fn rendered(&self, line: &str, node: Node<'t>) -> Outcome<String> {
         let mut text = String::new();
         let mut rest = line;
-        while let Some(at) = rest.find(['⟦', '⟪', '⧼', '⧚']) {
+        while let Some(at) = rest.find(['⟦', '⟪', '⧼', '⧚', '⧘']) {
             text += &rest[..at];
             let width = rest[at..].starts_with('⟦');
             let blank = rest[at..].starts_with('⧼');
             let turned = rest[at..].starts_with('⧚');
+            let start = rest[at..].starts_with('⧘');
             let inner = &rest[at + '⟦'.len_utf8()..];
-            let end = inner.find(['⟧', '⟫', '⧽', '⧛']).unwrap_or(inner.len());
+            let end = inner.find(['⟧', '⟫', '⧽', '⧛', '⧙']).unwrap_or(inner.len());
             let ty = inner[..end]
                 .parse::<usize>()
                 .ok()
@@ -691,6 +692,7 @@ impl<'t> Translator<'_, 't> {
                 .ok_or_else(|| refusal(node, "formal cannot tell the type of each value"))?;
             text += &match &ty {
                 ty if turned => Self::turner(ty).ok_or_else(|| refusal(node, NO_TURN))?,
+                ty if start => self.blank_text(ty).unwrap_or("default".to_string()),
                 ty if blank => self
                     .blank_text(ty)
                     .ok_or_else(|| refusal(node, NO_DEFAULT))?,

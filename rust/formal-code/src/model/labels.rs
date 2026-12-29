@@ -41,25 +41,21 @@ impl<'t> Translator<'_, 't> {
             .any(|child| self.gives(child, label, own && !inner))
     }
 
-    pub(super) fn slot(&mut self, node: Node<'t>) -> Outcome<Value> {
+    /// The name that holds what a loop or a block gives. Each way out writes it first, so nothing
+    /// reads the value that it starts with.
+    pub(super) fn slot(&mut self) -> Value {
         let text = self.fresh();
         let ty = self.types.open();
-        let blank = self.blank(node, &ty)?;
+        self.marked.push(ty.clone());
+        let start = format!("⧘{}⧙", self.marked.len() - 1);
         let shown = self.lean_type(&ty);
-        self.line(format!("let mut {text} : {shown} := {}", blank.text));
-        Ok(Value { text, ty })
+        self.line(format!("let mut {text} : {shown} := ({start} : {shown})"));
+        Value { text, ty }
     }
 
-    pub(super) fn loop_slot(
-        &mut self,
-        node: Node<'t>,
-        form: &Form<'t>,
-        body: Node<'t>,
-    ) -> Outcome<Option<Value>> {
+    pub(super) fn loop_slot(&mut self, form: &Form<'t>, body: Node<'t>) -> Option<Value> {
         let label = form.part("label").map(|label| self.label(label));
-        self.gives(body, label, true)
-            .then(|| self.slot(node))
-            .transpose()
+        self.gives(body, label, true).then(|| self.slot())
     }
 
     pub(super) fn once(
@@ -70,7 +66,7 @@ impl<'t> Translator<'_, 't> {
     ) -> Outcome<Option<Value>> {
         let label = form.part("label").map(|label| self.label(label));
         let given = wanted || self.gives(node, label, false);
-        let slot = given.then(|| self.slot(node)).transpose()?;
+        let slot = given.then(|| self.slot());
         self.enter(node, form, node)?;
         let held = slot.clone().unwrap_or_else(unit);
         if let Some(last) = self.frame.slots.last_mut() {
