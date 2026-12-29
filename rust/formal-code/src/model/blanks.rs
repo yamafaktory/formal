@@ -439,7 +439,7 @@ impl<'t> Translator<'_, 't> {
         function: Node<'t>,
         declares: bool,
     ) -> Option<Vec<&'t str>> {
-        let holders = Writers::of(self.syntax, function);
+        let holders = Writers::of(self.syntax, function, &self.plain.borrow());
         let mut changed = holders.changed(self.syntax, node, &self.frame.lent)?;
         changed.extend(self.referring(node, function));
         if declares {

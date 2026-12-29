@@ -4863,6 +4863,8 @@ fn a_parameter_that_only_reads_keeps_no_way_to_write() {
         "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> String { let name = gen.name(cmd.get().unwrap()); cmd.go(); name }",
         "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> String { let k: &str = cmd.get(); let name = gen.name(k); cmd.go(); name }",
         "fn f(cmd: &mut other::C) -> usize { let k = long(cmd.get()); cmd.go(); k }",
+        "fn f<G: Gen>(gen: G, cmd: &mut other::C) -> other::F { let name = gen.name(cmd.get()); let q = other::path(name); let r = other::go(&q); cmd.go(); r }",
+        "fn f(cmd: &mut other::C) -> other::F { let k = long(cmd.get()); let q = other::path(k); let r = other::go(&q); cmd.go(); r }",
     ] {
         let source = format!("{own}{source}");
         let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));

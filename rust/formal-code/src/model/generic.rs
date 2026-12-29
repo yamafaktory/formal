@@ -9,6 +9,7 @@ use super::{
     lent::Done,
     modules::Module,
     passed::is_function,
+    shared::is_plain_type,
     syntax::{
         Form,
         Syntax,
@@ -340,6 +341,10 @@ impl<'t> Translator<'_, 't> {
         values: &[Value],
         functions: Vec<(&'t str, Type)>,
     ) -> Outcome<Rc<Done>> {
+        let answer = function.child_by_field_name("return_type");
+        if answer.is_none_or(|answer| is_plain_type(self.syntax.text(answer))) {
+            self.plain.borrow_mut().insert(node.id());
+        }
         let extra = self.captured_by(&functions);
         let given = self.given_types(node, function)?;
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));

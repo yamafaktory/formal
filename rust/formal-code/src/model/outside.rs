@@ -213,6 +213,9 @@ impl<'t> Translator<'_, 't> {
         let last = bare.rsplit("::").next().unwrap_or(bare).trim();
         let own = !self.syntax.named("unlike", last).is_empty()
             || bare == whole && !self.syntax.named("function", text).is_empty();
+        if self.answers_plainly(&whole, text) {
+            self.plain.borrow_mut().insert(node.id());
+        }
         Ok(Some(Called {
             gives: self.promised_by(&whole, text),
             stops: own || !QUIET.contains(&text) && !FLOATS.contains(&whole.as_str()),
@@ -461,7 +464,7 @@ impl<'t> Translator<'_, 't> {
             };
             function = outer;
         }
-        Writers::of(self.syntax, function).carries(self.syntax, node)
+        Writers::of(self.syntax, function, &self.plain.borrow()).carries(self.syntax, node)
     }
 
     pub(super) fn outside_value(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
@@ -611,7 +614,11 @@ impl<'t> Translator<'_, 't> {
         let mut around = std::iter::successors(Some(node), Node::parent);
         let function = around.find(|node| node.kind() == "function_item");
         let changed = function.and_then(|function| {
-            Writers::of(self.syntax, function).changed(self.syntax, node, &self.frame.lent)
+            Writers::of(self.syntax, function, &self.plain.borrow()).changed(
+                self.syntax,
+                node,
+                &self.frame.lent,
+            )
         });
         let referring = function.is_some_and(|held| !self.referring(node, held).is_empty());
         if referring || changed.is_none_or(|changed| !changed.is_empty()) {

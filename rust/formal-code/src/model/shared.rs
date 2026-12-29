@@ -167,11 +167,12 @@ pub(super) fn is_plain_type(text: &str) -> bool {
     !text.contains('*') && words.all(|word| PLAIN.contains(&word) || word == "usize")
 }
 
-pub(super) struct Writers<'t>(HashSet<&'t str>);
+/// The names that can write, and the calls whose answer cannot.
+pub(super) struct Writers<'t>(HashSet<&'t str>, HashSet<usize>);
 
 impl<'t> Writers<'t> {
-    pub(super) fn of(syntax: &Syntax<'t>, function: Node<'t>) -> Self {
-        let mut held = Self(HashSet::new());
+    pub(super) fn of(syntax: &Syntax<'t>, function: Node<'t>, plain: &HashSet<usize>) -> Self {
+        let mut held = Self(HashSet::new(), plain.clone());
         loop {
             let known = held.0.len();
             held.gather(syntax, function);
@@ -305,9 +306,9 @@ impl<'t> Writers<'t> {
             };
             function = outer;
         }
-        let mut names = Self(HashSet::new());
+        let mut names = Self(HashSet::new(), HashSet::new());
         names.bound(syntax, function);
-        let mut inner = Self(HashSet::new());
+        let mut inner = Self(HashSet::new(), HashSet::new());
         inner.bound(syntax, node);
         let mut words = HashSet::new();
         mentioned(syntax, node, &mut words);
@@ -316,7 +317,7 @@ impl<'t> Writers<'t> {
     }
 
     pub(super) fn names(syntax: &Syntax<'t>, pattern: Node<'t>) -> Vec<&'t str> {
-        let mut held = Self(HashSet::new());
+        let mut held = Self(HashSet::new(), HashSet::new());
         held.name(syntax, pattern);
         let mut names: Vec<&str> = held.0.into_iter().collect();
         names
@@ -359,7 +360,7 @@ impl<'t> Writers<'t> {
         let name = syntax.text(held);
         let binds = |node: Option<Node<'t>>| {
             node.is_some_and(|node| {
-                let mut names = Self(HashSet::new());
+                let mut names = Self(HashSet::new(), HashSet::new());
                 names.name(syntax, node);
                 names.0.contains(name)
             })
@@ -378,7 +379,7 @@ impl<'t> Writers<'t> {
                     let body = part("consequence").or_else(|| part("body"));
                     let condition = part("condition").filter(|_| body == Some(below));
                     condition.is_some_and(|condition| {
-                        let mut names = Self(HashSet::new());
+                        let mut names = Self(HashSet::new(), HashSet::new());
                         names.bound(syntax, condition);
                         names.0.contains(name)
                     })
@@ -439,7 +440,7 @@ impl<'t> Writers<'t> {
     }
 
     pub(super) fn only_read(syntax: &Syntax<'t>, pattern: Node<'t>, function: Node<'t>) -> bool {
-        let mut held = Self(HashSet::new());
+        let mut held = Self(HashSet::new(), HashSet::new());
         held.name(syntax, pattern);
         !held.writes_in(syntax, function)
     }
@@ -474,6 +475,7 @@ impl<'t> Writers<'t> {
                     && value.kind() != "identifier"
                     && self.carries(syntax, value)
             }),
+            "call_expression" if self.1.contains(&node.id()) => false,
             "call_expression" => {
                 let function = node.child_by_field_name("function");
                 let name = function.and_then(|name| name.child_by_field_name("field"));
@@ -524,7 +526,7 @@ fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>
         .children(&mut cursor)
         .any(|child| child.kind() == "mutable_specifier");
     if marked && node.kind() != "reference_expression" && node.kind() != "reference_type" {
-        let mut names = Writers(HashSet::new());
+        let mut names = Writers(HashSet::new(), HashSet::new());
         names.name(syntax, node.child_by_field_name("pattern").unwrap_or(node));
         found.extend(names.0);
     }

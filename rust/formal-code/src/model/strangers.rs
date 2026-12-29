@@ -8,6 +8,7 @@ use super::{
     lean::typed,
     modules::ORDERS,
     outside::WITH,
+    shared::is_plain_type,
     translate::Translator,
     types::{
         Type,
@@ -239,6 +240,15 @@ impl<'t> Translator<'_, 't> {
         parts
             .map(|part| part.split_once(':').map_or("", |(_, ty)| ty.trim()))
             .collect()
+    }
+
+    /// Whether the trait of `owner` writes an answer for `name` that cannot change another value.
+    pub(super) fn answers_plainly(&self, owner: &str, name: &str) -> bool {
+        let signature = self.signature_in(owner, name);
+        signature.is_some_and(|signature| {
+            let (_, gives) = signature.split_once("->").unwrap_or_default();
+            is_plain_type(gives.split("where").next().unwrap_or(gives))
+        })
     }
 
     pub(super) fn promised_by(&self, owner: &str, name: &str) -> Option<Type> {
