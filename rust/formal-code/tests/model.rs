@@ -4097,7 +4097,7 @@ fn a_call_of_another_function_with_the_same_name_is_not_a_call_of_the_function_i
         }
     }
     for source in [
-        "fn f(v: &mut Vec<u8>, n: u8) -> &mut u8 { if n > 3 { let k = f(v, 2); *k = 1; } &mut v[0] }",
+        "fn f(v: &mut Vec<u8>, n: u8) -> &mut u8 { if n > 3 { return &mut v[0]; } let k = f(v, 2); *k = 1; &mut v[0] }",
         "fn f<'a>(v: &'a mut Vec<u8>, n: u8) -> Out<'a> { if n > 3 { let k = f(v, 2); drop(k); } other::go(v) }",
     ] {
         if let Ok(model) = open(source, "f") {
@@ -4199,4 +4199,52 @@ fn a_case_becomes_the_number_that_the_code_gives_it() {
     ] {
         assert!(strict(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn a_gap_can_hold_what_binds_a_name_or_makes_a_value() {
+    let cases = [
+        (
+            "fn f(v: &[u8], s: &mut Option<u8>) -> u8 { for i in v { match s.as_mut() { Some(k) => { *k += other::go!(i); } None => { *s = Some(*i); } } } 1 }",
+            "s := v'1.2",
+        ),
+        (
+            "fn f(v: &[u8], s: &mut Option<u8>) -> u8 { for i in v { if let Some(k) = s.as_mut() { *k = other::go!(i); } } 1 }",
+            "s := v'1.2",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut r = other::open(n); let mut t = 0; loop { match r.next_of(&mut t) { Err(ref e) if e.kind() == ::std::io::ErrorKind::Interrupted => { other::go!(e); } _ => return t, } } }",
+            "gap: loop {",
+        ),
+    ];
+    for (source, held) in cases {
+        assert!(strict(source).is_err(), "{source}");
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{held}\n{model}");
+    }
+    let outer = "fn f(v: &mut Vec<Vec<u8>>) -> u8 { let k = &mut v[0]; for i in 0..3 { k.push(other::go!(i)); } 1 }";
+    if let Ok(model) = open(outer, "f") {
+        panic!("{model}");
+    }
+}
+
+#[test]
+fn a_gap_gives_back_only_what_the_code_reads_after_it() {
+    let read = "fn f(n: u8) -> u8 { let mut r = other::open(n); let mut b = vec![0u8; 3]; let mut t = 0; while n > 3 { match r.read(&mut b) { Ok(0) => break, Ok(k) => t += k, Err(e) => return 0 } } b[0] }";
+    let model = open(read, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("b := v'2.2.1"), "{model}");
+    assert!(
+        !model.contains(" t := ") && !model.contains(" r := "),
+        "{model}"
+    );
+    for kept in [
+        "fn f(n: u8) -> u8 { let mut t = 0u8; while n > 3 { other::go!(t); } t }",
+        "fn f(n: u8) -> u8 { let mut t = 0u8; let mut s = 0u8; for i in 0..n { if t > 3 { s = 1; } if other::on(i) { while t < 9 { other::go!(t); } } } s }",
+        "fn f(n: u8) -> u8 { let mut t = 0u8; let mut s = 0u8; for i in 0..n { if t > 3 { s = 1; } unsafe { asm!(\"x\", inout(\"a\") t); } } s }",
+    ] {
+        let model = open(kept, "f").unwrap_or_else(|why| panic!("{kept}\n{why}"));
+        assert!(model.contains(" t := "), "{model}");
+    }
+    let both = "fn f(n: u8) -> u8 { let mut r = other::open(n); let mut b = vec![0u8; 3]; while n > 3 { other::go!(r, b); } r.put(1); b[0] }";
+    assert!(open(both, "f").is_err());
 }

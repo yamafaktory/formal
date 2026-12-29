@@ -214,8 +214,14 @@ impl<'t> Writers<'t> {
         ) {
             self.0.insert(syntax.text(node));
         }
+        if node.kind() == "scoped_identifier" {
+            return;
+        }
+        let skipped = ["type", "condition"].map(|name| node.child_by_field_name(name));
         for child in children(node) {
-            self.name(syntax, child);
+            if !skipped.contains(&Some(child)) {
+                self.name(syntax, child);
+            }
         }
     }
 
@@ -238,7 +244,11 @@ impl<'t> Writers<'t> {
             let name = syntax.text(held);
             let is_name = matches!(held.kind(), "identifier" | "self");
             let carrier = self.0.contains(name);
-            if !is_name || !(carrier || open.contains(name)) || Self::is_inner(syntax, held, node) {
+            if !is_name
+                || !(carrier || open.contains(name))
+                || Self::is_bound(held, node)
+                || Self::is_inner(syntax, held, node)
+            {
                 continue;
             }
             if can_change(syntax, held, node, carrier) {
@@ -294,6 +304,24 @@ impl<'t> Writers<'t> {
         }
     }
 
+    /// Whether a pattern in `whole` binds the name `held` there.
+    fn is_bound(held: Node<'t>, whole: Node<'t>) -> bool {
+        let mut below = held;
+        while below != whole
+            && let Some(above) = below.parent()
+        {
+            let part = |name: &str| above.child_by_field_name(name) == Some(below);
+            if part("condition") {
+                return false;
+            }
+            if part("pattern") || part("parameters") {
+                return true;
+            }
+            below = above;
+        }
+        false
+    }
+
     /// Whether a name stands for something that `whole` itself binds around it.
     fn is_inner(syntax: &Syntax<'t>, held: Node<'t>, whole: Node<'t>) -> bool {
         let name = syntax.text(held);
@@ -314,6 +342,15 @@ impl<'t> Writers<'t> {
                 "closure_expression" => binds(part("parameters")),
                 "match_arm" => binds(part("pattern")),
                 "for_expression" => part("body") == Some(below) && binds(part("pattern")),
+                "if_expression" | "while_expression" => {
+                    let body = part("consequence").or_else(|| part("body"));
+                    let condition = part("condition").filter(|_| body == Some(below));
+                    condition.is_some_and(|condition| {
+                        let mut names = Self(HashSet::new());
+                        names.bound(syntax, condition);
+                        names.0.contains(name)
+                    })
+                }
                 "block" => children(above)
                     .into_iter()
                     .take_while(|child| child.start_byte() < below.start_byte())

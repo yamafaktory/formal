@@ -179,6 +179,15 @@ fn redeclared<'t>(syntax: &Syntax<'t>, node: Node<'t>, function: Node<'t>) -> Ve
         .collect()
 }
 
+/// Whether the code can read the local `name` after `node`.
+fn is_read_after(syntax: &Syntax<'_>, name: &str, node: Node<'_>, function: Node<'_>) -> bool {
+    let after = &syntax.text(function)[node.end_byte() - function.start_byte()..];
+    let mut words = after.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+    let mut outer = std::iter::successors(node.parent(), Node::parent);
+    words.any(|word| word == name)
+        || outer.any(|held| LOOPS.contains(&held.kind()) || held.kind() == "closure_expression")
+}
+
 /// The code of a macro of `tracing`, where `?name` and `%name` say how to print a value.
 pub(super) fn without_marks(name: &str, text: &str) -> String {
     if !TRACES.contains(&name) {
@@ -320,9 +329,12 @@ impl<'t> Translator<'_, 't> {
             }
             names = Writers::names(self.syntax, pattern);
         }
-        let Some((reads, writes)) = self.used_by(node, &changed) else {
+        let Some((reads, mut writes)) = self.used_by(node, &changed) else {
             return Ok(None);
         };
+        writes.retain(|(name, _)| {
+            self.frame.lent.contains(name) || is_read_after(self.syntax, name, node, function)
+        });
         self.declared_mutable(writes.iter().map(|(name, _)| *name), why)?;
         let answer = if wanted {
             self.cast_answer(node)
