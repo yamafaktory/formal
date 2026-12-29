@@ -225,6 +225,7 @@ impl<'s, 't> Translator<'s, 't> {
             self.heads_for(value, &ty);
         }
         let value = match (form.part("value"), form.part("type")) {
+            (Some(value), _) if form.part("pattern").is_some() => self.split_value(value)?,
             (Some(value), _) => self.pointed_value(value)?,
             (None, Some(ty)) if self.language.setting("missing") == Some("zero") => {
                 let ty = self.ty(ty)?;

@@ -11,7 +11,10 @@ use super::{
         Value,
         refusal,
     },
-    types::Type,
+    types::{
+        Type,
+        projection,
+    },
 };
 
 #[derive(Clone)]
@@ -31,6 +34,18 @@ pub(super) enum Step {
         held: String,
     },
     Held(String),
+    /// The value `at` of a tuple of `count`.
+    Part {
+        at: usize,
+        count: usize,
+    },
+    /// The value `at` of the `count` values that the case `case` of an enum holds.
+    Case {
+        owner: String,
+        case: String,
+        at: usize,
+        count: usize,
+    },
 }
 
 #[derive(Clone)]
@@ -73,6 +88,23 @@ pub(super) fn changed(root: &str, path: &[Step], value: &str) -> String {
             let value = changed(held, rest, value);
             format!("(Lang.putBack {from} {at} {value})")
         }
+        Some((Step::Part { at, count }, rest)) => {
+            let parts = replaced(&from, *at, *count, rest, value);
+            format!("({})", parts.join(", "))
+        }
+        Some((
+            Step::Case {
+                owner,
+                case,
+                at,
+                count,
+            },
+            rest,
+        )) => {
+            let held = format!("({owner}get{case} {from})");
+            let parts = replaced(&held, *at, *count, rest, value);
+            format!("({owner}{case} {})", parts.join(" "))
+        }
         Some((Step::Held(held), rest)) => format!("(some {})", changed(held, rest, value)),
         _ => value.to_string(),
     };
@@ -81,6 +113,18 @@ pub(super) fn changed(root: &str, path: &[Step], value: &str) -> String {
     } else {
         format!("{{ {root} with {} := {value} }}", fields.join("."))
     }
+}
+
+fn replaced(whole: &str, at: usize, count: usize, rest: &[Step], value: &str) -> Vec<String> {
+    let parts = (0..count).map(|part| {
+        let own = projection(whole, part, count);
+        if part == at {
+            format!("({})", changed(&own, rest, value))
+        } else {
+            own
+        }
+    });
+    parts.collect()
 }
 
 impl<'t> Translator<'_, 't> {
@@ -126,6 +170,20 @@ impl<'t> Translator<'_, 't> {
         let mut place = self.place(from)?;
         if self.is_lent_field(&place.value.ty, &name) && Self::is_replaced(node) {
             return Err(self.unknown(node));
+        }
+        if let Type::Tuple(types) = self.types.head(&place.value.ty)
+            && let Some(at) = name.strip_prefix('x').and_then(|at| at.parse().ok())
+            && let Some(ty) = types.get(at)
+        {
+            place.value = Value {
+                text: projection(&place.value.text, at, types.len()),
+                ty: ty.clone(),
+            };
+            place.path.push(Step::Part {
+                at,
+                count: types.len(),
+            });
+            return Ok(place);
         }
         place.value = self.field(node, &place.value, &name)?;
         place.path.push(Step::Field(escaped(&name)));
@@ -180,7 +238,8 @@ impl<'t> Translator<'_, 't> {
                     at_now = format!("(Option.getD {at_now} default)");
                     held.clone_from(&at_now);
                 }
-                Step::Entry { .. } => return Err(self.unknown(node)),
+                Step::Part { at, count } => at_now = projection(&at_now, *at, *count),
+                Step::Entry { .. } | Step::Case { .. } => return Err(self.unknown(node)),
             }
         }
         place.value.text = at_now;

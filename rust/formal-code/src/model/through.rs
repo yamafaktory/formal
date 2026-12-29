@@ -48,6 +48,11 @@ pub(super) struct Reference<'t> {
     line: (usize, String),
 }
 
+pub(super) struct Opened<'t> {
+    pub(super) text: String,
+    name: &'t str,
+}
+
 pub(super) struct Walked<'t> {
     pub(super) places: String,
     pub(super) ty: Type,
@@ -393,6 +398,75 @@ impl<'t> Translator<'_, 't> {
         Ok(place)
     }
 
+    /// The value of `node`, which a pattern can split into parts that the code changes.
+    pub(super) fn split_value(&mut self, node: Node<'t>) -> Outcome<Value> {
+        let plain = self.syntax.plain(node);
+        let name = self.syntax.form(plain).filter(|form| form.kind == "name");
+        let name = name.map(|_| self.syntax.text(plain));
+        let held =
+            name.is_some_and(|name| self.frame.lent.contains(&name) || self.is_pointer(name));
+        if held && self.checked() {
+            let place = self.place(plain)?;
+            self.changeable(node, place.name)?;
+            return self.referred(node, place);
+        }
+        self.pointed_value(node)
+    }
+
+    fn referred(&mut self, node: Node<'t>, mut place: Place<'t>) -> Outcome<Value> {
+        place.value = self.named(&place.value);
+        let value = place.value.clone();
+        self.refer(node, place.clone())?;
+        let Some((option, inner)) = self.held_place(place) else {
+            return Ok(value);
+        };
+        self.refer(node, inner)?;
+        Ok(option)
+    }
+
+    /// A copy of a value that the code changes through a reference. Each part of it writes to the
+    /// copy, and the copy writes to the place of the reference.
+    pub(super) fn split_open(&mut self, whole: &Value) -> Option<Opened<'t>> {
+        let to = self.reference_of(&whole.text)?;
+        let (text, ty) = (self.fresh(), self.lean_type(&whole.ty));
+        self.line(format!("let mut {text} : {ty} := {}", whole.text));
+        let name = to.place.name;
+        self.point(&text, Some(to));
+        Some(Opened { text, name })
+    }
+
+    pub(super) fn split_part(&mut self, whole: &Opened<'t>, step: Step, value: &Value) {
+        let Some(at) = self.frame.lines.len().checked_sub(1) else {
+            return;
+        };
+        let mut place = Place {
+            name: whole.name,
+            path: vec![step],
+            value: value.clone(),
+        };
+        let line = (at, self.frame.lines[at].1.clone());
+        self.frame.references.push(Reference {
+            text: value.text.clone(),
+            root: whole.text.clone(),
+            place: Rc::new(place.clone()),
+            line: line.clone(),
+        });
+        if let Type::Option(item) = self.types.head(&value.ty) {
+            let held = format!("(Option.getD {} default)", value.text);
+            place.path.push(Step::Held(held.clone()));
+            place.value = Value {
+                text: held.clone(),
+                ty: *item,
+            };
+            self.frame.references.push(Reference {
+                text: held,
+                root: whole.text.clone(),
+                place: Rc::new(place),
+                line,
+            });
+        }
+    }
+
     pub(super) fn pointed_value(&mut self, node: Node<'t>) -> Outcome<Value> {
         if !self.checked() {
             return self.value(node);
@@ -410,16 +484,9 @@ impl<'t> Translator<'_, 't> {
             && form.kind == "lent"
             && let Some(inner) = form.part("value")
         {
-            let mut place = self.place(inner)?;
+            let place = self.place(inner)?;
             self.changeable(node, place.name)?;
-            place.value = self.named(&place.value);
-            let value = place.value.clone();
-            self.refer(node, place.clone())?;
-            let Some((option, inner)) = self.held_place(place) else {
-                return Ok(value);
-            };
-            self.refer(node, inner)?;
-            return Ok(option);
+            return self.referred(node, place);
         }
         if self.call_named(plain, &POINTING).is_some()
             && let Some((option, place)) = self.option_place(plain)?

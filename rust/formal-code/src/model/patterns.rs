@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 use super::{
+    places::Step as Inner,
     syntax::{
         Form,
         Syntax,
@@ -44,7 +45,7 @@ impl<'t> Translator<'_, 't> {
                         return Err(self.unknown(item));
                     };
                     if steps.is_empty() {
-                        let value = self.pointed_value(value)?;
+                        let value = self.split_value(value)?;
                         Step::Match(pattern, self.held(value))
                     } else {
                         Step::Let(pattern, value)
@@ -63,7 +64,7 @@ impl<'t> Translator<'_, 't> {
             return Ok(None);
         };
         if let Step::Let(pattern, value) = step {
-            let value = self.pointed_value(*value)?;
+            let value = self.split_value(*value)?;
             *step = Step::Match(*pattern, self.held(value));
         }
         let mut found = Vec::new();
@@ -170,7 +171,7 @@ impl<'t> Translator<'_, 't> {
         }
         let subject = match form.part("value") {
             Some(value) => {
-                let value = self.pointed_value(value)?;
+                let value = self.split_value(value)?;
                 Some(self.held(value))
             }
             None => None,
@@ -410,20 +411,7 @@ impl<'t> Translator<'_, 't> {
             }
             "case" if self.is_constant_of_type(node, form) => self.equals(node, subject).map(Some),
             "shape" | "case" | "none" => self.shaped(node, form, subject, found),
-            "tuple" => {
-                let items: Vec<Node<'t>> = form.all("item").collect();
-                let types: Vec<Type> = items.iter().map(|_| self.types.open()).collect();
-                self.same(node, &subject.ty, &Type::Tuple(types.clone()))?;
-                let mut tests = Vec::new();
-                for (at, (item, ty)) in items.iter().zip(types).enumerate() {
-                    let value = Value {
-                        text: projection(whole, at, items.len()),
-                        ty,
-                    };
-                    tests.extend(self.pattern(*item, &value, found)?);
-                }
-                Ok((!tests.is_empty()).then(|| format!("({})", tests.join(" && "))))
-            }
+            "tuple" => self.tupled(node, form, subject, found),
             "either" => {
                 let items: Vec<Node<'t>> = form.all("item").collect();
                 let mut tests = Vec::new();
@@ -461,6 +449,34 @@ impl<'t> Translator<'_, 't> {
             }
             _ => Err(self.unknown(node)),
         }
+    }
+
+    fn tupled(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        subject: &Value,
+        found: &mut Found<'t>,
+    ) -> Outcome<Option<String>> {
+        let whole = &subject.text;
+        let items: Vec<Node<'t>> = form.all("item").collect();
+        let types: Vec<Type> = items.iter().map(|_| self.types.open()).collect();
+        self.same(node, &subject.ty, &Type::Tuple(types.clone()))?;
+        let mut tests = Vec::new();
+        let opened = self.split_open(subject);
+        let whole = opened.as_ref().map_or(whole, |opened| &opened.text);
+        let count = items.len();
+        for (at, (item, ty)) in items.iter().zip(types).enumerate() {
+            let value = Value {
+                text: projection(whole, at, count),
+                ty,
+            };
+            if let Some(opened) = &opened {
+                self.split_part(opened, Inner::Part { at, count }, &value);
+            }
+            tests.extend(self.pattern(*item, &value, found)?);
+        }
+        Ok((!tests.is_empty()).then(|| format!("({})", tests.join(" && "))))
     }
 
     fn listed(

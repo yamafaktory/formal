@@ -169,7 +169,10 @@ impl<'t> Translator<'_, 't> {
                 .any(|child| self.aliases(child));
         };
         match form.kind {
-            "name" => self.frame.lent.contains(&self.syntax.text(node)),
+            "name" => {
+                let name = self.syntax.text(node);
+                self.frame.lent.contains(&name) || self.is_pointer(name)
+            }
             "lent" => true,
             "group" => {
                 form.setting("is") != Some("read")

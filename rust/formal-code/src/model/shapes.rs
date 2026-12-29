@@ -11,6 +11,7 @@ use super::{
     },
     modules::ORDERS,
     outside::WITH,
+    places::Step,
     syntax::{
         Form,
         Syntax,
@@ -763,14 +764,16 @@ impl<'t> Translator<'_, 't> {
         };
         let shape = Rc::clone(shape);
         let own = shape.prefix();
+        let opened = self.split_open(subject);
+        let subject = opened.as_ref().map_or(&subject.text, |opened| &opened.text);
         let (fields, whole, test) = match variant {
-            None if shape.record => (shape.fields(), subject.text.clone(), None),
+            None if shape.record => (shape.fields(), subject.clone(), None),
             Some(variant) => {
                 let held = shape.variant(variant).ok_or_else(|| self.unknown(node))?;
                 (
                     held.fields.as_slice(),
-                    format!("({own}get{variant} {})", subject.text),
-                    Some(format!("({own}is{variant} {})", subject.text)),
+                    format!("({own}get{variant} {subject})"),
+                    Some(format!("({own}is{variant} {subject})")),
                 )
             }
             None => return Err(self.unknown(node)),
@@ -820,6 +823,18 @@ impl<'t> Translator<'_, 't> {
                 text: whole,
                 ty: ty.clone(),
             };
+            if let Some(opened) = &opened {
+                let step = match variant {
+                    Some(case) => Step::Case {
+                        owner: own.clone(),
+                        case: case.to_string(),
+                        at,
+                        count: fields.len(),
+                    },
+                    None => Step::Field(escaped(field)),
+                };
+                self.split_part(opened, step, &value);
+            }
             match (inner, name) {
                 (Some(inner), _) => tests.extend(self.pattern(inner, &value, found)?),
                 (None, Some(name)) => self.found(node, name, &value, found)?,

@@ -995,11 +995,8 @@ fn a_change_that_the_caller_sees_is_given_back() {
         "fn f(p: &mut P) -> i64 { let q = p; q.x = 1; q.x }",
         "fn f(n: &mut i64) -> i64 { let m = n; *m = 1; 2 }",
         "fn f(n: &mut i64, k: &mut i64) { let mut m = n; if *k > 1 { m = k; } *m = 1; }",
-        "fn f(p: &mut Option<i64>) { if let Some(n) = p { *n = 1; } }",
-        "fn f(p: &mut Option<i64>) { match p { Some(n) => { *n = 1; } None => {} } }",
         "fn f(p: &mut P, k: &mut P) { let mut n = &mut p.x; *n = 1; n = &mut k.x; *n = 2; }",
         "fn f(p: &mut P, c: bool) { let n = if c { &mut p.x } else { &mut p.l[0] }; *n = 1; }",
-        "fn f(v: Vec<(i64, i64)>) -> i64 { let mut v = v; if let Some((a, _)) = v.last_mut() { *a = 1; } v[0].0 }",
         "fn f(n: &mut i64, c: bool) { let mut m = if c { n } else { n }; *m = 1; }",
         "fn f(p: &mut P) { set(id(&mut p.x)); }\nfn id(n: &mut i64) -> &mut i64 { n }",
     ]
@@ -5412,4 +5409,46 @@ fn a_loop_changes_the_items_that_its_steps_leave() {
     ] {
         assert!(strict(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn a_reference_with_a_second_name_never_loses_a_write() {
+    let head = "struct P { x: u8 }";
+    for body in [
+        "let a = &mut p.x; let mut n = a; *n = 1;",
+        "let a = &mut p.x; let mut n = a; *n = 1; if *k > 3 { n = k; } *n = 2;",
+        "let a = &mut p.x; let mut n = { a }; *n = 1;",
+        "let a = &mut p.x; let (mut n, _) = (a, 1); *n = 1;",
+        "let a = &mut p.x; let mut n = if *k > 3 { a } else { k }; *n = 1;",
+        "let a = &mut p.x; let mut t = (a, 1); *t.0 = 1;",
+        "let a = &mut p.x; let mut o = Some(a); if let Some(n) = &mut o { **n = 1; }",
+    ] {
+        let source = format!("{head} fn f(p: &mut P, k: &mut u8) {{ {body} }}");
+        if let Ok(written) = strict(&source) {
+            assert!(written.contains("p := { p with x := "), "{body}\n{written}");
+        }
+    }
+}
+
+#[test]
+fn a_pattern_that_splits_a_changed_value_changes_each_part() {
+    let head = "struct P { x: u8, y: u8 } enum Q { A(u8, u8), B { x: u8 }, C }";
+    for source in [
+        "fn f(p: &mut Option<i64>) { if let Some(n) = p { *n = 1; } }",
+        "fn f(p: &mut Option<i64>) { match p { Some(n) => { *n = 1; } None => {} } }",
+        "fn f(v: Vec<(i64, i64)>) -> i64 { let mut v = v; if let Some((a, _)) = v.last_mut() { *a = 1; } v[0].0 }",
+        "fn f(p: &mut P) { let P { x, y } = p; *x = 1; *y = 2; *x = 3; }",
+        "fn f(v: &mut [(u8, u8)]) { for (a, b) in v.iter_mut() { *a = *b; *b = 2; } }",
+        "fn f(v: &mut [P]) { for (i, P { x, .. }) in v.iter_mut().enumerate() { *x = i as u8; } }",
+        "fn f(q: &mut Q) { match q { Q::A(a, b) => { *a = *b; *b = 2; } Q::B { x } => *x = 3, Q::C => *q = Q::A(1, 2) } }",
+        "fn f(t: &mut (u8, (u8, u8))) { t.0 = 1; t.1.1 += t.0; }",
+    ] {
+        let source = format!("{head} {source}");
+        strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+    let written = strict(&format!(
+        "{head} fn f(p: &mut P) {{ let P {{ x, y }} = p; *x = 1; *y = 2; }}"
+    ));
+    let written = written.unwrap();
+    assert!(written.contains(" with y := y }"), "{written}");
 }
