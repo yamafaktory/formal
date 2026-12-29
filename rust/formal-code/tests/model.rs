@@ -4045,6 +4045,24 @@ fn a_macro_of_another_crate_can_return_and_can_change_what_it_receives() {
             assert!(model.contains(wanted), "{wanted}\n{model}");
         }
     }
+    let refers = "Its answer can refer to a value that it changes";
+    let kept = open(
+        "fn f<'a>(v: &'a mut Vec<u8>) -> Out<'a> { other::go!(v); other::new() }",
+        "f",
+    );
+    assert!(kept.expect("a model").contains(refers));
+    let assembly = open(
+        "fn f(a: usize) -> usize { let r; unsafe { asm!(\"svc 0\", inlateout(\"x0\") a => r); } r }",
+        "f",
+    );
+    let assembly = assembly.expect("a model");
+    assert!(!assembly.contains(early), "{assembly}");
+    assert!(assembly.contains("r := v'1.2"), "{assembly}");
+    let leaving = open(
+        "fn f(a: usize) -> usize { asm!(\"\", options(noreturn)); a }",
+        "f",
+    );
+    assert!(leaving.expect("a model").contains(early));
     let printed = open(
         "fn f(n: u8) -> u8 { tracing::info!(?n, \"x\"); n / 2 }",
         "f",

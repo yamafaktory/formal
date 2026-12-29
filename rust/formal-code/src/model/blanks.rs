@@ -77,9 +77,10 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
         }
         "loop_expression" | "while_expression" | "for_expression" => inside = true,
         "macro_invocation" => {
-            let name = node.child_by_field_name("macro");
-            let name = name.map_or("", |name| syntax.text(name));
-            let name = name.rsplit("::").next().unwrap_or(name);
+            let name = last_name(syntax, node);
+            if is_assembly(syntax, node) {
+                return false;
+            }
             let text = without_marks(name, &without_literals(syntax, node));
             if WRITES.contains(&name) {
                 let leaves = ["?", "return", "break", "continue"];
@@ -93,6 +94,20 @@ fn exits(syntax: &Syntax<'_>, node: Node<'_>, looped: bool) -> bool {
     let mut cursor = node.walk();
     node.named_children(&mut cursor)
         .any(|child| exits(syntax, child, inside))
+}
+
+fn last_name<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> &'t str {
+    let name = node.child_by_field_name("macro");
+    let name = name.map_or("", |name| syntax.text(name));
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// Whether `node` is assembly that goes on with the code after it. Only `noreturn` and a `label`
+/// operand let it do something else.
+fn is_assembly(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
+    let text = without_literals(syntax, node);
+    let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+    last_name(syntax, node) == "asm" && !words.any(|word| ["label", "noreturn"].contains(&word))
 }
 
 /// Whether `node` is a macro of another crate, which can return from the function around it. In a
@@ -145,6 +160,9 @@ pub(super) fn without_marks(name: &str, text: &str) -> String {
     });
     kept.collect()
 }
+
+/// The values that some code reads, and those that it changes.
+type Used<'t> = (Vec<Value>, Vec<(&'t str, Value)>);
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn blamed_on(&mut self, node: Node<'t>, why: &Refusal) {
@@ -225,7 +243,8 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
-        let leaving = is_leaving_macro(node);
+        let is_macro = is_leaving_macro(node);
+        let leaving = is_macro && !is_assembly(self.syntax, node);
         if !leaving && exits(self.syntax, node, false) {
             return Ok(None);
         }
@@ -233,7 +252,7 @@ impl<'t> Translator<'_, 't> {
         let Some(function) = around.find(|node| node.kind() == "function_item") else {
             return Ok(None);
         };
-        let Some(changed) = self.changed_by(node, function, leaving && !wanted) else {
+        let Some(changed) = self.changed_by(node, function, is_macro && !wanted) else {
             return Ok(None);
         };
         if wanted && !changed.is_empty() && !Writers::is_read(self.syntax, node, function) {
@@ -253,37 +272,9 @@ impl<'t> Translator<'_, 't> {
             }
             names = Writers::names(self.syntax, pattern);
         }
-        let text = self.syntax.text(node);
-        let words: HashSet<&str> = text
-            .split(|letter: char| !letter.is_alphanumeric() && letter != '_')
-            .collect();
-        let mut seen = HashSet::new();
-        let mut reads = Vec::new();
-        let mut writes = Vec::new();
-        for held in self.frame.scope.iter().rev() {
-            if held.name == super::outside::COUNT
-                || !words.contains(held.name)
-                || !seen.insert(held.name)
-            {
-                continue;
-            }
-            let bound = self
-                .frame
-                .pointers
-                .iter()
-                .any(|(name, _)| *name == held.text);
-            if bound || matches!(self.types.head(&held.ty), Type::Function(_)) {
-                return Ok(None);
-            }
-            let value = Value {
-                text: held.text.clone(),
-                ty: held.ty.clone(),
-            };
-            if changed.contains(&held.name) {
-                writes.push((held.name, value.clone()));
-            }
-            reads.push(value);
-        }
+        let Some((reads, writes)) = self.used_by(node, &changed) else {
+            return Ok(None);
+        };
         self.declared_mutable(writes.iter().map(|(name, _)| *name), why)?;
         let answer = if wanted {
             self.types.open()
@@ -303,8 +294,10 @@ impl<'t> Translator<'_, 't> {
             _ => Type::Tuple(parts),
         };
         let whole = self.named_after(node, why);
-        self.reach.stands_for(&whole, text);
+        self.reach.stands_for(&whole, self.syntax.text(node));
+        let at = self.answers.len();
         let found = self.asked_with(node, whole, &reads, gives, writes.len())?;
+        self.answers[at].leaves = leaving;
         for (at, (_, value)) in writes.iter().enumerate() {
             let part = projection(&found.text, at + 1 + names.len(), count);
             self.line(format!("{} := {part}", value.text));
@@ -325,6 +318,42 @@ impl<'t> Translator<'_, 't> {
             _ => projection(&found.text, 0, count),
         };
         Ok(Some(Value { text, ty: answer }))
+    }
+
+    /// The values that `node` uses. There are none when one of them is a pointer or a function.
+    fn used_by(&self, node: Node<'t>, changed: &[&'t str]) -> Option<Used<'t>> {
+        let text = self.syntax.text(node);
+        let words: HashSet<&str> = text
+            .split(|letter: char| !letter.is_alphanumeric() && letter != '_')
+            .collect();
+        let mut seen = HashSet::new();
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        for held in self.frame.scope.iter().rev() {
+            if held.name == super::outside::COUNT
+                || !words.contains(held.name)
+                || !seen.insert(held.name)
+            {
+                continue;
+            }
+            let bound = self
+                .frame
+                .pointers
+                .iter()
+                .any(|(name, _)| *name == held.text);
+            if bound || matches!(self.types.head(&held.ty), Type::Function(_)) {
+                return None;
+            }
+            let value = Value {
+                text: held.text.clone(),
+                ty: held.ty.clone(),
+            };
+            if changed.contains(&held.name) {
+                writes.push((held.name, value.clone()));
+            }
+            reads.push(value);
+        }
+        Some((reads, writes))
     }
 
     fn changed_by(

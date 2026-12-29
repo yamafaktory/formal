@@ -124,6 +124,7 @@ impl<'t> Translator<'_, 't> {
             gives: gives.clone(),
             stops,
             changes: 0,
+            leaves: false,
         });
         let texts: Vec<String> = values
             .iter()

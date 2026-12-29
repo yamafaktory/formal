@@ -32,6 +32,8 @@ pub(super) struct Call<'t> {
     pub(super) gives: Type,
     pub(super) stops: bool,
     pub(super) changes: usize,
+    /// Whether the last part of the answer is what the function around it returns at once.
+    pub(super) leaves: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -233,9 +235,12 @@ impl<'t> Translator<'_, 't> {
                     .ok_or_else(|| refusal(call.node, "formal cannot tell the type of each value"))
             };
             let gives = settled(&call.gives)?;
-            let linked = gives.can_link(call.changes)
-                || gives.can_hold(call.changes) && self.is_lending(call.node);
-            self.keeps |= linked;
+            let lending = self.is_lending(call.node);
+            let (goes_on, early) = gives.without_early(call.leaves);
+            let linked = goes_on.can_link(call.changes)
+                || goes_on.can_hold(call.changes) && lending
+                || call.leaves && lending;
+            self.keeps |= linked || call.changes > 0 && early.is_some_and(Type::is_linked);
             if linked && (repeats || !self.is_final(call.node)) {
                 let why = refusal(
                     call.node,

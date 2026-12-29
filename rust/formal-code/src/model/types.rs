@@ -305,6 +305,17 @@ impl Type {
         }
     }
 
+    /// The answer of a macro without its last part, which the function returns at once.
+    pub(super) fn without_early(&self, leaves: bool) -> (Self, Option<&Self>) {
+        match self {
+            Self::Tuple(parts) if leaves => {
+                let (early, goes_on) = parts.split_last().unzip();
+                (Self::Tuple(goes_on.unwrap_or_default().to_vec()), early)
+            }
+            whole => (whole.clone(), None),
+        }
+    }
+
     /// Whether an unknown answer that comes with `changes` changed values is more than `()`.
     pub(super) fn can_hold(&self, changes: usize) -> bool {
         let parts = match self {
