@@ -36,6 +36,8 @@ pub(super) struct Shape {
     pub(super) arguments: Vec<Type>,
 }
 
+const MOST_CASES: usize = 240;
+
 impl Variant {
     fn holds_itself(&self) -> bool {
         self.fields.iter().any(|(_, ty)| ty.holds_itself())
@@ -108,7 +110,8 @@ impl Shape {
         let hides = |name: &str| {
             let fields = self.variants.iter().flat_map(|variant| &variant.fields);
             let mut types = fields.map(|(_, ty)| ty.lean());
-            ["Bool", "List", "Option", "Unit"].contains(&name)
+            name == self.name
+                || ["Bool", "List", "Option", "Unit"].contains(&name)
                 || types.any(|ty| {
                     let mut words =
                         ty.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
@@ -116,7 +119,7 @@ impl Shape {
                 })
         };
         let hidden = !self.record && self.variants.iter().any(|variant| hides(&variant.name));
-        if hidden && !self.variants.iter().any(Variant::holds_itself) {
+        if hidden {
             format!("{own}'")
         } else {
             format!("{own}.")
@@ -330,6 +333,11 @@ impl<'t> Translator<'_, 't> {
             if variants.is_empty() {
                 return Err(self.unknown(node));
             }
+        }
+        if variants.len() > MOST_CASES && variants.iter().any(|held| !held.fields.is_empty()) {
+            let what =
+                format!("`{name}` has more cases than Lean allows for a type that holds values");
+            return Err(refusal(node, &what));
         }
         for variant in &mut variants {
             for (_, ty) in &mut variant.fields {

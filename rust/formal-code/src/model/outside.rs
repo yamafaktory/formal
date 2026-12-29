@@ -15,7 +15,10 @@ use tree_sitter::Node;
 
 use super::{
     Refusal,
-    lean::escaped,
+    lean::{
+        escaped,
+        typed,
+    },
     modules::ORDERS,
     passed::is_function,
     patterns::Found,
@@ -212,7 +215,12 @@ fn plain(text: &str) -> String {
             name.push('_');
         }
     }
-    name.trim_matches('_').to_string()
+    let name = name.trim_matches('_');
+    if name.starts_with(|letter: char| letter.is_ascii_alphabetic()) {
+        name.to_string()
+    } else {
+        format!("value_{name}").trim_end_matches('_').to_string()
+    }
 }
 
 pub(super) fn fitted(ty: &Type, value: &str, depth: usize) -> Option<String> {
@@ -421,7 +429,15 @@ impl<'t> Translator<'_, 't> {
         let found = self.outer_types.iter().find(|(_, held)| *held == whole);
         let name = found.map(|(name, _)| name.clone());
         let name = name.unwrap_or_else(|| {
-            let mut name = escaped(&plain(&whole));
+            let mut name = typed(&plain(&whole));
+            let kinds = ["record", "choice", "alias"].iter();
+            let own = kinds
+                .flat_map(|kind| self.syntax.named(kind, &name))
+                .count()
+                > 0;
+            if own {
+                name.push('\'');
+            }
             while self.outer_types.iter().any(|(held, _)| *held == name)
                 || self.foreigners.iter().any(|held| held.name == name)
             {
@@ -1305,6 +1321,15 @@ impl<'t> Translator<'_, 't> {
         Ok(())
     }
 
+    fn is_function_here(&self, name: &str) -> bool {
+        let ends = name.match_indices('_').map(|(at, _)| at + 1);
+        std::iter::once(0).chain(ends).any(|at| {
+            let functions = self.syntax.named("function", &name[at..]);
+            let mut functions = functions.into_iter();
+            functions.any(|node| self.whole(node, &name[at..]).replace('.', "_") == name)
+        })
+    }
+
     pub(super) fn name_answers(
         &mut self,
         from: usize,
@@ -1334,6 +1359,9 @@ impl<'t> Translator<'_, 't> {
                 gives,
                 stops: call.stops,
             };
+            if self.is_function_here(&found.name) {
+                found.name.push('\'');
+            }
             while self
                 .foreigners
                 .iter()

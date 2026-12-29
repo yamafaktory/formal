@@ -2,13 +2,17 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     rc::Rc,
 };
 
 use tree_sitter::Node;
 
 use super::{
+    ABSENT,
     Refusal,
     holes::Hole,
     labels::Slot,
@@ -247,7 +251,13 @@ impl<'s, 't> Translator<'s, 't> {
         };
         let full = name.replace("::", ".").replace('#', ".");
         let whole = |node: &Node<'t>| self.spelled(*node, own) == full;
-        if functions.iter().any(whole) {
+        let told = |node: &Node<'t>| {
+            let held = self.spelled_apart(*node, own).replace("::", ".");
+            held == full.split_whitespace().collect::<String>()
+        };
+        if functions.iter().any(told) {
+            functions.retain(told);
+        } else if functions.iter().any(whole) {
             functions.retain(whole);
         } else if functions.iter().any(exact) {
             functions.retain(exact);
@@ -267,15 +277,18 @@ impl<'s, 't> Translator<'s, 't> {
                         } else {
                             ""
                         };
-                        format!("there is no function `{name}`{also}")
+                        format!("{ABSENT} `{name}`{also}")
                     },
                     |why| format!("formal cannot translate `{name}`: {why}"),
                 )
             } else {
-                let names: Vec<String> = functions
-                    .iter()
-                    .map(|node| self.spelled(*node, own))
-                    .collect();
+                let spell = |node: &Node<'t>| self.spelled(*node, own);
+                let mut names: Vec<String> = functions.iter().map(spell).collect();
+                let apart: HashSet<&String> = names.iter().collect();
+                if apart.len() < names.len() {
+                    let apart = functions.iter();
+                    names = apart.map(|node| self.spelled_apart(*node, own)).collect();
+                }
                 format!(
                     "the file has {} functions named `{own}`: {}",
                     functions.len(),
@@ -308,6 +321,25 @@ impl<'s, 't> Translator<'s, 't> {
             &self.texts,
         )
         .ok_or_else(|| refusal(*node, "formal translated nothing"))
+    }
+
+    fn spelled_apart(&self, function: Node<'t>, name: &str) -> String {
+        let around = std::iter::successors(function.parent(), Node::parent);
+        let mut forms = around.filter_map(|node| self.syntax.form(node));
+        let held = forms.find(|form| form.kind == "owner").and_then(|form| {
+            let name = form.part("whole").or(form.part("name"))?;
+            Some((name, form.part("trait")?))
+        });
+        let Some((owner, held)) = held.filter(|_| self.syntax.has_modules()) else {
+            return self.spelled(function, name);
+        };
+        let plain = |node: Node<'t>| -> String {
+            let text = self.syntax.text(node);
+            let end = text.find('<').unwrap_or(text.len());
+            let start = text[..end].rfind("::").map_or(0, |at| at + 2);
+            text[start..].split_whitespace().collect()
+        };
+        format!("{}.{}.{name}", plain(owner), plain(held))
     }
 
     fn around_names(&self, function: Node<'t>) -> Vec<&'t str> {
@@ -594,12 +626,20 @@ pub(super) fn refusal(node: Node<'_>, what: &str) -> Refusal {
     }
 }
 
+const CLASSES: [&str; 14] = [
+    "Add", "Append", "Div", "Inv", "Max", "Min", "Mod", "Mul", "Neg", "One", "Pow", "Sub", "Xor",
+    "Zero",
+];
+
 fn namespace(name: &str) -> String {
     let mut text = String::new();
     for word in name.split(['_', '.']) {
         let mut letters = word.chars();
         text.extend(letters.next().map(|first| first.to_ascii_uppercase()));
         text.push_str(letters.as_str());
+    }
+    if CLASSES.contains(&text.as_str()) {
+        text.push_str("Model");
     }
     super::lean::allowed(&text)
 }

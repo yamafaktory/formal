@@ -7,9 +7,8 @@ use std::{
 };
 
 use formal_code::model::{
-    any_model,
     declared,
-    project,
+    model_in,
 };
 
 fn main() {
@@ -18,9 +17,8 @@ fn main() {
     let path = fs::canonicalize(&words[1]).expect("a readable file");
     let found = declared(&path, |manifest: &Path| fs::read_to_string(manifest).ok());
     let version = words.get(3).cloned().or(found.map(|(_, version)| version));
-    let parts = project(Path::new(&words[1]), &source);
     let version = version.as_deref();
-    match any_model(&parts, &words[2], version) {
+    match model_in(Path::new(&words[1]), &source, &words[2], version) {
         Ok(text) => print!("{text}"),
         Err(refusal) => println!("refused: {refusal}"),
     }

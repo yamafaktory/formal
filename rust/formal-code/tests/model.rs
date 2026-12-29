@@ -12,6 +12,7 @@ use formal_code::model::{
     Refusal,
     declared,
     model as model_of,
+    model_in,
     open_model,
     project,
 };
@@ -3156,4 +3157,107 @@ fn a_bound_on_another_type_tells_nothing_about_the_inputs() {
     let source = "trait It { type Item; fn next(&mut self) -> Option<Self::Item>; fn f<F>(&mut self, mut k: F) -> bool where Self: Sized, F: FnMut(Self::Item) -> bool { while let Some(v) = self.next() { if !k(v) { return false; } } true } }";
     let model = open(source, "It::f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("return (false, self, outside')"), "{model}");
+}
+
+#[test]
+fn a_function_of_a_feature_that_is_off_is_read_with_all_features() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = "pub fn f(n: u8) -> u8 { n }\n#[cfg(feature = \"more\")]\npub fn g(n: u8) -> u8 { n }\n#[cfg(not(feature = \"more\"))]\npub fn h(n: u8) -> u8 { n }\n";
+    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[features]\nmore = []\n";
+    std::fs::create_dir(folder.path().join("src")).expect("a folder");
+    std::fs::write(folder.path().join("Cargo.toml"), manifest).expect("a file");
+    let file = folder.path().join("src/lib.rs");
+    std::fs::write(&file, source).expect("a file");
+    for (name, build) in [
+        ("f", "the default features"),
+        ("g", "all features"),
+        ("h", "the default features"),
+    ] {
+        let model = model_in(&file, source, name, None).unwrap_or_else(|why| panic!("{why}"));
+        assert!(model.contains(&format!("with {build} on Linux")), "{model}");
+    }
+    let why = model_in(&file, source, "k", None).expect_err("no function");
+    assert_eq!(why.to_string(), "there is no function `k`");
+}
+
+#[test]
+fn two_functions_of_one_name_are_told_apart_by_what_their_traits_hold() {
+    let source = "struct V(u8);\nimpl From<u8> for V { fn from(n: u8) -> Self { V(n) } }\nimpl From<bool> for V { fn from(n: bool) -> Self { V(7) } }\n";
+    let why = strict_of(source, "V::from").expect_err("two functions");
+    assert!(
+        why.what.ends_with("V.From<u8>.from, V.From<bool>.from"),
+        "{why}"
+    );
+    let model = strict_of(source, "V::From<bool>::from").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains('7'), "{model}");
+    let model = strict_of(source, "V.From<u8>.from").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains('7'), "{model}");
+}
+
+#[test]
+fn no_two_things_of_a_model_get_one_name() {
+    let cases = [
+        (
+            "fn add(a: u8) -> u8 { a }",
+            "add",
+            "namespace AddModel",
+            "namespace Add\n",
+        ),
+        (
+            "enum V { Bool(bool), Items(Vec<V>) }\nfn f(v: &V) -> bool { match v { V::Bool(b) => *b, V::Items(i) => i.is_empty() } }",
+            "f",
+            "def V'same : (a b : V)",
+            "V.same",
+        ),
+        (
+            "enum W { W(u8), N }\nfn f(v: &W) -> u8 { match v { W::W(n) => *n, W::N => 0 } }",
+            "f",
+            "def W'getW",
+            "W.getW",
+        ),
+        (
+            "trait T { fn atan(self) -> f32; }\nimpl T for f32 { fn atan(self) -> f32 { f32::sin(self) } }",
+            "f32::atan",
+            "opaque f32_sin ",
+            "opaque f32_atan ",
+        ),
+        (
+            "fn f(x: other::Pair<{ 0 }>) -> u8 { let k: ! = other::stop(x); 1 }",
+            "f",
+            "namespace F",
+            "structure  where",
+        ),
+    ];
+    for (source, name, held, never) in cases {
+        let model = open(source, name).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+        assert!(!model.contains(never), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn an_enum_with_more_cases_than_lean_allows_is_refused_or_unknown() {
+    use std::fmt::Write as _;
+    let mut cases = String::new();
+    for at in 0..250 {
+        let _ = write!(cases, "C{at}, ");
+    }
+    let source = format!("enum E {{ {cases} Other(u8) }}\nfn f(e: &E, n: u8) -> u8 {{ n }}");
+    assert!(strict(&source).is_err());
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("inductive"), "{model}");
+}
+
+#[test]
+fn a_type_with_two_names_is_written_once() {
+    let source = "enum A { L, R }\ntype B = A;\nstruct S { a: A, b: B }\nfn f(s: S) -> B { match s.a { A::L => s.b, A::R => B::L } }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(model.matches("inductive A where").count(), 1, "{model}");
+}
+
+#[test]
+fn a_helper_of_one_type_leaves_the_helper_of_a_longer_name() {
+    let source = "enum LongE { X(u8), Y }\nenum E { LongE(LongE), N(u8) }\nfn f(e: E) -> u8 { match e { E::LongE(LongE::X(n)) => n, E::N(n) => n, _ => 0 } }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("(LongE.fits "), "{model}");
 }

@@ -63,7 +63,12 @@ mod values;
 mod waiting;
 mod written;
 
-use build::BUILD;
+use build::{
+    BUILD,
+    WHOLE_BUILD,
+    default_features,
+    every_feature,
+};
 use language::{
     FILES,
     load,
@@ -126,9 +131,24 @@ pub struct Part {
     pub features: Option<Vec<String>>,
 }
 
+/// The features of its crate that formal reads a file with.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Features {
+    /// Those that a build turns on when it names none.
+    Default,
+    /// All that the crate has.
+    All,
+}
+
 /// `file`, which holds `text`, then each other file of its project that it can name.
 #[must_use]
 pub fn project(file: &Path, text: &str) -> Vec<Part> {
+    project_with(file, text, Features::Default)
+}
+
+/// The same as [`project`], with the features that the caller chooses.
+#[must_use]
+pub fn project_with(file: &Path, text: &str, features: Features) -> Vec<Part> {
     let shown = file.display().to_string();
     let own = Part {
         file: shown.clone(),
@@ -144,7 +164,12 @@ pub fn project(file: &Path, text: &str) -> Vec<Part> {
         .and_then(|end| end.to_str())
         .unwrap_or_default();
     if let Some(layout) = &loaded.language.modules {
-        let mut parts = layout.parts(&whole, text, end).unwrap_or(vec![own]);
+        let features = match features {
+            Features::Default => default_features,
+            Features::All => every_feature,
+        };
+        let parts = layout.parts(&whole, text, end, features);
+        let mut parts = parts.unwrap_or(vec![own]);
         parts[0].file = shown;
         return parts;
     }
@@ -159,6 +184,7 @@ pub fn project(file: &Path, text: &str) -> Vec<Part> {
 }
 
 const ROOM: usize = 400;
+const ABSENT: &str = "there is no function";
 
 fn placed(
     mut refusal: Refusal,
@@ -206,6 +232,31 @@ pub fn open_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<S
     let mut prepared = Prepared::of(parts, version)?;
     prepared.open()?;
     prepared.read(name, true)
+}
+
+/// The model of the function `name` of `file`, which holds `text`, read with its project. When the
+/// default features of its crate leave the function out, formal reads it with all of them.
+///
+/// # Errors
+///
+/// The [`Refusal`] of [`any_model`].
+pub fn model_in(
+    file: &Path,
+    text: &str,
+    name: &str,
+    version: Option<&str>,
+) -> Result<String, Refusal> {
+    let found = any_model(&project(file, text), name, version);
+    let Err(why) = &found else { return found };
+    if !why.what.starts_with(ABSENT) {
+        return found;
+    }
+    let parts = project_with(file, text, Features::All);
+    let whole = any_model(&parts, name, version).map(|text| text.replacen(BUILD, WHOLE_BUILD, 1));
+    match whole {
+        Err(why) if why.what.starts_with(ABSENT) => found,
+        whole => whole,
+    }
 }
 
 /// What [`model`] gives, or else what [`open_model`] gives.

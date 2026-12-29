@@ -12,10 +12,7 @@ use serde::Deserialize;
 
 use super::{
     Part,
-    build::{
-        Build,
-        default_features,
-    },
+    build::Build,
     files::{
         Source,
         built,
@@ -80,7 +77,13 @@ impl Layout {
         Some(words)
     }
 
-    pub(super) fn parts(&self, file: &Path, text: &str, end: &str) -> Option<Vec<Part>> {
+    pub(super) fn parts(
+        &self,
+        file: &Path,
+        text: &str,
+        end: &str,
+        features: fn(&toml::Table) -> Vec<String>,
+    ) -> Option<Vec<Part>> {
         let home = file.ancestors().skip(1).find(|folder| {
             self.manifest(folder)
                 .is_some_and(|held| held.contains_key("package"))
@@ -89,7 +92,7 @@ impl Layout {
             file: String::new(),
             text: text.to_string(),
             module: Vec::new(),
-            features: self.manifest(home).as_ref().map(default_features),
+            features: self.manifest(home).as_ref().map(features),
         };
         let mut parts = vec![own];
         let mut waiting = vec![home.to_path_buf()];
@@ -127,7 +130,7 @@ impl Layout {
                 });
                 found.cloned().unwrap_or_default()
             };
-            let features = first.then(|| default_features(&manifest));
+            let held = first.then(|| features(&manifest));
             let mut sources = Vec::new();
             for path in files {
                 let module = self.module(&name, &source, &path)?;
@@ -141,7 +144,7 @@ impl Layout {
                 sources.extend(text.ok().map(|text| Source { path, text, module }));
             }
             let build = Build {
-                features: features.as_deref(),
+                features: held.as_deref(),
             };
             for Source { path, text, module } in built(sources, file, &build) {
                 if first && path == file {
@@ -151,7 +154,7 @@ impl Layout {
                         file: path.display().to_string(),
                         text,
                         module,
-                        features: features.clone(),
+                        features: held.clone(),
                     });
                 }
             }

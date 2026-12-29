@@ -1,6 +1,9 @@
 //! The Lean text around a translated function: its helpers, its inputs and its first property.
 
-use std::fmt::Write;
+use std::{
+    collections::HashSet,
+    fmt::Write,
+};
 
 use super::{
     circles,
@@ -339,8 +342,23 @@ pub(super) fn defined(name: &str) -> String {
 
 pub(super) fn typed(name: &str) -> String {
     let taken = [
-        "Bool", "Char", "Float", "Int", "Lang", "List", "Nat", "Option", "Prop", "Sort", "String",
-        "Type", "Unit",
+        "Bool",
+        "Char",
+        "Decidable",
+        "DecidableEq",
+        "Float",
+        "Inhabited",
+        "Int",
+        "Lang",
+        "List",
+        "Nat",
+        "Option",
+        "Prop",
+        "Repr",
+        "Sort",
+        "String",
+        "Type",
+        "Unit",
     ];
     if taken.contains(&name) {
         format!("{name}'")
@@ -349,11 +367,30 @@ pub(super) fn typed(name: &str) -> String {
     }
 }
 
+fn renamed(text: &str, old: &str, new: &str) -> String {
+    let mut found = String::new();
+    let mut at = 0;
+    for (start, _) in text.match_indices(old) {
+        let inside = |letter: char| letter.is_alphanumeric() || "_'".contains(letter);
+        if !text[..start].ends_with(inside) {
+            found += &text[at..start];
+            found += new;
+            at = start + old.len();
+        }
+    }
+    found + &text[at..]
+}
+
 fn shapes(body: &str, types: &[(String, Type)]) -> String {
     let mut text = String::new();
+    let mut seen = HashSet::new();
     for (_, ty) in types {
         let Type::Shape(shape) = ty else { continue };
+        if !seen.insert(&shape.name) {
+            continue;
+        }
         let own = typed(&shape.name);
+        let (start, prefix) = (text.len(), shape.prefix());
         let given = joined(&shape.parameters, |name| format!(" ({name} : Type)"));
         if shape.record {
             if !shape.hidden.is_empty() {
@@ -396,6 +433,13 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
             } else {
                 limits(shape, &own)
             };
+        }
+        if prefix != format!("{own}.") {
+            let mut held = text.split_off(start);
+            for part in ["fits", "same"] {
+                held = renamed(&held, &format!("{own}.{part}"), &format!("{prefix}{part}"));
+            }
+            text += &held;
         }
     }
     text

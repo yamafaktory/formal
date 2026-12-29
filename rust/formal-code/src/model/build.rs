@@ -3,6 +3,7 @@
 use tree_sitter::Node;
 
 pub(super) const BUILD: &str = "the default features on Linux x86-64";
+pub(super) const WHOLE_BUILD: &str = "all features on Linux x86-64";
 
 const TARGET: [(&str, &str); 8] = [
     ("target_os", "linux"),
@@ -143,6 +144,19 @@ pub(super) fn default_features(manifest: &toml::Table) -> Vec<String> {
         found.push(name);
     }
     found
+}
+
+pub(super) fn every_feature(manifest: &toml::Table) -> Vec<String> {
+    let names = |table: &str| {
+        let table = manifest.get(table).and_then(toml::Value::as_table);
+        table.into_iter().flatten()
+    };
+    let optional = names("dependencies")
+        .filter(|(_, wanted)| wanted.get("optional").and_then(toml::Value::as_bool) == Some(true));
+    names("features")
+        .chain(optional)
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 #[cfg(test)]
