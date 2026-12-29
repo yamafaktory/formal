@@ -92,6 +92,8 @@ pub(super) struct Language {
     #[serde(default)]
     pub(super) free_bounds: Vec<String>,
     #[serde(default)]
+    pub(super) view_bounds: Vec<String>,
+    #[serde(default)]
     pub(super) skipped: Vec<String>,
     #[serde(default)]
     library_names: String,

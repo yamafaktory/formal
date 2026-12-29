@@ -272,6 +272,17 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    fn is_view(&self, bounds: &str) -> bool {
+        let views = &self.syntax.language.view_bounds;
+        let own = |name: &str| {
+            !self.look(&["unlike"], name).is_empty() || self.syntax.foreign(&self.from, name)
+        };
+        self.bounds(bounds).iter().all(|bound| {
+            let name = bound.split('<').next().unwrap_or(bound);
+            views.contains(bound) && !own(name)
+        })
+    }
+
     pub(super) fn generics(&mut self, node: Node<'t>) -> Outcome<Vec<(&'t str, Type)>> {
         let root = self.open.is_empty();
         let kept = self.generics.len();
@@ -436,7 +447,10 @@ impl<'t> Translator<'_, 't> {
             if is_function(&bounds) {
                 continue;
             }
-            let ty = if self.is_free(&bounds) || self.own_trait(&bounds).is_some() {
+            let ty = if self.is_free(&bounds)
+                || self.is_view(&bounds)
+                || self.own_trait(&bounds).is_some()
+            {
                 free = true;
                 self.types.open()
             } else {

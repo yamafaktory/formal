@@ -145,6 +145,7 @@ write_u32 write_u64 write_u8 write_usize write_vectored xor zero_pow2 zip zip_wi
 """
 skipped = ["clone", "cloned", "copied", "deref", "deref_mut", "into_iter", "iter"]
 free_bounds = ["PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Default", "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "AddAssign", "SubAssign", "MulAssign", "DivAssign", "RemAssign", "BitAndAssign", "BitOrAssign", "BitXorAssign", "ShlAssign", "ShrAssign"]
+view_bounds = ["AsRef<[u8]>", "AsMut<[u8]>"]
 standard = ["std", "core", "alloc"]
 
 [modules]

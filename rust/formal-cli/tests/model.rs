@@ -189,6 +189,9 @@ mod traits;
 #[path = "../../../tests/fixtures/model/turned/code.rs"]
 mod turned;
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/model/views/code.rs"]
+mod views;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/model/wide/code.rs"]
 mod wide;
 
@@ -1289,6 +1292,33 @@ fn holding_run(function: &str, x: &Value) -> Option<Run> {
     }))
 }
 
+fn views_run(function: &str, x: &Value) -> Option<Run> {
+    let header = |held: &Value| {
+        let cells = octets(&held["flags"]["cells"]);
+        views::Header {
+            flags: views::Unit {
+                cells: cells.try_into().expect("two bytes"),
+            },
+            kind: fitted(&held["kind"]),
+        }
+    };
+    let function = function.to_string();
+    let x = x.clone();
+    match function.as_str() {
+        "Header::is_lit" => Some(Box::new(move || json!(header(&x[0]).is_lit(size(&x[1]))))),
+        "Header::light" => Some(Box::new(move || {
+            let on = x[1][1].as_bool().expect("a truth");
+            let mut held = header(&x[0]);
+            held.light(size(&x[1][0]), on);
+            json!({"flags": {"cells": held.flags.cells}, "kind": held.kind})
+        })),
+        "stamped" => Some(Box::new(move || {
+            json!(views::stamped(octets(&x[0]), size(&x[1])))
+        })),
+        _ => None,
+    }
+}
+
 fn lending_run(function: &str, x: &Value) -> Option<Run> {
     let item = |held: &lending::Item| json!({"id": held.id, "count": held.count});
     let shelf = move |held: &lending::Shelf| {
@@ -1815,7 +1845,8 @@ fn awaited_run(function: &str, x: &Value) -> Option<Run> {
     })
 }
 
-const RUNNERS: [fn(&str, &Value) -> Option<Run>; 37] = [
+const RUNNERS: [fn(&str, &Value) -> Option<Run>; 38] = [
+    views_run,
     holding_run,
     lending_run,
     redefined_run,
@@ -2216,5 +2247,5 @@ folders!(
     counted, asked, circles, laid, blanks, spans, turned, through, snaked, given, fared, failing,
     reached, taken, letters, finds, blanket, marks, meters, kept, memory, ranges, searches,
     generic, inner, keyed, lists, loops, named, outcomes, passed, pathed, redefined, lending,
-    holding, patterns, phrases, pointers, printed, readings, structures, text, traits, wide
+    holding, patterns, phrases, pointers, printed, readings, structures, text, traits, views, wide
 );

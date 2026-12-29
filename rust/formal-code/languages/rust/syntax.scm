@@ -111,6 +111,7 @@
 (index_expression . (_) @slice.value . (range_expression . (_) @slice.from . ".." @_seen .) .) @slice
 (index_expression . (_) @slice.value . (range_expression . ".." @_seen . (_) @slice.to .) .) @slice
 (index_expression . (_) @slice.value . (range_expression . ".." @_seen .) .) @slice
+((index_expression . (call_expression function: (field_expression value: (_) @item.value field: (field_identifier) @_view) arguments: (arguments . "(" . ")" .) @_seen) . (_) @item.at) @item (#any-of? @_view "as_mut" "as_mut_slice"))
 (index_expression . (_) @item.value . (_) @item.at .) @item
 ((identifier) @none (#eq? @none "None"))
 (identifier) @name

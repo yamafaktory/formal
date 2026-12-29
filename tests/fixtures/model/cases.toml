@@ -1347,3 +1347,15 @@ function = "Tape::emptied"
 [[case]]
 file = "holding/code.rs"
 function = "Pen::drew"
+
+[[case]]
+file = "views/code.rs"
+function = "Header::is_lit"
+
+[[case]]
+file = "views/code.rs"
+function = "Header::light"
+
+[[case]]
+file = "views/code.rs"
+function = "stamped"
