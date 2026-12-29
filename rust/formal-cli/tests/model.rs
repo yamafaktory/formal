@@ -1246,6 +1246,9 @@ fn holding_run(function: &str, x: &Value) -> Option<Run> {
             json!([answer, {"x0": held}])
         }));
     }
+    if kind != "Tape" {
+        return None;
+    }
     if function == "opened" {
         let (mut cells, moves) = (octets(&x[0]), fitted(&x[1]));
         return Some(Box::new(move || {
