@@ -643,7 +643,10 @@ impl<'s, 't> Translator<'s, 't> {
                         self.range(value, range.part("from"), to)?
                     }
                     _ => {
-                        let list = self.value(value)?;
+                        let list = match self.lent_items(value)? {
+                            Some(list) => list,
+                            None => self.value(value)?,
+                        };
                         let list = self.outside_items(value, list)?;
                         self.items(value, form, &list)?
                     }

@@ -330,6 +330,11 @@ impl<'t> Syntax<'t> {
         })
     }
 
+    /// Whether the text of the files holds `text` somewhere.
+    pub(super) fn writes_text(&self, text: &str) -> bool {
+        self.source.contains(text)
+    }
+
     pub(super) fn children(node: Node<'t>) -> Vec<Node<'t>> {
         let mut cursor = node.walk();
         node.named_children(&mut cursor)

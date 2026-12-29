@@ -6,6 +6,7 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    outside::COUNT,
     places::{
         Place,
         Step,
@@ -71,6 +72,11 @@ impl<'t> Translator<'_, 't> {
         if let Some((_, to)) = held.cloned() {
             let value = to.place.with(&to.root, root);
             self.store(&to.root, &value);
+        } else if self.reaches_outside(root, value) {
+            let name = root.to_string();
+            self.line(format!(
+                "{COUNT} := (Lang.afterCall {COUNT} \"{name} changes\" {name})"
+            ));
         }
     }
 
@@ -541,6 +547,9 @@ impl<'t> Translator<'_, 't> {
         let Some(list) = list else {
             return Ok(None);
         };
+        if self.outside_place(list).is_some() {
+            return Ok(None);
+        }
         let place = self.place(list)?;
         self.changeable(list, place.name)?;
         let whole = self.unrolled(place.value.clone());

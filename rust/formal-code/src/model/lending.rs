@@ -93,6 +93,45 @@ impl<'t> Translator<'_, 't> {
         below
     }
 
+    /// The outside value that `node` names, or the one that it is a part of.
+    pub(super) fn outside_place(&mut self, node: Node<'t>) -> Option<Place<'t>> {
+        let mut node = node;
+        while self.reach.open {
+            let saved = self.clone();
+            if let Ok(place) = self.place(node) {
+                let outside = matches!(self.types.head(&place.value.ty), Type::Outside(_));
+                return outside.then_some(place);
+            }
+            self.back_to(saved);
+            node = node.child_by_field_name("value")?;
+        }
+        None
+    }
+
+    /// The items that a loop over `&mut` of an outside value goes through. Each one can be a way to
+    /// change that value.
+    pub(super) fn lent_items(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {
+        let form = self.syntax.form(node);
+        let inner = form.filter(|form| form.kind == "lent" && self.reach.open);
+        let Some(inner) = inner.and_then(|form| form.part("value")) else {
+            return Ok(None);
+        };
+        let Some(place) = self.outside_place(inner) else {
+            return Ok(None);
+        };
+        let held = self.value(inner)?;
+        let Some(owner) = self.outer_owner(node, &held)? else {
+            return Ok(None);
+        };
+        let why = self.unknown(node);
+        self.changeable(node, place.name)?;
+        let gives = Type::List(Box::new(self.types.open()));
+        let whole = format!("{owner} in turn");
+        let lent = [(place.name, place)];
+        self.asked_lending(node, whole, &[held], Some(gives), &lent, &why)
+            .map(Some)
+    }
+
     pub(super) fn lent_place(&mut self, node: Node<'t>, why: &Refusal) -> Outcome<Place<'t>> {
         let place = self.place(node).map_err(|_| why.clone())?;
         self.changeable(node, place.name)?;

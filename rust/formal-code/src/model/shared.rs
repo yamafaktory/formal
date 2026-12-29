@@ -160,6 +160,18 @@ const PLAIN: [&str; 20] = [
     "i8", "isize", "str", "u128", "u16", "u32", "u64", "u8",
 ];
 
+/// The calls that stand for the macros of the library that write a text.
+const LABELLED: [&str; 8] = [
+    "eprint_",
+    "eprintln_",
+    "format_",
+    "format_args_",
+    "print_",
+    "println_",
+    "write_",
+    "writeln_",
+];
+
 /// Whether no value of the type that `text` writes can change another value.
 pub(super) fn is_plain_type(text: &str) -> bool {
     let words = text.split(|letter: char| !letter.is_alphanumeric() && !"_'".contains(letter));
@@ -237,7 +249,7 @@ impl<'t> Writers<'t> {
                     self.name(syntax, pattern);
                 }
             }
-            ("assignment_expression", None) => {
+            ("assignment_expression", None) if !is_label(syntax, node) => {
                 if let (Some(left), Some(right)) = (part("left"), part("right"))
                     && self.carries(syntax, right)
                 {
@@ -575,9 +587,12 @@ fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>
 fn is_passed_up<'t>(syntax: &Syntax<'t>, above: Node<'t>, node: Node<'t>) -> bool {
     let part = |name: &str| above.child_by_field_name(name) == Some(node);
     match above.kind() {
-        "match_arm" => part("value"),
-        "match_expression" => part("body"),
-        "match_block" => true,
+        "match_arm" | "field_initializer" => part("value"),
+        "match_expression" | "struct_expression" => part("body"),
+        "match_block"
+        | "field_initializer_list"
+        | "shorthand_field_initializer"
+        | "tuple_expression" => true,
         "arguments" => {
             let call = above
                 .parent()
@@ -615,6 +630,17 @@ fn is_answered<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> bool {
 /// do anything.
 fn only_reads(syntax: &Syntax<'_>, name: &str) -> bool {
     READS.contains(&name) && syntax.named("function", name).is_empty()
+}
+
+/// Whether `node` gives a name to one value of a text, as in `format!("{n}", n = 3)`.
+pub(super) fn is_label(syntax: &Syntax<'_>, node: Node<'_>) -> bool {
+    let call = node
+        .parent()
+        .filter(|above| above.kind() == "arguments")
+        .and_then(|above| above.parent());
+    let name = call.and_then(|call| call.child_by_field_name("function"));
+    node.kind() == "assignment_expression"
+        && name.is_some_and(|name| LABELLED.contains(&syntax.text(name)))
 }
 
 /// Whether a part of a pattern is what an assignment in `whole` writes to.
@@ -661,6 +687,7 @@ fn can_change(syntax: &Syntax<'_>, name: Node<'_>, whole: Node<'_>, carrier: boo
             "reference_expression" => {
                 return syntax.text(above)[1..].trim_start().starts_with("mut ");
             }
+            "assignment_expression" if is_label(syntax, above) => return false,
             "assignment_expression" | "compound_assignment_expr" => {
                 return part("left") == Some(below) || carrier && below == name;
             }

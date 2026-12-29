@@ -105,6 +105,46 @@ impl<'t> Translator<'_, 't> {
         self.reach.open && self.origin(text, DEEP) == Origin::Outside
     }
 
+    /// Whether the variable `root` can be a reference that unknown code gave, so that a new `value`
+    /// also changes something that later unknown code reads.
+    pub(super) fn reaches_outside(&self, root: &str, value: &str) -> bool {
+        let known = self.reach.open && self.frame.lent.contains(&COUNT);
+        let mut scope = self.frame.scope.iter().rev();
+        let Some(held) = scope.find(|held| held.text == root).filter(|_| known) else {
+            return false;
+        };
+        let mut lines = self.frame.lines.iter().rev();
+        let first = lines.find_map(|(_, line)| declared(line, root));
+        let small = matches!(
+            self.types.head(&held.ty),
+            Type::Int(_) | Type::Bool | Type::Char
+        );
+        first.is_some_and(|first| self.origin(first, DEEP) != Origin::Inside)
+            && !self.just_asked(value)
+            && (!small || self.syntax.writes_text(&format!("*{}", held.name)))
+    }
+
+    /// Whether `value` is an answer that unknown code gave right before, so that the counter already
+    /// stands for it.
+    fn just_asked(&self, value: &str) -> bool {
+        let answer = value.split('.').next().unwrap_or(value);
+        let depth = self.frame.depth;
+        let mut lines = self.frame.lines.iter().rev();
+        let mut last = lines.by_ref().skip_while(|(deep, line)| {
+            let set = line.split_once(" := ");
+            *deep == depth && set.is_some_and(|(_, from)| from.split('.').next() == Some(answer))
+        });
+        let told = last.next().is_some_and(|(deep, line)| {
+            *deep == depth
+                && line
+                    .strip_prefix(COUNT)
+                    .is_some_and(|rest| rest.starts_with(" := "))
+        });
+        told && last
+            .next()
+            .is_some_and(|(deep, line)| *deep == depth && declared(line, answer).is_some())
+    }
+
     /// Whether each value that the variable `name` ever got came from unknown code.
     pub(super) fn is_only_given(&self, name: &str) -> bool {
         let Some(held) = self.find(name).filter(|_| self.reach.open) else {

@@ -158,6 +158,12 @@ impl<'t> Translator<'_, 't> {
             self.line(format!("let {text} : {ty} := {action}"));
             Value { text, ty: gives }
         };
+        self.tells(&format!("⦃{at}⦄"), values);
+        Ok(answer)
+    }
+
+    /// Lets the answers of later unknown calls depend on `values`, which `what` got.
+    pub(super) fn tells(&mut self, what: &str, values: &[Value]) {
         let passed: Vec<String> = values
             .iter()
             .map(|value| {
@@ -173,9 +179,8 @@ impl<'t> Translator<'_, 't> {
             parts => format!("({})", parts.join(", ")),
         };
         self.line(format!(
-            "{COUNT} := (Lang.afterCall {COUNT} \"⦃{at}⦄\" {passed})"
+            "{COUNT} := (Lang.afterCall {COUNT} \"{what}\" {passed})"
         ));
-        Ok(answer)
     }
 
     pub(super) fn asked_with(

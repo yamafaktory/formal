@@ -6630,3 +6630,104 @@ fn a_change_through_a_second_name_is_never_lost() {
         }
     }
 }
+
+#[test]
+fn a_write_into_an_outside_value_counts_for_each_later_answer() {
+    for (body, told) in [
+        ("let w = o.get(); *w = n; o.sum()", "\"w changes\" w"),
+        (
+            "for i in o.iter_mut() { *i = n; } o.sum()",
+            "\"i changes\" i",
+        ),
+        ("let w = o.list(); w.push(n); w[0]", "\"w changes\" w"),
+        ("o.n = n; o.sum()", "\"n changes\" (o, "),
+        ("*o.at() = n; o.sum()", "\"value changes\" ("),
+        (
+            "if let Some(w) = o.at() { w.k = n; } o.sum()",
+            "\"k changes\" (w, ",
+        ),
+        (
+            "let w = o.get(); let a = other::num(); if n > 3 { *w = a; } o.sum()",
+            "\"w changes\" w",
+        ),
+        ("o[3] = n; o.sum()", "(other_O_index_mut outside' o 3 "),
+        ("o.n += n; o.sum()", "← (other_O_n outside' o "),
+    ] {
+        let source = format!("fn f(o: &mut other::O, n: u8) -> u8 {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(told), "{source}\n{model}");
+    }
+    let own = "fn f(o: &mut other::O, n: usize) -> usize { let mut t: usize = o.num(); t += n; o.sum(); t }";
+    let model = open(own, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("changes\""), "{model}");
+}
+
+#[test]
+fn a_label_inside_a_text_changes_no_variable() {
+    let source = "fn f(o: &other::O, n: u8) -> String { let name = o.name(); let help = n.to_string(); let mut v = vec![]; for k in o.all() { let s = format!(\"{name}{help}{k}\", name = name, help = help, k = k); v.push(s); } v.join(\"\") }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(!model.contains("let mut help"), "{model}");
+    assert_eq!(renewed(&model, "help"), 0, "{model}");
+}
+
+#[test]
+fn a_text_can_go_to_a_reference_written_in_the_call() {
+    for (source, held) in [
+        (
+            "fn f(v: &[String]) -> String { let mut o = String::new(); for x in v { write!(&mut o, \"-{} \", x).unwrap(); } o }",
+            "o := (o ++ ",
+        ),
+        (
+            "fn f(w: &mut String, n: u8) -> std::fmt::Result { writeln!(&mut *w, \"a{n}\") }",
+            "w := (w ++ ",
+        ),
+    ] {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_cow_can_be_split_without_a_name_for_its_value() {
+    for source in [
+        "use std::borrow::Cow;\nfn f(s: &Cow<'_, str>) -> Option<usize> { match *s { Cow::Borrowed(s) => Some(s.len()), Cow::Owned(_) => None } }",
+        "use alloc::borrow::Cow;\nfn f(i: Cow<'_, [u8]>) -> usize { match i { Cow::Borrowed(b) => b.len(), Cow::Owned(b) => b.len() + 1 } }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(
+            model.contains("std_borrow_Cow_Owned_matches outside'"),
+            "{model}"
+        );
+    }
+}
+
+#[test]
+fn a_value_of_an_unknown_type_is_made_from_what_calls_answer() {
+    let source = "fn f<F: other::Fold>(f: &mut F, n: Item) -> Item { Item { /* a */ attrs: f.go(n.attrs), // b\n n: f.no(n.n) } }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(model.contains("← (other_Fold_go outside' f "), "{model}");
+    let kept =
+        "fn f(n: u8) -> u8 { let mut k = n; { let h = other::Hold { at: &mut k }; h.go(); } k }";
+    let model = open(kept, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        renewed(&model, "k") > 0 || overwrites(&model),
+        "{kept}\n{model}"
+    );
+}
+
+#[test]
+fn a_loop_can_change_an_outside_value_through_its_items() {
+    let types = "struct X { idx: other::Idx, n: u8 }\n";
+    for function in [
+        "fn f(x: &mut X, s: usize) -> bool { for i in &mut x.idx { if s <= *i { *i -= 1; } } x.idx.good() }",
+        "fn f(x: &mut X, s: usize) -> bool { for i in x.idx.iter_mut() { if s <= *i { *i -= 1; } } x.idx.good() }",
+    ] {
+        let source = format!("{types}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains("\"i changes\" i"), "{source}\n{model}");
+    }
+}

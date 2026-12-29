@@ -22,6 +22,7 @@ use super::{
         body_of,
     },
     outside::COUNT,
+    shared::is_label,
     syntax::{
         Form,
         Syntax,
@@ -120,7 +121,15 @@ impl<'t> Translator<'_, 't> {
     pub(super) fn assigned(&self, form: &Form<'t>) -> Vec<&'t str> {
         let mut names = Vec::new();
         if matches!(form.kind, "assign" | "update" | "writes") {
-            names.extend(form.part("name").map(|name| self.syntax.text(name)));
+            let name = form.part("name");
+            let label = |name: &Node<'t>| {
+                name.parent()
+                    .is_some_and(|above| is_label(self.syntax, above))
+            };
+            names.extend(
+                name.filter(|name| !label(name))
+                    .map(|name| self.syntax.text(name)),
+            );
             if let Some(pattern) = form.part("pattern") {
                 self.leaves(pattern, &mut names);
             }

@@ -79,6 +79,8 @@ Rust lets one name at a time change a value, so a model needs no memory:
   variable comes from unknown code. When it can also be a second name for a variable of the function, the use is a gap that changes both.
 - An unknown macro can hold a `break`, a `continue` or a `return` for the code around it. Its answer says which one ran.
 - A value that the function only compares with whole numbers holds no reference.
+- A write into an outside value, such as `o.n = n`, gives the model no new value of `o`. The counter of the calls takes the written value
+  instead (`tells` in `asked.rs`). Without this, Lean could prove that `o.sum()` never depends on `n`.
 
 ## What can go wrong
 

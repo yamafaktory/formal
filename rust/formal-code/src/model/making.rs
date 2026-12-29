@@ -8,7 +8,10 @@ use super::{
         typed,
     },
     outside::WITH,
-    syntax::Form,
+    syntax::{
+        Form,
+        Syntax,
+    },
     translate::{
         Outcome,
         Translator,
@@ -111,11 +114,7 @@ impl<'t> Translator<'_, 't> {
         entries: &[Node<'t>],
         base: Option<Node<'t>>,
     ) -> Outcome<Value> {
-        let lends = |entry: &Node<'t>| {
-            let text = self.syntax.text(*entry);
-            let mut words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
-            words.any(|word| word == "mut" || self.frame.lent.contains(&word))
-        };
+        let lends = |entry: &Node<'t>| self.lends_itself(*entry);
         if !self.reach.open || entries.iter().chain(&base).any(lends) {
             return Err(self.unknown(node));
         }
@@ -128,6 +127,29 @@ impl<'t> Translator<'_, 't> {
         let rest = base.map_or("", |_| " and the rest of another value");
         let whole = format!("{name}{WITH}the fields {}{rest}", names.join(", "));
         self.asked(node, whole, &values, Some(ty), false)
+    }
+
+    /// Whether the value of `node` can be or hold a `&mut` that `node` names itself. The answer of a
+    /// call that keeps one is not among these, because the call decides that on its own.
+    fn lends_itself(&self, node: Node<'t>) -> bool {
+        match node.kind() {
+            "identifier" | "self" => {
+                let name = self.syntax.text(node);
+                self.frame.lent.contains(&name) || self.can_write(node)
+            }
+            "mutable_specifier" | "closure_expression" | "macro_invocation" => true,
+            "call_expression" => {
+                let part = |name: &str| node.child_by_field_name(name);
+                let called = part("function").map_or("", |name| self.syntax.text(name));
+                let last = called.rsplit("::").next().unwrap_or(called);
+                let wraps = last.starts_with(char::is_uppercase)
+                    || called.contains("::") && ["from", "new"].contains(&last);
+                wraps && part("arguments").is_none_or(|held| self.lends_itself(held))
+            }
+            _ => Syntax::children(node)
+                .into_iter()
+                .any(|child| self.lends_itself(child)),
+        }
     }
 
     pub(super) fn build(

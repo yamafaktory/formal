@@ -49,6 +49,36 @@ use crate::{
 
 const ROUNDS: usize = 64;
 
+/// `whole` with blanks in the place of each comment, so that no byte and no line moves.
+fn without_comments(tree: &Tree, whole: &str) -> Option<String> {
+    let mut spans = Vec::new();
+    let mut waiting = vec![tree.root_node()];
+    while let Some(node) = waiting.pop() {
+        if matches!(node.kind(), "line_comment" | "block_comment") {
+            spans.push(node.byte_range());
+            continue;
+        }
+        let mut cursor = node.walk();
+        waiting.extend(node.named_children(&mut cursor));
+    }
+    if spans.is_empty() {
+        return None;
+    }
+    spans.sort_unstable_by_key(|span| span.start);
+    let mut bare = String::with_capacity(whole.len());
+    let mut at = 0;
+    for span in spans {
+        bare += &whole[at..span.start];
+        let blank = whole[span.clone()].bytes().map(|byte| match byte {
+            b'\n' => '\n',
+            _ => ' ',
+        });
+        bare.extend(blank);
+        at = span.end;
+    }
+    Some(bare + &whole[at..])
+}
+
 fn line_starts(whole: &str, rows: &[usize]) -> Vec<usize> {
     let ends = whole.match_indices('\n').map(|(at, _)| at + 1);
     let ends: Vec<usize> = std::iter::once(0).chain(ends).collect();
@@ -132,7 +162,13 @@ impl<'p> Prepared<'p> {
         let mut parser = Parser::new();
         let ready = parser.set_language(&(grammar.language)());
         ready.map_err(|_| failed())?;
-        let tree = parser.parse(&whole, None).ok_or_else(failed)?;
+        let mut tree = parser.parse(&whole, None).ok_or_else(failed)?;
+        if language.modules.is_some()
+            && let Some(bare) = without_comments(&tree, &whole)
+        {
+            whole = bare;
+            tree = parser.parse(&whole, None).ok_or_else(failed)?;
+        }
         let macros = usable(&tree, language, &whole);
         let conditioned = language.modules.is_some()
             && conditioned(tree.root_node(), &whole, &build(parts, &rows));

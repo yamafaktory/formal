@@ -846,10 +846,30 @@ impl<'t> Translator<'_, 't> {
             return Ok(false);
         };
         let base = self.value(base)?;
-        if self.outer_owner(node, &base)?.is_none() || self.can_write(right) {
+        let Some(owner) = self.outer_owner(node, &base)? else {
+            return Ok(false);
+        };
+        if self.can_write(right) {
             return Ok(false);
         }
-        self.value(right)?;
+        let given = self.value(right)?;
+        let given = self.fixed(&given);
+        if left.kind() == "index_expression" {
+            let at = left.named_child(1).ok_or_else(|| self.unknown(left))?;
+            let at = self.value(at)?;
+            let whole = format!("{owner}::index_mut");
+            self.asked(node, whole, &[base, at, given], Some(Type::Unit), true)?;
+        } else {
+            let field = left.child_by_field_name("field");
+            let field = field.map_or("value", |field| self.syntax.text(field));
+            if let Some(operator) = node.child_by_field_name("operator") {
+                let whole = format!("{owner}::{field} {}", self.syntax.text(operator));
+                self.asked(node, whole, &[base, given], Some(Type::Unit), true)?;
+            } else {
+                self.counted(node)?;
+                self.tells(&format!("{field} changes"), &[base, given]);
+            }
+        }
         Ok(true)
     }
 
@@ -891,16 +911,22 @@ impl<'t> Translator<'_, 't> {
         self.asked(node, format!("{owner} in turn"), &[list], Some(gives), true)
     }
 
-    /// What the pattern `node` finds in a `Cow`. A model holds only that value, and not whether
-    /// the `Cow` owns it.
-    fn held_or_lent(&self, node: Node<'t>) -> Option<Node<'t>> {
-        let ty = node.child_by_field_name("type")?;
+    /// Whether `node` is a pattern for one of the two cases of a `Cow`. A model holds only the value
+    /// in it, and not whether the `Cow` owns it.
+    fn is_cow(&self, node: Node<'t>) -> bool {
+        let Some(ty) = node.child_by_field_name("type") else {
+            return false;
+        };
         let path = self.whole_path(self.syntax.text(ty));
-        let path = path.strip_prefix("std::borrow::").unwrap_or(&path);
+        let library = ["std::borrow::", "alloc::borrow::"];
+        let path = library
+            .iter()
+            .find_map(|held| path.strip_prefix(held))
+            .unwrap_or(&path);
         let known = matches!(path, "Cow::Owned" | "Cow::Borrowed");
         let own = !self.syntax.named("choice", "Cow").is_empty();
-        let held = node.kind() == "tuple_struct_pattern" && node.named_child_count() == 2;
-        (known && !own && held).then(|| node.named_child(1))?
+        let held = node.kind() == "tuple_struct_pattern" && node.child_count() == 4;
+        known && !own && held
     }
 
     /// A macro of another crate that stands where a pattern stands. It can only test the value, or
@@ -958,13 +984,18 @@ impl<'t> Translator<'_, 't> {
             let test = self.asked(node, whole, subject, Some(Type::Bool), false)?;
             return Ok(Some(test.text));
         }
-        if let Some(inner) = self.held_or_lent(node) {
+        if self.is_cow(node) {
+            let inner = node.child(2).filter(|inner| inner.kind() != "_");
             let whole = format!("{} matches", self.whole_path("std::borrow::Cow::Owned"));
             let one = std::slice::from_ref(subject);
             let owned = self.asked(node, whole, one, Some(Type::Bool), false)?.text;
             let lent = self.syntax.text(node).contains("Borrowed");
             let test = if lent { format!("(!{owned})") } else { owned };
-            return Ok(Some(match self.pattern(inner, subject, found)? {
+            let more = match inner {
+                Some(inner) => self.pattern(inner, subject, found)?,
+                None => None,
+            };
+            return Ok(Some(match more {
                 Some(more) => format!("({test} && {more})"),
                 None => test,
             }));

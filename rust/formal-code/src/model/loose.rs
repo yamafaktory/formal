@@ -9,6 +9,7 @@ use super::{
     outside::WITH,
     shared::{
         Writers,
+        is_label,
         mentioned,
     },
     syntax::Syntax,
@@ -303,6 +304,7 @@ impl<'t> Translator<'_, 't> {
                 return;
             }
             "closure_expression" | "async_block" => found.closures.push(node),
+            "assignment_expression" if is_label(self.syntax, node) => {}
             "assignment_expression" | "compound_assignment_expr" => found.writes.push(node),
             _ => {}
         }
