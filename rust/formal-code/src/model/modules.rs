@@ -2,7 +2,10 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
 };
 
 use tree_sitter::Node;
@@ -22,10 +25,18 @@ const ORDER_CASES: [&str; 3] = ["Less", "Equal", "Greater"];
 pub(super) type Module = Vec<String>;
 
 const BODY: &str = "fn ";
+const KINDS: [&str; 6] = [
+    "alias", "choice", "constant", "function", "global", "record",
+];
 pub(super) const BURIED: &str = "fn block";
 
 pub(super) fn body_of(function: Node<'_>) -> String {
     format!("{BODY}{}", function.start_byte())
+}
+
+fn split(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+    words.filter(|word| !word.is_empty())
 }
 
 fn plain(module: &Module) -> Module {
@@ -141,15 +152,51 @@ impl<'t> Syntax<'t> {
         module
     }
 
+    /// The names among `words` that an import of all of `path` can bring in.
+    fn brought(&self, path: &[String], words: &HashSet<&str>) -> Vec<String> {
+        let mut uses = Vec::new();
+        self.uses(self.root, &mut uses);
+        let imported: HashSet<&str> = uses
+            .into_iter()
+            .flat_map(|held| split(self.text(held)))
+            .collect();
+        let known = words.iter().filter(|word| {
+            imported.contains(*word) || KINDS.iter().any(|kind| !self.named(kind, word).is_empty())
+        });
+        if path.get(1).is_some_and(|word| word == "arch") {
+            let of_arch = known.filter(|word| word.starts_with(['_', 'v']));
+            return of_arch.map(ToString::to_string).collect();
+        }
+        let from = path.iter().rev().find(|word| *word != "*");
+        let inline = from.map_or_else(Vec::new, |from| self.named("module", from));
+        let mut texts: Vec<&str> = inline.into_iter().map(|node| self.text(node)).collect();
+        let files = self.modules.files.iter().enumerate();
+        let files = files.filter(|(_, file)| file.last() == from);
+        texts.extend(files.filter_map(|(at, _)| self.file_text(at)));
+        if texts.is_empty() || texts.iter().any(|text| text.contains("::*")) {
+            return known.map(ToString::to_string).collect();
+        }
+        let held: HashSet<&str> = texts.into_iter().flat_map(split).collect();
+        let known = known.filter(|word| held.contains(*word));
+        known.map(ToString::to_string).collect()
+    }
+
     /// Whether only the block that declares `item` names it in `function`. Then the declaration means
     /// the same at the top of the function.
     fn is_alone(&self, item: Node<'t>, function: Node<'t>) -> bool {
-        const KINDS: [&str; 6] = [
-            "alias", "choice", "constant", "function", "global", "record",
-        ];
         let Some((form, block)) = self.form(item).zip(item.parent()) else {
             return false;
         };
+        if form.kind == "owner" {
+            return true;
+        }
+        let text = self.text(function);
+        let start = function.start_byte();
+        let around = [
+            &text[..block.start_byte() - start],
+            &text[block.end_byte() - start..],
+        ];
+        let around: HashSet<&str> = around.into_iter().flat_map(split).collect();
         let names: Vec<String> = match (form.kind, form.part("name"), form.part("path")) {
             ("uses", _, Some(path)) => {
                 let mut names = Vec::new();
@@ -161,7 +208,8 @@ impl<'t> Syntax<'t> {
                     let owner = import.path.iter().rev().find(|word| *word != "*");
                     let owner = owner.map_or_else(Vec::new, |owner| self.named("choice", owner));
                     let [owner] = owner.as_slice() else {
-                        return false;
+                        names.extend(self.brought(&import.path, &around));
+                        continue;
                     };
                     let cases = owner
                         .child_by_field_name("body")
@@ -173,24 +221,16 @@ impl<'t> Syntax<'t> {
                 }
                 names
             }
+            ("constant", Some(name), _) if self.text(name) == "_" => return true,
             (kind, Some(name), _) if KINDS.contains(&kind) => vec![self.text(name).to_string()],
             _ => return false,
         };
-        let text = self.text(function);
-        let start = function.start_byte();
-        let around = [
-            &text[..block.start_byte() - start],
-            &text[block.end_byte() - start..],
-        ];
-        let mut around = around
-            .into_iter()
-            .flat_map(|text| text.split(|letter: char| !letter.is_alphanumeric() && letter != '_'));
         let again = names.iter().flat_map(|name| {
             let kinds = KINDS.iter();
             kinds.flat_map(|kind| self.named(kind, name))
         });
         let mut again = again.filter(|held| *held != item);
-        !around.any(|word| names.iter().any(|name| name == word))
+        !names.iter().any(|name| around.contains(name.as_str()))
             && !again.any(|held| block.byte_range().contains(&held.start_byte()))
     }
 
@@ -326,6 +366,11 @@ impl<'t> Syntax<'t> {
                     } else if let (Some(import), Some(steps)) = (import, steps.checked_sub(1)) {
                         self.module(&at, &import.path, Some(import), steps)?
                     } else {
+                        let inside = at.last().is_some_and(|last| last.starts_with(BODY));
+                        if place == 0 && inside && !self.binds(&at, word, skip) {
+                            at.pop();
+                            return self.module(&at, path, None, steps);
+                        }
                         self.library(word).filter(|_| place == 0)?
                     }
                 }

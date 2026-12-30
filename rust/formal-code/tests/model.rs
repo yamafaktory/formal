@@ -1390,7 +1390,7 @@ fn a_name_means_what_the_nearest_function_declares() {
     for (source, why) in [
         (
             "fn f(n: i64) -> i64 { if n > 1 { use other::g; return g(n); } g(n) }",
-            "inner block",
+            "cannot translate `g_0_",
         ),
         (
             "fn f(n: i64) -> i64 { use other::g; g(n) }",
@@ -6280,17 +6280,17 @@ fn an_impl_inside_a_function_is_read_like_one_outside() {
             "fn f(x: u8) -> bool { struct E { n: u8 } impl PartialEq for E { fn eq(&self, o: &E) -> bool { self.n / 10 == o.n / 10 } } E { n: x } == E { n: 12 } }",
             "E_eq (({ n := x } : E), ({ n := 12 } : E))",
         ),
+        (
+            "struct O { n: u8 } impl O { fn q(&self) -> u8 { self.n / 2 } } fn f(x: u8) -> u8 { { struct O { n: u8 } impl O { fn q(&self) -> u8 { self.n / 5 } } let o = O { n: x }; if o.q() > 3 { return 7; } } let o = O { n: x }; o.q() }",
+            "O_0_85_q",
+        ),
     ] {
         let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
         assert!(model.contains(held), "{source}\n{model}");
     }
-    for source in [
-        "struct O { n: u8 } impl O { fn q(&self) -> u8 { self.n / 2 } } fn f(x: u8) -> u8 { { struct O { n: u8 } impl O { fn q(&self) -> u8 { self.n / 5 } } let o = O { n: x }; if o.q() > 3 { return 7; } } let o = O { n: x }; o.q() }",
-        "fn f(x: u8) -> u8 { struct G<'a>(&'a mut u8); impl Drop for G<'_> { fn drop(&mut self) { *self.0 = 3; } } let mut y = x; { let g = G(&mut y); } y }",
-    ] {
-        if let Ok(model) = strict(source) {
-            panic!("{source}\n{model}");
-        }
+    let source = "fn f(x: u8) -> u8 { struct G<'a>(&'a mut u8); impl Drop for G<'_> { fn drop(&mut self) { *self.0 = 3; } } let mut y = x; { let g = G(&mut y); } y }";
+    if let Ok(model) = strict(source) {
+        panic!("{source}\n{model}");
     }
 }
 
@@ -8363,4 +8363,33 @@ fn outside_code_in_a_passed_closure_changes_what_the_caller_lends() {
         assert!(!model.contains("with the code at"), "{function}\n{model}");
         assert!(model.contains(held), "{function}\n{model}");
     }
+}
+
+#[test]
+fn an_import_in_an_inner_block_names_what_it_names_there() {
+    let own = "mod m { pub const K: u8 = 3; pub fn helper(n: u8) -> u8 { n / 3 } pub fn other(n: u8) -> u8 { n / 7 } pub fn only(n: u8) -> u8 { n } }\nfn helper(n: u8) -> u8 { n / 2 }\nfn other(n: u8) -> u8 { n / 5 }\nconst K: u8 = 5;\n";
+    for (function, held) in [
+        (
+            "fn f(n: u8) -> u8 { use m::helper; helper(n) }",
+            "Int.tdiv n 3",
+        ),
+        (
+            "fn f(n: u8) -> u8 { if n > 100 { use m::helper; helper(n) } else { helper(n) } }",
+            "Int.tdiv n 3",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let a = { use m::{only, K}; only(n) / K }; a / 2 + n / K / 2 }",
+            "only (n)",
+        ),
+    ] {
+        let model = in_crate(&[("k", &format!("{own}{function}"))], "f");
+        let model = model.unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+    }
+    let shared = "fn f(n: u8) -> u8 { let a = { use m::*; only(n) }; a / K }";
+    let refused = in_crate(&[("k", &format!("{own}{shared}"))], "f").expect_err(shared);
+    assert!(
+        refused.to_string().contains("in an inner block"),
+        "{refused}"
+    );
 }

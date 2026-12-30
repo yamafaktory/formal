@@ -105,6 +105,7 @@ pub(super) fn told_apart(node: Node<'_>, source: &str) -> Option<String> {
         }
         changes.extend(found.into_iter().map(|(at, end)| (at, end, own.clone())));
     }
+    changes.extend(imports_apart(node, body, source));
     if changes.is_empty() {
         return None;
     }
@@ -127,6 +128,76 @@ fn imports<'t>(node: Node<'t>, body: Node<'t>, found: &mut Vec<Node<'t>>) {
         }
         imports(child, body, found);
     }
+}
+
+/// The name that each part of an import gives, with the place where a new name goes.
+fn brought<'t>(node: Node<'t>, found: &mut Vec<(Node<'t>, bool)>) {
+    match node.kind() {
+        "identifier" => found.push((node, false)),
+        "scoped_identifier" => {
+            found.extend(node.child_by_field_name("name").map(|name| (name, false)));
+        }
+        "use_as_clause" => found.extend(node.child_by_field_name("alias").map(|name| (name, true))),
+        "scoped_use_list" => {
+            if let Some(list) = node.child_by_field_name("list") {
+                brought(list, found);
+            }
+        }
+        "use_list" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                brought(child, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The changes that give each import of an inner block a name of its own, when the rest of the
+/// function has the same name.
+fn imports_apart(node: Node<'_>, body: Node<'_>, source: &str) -> Vec<Change> {
+    let mut held = Vec::new();
+    imports(body, body, &mut held);
+    let whole = &source[node.byte_range()];
+    let start = node.start_byte();
+    let mut changes = Vec::new();
+    for item in held {
+        let (Some(block), Some(path)) = (item.parent(), item.child_by_field_name("argument"))
+        else {
+            continue;
+        };
+        let mut names = Vec::new();
+        brought(path, &mut names);
+        for (place, renamed) in names {
+            let name = &source[place.byte_range()];
+            let around = [
+                &whole[..block.start_byte() - start],
+                &whole[block.end_byte() - start..],
+            ];
+            let mut around = around.into_iter().flat_map(words);
+            if name == "self" || name == "_" || !around.any(|word| word == name) {
+                continue;
+            }
+            let row = item.start_position().row - node.start_position().row;
+            let own = format!("{name}_{row}_{}", place.start_position().column);
+            let mut found = Vec::new();
+            if words(whole).any(|word| word == own)
+                || uses(block, source, name, item, &mut found).is_none()
+            {
+                continue;
+            }
+            let given = if renamed {
+                own.clone()
+            } else {
+                format!("{name} as {own}")
+            };
+            changes.push((place.start_byte(), place.end_byte(), given));
+            let outside = |(at, _): &(usize, usize)| !item.byte_range().contains(at);
+            let found = found.into_iter().filter(outside);
+            changes.extend(found.map(|(at, end)| (at, end, own.clone())));
+        }
+    }
+    changes
 }
 
 fn choices<'t>(node: Node<'t>, source: &str, name: &str, found: &mut Vec<Node<'t>>) {

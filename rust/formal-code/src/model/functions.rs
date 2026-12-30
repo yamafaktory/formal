@@ -478,10 +478,12 @@ impl<'t> Translator<'_, 't> {
         }
         self.unpack_parameters(node)?;
         if self.syntax.has_modules() {
-            if self.buries(node) {
+            if let Some(item) = self.buried(node) {
+                let text = self.syntax.text(item);
+                let text = text.lines().next().unwrap_or(text);
                 return Err(refusal(
-                    node,
-                    "formal does not follow what the code declares in an inner block",
+                    item,
+                    &format!("formal does not follow `{text}` in an inner block"),
                 ));
             }
             self.from.push(body_of(node));
@@ -524,23 +526,21 @@ impl<'t> Translator<'_, 't> {
         self.checked().then(|| Rc::new(done))
     }
 
-    fn buries(&self, node: Node<'t>) -> bool {
+    /// What an inner block of `node` declares, when it means something else there than at the top of
+    /// the function.
+    fn buried(&self, node: Node<'t>) -> Option<Node<'t>> {
         let kinds = [
             "function", "uses", "record", "choice", "alias", "constant", "global", "module",
             "unlike",
         ];
-        let own = self
-            .syntax
-            .form(node)
-            .is_some_and(|form| kinds.contains(&form.kind))
-            && self
-                .syntax
-                .module_of(node)
-                .iter()
-                .any(|word| word == BURIED);
-        own || Syntax::children(node)
-            .into_iter()
-            .any(|child| self.buries(child))
+        let form = self.syntax.form(node);
+        let declares = form.is_some_and(|form| kinds.contains(&form.kind));
+        let home = || self.syntax.module_of(node);
+        if declares && home().iter().any(|word| word == BURIED) {
+            return Some(node);
+        }
+        let mut children = Syntax::children(node).into_iter();
+        children.find_map(|child| self.buried(child))
     }
 
     pub(super) fn owner_here(&mut self, node: Node<'t>) -> Outcome<Option<Type>> {
