@@ -90,6 +90,7 @@ mod traits;
 mod translate;
 mod turned;
 mod turns;
+mod twins;
 mod types;
 mod values;
 mod waiting;
@@ -509,6 +510,9 @@ fn settled(
             translator.chosen.push(BUILD.to_string());
         }
         let (written, blamed) = translator.spec(file, name);
+        if !reach.twins.borrow().is_empty() {
+            return written;
+        }
         let dropped = reach.dropped.borrow_mut().take();
         if let Some(why) = dropped {
             if reach.leaves_rest(&why) {

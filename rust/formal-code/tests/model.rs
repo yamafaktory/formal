@@ -952,6 +952,10 @@ fn a_rust_name_is_the_one_that_its_module_imports() {
             "mod inner { pub fn g(n: i64) -> i64 { n + 9 } }\nuse crate::a::g;\nfn f(n: i64) -> i64 { g(n) }",
             "* 3",
         ),
+        (
+            "use crate::a::T;\nuse crate::b;\nfn f(t: T, u: b::T) -> i64 { t.x }",
+            "input : T × T_2",
+        ),
     ] {
         let written = in_crate(&own(text), "f").unwrap_or_else(|why| panic!("{text}: {why}"));
         assert!(written.contains(wanted), "{text}\n{written}");
@@ -961,7 +965,6 @@ fn a_rust_name_is_the_one_that_its_module_imports() {
         "use other::T;\nfn f(t: T) -> i64 { t.x }",
         "use other::a;\nfn f(n: i64) -> i64 { a::g(n) }",
         "use other::String;\nfn f(s: String) -> String { s }",
-        "use crate::a::T;\nuse crate::b;\nfn f(t: T, u: b::T) -> i64 { t.x }",
         "#[cfg(some_name)]\nuse crate::a::g;\n#[cfg(not(some_name))]\nuse crate::b::g;\nfn f(n: i64) -> i64 { g(n) }",
         "mod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { h(n) }",
         "#[cfg(some_name)]\nmod inner { pub fn h(n: i64) -> i64 { n + 9 } }\nfn f(n: i64) -> i64 { inner::h(n) }",
@@ -8463,5 +8466,22 @@ fn a_call_means_the_function_of_a_trait_where_rust_takes_that_one() {
             refused.to_string().contains("one plain function"),
             "{refused}"
         );
+    }
+}
+
+#[test]
+fn two_types_of_one_name_have_names_of_their_own_in_the_model() {
+    let own = "pub mod a { pub enum Error { Low, High(u8) } pub fn go(n: u8) -> Error { if n > 3 { Error::High(n) } else { Error::Low } } }\npub mod b { pub struct Error { pub n: u8 } impl Error { pub fn half(&self) -> u8 { self.n / 2 } } }\n";
+    for function in [
+        "use a::Error;\nfn f(n: u8) -> u8 { let e = b::Error { n }; match a::go(n) { Error::High(k) => k / 2, Error::Low => e.half() } }",
+        "fn f(n: u8) -> u8 { use b::Error; let e = Error { n }; match a::go(n) { a::Error::High(k) => k / 2, _ => e.half() } }",
+        "use b::*;\nfn f(n: u8) -> u8 { let e = Error { n }; match a::go(n) { a::Error::High(k) => k / 2, _ => e.half() } }",
+        "use b::{self, Error as Own};\nfn f(n: u8) -> u8 { let e = Own { n }; let g = b::Error { n }; match a::go(n) { a::Error::High(k) => k / 2 + g.n / 2, _ => e.half() } }",
+    ] {
+        let model = in_crate(&[("k", &format!("{own}{function}"))], "f");
+        let model = model.unwrap_or_else(|why| panic!("{function}\n{why}"));
+        let types = ["\nstructure Error", "\ninductive Error"].map(|ty| model.matches(ty).count());
+        assert_eq!(types, [1, 1], "{function}\n{model}");
+        assert!(model.contains("Error_2"), "{function}\n{model}");
     }
 }

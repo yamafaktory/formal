@@ -42,6 +42,7 @@ use super::{
         trusted,
     },
     syntax::Syntax,
+    twins::told_apart,
 };
 use crate::{
     GRAMMARS,
@@ -114,6 +115,8 @@ pub(super) fn refuse(what: String) -> Refusal {
         what,
     }
 }
+
+const TWINS: usize = 40;
 
 pub(super) struct Prepared<'p> {
     parts: &'p [Part],
@@ -246,7 +249,7 @@ impl<'p> Prepared<'p> {
         Ok(())
     }
 
-    pub(super) fn read(&self, name: &str, open: bool) -> Result<String, Refusal> {
+    pub(super) fn read(&mut self, name: &str, open: bool) -> Result<String, Refusal> {
         let reach = Reach {
             open,
             ..Reach::default()
@@ -254,7 +257,21 @@ impl<'p> Prepared<'p> {
         self.read_with(name, reach)
     }
 
-    pub(super) fn read_with(&self, name: &str, reach: Reach) -> Result<String, Refusal> {
+    pub(super) fn read_with(&mut self, name: &str, reach: Reach) -> Result<String, Refusal> {
+        for _ in 0..TWINS {
+            let (written, renamed) = self.read_once(name, reach.afresh());
+            let Some(text) = renamed else {
+                return written;
+            };
+            self.whole = text;
+            self.tree = self.parsed(None)?;
+        }
+        self.read_once(name, reach).0
+    }
+
+    /// What formal reads, and the source where two types of one name have names of their own when it
+    /// meets such types.
+    fn read_once(&self, name: &str, reach: Reach) -> (Result<String, Refusal>, Option<String>) {
         let language = &self.loaded.language;
         let starts = line_starts(&self.whole, &self.rows);
         let root = |part: &Part| match part.module.as_slice() {
@@ -281,7 +298,10 @@ impl<'p> Prepared<'p> {
         };
         let place = (self.parts[0].file.as_str(), name);
         let written = settled(&syntax, &reach, self.conditioned, place);
-        written.map_err(|why| placed(why, &self.parts[1..], &self.macros, &self.whole, &starts))
+        let twins = reach.twins.borrow();
+        let renamed = (!twins.is_empty()).then(|| told_apart(&syntax, &self.whole, &twins));
+        let placed = |why| placed(why, &self.parts[1..], &self.macros, &self.whole, &starts);
+        (written.map_err(placed), renamed.flatten())
     }
 }
 

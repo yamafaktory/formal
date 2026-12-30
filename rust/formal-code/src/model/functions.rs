@@ -226,6 +226,10 @@ impl<'t> Translator<'_, 't> {
         if home == node.id() {
             Ok(())
         } else {
+            if !name.ends_with(' ') {
+                let twin = (name.to_string(), node.start_byte());
+                self.reach.twins.borrow_mut().insert(twin);
+            }
             Err(refusal(
                 node,
                 &format!("formal cannot put two things named `{name}` in one model"),

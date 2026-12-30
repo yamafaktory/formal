@@ -151,6 +151,8 @@ pub(super) struct Reach {
     pub(super) written: Rc<RefCell<HashSet<(usize, String)>>>,
     pub(super) handles: Rc<RefCell<HashMap<usize, String>>>,
     pub(super) dropped: Rc<RefCell<Option<Refusal>>>,
+    /// The types that share their name with another one of the model, with the place of each.
+    pub(super) twins: Rc<RefCell<BTreeSet<(String, usize)>>>,
     /// The types whose own `drop` runs before a function returns, with the function.
     pub(super) endings: Rc<RefCell<BTreeSet<(usize, String)>>>,
     /// The variables that unknown code can still change after its call.
@@ -185,6 +187,16 @@ pub(super) struct Reach {
 }
 
 impl Reach {
+    /// The same question, with nothing learnt yet.
+    pub(super) fn afresh(&self) -> Self {
+        Self {
+            open: self.open,
+            gap: self.gap.clone(),
+            cuts: self.cuts,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn stands_for(&self, whole: &str, code: &str) {
         let mut sources = self.sources.borrow_mut();
         sources.insert(whole.to_string(), code.to_string());
