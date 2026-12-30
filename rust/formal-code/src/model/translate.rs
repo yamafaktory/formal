@@ -121,6 +121,10 @@ pub(super) struct Translator<'s, 't> {
     pub(super) given_now: Option<Given<'t>>,
     /// The places that calls gave when the code read their answers, by those calls.
     pub(super) kept: HashMap<usize, Place<'t>>,
+    /// The types that the code reads or changes at each `*`.
+    pub(super) stars: HashMap<usize, Vec<Type>>,
+    /// The places that receivers stand for through a `deref_mut` of the code.
+    pub(super) given_at: HashMap<usize, Place<'t>>,
     pub(super) calling: Vec<usize>,
     pub(super) keeps: bool,
     pub(super) listed: Vec<usize>,
@@ -241,6 +245,8 @@ impl<'s, 't> Translator<'s, 't> {
             puts: HashMap::new(),
             given_now: None,
             kept: HashMap::new(),
+            stars: HashMap::new(),
+            given_at: HashMap::new(),
             calling: Vec::new(),
             keeps: false,
             listed: Vec::new(),

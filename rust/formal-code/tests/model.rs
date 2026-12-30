@@ -8124,3 +8124,45 @@ fn a_word_that_lean_keeps_for_itself_names_no_outside_value() {
         }
     }
 }
+
+#[test]
+fn a_result_of_one_type_that_lends_a_place_leaves_the_file_readable() {
+    let head = "type Result<T> = std::result::Result<T, u8>;\nstruct S { v: Vec<u8> }\n";
+    let lent = "impl S { fn at(&mut self, k: usize) -> Result<&mut u8> { if k > 3 { return Err(1); } Ok(&mut self.v[k]) } }\n";
+    for function in [
+        "fn f(n: u8) -> u8 { n }",
+        "fn f(s: &mut S) -> Result<()> { let k = s.at(1)?; *k = 2; Ok(()) }",
+        "fn f(s: &mut S) { if let Ok(k) = s.at(1) { *k = 2; } }",
+    ] {
+        let source = format!("{head}{lent}{function}");
+        strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+    }
+}
+
+#[test]
+fn a_change_through_the_own_index_or_the_own_deref_of_a_type_goes_into_the_value() {
+    let head = "struct S { n: u8, v: Vec<u8> }\nimpl std::ops::DerefMut for S { fn deref_mut(&mut self) -> &mut Vec<u8> { self.n = 9; &mut self.v } }\nimpl std::ops::Deref for S { type Target = Vec<u8>; fn deref(&self) -> &Vec<u8> { &self.v } }\nstruct T { v: Vec<u8> }\nimpl std::ops::IndexMut<usize> for T { fn index_mut(&mut self, i: usize) -> &mut u8 { &mut self.v[i] } }\nimpl std::ops::Index<usize> for T { type Output = u8; fn index(&self, i: usize) -> &u8 { &self.v[i] } }\n";
+    let cases = [
+        ("fn f(s: &mut S) { s.push(3); }", "S_deref_mut_puts_ ("),
+        ("fn f(s: &mut S) { s[0] = 3; }", "S_deref_mut_puts_ ("),
+        ("fn f(t: &mut T) { t[1] = 4; }", "T_index_mut_puts_ ("),
+        ("fn f(t: &mut T) { t[1] += 4; }", "T_index_mut_puts_ ("),
+        (
+            "fn f(t: &mut T) { set(&mut t[2]); }\nfn set(k: &mut u8) { *k = 2; }",
+            "T_index_mut_puts_ (",
+        ),
+        (
+            "fn f(s: &mut S, x: &u8) -> u64 { s.push(3); *x as u64 }",
+            "S_deref_mut_puts_ (",
+        ),
+    ];
+    for (function, held) in cases {
+        let source = format!("{head}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+        assert!(!model.contains("outside'"), "{function}\n{model}");
+    }
+    let source = format!("{head}fn f(s: &S) -> Vec<u8> {{ (**s).clone() }}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("outside'"), "{model}");
+}

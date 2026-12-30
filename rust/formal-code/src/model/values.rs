@@ -144,6 +144,30 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn value(&mut self, node: Node<'t>) -> Outcome<Value> {
+        let value = self.value_at(node)?;
+        self.starred(node, &value.ty);
+        Ok(value)
+    }
+
+    /// Remembers which type the code reads at `node`, when it writes a `*` there.
+    pub(super) fn starred(&mut self, node: Node<'t>, ty: &Type) {
+        let mut node = node;
+        while matches!(node.kind(), "unary_expression" | "parenthesized_expression") {
+            if node.kind() == "unary_expression" {
+                if node.child(0).is_none_or(|sign| sign.kind() != "*") {
+                    return;
+                }
+                let held = self.stars.entry(node.id()).or_default();
+                held.push(ty.clone());
+            }
+            let Some(inner) = node.named_child(0) else {
+                return;
+            };
+            node = inner;
+        }
+    }
+
+    fn value_at(&mut self, node: Node<'t>) -> Outcome<Value> {
         if self.giving != Some(self.syntax.plain(node).id())
             && let Some((value, place)) = self.given_place(node)?
         {

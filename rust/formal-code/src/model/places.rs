@@ -150,7 +150,16 @@ fn replaced(whole: &str, at: usize, count: usize, rest: &[Step], value: &str) ->
 
 impl<'t> Translator<'_, 't> {
     pub(super) fn place(&mut self, node: Node<'t>) -> Outcome<Place<'t>> {
+        let place = self.place_at(node)?;
+        self.starred(node, &place.value.ty);
+        Ok(place)
+    }
+
+    fn place_at(&mut self, node: Node<'t>) -> Outcome<Place<'t>> {
         let node = self.syntax.plain(node);
+        if let Some(place) = self.given_at.get(&node.id()) {
+            return Ok(place.clone());
+        }
         let form = self.syntax.form(node).ok_or_else(|| self.unknown(node))?;
         if form.kind == "name" {
             let name = self.syntax.text(node);
@@ -226,9 +235,25 @@ impl<'t> Translator<'_, 't> {
             place.path.push(Step::Apart { from, field, held });
             return Ok(place);
         }
+        if !self.has_field(&place.value.ty, &name)
+            && let Some(inner) =
+                self.through_own(node, place.clone(), ["DerefMut", "deref_mut"], None)?
+        {
+            place = inner;
+        }
         place.value = self.field(node, &place.value, &name)?;
         place.path.push(Step::Field(escaped(&name)));
         Ok(place)
+    }
+
+    fn has_field(&self, ty: &Type, name: &str) -> bool {
+        match self.types.head(ty) {
+            Type::Shape(shape) => {
+                shape.hidden.iter().any(|held| held == name)
+                    || shape.fields().iter().any(|(held, _)| held == name)
+            }
+            _ => false,
+        }
     }
 
     fn item_place(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Place<'t>> {
@@ -252,6 +277,18 @@ impl<'t> Translator<'_, 't> {
             let field = "index".to_string();
             place.path.push(Step::Apart { from, field, held });
             return Ok(place);
+        }
+        if matches!(self.types.head(&place.value.ty), Type::Shape(_)) {
+            let by = self.value(at)?;
+            let by = self.fixed(&by);
+            let own = ["IndexMut", "index_mut"];
+            if let Some(inner) = self.through_own(node, place.clone(), own, Some(by))? {
+                return Ok(inner);
+            }
+            let own = ["DerefMut", "deref_mut"];
+            if let Some(inner) = self.through_own(node, place.clone(), own, None)? {
+                place = inner;
+            }
         }
         let item = self.types.open();
         let list = Type::List(Box::new(item.clone()));

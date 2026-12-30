@@ -228,7 +228,11 @@ impl<'t> Translator<'_, 't> {
                 _ => &[],
             };
             let is = |text: &str| text == word || hidden.contains(&text);
-            if self.bodies.iter().any(|body| self.has_word(*body, &is)) {
+            if self
+                .bodies
+                .iter()
+                .any(|body| self.has_word(*body, name, &is))
+            {
                 if self.reach.open {
                     let mut handles = self.reach.handles.borrow_mut();
                     handles.insert(ty.id(), format!("a function `{word}` of its own"));
@@ -272,11 +276,24 @@ impl<'t> Translator<'_, 't> {
         CLONING.contains(&name)
     }
 
-    fn has_word(&self, node: Node<'t>, is: &impl Fn(&str) -> bool) -> bool {
+    /// Whether the `*` at `node` can reach a value of the type `name`.
+    fn may_read(&self, node: Node<'t>, name: &str) -> bool {
+        let read = self.stars.get(&node.id());
+        read.is_none_or(|types| {
+            types.iter().any(|ty| {
+                let head = self.types.head(ty);
+                matches!(head, Type::Open(_))
+                    || self.types.name(&head).is_some_and(|held| held == name)
+            })
+        })
+    }
+
+    fn has_word(&self, node: Node<'t>, name: &str, is: &impl Fn(&str) -> bool) -> bool {
         let first = node.child(0);
         let form = self.syntax.form(node);
         let filled = form.is_some_and(|form| form.kind == "list" && form.part("times").is_some());
-        if (first.is_some_and(|sign| sign.kind() == "*") && is("*")) || (filled && is("vec")) {
+        let star = first.is_some_and(|sign| sign.kind() == "*") && is("*");
+        if (star && self.may_read(node, name)) || (filled && is("vec")) {
             return true;
         }
         let mut cursor = node.walk();
@@ -284,7 +301,7 @@ impl<'t> Translator<'_, 't> {
         if node.child_count() == 0 {
             return node.is_named() && is(self.syntax.text(node));
         }
-        children.any(|child| self.has_word(child, is))
+        children.any(|child| self.has_word(child, name, is))
     }
 
     pub(super) fn put(&mut self, node: Node<'t>, at: Node<'t>, value: &Value) -> Outcome<()> {

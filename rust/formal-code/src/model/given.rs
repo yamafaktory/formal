@@ -100,6 +100,58 @@ impl<'t> Translator<'_, 't> {
         ))
     }
 
+    /// The place that the `index_mut` or the `deref_mut` of the code gives inside `place`.
+    pub(super) fn through_own(
+        &mut self,
+        node: Node<'t>,
+        mut place: Place<'t>,
+        function: [&'static str; 2],
+        at: Option<Value>,
+    ) -> Outcome<Option<Place<'t>>> {
+        let shape = matches!(self.types.head(&place.value.ty), Type::Shape(_));
+        if !shape || !self.checked() || !self.redefines(function[0], function[1]) {
+            return Ok(None);
+        }
+        let mut values = vec![place.value.clone()];
+        values.extend(at);
+        let Some(own) = self.of_library_trait(node, function, &values)? else {
+            return Ok(None);
+        };
+        self.changeable(node, place.name)?;
+        self.declared_mutable(std::iter::once(place.name), &self.unknown(node))?;
+        let outer = self.giving.replace(node.id());
+        let done = self.copied_for(node, function[1], own, &values, Vec::new());
+        self.giving = outer;
+        let done = done?;
+        if done.counts || done.parameters.len() != values.len() {
+            return Err(self.unknown(node));
+        }
+        let mut texts = Vec::new();
+        for (value, ty) in values.into_iter().zip(&done.parameters) {
+            self.same(node, &value.ty, ty)?;
+            texts.push(value.text);
+        }
+        let given = self.puts_with(node, &done, &mut texts)?;
+        let given = given.ok_or_else(|| self.unknown(node))?;
+        let action = format!("{} ({})", defined(&done.name), texts.join(", "));
+        let answer = self.bind(&action, done.gives());
+        let count = done.lent.len() + 1;
+        let root = self.variable(node, place.name)?.text;
+        let changed = projection(&answer.text, given.order + 1, count);
+        self.store_in(&place, &root, &changed);
+        let held = self.named(&Value {
+            text: projection(&answer.text, 0, count),
+            ty: done.result.clone(),
+        });
+        place.path.push(Step::Given {
+            puts: given.puts,
+            after: given.after,
+            held: held.text.clone(),
+        });
+        place.value = held;
+        Ok(Some(place))
+    }
+
     /// Translates the function that puts a value where the answer of `function` refers to.
     pub(super) fn putting(
         &mut self,

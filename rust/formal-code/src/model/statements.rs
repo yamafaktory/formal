@@ -142,7 +142,7 @@ impl<'s, 't> Translator<'s, 't> {
             "update" => match self.own_method(node)? {
                 Some(value) => Ok(wanted.then_some(value)),
                 None if self.own_update(node, form)? => Ok(None),
-                None => self.update(node, form).map(|()| None),
+                None => self.update_inside(node, form).map(|()| None),
             },
             "discard" => {
                 let value = form.part("value").ok_or_else(|| self.unknown(node))?;
@@ -216,6 +216,30 @@ impl<'s, 't> Translator<'s, 't> {
                 Ok(wanted.then_some(value))
             }
         }
+    }
+
+    /// Changes a place, or the value inside it that the `DerefMut` of the code gives.
+    fn update_inside(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
+        let place = form.part("name").or(form.part("place"));
+        let place = place.filter(|_| form.part("operator").is_none());
+        let Some(place) = place.filter(|_| self.redefines("DerefMut", "deref_mut")) else {
+            return self.update(node, form);
+        };
+        let before = self.clone();
+        let inner = self
+            .place(place)
+            .and_then(|held| self.through_own(node, held, ["DerefMut", "deref_mut"], None));
+        let Some(inner) = inner? else {
+            self.back_to(before);
+            return self.update(node, form);
+        };
+        let id = self.syntax.plain(place).id();
+        self.given.insert(id, inner.value.clone());
+        self.given_at.insert(id, inner);
+        let done = self.update(node, form);
+        self.given.remove(&id);
+        self.given_at.remove(&id);
+        done
     }
 
     /// The type that a `&mut` points at, or the type itself.

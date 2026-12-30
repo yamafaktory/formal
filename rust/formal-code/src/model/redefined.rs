@@ -110,7 +110,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     /// The function `name` that an implementation of the trait `wanted` gives for these values.
-    fn of_library_trait(
+    pub(super) fn of_library_trait(
         &mut self,
         node: Node<'t>,
         [wanted, name]: [&str; 2],

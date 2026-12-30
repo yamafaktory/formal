@@ -493,9 +493,39 @@ impl<'t> Translator<'_, 't> {
             if let Ok(answer) = answer {
                 return Ok(Some(answer));
             }
+            self.back_to(before.clone());
+            if let Some(answer) = self.changing_deref(node, form, receiver)? {
+                return Ok(Some(answer));
+            }
         }
         self.back_to(before);
         Ok(None)
+    }
+
+    /// The same call where it changes the value that the `DerefMut` of the code gives.
+    fn changing_deref(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        receiver: Node<'t>,
+    ) -> Outcome<Option<Value>> {
+        let known = self.reach.size();
+        let inner = self
+            .place(receiver)
+            .and_then(|place| self.through_own(node, place, ["DerefMut", "deref_mut"], None));
+        if inner.is_err() && self.reach.size() > known {
+            return Err(self.unknown(node));
+        }
+        let Ok(Some(place)) = inner else {
+            return Ok(None);
+        };
+        let id = self.syntax.plain(receiver).id();
+        self.given.insert(id, place.value.clone());
+        self.given_at.insert(id, place);
+        let answer = self.call_made(node, form);
+        self.given.remove(&id);
+        self.given_at.remove(&id);
+        Ok(answer.ok())
     }
 
     pub(super) fn call_here(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Value> {

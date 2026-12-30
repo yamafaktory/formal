@@ -56,8 +56,8 @@ fn first_of(list: &str) -> &str {
     for (at, letter) in list.char_indices() {
         match letter {
             '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' | ',' if depth == 0 => return &list[..at],
             '>' | ')' | ']' => depth -= 1,
-            ',' if depth == 0 => return &list[..at],
             _ => {}
         }
     }
