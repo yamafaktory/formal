@@ -185,6 +185,13 @@ impl<'t> Translator<'_, 't> {
             let inner = kept.node;
             return self.at_home(kept, |own| own.run_step(inner, item));
         }
+        if let Some((name, function)) = self.own_function(closure) {
+            if let Some(item) = item {
+                return self.staged(step, "map", item);
+            }
+            let done = self.translated(step, name, function, None)?;
+            return self.run(step, &done, &[], Vec::new(), &[], 0);
+        }
         let form = self
             .syntax
             .form(closure)

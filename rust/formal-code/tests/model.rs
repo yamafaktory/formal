@@ -7506,3 +7506,72 @@ fn an_answer_whose_type_later_code_tells_can_still_hold_a_reference() {
     assert!(model.contains("let e : other_W"), "{model}");
     assert!(renewed(&model, "v") > 1, "{model}");
 }
+
+#[test]
+fn an_answer_moved_into_a_literal_can_still_hold_a_reference() {
+    for body in [
+        "let ks = other::kf(v); let k = other::KeyDown { ks, held: false }; other::go(k); v.len()",
+        "let ks = other::kf(v); other::go(other::Event::Key(ks)); v.len()",
+        "let k = other::KeyDown { ks: v, held: false }; other::go(k); 3",
+    ] {
+        let source = format!("fn f(v: &mut Vec<u8>) -> usize {{ {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{body}\n{why}"));
+        assert!(renewed(&model, "v") > 0, "{body}\n{model}");
+    }
+}
+
+#[test]
+fn a_pattern_and_a_parameter_tell_the_type_of_an_answer() {
+    for (source, wanted) in [
+        (
+            "use other::{C, X}; enum E { A(X), B(other::Y) } impl From<X> for E { fn from(x: X) -> E { E::A(x) } } impl From<other::Y> for E { fn from(y: other::Y) -> E { E::B(y) } } fn f(c: &C) -> Result<u8, E> { match c.poll() { Err(e @ X::Io(..)) => Err(E::from(e)), _ => Ok(1) } }",
+            "E.A",
+        ),
+        (
+            "use std::cell::RefMut; struct S { n: u8 } fn f(s: &std::cell::RefCell<S>) { let mut g = s.borrow_mut(); g.up(3); h(g); } fn h(mut g: RefMut<'_, S>) { g.up(4); }",
+            "let g : std_cell_RefMut_S",
+        ),
+        (
+            "use other::Point; fn f(p: Point<f32>, m: other::M) -> Point<f32> { if m.shift { Point { x: p.y, y: 0.0 } } else { p } }",
+            "structure other_Point_f32 where",
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{model}");
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+    }
+}
+
+#[test]
+fn a_function_by_name_runs_like_a_closure_that_calls_it() {
+    for body in [
+        "r.map_err(h).is_ok()",
+        "r.map_err(|e| h(e)).is_ok()",
+        "r.ok().unwrap_or_else(n).is_x()",
+    ] {
+        let source = format!(
+            "use other::{{X, Y, Z}}; fn h(x: X) -> Y {{ Y::new(x) }} fn n() -> Z {{ Z::new() }} fn f(r: Result<Z, X>) -> bool {{ {body} }}"
+        );
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{body}\n{why}"));
+        assert!(!model.contains("with the code at"), "{body}\n{model}");
+    }
+}
+
+#[test]
+fn a_map_takes_the_pairs_of_another_collection() {
+    let source = "use std::collections::BTreeMap; fn f(v: &[u8]) -> usize { let mut m = BTreeMap::new(); m.extend(v.iter().map(|i| (*i, 3u8))); let o = m.clone(); m.extend(o); m.len() }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(
+        model.matches("m := (Lang.withEntries ").count(),
+        2,
+        "{model}"
+    );
+}
+
+#[test]
+fn an_outside_value_becomes_a_number_through_a_question() {
+    let source =
+        "fn f(e: other::E) -> u32 { let k = u32::from(e.group); if k > 3 { 1 } else { k / 2 } }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("← (u32_from outside' "), "{model}");
+}

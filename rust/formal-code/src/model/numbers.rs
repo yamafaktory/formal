@@ -34,6 +34,12 @@ impl<'t> Translator<'_, 't> {
             let text = format!("({}.wrap {number})", self.width(&ty));
             return Ok(Value { text, ty });
         }
+        if let Type::Int(name) = ty
+            && node.kind() == "call_expression"
+            && self.outer_owner(node, &value)?.is_some()
+        {
+            return self.asked(node, format!("{name}::from"), &[value], Some(ty), true);
+        }
         let value = if head == Type::Char {
             Value {
                 text: format!("(Lang.code {})", value.text),

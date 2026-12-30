@@ -50,11 +50,18 @@ impl<'t> Translator<'_, 't> {
         if !plain(case) || !plain(name) || name == "Self" || generic || self.types_here(above) {
             return None;
         }
-        let whole = self.whole_path(above);
+        Some(self.type_at(above))
+    }
+
+    /// The outside type that `path` names without its parameters.
+    pub(super) fn type_at(&mut self, path: &str) -> Type {
+        let name = path.rsplit("::").next().unwrap_or(path);
+        let whole = self.whole_path(path);
         if self.syntax.writes_text(&format!("{name}<")) {
-            return Some(self.named_later(&format!("{whole}()")));
+            self.named_later(&format!("{whole}()"))
+        } else {
+            self.foreign_type(&whole)
         }
-        Some(self.foreign_type(&whole))
     }
 
     /// Gives `subject` the type that a pattern with the case `path` tells, when nothing told it yet.
@@ -86,31 +93,34 @@ impl<'t> Translator<'_, 't> {
         learnt.keys().any(|key| key.starts_with(&start))
     }
 
-    /// Remembers the type of an answer when the code at `node` uses it as another outside type. An
-    /// operator can take two types, so it tells nothing.
-    pub(super) fn learns_type(&self, node: Node<'t>, left: &Type, right: &Type) {
+    /// Remembers the type of an answer when the code at `node` uses it as another outside type, and says
+    /// whether that is new. An operator can take two types, so it tells nothing.
+    pub(super) fn learns_type(&self, node: Node<'t>, left: &Type, right: &Type) -> bool {
         if !self.reach.open || node.kind() == "binary_expression" {
-            return;
+            return false;
         }
         let Some((Type::Outside(left), Type::Outside(right))) = self.types.apart(left, right)
         else {
-            return;
+            return false;
         };
         let whole = |name: &str| {
             let found = self.outer_types.iter().find(|(held, _)| held == name);
             found.map(|(_, whole)| whole.clone())
         };
         let (Some(left), Some(right)) = (whole(&left), whole(&right)) else {
-            return;
+            return false;
         };
         let (answer, ty) = if is_answer(&left) {
             (left, right)
         } else {
             (right, left)
         };
-        if is_answer(&answer) && self.last_name(&answer) == answer && self.last_name(&ty) != answer
-        {
+        let learns = is_answer(&answer)
+            && self.last_name(&answer) == answer
+            && self.last_name(&ty) != answer;
+        if learns {
             self.reach.learnt.borrow_mut().insert(answer, ty);
         }
+        learns
     }
 }

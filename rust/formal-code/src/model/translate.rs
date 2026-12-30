@@ -650,11 +650,13 @@ impl<'s, 't> Translator<'s, 't> {
             Ok(())
         } else {
             self.learns_type(node, left, right);
-            Err(refusal(
-                node,
-                &format!("formal cannot match the types in `{}`", self.short(node)),
-            ))
+            Err(self.unmatched(node))
         }
+    }
+
+    pub(super) fn unmatched(&self, node: Node<'t>) -> Refusal {
+        let what = format!("formal cannot match the types in `{}`", self.short(node));
+        refusal(node, &what)
     }
 
     fn short(&self, node: Node<'t>) -> String {

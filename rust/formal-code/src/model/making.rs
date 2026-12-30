@@ -100,12 +100,8 @@ impl<'t> Translator<'_, 't> {
         {
             return Ok(None);
         }
-        let found = if owner.kind() == "identifier" {
-            self.foreign_type(&self.whole_path(self.syntax.text(owner)))
-        } else {
-            self.ty(owner)?
-        };
-        Ok(matches!(self.types.head(&found), Type::Outside(_)).then_some(found))
+        let known = owner.kind() != "identifier" && !matches!(self.ty(owner)?, Type::Outside(_));
+        Ok((!known).then(|| self.type_at(self.syntax.text(owner))))
     }
 
     /// A value of a type whose fields no file here tells. Only the value is unknown then, and each
@@ -152,7 +148,11 @@ impl<'t> Translator<'_, 't> {
         match node.kind() {
             "identifier" | "self" => {
                 let name = self.syntax.text(node);
-                self.frame.lent.contains(&name) || self.can_write(node)
+                let is_outside = self.find(name).is_some_and(|held| {
+                    matches!(self.types.head(&held.ty), Type::Outside(_))
+                        || self.answered(&held.ty).is_some()
+                });
+                !is_outside && (self.frame.lent.contains(&name) || self.can_write(node))
             }
             "mutable_specifier" | "closure_expression" | "macro_invocation" => true,
             "call_expression" => {

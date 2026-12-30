@@ -57,6 +57,14 @@ fn declared<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     Some(&rest[ends..])
 }
 
+/// Whether `text` is what formal gives where a chain of conditions fails, which no code reads.
+fn is_unused(text: &str) -> bool {
+    words(text)
+        .iter()
+        .all(|word| ["false", "default"].contains(word))
+        && text.contains("default")
+}
+
 impl<'t> Translator<'_, 't> {
     /// The values that the branches of an `if` give, with the line of each, when the line `at` starts
     /// with `text` one that gives a value.
@@ -76,6 +84,7 @@ impl<'t> Translator<'_, 't> {
     fn together(&self, parts: &[(usize, &str)], deep: usize) -> Origin {
         let mut origins = parts
             .iter()
+            .filter(|(_, part)| !is_unused(part))
             .map(|(at, part)| self.origin_at(part, deep, *at, self.frame.lines[*at].0));
         let first = origins.next().unwrap_or(Origin::Mixed);
         if origins.all(|origin| origin == first) {

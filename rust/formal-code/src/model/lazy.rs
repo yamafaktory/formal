@@ -154,6 +154,9 @@ impl<'t> Translator<'_, 't> {
             return true;
         }
         let step = self.closure_of(step);
+        if let Some((_, function)) = self.own_function(self.syntax.plain(step)) {
+            return self.needs_count(function);
+        }
         let body = self.syntax.form(self.syntax.plain(step));
         let body = body.and_then(|form| form.part("body"));
         body.is_some_and(|body| self.needs_count(body) || self.changed_inside(step, body).is_err())
@@ -285,6 +288,13 @@ impl<'t> Translator<'_, 't> {
             let kept = self.closures[at].clone();
             let inner = kept.node;
             return self.at_home(kept, |own| own.staged(inner, name, item));
+        }
+        if let Some((called, function)) = self.own_function(closure)
+            && self.needs_count(function)
+        {
+            let done = self.translated(node, called, function, None)?;
+            let answer = self.run(node, &done, &[], vec![item.clone()], &[], 0)?;
+            return self.passed(node, name, item, answer);
         }
         let form = self.syntax.form(closure);
         let Some(form) = form.filter(|form| form.kind == "closure") else {

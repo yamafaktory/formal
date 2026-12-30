@@ -124,6 +124,9 @@ impl<'t> Translator<'_, 't> {
         if !turns && !self.is_foreign(&value.ty, &wanted) {
             return Ok(value);
         }
+        if self.learns_type(node, &held, &wanted) {
+            return Err(self.unmatched(node));
+        }
         if self.goes_away(node)? {
             return Err(refusal(node, "code outside the file can change this value"));
         }

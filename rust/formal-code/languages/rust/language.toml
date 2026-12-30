@@ -696,6 +696,7 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "set.pop_last" = ["List.dropLast set -> set", "List.getLast? set -> item?"]
 "set.extend" = ["withItems set list -> set | united set set -> set"]
 "map.insert" = ["withEntry map item other -> map", "lookupFor map item other -> other?"]
+"map.extend" = ["withEntries map both -> map | withEntries map map -> map"]
 "map.remove" = ["withoutEntry map item -> map", "lookup map item -> other?"]
 "map.clear" = ["nothing map -> map"]
 "option.take" = ["nothingHeld item? -> item?", "same item? -> item?"]

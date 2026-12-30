@@ -597,6 +597,9 @@ def Lang.withEntry {κ ν : Type} [Ord κ] : List (κ × ν) → κ → ν → L
     | .eq => (l, v) :: rest
     | .gt => (l, w) :: withEntry rest k v
 
+def Lang.withEntries {κ ν : Type} [Ord κ] (xs ys : List (κ × ν)) : List (κ × ν) :=
+  ys.foldl (fun held (k, v) => withEntry held k v) xs
+
 def Lang.mapOf {κ ν : Type} [Ord κ] (xs : List (κ × ν)) : List (κ × ν) :=
   xs.foldl (fun held (k, v) => withEntry held k v) []
 
