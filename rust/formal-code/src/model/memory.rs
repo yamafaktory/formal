@@ -442,9 +442,7 @@ impl<'t> Translator<'_, 't> {
             if self.declares(from) {
                 return Ok(None);
             }
-            let syntax = self.syntax;
-            let form = syntax.form(node);
-            let aim = form.map_or(Ok(None), |form| self.aim(node, form))?;
+            let aim = self.aim_at(node, true)?;
             let ty = aim.unwrap_or_else(|| self.types.open());
             return self.default_now(node, &ty).map(Some);
         }

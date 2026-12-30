@@ -62,8 +62,13 @@ impl<'t> Translator<'_, 't> {
         if let Some(wanted) = form.part("wanted") {
             return self.ty(wanted).map(Some);
         }
+        self.aim_at(node, false)
+    }
+
+    /// The type that the code around `node` gives it. With `wide`, also through `?` and a field.
+    pub(super) fn aim_at(&mut self, node: Node<'t>, wide: bool) -> Outcome<Option<Type>> {
         let mut around = Vec::new();
-        let Some(mut aim) = self.aim_around(node, &mut around)? else {
+        let Some(mut aim) = self.aim_around(node, &mut around, wide)? else {
             return Ok(None);
         };
         for kind in around.into_iter().rev() {
@@ -71,6 +76,11 @@ impl<'t> Translator<'_, 't> {
                 ("some", Type::Option(inner))
                 | ("good", Type::Result(inner, _))
                 | ("bad", Type::Result(_, inner)) => *inner,
+                ("attempt", _) => match self.types.head(&self.frame.result) {
+                    Type::Option(_) => Type::Option(Box::new(aim)),
+                    Type::Result(..) => Type::Result(Box::new(aim), Box::new(self.types.open())),
+                    _ => return Ok(None),
+                },
                 _ => return Ok(None),
             };
         }
@@ -81,6 +91,7 @@ impl<'t> Translator<'_, 't> {
         &mut self,
         node: Node<'t>,
         around: &mut Vec<&'static str>,
+        wide: bool,
     ) -> Outcome<Option<Type>> {
         let mut below = node;
         while let Some(above) = below.parent() {
@@ -90,6 +101,8 @@ impl<'t> Translator<'_, 't> {
                 Some(form) => match form.kind {
                     "group" => {}
                     kind @ ("some" | "good" | "bad") => around.push(kind),
+                    "attempt" if wide => around.push("attempt"),
+                    "entry" if wide => return Ok(self.field_type(above, form)),
                     "block" if Self::ends_with(above, below) => {}
                     "let" => return form.part("type").map(|ty| self.ty(ty)).transpose(),
                     "return" | "function" => return Ok(Some(self.frame.result.clone())),
@@ -99,6 +112,18 @@ impl<'t> Translator<'_, 't> {
             below = above;
         }
         Ok(None)
+    }
+
+    fn field_type(&mut self, entry: Node<'t>, form: &Form<'t>) -> Option<Type> {
+        let literal = self.syntax.form(entry.parent()?.parent()?)?;
+        let owner = self.ty(literal.part("type")?).ok()?;
+        let Type::Shape(shape) = self.types.head(&owner) else {
+            return None;
+        };
+        let name = self.syntax.text(form.part("name")?);
+        let mut fields = shape.fields().iter();
+        let found = fields.find(|(held, _)| shape.record && held == name)?;
+        Some(found.1.clone())
     }
 
     fn ends_with(block: Node<'t>, last: Node<'t>) -> bool {

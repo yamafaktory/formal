@@ -7925,3 +7925,33 @@ fn a_default_value_of_an_outside_type_is_a_question() {
         assert!(model.contains("default outside')"), "{source}\n{model}");
     }
 }
+
+#[test]
+fn the_place_of_an_answer_tells_which_function_of_a_trait_runs() {
+    let head = "trait Tr { fn mk(n: u8) -> Self where Self: Sized; fn fr(n: u8) -> Result<Self, u8> where Self: Sized; fn up(&mut self, k: u8); }\nstruct A { n: u8 }\nstruct B { n: u8 }\nstruct W { a: A, b: B }\nimpl Tr for A { fn mk(n: u8) -> A { A { n: n / 2 } } fn fr(n: u8) -> Result<A, u8> { Err(n) } fn up(&mut self, k: u8) { self.n = k; } }\nimpl Tr for B { fn mk(n: u8) -> B { B { n } } fn fr(n: u8) -> Result<B, u8> { Ok(B { n }) } fn up(&mut self, k: u8) { self.n = k / 2; } }\n";
+    for (source, wanted) in [
+        ("fn f(n: u8) -> A { Tr::mk(n) }", vec!["← A_mk"]),
+        (
+            "fn f(n: u8) -> u8 { let k: B = Tr::mk(n); k.n }",
+            vec!["← B_mk"],
+        ),
+        (
+            "fn f(n: u8) -> Option<W> { Some(W { a: Tr::mk(n), b: Tr::mk(3) }) }",
+            vec!["← A_mk (n)", "← B_mk (3)"],
+        ),
+        (
+            "fn f(n: u8) -> Result<W, u8> { let a: A = Tr::fr(n)?; Ok(W { a, b: Tr::fr(n)? }) }",
+            vec!["← A_fr", "← B_fr"],
+        ),
+        (
+            "fn f(mut n: B) -> B { Tr::up(&mut n, 3); n }",
+            vec!["← B_up"],
+        ),
+    ] {
+        let source = format!("{head}{source}");
+        let model = strict_of(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for wanted in wanted {
+            assert!(model.contains(wanted), "{wanted}\n{model}");
+        }
+    }
+}

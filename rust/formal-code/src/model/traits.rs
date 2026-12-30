@@ -332,14 +332,74 @@ impl<'t> Translator<'_, 't> {
         let Some(held) = self.own_trait_in(&self.from, text) else {
             return Ok(None);
         };
+        let Some(function) = self.of_own_trait(&held, name) else {
+            return Ok(None);
+        };
+        if !Self::takes_itself(function) {
+            let ty = self.wanted_of(path, function)?;
+            return Ok(ty.map(|ty| (ty, Some(vec![held]))));
+        }
         let Some(first) = arguments.first() else {
             return Ok(None);
         };
+        let lent = (first.kind() == "reference_expression").then_some(first);
+        let first = lent.and_then(|lent| lent.child_by_field_name("value"));
+        let first = &first.unwrap_or(arguments[0]);
         let (lines, fresh) = (self.frame.lines.len(), self.fresh);
         let ty = self.value(*first)?.ty;
         self.frame.lines.truncate(lines);
         self.fresh = fresh;
         Ok(Some((ty, Some(vec![held]))))
+    }
+
+    /// The function `name` that the trait `held` declares, with a body or without one.
+    fn of_own_trait(&self, held: &str, name: &str) -> Option<Node<'t>> {
+        let found = self.syntax.items(&["unlike"], &self.from, held);
+        let body = found.first()?.child_by_field_name("body")?;
+        Syntax::children(body).into_iter().find(|function| {
+            let own = function.child_by_field_name("name");
+            function.kind().starts_with("function")
+                && own.map(|own| self.syntax.text(own)) == Some(name)
+        })
+    }
+
+    /// The type whose `function` the path calls, when only the place of the answer tells it.
+    fn wanted_of(&mut self, path: Node<'t>, function: Node<'t>) -> Outcome<Option<Type>> {
+        let Some(gives) = function.child_by_field_name("return_type") else {
+            return Ok(None);
+        };
+        let call = std::iter::successors(path.parent(), Node::parent);
+        let mut calls = call.filter(|held| held.kind() == "call_expression");
+        let Some(call) = calls.next() else {
+            return Ok(None);
+        };
+        let gives = self.syntax.text(gives);
+        let part = match gives.split_once('<') {
+            None if gives == "Self" => 0,
+            Some((whole, inner)) if inner.trim_start().starts_with("Self") => {
+                match whole.rsplit("::").next() {
+                    Some("Option") => 1,
+                    Some("Result") => 2,
+                    _ => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        };
+        let aim = self.aim_at(call, true)?;
+        let aim = aim.map(|aim| self.types.head(&aim));
+        Ok(match (part, aim) {
+            (0, aim) => aim,
+            (1, Some(Type::Option(inner))) | (2, Some(Type::Result(inner, _))) => Some(*inner),
+            _ => None,
+        }
+        .filter(|ty| !matches!(self.types.head(ty), Type::Open(_))))
+    }
+
+    fn takes_itself(function: Node<'t>) -> bool {
+        let parameters = function.child_by_field_name("parameters");
+        let own = parameters.map_or_else(Vec::new, Syntax::children);
+        own.first()
+            .is_some_and(|own| own.kind() == "self_parameter")
     }
 
     pub(super) fn of_written_type(
@@ -354,7 +414,6 @@ impl<'t> Translator<'_, 't> {
         if held.is_none() && !written || !self.syntax.has_modules() {
             return Ok(None);
         }
-        let named = self.own_trait_in(&self.from, self.syntax.text(path));
         let Some((ty, traits)) = self.path_type(path, held, name, arguments)? else {
             return Ok(None);
         };
@@ -365,11 +424,6 @@ impl<'t> Translator<'_, 't> {
                 None => Ok(None),
             };
         };
-        let parameters = function.child_by_field_name("parameters");
-        let own = parameters.map_or_else(Vec::new, Syntax::children);
-        if named.is_some() && own.first().is_none_or(|own| own.kind() != "self_parameter") {
-            return Ok(None);
-        }
         let mut all = arguments.to_vec();
         let lent = self.inner_arguments(node, &mut all)?;
         let values = self.values(&all)?;
