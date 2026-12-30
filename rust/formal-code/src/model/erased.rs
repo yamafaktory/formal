@@ -33,6 +33,12 @@ use super::{
     modules::imports,
     moving::standing,
     pinned::unpinned,
+    plainer::{
+        called_in_place,
+        called_on_first,
+        with_a_name,
+        without_declarations,
+    },
     quoted::quoted,
     waiting::{
         awaited_block,
@@ -909,6 +915,10 @@ fn expanded(
         .or_else(|| closed(node, source))
         .or_else(|| assigning(node, source))
         .or_else(|| declaring(node, source))
+        .or_else(|| with_a_name(node, source))
+        .or_else(|| called_in_place(node, source))
+        .or_else(|| called_on_first(node, source))
+        .or_else(|| without_declarations(node, source))
         .or_else(|| awaited_block(node, source))
         .or_else(|| unpinned(node, source))
         .or_else(|| indexed(node, source))

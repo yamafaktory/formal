@@ -95,11 +95,17 @@ impl<'t> Translator<'_, 't> {
         let function = function.filter(|_| self.reach.open && own)?;
         let raw = self.has_pointers(node, function);
         let asked = self.calling.len() == 1;
+        let mut names = names.to_vec();
+        for at in 0..names.len() {
+            names.extend(self.led_to(names[at]));
+        }
+        names.sort_unstable();
+        names.dedup();
         let names = names
             .iter()
             .filter(|name| self.find(name).is_some() && !self.shows_no_change(function, name));
         let followed = names.clone().all(|name| {
-            !self.is_pointer(name)
+            (!self.is_pointer(name) || self.is_steady_pointer(node, name))
                 && (asked || !self.frame.lent.contains(name))
                 && (self.changeable(node, name).is_ok() || self.is_hidden(name))
                 && (!self.frame.lent.contains(name) || self.bindings(function, name) <= 1)
@@ -383,7 +389,8 @@ impl<'t> Translator<'_, 't> {
         let Some(held) = self.find(name) else {
             return Ok(());
         };
-        if self.is_pointer(name) || self.changeable(node, name).is_err() && !self.is_hidden(name) {
+        let turned = self.is_pointer(name) && !self.is_steady_pointer(node, name);
+        if turned || self.changeable(node, name).is_err() && !self.is_hidden(name) {
             return Err(refusal(
                 node,
                 "the code decides itself what happens when a value that can change this one goes away",

@@ -355,6 +355,23 @@ impl<'t> Translator<'_, 't> {
         (!stuck && (!leaves.returns || body.is_some())).then_some(leaves)
     }
 
+    /// Whether later code or the caller can see the value of `name`, or one that it leads to.
+    fn matters_after(&self, node: Node<'t>, function: Node<'t>, name: &'t str) -> bool {
+        let mut names = self.led_to(name);
+        names.push(name);
+        names.iter().any(|name| {
+            self.frame.lent.contains(name) || is_read_after(self.syntax, name, node, function)
+        })
+    }
+
+    fn gives_back(&mut self, name: &str, root: &str, value: &str) {
+        if self.is_pointer(name) {
+            self.store(root, value);
+        } else {
+            self.line(format!("{root} := {value}"));
+        }
+    }
+
     fn stands_in(&mut self, node: Node<'t>, why: &Refusal, wanted: bool) -> Outcome<Option<Value>> {
         let is_macro = node.kind() == "macro_invocation";
         let Some(leaves) = self.exits_of(node) else {
@@ -379,7 +396,7 @@ impl<'t> Translator<'_, 't> {
         {
             return Ok(None);
         }
-        self.keeps |= raw && changed.iter().any(|name| self.frame.lent.contains(name));
+        self.keeps |= raw && self.reaches_lent(&changed);
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
         if Writers::strangers(self.syntax, &[node], known) {
             return Ok(None);
@@ -400,9 +417,7 @@ impl<'t> Translator<'_, 't> {
         let Some((reads, mut writes)) = self.used_by(node, &changed) else {
             return Ok(None);
         };
-        writes.retain(|(name, _)| {
-            self.frame.lent.contains(name) || is_read_after(self.syntax, name, node, function)
-        });
+        writes.retain(|(name, _)| self.matters_after(node, function, name));
         self.declared_mutable(writes.iter().map(|(name, _)| *name), why)?;
         let answer = if wanted {
             standard.unwrap_or_else(|| self.cast_answer(node))
@@ -433,9 +448,9 @@ impl<'t> Translator<'_, 't> {
         self.answers[at].loose = loose;
         let changed: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
         self.answers[at].fixed = self.fixed_among(function, &changed);
-        for (at, (_, value)) in writes.iter().enumerate() {
+        for (at, (name, value)) in writes.iter().enumerate() {
             let part = projection(&found.text, at + first, count);
-            self.line(format!("{} := {part}", value.text));
+            self.gives_back(name, &value.text, &part);
         }
         for (at, name) in names.iter().enumerate() {
             let value = Value {
@@ -520,11 +535,7 @@ impl<'t> Translator<'_, 't> {
             {
                 continue;
             }
-            let bound = self
-                .frame
-                .pointers
-                .iter()
-                .any(|(name, _)| *name == held.text);
+            let bound = self.is_pointer(held.name) && !self.is_steady_pointer(node, held.name);
             if bound || matches!(self.types.head(&held.ty), Type::Function(_)) {
                 return None;
             }
@@ -537,6 +548,7 @@ impl<'t> Translator<'_, 't> {
             }
             reads.push(value);
         }
+        writes.sort_by_key(|(name, _)| std::cmp::Reverse(self.led_to(name).len()));
         Some((reads, writes))
     }
 
@@ -557,7 +569,7 @@ impl<'t> Translator<'_, 't> {
         let holders = Writers::of(self.syntax, function, &self.plain.borrow());
         let mut lent = self.frame.lent.clone();
         let scope = self.frame.scope.iter().map(|held| held.name);
-        lent.extend(scope.filter(|name| !self.is_pointer(name) && self.is_only_given(name)));
+        lent.extend(scope.filter(|name| self.is_pointer(name) || self.is_only_given(name)));
         let mut changed = holders.changed(self.syntax, node, &lent)?;
         changed.extend(self.referring(node, function));
         changed.extend(self.returned_by(node));

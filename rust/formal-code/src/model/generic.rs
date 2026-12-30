@@ -347,6 +347,8 @@ impl<'t> Translator<'_, 't> {
         }
         let extra = self.captured_by(&functions);
         let given = self.given_types(node, function)?;
+        let mut functions = functions;
+        functions.extend(given.iter().cloned());
         let from = std::mem::replace(&mut self.from, self.syntax.module_of(function));
         let copy = self.copy(node, name, function, values, functions);
         self.from = from;
@@ -465,7 +467,7 @@ impl<'t> Translator<'_, 't> {
         let mut free = !functions.is_empty();
         let mut generics = functions;
         for (name, bounds) in self.declared(function)? {
-            if is_function(&bounds) {
+            if is_function(&bounds) || generics.iter().any(|(held, _)| *held == name) {
                 continue;
             }
             let ty = if self.is_free(&bounds)

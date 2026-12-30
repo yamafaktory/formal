@@ -101,7 +101,7 @@ impl<'t> Translator<'_, 't> {
                 let held = self
                     .find(name)
                     .is_some_and(|held| held.text == escaped(name));
-                held && self.frame.lent.contains(&name)
+                held && self.frame.lent.contains(&name) || self.is_pointer(name)
             });
             if !lent.contains(argument) && (own || self.reads_lent_field(*argument)?) {
                 lent.push(*argument);

@@ -82,14 +82,36 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn own_function(&self, node: Node<'t>) -> Option<(&'t str, Node<'t>)> {
-        self.syntax
+        let form = self
+            .syntax
             .form(node)
-            .filter(|form| form.kind == "name" && self.syntax.has_modules())?;
+            .filter(|_| self.syntax.has_modules())?;
+        if form.kind == "case" {
+            return self.own_path(form);
+        }
         let name = self.syntax.text(node);
+        if form.kind != "name" {
+            return None;
+        }
         if self.find(name).is_some() || self.frame.locals.contains(&name) {
             return None;
         }
         match self.functions(name).as_slice() {
+            [only] => Some((name, *only)),
+            _ => None,
+        }
+    }
+
+    /// The function that a path such as `module::name` or `Type::name` names.
+    fn own_path(&self, form: &Form<'t>) -> Option<(&'t str, Node<'t>)> {
+        let name = self.syntax.text(form.part("name")?);
+        let found = if let Some(found) = self.in_module(form, name) {
+            found
+        } else {
+            let owner = self.own_named(self.syntax.text(form.part("type")?))?;
+            self.owned(Some(&owner), name)
+        };
+        match found.as_slice() {
             [only] => Some((name, *only)),
             _ => None,
         }

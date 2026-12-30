@@ -290,7 +290,7 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
-    fn in_module(&self, form: &Form<'t>, name: &str) -> Option<Vec<Node<'t>>> {
+    pub(super) fn in_module(&self, form: &Form<'t>, name: &str) -> Option<Vec<Node<'t>>> {
         let path = self.syntax.text(form.part("type")?);
         let found = self.look(&["function"], &format!("{path}::{name}"));
         (self.syntax.has_modules() && !found.is_empty()).then_some(found)

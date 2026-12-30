@@ -5,7 +5,10 @@ use tree_sitter::Node;
 use super::{
     Refusal,
     places::Place,
-    shared::Writers,
+    shared::{
+        Writers,
+        mutable,
+    },
     syntax::Syntax,
     translate::{
         Outcome,
@@ -192,7 +195,7 @@ impl<'t> Translator<'_, 't> {
             return Err(why.clone());
         }
         if keeper || raw {
-            self.keeps |= changed.iter().any(|name| self.frame.lent.contains(name));
+            self.keeps |= self.reaches_lent(&changed);
         }
         self.declared_mutable(lent.iter().map(|(_, place)| place.name), why)?;
         let answer = gives.or(standard);
@@ -217,6 +220,45 @@ impl<'t> Translator<'_, 't> {
         Ok(Value {
             text: projection(&found.text, 0, count),
             ty: answer,
+        })
+    }
+
+    /// The variables that the reference in `name` leads to, the nearest one first. What unknown code
+    /// leaves in such a reference goes back into them.
+    pub(super) fn led_to(&self, name: &str) -> Vec<&'t str> {
+        let mut found: Vec<&'t str> = Vec::new();
+        let mut held = self.find(name);
+        while let Some(value) = held
+            && let Some((_, to)) = self
+                .frame
+                .pointers
+                .iter()
+                .rev()
+                .find(|(pointer, _)| *pointer == value.text)
+            && !found.contains(&to.place.name)
+        {
+            found.push(to.place.name);
+            held = self.find(to.place.name);
+        }
+        found
+    }
+
+    /// Whether one of `names`, or a variable that one of them leads to, belongs to the caller.
+    pub(super) fn reaches_lent(&self, names: &[&'t str]) -> bool {
+        let lent = |name: &&str| self.frame.lent.contains(name);
+        names
+            .iter()
+            .any(|name| lent(name) || self.led_to(name).iter().any(lent))
+    }
+
+    /// Whether `name` holds one reference for as long as it lives.
+    pub(super) fn is_steady_pointer(&self, node: Node<'t>, name: &str) -> bool {
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let function = around.find(|node| node.kind() == "function_item");
+        function.is_some_and(|function| {
+            let mut open = std::collections::HashSet::new();
+            mutable(self.syntax, function, &mut open);
+            self.is_pointer(name) && !open.contains(name)
         })
     }
 }

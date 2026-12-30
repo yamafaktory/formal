@@ -47,7 +47,7 @@ const REASONS: [&str; 2] = ["ok_or", "ok_or_else"];
 pub(super) struct Reference<'t> {
     text: String,
     root: String,
-    place: Rc<Place<'t>>,
+    pub(super) place: Rc<Place<'t>>,
     line: (usize, String),
 }
 

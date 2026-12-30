@@ -48,7 +48,10 @@ use super::{
         Value,
         refusal,
     },
-    types::Type,
+    types::{
+        Type,
+        width_of,
+    },
 };
 
 pub(super) const COUNT: &str = "outside'";
@@ -254,7 +257,7 @@ impl<'t> Translator<'_, 't> {
             if form.part("trait").is_some() {
                 return Ok(None);
             }
-            let outside = self.is_outside(&whole);
+            let outside = self.is_outside(&whole) || self.is_added_to_number(&whole);
             let missing = !outside && self.is_missing(path) && self.is_missing(&whole);
             if missing || outside {
                 return Ok(Some(self.called_by_path(&whole)));
@@ -274,7 +277,7 @@ impl<'t> Translator<'_, 't> {
                 }));
             }
             let free = self.find(text).is_none() && !self.frame.locals.contains(&text);
-            let outside = free && self.is_outside(text);
+            let outside = free && (self.is_outside(text) || self.is_added_to_number(text));
             let missing = free && !outside && self.is_missing(text);
             return Ok((missing || outside).then(|| self.called_by_path(text)));
         };
@@ -326,7 +329,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     /// The name of the type that the files here declare as `path`.
-    fn own_named(&self, path: &str) -> Option<String> {
+    pub(super) fn own_named(&self, path: &str) -> Option<String> {
         if self.language.setting("self") == Some(path) {
             return self.types.name(self.frame.owner.as_ref()?);
         }
@@ -367,6 +370,24 @@ impl<'t> Translator<'_, 't> {
             && !self.unread_impl(Some(owner), name)
     }
 
+    /// Whether `path` names a function that a trait outside the file gives to a number type.
+    fn is_added_to_number(&self, path: &str) -> bool {
+        let Some((owner, name)) = path.split_once("::") else {
+            return false;
+        };
+        let number = width_of(owner).is_some() || FLOATS.contains(&owner);
+        let keys = [
+            format!("{owner}::{name}"),
+            format!("{owner}.{name}"),
+            format!("integer.{name}"),
+        ];
+        let word = |letter: char| letter.is_alphanumeric() || letter == '_';
+        number
+            && name.chars().all(word)
+            && !keys.iter().any(|key| self.knows(key))
+            && self.syntax.named("function", name).is_empty()
+    }
+
     fn called_by_path(&mut self, path: &str) -> Called {
         let whole = self.whole_path(path);
         Called {
@@ -381,7 +402,8 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn added_method(&self, receiver: Node<'t>, value: Value, name: &str) -> Option<Called> {
-        let kind = self.kind_of(&value)?;
+        let tuple = matches!(self.types.head(&value.ty), Type::Tuple(_));
+        let kind = self.kind_of(&value).or(tuple.then_some("tuple"))?;
         let root = self.root(receiver);
         let held =
             root.and_then(|root| self.frame.scope.iter().rev().find(|held| held.name == root));
@@ -395,9 +417,11 @@ impl<'t> Translator<'_, 't> {
                 .any(|key| key.rsplit('.').next() == Some(name));
         let own = !self.syntax.named("function", name).is_empty();
         let apart = !self.points(receiver) && !self.can_write(receiver);
-        (still && !known && !own && apart).then(|| Called {
+        let reads = still && apart;
+        let lends = held.is_some() && !matches!(self.types.head(&value.ty), Type::Open(_));
+        (!known && !own && (reads || lends)).then(|| Called {
             whole: format!("{kind}::{name}"),
-            receiver: Some(value),
+            receiver: reads.then_some(value),
             gives: None,
             reads: Vec::new(),
             stops: !QUIET.contains(&name),
@@ -501,7 +525,7 @@ impl<'t> Translator<'_, 't> {
                     || own == Some(argument) && self.is_changeable(argument));
             if lent && !matches!(head, Type::Outside(_)) || self.reads_lent_field(argument)? {
                 let why = refusal(argument, "code outside the file can change this value");
-                if closures || !lent || self.reads_lent_field(argument)? {
+                if !lent || self.reads_lent_field(argument)? {
                     return Err(why);
                 }
                 if let Some(before) = before {
@@ -703,6 +727,7 @@ impl<'t> Translator<'_, 't> {
             "macro_invocation" => return self.outside_macro(node),
             "float_literal" => return self.float(node, "").map(Some),
             "call_expression" => return self.outside_method(node),
+            "integer_literal" if self.is_float(node) => return self.float(node, "").map(Some),
             _ => {}
         }
         let Some(form) = self.syntax.form(node) else {
@@ -717,13 +742,16 @@ impl<'t> Translator<'_, 't> {
                 let value = self.value(inner)?;
                 let owner = self.outer_owner(node, &value)?;
                 let (whole, ty) = match form.part("type") {
+                    Some(ty) if self.syntax.text(ty) == "_" => {
+                        ("as _".to_string(), self.types.open())
+                    }
                     Some(ty) => (format!("as {}", self.syntax.text(ty)), self.ty(ty)?),
                     None => (
                         format!("{} neg", owner.as_deref().unwrap_or_default()),
                         value.ty.clone(),
                     ),
                 };
-                let outside = matches!(self.types.head(&ty), Type::Outside(_));
+                let outside = matches!(self.types.head(&ty), Type::Outside(_) | Type::Open(_));
                 if owner.is_none() && !outside {
                     return Ok(None);
                 }
@@ -762,8 +790,22 @@ impl<'t> Translator<'_, 't> {
                 let whole = format!("{owner}.{}", self.syntax.text(name));
                 self.asked(node, whole, &[value], None, false).map(Some)
             }
-            "case" | "name" => {
+            "range" => {
+                let ends = [form.part("from"), form.part("to")];
+                let [from, to] = ends.map(|end| end.map_or("", |_| "_"));
+                let last = form.setting("last").map_or("", |_| "=");
+                let values = self.values(&ends.into_iter().flatten().collect::<Vec<_>>())?;
+                let whole = format!("a range {from}..{last}{to}");
+                self.asked(node, whole, &values, None, false).map(Some)
+            }
+            "bound" | "case" | "name" => {
                 let text = self.syntax.text(node);
+                if let Some(ty) = Self::constant_of_float(text) {
+                    let ty = self.foreign_type(ty);
+                    return self
+                        .asked(node, text.to_string(), &[], Some(ty), false)
+                        .map(Some);
+                }
                 let missing = text.contains("::") && self.is_missing(text);
                 if self.find(text).is_some() || !missing && !self.is_outside(text) {
                     return Ok(None);
@@ -917,6 +959,22 @@ impl<'t> Translator<'_, 't> {
             self.introduce(name, &part);
         }
         Ok(())
+    }
+
+    fn is_float(&self, node: Node<'t>) -> bool {
+        let text = self.syntax.text(node);
+        !text.starts_with("0x") && FLOATS.iter().any(|ty| text.ends_with(ty))
+    }
+
+    /// The type of a constant such as `f32::MAX` or `std::f64::consts::PI`.
+    fn constant_of_float(path: &str) -> Option<&'static str> {
+        let (home, name) = path.rsplit_once("::")?;
+        let constant = name.chars().all(|letter| !letter.is_lowercase());
+        let home = home
+            .trim_start_matches("std::")
+            .trim_start_matches("core::");
+        let home = home.trim_end_matches("::consts");
+        FLOATS.into_iter().find(|ty| constant && *ty == home)
     }
 
     pub(super) fn float(&mut self, node: Node<'t>, sign: &str) -> Outcome<Value> {

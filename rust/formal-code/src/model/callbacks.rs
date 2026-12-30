@@ -229,7 +229,7 @@ impl<'t> Translator<'_, 't> {
             if !self.is_loose(loose.as_deref(), why)? {
                 return Err(why.clone());
             }
-            self.keeps |= lent.iter().any(|name| self.frame.lent.contains(name));
+            self.keeps |= self.reaches_lent(lent);
             return Ok((standard, loose));
         }
         Ok((standard, None))

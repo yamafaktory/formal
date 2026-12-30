@@ -3145,7 +3145,10 @@ fn a_result_that_formal_cannot_match_leaves_only_the_last_part_unknown() {
     let source = "struct S { n: u8, k: Option<u8> }\nimpl S { fn f(&mut self) -> other::Held<&mut u8> { self.n = 4; match &mut self.k { Some(k) => Ok(k), None => Err(3) } } }";
     let model = open(source, "S::f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("self := { self with n := 4 }"), "{model}");
-    assert!(model.contains("self := v'1.2"), "{model}");
+    assert!(
+        model.contains("self := { self with k := (some k) }"),
+        "{model}"
+    );
 }
 
 #[test]
@@ -5279,12 +5282,9 @@ fn the_rest_of_a_function_gets_each_value_that_can_reach_it() {
 
 #[test]
 fn the_rest_of_a_function_starts_before_a_pointer_that_it_uses() {
-    let source = "fn f() -> u8 { let mut n = 1u8; let p = &mut n; other::set(p); n }";
+    let source = "fn f(c: bool) -> u8 { let mut n = 1u8; let mut m = 2u8; let mut p = &mut n; if c { p = &mut m; } other::set(p); n }";
     let model = gapped(source).unwrap();
-    assert!(
-        model.contains("gap: let p = &mut n; other::set(p); n -/"),
-        "{model}"
-    );
+    assert!(model.contains("gap: other::set(p); n -/"), "{model}");
 }
 
 #[test]
@@ -5515,7 +5515,8 @@ fn a_number_that_gets_its_value_later_turns_into_a_type_of_another_crate() {
     assert!(!model.contains("with the code at"), "{model}");
     let kept = "use other::W; fn f(m: u16) -> W { let mut n = m; n += 1; n.weird() }";
     let model = open(kept, "f").unwrap();
-    assert!(model.contains("with the code at"), "{model}");
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(model.contains("(u16_weird outside' n)"), "{model}");
 }
 
 #[test]
@@ -6790,7 +6791,8 @@ fn a_range_can_hold_its_end() {
     }
     let kept = "fn f(n: u8) -> bool { let r = 1..=n; other::go(r.clone()); r.contains(&3) }";
     let model = open(kept, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(model.contains("with the code at"), "{model}");
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(model.contains("(a_range outside' 1 n)"), "{model}");
 }
 
 #[test]
@@ -7754,4 +7756,87 @@ fn a_test_that_changes_a_value_around_it_runs_for_each_item_that_a_list_keeps() 
     assert!(model.contains("continue"), "{model}");
     let early = "fn f(mut v: Vec<u8>) -> bool { let mut g = 0u8; v.retain(|&a| { if a == 7 { return true; } g += 1; a > g }); g > 3 }";
     assert!(strict(early).is_err());
+}
+
+#[test]
+fn unknown_code_changes_a_value_through_a_local_reference() {
+    let held = "struct S { a: u8, b: Vec<u8> }\n";
+    for (source, written) in [
+        (
+            "fn f(n: u8) -> u8 { let mut a = n; let r = &mut a; other::go(r); a }",
+            "a := r",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut a = n; let r = &mut a; let s = &mut *r; other::go(s); *r += 1; a }",
+            "r := s",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>) { let r = &mut v[0]; other::go(r); }",
+            "v := (List.set v ",
+        ),
+        (
+            "fn f(s: &mut S) -> usize { let r = &mut s.b; r.weird(); s.b.len() }",
+            "s := { s with b := r }",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut a = n; let r = &mut a; asm!(\"{}\", in(reg) r); a }",
+            "a := r",
+        ),
+    ] {
+        let source = format!("{held}{source}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(written), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_local_reference_that_outside_code_keeps_leaves_its_value_unknown() {
+    for source in [
+        "fn f(n: u8) -> u8 { let mut a = n; let r = &mut a; let g = other::go(r); other::stop(g); a }",
+        "fn f(n: u8) -> u8 { let mut a = n; let r = &mut a; let s = &mut *r; let g = other::go(s); other::stop(g); a }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(
+            model.contains("f::a with each change through a reference"),
+            "{model}"
+        );
+    }
+}
+
+#[test]
+fn a_function_with_a_path_is_a_value() {
+    let head = "struct P { n: u8 } impl P { fn new(n: u8) -> Self { Self { n } } fn get(&self) -> u8 { self.n } }\nmod m { pub fn one(n: u8) -> u8 { n / 2 } }\nfn half<T: Into<u8>>(t: T) -> u8 { let k: u8 = t.into(); k / 2 }\n";
+    for source in [
+        "fn f(o: Option<u8>) -> Option<P> { o.map(P::new) }",
+        "fn f(o: &[P]) -> Vec<u8> { o.iter().map(P::get).collect() }",
+        "fn f(o: Option<u8>) -> Option<u8> { o.map(m::one) }",
+        "fn f(o: Option<u8>) -> Option<u8> { o.map(half::<u8>) }",
+        "fn f(o: Option<[u8; 2]>) -> Option<u16> { o.map(u16::from_be_bytes) }",
+        "fn f(n: u8) -> u8 { half::<u8>(n) }",
+        "fn f(a: u8, b: u8) -> u8 { u8::max(a, b) }",
+        "fn f(a: u8, b: u8) -> std::cmp::Ordering { u8::cmp(&a, &b) }",
+        "fn f(a: u8) -> u8 { let mut a = a; let mut b = 2; let r = &mut a; let s = &mut b; std::mem::swap(r, s); a }",
+        "fn f(a: u8) -> u8 { let r = &mut (a / 2); *r += 1; *r }",
+    ] {
+        let source = format!("{head}{source}");
+        strict_of(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    }
+}
+
+#[test]
+fn constants_and_functions_of_outside_types_are_questions() {
+    for source in [
+        "fn f() -> f32 { f32::MAX }",
+        "fn f(x: f64) -> bool { x > f64::EPSILON && x != f64::MIN }",
+        "fn f(t: other::T) -> bool { t < other::T::MAX }",
+        "fn f(d: &[u8]) -> Option<u16> { u16::parse(d) }",
+        "fn f(n: u8) -> f64 { let mut c = 0f64; for i in 0..n { c += 255f64 / 2f64; } c }",
+        "fn f(p: other::Pool) -> other::R { p.many(1.., 0..) }",
+        "fn f(a: &other::G) -> other::P { (a.x(), a.y()).into() }",
+        "fn f(p: &other::W) -> u8 { extern \"C\" { fn go(p: &other::W) -> u8; } unsafe { go(p) } }",
+        "struct P { x: f32 } impl std::ops::MulAssign<f32> for P { fn mul_assign(&mut self, s: f32) { self.x *= s; } } impl P { fn g(mut self, s: f32) -> P { self *= s; self } } fn f(p: P) -> P { p.g(2.0) }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
 }
