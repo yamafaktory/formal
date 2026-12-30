@@ -10,6 +10,7 @@ use super::{
         Outcome,
         Round,
         S,
+        Scope,
         Task,
         VALUE,
         Writer,
@@ -20,20 +21,21 @@ use super::{
         Held,
         any,
         children,
+        method,
         plain,
-        started,
     },
-    types::WHOLE,
+    types::{
+        WHOLE,
+        is_open,
+    },
 };
 
-const NOTHING: [&str; 7] = [
-    "thread::sleep(",
-    "std::thread::sleep(",
-    "thread::yield_now(",
-    "std::thread::yield_now(",
-    "tokio::time::sleep(",
-    "tokio::task::yield_now(",
-    "std::hint::spin_loop(",
+const NOTHING: [&str; 5] = [
+    "std::thread::sleep",
+    "std::thread::yield_now",
+    "std::hint::spin_loop",
+    "tokio::time::sleep",
+    "tokio::task::yield_now",
 ];
 
 impl<'t> Writer<'t> {
@@ -137,25 +139,28 @@ impl<'t> Writer<'t> {
     fn statement(&mut self, node: Node<'t>) -> Outcome<()> {
         match node.kind() {
             "let_declaration" => self.declare(node),
-            "use_declaration" => Ok(()),
-            "const_item" => {
-                self.items.push(self.of(node));
+            "const_item" | "use_declaration" => {
+                let name = node.child_by_field_name("name").map(|name| self.of(name));
+                let hides = name.is_some_and(|name| self.items_named(name).len() > 1);
+                let text = self.of(node);
+                let known = ["use std::", "use core::", "use tokio::"];
+                let foreign = name.is_none() && !known.iter().any(|start| text.starts_with(start));
+                if hides || foreign {
+                    return Err(self.unread(node));
+                }
+                self.items.push(text);
                 Ok(())
             }
+            kind if kind.ends_with("_item") || kind == "macro_definition" => Err(self.unread(node)),
             _ => self.step(plain(node)),
         }
     }
 
     fn step(&mut self, node: Node<'t>) -> Outcome<()> {
-        let text = self.of(node);
-        if NOTHING.iter().any(|start| text.starts_with(start)) {
-            return if self.concerns(node) {
-                Err(self.unread(node))
-            } else {
-                Ok(())
-            };
+        if self.waits_only(node)? {
+            return Ok(());
         }
-        if started(node, self.text).is_some() {
+        if self.started(node).is_some() {
             return self.start(node).map(|_| ());
         }
         if self.is_scope(node) {
@@ -191,6 +196,47 @@ impl<'t> Writer<'t> {
         Ok(())
     }
 
+    /// Whether `node` only passes time.
+    fn waits_only(&self, node: Node<'t>) -> Outcome<bool> {
+        let call = match node.kind() {
+            "await_expression" => node.named_child(0).map_or(node, plain),
+            _ => node,
+        };
+        let path = call.child_by_field_name("function");
+        let path = path.and_then(|path| self.library(path));
+        if !path.is_some_and(|path| NOTHING.contains(&&*path)) {
+            return Ok(false);
+        }
+        let given = call.child_by_field_name("arguments");
+        let computes = given.is_some_and(|given| {
+            any(given, &|node| {
+                let path = node.child_by_field_name("function");
+                let is_time = path
+                    .and_then(|path| self.library(path))
+                    .is_some_and(|path| path.starts_with("std::time::Duration::from_"));
+                let kinds = [
+                    "binary_expression",
+                    "unary_expression",
+                    "macro_invocation",
+                    "index_expression",
+                    "block",
+                ];
+                kinds.contains(&node.kind()) || path.is_some() && !is_time
+            })
+        });
+        if computes {
+            return Err(self.unread(node));
+        }
+        Ok(true)
+    }
+
+    /// Whether the code around `self.scope[at]` can also leave its value there.
+    fn may_stay(&self, at: usize) -> bool {
+        let rounds = &self.tasks[self.task].loops;
+        let nested = rounds.last().is_some_and(|round| at < round.depth);
+        nested || self.choices.is_some_and(|depth| at < depth)
+    }
+
     /// Whether a `break` or a `continue` in `node` leaves `node`.
     fn jumps(&self, node: Node<'t>) -> bool {
         match node.kind() {
@@ -223,7 +269,12 @@ impl<'t> Writer<'t> {
         let (Some(function), Some(arguments)) = (part("function"), part("arguments")) else {
             return Ok(false);
         };
-        if !["drop", "mem::drop", "std::mem::drop"].contains(&self.of(function)) {
+        let is_prelude = self.of(function) == "drop" && !self.paths.declares("drop");
+        if !is_prelude
+            && self
+                .library(function)
+                .is_none_or(|path| path != "std::mem::drop")
+        {
             return Ok(false);
         }
         let given = children(arguments);
@@ -231,11 +282,7 @@ impl<'t> Writer<'t> {
         let Some(at) = self.scope.iter().rposition(|(held, _)| *held == name) else {
             return Ok(false);
         };
-        let nested = self.tasks[self.task]
-            .loops
-            .last()
-            .is_some_and(|round| at < round.depth);
-        if self.choices.is_some_and(|depth| at < depth) || nested {
+        if self.may_stay(at) {
             return Err(self.unread(node));
         }
         let held = std::mem::replace(&mut self.scope[at].1, Held::Gone);
@@ -245,21 +292,16 @@ impl<'t> Writer<'t> {
 
     /// Whether `node` puts a task into the list that waits for all of them.
     fn kept(&mut self, node: Node<'t>) -> Outcome<bool> {
-        let Some(function) = node.child_by_field_name("function") else {
+        let Some((owner, "push", given)) = method(node, self.text) else {
             return Ok(false);
         };
-        let Some(name) = self.of(function).strip_suffix(".push") else {
-            return Ok(false);
-        };
+        let name = self.of(owner);
         let Some(at) = self.scope.iter().rposition(|(held, _)| *held == name) else {
             return Ok(false);
         };
         if !matches!(self.scope[at].1, Held::Handles(_)) {
             return Ok(false);
         }
-        let given = node
-            .child_by_field_name("arguments")
-            .map_or_else(Vec::new, children);
         let task = given
             .first()
             .map(|given| self.handle(*given))
@@ -275,7 +317,7 @@ impl<'t> Writer<'t> {
     /// The task that `node` starts or names.
     fn handle(&mut self, node: Node<'t>) -> Outcome<Option<usize>> {
         let node = plain(node);
-        if started(node, self.text).is_some() {
+        if self.started(node).is_some() {
             return self.start(node).map(Some);
         }
         if let Some((Held::Handle(task), false)) = self.named(node) {
@@ -288,7 +330,7 @@ impl<'t> Writer<'t> {
         let Some((last, before)) = parts.split_last() else {
             return Ok(None);
         };
-        if started(*last, self.text).is_none() || self.of(*last).ends_with(';') {
+        if self.started(*last).is_none() || self.of(*last).ends_with(';') {
             return Ok(None);
         }
         let depth = self.scope.len();
@@ -300,8 +342,72 @@ impl<'t> Writer<'t> {
         Ok(Some(task))
     }
 
+    /// What each name of `body` means in the new task `task`, which copies or takes the values.
+    fn captured(&mut self, node: Node<'t>, body: Node<'t>, task: usize) -> Outcome<Scope<'t>> {
+        let moves = self.of(body).starts_with("move") || self.of(body).starts_with("async move");
+        let mut names: Vec<&'t str> = Vec::new();
+        let mut left = vec![body];
+        while let Some(node) = left.pop() {
+            if node.kind() == "identifier" && !names.contains(&self.of(node)) {
+                names.push(self.of(node));
+            }
+            left.extend(children(node));
+        }
+        names.sort_unstable();
+        let mut scope = Vec::new();
+        for name in names {
+            let Some(at) = self.scope.iter().rposition(|(held, _)| *held == name) else {
+                continue;
+            };
+            let held = self.scope[at].1.clone();
+            let given = match held {
+                Held::Guard(_) => {
+                    return Err(refused(
+                        node,
+                        format!("formal cannot give the lock `{name}` to a task"),
+                    ));
+                }
+                Held::Local(field, ty) if moves => {
+                    let outer = std::mem::replace(&mut self.task, task);
+                    let own = self.field(name, &ty);
+                    self.task = outer;
+                    let copies =
+                        is_whole(&ty) || is_open(&ty) || ["bool", "char"].contains(&ty.as_str());
+                    let end = if copies { "" } else { ".clone()" };
+                    self.write(&format!("{S}.{own} = {S}.{field}{end};"));
+                    if !copies {
+                        self.scope[at].1 = Held::Gone;
+                    }
+                    Held::Local(own, ty)
+                }
+                Held::Sender(..) | Held::Receiver(..) | Held::Handle(_) | Held::Handles(_)
+                    if moves || self.gives_away(body, name) =>
+                {
+                    if self.may_stay(at) {
+                        return Err(self.unread(node));
+                    }
+                    std::mem::replace(&mut self.scope[at].1, Held::Gone)
+                }
+                Held::Sender(at, _) => Held::Sender(at, false),
+                Held::Receiver(at, _) => Held::Receiver(at, false),
+                other => other,
+            };
+            scope.push((name, given));
+        }
+        Ok(scope)
+    }
+
     pub(super) fn start(&mut self, node: Node<'t>) -> Outcome<usize> {
-        let body = started(node, self.text).ok_or_else(|| self.unread(node))?;
+        let body = self.started(node).ok_or_else(|| self.unread(node))?;
+        if self.choices.is_some() {
+            return Err(refused(
+                node,
+                "formal does not follow a task that only one branch starts",
+            ));
+        }
+        if method(plain(node), self.text).is_some() {
+            self.scoped.push(self.tasks.len());
+        }
         let own = matches!(body.kind(), "closure_expression" | "async_block");
         let looped = self.tasks[self.task]
             .loops
@@ -322,53 +428,8 @@ impl<'t> Writer<'t> {
                 format!("formal follows at most {MOST_TASKS} tasks"),
             ));
         }
-        let moves = self.of(body).starts_with("move") || self.of(body).starts_with("async move");
-        let mut names: Vec<&'t str> = Vec::new();
-        let mut left = vec![body];
-        while let Some(node) = left.pop() {
-            if node.kind() == "identifier" && !names.contains(&self.of(node)) {
-                names.push(self.of(node));
-            }
-            left.extend(children(node));
-        }
-        names.sort_unstable();
         self.tasks.push(Task::new());
-        let mut scope = Vec::new();
-        for name in names {
-            let Some(at) = self.scope.iter().rposition(|(held, _)| *held == name) else {
-                continue;
-            };
-            let held = self.scope[at].1.clone();
-            let given = match held {
-                Held::Guard(_) => {
-                    return Err(refused(
-                        node,
-                        format!("formal cannot give the lock `{name}` to a task"),
-                    ));
-                }
-                Held::Local(field, ty) if moves => {
-                    let outer = std::mem::replace(&mut self.task, task);
-                    let own = self.field(name, &ty);
-                    self.task = outer;
-                    let copies = is_whole(&ty) || ["bool", "char", WHOLE].contains(&ty.as_str());
-                    let end = if copies { "" } else { ".clone()" };
-                    self.write(&format!("{S}.{own} = {S}.{field}{end};"));
-                    if !copies {
-                        self.scope[at].1 = Held::Gone;
-                    }
-                    Held::Local(own, ty)
-                }
-                Held::Sender(..) | Held::Receiver(..) | Held::Handle(_) | Held::Handles(_)
-                    if moves =>
-                {
-                    std::mem::replace(&mut self.scope[at].1, Held::Gone)
-                }
-                Held::Sender(at, _) => Held::Sender(at, false),
-                Held::Receiver(at, _) => Held::Receiver(at, false),
-                other => other,
-            };
-            scope.push((name, given));
-        }
+        let scope = self.captured(node, body, task)?;
         let outer = (
             std::mem::replace(&mut self.task, task),
             std::mem::replace(&mut self.scope, scope),
@@ -394,10 +455,25 @@ impl<'t> Writer<'t> {
         Ok(task)
     }
 
+    /// Whether `body` uses up the value of `name`, so that a closure without `move` owns it too.
+    fn gives_away(&self, body: Node<'t>, name: &str) -> bool {
+        any(body, &|node| {
+            let above = node.parent();
+            let lent = above.is_some_and(|above| {
+                let field = above
+                    .child_by_field_name("field")
+                    .map(|field| self.of(field));
+                above.kind() == "reference_expression"
+                    || field.is_some_and(|field| ["send", "recv", "iter", "clone"].contains(&field))
+            });
+            node.kind() == "identifier" && self.of(node) == name && !lent
+        })
+    }
+
     fn is_scope(&self, node: Node<'t>) -> bool {
         let function = node.child_by_field_name("function");
-        function
-            .is_some_and(|name| ["thread::scope", "std::thread::scope"].contains(&self.of(name)))
+        let path = function.and_then(|function| self.library(function));
+        path.is_some_and(|path| path == "std::thread::scope")
     }
 
     fn scoped(&mut self, node: Node<'t>, into: Option<&str>) -> Outcome<Option<String>> {
@@ -418,7 +494,13 @@ impl<'t> Writer<'t> {
         self.scope.push((self.of(*name), Held::Scope));
         let found = self.block(body, into)?;
         self.scope.pop();
-        for task in first..self.tasks.len() {
+        let waited: Vec<usize> = self
+            .scoped
+            .iter()
+            .copied()
+            .filter(|task| *task >= first)
+            .collect();
+        for task in waited {
             self.begin();
             self.wait(&format!("{S}.at_{task} != {ENDED} && {S}.at_{task} != 0"));
         }
@@ -518,19 +600,19 @@ impl<'t> Writer<'t> {
         let (Some(pattern), Some(value)) = (part("pattern"), part("value")) else {
             return Err(self.unread(node));
         };
-        let value = plain(value);
-        let taken = self.of(value);
-        let end = [".recv()", ".recv().await"]
-            .into_iter()
-            .find_map(|end| taken.strip_suffix(end));
-        let name = self.of(pattern);
-        let name = name.strip_prefix("Ok(").or(name.strip_prefix("Some("));
-        let name = name.and_then(|name| name.strip_suffix(')'));
-        let (Some(Held::Receiver(at, _)), Some(name)) =
-            (end.and_then(|name| self.find(name)).cloned(), name)
+        let name = children(pattern).last().copied();
+        let some = pattern
+            .child_by_field_name("type")
+            .map(|some| self.of(some));
+        let taken = self.used(value);
+        let (Some((core, Held::Receiver(at, _), "recv")), Some("Ok" | "Some"), Some(name), 2) =
+            (taken, some, name, children(pattern).len())
         else {
             return Err(self.unread(node));
         };
+        if core.unwrapped {
+            return Err(self.unread(node));
+        }
         self.messages(node, at, name, body)
     }
 
@@ -538,15 +620,13 @@ impl<'t> Writer<'t> {
         &mut self,
         node: Node<'t>,
         at: usize,
-        name: &'t str,
+        name: Node<'t>,
         body: Node<'t>,
     ) -> Outcome<()> {
-        if !name
-            .chars()
-            .all(|letter| letter.is_alphanumeric() || letter == '_')
-        {
+        if name.kind() != "identifier" && self.of(name) != "_" {
             return Err(self.unread(node));
         }
+        let name = self.of(name);
         let ty = format!("__carried_{at}");
         let field = self.field(name, &ty);
         let (head, inner, after) = (self.new_block(), self.new_block(), self.new_block());
@@ -573,37 +653,59 @@ impl<'t> Writer<'t> {
         else {
             return Err(self.unread(node));
         };
-        let (name, value) = (self.of(pattern), plain(value));
-        let over = self.of(value);
-        let over = over.trim_start_matches('&');
-        let over = over
-            .strip_suffix(".into_iter()")
-            .or(over.strip_suffix(".iter()"))
-            .unwrap_or(over);
-        match self.find(over).cloned() {
-            Some(Held::Receiver(at, _)) => return self.messages(node, at, name, body),
+        let value = plain(value);
+        if pattern.kind() != "identifier" && self.of(pattern) != "_" {
+            return Err(self.unread(node));
+        }
+        let name = self.of(pattern);
+        let (over, owns) = match method(value, self.text) {
+            Some((owner, "iter", _)) => (owner, false),
+            Some((owner, "into_iter", _)) => (owner, true),
+            _ if value.kind() == "reference_expression" => (
+                value.child_by_field_name("value").map_or(value, plain),
+                false,
+            ),
+            _ => (value, true),
+        };
+        match self.find(self.of(over)).cloned() {
+            Some(Held::Receiver(at, _)) => {
+                let place = self
+                    .scope
+                    .iter()
+                    .rposition(|(held, _)| *held == self.of(over));
+                let place = place.filter(|_| owns);
+                if place.is_some_and(|place| self.may_stay(place)) {
+                    return Err(self.unread(node));
+                }
+                self.messages(node, at, pattern, body)?;
+                if let Some(place) = place {
+                    let held = std::mem::replace(&mut self.scope[place].1, Held::Gone);
+                    self.give_up(&held);
+                }
+                return Ok(());
+            }
             Some(Held::Handles(tasks)) => {
                 let held = tasks.into_iter().map(Held::Handle).collect();
                 return self.unrolled(name, held, body);
             }
             _ => {}
         }
-        if value.kind() != "range_expression" || self.of(value).contains("..=") {
+        let lent = self
+            .uses(value)
+            .into_iter()
+            .any(|node| self.lock_of(node).is_some());
+        if value.kind() != "range_expression" || self.of(value).contains("..=") || lent {
             return Err(self.unread(node));
         }
         let ends = children(value);
         let [from, to] = ends.as_slice() else {
             return Err(self.unread(node));
         };
-        if any(body, &|node| started(node, self.text).is_some()) {
+        if any(body, &|node| self.started(node).is_some()) {
             let held = self.counted(*from, *to)?;
             return self.unrolled(name, held, body);
         }
-        let ty = [*from, *to].into_iter().filter_map(|end| self.type_of(end));
-        let ty = ty.fold(
-            WHOLE.to_string(),
-            |ty, found| if found == WHOLE { ty } else { found },
-        );
+        let ty = self.range_type(*from, *to);
         let (own, next, end) = (
             self.field(name, &ty),
             self.field(&format!("{name}_next"), &ty),
@@ -627,17 +729,38 @@ impl<'t> Writer<'t> {
         Ok(())
     }
 
+    fn range_type(&self, from: Node<'t>, to: Node<'t>) -> String {
+        let (from, to) = (self.type_of(from), self.type_of(to));
+        let told = [&from, &to].into_iter().flatten().find(|ty| !is_open(ty));
+        told.or(from.as_ref())
+            .cloned()
+            .unwrap_or_else(|| WHOLE.to_string() + "0_")
+    }
+
+    /// How many constants or other items of the file have the name `name`.
+    fn items_named(&self, name: &str) -> Vec<Node<'t>> {
+        let mut found = Vec::new();
+        let mut left = vec![self.root];
+        while let Some(node) = left.pop() {
+            let own = node.child_by_field_name("name").map(|name| self.of(name));
+            if node.kind().ends_with("_item") && own == Some(name) {
+                found.push(node);
+            }
+            left.extend(children(node));
+        }
+        found
+    }
+
     /// The numbers between two ends that the code states.
     fn counted(&self, from: Node<'t>, to: Node<'t>) -> Outcome<Vec<Held>> {
         let number = |node: Node<'t>| {
             let mut text = self.of(node);
-            for item in children(self.root) {
-                let part = |name: &str| item.child_by_field_name(name).map(|part| self.of(part));
-                if item.kind() == "const_item" && part("name") == Some(text) {
-                    text = part("value").unwrap_or(text);
-                }
+            if let [item] = self.items_named(text).as_slice() {
+                let value = item.child_by_field_name("value");
+                text = value.map_or(text, |value| self.of(value));
             }
-            text.parse::<usize>().ok()
+            let digits = text.split(['i', 'u']).next().unwrap_or(text);
+            digits.parse::<usize>().ok()
         };
         let (Some(first), Some(last)) = (number(from), number(to)) else {
             return Err(refused(
@@ -651,9 +774,10 @@ impl<'t> Writer<'t> {
                 format!("formal follows at most {MOST_TASKS} tasks"),
             ));
         }
-        let ty = self.type_of(from).unwrap_or_else(|| WHOLE.to_string());
+        let ty = self.range_type(from, to);
+        let end = if is_open(&ty) { "" } else { &ty };
         Ok((first..last)
-            .map(|at| Held::Number(at.to_string(), ty.clone()))
+            .map(|at| Held::Number(format!("{at}{end}"), ty.clone()))
             .collect())
     }
 
@@ -679,7 +803,7 @@ impl<'t> Writer<'t> {
             return Err(self.unread(node));
         }
         if pattern.kind() == "tuple_pattern" {
-            return self.channel(node, pattern, value);
+            return self.channel(node, pattern, value, part("type"));
         }
         let name = self.of(pattern);
         if name == "_" {
@@ -688,7 +812,10 @@ impl<'t> Writer<'t> {
         if pattern.kind() != "identifier" {
             return Err(self.unread(node));
         }
-        let borrows = self.of(value).starts_with('&') && !self.of(value).starts_with("&mut");
+        let lent = value.child_by_field_name("value").map(|value| value.kind());
+        let changes = self.of(value).starts_with("&mut");
+        let borrows =
+            value.kind() == "reference_expression" && lent == Some("identifier") && !changes;
         if let Some((held, copied)) = self.named(value)
             && (borrows || !matches!(held, Held::Local(..)))
             && !matches!(held, Held::Number(..))
@@ -700,21 +827,27 @@ impl<'t> Writer<'t> {
                     Held::Sender(at, true)
                 }
                 Held::Shared(at) => Held::Shared(at),
-                Held::Local(..) if self.of(value).starts_with('&') => held,
+                Held::Local(..) if borrows => held,
                 _ => return Err(self.unread(node)),
             };
             self.scope.push((name, held));
             return Ok(());
         }
-        if let Some(at) = self.made(name, value)? {
+        if let Some(at) = self.made(name, value, part("type"))? {
             self.scope.push((name, Held::Shared(at)));
             return Ok(());
         }
         if let Some(task) = self.handle(value)? {
+            self.check_answer(part("type"), &[task])?;
             self.scope.push((name, Held::Handle(task)));
             return Ok(());
         }
         if let Some(held) = self.handles(node, name, value)? {
+            let told = part("type").filter(|told| self.of(*told) != "_");
+            let told = told.map(|told| self.inner_type(told, "Vec")).transpose()?;
+            if let Held::Handles(tasks) = &held {
+                self.check_answer(told.flatten(), tasks)?;
+            }
             self.scope.push((name, held));
             return Ok(());
         }
@@ -723,6 +856,34 @@ impl<'t> Writer<'t> {
             return Ok(());
         }
         self.local(node, name, value)
+    }
+
+    /// Refuses a type of a handle that says more than the code of its tasks does.
+    fn check_answer(&self, told: Option<Node<'t>>, tasks: &[usize]) -> Outcome<()> {
+        let Some(told) = told else {
+            return Ok(());
+        };
+        let name = if self.of(told).contains("ScopedJoinHandle") {
+            "ScopedJoinHandle"
+        } else {
+            "JoinHandle"
+        };
+        let Some(inner) = self.inner_type(told, name)? else {
+            return Ok(());
+        };
+        let inner = self.of(inner);
+        let same = |task: &usize| {
+            let out = format!("out_{task}");
+            let mut fields = self.fields.iter();
+            fields.any(|(field, ty)| *field == out && *ty == format!("Option<{inner}>"))
+        };
+        if inner == "()" || !tasks.is_empty() && tasks.iter().all(same) {
+            return Ok(());
+        }
+        Err(refused(
+            told,
+            "formal needs the type of the answer in the code of the task",
+        ))
     }
 
     fn local(&mut self, node: Node<'t>, name: &'t str, value: Node<'t>) -> Outcome<()> {
@@ -750,6 +911,12 @@ impl<'t> Writer<'t> {
             }
             self.scope.push((name, Held::Local(field, ty)));
             return Ok(());
+        }
+        let keeps = any(value, &|node| {
+            node.kind() == "reference_expression" && !self.uses(node).is_empty()
+        });
+        if keeps || told.as_ref().is_some_and(|ty| ty.starts_with('&')) {
+            return Err(self.unread(node));
         }
         self.start_joined(value)?;
         let ty = told.or_else(|| self.type_of(value)).ok_or_else(untold)?;
@@ -785,20 +952,50 @@ impl<'t> Writer<'t> {
         Ok(Some(at))
     }
 
-    fn channel(&mut self, node: Node<'t>, pattern: Node<'t>, value: Node<'t>) -> Outcome<()> {
+    fn channel(
+        &mut self,
+        node: Node<'t>,
+        pattern: Node<'t>,
+        value: Node<'t>,
+        told: Option<Node<'t>>,
+    ) -> Outcome<()> {
         let part = |name: &str| value.child_by_field_name(name);
         let (Some(function), Some(arguments)) = (part("function"), part("arguments")) else {
             return Err(self.unread(node));
         };
-        let path = self.of(function);
-        let (path, ty) = path.split_once("::<").unwrap_or((path, ""));
-        let ty = ty.strip_suffix('>').unwrap_or(ty);
-        let made = path.rsplit("::").next().unwrap_or(path);
+        let path = self.library(function).unwrap_or_default();
+        let known = [
+            "std::sync::mpsc::channel",
+            "std::sync::mpsc::sync_channel",
+            "tokio::sync::mpsc::channel",
+            "tokio::sync::mpsc::unbounded_channel",
+        ];
+        let given = function.child_by_field_name("type_arguments").map(children);
+        let given = given.and_then(|given| given.first().copied());
+        let told = match told.map(children).as_deref() {
+            Some([sender, receiver]) => {
+                let names = ["Sender", "SyncSender", "UnboundedSender"];
+                let text = self.of(*sender).split('<').next().unwrap_or_default();
+                let last = text.rsplit("::").next().unwrap_or_default();
+                let name = names
+                    .into_iter()
+                    .find(|name| *name == last)
+                    .unwrap_or("Sender");
+                let sender = self.inner_type(*sender, name)?;
+                sender.or(self.inner_type(
+                    *receiver,
+                    &name
+                        .replace("SyncSender", "Receiver")
+                        .replace("Sender", "Receiver"),
+                )?)
+            }
+            Some(_) => return Err(self.unread(node)),
+            None => None,
+        };
+        let ty = given.or(told).map_or("", |ty| self.of(ty));
+        let ty = if ty == "_" { "" } else { ty };
         let ends = children(pattern);
-        let ([sender, receiver], true) = (
-            ends.as_slice(),
-            ["channel", "sync_channel", "unbounded_channel"].contains(&made),
-        ) else {
+        let ([sender, receiver], true) = (ends.as_slice(), known.contains(&&*path)) else {
             return Err(self.unread(node));
         };
         let name = |node: Node<'t>| {
@@ -823,7 +1020,7 @@ impl<'t> Writer<'t> {
         let at = self.share(sender, ty, &Kind::Channel { most });
         let field = self.shared[at].field.clone();
         self.write(&format!(
-            "{S}.{field}_senders = 1; {S}.{field}_open = true;"
+            "{S}.{field} = Vec::new(); {S}.{field}_senders = 1; {S}.{field}_open = true;"
         ));
         self.scope.push((sender, Held::Sender(at, true)));
         self.scope.push((receiver, Held::Receiver(at, true)));
@@ -833,54 +1030,41 @@ impl<'t> Writer<'t> {
     /// The list of tasks that `name` holds: an empty one that the code fills, or
     /// `(0..4).map(|i| thread::spawn(..)).collect()`.
     fn handles(&mut self, node: Node<'t>, name: &str, value: Node<'t>) -> Outcome<Option<Held>> {
-        let list = self.of(value);
-        let empty =
-            ["Vec::new()", "vec![]"].contains(&list) || list.starts_with("Vec::with_capacity(");
-        if empty {
-            let block = node.parent().map_or("", |block| self.of(block));
-            let push = format!("{name}.push(");
-            let fills = block.split(&push).skip(1);
-            let mut fills = fills.map(str::trim_start);
-            let starts = |text: &str| {
-                text.split([';', '{'])
-                    .next()
-                    .is_some_and(|text| text.contains("spawn("))
+        let function = value.child_by_field_name("function");
+        let path = function.map_or("", |function| self.of(function));
+        let is_macro = self.of(value).replace(' ', "") == "vec![]";
+        if is_macro || ["Vec::new", "Vec::with_capacity"].contains(&path) {
+            let told = node.child_by_field_name("type").map(|ty| self.of(ty));
+            let starts = |node: Node<'t>| any(node, &|node| self.started(node).is_some());
+            let block = node.parent().unwrap_or(node);
+            let is_handle = |name: &str| {
+                any(block, &|node| {
+                    let part = |name: &str| node.child_by_field_name(name);
+                    node.kind() == "let_declaration"
+                        && part("pattern").is_some_and(|pattern| self.of(pattern) == name)
+                        && part("value").is_some_and(starts)
+                })
             };
-            let ty = node
-                .child_by_field_name("type")
-                .map_or("", |ty| self.of(ty));
-            let named = |text: &str| {
-                let name = text.split(')').next().unwrap_or_default();
-                block.contains(&format!("let {name} = ")) && block.contains("spawn(")
-            };
-            let is = ty.contains("JoinHandle")
-                || fills.clone().any(named)
-                || fills
-                    .any(|text| starts(text) || text.starts_with('{') && text.contains("spawn("));
+            let fills = any(block, &|node| match method(node, self.text) {
+                Some((owner, "push", given)) if self.of(owner) == name => given
+                    .first()
+                    .is_some_and(|given| starts(*given) || is_handle(self.of(*given))),
+                _ => false,
+            });
+            let is = fills || told.is_some_and(|told| told.contains("JoinHandle"));
             return Ok(is.then(|| Held::Handles(Vec::new())));
         }
-        let Some(collected) = value
-            .child_by_field_name("function")
-            .and_then(|function| function.child_by_field_name("value"))
-        else {
+        let Some((collected, "collect", _)) = method(value, self.text) else {
             return Ok(None);
         };
-        let part = |name: &str| collected.child_by_field_name(name);
-        let (Some(function), Some(arguments)) = (part("function"), part("arguments")) else {
+        let Some((range, "map", given)) = method(collected, self.text) else {
             return Ok(None);
         };
-        let given = children(arguments);
-        let (Some(range), Some(closure)) = (
-            function.child_by_field_name("value").map(plain),
-            given.first(),
-        ) else {
+        let Some(closure) = given.first() else {
             return Ok(None);
         };
-        let starts = any(*closure, &|node| started(node, self.text).is_some());
-        if !starts
-            || !self.of(function).trim_end().ends_with("map")
-            || range.kind() != "range_expression"
-        {
+        let starts = any(*closure, &|node| self.started(node).is_some());
+        if !starts || range.kind() != "range_expression" || self.of(range).contains("..=") {
             return Ok(None);
         }
         let part = |name: &str| closure.child_by_field_name(name);

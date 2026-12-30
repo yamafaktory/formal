@@ -4,8 +4,30 @@ use tree_sitter::Node;
 
 use super::names::children;
 
-/// The type of a whole number that no line tells. The caller tries one type after another.
+/// The start of the type of a whole number that no line tells. The place of the number comes after it,
+/// because two numbers can have two types.
 pub(super) const WHOLE: &str = "__whole";
+
+pub(super) fn is_open(ty: &str) -> bool {
+    ty.starts_with(WHOLE)
+}
+
+fn open_at(node: Node<'_>) -> String {
+    format!("{WHOLE}{}_", node.start_byte())
+}
+
+/// The places of the numbers in `text` whose types no line tells.
+pub(super) fn open_types(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for part in text.split(WHOLE).skip(1) {
+        let place = part.split('_').next().unwrap_or_default();
+        let ty = format!("{WHOLE}{place}_");
+        if !found.contains(&ty) {
+            found.push(ty);
+        }
+    }
+    found
+}
 
 /// The type of `node`, when the text around it says enough. `known` gives the type of a name.
 pub(super) fn type_of<'t>(
@@ -23,7 +45,7 @@ pub(super) fn type_of<'t>(
         "integer_literal" => {
             let text = text(node);
             let at = text.find(['i', 'u']).filter(|_| !text.starts_with("0x"));
-            Some(at.map_or(WHOLE, |at| &text[at..]).to_string())
+            Some(at.map_or_else(|| open_at(node), |at| text[at..].to_string()))
         }
         "boolean_literal" => Some("bool".to_string()),
         "char_literal" => Some("char".to_string()),
@@ -37,7 +59,15 @@ pub(super) fn type_of<'t>(
                 return Some("bool".to_string());
             }
             let left = of(part("left")?);
-            left.filter(|ty| ty != WHOLE).or_else(|| of(part("right")?))
+            if ["<<", ">>"].contains(&sign) {
+                return left;
+            }
+            let right = || of(part("right")?);
+            match left {
+                Some(ty) if is_open(&ty) => right().or(Some(ty)),
+                Some(ty) => Some(ty),
+                None => right(),
+            }
         }
         "if_expression" => of(part("consequence")?),
         "block" => of(children(node).last().copied()?),
@@ -47,7 +77,10 @@ pub(super) fn type_of<'t>(
             let digits = first.find(['i', 'u']).map_or(first, |at| &first[..at]);
             let whole = !digits.is_empty() && digits.chars().all(|letter| letter.is_ascii_digit());
             let ty = &first[digits.len()..];
-            whole.then(|| format!("Vec<{}>", if ty.is_empty() { WHOLE } else { ty }))
+            whole.then(|| match ty {
+                "" => format!("Vec<{}>", open_at(node)),
+                ty => format!("Vec<{ty}>"),
+            })
         }
         "call_expression" => called(node, source, known),
         _ => None,

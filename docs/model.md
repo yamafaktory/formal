@@ -71,15 +71,18 @@ go on. Add a property of `answer`, the value that the function returns.
 
 | Read | Refused |
 |---|---|
-| `thread::spawn`, `thread::scope`, `tokio::spawn`, with the code of the task in the call | a task that the code starts by name |
+| `thread::spawn`, `thread::scope`, `tokio::spawn`, with the code of the task in the call | a task that the code starts by name, or that only one branch starts |
 | `Mutex` of `std` and of Tokio, atomics, `mpsc` channels, `join`, `.await` on a task | `RwLock`, `Condvar`, `Barrier`, `try_lock`, `select!`, `join!`, `abort` |
-| up to 8 tasks, and a loop with a fixed count that starts them | a count that only a run tells |
+| up to 8 tasks, and a loop with a fixed count that starts them | a count that only a run tells, and `#[cfg]` in the function |
 | shared values in local variables | a lock in a field, or a shared value that a call receives |
 
 When a function does not fit, **formal** writes the open model that it wrote before, and the comment of the model says why.
 
 These rules keep the machine right:
 
+- A name such as `Mutex` counts as the one of the library only when the file imports it from there (`paths.rs`).
+- Read each operation from the syntax tree, never from its text. A lock call on three lines is the same call.
+- What the code computes before a wait can stop the program before that wait, so the step computes it first.
 - A step does at most one operation on a shared value, at its start. The end of a lock and the start of a task stay in the step before,
   because they can only help other tasks. That is the reduction of Lipton.
 - A statement with two operations is refused, because another task can run between them.

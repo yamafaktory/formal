@@ -8,6 +8,7 @@
 mod code;
 mod flow;
 mod names;
+mod paths;
 mod types;
 mod uses;
 
@@ -71,6 +72,34 @@ fn found<'t>(root: Node<'t>, text: &str, own: &str) -> Option<Node<'t>> {
     }
 }
 
+/// The first name of the machine that `model` declares itself.
+fn taken(model: &str) -> Option<&'static str> {
+    let own = [
+        "State",
+        "Action",
+        "init",
+        "step",
+        "no_task_panics",
+        "no_deadlock",
+    ];
+    own.into_iter().find(|own| {
+        model.lines().any(|line| {
+            let mut words = line
+                .split([' ', ':', '(', '{', '.'])
+                .filter(|word| !word.is_empty());
+            let declares = [
+                "def",
+                "abbrev",
+                "structure",
+                "inductive",
+                "opaque",
+                "instance",
+            ];
+            words.next().is_some_and(|word| declares.contains(&word)) && words.next() == Some(own)
+        })
+    })
+}
+
 impl Machine {
     /// The Lean machine, once `translate` turns the function `turn` of a file into its model.
     pub(super) fn spec(
@@ -78,16 +107,25 @@ impl Machine {
         name: &str,
         translate: &dyn Fn(&str) -> Result<String, Refusal>,
     ) -> Result<String, Refusal> {
-        let guessed = self.text.contains(types::WHOLE);
-        let tried = if guessed {
-            &WHOLE_TYPES[..]
-        } else {
-            &WHOLE_TYPES[..1]
-        };
+        let open = types::open_types(&self.text);
+        let one = open.len() == 1;
+        let tried = &WHOLE_TYPES[..if one { WHOLE_TYPES.len() } else { 1 }];
         let mut first = None;
         for ty in tried {
-            match translate(&self.text.replace(types::WHOLE, ty)) {
-                Ok(model) => return Ok(self.wrapped(name, &model)),
+            let text = open
+                .iter()
+                .fold(self.text.clone(), |text, held| text.replace(held, ty));
+            match translate(&text) {
+                Ok(model) => {
+                    if let Some(word) = taken(&model) {
+                        return Err(Refusal {
+                            file: None,
+                            line: Some(self.lines.0),
+                            what: format!("formal needs the name `{word}` for the state machine"),
+                        });
+                    }
+                    return Ok(self.wrapped(name, &model));
+                }
                 Err(mut why) => {
                     let (own, last) = self.lines;
                     why.line = why.line.map(|line| if line > last { own } else { line });
@@ -106,7 +144,15 @@ impl Machine {
         let own = name.rsplit(['.', ':', '#']).next().unwrap_or(name);
         let words = own.split('_').filter(|word| !word.is_empty());
         let space: String = words
-            .map(|word| word[..1].to_uppercase() + &word[1..])
+            .map(|word| {
+                let mut letters = word.chars();
+                let first = letters.next().map(char::to_uppercase);
+                first
+                    .into_iter()
+                    .flatten()
+                    .chain(letters)
+                    .collect::<String>()
+            })
             .collect();
         let body = model.split("\ndef turn.valid").next().unwrap_or(model);
         let marks = |line: &&str| !line.starts_with("/-- code: ");

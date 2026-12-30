@@ -4,15 +4,13 @@
 
 use tree_sitter::Node;
 
-use super::parted::{
-    is_name,
-    lines,
+use super::{
+    parted::{
+        is_name,
+        lines,
+    },
+    shadowed::children,
 };
-
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor).collect()
-}
 
 struct Choice<'s> {
     source: &'s str,

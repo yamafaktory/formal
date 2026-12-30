@@ -232,6 +232,17 @@ impl<'t> Translator<'_, 't> {
         Ok(Some(key))
     }
 
+    /// Refuses a call that a `Vec` and a `VecDeque` answer in two ways, because a model has one list.
+    pub(super) fn is_of_one_type(&self, node: Node<'t>, key: &str) -> Outcome<()> {
+        if key == "list.remove" && self.syntax.source.contains("VecDeque") {
+            return Err(refusal(
+                node,
+                "`remove` of a `VecDeque` stops at no index, and formal cannot tell it from the one of a `Vec`",
+            ));
+        }
+        Ok(())
+    }
+
     fn only_shows(&self, node: Node<'t>, kind: &str, name: &str) {
         if SHOWN.contains(&name) && ["list", "map", "text"].contains(&kind) {
             self.plain.borrow_mut().insert(node.id());

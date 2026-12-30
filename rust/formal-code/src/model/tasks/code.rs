@@ -15,8 +15,10 @@ use super::{
         Held,
         any,
         children,
+        method,
         plain,
     },
+    paths::Paths,
     types::type_of,
 };
 use crate::model::Refusal;
@@ -27,8 +29,9 @@ pub(super) const S: &str = "tasks_";
 pub(super) const VALUE: &str = "__value";
 pub(super) const MOST_TASKS: usize = 8;
 
+type Input<'t> = (&'t str, (&'static str, &'static str), &'t str);
 pub(super) type Outcome<T> = Result<T, Refusal>;
-type Scope<'t> = Vec<(&'t str, Held)>;
+pub(super) type Scope<'t> = Vec<(&'t str, Held)>;
 
 #[derive(Clone)]
 pub(super) enum Kind {
@@ -70,6 +73,9 @@ pub(super) struct Writer<'t> {
     pub(super) tasks: Vec<Task>,
     pub(super) task: usize,
     pub(super) scope: Scope<'t>,
+    pub(super) paths: Paths,
+    /// The tasks that a `thread::scope` waits for.
+    pub(super) scoped: Vec<usize>,
     pub(super) weak: Option<Node<'t>>,
     /// The tasks with an answer whose type no line tells.
     pub(super) untyped: Vec<usize>,
@@ -85,6 +91,44 @@ pub(super) fn refused(node: Node<'_>, what: impl Into<String>) -> Refusal {
         line: Some(node.start_position().row + 1),
         what: what.into(),
     }
+}
+
+/// A condition of the build on `function`, on what holds it, or on a part of its body.
+fn conditional<'t>(function: Node<'t>, text: &str) -> Option<Node<'t>> {
+    let is_condition = |node: Node<'_>| {
+        let harmless = [
+            "#[allow",
+            "#[expect",
+            "#[inline",
+            "#[must_use",
+            "#[test",
+            "#[tokio::",
+        ];
+        let line = &text[node.byte_range()];
+        node.kind() == "attribute_item" && !harmless.iter().any(|start| line.starts_with(start))
+    };
+    let mut left = vec![function];
+    while let Some(node) = left.pop() {
+        if is_condition(node) {
+            return Some(node);
+        }
+        let mut cursor = node.walk();
+        left.extend(node.named_children(&mut cursor));
+    }
+    let mut around = Some(function);
+    while let Some(node) = around {
+        let mut before = node.prev_named_sibling();
+        while let Some(attribute) =
+            before.filter(|node| node.is_extra() || node.kind() == "attribute_item")
+        {
+            if text[attribute.byte_range()].starts_with("#[cfg") {
+                return Some(attribute);
+            }
+            before = attribute.prev_named_sibling();
+        }
+        around = node.parent();
+    }
+    None
 }
 
 /// The file of `root` with `function` written as the function `turn` of its tasks.
@@ -104,37 +148,20 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
         tasks: vec![Task::new()],
         task: 0,
         scope: Vec::new(),
+        paths: Paths::of(root, text),
+        scoped: Vec::new(),
         weak: None,
         untyped: Vec::new(),
         items: Vec::new(),
         choices: None,
     };
-    let mut inputs = Vec::new();
-    for parameter in part("parameters").map_or_else(Vec::new, children) {
-        let (Some(name), Some(ty)) = (
-            parameter.child_by_field_name("pattern"),
-            parameter.child_by_field_name("type"),
-        ) else {
-            return Err(refused(
-                parameter,
-                "formal needs a plain input for a function that starts tasks",
-            ));
-        };
-        let (name, ty) = (writer.of(name), writer.of(ty));
-        let sample = match ty {
-            "bool" => ("Bool", "true"),
-            _ if is_whole(ty) => ("Int", "2"),
-            _ => {
-                return Err(refused(
-                    parameter,
-                    "formal needs a number or a truth value as the input of a function that starts tasks",
-                ));
-            }
-        };
-        inputs.push((format!("{name} : {}", sample.0), sample.1.to_string(), ty));
-        let given = Held::Number(name.to_string(), ty.to_string());
-        writer.scope.push((name, given));
+    if let Some(node) = conditional(function, text) {
+        return Err(refused(
+            node,
+            "formal does not follow a condition of the build in a function that starts tasks",
+        ));
     }
+    let inputs = writer.inputs(part("parameters").map_or_else(Vec::new, children))?;
     let body = part("body").ok_or_else(|| refused(function, "formal needs the body"))?;
     let answer = part("return_type").map(|ty| writer.of(ty).to_string());
     if let Some(ty) = &answer {
@@ -150,6 +177,9 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
     if let Some(shared) = writer.shared.iter().find(|shared| shared.ty.is_empty()) {
         let what = format!("formal needs the type of what `{}` carries", shared.field);
         return Err(refused(function, what));
+    }
+    if writer.tasks.iter().any(|task| task.blocks.len() > ENDED) {
+        return Err(refused(function, "this function has too many steps"));
     }
     if let (Some(node), true) = (writer.weak, writer.shared.len() > 1) {
         return Err(refused(
@@ -171,7 +201,7 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
         ));
     }
     let extra = inputs.iter().fold(String::new(), |text, (name, _, ty)| {
-        format!("{text}, {}: {ty}", name.split(' ').next().unwrap_or(name))
+        format!("{text}, {name}: {ty}")
     });
     let last = text.lines().count();
     let text = format!("{text}\n{}\n", writer.turn(&extra));
@@ -181,7 +211,7 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
         tasks: writer.tasks.len(),
         inputs: inputs
             .into_iter()
-            .map(|(name, sample, _)| (name, sample))
+            .map(|(name, (ty, sample), _)| (format!("input_{name} : {ty}"), sample.to_string()))
             .collect(),
         answers: answer.is_some(),
     })
@@ -203,6 +233,43 @@ impl Task {
 }
 
 impl<'t> Writer<'t> {
+    /// Each input with its type and a sample in Lean, and its type in the code.
+    fn inputs(&mut self, parameters: Vec<Node<'t>>) -> Outcome<Vec<Input<'t>>> {
+        let mut inputs = Vec::new();
+        for parameter in parameters {
+            let (Some(name), Some(ty)) = (
+                parameter.child_by_field_name("pattern"),
+                parameter.child_by_field_name("type"),
+            ) else {
+                return Err(refused(
+                    parameter,
+                    "formal needs a plain input for a function that starts tasks",
+                ));
+            };
+            let (name, ty) = (self.of(name), self.of(ty));
+            if self.of(parameter).starts_with("mut ") {
+                return Err(refused(
+                    parameter,
+                    "formal cannot change an input of a function that starts tasks",
+                ));
+            }
+            let sample = match ty {
+                "bool" => ("Bool", "true"),
+                _ if is_whole(ty) => ("Int", "2"),
+                _ => {
+                    return Err(refused(
+                        parameter,
+                        "formal needs a number or a truth value as the input of a function that starts tasks",
+                    ));
+                }
+            };
+            inputs.push((name, sample, ty));
+            let given = Held::Number(name.to_string(), ty.to_string());
+            self.scope.push((name, given));
+        }
+        Ok(inputs)
+    }
+
     pub(super) fn of(&self, node: Node<'t>) -> &'t str {
         &self.text[node.byte_range()]
     }
@@ -282,10 +349,10 @@ impl<'t> Writer<'t> {
                     let held = self.named(function.child_by_field_name("value")?)?;
                     return (method == "clone").then_some((held.0, true));
                 }
-                let name = self.of(function);
+                let name = self.paths.library(self.of(function))?;
                 let first = *children(node.child_by_field_name("arguments")?).first()?;
-                let copies = name.ends_with("Arc::clone");
-                (copies || name.ends_with("Arc::new"))
+                let copies = name == "std::sync::Arc::clone";
+                (copies || name == "std::sync::Arc::new")
                     .then(|| self.named(first))
                     .flatten()
                     .map(|(held, _)| (held, copies))
@@ -319,19 +386,24 @@ impl<'t> Writer<'t> {
         at
     }
 
-    /// The lock that `node` takes, when it is nothing but that.
-    pub(super) fn lock_of(&self, node: Node<'t>) -> Option<usize> {
-        let text = self.of(node);
-        let (name, rest) = text.split_once('.')?;
-        let Some(Held::Shared(at)) = self.find(name.trim()) else {
-            return None;
+    /// The code that `node` starts a task with.
+    pub(super) fn started(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let node = plain(node);
+        let function = node.child_by_field_name("function")?;
+        let given = children(node.child_by_field_name("arguments")?);
+        let starts = match method(node, self.text) {
+            Some((owner, name, _)) => {
+                name == "spawn" && matches!(self.find(self.of(owner)), Some(Held::Scope))
+            }
+            None => self.library(function).is_some_and(|path| {
+                ["std::thread::spawn", "tokio::spawn", "tokio::task::spawn"].contains(&&*path)
+            }),
         };
-        let is_lock = matches!(self.shared[*at].kind, Kind::Lock);
-        let rest = rest.trim();
-        let takes = rest == "lock().unwrap()"
-            || rest == "lock().await"
-            || rest.starts_with("lock().expect(\"") && rest.ends_with("\")");
-        (is_lock && takes).then_some(*at)
+        given.first().copied().filter(|_| starts)
+    }
+
+    pub(super) fn library(&self, path: Node<'t>) -> Option<String> {
+        self.paths.library(self.of(path))
     }
 
     /// The type of the state and the function `turn`.
@@ -366,7 +438,13 @@ impl<'t> Writer<'t> {
     }
 
     /// The lock or the atomic that `node` makes.
-    pub(super) fn made(&mut self, name: &str, node: Node<'t>) -> Outcome<Option<usize>> {
+    /// `told` is the type that the code gives it.
+    pub(super) fn made(
+        &mut self,
+        name: &str,
+        node: Node<'t>,
+        told: Option<Node<'t>>,
+    ) -> Outcome<Option<usize>> {
         let node = plain(node);
         let (Some(function), Some(arguments)) = (
             node.child_by_field_name("function"),
@@ -374,31 +452,55 @@ impl<'t> Writer<'t> {
         ) else {
             return Ok(None);
         };
-        let path = self.of(function);
-        let Some(first) = children(arguments).first().copied() else {
+        let given = children(arguments);
+        let (Some(path), Some(first)) = (self.library(function), given.first().copied()) else {
             return Ok(None);
         };
-        if path.ends_with("Arc::new") {
-            return self.made(name, first);
+        if path == "std::sync::Arc::new" {
+            let told = told.map(|told| self.inner_type(told, "Arc")).transpose()?;
+            return self.made(name, first, told.flatten());
         }
-        let Some(owner) = path.strip_suffix("::new") else {
-            return Ok(None);
-        };
-        let owner = owner.rsplit("::").next().unwrap_or(owner);
-        let (ty, kind) = if owner == "Mutex" {
-            (self.type_of(first), Kind::Lock)
-        } else if let Some(size) = owner.strip_prefix("Atomic") {
+        let atomic = path
+            .strip_prefix("std::sync::atomic::Atomic")
+            .and_then(|size| size.strip_suffix("::new"));
+        let (ty, kind) = if let Some(size) = atomic {
             (Some(size.to_lowercase()), Kind::Atomic)
+        } else if ["std::sync::Mutex::new", "tokio::sync::Mutex::new"].contains(&&*path) {
+            let told = told
+                .map(|told| self.inner_type(told, "Mutex"))
+                .transpose()?;
+            let told = told.flatten().map(|told| self.of(told).to_string());
+            (told.or_else(|| self.type_of(first)), Kind::Lock)
         } else {
             return Ok(None);
         };
         let ty = ty.ok_or_else(|| refused(first, "formal needs the type of this value"))?;
-        let value = self.rewrite(first)?;
+        let value = self.step_value(first)?;
         let at = self.share(name, &ty, &kind);
         let field = &self.shared[at].field;
         let code = format!("{S}.{field} = {value};");
         self.write(&code);
         Ok(Some(at))
+    }
+
+    /// `T` in a type such as `Arc<T>`, when `told` is one. There is none for `_`.
+    pub(super) fn inner_type(&self, told: Node<'t>, owner: &str) -> Outcome<Option<Node<'t>>> {
+        if self.of(told) == "_" {
+            return Ok(None);
+        }
+        let name = told
+            .child_by_field_name("type")
+            .map_or("", |name| self.of(name));
+        let given = told.child_by_field_name("type_arguments").map(children);
+        match given.as_deref() {
+            Some([inner]) if name.rsplit("::").next() == Some(owner) => {
+                Ok(Some(*inner).filter(|inner| self.of(*inner) != "_"))
+            }
+            _ => Err(refused(
+                told,
+                format!("formal needs `{owner}<..>` as this type"),
+            )),
+        }
     }
 
     pub(super) fn type_of(&self, node: Node<'t>) -> Option<String> {

@@ -95,7 +95,7 @@ pub(super) struct Syntax<'t> {
     /// Where each function names a local for the last time.
     pub(super) last_named: RefCell<HashMap<usize, HashMap<&'t str, usize>>>,
     pub(super) language: &'t Language,
-    source: &'t str,
+    pub(super) source: &'t str,
     pub(super) root: Node<'t>,
     starts: Vec<usize>,
     inner: Vec<Node<'t>>,

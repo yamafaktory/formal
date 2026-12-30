@@ -185,6 +185,13 @@ impl<'t> Translator<'_, 't> {
         if !self.follows(node, base, &steps) {
             return Ok(None);
         }
+        self.uses_up(node, receiver)?;
+        if self.moves(receiver, name) {
+            return Err(refusal(
+                node,
+                "formal does not follow an iterator that a call moves forward",
+            ));
+        }
         let list = self.value(base)?;
         let base = self.outside_items(base, list)?;
         let base = self.unrolled(base);

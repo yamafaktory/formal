@@ -13,6 +13,8 @@ use std::{
     thread,
 };
 
+const MSG: &str = "no task panics";
+
 pub fn lost_update() -> u32 {
     let c = Arc::new(Mutex::new(0u32));
     let d = Arc::clone(&c);
@@ -265,4 +267,191 @@ pub fn joined_at_once() -> u32 {
     .unwrap();
     let r = *m.lock().unwrap();
     r
+}
+
+pub fn a_loop_that_leaves_a_receiver() -> u32 {
+    let (tx, rx) = mpsc::channel::<u32>();
+    let h = thread::spawn(move || {
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+    });
+    let mut s = 0u32;
+    for x in rx {
+        s += x;
+        if x == 1 {
+            break;
+        }
+    }
+    h.join().unwrap();
+    s
+}
+
+pub fn a_receiver_that_a_loop_uses_up() -> u32 {
+    let (tx, rx) = mpsc::channel::<u32>();
+    thread::scope(|s| {
+        s.spawn(|| {
+            for x in rx {
+                if x == 1 {
+                    break;
+                }
+            }
+        });
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+    });
+    7
+}
+
+pub fn a_free_thread_in_a_scope() -> u32 {
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    thread::scope(|s| {
+        thread::spawn(move || {
+            *k.lock().unwrap() += 1;
+        });
+        s.spawn(|| {
+            *m.lock().unwrap() += 10;
+        });
+    });
+    let r = *m.lock().unwrap();
+    r
+}
+
+pub fn a_lock_with_a_told_type() -> u32 {
+    let m: Arc<Mutex<u8>> = Arc::new(Mutex::new(200));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        *k.lock().unwrap() += 100;
+    });
+    h.join().unwrap();
+    let r = *m.lock().unwrap();
+    r as u32
+}
+
+pub fn a_channel_with_a_told_type() -> u32 {
+    let (tx, rx): (mpsc::Sender<u8>, mpsc::Receiver<u8>) = mpsc::channel();
+    let h = thread::spawn(move || {
+        tx.send(200).unwrap();
+        tx.send(100).unwrap();
+    });
+    let a = rx.recv().unwrap();
+    let b = rx.recv().unwrap();
+    h.join().unwrap();
+    let c = a + b;
+    c as u32
+}
+
+pub fn a_shift_by_another_type() -> u32 {
+    let x = 3u8;
+    let h = thread::spawn(move || {
+        let y = 1 << x;
+        let z = y * 100;
+        z as u32
+    });
+    let r = h.join().unwrap();
+    r
+}
+
+pub fn a_lock_on_three_lines() -> u32 {
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        let mut g = k.lock().unwrap();
+        *g += 1;
+    });
+    h.join().unwrap();
+    let r = *m.lock().unwrap();
+    r
+}
+
+pub fn a_lock_with_a_named_message() -> u32 {
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        let mut g = k.lock().expect(MSG);
+        *g += 1;
+    });
+    h.join().unwrap();
+    let r = *m.lock().unwrap();
+    r
+}
+
+pub fn a_lock_made_from_a_lock() -> u32 {
+    let a = Arc::new(Mutex::new(0u32));
+    let k = a.clone();
+    let h = thread::spawn(move || {
+        let mut g = k.lock().unwrap();
+        *g += 1;
+        let n = AtomicU32::new(0);
+        n.fetch_add(1, Ordering::SeqCst);
+        *g += 1;
+    });
+    let b = Mutex::new(*a.lock().unwrap());
+    h.join().unwrap();
+    let r = *b.lock().unwrap();
+    r
+}
+
+pub fn a_lock_made_from_a_message() -> u32 {
+    let (tx, rx) = mpsc::channel::<u32>();
+    let h = thread::spawn(move || {
+        tx.send(4).unwrap();
+    });
+    let b = Mutex::new(rx.recv().unwrap());
+    h.join().unwrap();
+    let r = *b.lock().unwrap();
+    r
+}
+
+pub fn a_lock_made_from_a_join() -> u32 {
+    let h = thread::spawn(move || 4u32);
+    let b = Mutex::new(h.join().unwrap());
+    let r = *b.lock().unwrap();
+    r
+}
+
+pub fn a_panic_before_a_wait(n: u32) -> u32 {
+    let m = Arc::new(Mutex::new(1u32));
+    let g = m.lock().unwrap();
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        let x = (1 - n) + *k.lock().unwrap();
+        x
+    });
+    let r = h.join().unwrap();
+    drop(g);
+    r
+}
+
+pub fn a_name_in_the_end_of_a_range(n: u32) -> u32 {
+    let n = n * 2;
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        *k.lock().unwrap() += 0;
+    });
+    for _ in 0..n {
+        *m.lock().unwrap() += 1;
+    }
+    h.join().unwrap();
+    let r = *m.lock().unwrap();
+    r
+}
+
+pub fn a_channel_made_again() -> u32 {
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        *k.lock().unwrap() += 1;
+    });
+    let mut last = 0u32;
+    for i in 0..2u32 {
+        let (tx, rx) = mpsc::channel::<u32>();
+        tx.send(i).unwrap();
+        tx.send(i + 10).unwrap();
+        last = rx.recv().unwrap();
+        *m.lock().unwrap() += 1;
+    }
+    h.join().unwrap();
+    last
 }

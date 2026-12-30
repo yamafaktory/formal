@@ -208,13 +208,15 @@ fn listed<V: Verifier>(
     name: &str,
     limit: Duration,
 ) -> Option<(Ranking, Duration)> {
-    let kind = if limit == SMALL_LIMIT {
-        "small"
-    } else {
-        "ranking"
-    };
-    let key = versioned(spec, kind, &format!("{WALK_SOURCE}\n{file}"));
-    let ranking: Ranking = remembered(cache, &key, || checker.ranking(file, name, limit))?;
+    let key = versioned(spec, "ranking", &format!("{WALK_SOURCE}\n{file}"));
+    let ranking: Option<Ranking> = fresh(cache, &key).unwrap_or_else(|| {
+        let settled = checker.ranking(file, name, limit);
+        if settled.found.is_none() && limit == SMALL_LIMIT {
+            return None;
+        }
+        kept(cache, &key, settled)
+    });
+    let ranking = ranking?;
     let states = u32::try_from(ranking.entries.len()).unwrap_or(u32::MAX);
     let timeout = RANKED_CHECK_PER_STATE
         .saturating_mul(states)
@@ -298,7 +300,8 @@ impl Session {
             .copied()
             .filter(|name| ids.contains(&spec.always(name)))
             .collect();
-        let open = self.by_small_table((checker, cache, spec), &asked, &mut proved);
+        let (open, broken) = self.by_small_table((checker, cache, spec), &asked, &mut proved);
+        self.refuted.extend(broken);
         let settled = self.settle(checker, cache, spec, &candidates, &open);
         keep_memory(checker, cache, spec);
         proved.extend(
@@ -507,22 +510,25 @@ impl Session {
     }
 
     /// Prove those of `asked` that are not in `proved` and whose table of states is small, and give
-    /// back the others.
+    /// back the others, with what the table refutes.
     fn by_small_table<'a, V: Verifier>(
         &self,
         (checker, cache, spec): (&Checker<'_, V>, &ProofCache, &LeanSpec),
         asked: &[&'a str],
         proved: &mut Vec<Outcome>,
-    ) -> Vec<&'a str> {
+    ) -> (Vec<&'a str>, Vec<Refutation>) {
         let left = |proved: &[Outcome]| -> Vec<&'a str> {
             let holds = |id: &str| proved.iter().any(|outcome| outcome.id == id);
             let names = asked.iter().copied();
             names.filter(|name| !holds(&spec.always(name))).collect()
         };
         let open = left(proved);
-        let (small, _) = self.by_states(checker, cache, spec, &open, proved, Some(SMALL_LIMIT));
+        let (small, broken) =
+            self.by_states(checker, cache, spec, &open, proved, Some(SMALL_LIMIT));
         proved.extend(small);
-        left(proved)
+        let mut open = left(proved);
+        open.retain(|name| broken.iter().all(|refuted| refuted.id != spec.always(name)));
+        (open, broken)
     }
 
     /// Prove the invariants in `open` that held on a small machine from the list of its states,

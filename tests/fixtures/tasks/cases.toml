@@ -126,3 +126,101 @@ function = "lost_update"
 answers = [1, 2]
 panics = false
 deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_loop_that_leaves_a_receiver"
+answers = [1]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_receiver_that_a_loop_uses_up"
+answers = [7]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_free_thread_in_a_scope"
+answers = [10, 11]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_with_a_told_type"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_channel_with_a_told_type"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_shift_by_another_type"
+answers = [800]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_on_three_lines"
+answers = [1]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_with_a_named_message"
+answers = [1]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_made_from_a_lock"
+answers = [0, 2]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_made_from_a_message"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_made_from_a_join"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_panic_before_a_wait"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_name_in_the_end_of_a_range"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_channel_made_again"
+answers = [1]
+panics = false
+deadlocks = false

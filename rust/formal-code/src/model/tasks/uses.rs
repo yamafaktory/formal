@@ -18,17 +18,17 @@ use super::{
         Held,
         any,
         children,
+        method,
         plain,
-        started,
     },
 };
 
 /// The way from a use to its value: the call itself, whether the code awaits it, and whether it
 /// unwraps the answer.
-struct Core<'t> {
+pub(super) struct Core<'t> {
     node: Node<'t>,
     awaited: bool,
-    unwrapped: bool,
+    pub(super) unwrapped: bool,
 }
 
 fn core<'t>(node: Node<'t>, text: &str) -> Core<'t> {
@@ -63,10 +63,9 @@ fn core<'t>(node: Node<'t>, text: &str) -> Core<'t> {
 
 impl<'t> Writer<'t> {
     /// The value that a use reaches, with the method it calls. A task that the code awaits has none.
-    fn used(&self, node: Node<'t>) -> Option<(Core<'t>, Held, &'t str)> {
+    pub(super) fn used(&self, node: Node<'t>) -> Option<(Core<'t>, Held, &'t str)> {
         let core = core(node, self.text);
-        let is_named =
-            |node: Node<'t>| node.kind() == "identifier" || started(node, self.text).is_some();
+        let is_named = |node: Node<'t>| node.kind() == "identifier" || self.started(node).is_some();
         if is_named(core.node) {
             let held = self.find(self.of(core.node))?.clone();
             let ends = core.awaited && matches!(held, Held::Handle(_));
@@ -109,10 +108,10 @@ impl<'t> Writer<'t> {
     pub(super) fn concerns(&self, node: Node<'t>) -> bool {
         !self.uses(node).is_empty()
             || any(node, &|node| {
-                let scope = node.kind() == "call_expression"
-                    && node
-                        .child_by_field_name("function")
-                        .is_some_and(|name| self.of(name).ends_with("thread::scope"));
+                let scope = node
+                    .child_by_field_name("function")
+                    .and_then(|name| self.library(name))
+                    .is_some_and(|path| path == "std::thread::scope");
                 let end = node.kind() == "identifier"
                     && matches!(
                         self.find(self.of(node)),
@@ -120,7 +119,7 @@ impl<'t> Writer<'t> {
                             Held::Handles(_) | Held::Sender(..) | Held::Receiver(..) | Held::Scope
                         )
                     );
-                scope || end || started(node, self.text).is_some()
+                scope || end || self.started(node).is_some()
             })
     }
 
@@ -166,14 +165,100 @@ impl<'t> Writer<'t> {
         let used = self.use_of(only)?;
         self.begin();
         if let Some(wait) = &used.wait {
+            for early in self.before(node, only)? {
+                self.write(&format!("let _ = ({early});"));
+            }
             self.wait(wait);
         }
         self.rewrite(node)
     }
 
+    /// The code in `node` that runs before the wait of `only` and can stop the program.
+    fn before(&mut self, node: Node<'t>, only: Node<'t>) -> Outcome<Vec<String>> {
+        let mut early = Vec::new();
+        if let Some((core, Held::Sender(..), _)) = self.used(only) {
+            let given = core.node.child_by_field_name("arguments");
+            early.extend(given.map_or_else(Vec::new, children));
+        }
+        let mut below = only;
+        while below != node
+            && let Some(above) = below.parent()
+        {
+            let part = |name: &str| above.child_by_field_name(name);
+            let changes = above.kind().contains("assignment");
+            if changes {
+                early.extend(part("right").filter(|_| part("left") == Some(below)));
+            } else {
+                let sides = children(above).into_iter();
+                early.extend(sides.take_while(|side| *side != below));
+            }
+            below = above;
+        }
+        let mut found = Vec::new();
+        for code in early {
+            let kinds = [
+                "binary_expression",
+                "call_expression",
+                "index_expression",
+                "unary_expression",
+                "macro_invocation",
+            ];
+            if !any(code, &|node| kinds.contains(&node.kind())) {
+                continue;
+            }
+            let pure = ["len", "clone", "min", "max", "is_empty"];
+            let changes = any(code, &|node| {
+                let is_pure = |name: &str| {
+                    pure.contains(&name)
+                        || name.starts_with("wrapping_")
+                        || name.starts_with("saturating_")
+                };
+                node.kind().contains("assignment")
+                    || [
+                        "macro_invocation",
+                        "mutable_specifier",
+                        "closure_expression",
+                    ]
+                    .contains(&node.kind())
+                    || method(node, self.text).is_some_and(|(_, name, _)| !is_pure(name))
+            });
+            if changes {
+                return Err(refused(
+                    code,
+                    "formal needs this value before the wait: write it in a `let` of its own",
+                ));
+            }
+            found.push(self.rewrite(code)?);
+        }
+        Ok(found)
+    }
+
+    /// Whether the code around the lock `node` only reads or changes the value behind it.
+    fn is_opened(&self, node: Node<'t>) -> bool {
+        let mut below = node;
+        while let Some(above) = below.parent() {
+            match above.kind() {
+                "parenthesized_expression" => below = above,
+                "unary_expression" => return self.of(above).starts_with('*'),
+                "field_expression" => return above.child_by_field_name("value") == Some(below),
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// The lock that `node` takes, when it is nothing but that.
+    pub(super) fn lock_of(&self, node: Node<'t>) -> Option<usize> {
+        let (core, Held::Shared(at), "lock") = self.used(node)? else {
+            return None;
+        };
+        let is_lock = matches!(self.shared[at].kind, Kind::Lock);
+        (is_lock && (core.unwrapped || core.awaited)).then_some(at)
+    }
+
     /// Starts each task that `node` waits for at once, as in `thread::spawn(..).join()`.
     pub(super) fn start_joined(&mut self, node: Node<'t>) -> Outcome<()> {
-        if started(node, self.text).is_some() {
+        if self.started(node).is_some() {
             let above = node.parent().map_or("", |above| above.kind());
             if ["field_expression", "await_expression"].contains(&above) {
                 let task = self.start(node)?;
@@ -383,7 +468,16 @@ impl<'t> Writer<'t> {
             _ => {}
         }
         if self.used(node).is_some() {
+            if self.lock_of(node).is_some() && !self.is_opened(node) {
+                return Err(self.unread(node));
+            }
             return Ok(self.use_of(node)?.value);
+        }
+        let prints = ["print!", "println!", "eprint!", "eprintln!"];
+        if node.kind() == "macro_invocation"
+            && prints.iter().any(|name| self.of(node).starts_with(name))
+        {
+            return Err(self.unread(node));
         }
         if node.kind() == "await_expression" {
             return Err(self.unread(node));
@@ -423,7 +517,8 @@ impl<'t> Writer<'t> {
 
     fn renamed(&self, node: Node<'t>) -> Outcome<String> {
         let name = self.of(node);
-        let after = self.text[..node.start_byte()].trim_end().ends_with('.');
+        let before = self.text[..node.start_byte()].trim_end();
+        let after = before.ends_with('.') && !before.ends_with("..");
         let Some(held) = self.find(name).filter(|_| !after) else {
             return Ok(name.to_string());
         };

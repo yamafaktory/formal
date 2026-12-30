@@ -276,6 +276,7 @@ impl<'t> Translator<'_, 't> {
         key: &str,
         arguments: &[Node<'t>],
     ) -> Outcome<Value> {
+        self.is_of_one_type(node, key)?;
         let entries = self.syntax.language.changing.get(key);
         let [change, answer @ ..] = entries.map_or(&[][..], Vec::as_slice) else {
             return Err(self.unknown(node));

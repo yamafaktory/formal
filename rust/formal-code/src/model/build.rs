@@ -239,7 +239,19 @@ pub(super) fn with_theirs(manifest: &toml::Table, mut waiting: Vec<String>) -> V
         }
         let wanted = table.and_then(|table| table.get(&name)?.as_array());
         let wanted = wanted.into_iter().flatten();
-        waiting.extend(wanted.filter_map(|held| Some(held.as_str()?.to_string())));
+        waiting.extend(wanted.filter_map(|held| {
+            let held = held.as_str()?;
+            let (dependency, feature) = held.split_once('/').unwrap_or((held, ""));
+            let only_then = dependency.ends_with('?');
+            Some(
+                if feature.is_empty() || only_then {
+                    held
+                } else {
+                    dependency
+                }
+                .to_string(),
+            )
+        }));
         found.push(name);
     }
     found
@@ -338,10 +350,10 @@ mod tests {
 
     #[test]
     fn a_default_feature_brings_the_features_it_names() {
-        let manifest = "[features]\ndefault = [\"std\"]\nstd = [\"alloc\", \"dep:x\", \"y/z\"]\nalloc = []\nextra = []\n";
+        let manifest = "[features]\ndefault = [\"std\"]\nstd = [\"alloc\", \"dep:x\", \"y/z\", \"w?/z\"]\nalloc = []\nextra = []\n";
         let mut found = default_features(&manifest.parse().expect("a manifest"));
         found.sort();
-        assert_eq!(found, ["alloc", "default", "std"]);
+        assert_eq!(found, ["alloc", "default", "std", "y"]);
         assert_eq!(default_features(&toml::Table::new()), ["default"]);
     }
 }

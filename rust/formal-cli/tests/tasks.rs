@@ -16,6 +16,9 @@ use std::{
 use formal_lean::paths::Paths;
 
 #[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../tests/fixtures/tasks/async.rs"]
+mod asynchronous;
+#[allow(warnings, clippy::all, clippy::pedantic)]
 #[path = "../../../tests/fixtures/tasks/threads.rs"]
 mod code;
 
@@ -140,16 +143,26 @@ fn each_run_of_a_function_ends_in_one_of_its_recorded_ways() {
         }
     }));
     for case in cases() {
-        if case.deadlocks || case.file != "threads.rs" {
+        if case.deadlocks {
             continue;
         }
+        let name = match case.file.as_str() {
+            "threads.rs" => case.function.clone(),
+            file => format!("{file} {}", case.function),
+        };
         for _ in 0..RUNS {
-            match catch_unwind(|| run(&case.function)) {
+            match catch_unwind(|| run(&name)) {
                 Ok(answer) => assert!(case.answers.contains(&answer), "{} {answer}", case.function),
                 Err(_) => assert!(case.panics, "{} panics", case.function),
             }
         }
     }
+}
+
+fn waited<T>(answer: impl Future<Output = T>) -> T {
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    let runtime = runtime.worker_threads(4).build().expect("a runtime");
+    runtime.block_on(answer)
 }
 
 fn run(function: &str) -> i64 {
@@ -169,6 +182,22 @@ fn run(function: &str) -> i64 {
         "a_value_from_a_scope" => code::a_value_from_a_scope().into(),
         "a_receiver_that_is_gone" => code::a_receiver_that_is_gone().into(),
         "joined_at_once" => code::joined_at_once().into(),
+        "a_loop_that_leaves_a_receiver" => code::a_loop_that_leaves_a_receiver().into(),
+        "a_receiver_that_a_loop_uses_up" => code::a_receiver_that_a_loop_uses_up().into(),
+        "a_free_thread_in_a_scope" => code::a_free_thread_in_a_scope().into(),
+        "a_lock_with_a_told_type" => code::a_lock_with_a_told_type().into(),
+        "a_channel_with_a_told_type" => code::a_channel_with_a_told_type().into(),
+        "a_shift_by_another_type" => code::a_shift_by_another_type().into(),
+        "a_lock_on_three_lines" => code::a_lock_on_three_lines().into(),
+        "a_lock_with_a_named_message" => code::a_lock_with_a_named_message().into(),
+        "a_lock_made_from_a_lock" => code::a_lock_made_from_a_lock().into(),
+        "a_lock_made_from_a_message" => code::a_lock_made_from_a_message().into(),
+        "a_lock_made_from_a_join" => code::a_lock_made_from_a_join().into(),
+        "a_panic_before_a_wait" => code::a_panic_before_a_wait(2).into(),
+        "a_name_in_the_end_of_a_range" => code::a_name_in_the_end_of_a_range(2).into(),
+        "a_channel_made_again" => code::a_channel_made_again().into(),
+        "async.rs three_senders" => waited(asynchronous::three_senders()).into(),
+        "async.rs lost_update" => waited(asynchronous::lost_update()).into(),
         _ => panic!("no such function"),
     }
 }

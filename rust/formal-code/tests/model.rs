@@ -8594,8 +8594,11 @@ fn a_closure_in_a_chain_can_answer_early() {
     }
 }
 
+const IMPORTS: &str = "use std::{sync::{Arc, Mutex, atomic::{AtomicU8, Ordering}, mpsc}, thread};";
+
 fn machine_of(body: &str) -> Result<String, String> {
-    let source = format!("fn g(x: u8) -> u8 {{ x }}\nstruct S {{ m: Mutex<u8> }}\n{body}");
+    let source =
+        format!("{IMPORTS}\nfn g(x: u8) -> u8 {{ x }}\nstruct S {{ m: Mutex<u8> }}\n{body}");
     let model = model_in(std::path::Path::new("a.rs"), &source, "f", None);
     let model = model.map_err(|why| why.to_string())?;
     if model.contains("inductive Action where") {
@@ -8665,9 +8668,105 @@ fn formal_says_why_a_function_that_starts_tasks_is_no_state_machine() {
             "fn f() { thread::spawn(work); }",
             "formal follows a task only where its code stands",
         ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); let h = thread::spawn(move || { let g = { k.lock().unwrap() }; }); h.join().unwrap(); 1 }",
+            "formal cannot follow `k.lock().unwrap()`",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); thread::spawn(move || {}); #[cfg(windows)] { *m.lock().unwrap() += 1; } 1 }",
+            "formal does not follow a condition of the build",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); thread::spawn(move || {}); println!(\"{} {}\", m.lock().unwrap(), k.lock().unwrap()); 1 }",
+            "formal needs one lock, channel, atomic or join in a statement",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); thread::spawn(move || {}); let v = 1u8; println!(\"{v}\", v = *m.lock().unwrap()); 1 }",
+            "formal cannot follow `println!",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); thread::spawn(move || {}); for _ in 0..*k.lock().unwrap() { *k.lock().unwrap() += 1; } 1 }",
+            "formal cannot follow `for _ in",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); if g(1) > 0 { thread::spawn(move || { *k.lock().unwrap() += 1; }); } 1 }",
+            "formal does not follow a task that only one branch starts",
+        ),
+        (
+            "fn f() -> u8 { let n = g(1); thread::spawn(|| {}); thread::sleep(std::time::Duration::from_millis(1 - n as u64)); 1 }",
+            "formal cannot follow `thread::sleep",
+        ),
+        (
+            "fn f() -> u8 { const N: usize = 2; { const N: usize = 3; } for _ in 0..N { thread::spawn(|| {}); } 1 }",
+            "formal cannot follow `const N",
+        ),
+        (
+            "fn f() -> u8 { let (t, r) = tokio::sync::broadcast::channel::<u8>(1); thread::spawn(|| {}); 1 }",
+            "formal cannot follow `let (t, r)",
+        ),
+        (
+            "fn f() -> u8 { let h: thread::JoinHandle<u8> = thread::spawn(|| 200); let x = h.join().unwrap(); x }",
+            "formal needs the type of the answer",
+        ),
     ];
     for (source, wanted) in cases {
         let why = machine_of(source).expect_err(source);
         assert!(why.contains(wanted), "{source}\n{why}");
     }
+}
+
+#[test]
+fn a_name_of_the_library_counts_only_when_the_file_imports_it() {
+    let own = "struct AtomicU8 { n: u8 }\nimpl AtomicU8 { fn new(n: u8) -> Self { AtomicU8 { n: 9 } } fn load(&self, o: u8) -> u8 { self.n } }\n\
+        fn f() -> u8 { let a = AtomicU8::new(1); let h = std::thread::spawn(|| {}); h.join().unwrap(); let r = a.load(0); r }";
+    let other = "use loom::sync::Mutex;\nfn f() -> u8 { let a = Mutex::new(1u8); let h = std::thread::spawn(|| {}); h.join().unwrap(); let r = *a.lock().unwrap(); r }";
+    for source in [own, other] {
+        let model = model_in(std::path::Path::new("a.rs"), source, "f", None);
+        let is_machine = model.is_ok_and(|model| model.contains("inductive Action where"));
+        assert!(!is_machine, "{source}");
+    }
+}
+
+#[test]
+fn a_machine_and_the_code_never_share_a_name() {
+    let machine = |source: &str, name: &str| {
+        let source = format!("{IMPORTS}\n{source}");
+        model_in(std::path::Path::new("a.rs"), &source, name, None).unwrap()
+    };
+    let own = "#[derive(Clone, PartialEq, Default)] struct State { n: u8 }\nfn f() { let m = Mutex::new(State { n: 1 }); let h = thread::spawn(|| {}); h.join().unwrap(); m.lock().unwrap().n = 2; }";
+    let text = machine(own, "f");
+    assert!(
+        text.contains("formal needs the name `State` for the state machine"),
+        "{text}"
+    );
+    let words = "fn état(end: u8) -> u8 { let h = thread::spawn(move || end); h.join().unwrap() }";
+    let text = machine(words, "état");
+    for wanted in [
+        "namespace État\n",
+        "def input_end : Int := 2",
+        "turn (none, 0, input_end)",
+    ] {
+        assert!(text.contains(wanted), "{wanted}\n{text}");
+    }
+}
+
+#[test]
+fn an_iterator_that_a_changing_closure_uses_up_is_refused() {
+    let source = "fn f(n: u32) -> u32 { let v = vec![n]; let mut c = 0u32; let mut w = v.iter(); \
+        let a = w.any(|x| { c += 1; *x > 7 }); let b = w.any(|x| { c += 1; *x < 9 }); c * 10 + a as u32 * 2 + b as u32 }";
+    let why = strict(source).unwrap_err().to_string();
+    assert!(
+        why.contains("an iterator that a call moves forward"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_removal_from_a_queue_is_not_read_as_one_from_a_list() {
+    let source = "use std::collections::VecDeque;\nfn f(n: usize) -> usize { let mut q: VecDeque<u32> = VecDeque::new(); q.push_back(4); q.remove(n); q.len() }";
+    let why = strict(source).unwrap_err().to_string();
+    assert!(why.contains("`remove` of a `VecDeque`"), "{why}");
+    assert!(
+        strict("fn f(n: usize) -> usize { let mut q = vec![4u32]; q.remove(n); q.len() }").is_ok()
+    );
 }
