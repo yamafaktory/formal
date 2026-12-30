@@ -357,7 +357,7 @@ const CALLED: [&str; 9] = [
     "decide", "default", "max", "min", "mk", "none", "pure", "rec", "some",
 ];
 
-const TAKEN: [&str; 17] = [
+const TAKEN: [&str; 19] = [
     "Bool",
     "Char",
     "Decidable",
@@ -375,6 +375,8 @@ const TAKEN: [&str; 17] = [
     "String",
     "Type",
     "Unit",
+    "false",
+    "true",
 ];
 
 pub(super) fn defined(name: &str) -> String {

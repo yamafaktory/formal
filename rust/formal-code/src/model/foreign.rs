@@ -10,8 +10,8 @@ use tree_sitter::Node;
 use super::{
     Refusal,
     lean::{
-        escaped,
         marked_apart,
+        typed,
     },
     loose::Loose,
     outside::WITH,
@@ -531,7 +531,7 @@ impl<'t> Translator<'_, 't> {
             }
             let mut found = Foreign {
                 whole: call.whole,
-                name: escaped(&call.name),
+                name: typed(&call.name),
                 takes,
                 gives,
                 stops: call.stops,

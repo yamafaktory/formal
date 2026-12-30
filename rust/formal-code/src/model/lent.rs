@@ -290,6 +290,7 @@ impl<'t> Translator<'_, 't> {
             };
             self.changeable(argument, place.name)?;
             self.holds_given(node, order, &place);
+            self.declared_mutable(std::iter::once(place.name), &self.unknown(node))?;
             let ty = done.parameters[*at].clone();
             self.same(node, &place.value.ty, &ty)?;
             let root = self.variable(node, place.name)?.text;

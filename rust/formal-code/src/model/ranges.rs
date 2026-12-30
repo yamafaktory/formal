@@ -138,7 +138,7 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
-    fn ends(&mut self, value: &Value) -> Option<(Value, Type)> {
+    pub(super) fn ends(&mut self, value: &Value) -> Option<(Value, Type)> {
         match self.types.head(&value.ty) {
             Type::Shape(shape) if shape.name == RANGE && shape.parameters == [PARAMETER] => {
                 let item = shape.arguments.first()?.clone();

@@ -27,6 +27,10 @@ use super::{
     values::DEEP,
 };
 
+/// The methods of a list or a map whose answer refers to a part of it that no code can change.
+/// An iterator has none of them.
+const SHOWN: [&str; 3] = ["first", "get", "get_unchecked"];
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn received(
         &mut self,
@@ -171,6 +175,7 @@ impl<'t> Translator<'_, 't> {
             } else {
                 key
             };
+        self.only_shows(node, kind, name);
         if let ("list" | "text", "get", [range]) = (kind, name, arguments)
             && self
                 .syntax
@@ -225,6 +230,12 @@ impl<'t> Translator<'_, 't> {
             return Err(refusal(node, &format!("formal does not know `{key}`")));
         }
         Ok(Some(key))
+    }
+
+    fn only_shows(&self, node: Node<'t>, kind: &str, name: &str) {
+        if SHOWN.contains(&name) && ["list", "map", "text"].contains(&kind) {
+            self.plain.borrow_mut().insert(node.id());
+        }
     }
 
     pub(super) fn knows(&self, key: &str) -> bool {

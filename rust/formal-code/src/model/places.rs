@@ -257,6 +257,18 @@ impl<'t> Translator<'_, 't> {
         let list = Type::List(Box::new(item.clone()));
         self.same(node, &place.value.ty, &list)?;
         let at = self.value(at)?;
+        if let Some((range, ends)) = self.ends(&at) {
+            self.same(node, &ends, &Type::Int("usize"))?;
+            let (from, to) = (
+                format!("{}.start", range.text),
+                format!("{}.end", range.text),
+            );
+            let found = format!("(Lang.cut {} {from} {to})", place.value.text);
+            place.value = self.bind(&found, place.value.ty);
+            let held = place.value.text.clone();
+            place.path.push(Step::Slice { from, to, held });
+            return Ok(place);
+        }
         self.indexes(node, &at)?;
         let text = self.index(&place.value.text, &at.text);
         let at = self.held(Value { text, ty: at.ty });

@@ -8077,3 +8077,50 @@ fn a_closure_with_values_around_it_and_an_unknown_call_goes_to_an_own_function()
     let call = call.unwrap_or_else(|| panic!("{model}"));
     assert!(call.ends_with("(v, s, e, s, w, outside')"), "{call}");
 }
+
+#[test]
+fn a_range_in_a_variable_names_a_part_of_a_list_that_the_code_changes() {
+    let cases = [
+        "fn f(v: &mut Vec<u8>, r: std::ops::Range<usize>, n: u8) { let part = &mut v[r]; part[0] = n; }",
+        "fn f(v: &mut Vec<u8>, r: std::ops::Range<usize>, n: u8) { set(&mut v[r], n); }\nfn set(k: &mut [u8], n: u8) { k[0] = n; }",
+        "fn f(v: &mut Vec<u8>, r: std::ops::Range<usize>, n: u8) { let part = &mut v[r.clone()]; set(part, n); }\nfn set(k: &mut [u8], n: u8) { k[0] = n; }",
+    ];
+    for source in cases {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(
+            model.contains("(Lang.putBack v r.start "),
+            "{source}\n{model}"
+        );
+    }
+}
+
+#[test]
+fn a_part_of_a_buffer_that_code_only_reads_can_go_to_outside_code() {
+    let cases = [
+        "fn f(b: &mut [u8]) -> Option<&str> { let s = b.get(..3)?; std::str::from_utf8(s).ok() }",
+        "fn f(b: &mut [u8]) -> Option<&str> { let n = hidden(b); let s = b.get(..n)?; std::str::from_utf8(s).ok() }",
+        "fn f(b: &mut [u8]) -> usize { let s = b.first(); let n = hidden(s); b[0] = 1; n }",
+    ];
+    for source in cases {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+    }
+    let source =
+        "fn f(b: &mut [u8]) -> Option<u8> { let s = b.get_mut(0)?; hidden(s); Some(b[0]) }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+    assert!(model.contains("b := (List.set b "), "{model}");
+}
+
+#[test]
+fn a_word_that_lean_keeps_for_itself_names_no_outside_value() {
+    let source = "use other::decode;\nenum Type { Ptr(Box<Type>), Many(std::collections::HashMap<String, Type>) }\nimpl Type { fn is_p(&self) -> bool { hidden(self) } }\nfn f(t: &Type) -> bool { t.is_p() }\nfn d<const W: bool>(n: u8) -> u8 { decode::run::<true, W>(n, false) }\nfn g(n: u8) -> u8 { d::<true>(n) + d::<false>(n) }";
+    for name in ["f", "g"] {
+        let model = open(source, name).unwrap_or_else(|why| panic!("{why}"));
+        for word in ["Type", "true", "false"] {
+            for kind in ["structure", "opaque"] {
+                let line = format!("{kind} {word} ");
+                assert!(!model.contains(&line), "{line}\n{model}");
+            }
+        }
+    }
+}
