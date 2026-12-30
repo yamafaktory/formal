@@ -7865,3 +7865,21 @@ fn the_drop_of_a_value_with_a_pointer_is_an_unknown_step() {
         assert!(strict(&source).is_err(), "{function}");
     }
 }
+
+#[test]
+fn a_macro_can_wrap_whole_declarations() {
+    let head = "struct E { r: u8 }\nmacro_rules! cfg_net { ($($item:item)*) => { $( #[cfg(unix)] #[cfg_attr(docsrs, doc(cfg(unix)))] $item )* } }\nmacro_rules! made { ($(#[$meta:meta])* $v:vis struct $n:ident;) => { $(#[$meta])* $v struct $n { r: u8 } } }\nmade! { #[derive(Clone, Copy)] pub struct M; }\n";
+    for call in [
+        "cfg_net!(\n    use other::W;\n    impl E {\n        pub(crate) fn f(&self, r: u8) -> u8 {\n            self.r / r\n        }\n    }\n);",
+        "cfg_net! {\n    const K: [u8; 2] = [1, 2];\n    fn f(e: E, r: u8) -> u8 {\n        // half\n\n        e.r / r + K[0]\n    }\n}",
+        "cfg_net! {\n    fn f(e: M, r: u8) -> u8 {\n\n\n        let k = e;\n        e.r / r + k.r\n    }\n}",
+    ] {
+        let source = format!("{head}{call}");
+        strict(&source).unwrap_or_else(|why| panic!("{call}\n{why}"));
+    }
+    let gap = format!(
+        "{head}cfg_net! {{\n    fn f(v: &mut Vec<u8>) {{\n        let n = 1;\n        mine!(v);\n    }}\n}}"
+    );
+    let model = open(&gap, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("line 8` with the code at 8:"), "{model}");
+}

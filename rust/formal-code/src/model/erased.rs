@@ -152,12 +152,28 @@ pub(super) fn erased<'b>(
     }
     first_cases(tree.root_node(), near, source, &mut calls);
     if !macros.is_empty() || language.modules.is_some() {
-        expanded(tree.root_node(), near, source, macros, expander, &mut calls);
+        expanded(
+            (tree.root_node(), None),
+            near,
+            source,
+            macros,
+            expander,
+            &mut calls,
+        );
     }
     calls.sort_by_key(|call: &Call| (call.start, call.end));
+    let mut widest: Vec<(usize, usize)> = Vec::new();
+    let mut ordered = found.clone();
+    ordered.sort_unstable();
+    for (start, end) in ordered {
+        if widest.last().is_none_or(|(_, last)| *last < end) {
+            widest.push((start, end));
+        }
+    }
     calls.retain(|call| {
-        let mut found = found.iter();
-        !found.any(|(start, end)| *start <= call.start && call.end <= *end)
+        let after = widest.partition_point(|(start, _)| *start <= call.start);
+        let around = after.checked_sub(1).map(|at| widest[at]);
+        around.is_none_or(|(_, end)| end < call.end)
     });
     if found.is_empty() && calls.is_empty() {
         return None;
@@ -383,11 +399,9 @@ const MAKERS: [&str; 5] = [
     "then",
 ];
 
-/// Whether `node` is the one argument of one of `methods`.
-fn is_taken(node: Node<'_>, source: &str, methods: &[&str]) -> bool {
-    let given = node
-        .parent()
-        .filter(|given| given.kind() == "arguments" && given.named_child_count() == 1);
+/// Whether the node below `above` is the one argument of one of `methods`.
+fn is_taken(above: Option<Node<'_>>, source: &str, methods: &[&str]) -> bool {
+    let given = above.filter(|given| given.kind() == "arguments" && given.named_child_count() == 1);
     let method = given.and_then(|given| given.parent()?.child_by_field_name("function"));
     let method = method.and_then(|function| function.child_by_field_name("field"));
     method.is_some_and(|method| methods.contains(&&source[method.byte_range()]))
@@ -395,8 +409,9 @@ fn is_taken(node: Node<'_>, source: &str, methods: &[&str]) -> bool {
 
 /// Whether `node` is the path of a function that the file does not declare, given to a method that
 /// calls it.
-fn is_passed_outside(node: Node<'_>, source: &str) -> bool {
-    if !is_taken(node, source, &TAKERS) && !is_taken(node, source, &MAKERS) {
+fn is_passed_outside(node: Node<'_>, above: Option<Node<'_>>, source: &str) -> bool {
+    let path = matches!(node.kind(), "identifier" | "scoped_identifier");
+    if !path || !is_taken(above, source, &TAKERS) && !is_taken(above, source, &MAKERS) {
         return false;
     }
     let path = &source[node.byte_range()];
@@ -645,10 +660,10 @@ fn unmixed(node: Node<'_>, source: &str) -> Option<String> {
 }
 
 /// A function of a trait of the library that is given by its path, written as a closure.
-fn closed(node: Node<'_>, source: &str) -> Option<String> {
-    if is_passed_outside(node, source) {
+fn closed(node: Node<'_>, above: Option<Node<'_>>, source: &str) -> Option<String> {
+    if is_passed_outside(node, above, source) {
         let path = &source[node.byte_range()];
-        return Some(if is_taken(node, source, &MAKERS) {
+        return Some(if is_taken(above, source, &MAKERS) {
             format!("|| {path}()")
         } else {
             format!("|formal_held| {path}(formal_held)")
@@ -657,9 +672,7 @@ fn closed(node: Node<'_>, source: &str) -> Option<String> {
     let path = &source[node.byte_range()];
     let given = node.kind() == "scoped_identifier"
         && PASSED.contains(&path)
-        && node
-            .parent()
-            .is_some_and(|above| above.kind() == "arguments");
+        && above.is_some_and(|above| above.kind() == "arguments");
     let (held, name) = path.split_once("::").filter(|_| given)?;
     if source.contains(&format!("trait {held}")) {
         return None;
@@ -689,8 +702,8 @@ fn declaring(node: Node<'_>, source: &str) -> Option<String> {
 }
 
 /// A closure that only assigns, such as `|a| n = a`, with its body in a block.
-fn assigning(node: Node<'_>, source: &str) -> Option<String> {
-    let above = node.parent()?;
+fn assigning(node: Node<'_>, above: Option<Node<'_>>, source: &str) -> Option<String> {
+    let above = above?;
     let assigns = matches!(
         node.kind(),
         "assignment_expression" | "compound_assignment_expr"
@@ -864,7 +877,7 @@ fn spent(node: Node<'_>, source: &str) -> Option<String> {
 }
 
 fn expanded(
-    node: Node<'_>,
+    (node, above): (Node<'_>, Option<Node<'_>>),
     near: Option<&Near>,
     source: &str,
     macros: &[(&str, &str)],
@@ -912,11 +925,11 @@ fn expanded(
         return;
     }
     if let Some(text) = unbracketed(node, source)
-        .or_else(|| closed(node, source))
-        .or_else(|| assigning(node, source))
+        .or_else(|| closed(node, above, source))
+        .or_else(|| assigning(node, above, source))
         .or_else(|| declaring(node, source))
         .or_else(|| with_a_name(node, source))
-        .or_else(|| called_in_place(node, source))
+        .or_else(|| called_in_place(node, above, source))
         .or_else(|| called_on_first(node, source))
         .or_else(|| without_declarations(node, source))
         .or_else(|| awaited_block(node, source))
@@ -945,7 +958,7 @@ fn expanded(
         if !is_near(near, child) {
             continue;
         }
-        expanded(child, near, source, macros, expander, found);
+        expanded((child, Some(node)), near, source, macros, expander, found);
     }
 }
 
@@ -1025,6 +1038,9 @@ fn chained(function: Node<'_>, source: &str) -> Option<[(usize, usize); 2]> {
         let words = words.split_whitespace();
         words.filter(|word| !word.starts_with('\'')).collect()
     };
+    if result.kind() != "reference_type" || !plain(result).starts_with("mut") {
+        return None;
+    }
     let owner = function.parent().and_then(|held| held.parent());
     let owner = owner.filter(|owner| owner.kind() == "impl_item");
     let owner = owner.and_then(|owner| owner.child_by_field_name("type"));

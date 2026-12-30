@@ -91,6 +91,7 @@ mod written;
 
 use build::{
     BUILD,
+    OTHERS,
     WHOLE_BUILD,
     asked_alone,
     assumed,
@@ -350,7 +351,46 @@ fn model_here(
             return alone;
         }
     }
+    if !text.contains(&format!(
+        "fn {}",
+        name.rsplit(['.', ':']).next().unwrap_or(name)
+    )) {
+        return found;
+    }
+    let parts = project(file, text);
+    for (target, word, conditions) in OTHERS {
+        if !can_matter(&parts, word) {
+            continue;
+        }
+        for (features, built) in [(Features::Default, BUILD), (Features::All, WHOLE_BUILD)] {
+            let Some(mut on) = project_with(file, text, &features)[0].features.clone() else {
+                return found;
+            };
+            on.extend(conditions.iter().map(|condition| assumed(condition)));
+            let parts = project_with(file, text, &Features::Only(on));
+            let build = built.replace("Linux x86-64", target);
+            let there = decided(parts, name, version).map(|text| text.replace(BUILD, &build));
+            if !there.as_ref().is_err_and(is_out) {
+                return there;
+            }
+        }
+    }
     found
+}
+
+/// Whether a condition of the first file, or one on a module that holds it, names `word`.
+fn can_matter(parts: &[Part], word: &str) -> bool {
+    let own = parts[0].text.contains(word);
+    own || parts[0].module.iter().any(|name| {
+        let declared = format!("mod {name}");
+        parts.iter().any(|part| {
+            part.text.match_indices(&declared).any(|(at, _)| {
+                let before = &part.text[..at];
+                let start = before.rfind([';', '}']).unwrap_or(0);
+                before[start..].contains(word)
+            })
+        })
+    })
 }
 
 /// The model of `name` in the build where each condition on it holds, when formal cannot decide it.
@@ -393,7 +433,10 @@ pub fn any_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<St
 
 fn exact_or_open(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
     let mut prepared = Prepared::of(parts, version)?;
-    prepared.read(name, false).or_else(|_| {
+    prepared.read(name, false).or_else(|why| {
+        if why.what.starts_with(ABSENT) {
+            return Err(why);
+        }
         prepared.open()?;
         prepared.read(name, true)
     })

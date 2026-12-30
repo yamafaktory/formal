@@ -16,6 +16,73 @@ const TARGET: [(&str, &str); 8] = [
     ("panic", "unwind"),
 ];
 
+/// The other builds that formal reads a function in when the first one leaves it out, with the
+/// a word that a condition about it holds and the conditions that differ there.
+pub(super) const OTHERS: [(&str, &str, &[&str]); 6] = [
+    (
+        "Windows x86-64",
+        "windows",
+        &[
+            "windows",
+            "not(unix)",
+            "target_os = \"windows\"",
+            "not(target_os = \"linux\")",
+            "target_family = \"windows\"",
+            "not(target_family = \"unix\")",
+            "target_env = \"msvc\"",
+            "not(target_env = \"gnu\")",
+            "target_vendor = \"pc\"",
+            "not(target_vendor = \"unknown\")",
+        ],
+    ),
+    (
+        "Arm64 macOS",
+        "apple",
+        &[
+            "target_os = \"macos\"",
+            "not(target_os = \"linux\")",
+            "target_vendor = \"apple\"",
+            "not(target_vendor = \"unknown\")",
+            "target_arch = \"aarch64\"",
+            "not(target_arch = \"x86_64\")",
+            "target_env = \"\"",
+            "not(target_env = \"gnu\")",
+        ],
+    ),
+    (
+        "Arm64 Linux",
+        "aarch64",
+        &[
+            "target_arch = \"aarch64\"",
+            "not(target_arch = \"x86_64\")",
+            "target_feature = \"neon\"",
+        ],
+    ),
+    (
+        "Arm64 Android",
+        "android",
+        &[
+            "target_os = \"android\"",
+            "not(target_os = \"linux\")",
+            "target_arch = \"aarch64\"",
+            "not(target_arch = \"x86_64\")",
+            "target_env = \"\"",
+            "not(target_env = \"gnu\")",
+        ],
+    ),
+    (
+        "FreeBSD x86-64",
+        "bsd",
+        &[
+            "target_os = \"freebsd\"",
+            "not(target_os = \"linux\")",
+            "target_env = \"\"",
+            "not(target_env = \"gnu\")",
+        ],
+    ),
+    ("Linux x86-64 in a test", "test", &["test"]),
+];
+
 /// The part of the code that a condition decides about.
 pub(super) enum Kept {
     All,
@@ -70,8 +137,13 @@ impl Build<'_> {
     pub(super) fn holds(&self, text: &str) -> Option<bool> {
         let text = text.trim();
         let given = assumed(text);
-        if self.features.is_some_and(|held| held.contains(&given)) {
-            return Some(true);
+        if let Some(held) = self.features {
+            if held.contains(&given) {
+                return Some(true);
+            }
+            if held.contains(&assumed(&format!("not({text})"))) {
+                return Some(false);
+            }
         }
         if let Some((name, inner)) = text.split_once('(')
             && let Some(inner) = inner.strip_suffix(')')

@@ -21,6 +21,12 @@ const PUNCTUATION: [&str; 25] = [
     "*=", "/=", "%=", "^=", "&=", "|=", "<<", ">>", "..", "$",
 ];
 
+/// The words that a declaration can start with.
+const DECLARES: [&str; 14] = [
+    "async", "const", "enum", "extern", "fn", "impl", "mod", "static", "struct", "trait", "type",
+    "union", "unsafe", "use",
+];
+
 const LARGEST: usize = 1 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +44,9 @@ struct Token {
     text: String,
     inner: Vec<Token>,
     apart: bool,
+    /// How many lines the code that calls the macro begins before the token, and before the end of
+    /// a group.
+    lines: [usize; 2],
 }
 
 impl Token {
@@ -61,8 +70,9 @@ impl<'s> Lexer<'s> {
         cut
     }
 
-    fn blanks(&mut self) -> Option<bool> {
-        let before = self.rest.len();
+    /// Whether blanks or comments come next, and how many lines they begin.
+    fn blanks(&mut self) -> Option<(bool, usize)> {
+        let start = self.rest;
         loop {
             self.rest = self.rest.trim_start();
             if self.rest.starts_with("//") {
@@ -87,7 +97,8 @@ impl<'s> Lexer<'s> {
                 }
                 self.cut(at);
             } else {
-                return Some(self.rest.len() != before);
+                let skipped = &start[..start.len() - self.rest.len()];
+                return Some((!skipped.is_empty(), newlines(skipped)));
             }
         }
     }
@@ -160,7 +171,7 @@ impl<'s> Lexer<'s> {
         end
     }
 
-    fn token(&mut self, apart: bool) -> Option<Token> {
+    fn token(&mut self, (apart, lines): (bool, usize)) -> Option<Token> {
         let first = self.rest.chars().next()?;
         let (kind, length) = if let Some(length) = self.literal() {
             (Kind::Literal, length)
@@ -183,19 +194,21 @@ impl<'s> Lexer<'s> {
             text: self.cut(length).to_string(),
             inner: Vec::new(),
             apart,
+            lines: [lines, 0],
         })
     }
 
-    fn all(&mut self, close: Option<char>) -> Option<Vec<Token>> {
+    /// The tokens up to `close`, and how many lines begin before it.
+    fn all(&mut self, close: Option<char>) -> Option<(Vec<Token>, usize)> {
         let mut found = Vec::new();
         loop {
-            let apart = self.blanks()?;
+            let (apart, lines) = self.blanks()?;
             let Some(first) = self.rest.chars().next() else {
-                return close.is_none().then_some(found);
+                return close.is_none().then_some((found, lines));
             };
             if Some(first) == close {
                 self.cut(1);
-                return Some(found);
+                return Some((found, lines));
             }
             let end = match first {
                 '(' => ')',
@@ -203,17 +216,18 @@ impl<'s> Lexer<'s> {
                 '{' => '}',
                 ')' | ']' | '}' => return None,
                 _ => {
-                    found.push(self.token(apart)?);
+                    found.push(self.token((apart, lines))?);
                     continue;
                 }
             };
             let text = self.cut(1).to_string();
-            let inner = self.all(Some(end))?;
+            let (inner, last) = self.all(Some(end))?;
             found.push(Token {
                 kind: Kind::Group,
                 text,
                 inner,
                 apart,
+                lines: [lines, last],
             });
         }
     }
@@ -229,7 +243,7 @@ pub(super) fn newlines(text: &str) -> usize {
 }
 
 fn tokens(text: &str) -> Option<Vec<Token>> {
-    Lexer { rest: text }.all(None)
+    Some(Lexer { rest: text }.all(None)?.0)
 }
 
 /// Each name that a template of `quote!` replaces by a value.
@@ -253,24 +267,28 @@ pub(super) fn separated(text: &str) -> Option<Vec<String>> {
     let parts = held.split(|token| token.kind == Kind::Mark && token.text == ",");
     let parts = parts.filter(|part| !part.is_empty()).map(|part| {
         let mut text = String::new();
-        write(part, &mut text);
+        write(part, false, &mut text);
         text
     });
     Some(parts.collect())
 }
 
-fn write(tokens: &[Token], text: &mut String) {
+/// Writes the tokens after `text`, on the lines where the code has them when `placed` holds.
+fn write(tokens: &[Token], placed: bool, text: &mut String) {
     for token in tokens {
         let joined = text.ends_with(|letter: char| letter.is_alphanumeric() || letter == '_')
             && token.text.starts_with(|letter: char| {
                 letter.is_alphanumeric() || matches!(letter, '_' | '"' | '\'')
             });
-        if token.apart || joined {
+        if placed && token.lines[0] > 0 {
+            text.extend(std::iter::repeat_n('\n', token.lines[0]));
+        } else if token.apart || joined {
             text.push(' ');
         }
         text.push_str(&token.text);
         if token.kind == Kind::Group {
-            write(&token.inner, text);
+            write(&token.inner, placed, text);
+            text.extend(std::iter::repeat_n('\n', token.lines[1]).filter(|_| placed));
             text.push(match token.text.as_str() {
                 "(" => ')',
                 "[" => ']',
@@ -375,6 +393,48 @@ fn until_type(input: &[Token]) -> usize {
     input.len()
 }
 
+/// How many tokens a declaration takes, with its attributes.
+fn until_item(input: &[Token]) -> usize {
+    let mut at = 0;
+    while input.get(at).is_some_and(|token| token.is("#"))
+        && input.get(at + 1).is_some_and(|token| token.opens("["))
+    {
+        at += 2;
+    }
+    if input.get(at).is_some_and(|token| token.is("pub")) {
+        at += 1;
+        at += usize::from(input.get(at).is_some_and(|token| token.opens("(")));
+    }
+    let Some(first) = input.get(at).filter(|token| token.kind == Kind::Word) else {
+        return 0;
+    };
+    let calls = input[at + 1..].iter().find(|token| !token.is("::"));
+    if !DECLARES.contains(&first.text.as_str()) && !calls.is_some_and(|token| token.is("!")) {
+        return 0;
+    }
+    let constant = first.is("const")
+        && !input.get(at + 1).is_some_and(|next| {
+            ["fn", "unsafe", "extern", "async"]
+                .iter()
+                .any(|word| next.is(word))
+        });
+    let whole = constant || ["use", "static", "type"].iter().any(|word| first.is(word));
+    let ends = |token: &Token| token.is(";") || token.opens("{") && !whole;
+    let end = input[at..].iter().position(ends);
+    end.map_or(0, |end| at + end + 1)
+}
+
+/// How many tokens the inside of an attribute takes.
+fn until_meta(input: &[Token]) -> usize {
+    let ends = |token: &Token| token.kind == Kind::Group || token.is("=") || token.is(",");
+    match input.iter().position(ends) {
+        Some(at) if input[at].kind == Kind::Group => at + 1,
+        Some(at) if input[at].is("=") => at + 1 + until(&input[at + 1..], &[","]),
+        Some(at) => at,
+        None => input.len(),
+    }
+}
+
 fn fragment(kind: &str, input: &[Token]) -> Option<usize> {
     let first = input.first();
     let is = |wanted: Kind| first.is_some_and(|token| token.kind == wanted);
@@ -396,6 +456,9 @@ fn fragment(kind: &str, input: &[Token]) -> Option<usize> {
         }
         "expr" | "expr_2021" => until(input, &[",", ";", "=>"]),
         "ty" | "path" => until_type(input),
+        "item" => until_item(input),
+        "meta" => until_meta(input),
+        "stmt" => until(input, &[";"]),
         "pat" => until(input, &["=>", ",", "=", "if", "in"]),
         "pat_param" => until(input, &["=>", ",", "=", "if", "in", "|"]),
         _ => 0,
@@ -460,6 +523,7 @@ fn matched(pattern: &[Token], input: &[Token], bound: &mut Bound) -> Option<usiz
                     text: "(".to_string(),
                     inner: held,
                     apart: true,
+                    lines: [0, 0],
                 }];
             }
             bound.insert(name.text.clone(), Held::Tokens(Rc::new(held)));
@@ -627,8 +691,16 @@ pub(super) struct Macro {
     rules: Vec<Rule>,
 }
 
+fn on_one_line(tokens: &mut [Token]) {
+    for token in tokens {
+        token.lines = [0, 0];
+        on_one_line(&mut token.inner);
+    }
+}
+
 fn rules(text: &str) -> Option<Vec<Rule>> {
-    let held = tokens(text)?;
+    let mut held = tokens(text)?;
+    on_one_line(&mut held);
     let group = held.last().filter(|token| token.kind == Kind::Group);
     let group = group.or_else(|| held.iter().rev().nth(1))?;
     let mut found = Vec::new();
@@ -730,15 +802,13 @@ impl Expander<'_> {
         };
         let split = |letter: char| !letter.is_alphanumeric() && letter != '_';
         let imported = || {
-            source.lines().enumerate().any(|(at, line)| {
-                let line = line.trim_start().trim_start_matches("pub ");
-                let Some(first) = line.strip_prefix("use ") else {
-                    return false;
-                };
-                let rest = source.lines().skip(at + 1).flat_map(|line| [" ", line]);
-                let whole: String = std::iter::once(first).chain(rest).collect();
-                let whole = whole.split(';').next().unwrap_or("");
-                of_crate(first.trim()) && whole.split(split).any(|word| word == name)
+            source.match_indices("use ").any(|(at, word)| {
+                let line = source[..at].rfind('\n').map_or(0, |end| end + 1);
+                let rest = &source[at + word.len()..];
+                let whole = rest.split(';').next().unwrap_or("");
+                ["", "pub"].contains(&source[line..at].trim())
+                    && of_crate(whole.trim())
+                    && whole.split(split).any(|word| word == name)
             })
         };
         let known = if path.contains("::") {
@@ -772,10 +842,15 @@ impl Expander<'_> {
                 word.to_string()
             }
         };
+        let written = written(&rule.body, &bound, &renamed)?;
+        let lines = newlines(&source[node.byte_range()]);
         let mut text = String::new();
-        write(&written(&rule.body, &bound, &renamed)?, &mut text);
-        let lines = source[node.byte_range()].matches('\n').count();
-        let kept = text.matches('\n').count();
+        write(&written, true, &mut text);
+        if newlines(&text) > lines {
+            text.clear();
+            write(&written, false, &mut text);
+        }
+        let kept = newlines(&text);
         if source.len() + text.len() > LARGEST.max(source.len() * 4) || kept > lines {
             return None;
         }
@@ -812,7 +887,7 @@ mod tests {
             "1.max(2) + 3. - x.0.1",
         ] {
             let mut written = String::new();
-            write(&tokens(text).expect("tokens"), &mut written);
+            write(&tokens(text).expect("tokens"), false, &mut written);
             assert_eq!(written.replace(' ', ""), text.replace(' ', ""));
         }
     }

@@ -53,7 +53,11 @@ pub(super) fn with_a_name(node: Node<'_>, source: &str) -> Option<String> {
 }
 
 /// A function with type arguments that a method such as `map` takes, as a closure that calls it.
-pub(super) fn called_in_place(node: Node<'_>, source: &str) -> Option<String> {
+pub(super) fn called_in_place(
+    node: Node<'_>,
+    above: Option<Node<'_>>,
+    source: &str,
+) -> Option<String> {
     let text = &source[node.byte_range()];
     let from_bytes = || {
         let (owner, name) = text.split_once("::")?;
@@ -67,8 +71,7 @@ pub(super) fn called_in_place(node: Node<'_>, source: &str) -> Option<String> {
         "scoped_identifier" => from_bytes().is_some(),
         _ => false,
     };
-    let arguments = node
-        .parent()
+    let arguments = above
         .filter(|above| wanted && above.kind() == "arguments" && above.named_child_count() == 1)?;
     let function = arguments.parent()?.child_by_field_name("function")?;
     let method = function.child_by_field_name("field")?;
