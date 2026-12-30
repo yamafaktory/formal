@@ -266,7 +266,7 @@ impl<'t> Translator<'_, 't> {
         bounds.map_or_else(Vec::new, Syntax::children)
     }
 
-    fn leaves_inside(&self, body: Node<'t>) -> bool {
+    pub(super) fn leaves_inside(&self, body: Node<'t>) -> bool {
         let mut leaves = false;
         self.syntax.within(body, &mut |form| {
             leaves |= matches!(form.kind, "return" | "attempt");
@@ -556,7 +556,7 @@ impl<'t> Translator<'_, 't> {
 
     /// The body of a closure that can answer before its end. It runs as a loop of one round, and
     /// each answer ends that round.
-    fn inlined_once(
+    pub(super) fn inlined_once(
         &mut self,
         node: Node<'t>,
         body: Node<'t>,

@@ -134,7 +134,6 @@ impl<'t> Translator<'_, 't> {
         self.leaves(base, &mut walked);
         for (_, step) in steps {
             self.syntax.within(self.closure_of(*step), &mut |form| {
-                hidden |= matches!(form.kind, "return" | "attempt");
                 let mut changed = self.assigned(form);
                 changed.extend(self.lends(form));
                 hidden |= changed.iter().any(|name| walked.contains(name));
@@ -332,6 +331,12 @@ impl<'t> Translator<'_, 't> {
         }
         if !self.mutable(pattern).is_empty() {
             return Err(self.unknown(node));
+        }
+        if self.leaves_inside(body) {
+            let given = (pattern.kind() != "_").then(|| (pattern, None, self.fixed(&item)));
+            let given = given.into_iter().collect();
+            let answer = self.inlined_once(closure, body, given, result)?;
+            return self.passed(node, name, item, answer);
         }
         let kept = self.frame.scope.len();
         if pattern.kind() != "_" {

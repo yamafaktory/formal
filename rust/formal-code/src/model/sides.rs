@@ -70,14 +70,8 @@ impl<'t> Translator<'_, 't> {
         if !self.checked() || !SIDES.contains(&name) || !changing {
             return Ok(None);
         }
-        let leaves = arguments.iter().any(|step| {
-            let mut leaves = self.owns_copies(*step) && !self.calls_outside(*step);
-            self.syntax.within(*step, &mut |form| {
-                leaves |= matches!(form.kind, "return" | "attempt");
-            });
-            leaves
-        });
-        if leaves {
+        let owns = |step: &Node<'t>| self.owns_copies(*step) && !self.calls_outside(*step);
+        if arguments.iter().any(owns) {
             return Ok(None);
         }
         let saved = self.clone();
@@ -199,6 +193,10 @@ impl<'t> Translator<'_, 't> {
         let form = form.ok_or_else(|| self.unknown(step))?;
         if Syntax::taken(form).is_empty() {
             let body = form.part("body").ok_or_else(|| self.unknown(step))?;
+            if self.leaves_inside(body) {
+                let result = form.part("result").map(|ty| self.ty(ty)).transpose()?;
+                return self.inlined_once(closure, body, Vec::new(), result);
+            }
             let kept = self.frame.scope.len();
             let value = self.body_answer(body)?;
             self.frame.scope.truncate(kept);

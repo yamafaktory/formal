@@ -2303,7 +2303,6 @@ fn a_lazy_chain_that_formal_cannot_follow_is_refused() {
         "fn f(x: &[u8]) -> Option<(usize, u8)> { x.iter().map(|i| 9 / i).enumerate().find(|(_, i)| *i > 2) }",
         "fn f(x: &[u8]) -> Option<usize> { x.iter().map(|i| 9 / i).position(|i| i > 2) }",
         "fn f(x: &[u8]) -> Option<usize> { let mut n = 0; x.iter().map(|i| { n += 1; i / n }).position(|i| i > 2) }",
-        "fn f(x: &[u8]) -> bool { let mut n = 0; x.iter().any(|i| { n += 1; if n > 3 { return true; } *i > 2 }) }",
         "fn f(x: Vec<u8>) -> usize { let mut x = x; x.iter().for_each(|i| x.push(*i)); x.len() }",
         "fn f(x: &[u8]) -> Option<u8> { let mut it = x.iter().map(|i| 9 / i); it.next(); it.next() }",
         "enum E { A, B }\nfn f(x: Option<E>) -> E { x.unwrap_or_default() }",
@@ -7806,7 +7805,8 @@ fn a_test_that_changes_a_value_around_it_runs_for_each_item_that_a_list_keeps() 
     assert!(model.contains("← (u8 (n + 1))"), "{model}");
     assert!(model.contains("continue"), "{model}");
     let early = "fn f(mut v: Vec<u8>) -> bool { let mut g = 0u8; v.retain(|&a| { if a == 7 { return true; } g += 1; a > g }); g > 3 }";
-    assert!(strict(early).is_err());
+    let model = strict(early).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("for _ in [()] do"), "{model}");
 }
 
 #[test]
@@ -8558,4 +8558,21 @@ fn an_answer_that_ends_as_a_count_keeps_no_reference() {
         renewed(&model, "d") > 0 || model.contains("with the code at"),
         "{model}"
     );
+}
+
+#[test]
+fn a_closure_in_a_chain_can_answer_early() {
+    let own = "fn go(n: u8) -> Option<(u8, u8)> { if n > 3 { Some((n / 2, n)) } else { None } }\n";
+    for body in [
+        "let r = go(n).and_then(|(v, k)| { t = k; if v > 40 { return None; } Some(v) });",
+        "let r = go(n).ok_or(3u8).map(|(v, k)| { if v > 90 { return 5u8; } t += v; v / 2 });",
+        "let r: Option<u8> = go(n).and_then(|(v, k)| { let (a, b) = go(v)?; t += a; Some(b) });",
+        "[n, 3].iter().for_each(|x| { if *x > 8 { return; } t += *x; });",
+        "let r = [n, 3].iter().any(|i| { t += 1; if t > 3 { return true; } *i > 20 });",
+        "let w: Vec<u8> = [n, 3].iter().map(|x| { if *x > 8 { return 1; } t += *x; t }).collect();",
+    ] {
+        let source = format!("{own}fn f(n: u8) -> u8 {{ let mut t = 0u8; {body} t }}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{body}\n{why}"));
+        assert!(model.contains("for _ in [()] do"), "{body}\n{model}");
+    }
 }
