@@ -195,7 +195,10 @@ A pull request that changes only `site/`, `CHANGELOG.md` and the version line sk
 macOS runs in workflows of its own, so a macOS runner that never comes blocks nothing.
 `macos.yml` holds `test-macos` and `setup-macos`. `release.yml` publishes the Linux binaries
 and `install.sh`. When it succeeds, `macos-release.yml` builds both macOS binaries from the
-tag and attaches them to the same release. When it fails, run it again by hand with the tag.
+tag and attaches them to the same release. GitHub cancels it when no Mac is free. `macos-retry.yml` then starts it again
+each hour, until the latest release has both binaries. `scripts/retry-macos.sh` decides, and `scripts/retry-macos.test.sh`
+tests it in the `installer` job. It does not start a build again that failed on a machine. For that one and for an older
+release, run `macos-release.yml` by hand with the tag.
 Until it succeeds, `install.sh` on a Mac fails its download and says that the macOS binary
 comes after the Linux ones. `scripts/install.test.sh` tests that message in the `installer` job.
 

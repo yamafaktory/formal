@@ -1,0 +1,19 @@
+name: macOS retry
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/retry-macos.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
