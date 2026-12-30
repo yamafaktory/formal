@@ -85,7 +85,7 @@ const QUOTES: [&str; 4] = [
     "quote",
     "quote_spanned",
 ];
-pub(super) const MACROS: [(&[&str], &str); 8] = [
+pub(super) const MACROS: [(&[&str], &str); 9] = [
     (
         &[
             "concat",
@@ -109,7 +109,11 @@ pub(super) const MACROS: [(&[&str], &str); 8] = [
         "nothing",
     ),
     (&["json"], "value"),
-    (&["anyhow", "eyre", "option_env"], "unknown"),
+    (&["format_ident"], "identifier"),
+    (
+        &["Token", "anyhow", "eyre", "ns_string", "option_env"],
+        "unknown",
+    ),
     (&QUOTES, "unknown"),
 ];
 
@@ -946,6 +950,7 @@ impl<'t> Translator<'_, 't> {
             "truth" => Some(Type::Bool),
             "number" => Some(Type::Int("u32")),
             "nothing" => Some(Type::Unit),
+            "identifier" => Some(self.foreign_type("proc_macro2::Ident")),
             "value" => Some(self.foreign_type("serde_json::Value")),
             _ => None,
         };

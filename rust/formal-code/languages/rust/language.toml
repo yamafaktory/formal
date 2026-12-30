@@ -732,6 +732,20 @@ inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(
 "debug_assert_eq!" = "debug_assert_eq_"
 "debug_assert_ne!" = "debug_assert_ne_"
 
+[expands.parse_macro_input]
+crates = ["syn"]
+rules = """macro_rules! parse_macro_input {
+    ($tokenstream:ident as $ty:ty) => { match syn::parse::<$ty>($tokenstream) { Ok(data) => data, Err(err) => return proc_macro::TokenStream::from(err.to_compile_error()) } };
+    ($tokenstream:ident with $parser:path) => { match syn::parse::Parser::parse($parser, $tokenstream) { Ok(data) => data, Err(err) => return proc_macro::TokenStream::from(err.to_compile_error()) } };
+    ($tokenstream:ident) => { match syn::parse($tokenstream) { Ok(data) => data, Err(err) => return proc_macro::TokenStream::from(err.to_compile_error()) } };
+}"""
+
+[expands.ready]
+crates = ["std", "core", "futures", "futures_core", "futures_util", "futures_lite"]
+rules = """macro_rules! ready {
+    ($e:expr $(,)?) => { match $e { std::task::Poll::Ready(t) => t, std::task::Poll::Pending => return std::task::Poll::Pending } };
+}"""
+
 [stands]
 "AsRef<str>" = "text"
 "Into<String>" = "text"

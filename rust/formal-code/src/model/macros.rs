@@ -2,6 +2,7 @@
 
 use std::{
     collections::{
+        BTreeMap,
         HashMap,
         HashSet,
     },
@@ -12,6 +13,8 @@ use tree_sitter::{
     Node,
     Tree,
 };
+
+use super::language::Expands;
 
 const PUNCTUATION: [&str; 25] = [
     "<<=", ">>=", "...", "..=", "::", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=",
@@ -691,6 +694,7 @@ fn ends_statement(node: Node<'_>) -> bool {
 
 pub(super) struct Expander<'m> {
     pub(super) macros: &'m [Macro],
+    pub(super) library: &'m BTreeMap<String, Expands>,
     pub(super) starts: &'m [usize],
     pub(super) round: usize,
 }
@@ -712,13 +716,48 @@ impl Expander<'_> {
         }
     }
 
+    /// The rules of a macro of another crate, which the call or an import names.
+    fn of_library(&self, path: &str, name: &str, source: &str) -> Option<Vec<Rule>> {
+        let held = self.library.get(name)?;
+        if self.macros.iter().any(|own| own.name == name) {
+            return None;
+        }
+        let of_crate = |path: &str| {
+            let first = path.trim_start_matches("::").split("::").next();
+            held.crates
+                .iter()
+                .any(|known| first == Some(known.as_str()))
+        };
+        let split = |letter: char| !letter.is_alphanumeric() && letter != '_';
+        let imported = || {
+            source.lines().enumerate().any(|(at, line)| {
+                let line = line.trim_start().trim_start_matches("pub ");
+                let Some(first) = line.strip_prefix("use ") else {
+                    return false;
+                };
+                let rest = source.lines().skip(at + 1).flat_map(|line| [" ", line]);
+                let whole: String = std::iter::once(first).chain(rest).collect();
+                let whole = whole.split(';').next().unwrap_or("");
+                of_crate(first.trim()) && whole.split(split).any(|word| word == name)
+            })
+        };
+        let known = if path.contains("::") {
+            of_crate(path)
+        } else {
+            imported()
+        };
+        known.then(|| rules(&held.rules)).flatten()
+    }
+
     pub(super) fn expanded(&self, node: Node<'_>, source: &str) -> Option<String> {
         let path = node.child_by_field_name("macro")?;
         let name = source[path.byte_range()].rsplit("::").next()?.trim();
-        let found = self.chosen(name, node.start_byte())?;
+        let library = self.of_library(&source[path.byte_range()], name, source);
+        let own = self.chosen(name, node.start_byte()).map(|own| &own.rules);
+        let found = own.or(library.as_ref())?;
         let input = tokens(&source[path.end_byte()..node.end_byte()])?;
         let input = &input.iter().find(|token| token.kind == Kind::Group)?.inner;
-        let (rule, bound) = found.rules.iter().find_map(|rule| {
+        let (rule, bound) = found.iter().find_map(|rule| {
             let mut bound = Bound::new();
             let length = matched(&rule.pattern, input, &mut bound)?;
             (length == input.len()).then_some((rule, bound))

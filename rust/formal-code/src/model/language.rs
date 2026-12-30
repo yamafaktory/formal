@@ -50,6 +50,13 @@ pub(super) struct Lazy {
 
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
+pub(super) struct Expands {
+    pub(super) crates: Vec<String>,
+    pub(super) rules: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct Language {
     #[cfg(test)]
     releases: Option<String>,
@@ -73,6 +80,9 @@ pub(super) struct Language {
     pub(super) hollow: Vec<String>,
     #[serde(default)]
     pub(super) macros: BTreeMap<String, String>,
+    /// The macros of other crates that formal expands, with their own rules.
+    #[serde(default)]
+    pub(super) expands: BTreeMap<String, Expands>,
     #[serde(default)]
     pub(super) functions: Vec<String>,
     #[serde(default)]

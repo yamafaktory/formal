@@ -99,6 +99,7 @@ fn rewritten<'b>(
     };
     let expander = Expander {
         macros: &own,
+        library: &language.expands,
         starts: &line_starts(whole, rows),
         round,
     };

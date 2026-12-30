@@ -7575,3 +7575,44 @@ fn an_outside_value_becomes_a_number_through_a_question() {
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("← (u32_from outside' "), "{model}");
 }
+
+#[test]
+fn a_macro_of_a_known_crate_expands_to_its_own_rules() {
+    for (source, wanted) in [
+        (
+            "fn f(i: other::T) -> other::T { let k = syn::parse_macro_input!(i as syn::ItemFn); k.go() }",
+            "_ItemFn outside' i",
+        ),
+        (
+            "use syn::{ItemFn, parse_macro_input}; fn f(i: other::T) -> other::T { let k = parse_macro_input!(i as ItemFn); k.go() }",
+            "_ItemFn outside' i",
+        ),
+        (
+            "use std::task::{Poll, ready}; fn f(p: Poll<u8>, n: u8) -> Poll<u8> { let t = n; let v = ready!(p); Poll::Ready(v / t) }",
+            "← (Lang.nonzero t)",
+        ),
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{model}");
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+    }
+}
+
+#[test]
+fn a_macro_of_another_crate_with_a_known_name_stays_a_gap() {
+    for source in [
+        "fn f(p: other::P) -> other::P { let v = mine::ready!(p); v.go() }",
+        "use mine::ready; fn f(p: other::P) -> other::P { let v = ready!(p); v.go() }",
+        "fn f(p: other::P) -> other::P { let v = ready!(p); v.go() }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains("with the code at"), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_macro_of_the_file_wins_over_a_known_one() {
+    let source = "macro_rules! ready { ($e:expr) => { $e + 1 }; } fn f(p: u8) -> u8 { ready!(p) }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("p + 1"), "{model}");
+}
