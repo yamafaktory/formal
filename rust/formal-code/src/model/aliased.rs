@@ -71,7 +71,7 @@ fn behind<'t>(
             });
             if at == ty {
                 let [only] = found.as_slice() else {
-                    return renamed.then(|| Err(met));
+                    return renamed.then_some(Err(met));
                 };
                 return renamed
                     .then(|| Ok(format!("{}{}", whole(syntax, *only), &text[path.len()..])));

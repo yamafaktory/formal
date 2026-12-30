@@ -481,17 +481,13 @@ impl<'s> Reader<'s> {
         if !self.text(node).contains("impl") {
             return Vec::new();
         }
-        match node.kind() {
-            "impl_item" => {
-                let owner = self.owner(node).unwrap_or(ALWAYS);
-                let is_inside = self.is_declared_around(node, owner);
-                (!is_inside).then_some(owner).into_iter().collect()
-            }
-            _ => {
-                let inner = children(node).into_iter();
-                inner.flat_map(|child| self.buried(child)).collect()
-            }
+        if node.kind() != "impl_item" {
+            let inner = children(node).into_iter();
+            return inner.flat_map(|child| self.buried(child)).collect();
         }
+        let owner = self.owner(node).unwrap_or(ALWAYS);
+        let is_inside = self.is_declared_around(node, owner);
+        (!is_inside).then_some(owner).into_iter().collect()
     }
 
     /// Notes what the call of a macro in the place of an item declares.
@@ -709,12 +705,10 @@ fn implied<'s>(found: &mut [Found<'s>]) {
     let aliases = aliases(found);
     let meant = |name: &'s str| -> Vec<&'s str> {
         let held = aliases.get(name).into_iter().flatten().copied();
-        let names = [name].into_iter().chain(held);
+        let is_only_alias = aliases.contains_key(name) && !types.contains(name);
+        let names = (!is_only_alias).then_some(name).into_iter().chain(held);
         let own = |name| if types.contains(name) { name } else { ALWAYS };
-        match aliases.contains_key(name) && !types.contains(name) {
-            true => names.skip(1).map(own).collect(),
-            false => names.map(own).collect(),
-        }
+        names.map(own).collect()
     };
     for found in found {
         for unit in &mut found.units {
@@ -990,7 +984,8 @@ pub(super) fn needed(parts: &[Part], name: &str, calls: usize) -> Option<Vec<Par
     for ((part, kept), upto) in parts.iter().zip(&mut kept).zip(upto) {
         kept.text.push_str(&part.text[upto..]);
     }
-    Some(kept)
+    let holds_code = kept.iter().any(|part| !part.text.trim().is_empty());
+    holds_code.then_some(kept)
 }
 
 #[cfg(test)]
@@ -1206,6 +1201,12 @@ mod tests {
             &"const LARGE: u8 = 1;\n".repeat(SMALL / 20),
         ));
         assert!(needed(&parts, "f", 4).is_some());
+    }
+
+    #[test]
+    fn a_project_that_keeps_nothing_is_read_whole() {
+        let text = format!("fn g() {{}}{}", "\n".repeat(SMALL));
+        assert!(needed(&[part(&["a"], &text)], "f", 4).is_none());
     }
 
     #[test]

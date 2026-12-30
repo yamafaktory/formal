@@ -3442,6 +3442,19 @@ fn a_function_of_a_feature_that_is_off_is_read_with_all_features() {
 }
 
 #[test]
+fn a_file_whose_only_function_needs_a_feature_is_read_with_it() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = "#[cfg(feature = \"more\")]\npub fn g(n: u8) -> u8 { n }\n";
+    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[features]\nmore = []\n";
+    std::fs::create_dir(folder.path().join("src")).expect("a folder");
+    std::fs::write(folder.path().join("Cargo.toml"), manifest).expect("a file");
+    let file = folder.path().join("src/lib.rs");
+    std::fs::write(&file, source).expect("a file");
+    let model = model_in(&file, source, "g", None).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("with all features on Linux"), "{model}");
+}
+
+#[test]
 fn a_function_that_a_feature_turns_off_is_read_without_that_feature() {
     let folder = tempfile::tempdir().expect("a folder");
     let source = "pub fn f(n: u8) -> u8 { n }\n#[cfg(all(not(feature = \"std\"), feature = \"small\"))]\npub fn g(n: u8) -> u8 { h(n) }\n#[cfg(feature = \"tiny\")]\nfn h(n: u8) -> u8 { n / 3 }\n#[cfg(not(feature = \"tiny\"))]\nfn h(n: u8) -> u8 { n / 5 }\n#[cfg(all(not(feature = \"std\"), not(feature = \"small\")))]\npub fn k(n: u8) -> u8 { n }\n#[cfg(all(not(feature = \"tiny\"), feature = \"small\", not(feature = \"std\")))]\npub fn l(n: u8) -> u8 { n }\n#[cfg(all(windows, not(feature = \"std\")))]\npub fn m(n: u8) -> u8 { n }\n";

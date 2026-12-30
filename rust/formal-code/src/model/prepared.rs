@@ -15,6 +15,7 @@ use tree_sitter::{
 };
 
 use super::{
+    ABSENT,
     Part,
     Refusal,
     aliased::aliased,
@@ -348,6 +349,9 @@ impl<'p> Prepared<'p> {
     /// What formal reads, and the source where two types of one name have names of their own when it
     /// meets such types.
     fn read_once(&self, name: &str, reach: Reach) -> (Result<String, Refusal>, Option<String>) {
+        if self.whole.trim().is_empty() {
+            return (Err(refuse(format!("{ABSENT} `{name}`"))), None);
+        }
         let language = &self.loaded.language;
         let starts = line_starts(&self.whole, &self.rows);
         let root = |part: &Part| match part.module.as_slice() {
