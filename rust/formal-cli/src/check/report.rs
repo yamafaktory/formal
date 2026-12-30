@@ -241,6 +241,16 @@ fn shown(trace: &str) -> String {
     format!("{cut}…")
 }
 
+/// What a counterexample says: with a gap in the model, it holds for one guess at the unknown code.
+fn refutation(session: &Session) -> &'static str {
+    let spec = session.lean_spec.as_ref();
+    if spec.is_some_and(|spec| spec.incomplete.is_some()) {
+        "not provable while the model has gaps, because one guess at them breaks it"
+    } else {
+        "refuted"
+    }
+}
+
 fn property<'a>(
     session: &Session,
     outcomes: &'a [Outcome],
@@ -252,7 +262,8 @@ fn property<'a>(
 ) {
     if let Some(refuted) = session.refuted.iter().find(|refuted| refuted.id == id) {
         lines.push(format!(
-            "✗ {id}  refuted: {}",
+            "✗ {id}  {}: {}",
+            refutation(session),
             refuted.counterexample.join(", ")
         ));
         if !refuted.issue.is_empty() {
@@ -330,8 +341,18 @@ fn summary(session: &Session, comparison: &Comparison, traced: Option<&TraceChec
     if bounded > 0 {
         parts.push(format!("{bounded} held only up to a depth"));
     }
+    let spec = session.lean_spec.as_ref();
+    let gaps = spec.and_then(|spec| spec.incomplete.as_ref());
+    if let Some((_, gaps)) = gaps {
+        parts.push(format!("the model has {} gaps", gaps.len()));
+    }
     if !session.refuted.is_empty() {
-        parts.push(format!("{} refuted", session.refuted.len()));
+        let how = if gaps.is_some() {
+            "not provable yet"
+        } else {
+            "refuted"
+        };
+        parts.push(format!("{} {how}", session.refuted.len()));
     }
     let functions = session.evaluated.len();
     if functions > 0 {

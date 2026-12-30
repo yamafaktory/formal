@@ -4,6 +4,7 @@ use std::path::Path;
 
 use formal_core::lean_spec::{
     Advice,
+    LeanSpec,
     SEEDS,
 };
 use formal_service::session::{
@@ -26,6 +27,10 @@ pub(super) fn compared(
         .lean_spec
         .as_ref()
         .map_or_default(|spec| spec.code_advice(&session.evaluated));
+    let unfinished = session.lean_spec.as_ref();
+    for held in unfinished.map_or_default(LeanSpec::unfinished) {
+        lines.push(format!("· {}  {}", held.subject, held.said));
+    }
     for function in &session.evaluated {
         let name = &function.function;
         let differed = comparison.differed.iter().find(|d| d.function == *name);

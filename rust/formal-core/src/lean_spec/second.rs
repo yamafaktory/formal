@@ -167,6 +167,7 @@ impl LeanSpec {
                 source,
                 namespace: SECOND_NAMESPACE.to_string(),
                 properties: pairs.iter().map(|pair| pair.id.clone()).collect(),
+                incomplete: None,
                 compared: Vec::new(),
                 sampled,
                 machine: None,

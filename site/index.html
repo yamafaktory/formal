@@ -63,13 +63,12 @@ formal setup</code></pre>
 </section>
 
 <section class="intro">
-  <p>Your agent writes the specification and its proofs in Lean. <b>formal</b> does the rest, with no model and no API key. It searches for counterexamples, explores the reachable states, writes the proofs it can and has Lean check each one.</p>
-  <p><b>formal</b> trusts no solver: Lean's kernel checks every proof, and a second kernel replays the ones your agent writes.</p>
+  <p>Your agent states in Lean what the code must do. <b>formal</b> compares that model with the real code, searches for counterexamples and proves what it can. The agent proves the rest. Lean’s kernel checks every proof, and a second kernel replays the ones your agent writes.</p>
   <p>With <b>formal</b>, an agent found <a href="https://github.com/kividbio/kividb/issues/1249">a bug in KiviDB</a>, a database compatible with Redis. A KiviDB developer confirmed the bug and fixed it.</p>
 </section>
 
 <section class="demo" id="refuted">
-  <p>When a session opens, <b>formal</b> searches each property for a counterexample with Plausible. A false property comes back as <code>refuted</code>, with the value of each variable and the statement that fails.</p>
+  <p><b>formal</b> searches each property for a counterexample with Plausible. A false property comes back as <code>refuted</code>, with the value of each variable and the statement that fails.</p>
   <div class="panels">
     <pre class="panel"><span class="file">Lists.lean</span><code class="lean">namespace Lists
 
@@ -88,7 +87,7 @@ end Lists</code></pre>
   <div class="text">
     <p class="label">01 <span>/</span> Installation</p>
     <h2>Installation</h2>
-    <p>The prebuilt binary runs on Linux and macOS, on x86_64 and arm64. The install script checks the SHA-256 of the download and puts <code>formal</code> in <code>~/.local/bin</code>. The Linux binary is static and runs on any distribution.</p>
+    <p>The prebuilt binary runs on Linux and macOS, on x86_64 and arm64. The install script checks the SHA-256 of the download and puts <code>formal</code> in <code>~/.local/bin</code>.</p>
     <p><code>formal setup</code> installs <a href="https://github.com/leanprover/elan">elan</a>, the pinned Lean version and <a href="https://github.com/leanprover-community/plausible">Plausible</a>, a counterexample search for Lean. It needs <code>git</code>. This setup is enough for a spec and its proofs in core Lean, as in the <a href="#example">worked example</a>.</p>
   </div>
   <div class="panels">
@@ -97,18 +96,10 @@ end Lists</code></pre>
 formal setup
 formal status</code></pre>
       <pre class="panel"><span class="file">From source, with a Rust toolchain</span><code>cargo install --git https://github.com/yamafaktory/formal formal-cli</code></pre>
-      <p class="note">The script warns when <code>~/.local/bin</code> is not on your <code>PATH</code>. Add it there before you run <code>formal setup</code>.</p>
     </div>
     <div class="stack">
       <pre class="panel"><span class="file">Mathlib</span><code>formal setup --mathlib</code></pre>
-      <p class="note">A spec or a proof that imports Mathlib needs one more step. This step downloads Mathlib's prebuilt oleans, the compiled Lean modules (several GB). It also builds the <a href="https://github.com/leanprover-community/repl">Lean REPL</a>, which keeps Mathlib loaded. Both commands are safe to run again: they skip the steps already done.</p>
-      <pre class="panel"><span class="file">Start the server</span><code>formal serve --background   # returns once the server answers, or at once if it already runs
-formal status               # … server  http://127.0.0.1:1337 (running)
-formal stop</code></pre>
-      <details class="more">
-<summary>Paths and versions</summary>
-<p class="note"><code>FORMAL_INSTALL_DIR</code> sets another install directory, and <code>FORMAL_VERSION=v1.0.0</code> pins a release. <b>formal</b> uses an elan already on the system and leaves the shell configuration unchanged.</p>
-</details>
+      <p class="note">A spec or a proof that imports Mathlib needs this step too. It downloads several GB. <a href="https://github.com/yamafaktory/formal/blob/main/docs/guide/running.md#installation">Running formal</a> gives the details.</p>
     </div>
   </div>
 </section>
@@ -120,20 +111,9 @@ formal stop</code></pre>
     <h2>Specifications in Lean</h2>
     <p>Two proofs can model the same function differently. A Lean spec fixes one model for all of them. It defines the model in one namespace and states each property as <code>def &lt;name&gt; : Prop</code>.</p>
     <p>A spec also holds the code to its model. A function names the code it describes in a <code>code:</code> line of its doc comment. <code>def &lt;name&gt;.inputs</code> lists the inputs for the comparison. <b>formal</b> adds edge values and inputs that Plausible draws, and <code>def &lt;name&gt;.valid</code> keeps the inputs that the code accepts.</p>
-    <p><b>formal</b> also reads the code, and never runs it. It finds the file from the directory of the spec upward and parses it with a <a href="https://tree-sitter.github.io/">tree-sitter</a> grammar. One query per language finds the function by name, the functions of the same file it names, and its constants. Three checks use what it finds:</p>
-    <ul class="ops">
-      <li>Each integer constant of the code joins the inputs with its two neighbours, so <code>n &lt; 60</code> gives 59, 60 and 61. Diffo takes constants from the code in the same way (Yifeng He, Yinzhe Zhao and Hao Chen, “Diffo: Differential Auditing of Formalizations of Code”, <a href="https://arxiv.org/abs/2612.15219">arXiv:2612.15219</a>).</li>
-      <li>A digest of the file keeps a match. While the spec and the file read the same, the match holds, so only the functions of a changed file need new answers.</li>
-      <li><code>formal check</code> names each function of the same file that the code uses and no spec function is compared with.</li>
-    </ul>
-    <details class="more">
-<summary>The languages it reads</summary>
-<p>The grammars ship inside the binary: C, C#, C++, Dart, Elixir, Fortran, Go, Haskell, Java, JavaScript, Julia, Kotlin, Lua, OCaml, PHP, Python, R, Ruby, Rust, Scala, Swift, TypeScript and Zig. Code in another language is still compared on the drawn inputs, and <code>formal check</code> says that it could not read it.</p>
-</details>
-    <details class="more">
-<summary>A second model of the same code</summary>
-<p>A model can copy a mistake from the code, or add one of its own. On request, a fresh agent run writes a second model from the code alone, in a namespace of its own, and <code>formal check --second</code> compares the two. Lean tries to prove that each pair of functions gives the same answer on every input. Otherwise <b>formal</b> searches for inputs where they answer apart, and the code's answer on those inputs says which model is wrong. Clover checks code, formal annotations and a docstring against each other in the same spirit (Chuyue Sun, Ying Sheng, Oded Padon and Clark Barrett, “Clover: Closed-Loop Verifiable Code Generation”, SAIV 2024, <a href="https://arxiv.org/abs/2310.17807">arXiv:2310.17807</a>).</p>
-</details>
+    <p><b>formal</b> also reads the code, in 23 languages, and takes its constants as inputs. So <code>n &lt; 60</code> gives 59, 60 and 61. Diffo takes constants in the same way (Yifeng He, Yinzhe Zhao and Hao Chen, “Diffo: Differential Auditing of Formalizations of Code”, <a href="https://arxiv.org/abs/2612.15219">arXiv:2612.15219</a>).</p>
+    <p>A model can copy a mistake from the code. On request, a fresh agent run writes a second model from the code alone, and <b>formal</b> compares the two. Clover checks code, annotations and a docstring against each other in the same spirit (Chuyue Sun, Ying Sheng, Oded Padon and Clark Barrett, “Clover: Closed-Loop Verifiable Code Generation”, SAIV 2024, <a href="https://arxiv.org/abs/2310.17807">arXiv:2310.17807</a>).</p>
+    <p><a href="https://github.com/yamafaktory/formal/blob/main/docs/guide/specs.md">Writing a spec</a> gives the rules.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
@@ -142,7 +122,7 @@ formal stop</code></pre>
 def wrap (input : Int × Int) : Int := Int.fmod input.1 input.2
 
 def wrap.inputs : List (Int × Int) :=
-  [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
+  [(7, 3), (-7, 3), (7, -3)]
 
 def wrap.valid (input : Int × Int) : Bool := input.2 != 0
 
@@ -150,11 +130,54 @@ def in_range : Prop :=
   ∀ index size : Int, 0 &lt; size → 0 ≤ wrap (index, size) ∧ wrap (index, size) &lt; size
 
 end Ring</code></pre>
-    <pre class="panel out"><span class="file">formal check</span><code>$ formal check Ring.lean --answers answers.json
+    <pre class="panel out"><span class="file">formal check</span><code>$ formal check Ring.lean --run "python3 answers.py"
 ✓ Ring.in_range  verified
 ✓ Ring.wrap  matches ring.py wrap
-  Ring.wrap.valid leaves out 7 of 110 inputs, such as [1,0]: does the code refuse them?
+  Ring.wrap.valid leaves out 7 of 108 inputs, such as [1,0]: does the code refuse them?
 1 of 1 properties hold, 1 of 1 functions match the code</code></pre>
+  </div>
+  <div class="part" id="models">
+    <div class="text">
+      <h3>Models from code</h3>
+      <p><code>formal model</code> writes the model from Rust code. Go and Python are at an early stage, and most of their functions do not translate yet. When it cannot translate a part, the model holds that part as unknown and shows its code. <b>formal</b> refuses a function that it cannot model faithfully.</p>
+      <p>A Rust function that starts threads or Tokio tasks becomes a state machine, when its locks, channels and atomics are local variables. <code>formal check</code> then tries every order of its tasks. Below, two threads read a counter and write it back. The agent adds one property, and <b>formal</b> prints the order that loses an update. With <code>+= 1</code> under one lock, it proves the property.</p>
+      <p class="note">One step runs a task up to its next lock, which is the reduction of Richard J. Lipton, “Reduction: A Method of Proving Properties of Parallel Programs”, CACM 18(12), 1975, <a href="https://doi.org/10.1145/361227.361234">doi:10.1145/361227.361234</a>. It has no arXiv version. In most real projects the tasks share a struct, and the model then keeps unknown parts. <a href="https://github.com/yamafaktory/formal/blob/main/docs/model.md">Models from code</a> lists what <b>formal</b> reads.</p>
+    </div>
+    <div class="panels">
+    <pre class="panel"><span class="file">count.rs</span><code>use std::sync::{Arc, Mutex};
+use std::thread;
+
+pub fn count() -&gt; u32 {
+    let total = Arc::new(Mutex::new(0));
+    let other = total.clone();
+    let task = thread::spawn(move || {
+        let seen = *other.lock().unwrap();
+        *other.lock().unwrap() = seen + 1;
+    });
+    let seen = *total.lock().unwrap();
+    *total.lock().unwrap() = seen + 1;
+    task.join().unwrap();
+    let end: u32 = *total.lock().unwrap();
+    end
+}</code></pre>
+    <pre class="panel out"><span class="file">formal model count.rs count &gt; Count.lean</span><code>def counts_both (s : State) : Prop :=
+  s.tasks.all (·.answer.all (· == 2))
+
+$ formal check Count.lean
+✓ Count.no_task_panics.always  verified by formal's own tactics
+  held in every state up to depth 10 (20 states)
+✓ Count.no_deadlock.always  verified by formal's own tactics
+  held in every state up to depth 10 (20 states)
+✗ Count.counts_both.always  refuted: actions := [Count.Action.main,
+ Count.Action.main,
+ Count.Action.task_1,
+ Count.Action.main,
+ Count.Action.task_1,
+ Count.Action.main,
+ Count.Action.main]
+  the invariant does not hold after these actions
+2 of 3 properties hold, 1 refuted</code></pre>
+  </div>
   </div>
 </section>
 
@@ -166,12 +189,7 @@ end Ring</code></pre>
     <p>A spec can describe a state machine. It defines <code>init : State</code>, <code>step : State → Action → State</code> and at least one invariant in its namespace.</p>
     <p>When the actions are known, <b>formal</b> explores every reachable state up to a fixed depth, 10 by default. It visits each state once, so a violation comes back as <code>refuted</code> with a shortest trace.</p>
     <p>A <code>code:</code> line on <code>step</code> compares the machine with the code. The code gets a run for each action in each state that a shorter run reaches, up to 100,000 runs. So a restart, or a command that the model refuses, reaches the code too.</p>
-    <details class="more">
-<summary>How far the walk goes</summary>
-<p>The walk stops after 2,000,000 states as a native program, and after 100,000 in the interpreter. A spec sets its own native limit with <code>def states : Nat</code>. On TokenRing with 7 nodes, it visits all 823,543 states, and <code>formal check</code> takes 12&nbsp;s on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory).</p>
-<p>When the native walk stops before it reaches every state, <b>formal</b> goes past its depth with random runs from <code>init</code>, each 100 times the depth and 1,000,000 actions in all. Each run drops the actions between two visits to the same state, so a violation comes back with a trace that holds no loop. Runs that break nothing prove nothing, and <code>formal check</code> names them under the bound.</p>
-</details>
-    <p>A trace recorded from the real system is checked in the other direction. <b>formal</b> runs <code>step</code> along the recorded actions and compares each state with the recorded one. A trace that departs from the spec comes back with its first wrong step. The log may leave out fields or whole states, and <b>formal</b> then says what it did not compare.</p>
+    <p>A trace recorded from the real system is checked in the other direction. <b>formal</b> runs <code>step</code> along the recorded actions and compares each state with the recorded one. A trace that departs from the spec comes back with its first wrong step. The log may leave out fields or whole states, and <b>formal</b> then says what it did not compare. <a href="https://github.com/yamafaktory/formal/blob/main/docs/guide/machines.md">State machines</a> gives the limits of the walk.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">DieHard.lean</span><code class="lean">import Formal.Temporal
@@ -231,12 +249,8 @@ end DieHard</code></pre>
       <li><code>Temporal.fair a</code>: the run takes the action <code>a</code> infinitely often.</li>
       <li><code>Temporal.weak init step group</code> and <code>Temporal.strong init step group</code>: weak and strong fairness, as in TLA+, for a group of actions.</li>
     </ul>
-    <details class="more">
-<summary>How it finds and proves liveness</summary>
-<p>On the states that the bounded walk reaches, a violation is a loop that meets the fairness conditions and never reaches <code>q</code>. The method for strong fairness is from E. Allen Emerson and Chin-Laung Lei, <a href="https://doi.org/10.1016/0167-6423(87)90036-0">“Modalities for Model Checking: Branching Time Logic Strikes Back”</a>.</p>
-<p>When the machine has at most 10,000 states, <b>formal</b> also writes the proof. It gives each state that waits for <code>q</code> a rank, and names one fairness condition that helps there. No action raises the rank before <code>q</code> holds, and a step of that condition lowers it or reaches <code>q</code>. A strong condition can need more ranks inside that one, for the states where its actions cannot act. Such ranks exist for each property that held, with any number of conditions. Lean's kernel checks the ranks on each state of the walk, up to 10,000 states. A ranking function as a certificate of liveness comes from <a href="https://arxiv.org/abs/2605.00487">zero-knowledge model checking</a> and <a href="https://par.nsf.gov/biblio/10477169">LVR</a>.</p>
-<p>A property can also say that each thread is served, for any number of threads. <b>formal</b> then looks for a number that gets smaller until the thread is served, and Lean checks the proof. A spec can state that number itself, as <code>&lt;property&gt;.measure</code>. When a step breaks it on 3 threads, <code>formal check</code> prints the step. <a href="https://arxiv.org/abs/2612.16181">Vigil</a> returns such a step to a model for hardware designs.</p>
-</details>
+    <p>On the states of the walk, a violation is a loop that meets the fairness conditions and never reaches <code>q</code> (E. Allen Emerson and Chin-Laung Lei, <a href="https://doi.org/10.1016/0167-6423(87)90036-0">“Modalities for Model Checking: Branching Time Logic Strikes Back”</a>). For a machine with at most 10,000 states, <b>formal</b> also writes the proof. It gives each waiting state a rank that the steps lower, as in <a href="https://arxiv.org/abs/2605.00487">zero-knowledge model checking</a> and <a href="https://par.nsf.gov/biblio/10477169">LVR</a>.</p>
+    <p>A property can also say that each thread is served, for any number of threads. <b>formal</b> then looks for a number that gets smaller until the thread is served, or the spec states it. When a step breaks that number on 3 threads, <b>formal</b> prints the step, as <a href="https://arxiv.org/abs/2612.16181">Vigil</a> does for hardware designs.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">Live.lean</span><code class="lean">import Formal.Temporal
@@ -280,12 +294,8 @@ end Live</code></pre>
     <h2>Invariants proved by induction</h2>
     <p><code>formal check</code> proves the invariants of a machine on its own. It inducts on the list of actions, with all invariants together, by case on the action. It needs no external solver, and Lean's kernel checks each proof.</p>
     <p>An invariant that is not inductive needs supporting invariants. <b>formal</b> learns them, and Lean proves them together with the invariant. A wrong guess therefore costs time, never a wrong <code>✓</code>. For termination detection on a ring, it finds the invariant of <a href="https://doi.org/10.1016/0020-0190(83)90092-3">Dijkstra, Feijen and van Gasteren</a>: each node above the token is passive, or some node at or below it is black, or the token itself is black.</p>
-    <p>The learner also finds facts that compare two numbers of the state, name a constant of the spec, or say that some value exists. For a ticket lock, it learns that two waiting threads never hold the same ticket.</p>
     <p>When no learned fact is enough, a small machine gets its proof from the list of all its states, up to 10,000. Lean's kernel checks each state and each step. <b>formal</b> proves the mutual exclusion of Peterson's algorithm this way.</p>
-    <details class="more">
-<summary>A machine that refines a simpler one</summary>
-<p>A machine <em>refines</em> a simpler one when each of its steps is a step of the simpler machine, or changes nothing that the simpler machine sees. In <b>formal</b> this is an invariant that names <code>step</code>. For any number of nodes, <b>formal</b> proves on its own that two-phase commit refines transaction commit. When a small instance breaks a wrong refinement, <b>formal</b> prints the actions that do it. The idea comes from Martín Abadi and Leslie Lamport, “The Existence of Refinement Mappings”, <a href="https://doi.org/10.1016/0304-3975(91)90224-P">Theoretical Computer Science 82(2), 1991</a>.</p>
-</details>
+    <p>A machine <em>refines</em> a simpler one when each of its steps is a step of the simpler machine, or changes nothing there. <b>formal</b> proves on its own that two-phase commit refines transaction commit, for any number of nodes. The idea comes from Martín Abadi and Leslie Lamport, “The Existence of Refinement Mappings”, <a href="https://doi.org/10.1016/0304-3975(91)90224-P">Theoretical Computer Science 82(2), 1991</a>.</p>
   </div>
 </section>
 
@@ -297,10 +307,7 @@ end Live</code></pre>
     <p>A proof covers the model. Traces connect the model to the code: the system records what it does, and <b>formal</b> checks that the model allows each recorded step. A trace is plain JSON, so any language can write one.</p>
     <p><a href="https://github.com/etcd-io/raft">etcd-io/raft</a> is a Raft library in Go. <b>formal</b> proves that a model of its leader election never has two leaders in one term, for a cluster of any size. The model allows all 17 traces recorded from the library's own test scenarios.</p>
     <p>The proof covers the model and not the Go code. The model leaves out log replication and the pre vote, and the 11 scenarios that change the cluster are not checked. The random search drew no state with a leader, so <b>formal</b> prints “maybe vacuous”. Each trace reaches a leader.</p>
-    <details class="more">
-<summary>A second model, with log replication</summary>
-<p>A second model adds log replication. No two leaders share a term at once, and no two nodes disagree on an entry that both committed, for a cluster of any size. An agent wrote that proof, and <b>formal</b> checks it in about 30 seconds on an Intel Core i9-13900H. <b>formal</b> alone proves the property only for runs of one action. One recorded trace first departed: the model was too strict about what a follower may commit after a change of leader. The corrected model allows 15 traces, with the length of each log, each commit index and the terms of the entries it names. The model has no messages, no restart and no disk, and an entry is only the term of its leader.</p>
-</details>
+    <p>A second model adds log replication, and an agent wrote its proof. <a href="https://github.com/yamafaktory/formal/blob/main/docs/guide/machines.md#a-model-held-to-a-real-system">State machines</a> gives its limits.</p>
   </div>
   <div class="panels">
     <pre class="panel"><span class="file">EtcdElection.lean</span><code class="lean">def one_leader (s : State) : Prop :=
@@ -322,10 +329,7 @@ end Live</code></pre>
     <p class="label">07 <span>/</span> Pipeline</p>
     <h2>The verification pipeline</h2>
     <p>One run of <code>formal check</code> does more than check proofs. It walks the machine, searches for counterexamples and writes the missing proofs. Most steps run Lean, some many times, so a spec takes seconds.</p>
-    <details class="more">
-<summary>The cache, and what a run costs</summary>
-<p>The cache keeps each answer from Lean. Its key leaves out comments, blank lines and spaces at the end of a line, so an edit Lean cannot see costs no Lean run. The cache also keeps which tactic closed each goal of an invariant's proof, and the next run tries that tactic first. On Ring, on an Intel i9-13900H laptop, a run with an empty cache takes 13.2 s. A second run takes 113 ms, a run after a new comment line takes 90 ms, and a run after an edit to an invariant takes 11.5 s. The key of a property also leaves out the other properties it does not name, where Lean says each one ends. On formal's own <code>spec/Verifier.lean</code>, with 16 proofs, an edit to one property brings a run from 41 s down to 25 s. <b>formal</b> checks the proofs of a spec in parallel, on half the hardware threads and at most 4. One after the other, they take 72 s.</p>
-</details>
+    <p>The cache keeps each answer from Lean. On Ring, on an Intel i9-13900H laptop, a run with an empty cache takes 13.2 s, and a second run takes 113 ms.</p>
   </div>
   <div class="panels single">
     <ol class="points">
@@ -407,16 +411,7 @@ end Live</code></pre>
         </tbody>
       </table>
     </div>
-    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory). The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper of 2025</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal#protocols-from-other-tools">The README</a> gives the details.</p>
-    <details class="more">
-<summary>Why the times differ</summary>
-<p class="note">The times measure different work, so a longer time does not mean a slower check of the same thing.</p><ul class="points">
-      <li><strong>Lean's kernel checks every proof.</strong> Veil sends each verification condition to an SMT solver, cvc5 or Z3, and accepts the goal when the solver succeeds. Its proof reconstruction is off by default, so the solver's answer is trusted. Ivy also trusts Z3. <b>formal</b> trusts no solver: a bug in a solver cannot give a wrong <code>✓</code>.</li>
-      <li><strong>One run does more than prove.</strong> Each <b>formal</b> time covers the <a href="#run">whole pipeline</a> with an empty cache: Lean reads the spec, the walk explores the reachable states, compiled first when the spec allows it, Plausible searches for counterexamples, and the induction tests run before any proof. A second run reuses each cached answer.</li>
-      <li><strong>Ring is a larger model.</strong> In <b>formal</b>'s Ring, nodes join a ring that starts empty, and the spec adds five properties of its own. The 13&nbsp;s and the 0.67&nbsp;s therefore measure different models.</li>
-      <li><strong>Where every tool infers invariants, the results are mixed.</strong> Endive, IC3PO, SWISS, DistAI and IC3Syn infer an invariant, as <b>formal</b> does. On ConsensusEpr, <b>formal</b> takes 4&nbsp;s, and the others take 26 to 207&nbsp;s or fail. On Lockserv, ShardedKv and QuorumLeaderElection, it is faster than Endive and IC3Syn. IC3PO and DistAI are faster on Lockserv, ShardedKv and QuorumLeaderElection. It calls no language model, and IC3Syn does. <b>formal</b> fixes 3 nodes in ConsensusEpr and QuorumLeaderElection.</li>
-    </ul><p class="note">We have not measured how a <b>formal</b> run splits its time across these steps.</p>
-</details>
+    <p class="note">Eleven protocols that other tools also check, from <code>tests/fixtures/machines/</code>. Each <b>formal</b> time is one <code>formal check</code> with an empty cache, on an Intel i9-13900H laptop (14 cores, 20 threads, 64 GB of memory). The other times come from <a href="https://doi.org/10.1007/978-3-031-98682-6_2">the Veil paper of 2025</a> and <a href="https://arxiv.org/abs/2605.24619">the IC3Syn paper</a>, on Apple M4 machines, so the times compare different hardware. In Veil and Ivy, a person writes the invariants. The other tools infer an invariant on a small instance, and the paper then proves it for any number of nodes. <b>formal</b> proves each protocol with its own tactics, except TokenRing: an agent wrote that proof, and <b>formal</b> checks it. <a href="https://github.com/yamafaktory/formal/blob/main/docs/guide/results.md#protocols-from-other-tools">The results page</a> gives the details.</p>
     <details class="more">
 <summary>Compared with Veil and Quint</summary>
 <p class="note">Veil and Quint also verify such machines. The table says what their documentation and papers said on 22 December 2026, for Veil 4.36.0 and Quint 0.35.0. We ran neither tool for it. A model check covers one size of the system, in all three tools. InVeil covers far more specifications: all 92 tasks of TLAPS-Bench that hold, where <b>formal</b> has shown fourteen specifications.</p><div class="scroll">
@@ -475,7 +470,6 @@ end Live</code></pre>
     <div class="text">
       <h3>Replay in an independent kernel</h3>
       <p>Lean's kernel checks each proof your agent sends twice: once in the Lean that runs the check, and once in a second Lean that runs none of the proof's code. Both use the same kernel, so a bug in it would pass both. <b>formal</b> therefore replays each of those proofs that passes in <a href="https://lean-lang.org/doc/reference/latest/External-Kernels/">con-ron</a>, a kernel that the Lean FRO wrote apart from Lean's, in Rust.</p>
-      <p>The replay costs little next to a check: 0.6 to 4.8 s for the export and 0.2 to 0.5 s for con-ron, on four proofs with Lean 4.35.0. The cache keeps each proof that passed, so a proof pays this once.</p>
       <p>On request, <b>formal</b> also replays each of these proofs in <a href="https://github.com/leanprover/doppio">Doppio</a>, a kernel whose own machine code comes with a Lean proof. Doppio is a research preview for Linux on x86-64. <code>formal setup --doppio</code> installs it.</p>
     </div>
     <figure class="art"><canvas data-art="villarceau" aria-hidden="true"></canvas><figcaption>Fig. 10</figcaption></figure>
@@ -510,9 +504,6 @@ end Live</code></pre>
     <pre class="panel"><code>gh skill install yamafaktory/formal formal --agent &lt;agent&gt;</code></pre>
     <p>GitHub marks <code>gh skill</code> as a preview: the command may change without notice.</p>
     <p>For an agent that does not read skills, <code>formal guide</code> prints the same text.</p>
-    <p>A long proof needs many lemmas. An agent states them with <code>sorry</code> first and fills them in one by one. A draft names each declaration that Lean rejects and each one that is still open, from one Lean run:</p>
-    <pre class="panel"><code>formal check Ring.lean --draft proofs/Ring/in_range.lean</code></pre>
-    <p>A draft verifies nothing. Only <code>formal check</code> without <code>--draft</code> does.</p>
   </div>
 </section>
 
@@ -528,6 +519,7 @@ end Live</code></pre>
     <li>
       <div class="say">
         <strong>The function.</strong>
+        <p>The code divides, so Python raises on a size of 0.</p>
       </div>
       <pre class="panel"><span class="file">ring.py</span><code>def wrap(index, size):
     return index % size</code></pre>
@@ -535,15 +527,14 @@ end Live</code></pre>
     <li>
       <div class="say">
         <strong>The spec.</strong>
-        <p>The agent models the function in Lean and states the property. The <code>code:</code> line names the code that the model describes. <code>wrap.inputs</code> lists the inputs on which <b>formal</b> compares the two. <b>formal</b> adds edge values and inputs that Plausible draws. Python's <code>%</code> raises on a size of 0, so <code>wrap.valid</code> keeps the inputs that the code accepts. Lean's <code>%</code> on <code>Int</code> looks like the obvious model.</p>
+        <p>The agent models the function in Lean and states the property. Lean’s <code>%</code> on <code>Int</code> looks like the obvious model.</p>
       </div>
       <pre class="panel"><span class="file">Ring.lean</span><code class="lean">namespace Ring
 
 /-- code: ring.py wrap -/
 def wrap (input : Int × Int) : Int := input.1 % input.2
 
-def wrap.inputs : List (Int × Int) :=
-  [(7, 3), (-7, 3), (0, 3), (7, -3), (-7, -3)]
+def wrap.inputs : List (Int × Int) := [(7, 3), (-7, 3), (7, -3)]
 
 def wrap.valid (input : Int × Int) : Bool := input.2 != 0
 
@@ -554,95 +545,36 @@ end Ring</code></pre>
     </li>
     <li>
       <div class="say">
-        <strong>The session.</strong>
-        <p>The agent opens a session on the spec. The session lists 103 inputs, cut short here. The listed ones come first.</p>
-      </div>
-      <div class="stack">
-        <pre class="panel"><span class="file">Request</span><code>curl -s -X POST localhost:1337/session -H 'content-type: application/json' \
-  -d '{"spec": "/abs/path/to/Ring.lean"}'</code></pre>
-        <pre class="panel out"><span class="file">Response</span><code>{
-  "session_id": "ee32e1a0…", "cached": [], "work": ["Ring.in_range"], "complete": false, "stale": [],
-  "compare": [{
-    "function": "Ring.wrap", "code": "ring.py wrap",
-    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3], [0, 1], [0, -1], [0, 2], …]
-  }],
-  "refuted": [], "bounded": [], "not_inductive": [], "inductive_together": []
-}</code></pre>
-      </div>
-    </li>
-    <li>
-      <div class="say">
         <strong>The comparison.</strong>
-        <p>The agent runs <code>wrap</code> from <code>ring.py</code> on each input with a short script, and sends the answers. The answers differ, and <b>formal</b> names the first input where they do, so the model is wrong.</p>
-        <p>Python's <code>%</code> takes the sign of the divisor. Lean's <code>%</code> on <code>Int</code> is non-negative whenever the divisor is not zero. A proof about this model would hold and say nothing about <code>ring.py</code>.</p>
-        <p>The agent changes the model to <code>Int.fmod</code>, Lean's floor modulo, which matches Python. In a new session on the corrected spec, the same answers match.</p>
+        <p><code>answers.py</code> runs <code>wrap</code> on the inputs that <b>formal</b> sends. The answers differ, and <b>formal</b> names the first input where they do.</p>
       </div>
-      <div class="stack">
-        <pre class="panel"><span class="file">Request</span><code>curl -s -X POST localhost:1337/session/$SID/compare -H 'content-type: application/json' \
-  -d @answers.json</code></pre>
-        <pre class="panel out"><span class="file">Response</span><code>{ "matched": [], "differed": [{ "function": "Ring.wrap", "input": [7, -3], "spec": 1, "code": -2 }] }</code></pre>
-        <pre class="panel"><span class="file">Ring.lean</span><code class="lean">def wrap (input : Int × Int) : Int := Int.fmod input.1 input.2</code></pre>
-        <pre class="panel out"><span class="file">Response</span><code>{ "matched": ["Ring.wrap"], "differed": [] }</code></pre>
-      </div>
+      <pre class="panel out"><span class="file">formal check</span><code>$ formal check Ring.lean --run "python3 answers.py"
+· Ring.in_range  no proof: write proofs/Ring/in_range.lean declaring `theorem Ring.in_range.holds : Ring.in_range`
+  too weak: no counterexample when Ring.wrap uses `Int.fmod` for `%`
+✗ Ring.wrap  differs from ring.py wrap at [7,-3]: spec 1, code -2
+  Ring.wrap.valid leaves out 7 of 108 inputs, such as [1,0]: does the code refuse them?
+  `%` with no guard that the divisor is not 0
+0 of 1 properties hold, 0 of 1 functions match the code</code></pre>
     </li>
     <li>
       <div class="say">
-        <strong>A first proof.</strong>
-        <p>The proof file leaves the spec out, and <b>formal</b> puts the spec before it.</p>
-        <p><b>formal</b> first tries to recover the failed proof on its own, and fails. The error shows why: <code>omega</code> treats <code>fmod</code> as an unknown value <code>b</code>, so it cannot rule out <code>b ≤ -1</code>. The hint explains this and names three ways out.</p>
+        <strong>The proof.</strong>
+        <p>Python’s <code>%</code> takes the sign of the divisor, and Lean’s does not. The agent changes the model to <code>Int.fmod input.1 input.2</code> and proves the property.</p>
       </div>
-      <div class="stack">
-        <pre class="panel"><span class="file">proofs/in_range.lean</span><code class="lean">theorem Ring.in_range.holds : Ring.in_range := by
+      <pre class="panel"><span class="file">proofs/Ring/in_range.lean</span><code class="lean">theorem Ring.in_range.holds : Ring.in_range := by
   intro index size h
-  unfold Ring.wrap
-  omega</code></pre>
-        <pre class="panel"><span class="file">Request</span><code>curl -s -X POST localhost:1337/session/$SID/check -H 'content-type: application/json' \
-  -d '{"proof_files": {"Ring.in_range": "/abs/path/to/proofs/in_range.lean"}}'</code></pre>
-        <pre class="panel out"><span class="file">Response, hint shortened</span><code>{
-  "verified": [],
-  "recovered": [],
-  "failed": [{
-    "id": "Ring.in_range",
-    "error": "omega could not prove the goal:\na possible counterexample may satisfy the constraints\n  b ≤ -1\n  a ≥ 1\nwhere\n a := size\n b := (index, size).fst.fmod (index, size).snd",
-    "line": 4, "col": 2,
-    "hint": "`omega` reasons about linear integer arithmetic only — every other subterm is an opaque variable to it, …"
-  }],
-  "proved": [],
-  "remaining": ["Ring.in_range"],
-  "complete": false
-}</code></pre>
-      </div>
+  exact ⟨Int.fmod_nonneg_of_pos index h, Int.fmod_lt_of_pos index h⟩</code></pre>
     </li>
     <li>
       <div class="say">
-        <strong>The fix.</strong>
-        <p>The agent proves each bound as a <code>have</code>, with the lemmas core Lean has for <code>Int.fmod</code>. The two bounds then close the goal.</p>
-        <p>The check takes 0.67&nbsp;s. The spec and the proof use core Lean only, so Lean loads no Mathlib.</p>
+        <strong>The verdict.</strong>
+        <p>The model matches the code, and Lean accepts the proof.</p>
       </div>
-      <div class="stack">
-        <pre class="panel"><span class="file">proofs/in_range.lean</span><code class="lean">theorem Ring.in_range.holds : Ring.in_range := by
-  intro index size h
-  have lo := Int.fmod_nonneg_of_pos index h
-  have hi := Int.fmod_lt_of_pos index h
-  exact ⟨lo, hi⟩</code></pre>
-        <pre class="panel out"><span class="file">Response</span><code>{ "verified": ["Ring.in_range"], "recovered": [], "failed": [], "proved": [], "remaining": [], "complete": true }</code></pre>
-      </div>
-    </li>
-    <li>
-      <div class="say">
-        <strong>Next time.</strong>
-        <p><b>formal</b> stores the accepted proof. A later session on the same spec finds it in the cache.</p>
-      </div>
-      <pre class="panel out"><span class="file">Response</span><code>{
-  "session_id": "1c47f91a…",
-  "cached": [{ "id": "Ring.in_range", "description": "", "kind": "spec", "assumptions": [] }],
-  "work": [], "complete": true, "stale": [],
-  "compare": [{
-    "function": "Ring.wrap", "code": "ring.py wrap",
-    "inputs": [[7, 3], [-7, 3], [0, 3], [7, -3], [-7, -3], [0, 1], [0, -1], [0, 2], …]
-  }],
-  "refuted": [], "bounded": [], "not_inductive": [], "inductive_together": []
-}</code></pre>
+      <pre class="panel out"><span class="file">formal check</span><code>$ formal check Ring.lean --run "python3 answers.py"
+✓ Ring.in_range  verified
+✓ Ring.wrap  matches ring.py wrap
+  Ring.wrap.valid leaves out 7 of 108 inputs, such as [1,0]: does the code refuse them?
+1 of 1 properties hold, 1 of 1 functions match the code</code></pre>
     </li>
   </ol>
 </section>

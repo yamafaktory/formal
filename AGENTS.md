@@ -131,10 +131,14 @@ and keep it up to date in the same pull request.
 |---|---|
 | `docs/checking.md` | how a spec is read, the cache keys, the screen, the second check, the recovery, the lock, `formal check --draft`, or the warm Leans and lanes (`run/`, `verifier/`, `checker/`, `warm.rs`) |
 | `docs/code.md` | the `formal-code` crate or a new language, the inputs formal draws, `formal check --run` and its sandbox filter (`filter.rs`), a second model or the mutants |
+| `docs/model.md` | `formal model`, the engine in `formal-code/src/model/`, or the tables in `formal-code/languages/` |
 | `docs/machines.md` | the walk (`FormalWalk.lean`), the traces or the machine formal adds to a spec |
 | `docs/temporal.md` | `Formal.Temporal`, liveness, reachability, stable properties or the ranks |
 | `docs/invariants.md` | induction, the tactics (`FormalGround.lean`), the learner (`FormalLearn*.lean`) or the memory of the tactics |
 | `docs/search.md` | the search (`FormalSearch.lean`), or the generators and the decisions it adds |
+
+The README stays short: what formal is, how to start, one example and the main results. The reference for users is in
+`docs/guide/`, one page for each topic. Put a new detail there, and not in the README.
 
 These rules hold for each Lean module that formal ships:
 
@@ -160,10 +164,11 @@ cargo test -p formal-lean --test spec          # the Rust answers what the spec 
 cargo test -p formal-service --test spec_sessions  # every proof of the spec holds, and no cheat does
 cargo test -p formal-cli --test budget             # formal check prints what was recorded
 cargo test -p formal-cli --test run_code           # formal runs the command that answers for the code
+cargo test -p formal-cli --test tasks              # a machine of threads ends in each way that the code can
 ```
 
-CI runs all nine sandboxed, in the five parallel jobs of `lean-suite`: the six `formal-lean`
-suites, `spec_sessions`, `budget` with `run_code`, the guards, and the GitHub Action. Each job fails before its tests if Lean
+CI runs all of them sandboxed, in the five parallel jobs of `lean-suite`: the six `formal-lean`
+suites, `spec_sessions`, `budget` with `run_code`, `model` and `tasks`, the guards, and the GitHub Action. Each job fails before its tests if Lean
 or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
 requires, passes only when all five passed.
 

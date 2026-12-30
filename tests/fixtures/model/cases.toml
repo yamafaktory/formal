@@ -1,0 +1,1457 @@
+# The functions that formal models from their source, and the specs it writes for them.
+
+[[case]]
+file = "basics/code.rs"
+function = "midpoint"
+
+[[case]]
+file = "basics/code.rs"
+function = "sign"
+
+[[case]]
+file = "basics/code.rs"
+function = "capped"
+
+[[case]]
+file = "basics/code.go"
+function = "sign"
+
+[[case]]
+file = "basics/code.go"
+function = "capped"
+
+[[case]]
+file = "basics/code.py"
+function = "sign"
+
+[[case]]
+file = "basics/code.py"
+function = "capped"
+
+[[case]]
+file = "patterns/code.rs"
+function = "grade"
+
+[[case]]
+file = "patterns/code.rs"
+function = "pair"
+
+[[case]]
+file = "patterns/code.rs"
+function = "attempt"
+
+[[case]]
+file = "patterns/code.go"
+function = "Kind"
+
+[[case]]
+file = "patterns/code.go"
+function = "Swap"
+
+[[case]]
+file = "patterns/code.go"
+function = "Three"
+
+[[case]]
+file = "patterns/code.py"
+function = "kind"
+
+[[case]]
+file = "patterns/code.py"
+function = "fib"
+
+[[case]]
+file = "patterns/code.py"
+function = "three"
+
+[[case]]
+file = "structures/code.rs"
+function = "area"
+
+[[case]]
+file = "structures/code.rs"
+function = "turn"
+
+[[case]]
+file = "structures/code.rs"
+function = "Point::norm"
+
+[[case]]
+file = "structures/code.go"
+function = "Move"
+
+[[case]]
+file = "structures/code.py"
+function = "move"
+
+[[case]]
+file = "structures/code.py"
+function = "turn"
+
+[[case]]
+file = "bits/code.rs"
+function = "mix"
+
+[[case]]
+file = "bits/code.rs"
+function = "shifts"
+
+[[case]]
+file = "bits/code.rs"
+function = "masks"
+
+[[case]]
+file = "bits/code.go"
+function = "Shifts"
+
+[[case]]
+file = "bits/code.go"
+function = "Allowed"
+
+[[case]]
+file = "bits/code.py"
+function = "mix"
+
+[[case]]
+file = "bits/code.py"
+function = "shifted"
+
+[[case]]
+file = "bits/code.py"
+function = "either"
+
+[[case]]
+file = "pointers/code.go"
+function = "Span::Width"
+
+[[case]]
+file = "pointers/code.go"
+function = "Window::Free"
+
+[[case]]
+file = "pointers/code.go"
+function = "Window::Moved"
+
+[[case]]
+file = "pointers/code.go"
+function = "Nearest"
+
+[[case]]
+file = "text/code.go"
+function = "Host"
+
+[[case]]
+file = "text/code.go"
+function = "Upper"
+
+[[case]]
+file = "text/code.go"
+function = "Runes"
+
+[[case]]
+file = "text/code.go"
+function = "Clip"
+
+[[case]]
+file = "text/code.go"
+function = "Digits"
+
+[[case]]
+file = "text/code.rs"
+function = "host"
+
+[[case]]
+file = "text/code.rs"
+function = "masked"
+
+[[case]]
+file = "text/code.rs"
+function = "score"
+
+[[case]]
+file = "text/code.rs"
+function = "middle"
+
+[[case]]
+file = "text/code.rs"
+function = "words"
+
+[[case]]
+file = "text/code.py"
+function = "host"
+
+[[case]]
+file = "text/code.py"
+function = "vowels"
+
+[[case]]
+file = "text/code.py"
+function = "last"
+
+[[case]]
+file = "text/code.py"
+function = "picked"
+
+[[case]]
+file = "errors/code.go"
+function = "Digit"
+
+[[case]]
+file = "errors/code.go"
+function = "Number"
+
+[[case]]
+file = "errors/code.go"
+function = "Check"
+
+[[case]]
+file = "named/code.go"
+function = "Celsius.Warmer"
+
+[[case]]
+file = "named/code.go"
+function = "IsZero"
+
+[[case]]
+file = "named/code.go"
+function = "Frame.Room"
+
+[[case]]
+file = "named/code.go"
+function = "Fill"
+
+[[case]]
+file = "lists/code.go"
+function = "Running"
+
+[[case]]
+file = "lists/code.go"
+function = "Quote"
+
+[[case]]
+file = "lists/code.go"
+function = "Marked"
+
+[[case]]
+file = "lists/code.py"
+function = "running"
+
+[[case]]
+file = "lists/code.py"
+function = "placed"
+
+[[case]]
+file = "lists/code.rs"
+function = "placed"
+
+[[case]]
+file = "changes/code.rs"
+function = "Meter::twice"
+
+[[case]]
+file = "changes/code.rs"
+function = "Meter::settle"
+
+[[case]]
+file = "changes/code.rs"
+function = "drain"
+
+[[case]]
+file = "outcomes/code.rs"
+function = "decimal"
+
+[[case]]
+file = "outcomes/code.rs"
+function = "either"
+
+[[case]]
+file = "outcomes/code.rs"
+function = "count"
+
+[[case]]
+file = "closures/code.rs"
+function = "kept"
+
+[[case]]
+file = "closures/code.rs"
+function = "searched"
+
+[[case]]
+file = "closures/code.rs"
+function = "located"
+
+[[case]]
+file = "closures/code.rs"
+function = "signs"
+
+[[case]]
+file = "closures/code.rs"
+function = "trail"
+
+[[case]]
+file = "closures/code.rs"
+function = "total"
+
+[[case]]
+file = "closures/code.rs"
+function = "chosen"
+
+[[case]]
+file = "phrases/code.rs"
+function = "label"
+
+[[case]]
+file = "phrases/code.rs"
+function = "numbered"
+
+[[case]]
+file = "phrases/code.rs"
+function = "pieces"
+
+[[case]]
+file = "phrases/code.rs"
+function = "cut"
+
+[[case]]
+file = "phrases/code.rs"
+function = "letters"
+
+[[case]]
+file = "loops/code.rs"
+function = "gcd"
+
+[[case]]
+file = "loops/code.rs"
+function = "digits"
+
+[[case]]
+file = "loops/code.rs"
+function = "balanced"
+
+[[case]]
+file = "loops/code.rs"
+function = "edited"
+
+[[case]]
+file = "loops/code.rs"
+function = "runs"
+
+[[case]]
+file = "bounds/code.rs"
+function = "weighed"
+
+[[case]]
+file = "bounds/code.rs"
+function = "mixed"
+
+[[case]]
+file = "bounds/code.rs"
+function = "padded"
+
+[[case]]
+file = "bounds/code.rs"
+function = "checksum"
+
+[[case]]
+file = "bounds/code.rs"
+function = "halved"
+
+[[case]]
+file = "bounds/code.rs"
+function = "greeted"
+
+[[case]]
+file = "bounds/code.rs"
+function = "share"
+
+[[case]]
+file = "readings/code.rs"
+function = "Gauge::double"
+
+[[case]]
+file = "readings/code.rs"
+function = "port"
+
+[[case]]
+file = "readings/code.rs"
+function = "signed"
+
+[[case]]
+file = "readings/code.rs"
+function = "squares"
+
+[[case]]
+file = "readings/code.rs"
+function = "named"
+
+[[case]]
+file = "readings/code.rs"
+function = "picked"
+
+[[case]]
+file = "readings/code.rs"
+function = "wrapped"
+
+[[case]]
+file = "printed/code.rs"
+function = "Tone::fmt"
+
+[[case]]
+file = "printed/code.rs"
+function = "table"
+
+[[case]]
+file = "printed/code.rs"
+function = "halves"
+
+[[case]]
+file = "printed/code.rs"
+function = "ends"
+
+[[case]]
+file = "inner/code.rs"
+function = "climbed"
+
+[[case]]
+file = "inner/code.rs"
+function = "level"
+
+[[case]]
+file = "passed/code.rs"
+function = "mapped"
+
+[[case]]
+file = "passed/code.rs"
+function = "paired"
+
+[[case]]
+file = "passed/code.rs"
+function = "parted"
+
+[[case]]
+file = "keyed/code.rs"
+function = "repeated"
+
+[[case]]
+file = "keyed/code.rs"
+function = "merged"
+
+[[case]]
+file = "keyed/code.rs"
+function = "renamed"
+
+[[case]]
+file = "keyed/code.rs"
+function = "priced"
+
+[[case]]
+file = "keyed/code.rs"
+function = "letters_held"
+
+[[case]]
+file = "again/code.rs"
+function = "Stamp::fits"
+
+[[case]]
+file = "again/code.rs"
+function = "halvings"
+
+[[case]]
+file = "again/code.rs"
+function = "nested"
+
+[[case]]
+file = "again/code.rs"
+function = "columns"
+
+[[case]]
+file = "again/code.rs"
+function = "ranged"
+
+[[case]]
+file = "again/code.rs"
+function = "quoted"
+
+[[case]]
+file = "again/code.rs"
+function = "raised"
+
+[[case]]
+file = "again/code.rs"
+function = "spread"
+
+[[case]]
+file = "broad/code.rs"
+function = "best"
+
+[[case]]
+file = "broad/code.rs"
+function = "places"
+
+[[case]]
+file = "broad/code.rs"
+function = "shorter"
+
+[[case]]
+file = "broad/code.rs"
+function = "count_of"
+
+[[case]]
+file = "wide/code.rs"
+function = "reached"
+
+[[case]]
+file = "wide/code.rs"
+function = "totals"
+
+[[case]]
+file = "wide/code.rs"
+function = "split"
+
+[[case]]
+file = "wide/code.rs"
+function = "outer"
+
+[[case]]
+file = "wide/code.rs"
+function = "jumps"
+
+[[case]]
+file = "wide/code.rs"
+function = "deeper"
+
+[[case]]
+file = "wide/code.rs"
+function = "compared"
+
+[[case]]
+file = "traits/code.rs"
+function = "heights"
+
+[[case]]
+file = "traits/code.rs"
+function = "summed"
+
+[[case]]
+file = "traits/code.rs"
+function = "bumped"
+
+[[case]]
+file = "traits/code.rs"
+function = "Tall::twice"
+
+[[case]]
+file = "generic/code.rs"
+function = "parted_status"
+
+[[case]]
+file = "generic/code.rs"
+function = "settled"
+
+[[case]]
+file = "generic/code.rs"
+function = "swapped"
+
+[[case]]
+file = "generic/code.rs"
+function = "stacked"
+
+[[case]]
+file = "searches/code.rs"
+function = "kind_of"
+
+[[case]]
+file = "searches/code.rs"
+function = "matched_pair"
+
+[[case]]
+file = "searches/code.rs"
+function = "searched_for"
+
+[[case]]
+file = "searches/code.rs"
+function = "divided_up"
+
+[[case]]
+file = "searches/code.rs"
+function = "zeros"
+
+[[case]]
+file = "searches/code.rs"
+function = "both_ends"
+
+[[case]]
+file = "ranges/code.rs"
+function = "part_for"
+
+[[case]]
+file = "ranges/code.rs"
+function = "cut_out"
+
+[[case]]
+file = "ranges/code.rs"
+function = "walked"
+
+[[case]]
+file = "ranges/code.rs"
+function = "widened"
+
+[[case]]
+file = "ranges/code.rs"
+function = "split_range"
+
+[[case]]
+file = "memory/code.rs"
+function = "set_up"
+
+[[case]]
+file = "memory/code.rs"
+function = "fed"
+
+[[case]]
+file = "memory/code.rs"
+function = "exchanged"
+
+[[case]]
+file = "kept/code.rs"
+function = "left_over"
+
+[[case]]
+file = "kept/code.rs"
+function = "ranked"
+
+[[case]]
+file = "kept/code.rs"
+function = "sides"
+
+[[case]]
+file = "kept/code.rs"
+function = "every_nth"
+
+[[case]]
+file = "kept/code.rs"
+function = "first_seen"
+
+[[case]]
+file = "kept/code.rs"
+function = "checked_name"
+
+[[case]]
+file = "meters/code.rs"
+function = "largest"
+
+[[case]]
+file = "meters/code.rs"
+function = "measured"
+
+[[case]]
+file = "meters/code.rs"
+function = "letters_in"
+
+[[case]]
+file = "meters/code.rs"
+function = "split_letters"
+
+[[case]]
+file = "meters/code.rs"
+function = "agrees"
+
+[[case]]
+file = "marks/code.rs"
+function = "marked"
+
+[[case]]
+file = "marks/code.rs"
+function = "added"
+
+[[case]]
+file = "marks/code.rs"
+function = "halved_late"
+
+[[case]]
+file = "marks/code.rs"
+function = "trimmed_late"
+
+[[case]]
+file = "marks/code.rs"
+function = "summed_late"
+
+[[case]]
+file = "marks/code.rs"
+function = "widths"
+
+[[case]]
+file = "blanket/code.rs"
+function = "T::shout"
+
+[[case]]
+file = "blanket/code.rs"
+function = "T::sum8"
+
+[[case]]
+file = "blanket/code.rs"
+function = "echoed"
+
+[[case]]
+file = "blanket/code.rs"
+function = "doubled_all"
+
+[[case]]
+file = "blanket/code.rs"
+function = "sizes"
+
+[[case]]
+file = "finds/code.rs"
+function = "edges"
+
+[[case]]
+file = "finds/code.rs"
+function = "dashed"
+
+[[case]]
+file = "finds/code.rs"
+function = "spots"
+
+[[case]]
+file = "finds/code.rs"
+function = "last_spot"
+
+[[case]]
+file = "finds/code.rs"
+function = "few"
+
+[[case]]
+file = "finds/code.rs"
+function = "few_letters"
+
+[[case]]
+file = "finds/code.rs"
+function = "back"
+
+[[case]]
+file = "finds/code.rs"
+function = "ended"
+
+[[case]]
+file = "finds/code.rs"
+function = "halves_of"
+
+[[case]]
+file = "finds/code.rs"
+function = "bare_sides"
+
+[[case]]
+file = "finds/code.rs"
+function = "counted_parts"
+
+[[case]]
+file = "letters/code.rs"
+function = "folded"
+
+[[case]]
+file = "letters/code.rs"
+function = "same_name"
+
+[[case]]
+file = "letters/code.rs"
+function = "kinds"
+
+[[case]]
+file = "letters/code.rs"
+function = "title"
+
+[[case]]
+file = "letters/code.rs"
+function = "slug"
+
+[[case]]
+file = "letters/code.rs"
+function = "greek"
+
+[[case]]
+file = "letters/code.rs"
+function = "extended_text"
+
+[[case]]
+file = "taken/code.rs"
+function = "second_word"
+
+[[case]]
+file = "taken/code.rs"
+function = "lowest"
+
+[[case]]
+file = "taken/code.rs"
+function = "first_of"
+
+[[case]]
+file = "taken/code.rs"
+function = "passed_on"
+
+[[case]]
+file = "reached/code.rs"
+function = "first_large"
+
+[[case]]
+file = "reached/code.rs"
+function = "first_kept"
+
+[[case]]
+file = "reached/code.rs"
+function = "any_after"
+
+[[case]]
+file = "reached/code.rs"
+function = "looked_up"
+
+[[case]]
+file = "reached/code.rs"
+function = "flattened"
+
+[[case]]
+file = "reached/code.rs"
+function = "defaults"
+
+[[case]]
+file = "reached/code.rs"
+function = "both_sums"
+
+[[case]]
+file = "reached/code.rs"
+function = "numbered_large"
+
+[[case]]
+file = "reached/code.rs"
+function = "first_met"
+
+[[case]]
+file = "reached/code.rs"
+function = "has_twice"
+
+[[case]]
+file = "reached/code.rs"
+function = "rising"
+
+[[case]]
+file = "reached/code.rs"
+function = "shared_out"
+
+[[case]]
+file = "failing/code.rs"
+function = "minted"
+
+[[case]]
+file = "failing/code.rs"
+function = "minted_all"
+
+[[case]]
+file = "failing/code.rs"
+function = "worth_of"
+
+[[case]]
+file = "failing/code.rs"
+function = "until_zero"
+
+[[case]]
+file = "failing/code.rs"
+function = "turned_small"
+
+[[case]]
+file = "failing/code.rs"
+function = "half_set"
+
+[[case]]
+file = "failing/code.rs"
+function = "whole_word"
+
+[[case]]
+file = "failing/code.rs"
+function = "checked_all"
+
+[[case]]
+file = "failing/code.rs"
+function = "worth_by"
+
+[[case]]
+file = "fared/code.rs"
+function = "even_half"
+
+[[case]]
+file = "fared/code.rs"
+function = "blamed"
+
+[[case]]
+file = "fared/code.rs"
+function = "told_apart"
+
+[[case]]
+file = "fared/code.rs"
+function = "weighed_out"
+
+[[case]]
+file = "fared/code.rs"
+function = "turned_over"
+
+[[case]]
+file = "fared/code.rs"
+function = "coupled"
+
+[[case]]
+file = "fared/code.rs"
+function = "boxed_up"
+
+[[case]]
+file = "fared/code.rs"
+function = "next_marks"
+
+[[case]]
+file = "fared/code.rs"
+function = "Mark::marks"
+
+[[case]]
+file = "given/code.rs"
+function = "above_or_low"
+
+[[case]]
+file = "given/code.rs"
+function = "numbered_lines"
+
+[[case]]
+file = "given/code.rs"
+function = "changed_twice"
+
+[[case]]
+file = "given/code.rs"
+function = "loudly"
+
+[[case]]
+file = "given/code.rs"
+function = "picky_text"
+
+[[case]]
+file = "given/code.rs"
+function = "pair_text"
+
+[[case]]
+file = "snaked/code.rs"
+function = "snaked"
+
+[[case]]
+file = "through/code.rs"
+function = "shelved"
+
+[[case]]
+file = "through/code.rs"
+function = "grouped_by_half"
+
+[[case]]
+file = "through/code.rs"
+function = "ends_changed"
+
+[[case]]
+file = "through/code.rs"
+function = "drained"
+
+[[case]]
+file = "turned/code.rs"
+function = "lifted_up"
+
+[[case]]
+file = "turned/code.rs"
+function = "turned_into"
+
+[[case]]
+file = "turned/code.rs"
+function = "ignored"
+
+[[case]]
+file = "turned/code.rs"
+function = "method_first"
+
+[[case]]
+file = "spans/code.rs"
+function = "painted"
+
+[[case]]
+file = "spans/code.rs"
+function = "copied_in"
+
+[[case]]
+file = "spans/code.rs"
+function = "moved_names"
+
+[[case]]
+file = "blanks/code.rs"
+function = "tabled"
+
+[[case]]
+file = "blanks/code.rs"
+function = "fits_in"
+
+[[case]]
+file = "blanks/code.rs"
+function = "blanks_in"
+
+[[case]]
+file = "blanks/code.rs"
+function = "once_each"
+
+[[case]]
+file = "laid/code.rs"
+function = "read_wide"
+
+[[case]]
+file = "laid/code.rs"
+function = "written_bytes"
+
+[[case]]
+file = "laid/code.rs"
+function = "by_method"
+
+[[case]]
+file = "laid/code.rs"
+function = "read_later"
+
+[[case]]
+file = "laid/code.rs"
+function = "own_copy"
+
+[[case]]
+file = "laid/code.rs"
+function = "told"
+
+[[case]]
+file = "laid/code.rs"
+function = "drawn_from"
+
+[[case]]
+file = "circles/code.rs"
+function = "sorted_by_tree"
+
+[[case]]
+file = "circles/code.rs"
+function = "ruled"
+
+[[case]]
+file = "circles/code.rs"
+function = "rule_sums"
+
+[[case]]
+file = "circles/code.rs"
+function = "rule_walks"
+
+[[case]]
+file = "circles/code.rs"
+function = "rule_loops"
+
+[[case]]
+file = "asked/code.rs"
+function = "laid_on"
+
+[[case]]
+file = "asked/code.rs"
+function = "step_down"
+
+[[case]]
+file = "asked/code.rs"
+function = "hex_and_back"
+
+[[case]]
+file = "asked/code.rs"
+function = "byte_texts"
+
+[[case]]
+file = "asked/code.rs"
+function = "named_input"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_u8"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_u8"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_i8"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_i8"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_i64"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_i64"
+
+[[case]]
+file = "counted/code.rs"
+function = "count_u64"
+
+[[case]]
+file = "counted/code.rs"
+function = "strict_u64"
+
+[[case]]
+file = "counted/code.rs"
+function = "only_signed"
+
+[[case]]
+file = "counted/code.rs"
+function = "only_unsigned"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_macros"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_breaks"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_token"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_constant"
+
+[[case]]
+file = "expanded/code.rs"
+function = "by_table"
+
+[[case]]
+file = "expanded/code.rs"
+function = "prefix"
+
+[[case]]
+file = "called/code.rs"
+function = "chosen_by"
+
+[[case]]
+file = "called/code.rs"
+function = "parted_by"
+
+[[case]]
+file = "called/code.rs"
+function = "changed"
+
+[[case]]
+file = "called/code.rs"
+function = "queued"
+
+[[case]]
+file = "called/code.rs"
+function = "put"
+
+[[case]]
+file = "called/code.rs"
+function = "edited_text"
+
+[[case]]
+file = "called/code.rs"
+function = "cut_letter"
+
+[[case]]
+file = "called/code.rs"
+function = "split_up"
+
+[[case]]
+file = "called/code.rs"
+function = "letters_of"
+
+[[case]]
+file = "called/code.rs"
+function = "digit_of"
+
+[[case]]
+file = "awaited/code.rs"
+function = "one_by_one"
+
+[[case]]
+file = "awaited/code.rs"
+function = "kept_futures"
+
+[[case]]
+file = "awaited/code.rs"
+function = "both"
+
+[[case]]
+file = "awaited/code.rs"
+function = "tried"
+
+[[case]]
+file = "awaited/code.rs"
+function = "downward"
+
+[[case]]
+file = "awaited/code.rs"
+function = "copied"
+
+[[case]]
+file = "pathed/code.rs"
+function = "written"
+
+[[case]]
+file = "pathed/code.rs"
+function = "through_a_trait"
+
+[[case]]
+file = "pathed/code.rs"
+function = "default_weights"
+
+[[case]]
+file = "pathed/code.rs"
+function = "built"
+
+[[case]]
+file = "pathed/code.rs"
+function = "done"
+
+[[case]]
+file = "redefined/code.rs"
+function = "lower"
+
+[[case]]
+file = "redefined/code.rs"
+function = "higher"
+
+[[case]]
+file = "redefined/code.rs"
+function = "added_to"
+
+[[case]]
+file = "redefined/code.rs"
+function = "own_sum"
+
+[[case]]
+file = "redefined/code.rs"
+function = "flipped"
+
+[[case]]
+file = "redefined/code.rs"
+function = "negated"
+
+[[case]]
+file = "redefined/code.rs"
+function = "defaulted"
+
+[[case]]
+file = "redefined/code.rs"
+function = "default_inside"
+
+[[case]]
+file = "redefined/code.rs"
+function = "taken_out"
+
+[[case]]
+file = "redefined/code.rs"
+function = "indexed"
+
+[[case]]
+file = "redefined/code.rs"
+function = "dereferenced"
+
+[[case]]
+file = "redefined/code.rs"
+function = "alike"
+
+[[case]]
+file = "redefined/code.rs"
+function = "read_back"
+
+[[case]]
+file = "redefined/code.rs"
+function = "against_a_byte"
+
+[[case]]
+file = "redefined/code.rs"
+function = "compared_with"
+
+[[case]]
+file = "redefined/code.rs"
+function = "asked_for"
+
+[[case]]
+file = "redefined/code.rs"
+function = "generic_sums"
+
+[[case]]
+file = "redefined/code.rs"
+function = "three_products"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::size_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::byte_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::item_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::scanned_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::either_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::raised_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::through_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::parts_mut"
+
+[[case]]
+file = "lending/code.rs"
+function = "Shelf::best_mut"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::opened"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::wrote"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::grown"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::ended"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::nested"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::first_cell"
+
+[[case]]
+file = "holding/code.rs"
+function = "Tape::emptied"
+
+[[case]]
+file = "holding/code.rs"
+function = "Pen::drew"
+
+[[case]]
+file = "views/code.rs"
+function = "Header::is_lit"
+
+[[case]]
+file = "views/code.rs"
+function = "Header::light"
+
+[[case]]
+file = "views/code.rs"
+function = "stamped"
+
+[[case]]
+file = "order/code.rs"
+function = "two_taken"
+
+[[case]]
+file = "order/code.rs"
+function = "counted_up"
+
+[[case]]
+file = "order/code.rs"
+function = "rest_marked"
+
+[[case]]
+file = "order/code.rs"
+function = "row_marked"
+
+[[case]]
+file = "order/code.rs"
+function = "left_after"
+
+[[case]]
+file = "order/code.rs"
+function = "added_late"
+
+[[case]]
+file = "order/code.rs"
+function = "turned_back"
+
+[[case]]
+file = "order/code.py"
+function = "last_seen"
+
+[[case]]
+file = "order/code.py"
+function = "loop_changed"
+
+[[case]]
+file = "paths/code.rs"
+function = "quarter"
+
+[[case]]
+file = "paths/code.rs"
+function = "quartered"
+
+[[case]]
+file = "paths/code.rs"
+function = "spread_out"
+
+[[case]]
+file = "paths/code.rs"
+function = "wrapped_path"
+
+[[case]]
+file = "paths/code.rs"
+function = "failed"
+
+[[case]]
+file = "paths/code.rs"
+function = "tagged"
+
+[[case]]
+file = "paths/code.rs"
+function = "sized"
+
+[[case]]
+file = "ranked/code.rs"
+function = "packed"
+
+[[case]]
+file = "ranked/code.rs"
+function = "wrapped_level"
+
+[[case]]
+file = "ranked/code.rs"
+function = "hidden_none"
+
+[[case]]
+file = "ranked/code.rs"
+function = "same_number"
+
+[[case]]
+file = "ranked/code.rs"
+function = "graded"
+
+[[case]]
+file = "ranked/code.rs"
+function = "stepped"
+
+[[case]]
+file = "ranked/code.rs"
+function = "filled_forward"

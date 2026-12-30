@@ -58,6 +58,12 @@ use crate::{
     },
 };
 
+/// A table of so few states takes less time than the learner.
+const SMALL_STATES: usize = 500;
+
+/// How long the walk that lists the states may take before the learner runs.
+const SMALL_LIMIT: Duration = Duration::from_secs(3);
+
 const CONDITION_LIMIT: Duration = Duration::from_secs(8);
 
 /// How long the walk that lists the states of a small machine may take.
@@ -203,7 +209,14 @@ fn listed<V: Verifier>(
     limit: Duration,
 ) -> Option<(Ranking, Duration)> {
     let key = versioned(spec, "ranking", &format!("{WALK_SOURCE}\n{file}"));
-    let ranking: Ranking = remembered(cache, &key, || checker.ranking(file, name, limit))?;
+    let ranking: Option<Ranking> = fresh(cache, &key).unwrap_or_else(|| {
+        let settled = checker.ranking(file, name, limit);
+        if settled.found.is_none() && limit == SMALL_LIMIT {
+            return None;
+        }
+        kept(cache, &key, settled)
+    });
+    let ranking = ranking?;
     let states = u32::try_from(ranking.entries.len()).unwrap_or(u32::MAX);
     let timeout = RANKED_CHECK_PER_STATE
         .saturating_mul(states)
@@ -282,14 +295,13 @@ impl Session {
             .filter(|id| proved.iter().all(|outcome: &Outcome| outcome.id != **id))
             .collect();
         proved.extend(self.by_tactics(checker, cache, spec, &waiting));
-        let open: Vec<&str> = candidates
+        let asked: Vec<&str> = candidates
             .iter()
             .copied()
-            .filter(|name| {
-                let id = spec.always(name);
-                ids.contains(&id) && proved.iter().all(|outcome| outcome.id != id)
-            })
+            .filter(|name| ids.contains(&spec.always(name)))
             .collect();
+        let (open, broken) = self.by_small_table((checker, cache, spec), &asked, &mut proved);
+        self.refuted.extend(broken);
         let settled = self.settle(checker, cache, spec, &candidates, &open);
         keep_memory(checker, cache, spec);
         proved.extend(
@@ -311,7 +323,7 @@ impl Session {
         self.learned = settled.learned;
         self.symbolic = settled.symbolic;
         self.refuted.extend(settled.refuted);
-        let (closed, refuted) = self.by_states(checker, cache, spec, &open, &proved);
+        let (closed, refuted) = self.by_states(checker, cache, spec, &open, &proved, None);
         proved.extend(closed);
         let (helped, unserved) = self.by_help(checker, cache, spec, &waiting, &proved);
         self.refuted.extend(refuted.into_iter().chain(unserved));
@@ -497,8 +509,31 @@ impl Session {
             })
     }
 
+    /// Prove those of `asked` that are not in `proved` and whose table of states is small, and give
+    /// back the others, with what the table refutes.
+    fn by_small_table<'a, V: Verifier>(
+        &self,
+        (checker, cache, spec): (&Checker<'_, V>, &ProofCache, &LeanSpec),
+        asked: &[&'a str],
+        proved: &mut Vec<Outcome>,
+    ) -> (Vec<&'a str>, Vec<Refutation>) {
+        let left = |proved: &[Outcome]| -> Vec<&'a str> {
+            let holds = |id: &str| proved.iter().any(|outcome| outcome.id == id);
+            let names = asked.iter().copied();
+            names.filter(|name| !holds(&spec.always(name))).collect()
+        };
+        let open = left(proved);
+        let (small, broken) =
+            self.by_states(checker, cache, spec, &open, proved, Some(SMALL_LIMIT));
+        proved.extend(small);
+        let mut open = left(proved);
+        open.retain(|name| broken.iter().all(|refuted| refuted.id != spec.always(name)));
+        (open, broken)
+    }
+
     /// Prove the invariants in `open` that held on a small machine from the list of its states,
     /// but those that are in `proved` or refuted. The list also refutes those that fail in it.
+    /// `small` limits the walk, and then only a list of few states counts.
     fn by_states<V: Verifier>(
         &self,
         checker: &Checker<'_, V>,
@@ -506,6 +541,7 @@ impl Session {
         spec: &LeanSpec,
         open: &[&str],
         proved: &[Outcome],
+        small: Option<Duration>,
     ) -> (Vec<Outcome>, Vec<Refutation>) {
         let settled = |id: &str| {
             proved.iter().any(|outcome| outcome.id == id)
@@ -522,7 +558,17 @@ impl Session {
         let states = spec
             .closing(&held)
             .filter(|_| !held.is_empty())
-            .and_then(|file| listed(checker, cache, spec, &file, &spec.namespace, DEEPER_LIMIT));
+            .and_then(|file| {
+                listed(
+                    checker,
+                    cache,
+                    spec,
+                    &file,
+                    &spec.namespace,
+                    small.unwrap_or(DEEPER_LIMIT),
+                )
+            })
+            .filter(|(states, _)| small.is_none() || states.entries.len() <= SMALL_STATES);
         let Some((states, timeout)) = states else {
             return (Vec::new(), Vec::new());
         };

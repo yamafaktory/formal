@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { workspace = true }
+formal-code = { path = "../formal-code" }
 formal-core = { path = "../formal-core" }
 formal-lean = { path = "../formal-lean" }
 formal-server = { path = "../formal-server" }
@@ -24,6 +25,7 @@ toml = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
 
 [lints]
 workspace = true

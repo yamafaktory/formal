@@ -1,0 +1,781 @@
+releases = "endoflife.date/rust"
+checked = "1.100"
+versions = ["2015", "2018", "2021", "2024"]
+words = ["_", "ref", "super", "use", "mod", "break", "const", "continue", "else", "false", "fn", "for", "if", "in", "let", "loop", "while", "mut", "pub", "return", "static", "true", "match", "(", ")", "{", "}", "[", "]", ",", ";", ":", "->", "=", "=>", ".", "::", "struct", "enum", "impl", "type", "\"", "'", "#"]
+outside = ["attribute", "attribute_item", "block_comment", "closure_parameters", "doc_comment", "inner_attribute_item", "inner_doc_comment_marker", "line_comment", "outer_doc_comment_marker", "parameters", "scoped_use_list", "shebang", "use_as_clause", "use_list", "use_wildcard", "visibility_modifier"]
+later = ["associated_type", "bounded_type", "const_parameter", "default", "enum_variant_list", "escape_sequence", "float_literal", "for_lifetimes", "function_signature_item", "function_type", "generic_pattern", "generic_type_with_turbofish", "higher_ranked_trait_bound", "lifetime_parameter", "never_type", "removed_trait_bound", "string_content", "trait_bounds", "try", "try_block", "type_binding", "use_bounds", "where", "where_predicate"]
+
+quiet = ["attribute_item", "inner_attribute_item"]
+erased = ["lifetime", "lifetime_parameter", "use_bounds"]
+hollow = ["type_parameters", "type_arguments", "for_lifetimes", "where_predicate", "where_clause", "trait_bounds"]
+plain_bounds = ["?Sized", "Copy", "Clone", "Debug", "fmt::Debug", "Send", "Sync", "Sized"]
+library_names = """
+Call Cast CastPtrToPtr CastTransmute CastUnsize Discriminant Drop Field PtrMetadata TailCall
+UnwindCleanup UnwindContinue UnwindResume UnwindTerminate UnwindUnreachable Variant
+__chaining_greater __chaining_less __debuginfo __internal_make_place __iterator_get_unchecked
+__offload_check_launch __rdl_alloc_error_handler __rust_alloc __rust_alloc_error_handler
+__rust_alloc_zeroed __rust_dealloc __rust_no_alloc_shim_is_unstable_v2 __rust_realloc _fmt
+_fmt_inner _from_vec_unchecked _from_vec_with_nul_unchecked abi abort_shrink abs abs_diff abs_sub
+acos acosh add add_assign add_filled add_small addr adjust_alignment_to advance advance_back_by
+advance_by advance_checked advance_slices algebraic_add algebraic_div algebraic_mul algebraic_rem
+algebraic_sub align align_of align_offset align_to align_to_mut align_to_offsets
+align_to_uninit_mut alignment all alloc alloc_impl alloc_impl_const alloc_impl_runtime
+alloc_layout alloc_zeroed allocate allocate_for_layout allocate_for_ptr_in allocate_for_slice
+allocate_for_slice_in allocate_zeroed allocator already_rounded_value_should_use_exponential
+alternate and and_modify and_then any append append_elements append_elements_unreserved array
+array_assume_init array_chunks array_len array_windows as_array as_array_of_cells as_array_ref
+as_ascii as_ascii_unchecked as_byte_str as_bytes as_bytes_mut as_bytes_with_nul as_c_str as_chunks
+as_chunks_mut as_chunks_unchecked as_chunks_unchecked_mut as_cursor as_deref as_deref_mut
+as_flattened as_flattened_mut as_inner as_internal_mut as_internal_ptr as_into_iter as_known_utf8
+as_leaf_dying as_leaf_mut as_leaf_ptr as_legacy_range as_legacy_range_mut as_list as_micros
+as_millis as_millis_f32 as_millis_f64 as_mut as_mut_array as_mut_byte_str as_mut_ptr
+as_mut_ptr_range as_mut_slice as_mut_slices as_mut_str as_mut_unchecked as_mut_vec as_nanos
+as_non_null as_non_null_ptr as_nonzero as_nonzero_usize as_octets as_pin_mut as_pin_ref as_ptr
+as_ptr_range as_raw as_raw_mut_slice as_rchunks as_rchunks_mut as_ref as_ref_unchecked as_secs
+as_secs_f32 as_secs_f64 as_simd as_simd_mut as_slice as_slice_of_cells as_slices
+as_statically_known_str as_str as_uninit_array_mut as_uninit_mut as_uninit_ref as_uninit_slice
+as_uninit_slice_mut as_usize as_utf8_pattern as_zeroable ascii_byte_at asin asinh
+assert_fields_are_eq assert_receiver_is_total_eq assume_count_le_upper_bound assume_init
+assume_init_drop assume_init_mut assume_init_read assume_init_ref assume_range async_call
+async_call_mut async_call_once async_gen_ready atan atan2 atanh back back_mut backslash backward
+backward_checked backward_overflowing backward_unchecked binary_search binary_search_by
+binary_search_by_key bit_length bit_width bitand bitand_assign bitor bitor_assign bitxor
+bitxor_assign borrow borrow_mut borrowing_sub bound branch break_ok break_value buf_len buf_mut
+buffer buffer_mut buffer_mut_ptr buffer_priority buffer_ptr buffer_range buffer_read buffer_write
+buffered build build_hasher but_not by_ref byte_add byte_offset byte_offset_from
+byte_offset_from_unsigned byte_sub bytes byteset_contains byteset_create c c_rounds call call_mut
+call_once caller can_unwind can_use_fast_path capacity carrying_add carrying_carryless_mul
+carrying_mul carrying_mul_add carryless_mul case cast cast_array cast_const cast_init cast_mut
+cast_signed cast_slice cast_to_internal_unchecked cast_unchecked cast_uninit cast_unsigned cause
+cbrt ceil ceil_char_boundary chain chaining_greater chaining_less char_indices chars check_launch
+check_utf8_boundary checked_abs checked_add checked_add_signed checked_add_unsigned checked_cast
+checked_cast_from checked_cast_signed checked_cast_unsigned checked_div checked_div_euclid
+checked_div_exact checked_ilog checked_ilog10 checked_ilog2 checked_isqrt checked_mul checked_neg
+checked_next_multiple_of checked_next_power_of_two checked_pow checked_rem checked_rem_euclid
+checked_shl checked_shr checked_signed_diff checked_sub checked_sub_signed checked_sub_unsigned
+checked_truncate chunk_by chunk_by_mut chunks chunks_exact chunks_exact_mut chunks_mut clamp
+clamp_magnitude clamp_to classify clear clear_parent_link clone clone_from clone_from_ref
+clone_from_ref_in clone_from_slice clone_into clone_one clone_slice clone_to_uninit cloned cmp
+cmp_by code_points collect collect_in_place collect_into column compare compare_and_swap
+compare_exchange compare_exchange_weak concat conjugate connect const_make_global consume contains
+contains_key continue_ok continue_value copied copy copy_from copy_from_nonoverlapping
+copy_from_slice copy_from_str copy_nonoverlapping copy_slice copy_slice_reversed copy_to
+copy_to_nonoverlapping copy_within copysign correct_all_childrens_parent_links
+correct_childrens_parent_links correct_parent_link cos cosh count count_bytes count_ones
+count_zeros create_formatter current current_memory cursor_back cursor_back_mut cursor_front
+cursor_front_mut custom_mut custom_ref cycle d_rounds dangling dangling_ptr data data_ptr dealloc
+dealloc_only deallocate deallocate_impl deallocate_impl_const deallocate_impl_runtime
+deallocating_end deallocating_next deallocating_next_back deallocating_next_back_unchecked
+deallocating_next_unchecked debug debug_as_hex debug_c_like_enum_write_str debug_list
+debug_lower_hex debug_map debug_set debug_struct debug_struct_field1_finish
+debug_struct_field2_finish debug_struct_field3_finish debug_struct_field4_finish
+debug_struct_field5_finish debug_struct_fields_finish debug_tuple debug_upper_hex dec_strong
+dec_weak decode_utf16 deconstruct decrement_strong_count decrement_strong_count_in dedup dedup_by
+dedup_by_key dedup_tail default deposit_bits deref deref_mut description detach_all_nodes
+difference digit digit_unchecked digits discard_buffer disjoint_bitor dismiss display
+display_seconds div div_assign div_ceil div_duration_ceil div_duration_f32 div_duration_f64
+div_duration_floor div_euclid div_exact div_f32 div_f64 div_floor div_rem_small do_inspect
+do_merge done downcast downcast_any downcast_error downcast_mut downcast_ref downcast_unchecked
+downcast_unchecked_mut downcast_unchecked_ref downgrade drain drain_sorted drop drop_in_place
+drop_slow dying_next dying_next_back each_mut each_ref edge_area_mut element element_offset
+element_ty empty empty_box encode_utf16 encode_utf8 encode_wide end end_bound ends_with
+ensure_init entries entry entry_with enumerate eq eq_by eq_ignore_ascii_case
+eq_ignore_ascii_case_chunks eq_ignore_ascii_case_simple eq_ignore_case eq_ignore_case_unnormalized
+equal_same_length erf erfc err error error_len error_mut error_ref escape_ascii escape_debug
+escape_default escape_unicode estimated_capacity exp exp2 exp_m1 expect expect_err
+expose_provenance ext extend extend_desugared extend_from_escape_default extend_from_slice
+extend_from_slice_unchecked extend_from_within extend_front extend_one extend_one_unchecked
+extend_packed extend_reserve extend_trusted extend_with extender extract_bits extract_if fetch_add
+fetch_and fetch_byte_add fetch_byte_sub fetch_max fetch_min fetch_nand fetch_not fetch_or
+fetch_ptr_add fetch_ptr_sub fetch_sub fetch_update fetch_xor field field_with fields file
+file_as_c_str fill fill_buf fill_bytes fill_with filled filled_mut filter filter_map
+final_lead_surrogate find find_key_index find_leaf_edges_spanning_range find_lower_bound_index
+find_map find_upper_bound_index finish finish_grow finish_non_exhaustive first first_chunk
+first_chunk_mut first_entry first_key_value first_mut fix_left_border_of_left_edge fix_left_child
+fix_node_through_parent fix_right_border_of_right_edge fix_right_child flags flat_map flatten
+flatten_mut flatten_ref floor floor_char_boundary flowinfo flush flush_buf flush_if_completed_line
+fma fmt fold for_each for_value for_value_raw force force_mut force_no_backtrace format_into
+forward forward_checked forward_overflowing forward_unchecked fract from from_array
+from_ascii_bytes from_ascii_bytes_radix from_be from_be_bytes from_bits from_box from_box_in
+from_bytes from_bytes_mut from_bytes_unchecked from_bytes_until_nul from_bytes_with_nul
+from_bytes_with_nul_unchecked from_char from_custom_owner from_days from_digit from_elem from_fn
+from_fn_ptr from_fully_uninit from_hours from_inner from_inner_in from_internal from_iter
+from_iter_exact from_le from_le_bytes from_micros from_millis from_mins from_mut
+from_mut_bytes_unchecked from_mut_slice from_mut_unchecked from_nanos from_nanos_u128
+from_ne_bytes from_new_internal from_new_leaf from_non_null from_non_null_in from_nonnull_in
+from_octets from_output from_parts from_parts_in from_pin_mut from_prim from_ptr from_ptr_in
+from_ptr_raw from_raw from_raw_in from_raw_os_error_with_functions from_raw_parts
+from_raw_parts_in from_raw_vec from_raw_with_allocator from_ref from_residual from_secs
+from_secs_f32 from_secs_f64 from_segments from_size_align from_size_align_unchecked
+from_size_alignment from_size_alignment_unchecked from_slice from_small from_sorted_iter
+from_static_message from_str from_str_nonconst from_str_radix from_string from_u32
+from_u32_unchecked from_u64 from_u64_bits from_u8 from_u8_unchecked from_usize from_utf16
+from_utf16_lossy from_utf16_units from_utf16be from_utf16be_lossy from_utf16le from_utf16le_lossy
+from_utf8 from_utf8_lossy from_utf8_lossy_owned from_utf8_mut from_utf8_unchecked
+from_utf8_unchecked_mut from_vec_unchecked from_vec_with_nul from_vec_with_nul_unchecked
+from_waker from_weeks from_wide front front_mut full_div_rem full_mul_add function_ptr funnel_shl
+funnel_shr fuse gamma ge generics get get_align get_alternate get_bit get_cloned get_debug_as_hex
+get_disjoint_mut get_disjoint_unchecked_mut get_end get_fill get_key_value get_mut get_mut_or_init
+get_mut_or_try_init get_mut_pinned get_mut_slice get_mut_unchecked get_or_init get_or_insert
+get_or_insert_default get_or_insert_with get_or_try_init get_or_try_insert_with get_precision
+get_ref get_sign get_sign_aware_zero_pad get_unchecked get_unchecked_mut get_vtable get_width grow
+grow_amortized grow_exact grow_impl grow_impl_runtime grow_one grow_shrink_impl_const grow_zeroed
+gt guaranteed_eq guaranteed_ne handle_capacity_increase has_data_left hash hash_one hash_slice
+hasher haystack header header_size highest_one hypot ilog ilog10 ilog2 inc_strong inc_weak
+increment_strong_count increment_strong_count_in index index_mut info init init_back init_front
+initial_trail_surrogate initialize_arcinner initialized inner inner_mut inputs insert insert_after
+insert_after_unchecked insert_before insert_before_unchecked insert_entry insert_fit insert_mut
+insert_str inspect inspect_err integer_decode internal_checked_truncate
+internal_saturating_truncate internal_truncate internal_widen intersect intersection intersperse
+intersperse_with into into_arc into_array into_async_iter into_bounds into_box into_boxed_bytes
+into_boxed_c_str into_boxed_slice into_boxed_str into_bytes into_bytes_with_nul into_c_string
+into_chars into_chunks into_cstring into_custom_owner into_element into_err into_error into_filled
+into_filled_mut into_flat_iter into_flattened into_future into_inner into_inner_unchecked
+into_inner_with_allocator into_iter into_iter_sorted into_key into_key_val_mut_at into_keys
+into_leaf into_leaf_mut into_mut into_non_null into_non_null_with_allocator into_ok into_owned
+into_parts into_parts_mut into_parts_with_allocator into_pin into_raw into_raw_parts
+into_raw_parts_with_allocator into_raw_with_allocator into_rc into_ref into_remainder
+into_searcher into_slice into_slices into_sorted_vec into_string into_string_lossy into_utf8_lossy
+into_value into_values into_vec into_zeroable invalid ip is is_aligned is_aligned_to is_alphabetic
+is_alphanumeric is_ascii is_ascii_alphabetic is_ascii_alphanumeric is_ascii_control is_ascii_digit
+is_ascii_graphic is_ascii_hexdigit is_ascii_lowercase is_ascii_octdigit is_ascii_punctuation
+is_ascii_uppercase is_ascii_whitespace is_assigned is_benchmarking is_borrowed is_break
+is_broadcast is_buf_init is_case_ignorable is_cased is_char_boundary is_code_point_boundary
+is_contained_in is_contiguous is_continue is_control is_default_ignorable is_digit is_disjoint
+is_documentation is_empty is_eq is_err is_err_and is_finite is_format_control is_freeze is_full
+is_ge is_global is_grapheme_extender is_graphic is_gt is_hexdigit is_in_bounds is_infinite is_init
+is_interrupted is_ipv4 is_ipv4_mapped is_ipv6 is_le is_link_local is_loopback is_lowercase is_lt
+is_multicast is_multiple_of is_nan is_ne is_negative is_none is_none_or is_normal is_null
+is_numeric is_octdigit is_ok is_ok_and is_overlapping is_owned is_partitioned is_pending
+is_positive is_power_of_two is_prefix_of is_pretty is_private is_private_use is_punctuation
+is_read_vectored is_ready is_reserved is_set_val is_shared is_sign_negative is_sign_positive
+is_signed is_size_align_valid is_size_alignment_valid is_some is_some_and is_sorted is_sorted_by
+is_sorted_by_key is_subnormal is_subset is_suffix_of is_superset is_titlecase is_unicast
+is_unicast_global is_unicast_link_local is_unique is_unique_local is_unsafe is_unspecified
+is_uppercase is_utf16_surrogate is_variadic is_whitespace is_write_vectored is_xid_continue
+is_xid_start is_zero isolate_highest_one isolate_lowest_one isqrt iter iter_fold iter_mut
+iter_rfold iter_try_fold iter_try_rfold join keep_rest key key_area_mut key_with keys kind largest
+last last_chunk last_chunk_mut last_entry last_key_value last_mut layout le leading_ones
+leading_zeros leak len len_utf16 len_utf8 limit line lines lines_any ln ln_1p ln_gamma load
+load_volatile local_waker location log log10 log2 lookup lookup_slow lower_bound lower_bound_mut
+lowest_one lt make_ascii_lowercase make_ascii_uppercase make_contiguous make_lowercase make_mut
+make_slice make_uppercase map map_addr map_break map_continue map_err map_ok map_or map_or_default
+map_or_else map_split map_unchecked map_unchecked_mut map_while map_windows mask match_indices
+matches matching max max_by max_by_key max_size_for_alignment max_value maximal_suffix maximum
+merge merge_down merge_up message meta midpoint min min_by min_by_key min_pos_norm_value min_value
+minimum move_next move_prev move_tail move_to mul mul_add mul_add_relaxed mul_assign mul_digits
+mul_f32 mul_f64 mul_pow2 mul_pow5 mul_small multicast_scope name nan_to ne needs_to_grow neg new
+new_binary new_cyclic new_cyclic_in new_debug new_debug_noop new_display new_in new_init
+new_internal new_lower_exp new_lower_hex new_octal new_pillar new_pointer new_sorted new_unchecked
+new_uninit new_uninit_in new_uninit_slice new_uninit_slice_in new_unsize new_unsize_zst
+new_unsorted new_upper_exp new_upper_hex new_with_keys new_wrapped new_zeroed new_zeroed_in
+new_zeroed_slice new_zeroed_slice_in next next_arg next_back next_back_inclusive next_back_index
+next_back_remainder next_back_unchecked next_chunk next_chunk_back next_chunk_dropless next_down
+next_if next_if_eq next_if_map next_if_map_mut next_inclusive next_index next_kv next_match
+next_match_back next_multiple_of next_power_of_two next_reject next_reject_back next_surrogate
+next_unchecked next_up next_window non_exhaustive non_null nonoverlapping_ranges noop normalize
+normalize_to not nth nth_back nul_position null octets of of_val of_val_raw offset offset_from
+offset_from_unsigned ok ok_or ok_or_else options or or_default or_else or_insert or_insert_with
+or_insert_with_key or_try_insert_with or_try_insert_with_key ord original_step other output
+overflowing_abs overflowing_add overflowing_add_signed overflowing_add_unsigned overflowing_div
+overflowing_div_euclid overflowing_mul overflowing_neg overflowing_pow overflowing_rem
+overflowing_rem_euclid overflowing_shl overflowing_shr overflowing_sub overflowing_sub_signed
+overflowing_sub_unsigned pad pad_formatted_parts pad_integral pad_to_align padding_needed_for
+parse parse_ascii parse_digits parse_with partial_cmp partial_cmp_by partial_compare partial_drop
+partial_sort_unstable partial_sort_unstable_by partial_sort_unstable_by_key partition
+partition_dedup partition_dedup_by partition_dedup_by_key partition_in_place partition_one
+partition_point payload peek peek_mut peek_next peek_prev peekable perform_next_back_checked
+perform_next_back_unchecked perform_next_checked perform_next_unchecked pin pin_drop pin_in
+points_mutably points_to poll poll_next pop pop_back pop_back_if pop_back_node pop_first pop_front
+pop_front_if pop_front_node pop_if pop_last port pos position post_inc_start pow pow10_fast_path
+powf powi pre_dec_end precision prefix_sum prepend prepend_from_within prev printable product
+provide provide_ref provide_ref_with provide_value provide_value_with provide_with ptr ptr_eq push
+push_back push_back_mut push_back_node push_char push_code_point_unchecked push_front
+push_front_mut push_front_node push_front_unchecked push_mut push_str push_str_slice
+push_unchecked push_within_capacity push_wtf8 range range_mut raw_get raw_get_mut raw_os_error
+rchunks rchunks_exact rchunks_exact_mut rchunks_mut read read_array read_atomically read_be
+read_be_from read_buf read_buf_exact read_char read_decimal read_exact read_given_char
+read_ip_addr read_ipv4_addr read_ipv6_addr read_le read_le_from read_line read_port
+read_radix_max_digits read_scope_id read_separator read_socket_addr read_socket_addr_v4
+read_socket_addr_v6 read_to_end read_to_string read_u64 read_unaligned read_until read_vectored
+read_volatile realloc really_init reborrow reborrow_mut rebuild rebuild_tail recip reconstruct
+recycle reduce refresh rejecting rem rem_assign rem_euclid remainder remaining remove
+remove_current remove_current_as_list remove_entry remove_internal_kv remove_leaf_kv
+remove_matches remove_next remove_prev repeat repeat_packed replace replace_first replace_last
+replace_range replace_with replacen report reserve reserve_exact reset resize resize_with resume
+retain retain_back retain_mut retain_unstable rev reverse reverse_bits reverse_maximal_suffix
+rewind rfind rfold rmatch_indices rmatches rotate_left rotate_left_inner rotate_right
+rotate_right_inner round round_ties_even rposition rsplit rsplit_array_mut rsplit_array_ref
+rsplit_mut rsplit_once rsplit_terminator rsplitn rsplitn_mut sample saturating_abs saturating_add
+saturating_add_signed saturating_add_unsigned saturating_cast saturating_cast_from
+saturating_cast_signed saturating_cast_unsigned saturating_div saturating_mul saturating_neg
+saturating_pow saturating_sub saturating_sub_signed saturating_sub_unsigned saturating_truncate
+scan scope_id seek seek_relative segments select_nth_unstable select_nth_unstable_by
+select_nth_unstable_by_key set set_buf_init set_cw set_flowinfo set_init set_ip set_len set_limit
+set_parent_link set_port set_position set_ptr_and_cap set_scope_id setup shift_left shift_right
+shl shl_assign shl_exact shr shr_assign shr_exact shrink shrink_impl shrink_impl_runtime shrink_to
+shrink_to_fit shrink_unchecked sift_down sift_down_range sift_down_to_bottom sift_up sign
+sign_aware_zero_pad sign_minus sign_plus signum sin sin_cos sinh size size_hint size_of
+size_rounded_up_to_custom_alignment skip skip_until skip_while slice_contains slice_from_raw_parts
+slice_mut_unchecked slice_ranges slice_unchecked small_sort small_sort_threshold smallest sort
+sort_by sort_by_cached_key sort_by_key sort_floats sort_unstable sort_unstable_by
+sort_unstable_by_key sorted source sources spare_capacity spare_capacity_mut spec_advance_back_by
+spec_advance_by spec_clone spec_clone_from spec_eq spec_extend spec_extend_from_within
+spec_extend_front spec_extend_into spec_extend_with spec_fill spec_fold spec_for_each
+spec_from_iter spec_iter_eq spec_ne spec_new_impl spec_next spec_next_back spec_next_chunk
+spec_next_chunk_back spec_nth spec_nth_back spec_prepend_from_within spec_read_byte spec_rfold
+spec_size_hint spec_to_string spec_try_fold spec_try_rfold spec_write_fmt splatted splice
+splice_after splice_before splice_nodes split split_after split_array_mut split_array_ref
+split_ascii_whitespace split_at split_at_checked split_at_mut split_at_mut_checked
+split_at_mut_unchecked split_at_spare_mut split_at_spare_mut_with_len split_at_unchecked
+split_before split_first split_first_chunk split_first_chunk_mut split_first_mut split_inclusive
+split_inclusive_mut split_last split_last_chunk split_last_chunk_mut split_last_mut
+split_leaf_data split_mut split_off split_off_after_node split_off_before_node split_off_first
+split_off_first_mut split_off_last split_off_last_mut split_off_mut split_once split_terminator
+split_whitespace splitn splitn_mut sqrt start start_bound start_index starts_with static_mut
+static_ref step_by steps_between store store_volatile stream_len stream_position strict_abs
+strict_add strict_add_signed strict_add_unsigned strict_cast strict_cast_from strict_cast_signed
+strict_cast_unsigned strict_div strict_div_euclid strict_mul strict_neg strict_pow strict_rem
+strict_rem_euclid strict_shl strict_shr strict_sub strict_sub_signed strict_sub_unsigned
+strip_circumfix strip_prefix strip_prefix_of strip_suffix strip_suffix_of strong strong_count
+strong_count_from_raw strong_ref sub sub_assign sub_one subsec_micros subsec_millis subsec_nanos
+subslice_range substr_range sum super_nth swap swap_bytes swap_remove swap_remove_back
+swap_remove_front swap_unchecked swap_with_slice symmetric_difference take take_box take_element
+take_front take_if take_output take_while tan tanh then then_some then_with to_arc_slice
+to_ascii_lowercase to_ascii_uppercase to_be to_be_bytes to_bits to_bytes to_bytes_with_nul
+to_canonical to_casefold to_casefold_unnormalized to_char to_char_lossy to_degrees to_digit
+to_int_checked to_int_saturating to_int_strict to_int_unchecked to_ipv4 to_ipv4_mapped
+to_ipv6_compatible to_ipv6_mapped to_le to_le_bytes to_lead_surrogate to_llvm to_lower
+to_lowercase to_mut to_ne_bytes to_owned to_radians to_raw_parts to_rc_slice to_str
+to_str_unchecked to_string to_string_lossy to_string_spec to_title to_titlecase to_trail_surrogate
+to_u32 to_u8 to_upper to_uppercase to_vec to_vec_in to_wrapped_index toggle total_cmp
+trailing_ones trailing_zeros trait_info_of trait_info_of_trait_type_id transmute transpose trim
+trim_ascii trim_ascii_end trim_ascii_start trim_end trim_end_matches trim_left trim_left_matches
+trim_matches trim_prefix trim_right trim_right_matches trim_start trim_start_matches trim_suffix
+trunc truncate truncate_to_range try_allocate_for_layout try_allocate_in try_append_elements
+try_borrow try_borrow_mut try_borrow_unguarded try_capture try_cast_aligned
+try_check_utf8_boundary try_clone_from_ref try_clone_from_ref_in try_collect try_fast_path
+try_find try_fold try_for_each try_from try_from_iter try_from_secs_f32 try_from_secs_f64
+try_get_unchecked try_init try_insert try_into try_map try_new try_new_in try_new_uninit
+try_new_uninit_in try_new_uninit_slice try_new_uninit_slice_in try_new_with try_new_zeroed
+try_new_zeroed_in try_new_zeroed_slice try_new_zeroed_slice_in try_pin try_pin_in try_reduce
+try_remove try_reserve try_reserve_exact try_rfold try_shrink_to try_shrink_to_fit try_unwrap
+try_update try_with_capacity try_with_capacity_in type_id unbounded_shl unbounded_shr
+unchecked_add unchecked_cast unchecked_cast_from unchecked_disjoint_bitor unchecked_div_exact
+unchecked_extender unchecked_funnel_shl unchecked_funnel_shr unchecked_mul unchecked_neg
+unchecked_shl unchecked_shl_exact unchecked_shr unchecked_shr_exact unchecked_sub undo_leak
+unfilled unfilled_slice unicode uninit union unlink_node unpaired_surrogate unsigned_abs unsize
+unsize_mut unspecified_from unwrap unwrap_err unwrap_err_unchecked unwrap_or unwrap_or_clone
+unwrap_or_default unwrap_or_else unwrap_unchecked unwrap_with_allocator unzip update upgrade
+upper_bound upper_bound_mut use_early_reject utf8_chunks utf8_error utf8_size va_arg_safe_check
+val_area_mut valid valid_up_to value value_with values values_mut variant variants vtable
+vtable_ptr wake wake_by_ref waker weak weak_count weak_ref widen widening_carryless_mul
+widening_mul width will_wake windows with_addr with_capacity with_capacity_and_hasher
+with_capacity_and_hasher_in with_capacity_in with_capacity_zeroed_in with_exposed_provenance
+with_hasher with_hasher_in with_header with_metadata_of with_mutable_key with_options
+with_unfilled_buf without_provenance word_to_titlecase would_be_satisfied_by
+would_be_satisfied_by_ref_of would_be_satisfied_by_value_of wrap wrap_add wrap_buf wrap_copy
+wrap_sub wrapping_abs wrapping_add wrapping_add_signed wrapping_add_unsigned wrapping_byte_add
+wrapping_byte_offset wrapping_byte_sub wrapping_cast wrapping_cast_from wrapping_div
+wrapping_div_euclid wrapping_mul wrapping_neg wrapping_next_power_of_two wrapping_offset
+wrapping_pow wrapping_rem wrapping_rem_euclid wrapping_shl wrapping_shr wrapping_sub
+wrapping_sub_signed wrapping_sub_unsigned write write_all write_all_cold write_all_vectored
+write_bytes write_char write_clone_of_slice write_cold write_copy_of_slice write_default
+write_filled write_fmt write_formatted_parts write_i128 write_i16 write_i32 write_i64 write_i8
+write_isize write_iter write_iter_wrapping write_length_prefix write_str write_to_buffer_unchecked
+write_u128 write_u16 write_u32 write_u64 write_u8 write_unaligned write_usize write_vectored
+write_vectored_scanned write_volatile write_with written xor zero_pow2 zeroed zip zip_with
+"""
+skipped = ["clone", "cloned", "copied", "deref", "deref_mut", "into_iter", "iter"]
+free_bounds = ["PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Default", "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "AddAssign", "SubAssign", "MulAssign", "DivAssign", "RemAssign", "BitAndAssign", "BitOrAssign", "BitXorAssign", "ShlAssign", "ShrAssign"]
+view_bounds = ["AsRef<[u8]>", "AsMut<[u8]>"]
+standard = ["std", "core", "alloc"]
+
+[modules]
+manifest = "Cargo.toml"
+folder = "src"
+roots = ["lib", "main"]
+programs = "bin"
+index = "mod"
+
+[around]
+attribute_item = ["allow(", "coverage(", "optimize(", "automatically_derived", "arg(", "mutants::skip", "proc_macro", "proc_macro_attribute", "proc_macro_derive(", "stable(", "unsafe(no_mangle)", "unstable(", "clap(", "command(", "error(", "from", "source", "cold", "deny(", "deprecated", "deprecated(", "derive(", "doc(", "expect(", "forbid(", "inline", "inline(", "must_use", "must_use(", "must_use =", "deprecated =", "doc =", "doc_cfg(", "default", "no_mangle", "no_panic", "no_panic::no_panic", "non_exhaustive", "repr(", "rustfmt::skip", "serde(", "track_caller", "warn("]
+inner_attribute_item = ["allow(", "crate_name =", "crate_type =", "deny(", "doc(", "doc =", "expect(", "feature(", "forbid(", "no_main", "no_std", "recursion_limit =", "warn("]
+
+[declared]
+"Cargo.toml" = '(?m)^\s*edition\s*=\s*"(\d{4})"'
+
+[library]
+"String::new" = ["empty -> text"]
+"String::with_capacity" = ["emptyFor usize -> text"]
+"String::from" = ["same text -> text"]
+"Vec::new" = ["empty -> list"]
+"Vec::with_capacity" = ["emptyFor usize -> list"]
+"text.as_str" = ["same text -> text"]
+"text.to_string" = ["same text -> text"]
+"text.to_owned" = ["same text -> text"]
+"text.into_owned" = ["same text -> text"]
+"text.is_empty" = ["List.isEmpty text -> bool"]
+"list.is_empty" = ["List.isEmpty list -> bool"]
+"text.starts_with" = ["startsWith text text -> bool", "startsWithItem text char -> bool", "startsWhere text char>bool -> bool"]
+"text.ends_with" = ["endsWith text text -> bool", "endsWithItem text char -> bool", "endsWhere text char>bool -> bool"]
+"text.contains" = ["holds text text -> bool", "List.contains text char -> bool", "anyOf text char>bool -> bool"]
+"list.contains" = ["List.contains list item -> bool"]
+"list.strip_prefix" = ["withoutStart list list -> list?"]
+"list.strip_suffix" = ["withoutEnd list list -> list?"]
+"list.starts_with" = ["startsWith list list -> bool"]
+"list.ends_with" = ["endsWith list list -> bool"]
+"list.to_vec" = ["same list -> list"]
+"list.to_owned" = ["same list -> list"]
+"list.into_owned" = ["same list -> list"]
+"text.find" = ["bytePlace text text -> usize?", "bytePlaceOf text char -> usize?", "placeOfChar text char>bool -> usize?"]
+"text.strip_prefix" = ["withoutStart text text -> text?", "withoutStartChar text char -> text?", "withoutStartWhere text char>bool -> text?"]
+"text.strip_suffix" = ["withoutEnd text text -> text?", "withoutEndChar text char -> text?", "withoutEndWhere text char>bool -> text?"]
+"text.rfind" = ["lastPlace text text -> usize?", "lastPlaceWhere text char>bool -> usize?"]
+"text.match_indices" = ["matchPlaces text text -> spots", "matchPlacesWhere text char>bool -> spots"]
+"text.matches" = ["matchesOf text text -> texts", "matchesWhere text char>bool -> texts"]
+"text.split_inclusive" = ["splitAfter text text -> texts", "splitAfterWhere text char>bool -> texts"]
+"text.splitn" = ["splitUpTo text usize text -> texts", "splitUpToWhere text usize char>bool -> texts"]
+"text.rsplitn" = ["splitBackUpTo text usize text -> texts", "splitBackUpToWhere text usize char>bool -> texts"]
+"text.trim" = ["trim text -> text"]
+"text.trim_start" = ["trimLeft text -> text"]
+"text.trim_end" = ["trimRight text -> text"]
+"text.chars" = ["same text -> chars"]
+"text.bytes" = ["utf8 text -> bytes"]
+"text.as_bytes" = ["utf8 text -> bytes"]
+"text.into_bytes" = ["utf8 text -> bytes"]
+"text.to_ascii_lowercase" = ["allLower text -> text"]
+"text.to_ascii_uppercase" = ["allUpper text -> text"]
+"text.to_lowercase" = ["Formal.Unicode.lower text -> text"]
+"text.to_uppercase" = ["Formal.Unicode.upper text -> text"]
+"char.to_lowercase" = ["Formal.Unicode.toLower char -> chars"]
+"char.to_uppercase" = ["Formal.Unicode.toUpper char -> chars"]
+"char.is_alphabetic" = ["Formal.Unicode.isAlphabetic char -> bool"]
+"char.is_numeric" = ["Formal.Unicode.isNumeric char -> bool"]
+"char.is_alphanumeric" = ["Formal.Unicode.isAlphanumeric char -> bool"]
+"char.is_lowercase" = ["Formal.Unicode.isLowercase char -> bool"]
+"char.is_uppercase" = ["Formal.Unicode.isUppercase char -> bool"]
+"char.to_ascii_lowercase" = ["toLower char -> char"]
+"char.to_ascii_uppercase" = ["toUpper char -> char"]
+"char.len_utf8" = ["width char -> usize"]
+"char.is_ascii" = ["isAscii code -> bool"]
+"u8.is_ascii" = ["isAscii u8 -> bool"]
+"u8.abs_diff" = ["absDiff u8 u8 -> u8"]
+"u8.count_ones" = ["oneCount u8 -> u32"]
+"u8.leading_zeros" = ["zerosBefore8 u8 -> u32"]
+"u8.trailing_zeros" = ["zerosAfter8 u8 -> u32"]
+"u16.abs_diff" = ["absDiff u16 u16 -> u16"]
+"u16.count_ones" = ["oneCount u16 -> u32"]
+"u16.leading_zeros" = ["zerosBefore16 u16 -> u32"]
+"u16.trailing_zeros" = ["zerosAfter16 u16 -> u32"]
+"u32.abs_diff" = ["absDiff u32 u32 -> u32"]
+"u32.count_ones" = ["oneCount u32 -> u32"]
+"u32.leading_zeros" = ["zerosBefore32 u32 -> u32"]
+"u32.trailing_zeros" = ["zerosAfter32 u32 -> u32"]
+"u64.abs_diff" = ["absDiff u64 u64 -> u64"]
+"u64.count_ones" = ["oneCount u64 -> u32"]
+"u64.leading_zeros" = ["zerosBefore64 u64 -> u32"]
+"u64.trailing_zeros" = ["zerosAfter64 u64 -> u32"]
+"u128.abs_diff" = ["absDiff u128 u128 -> u128"]
+"u128.count_ones" = ["oneCount u128 -> u32"]
+"u128.leading_zeros" = ["zerosBefore128 u128 -> u32"]
+"u128.trailing_zeros" = ["zerosAfter128 u128 -> u32"]
+"usize.abs_diff" = ["absDiff usize usize -> usize"]
+"usize.count_ones" = ["oneCount usize -> u32"]
+"usize.leading_zeros" = ["zerosBefore64 usize -> u32"]
+"usize.trailing_zeros" = ["zerosAfter64 usize -> u32"]
+"char.is_whitespace" = ["space char -> bool"]
+"option.is_some" = ["Option.isSome item? -> bool"]
+"option.is_none" = ["Option.isNone item? -> bool"]
+"option.and" = ["andHeld item? other? -> other?"]
+"option.xor" = ["oneHeld item? item? -> item?"]
+"option.zip" = ["bothHeld item? other? -> (item,other)?"]
+"option.transpose" = ["turnedOut result? -> item?~other"]
+"option.or" = ["Option.or item? item? -> item?"]
+"option.ok_or" = ["orBad item? other -> result"]
+"option.ok_or_else" = ["orBadElse item? >other -> result"]
+"result.map" = ["mappedGood result item>third -> third~other"]
+"result.map_err" = ["mappedBad result other>third -> item~third"]
+"result.and_then" = ["chainedGood result item>third~other -> third~other"]
+"result.or_else" = ["chainedBad result other>item~third -> item~third"]
+"result.unwrap_or_else" = ["goodElse result other>item -> item"]
+"result.map_or" = ["goodMappedOr result third item>third -> third"]
+"result.map_or_else" = ["goodMappedElse result other>third item>third -> third"]
+"result.is_ok_and" = ["anyGood result item>bool -> bool"]
+"result.is_err_and" = ["anyBad result other>bool -> bool"]
+"result.and" = ["andGood result third~other -> third~other"]
+"result.or" = ["orGood result item~third -> item~third"]
+"result.transpose" = ["turnedIn item?~other -> result?"]
+"result.as_ref" = ["same result -> result"]
+"result.as_deref" = ["same result -> result"]
+"result.copied" = ["same result -> result"]
+"result.cloned" = ["same result -> result"]
+"result.is_ok" = ["isGood result -> bool"]
+"result.is_err" = ["isBad result -> bool"]
+"result.ok" = ["good result -> item?"]
+"result.err" = ["bad result -> other?"]
+"result.unwrap_err" = ["bad result <- other"]
+"result.unwrap_or" = ["goodOr result item -> item"]
+"option.unwrap_or" = ["Option.getD item? item -> item"]
+"list.windows" = ["pieces list usize <- lists"]
+"list.chunks" = ["chunks list usize <- lists"]
+"list.chunks_exact" = ["wholeChunks list usize <- lists"]
+"list.binary_search_by" = ["searched list item>order -> place"]
+"list.next_back" = ["List.getLast? list -> item?"]
+"min" = ["lesser amount amount -> amount"]
+"cmp::min" = ["lesser amount amount -> amount"]
+"std::cmp::min" = ["lesser amount amount -> amount"]
+"core::cmp::min" = ["lesser amount amount -> amount"]
+"max" = ["greater amount amount -> amount"]
+"cmp::max" = ["greater amount amount -> amount"]
+"std::cmp::max" = ["greater amount amount -> amount"]
+"core::cmp::max" = ["greater amount amount -> amount"]
+"list.partition" = ["divided list item>bool -> (list,list)"]
+"list.unzip" = ["List.unzip both -> (list,others)"]
+"list.step_by" = ["everyNth list usize <- list"]
+"list.max" = ["highest numbers -> amount?", "highestUp list -> item?"]
+"list.min" = ["lowest numbers -> amount?", "lowestUp list -> item?"]
+"list.first" = ["List.head? list -> item?"]
+"list.last" = ["List.getLast? list -> item?"]
+"text.lines" = ["lines text -> texts"]
+"text.split" = ["splitAt text text -> texts", "splitAtChar text char -> texts", "splitWhere text char>bool -> texts"]
+"text.split_once" = ["splitOnce text text -> (text,text)?", "splitOnceAt text char -> (text,text)?", "splitOnceWhere text char>bool -> (text,text)?"]
+"text.rsplit_once" = ["splitLast text text -> (text,text)?", "splitLastAt text char -> (text,text)?", "splitLastWhere text char>bool -> (text,text)?"]
+"text.split_whitespace" = ["fields text -> texts"]
+"text.char_indices" = ["placed text -> placed"]
+"text.trim_start_matches" = ["dropStarts text text -> text", "dropStartChars text char -> text", "dropStartsWhere text char>bool -> text"]
+"text.trim_end_matches" = ["dropEnds text text -> text", "dropEndChars text char -> text", "dropEndsWhere text char>bool -> text"]
+"text.trim_matches" = ["dropAround text char -> text", "dropAroundWhere text char>bool -> text"]
+"text.replace" = ["replaced text text text -> text", "replacedChar text char text -> text", "replacedWhere text char>bool text -> text"]
+"text.into" = ["same text -> text"]
+"list.join" = ["joined texts text -> text"]
+"list.concat" = ["flat texts -> text", "flat lists -> list"]
+"list.as_str" = ["same chars -> text"]
+"list.peekable" = ["same list -> list"]
+"list.peek" = ["List.head? list -> item?"]
+"text.as_ref" = ["same text -> text"]
+"list.as_ref" = ["same list -> list"]
+"list.into" = ["same list -> list"]
+"list.as_slice" = ["same list -> list"]
+"BTreeSet::new" = ["empty -> set"]
+"BTreeSet::from" = ["setOf list -> set"]
+"HashSet::new" = ["empty -> hashset"]
+"HashSet::from" = ["setOf list -> hashset"]
+"BTreeMap::new" = ["empty -> map"]
+"BTreeMap::from" = ["mapOf both -> map"]
+"HashMap::new" = ["empty -> hashmap"]
+"HashMap::from" = ["mapOf both -> hashmap"]
+"set.contains" = ["List.contains set item -> bool"]
+"set.is_empty" = ["List.isEmpty set -> bool"]
+"set.first" = ["List.head? set -> item?"]
+"set.last" = ["List.getLast? set -> item?"]
+"set.union" = ["united set set -> list"]
+"set.intersection" = ["inBoth set set -> list"]
+"set.difference" = ["onlyFirst set set -> list"]
+"set.is_subset" = ["subset set set -> bool"]
+"set.is_superset" = ["superset set set -> bool"]
+"set.is_disjoint" = ["disjoint set set -> bool"]
+"map.contains_key" = ["hasKey map item -> bool"]
+"map.is_empty" = ["List.isEmpty map -> bool"]
+"map.get" = ["lookup map item -> other?"]
+"map.keys" = ["heldKeys map -> list"]
+"map.into_keys" = ["heldKeys map -> list"]
+"map.values" = ["heldValues map -> others"]
+"map.into_values" = ["heldValues map -> others"]
+"Box::new" = ["same item -> item"]
+"Rc::new" = ["same item -> item"]
+"Arc::new" = ["same item -> item"]
+"Rc::clone" = ["same item -> item"]
+"Arc::clone" = ["same item -> item"]
+"Cow::Borrowed" = ["same item -> item"]
+"Cow::Owned" = ["same item -> item"]
+"bool.then_some" = ["thenHeld bool item -> item?"]
+"bool.then" = ["thenRun bool >item -> item?"]
+"integer.to_string" = ["decimal number -> text"]
+"char.to_string" = ["List.singleton char -> text"]
+"option.flatten" = ["Option.join item?? -> item?", "orEmpty list? -> list"]
+"option.unwrap_or_default" = ["orEmpty text? -> text", "orEmpty list? -> list", "orFalse bool? -> bool", "orZero amount? -> amount"]
+"text.repeat" = ["repeatedText text usize <- text"]
+"list.repeat" = ["repeated list usize -> list"]
+"text.split_at" = ["cutAt text usize <- (text,text)"]
+"list.split_at" = ["splitList list usize <- (list,list)"]
+"list.split_first" = ["firstAndRest list -> (item,list)?"]
+"list.split_last" = ["lastAndRest list -> (item,list)?"]
+"text.rsplit" = ["splitBackAt text char -> texts", "splitBack text text -> texts", "splitBackWhere text char>bool -> texts"]
+"option.as_ref" = ["same item? -> item?"]
+"option.as_deref" = ["same item? -> item?"]
+"option.map" = ["mapped item? item>other -> other?"]
+"option.and_then" = ["chained item? item>other? -> other?"]
+"option.filter" = ["passed item? item>bool -> item?"]
+"option.is_some_and" = ["anyHeld item? item>bool -> bool"]
+"option.is_none_or" = ["eachHeld item? item>bool -> bool"]
+"option.map_or" = ["mappedOr item? other item>other -> other"]
+"option.map_or_else" = ["mappedElse item? >other item>other -> other"]
+"option.unwrap_or_else" = ["heldElse item? >item -> item"]
+"option.or_else" = ["orElse item? >item? -> item?"]
+"list.collect" = ["same list -> list"]
+"list.map" = ["each list item>other -> others"]
+"list.filter" = ["those list item>bool -> list"]
+"list.filter_map" = ["eachHeldOf list item>other? -> others"]
+"list.flat_map" = ["eachOf list item>others -> others"]
+"list.find" = ["firstOf list item>bool -> item?"]
+"list.find_map" = ["firstHeld list item>other? -> other?"]
+"list.position" = ["placeWhere list item>bool -> usize?"]
+"list.any" = ["anyOf list item>bool -> bool"]
+"list.all" = ["allOf list item>bool -> bool"]
+"list.fold" = ["fold list other other,item>other -> other"]
+"list.count" = ["count list -> usize"]
+"list.rev" = ["List.reverse list -> list"]
+"list.enumerate" = ["numbered list -> numbered"]
+"list.zip" = ["List.zip list others -> both"]
+"list.chain" = ["List.append list list -> list", "withHeld list item? -> list"]
+"list.flatten" = ["flat lists -> list", "heldOnly options -> list"]
+"list.skip" = ["skip list usize -> list"]
+"list.take" = ["take list usize -> list"]
+"list.next" = ["List.head? list -> item?"]
+"list.nth" = ["item list usize -> item?"]
+"list.get" = ["item list usize -> item?"]
+"list.get_unchecked" = ["item list usize <- item"]
+"char.is_ascii_digit" = ["digit code -> bool"]
+"u8.is_ascii_digit" = ["digit u8 -> bool"]
+"char.is_ascii_alphabetic" = ["letter code -> bool"]
+"u8.is_ascii_alphabetic" = ["letter u8 -> bool"]
+"char.is_ascii_alphanumeric" = ["letterOrDigit code -> bool"]
+"u8.is_ascii_alphanumeric" = ["letterOrDigit u8 -> bool"]
+"char.is_ascii_uppercase" = ["upper code -> bool"]
+"u8.is_ascii_uppercase" = ["upper u8 -> bool"]
+"char.is_ascii_lowercase" = ["lower code -> bool"]
+"u8.is_ascii_lowercase" = ["lower u8 -> bool"]
+"char.is_ascii_hexdigit" = ["hexDigit code -> bool"]
+"u8.is_ascii_hexdigit" = ["hexDigit u8 -> bool"]
+"char.is_ascii_whitespace" = ["asciiSpace code -> bool"]
+"u8.is_ascii_whitespace" = ["asciiSpace u8 -> bool"]
+"iter::once" = ["List.singleton item -> list"]
+"iter::empty" = ["empty -> list"]
+"convert::identity" = ["same item -> item"]
+"VecDeque::new" = ["empty -> list"]
+"VecDeque::with_capacity" = ["emptyFor usize -> list"]
+"VecDeque::from" = ["same list -> list"]
+"char::from_digit" = ["digitOf u32 u32 <- char?"]
+"char::from_u32" = ["charOf u32 -> char?"]
+"char::from" = ["charAt u8 -> char", "same char -> char"]
+"char.to_digit" = ["digitIn code u32 <- u32?"]
+"char.is_digit" = ["isDigitIn code u32 <- bool"]
+"char.eq_ignore_ascii_case" = ["sameLetter char char -> bool"]
+"u8.eq_ignore_ascii_case" = ["sameByte u8 u8 -> bool"]
+"text.eq_ignore_ascii_case" = ["sameLetters text text -> bool"]
+"text.is_char_boundary" = ["isBoundary text usize -> bool"]
+"text.split_terminator" = ["splitEnded text text -> texts", "splitEndedAt text char -> texts"]
+"text.split_ascii_whitespace" = ["asciiFields text -> texts"]
+"list.max_by_key" = ["highestBy list item>number -> item?", "highestUpBy list item>other -> item?"]
+"list.min_by_key" = ["lowestBy list item>number -> item?", "lowestUpBy list item>other -> item?"]
+"list.max_by" = ["highestWith list item,item>order -> item?"]
+"list.min_by" = ["lowestWith list item,item>order -> item?"]
+"list.rposition" = ["lastPlaceOf list item>bool -> usize?"]
+"list.take_while" = ["takeWhile list item>bool -> list"]
+"list.skip_while" = ["skipWhile list item>bool -> list"]
+"list.map_while" = ["mapWhile list item>other? -> others"]
+"list.split" = ["partsWhere list item>bool -> lists"]
+"list.eq" = ["sameList list list -> bool"]
+"list.ne" = ["otherList list list -> bool"]
+"list.is_sorted" = ["isSorted numbers -> bool"]
+"list.is_sorted_by_key" = ["isSortedBy list item>number -> bool"]
+"list.rchunks" = ["backChunks list usize <- lists"]
+"list.chunk_by" = ["runsOf list item,item>bool -> lists"]
+"list.partition_point" = ["partitionPoint list item>bool -> usize"]
+"list.binary_search" = ["searchedFor numbers number -> place"]
+"list.reduce" = ["reduced list item,item>item -> item?"]
+"list.front" = ["List.head? list -> item?"]
+"list.back" = ["List.getLast? list -> item?"]
+"map.first_key_value" = ["List.head? map -> (item,other)?"]
+"map.last_key_value" = ["List.getLast? map -> (item,other)?"]
+"integer.is_power_of_two" = ["isPowerOfTwo item -> bool"]
+"integer.next_power_of_two" = ["nextPower@high item <- item"]
+"integer.checked_next_power_of_two" = ["nextPower@high item -> item?"]
+"integer.div_ceil" = ["divCeil item item <- item"]
+"integer.next_multiple_of" = ["nextMultiple@high item item <- item"]
+"integer.is_multiple_of" = ["isMultiple item item -> bool"]
+"integer.rotate_left" = ["rotated@low@bits item u32 -> item"]
+"integer.rotate_right" = ["rotatedRight@low@bits item u32 -> item"]
+"integer.swap_bytes" = ["swappedBytes@low@bits item -> item"]
+"integer.reverse_bits" = ["reversedBits@low@bits item -> item"]
+"integer.count_ones" = ["onesIn@bits item -> u32"]
+"integer.count_zeros" = ["zerosIn@bits item -> u32"]
+"integer.leading_zeros" = ["zerosFirst@bits item -> u32"]
+"integer.trailing_zeros" = ["zerosLast@bits item -> u32"]
+"integer.leading_ones" = ["onesFirst@bits item -> u32"]
+"integer.trailing_ones" = ["onesLast@bits item -> u32"]
+"integer.isqrt" = ["squareRoot item <- item"]
+"integer.ilog2" = ["logTwo item <- u32"]
+"integer.ilog10" = ["logTen item <- u32"]
+"integer.checked_ilog2" = ["logTwo item -> u32?"]
+"integer.checked_ilog10" = ["logTen item -> u32?"]
+"integer.overflowing_add" = ["addedOver@low@high@bits item item -> (item,bool)"]
+"integer.overflowing_sub" = ["takenOver@low@high@bits item item -> (item,bool)"]
+"integer.overflowing_mul" = ["timesOver@low@high@bits item item -> (item,bool)"]
+"integer.saturating_mul" = ["timesKept@low@high item item -> item"]
+"integer.saturating_pow" = ["powerKept@low@high item u32 -> item"]
+"integer.checked_pow" = ["powerHeld@low@high item u32 -> item?"]
+"integer.wrapping_pow" = ["powerTurned@low@bits item u32 -> item"]
+"integer.wrapping_shl" = ["shiftedLeft@low@bits item u32 -> item"]
+"integer.wrapping_shr" = ["shiftedRight@bits item u32 -> item"]
+"integer.checked_shl" = ["shiftedLeftHeld@low@bits item u32 -> item?"]
+"integer.checked_shr" = ["shiftedRightHeld@bits item u32 -> item?"]
+"integer.checked_div" = ["dividedHeld@low item item -> item?"]
+"integer.checked_rem" = ["leftHeld@low item item -> item?"]
+"integer.wrapping_div" = ["dividedTurned@low item item <- item"]
+"integer.wrapping_rem" = ["leftTurned item item <- item"]
+"integer.div_euclid" = ["euclid@low item item <- item"]
+"integer.rem_euclid" = ["euclidLeft@low item item <- item"]
+"integer.checked_div_euclid" = ["euclid@low item item -> item?"]
+"integer.checked_rem_euclid" = ["euclidLeft@low item item -> item?"]
+"integer.signum" = ["Int.sign item -> item"]
+"integer.is_negative" = ["isNegative item -> bool"]
+"integer.is_positive" = ["isPositive item -> bool"]
+"integer.abs" = ["sizeHeld@high item <- item"]
+"integer.checked_abs" = ["sizeHeld@high item -> item?"]
+"integer.wrapping_abs" = ["sizeTurned@low@bits item -> item"]
+"integer.saturating_abs" = ["sizeKept@high item -> item"]
+"integer.unsigned_abs" = ["sizeOf item -> unsigned"]
+"integer.abs_diff" = ["absDiff item item -> unsigned"]
+"integer.checked_neg" = ["minusHeld@low@high item -> item?"]
+"integer.wrapping_neg" = ["minusTurned@low@bits item -> item"]
+"integer.saturating_neg" = ["minusKept@high item -> item"]
+"integer.checked_add_signed" = ["addedHeld@low@high item signed -> item?"]
+"integer.saturating_add_signed" = ["addedKept@low@high item signed -> item"]
+"integer.wrapping_add_signed" = ["addedTurned@low@bits item signed -> item"]
+"integer.checked_add_unsigned" = ["addedHeld@low@high item unsigned -> item?"]
+"integer.checked_sub_unsigned" = ["takenHeld@low@high item unsigned -> item?"]
+"integer.cast_signed" = ["signedOf@bits item -> signed"]
+"integer.cast_unsigned" = ["unsignedOf@bits item -> unsigned"]
+"integer.clamp" = ["clamped item item item <- item"]
+"integer.midpoint" = ["middle item item -> item"]
+"integer.ilog" = ["logIn item item <- u32"]
+"integer.checked_ilog" = ["logIn item item -> u32?"]
+[changing]
+"text.write_fmt" = ["List.append text text -> text", "wrote text text -> wrote"]
+"text.write_str" = ["List.append text text -> text", "wrote text text -> wrote"]
+"text.write_char" = ["pushed text char -> text", "wrote text char -> wrote"]
+"list.retain" = ["those list item>bool -> list"]
+"list.sort_by_key" = ["sortedBy list item>number -> list | sortedUpBy list item>other -> list"]
+"list.sort_by_cached_key" = ["sortedBy list item>number -> list | sortedUpBy list item>other -> list"]
+"option.get_or_insert" = ["filledOr item? item -> item?", "Option.getD item? item -> item"]
+"list.pop" = ["List.dropLast list -> list", "List.getLast? list -> item?"]
+"text.pop" = ["List.dropLast text -> text", "List.getLast? text -> char?"]
+"list.next_back" = ["List.dropLast list -> list", "List.getLast? list -> item?"]
+"list.next" = ["List.tail list -> list", "List.head? list -> item?"]
+"list.clear" = ["nothing list -> list"]
+"text.clear" = ["nothing text -> text"]
+"list.reserve" = ["roomFor list usize -> list"]
+"list.reserve_exact" = ["roomFor list usize -> list"]
+"text.reserve" = ["roomFor text usize -> text"]
+"text.reserve_exact" = ["roomFor text usize -> text"]
+"list.shrink_to_fit" = ["same list -> list"]
+"text.shrink_to_fit" = ["same text -> text"]
+"list.resize" = ["resized list usize item -> list"]
+"list.drain" = ["withoutPart list usize usize <- list", "cut list usize usize <- list"]
+"text.drain" = ["withoutLetters text usize usize <- text", "cutText text usize usize <- chars"]
+"list.reverse" = ["List.reverse list -> list"]
+"list.truncate" = ["take list usize -> list"]
+"list.extend" = ["List.append list list -> list | withHeld list item? -> list"]
+"text.extend" = ["List.append text chars -> text | withTexts text texts -> text"]
+"list.append" = ["List.append list list -> list"]
+"list.extend_from_slice" = ["List.append list list -> list"]
+"list.remove" = ["without list usize -> list", "item list usize <- item"]
+"list.insert" = ["inserted list usize item <- list"]
+"list.swap" = ["swapped list usize usize <- list"]
+"list.fill" = ["filledWith list item -> list"]
+"list.copy_from_slice" = ["sameLength list list <- list"]
+"list.clone_from_slice" = ["sameLength list list <- list"]
+"list.sort" = ["sorted numbers -> numbers | sortedUp list -> list"]
+"list.sort_unstable" = ["sorted numbers -> numbers | sortedUp list -> list"]
+"list.dedup" = ["withoutRepeats list -> list"]
+"set.insert" = ["withItem set item -> set", "lacksItem set item -> bool"]
+"set.remove" = ["withoutItem set item -> set", "List.contains set item -> bool"]
+"set.clear" = ["nothing set -> set"]
+"set.pop_first" = ["List.tail set -> set", "List.head? set -> item?"]
+"set.pop_last" = ["List.dropLast set -> set", "List.getLast? set -> item?"]
+"set.extend" = ["withItems set list -> set | united set set -> set"]
+"map.insert" = ["withEntry map item other -> map", "lookupFor map item other -> other?"]
+"map.extend" = ["withEntries map both -> map | withEntries map map -> map"]
+"map.remove" = ["withoutEntry map item -> map", "lookup map item -> other?"]
+"map.clear" = ["nothing map -> map"]
+"option.take" = ["nothingHeld item? -> item?", "same item? -> item?"]
+"list.sort_by" = ["sortedWith list item,item>order <- list"]
+"list.split_off" = ["take list usize -> list", "restFrom list usize <- list"]
+"list.rotate_left" = ["turnedLeft list usize <- list"]
+"list.rotate_right" = ["turnedRight list usize <- list"]
+"list.swap_remove" = ["withoutSwapped list usize -> list", "item list usize <- item"]
+"list.dedup_by_key" = ["withoutRepeatsBy list item>other -> list"]
+"list.push_back" = ["withLast list item -> list"]
+"list.push_front" = ["withFirst list item -> list"]
+"list.pop_front" = ["List.tail list -> list", "List.head? list -> item?"]
+"list.pop_back" = ["List.dropLast list -> list", "List.getLast? list -> item?"]
+"option.replace" = ["heldInstead item? item -> item?", "heldBefore item? item -> item?"]
+"option.insert" = ["heldInstead item? item -> item?", "given item? item -> item"]
+"text.insert" = ["withLetter text usize char <- text"]
+"text.insert_str" = ["withText text usize text <- text"]
+"text.truncate" = ["cutTo text usize <- text"]
+"text.remove" = ["withoutLetter text usize <- text", "letterAt text usize <- char"]
+"text.retain" = ["those text char>bool -> text"]
+
+[macros]
+"format!" = "format_"
+"format_args!" = "format_args_"
+"vec!" = "    "
+"write!" = "write_"
+"writeln!" = "writeln_"
+"matches!" = "match"
+"assert!" = "assert_"
+"assert_eq!" = "assert_eq_"
+"assert_ne!" = "assert_ne_"
+"debug_assert!" = "debug_assert_"
+"debug_assert_eq!" = "debug_assert_eq_"
+"debug_assert_ne!" = "debug_assert_ne_"
+
+[expands.parse_macro_input]
+crates = ["syn"]
+rules = """macro_rules! parse_macro_input {
+    ($tokenstream:ident as $ty:ty) => { match syn::parse::<$ty>($tokenstream) { Ok(data) => data, Err(err) => return proc_macro::TokenStream::from(err.to_compile_error()) } };
+    ($tokenstream:ident with $parser:path) => { match syn::parse::Parser::parse($parser, $tokenstream) { Ok(data) => data, Err(err) => return proc_macro::TokenStream::from(err.to_compile_error()) } };
+    ($tokenstream:ident) => { match syn::parse($tokenstream) { Ok(data) => data, Err(err) => return proc_macro::TokenStream::from(err.to_compile_error()) } };
+}"""
+
+[expands.ready]
+crates = ["std", "core", "futures", "futures_core", "futures_util", "futures_lite"]
+rules = """macro_rules! ready {
+    ($e:expr $(,)?) => { match $e { std::task::Poll::Ready(t) => t, std::task::Poll::Pending => return std::task::Poll::Pending } };
+}"""
+
+[expands.pin]
+crates = ["std", "core", "futures", "futures_util", "futures_lite", "tokio", "pin_utils"]
+rules = """macro_rules! pin {
+    ($x:ident) => { let mut $x = $x; };
+    ($x:ident $(,)?) => { let mut $x = $x; };
+    ($($x:ident),+ $(,)?) => { $( let mut $x = $x; )+ };
+    ($(let $x:ident = $e:expr;)+) => { $( let mut $x = $e; )+ };
+    ($e:expr $(,)?) => { (&mut $e) };
+}"""
+
+[stands]
+"AsRef<str>" = "text"
+"Into<String>" = "text"
+"AsRef<[u8]>" = "bytes"
+"Into<Vec<u8>>" = "bytes"
+"FromIterator<char>" = "text"
+"iter::FromIterator<char>" = "text"
+"std::iter::FromIterator<char>" = "text"
+"core::iter::FromIterator<char>" = "text"
+
+[lazy]
+later = ["map", "filter", "filter_map", "flat_map", "enumerate", "chain", "rev", "flatten"]
+whole = ["collect", "count", "fold", "sum", "product", "max", "min", "last", "max_by", "max_by_key", "min_by", "min_by_key", "reduce", "partition", "unzip"]
+drains = ["extend"]
+moving = ["next", "nth", "any", "all", "find", "find_map", "position", "rposition"]
+
+[refused]
+"code that runs at the same time or later" = ["async", "async_block", "await", "await_expression", "gen", "gen_block", "yield", "yield_expression"]
+"memory outside the rules of the language" = ["pointer_type", "raw", "union", "union_item", "unsafe", "unsafe_block"]
+"code of another language" = ["extern", "extern_modifier", "foreign_mod_item", "variadic_parameter"]
+"macros, which formal cannot expand" = ["block", "expr", "expr_2021", "fragment_specifier", "ident", "item", "lifetime", "literal", "macro_definition", "macro_rule", "macro_rules!", "meta", "metavariable", "pat", "pat_param", "path", "stmt", "token_binding_pattern", "token_repetition", "token_repetition_pattern", "token_tree", "token_tree_pattern", "tt", "ty", "vis"]
+"a value whose type is only known when the program runs" = ["abstract_type", "dyn", "dynamic_type"]

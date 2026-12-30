@@ -51,9 +51,11 @@ partial def infer (st : Name) (r : IO.Ref Sorts) (order : IO.Ref (Array String))
     discard <| infer st r order numerals d
     withLocalDecl n bi d fun x => do discard <| infer st r order numerals (b.instantiate1 x)
     return none
-  | .letE _ _ v b _ =>
-    discard <| infer st r order numerals v
-    infer st r order numerals (b.instantiate1 v)
+  | .letE n d v b _ =>
+    let held ← infer st r order numerals v
+    withLetDecl n d v fun x => do
+      unify (some s!"x{x.fvarId!.name}") held
+      infer st r order numerals (b.instantiate1 x)
   | .app .. =>
     let f := e.getAppFn
     let args := e.getAppArgs

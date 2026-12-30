@@ -1,0 +1,289 @@
+# Every way that each function can end, over all orders of its tasks. A person works each set out
+# from the code.
+
+[[case]]
+file = "threads.rs"
+function = "lost_update"
+answers = [1, 2]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "one_step_each"
+answers = [3]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "two_locks_in_two_orders"
+answers = [3, 4]
+panics = false
+deadlocks = true
+
+[[case]]
+file = "threads.rs"
+function = "one_relaxed_counter"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_load_and_a_store"
+answers = [1, 5, 6]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "two_senders"
+answers = [3310, 3320]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_sender_that_stays"
+answers = []
+panics = false
+deadlocks = true
+
+[[case]]
+file = "threads.rs"
+function = "a_value_from_each"
+answers = [6]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_test_before_the_lock"
+answers = [3]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_guard_in_a_loop"
+answers = [3, 5, 7, 9, 15]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "compare_and_exchange"
+answers = [10, 13]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_flag_before_its_data"
+answers = [0, 1, 7]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_guard_during_a_join"
+answers = [1]
+panics = false
+deadlocks = true
+
+[[case]]
+file = "threads.rs"
+function = "a_value_from_a_scope"
+answers = [408, 707]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_receiver_that_is_gone"
+answers = [1]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "joined_at_once"
+answers = [1]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "async.rs"
+function = "three_senders"
+answers = [3]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "async.rs"
+function = "lost_update"
+answers = [1, 2]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_loop_that_leaves_a_receiver"
+answers = [1]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_receiver_that_a_loop_uses_up"
+answers = [7]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_free_thread_in_a_scope"
+answers = [10, 11]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_with_a_told_type"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_channel_with_a_told_type"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_shift_by_another_type"
+answers = [800]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_on_three_lines"
+answers = [1]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_with_a_named_message"
+answers = [1]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_made_from_a_lock"
+answers = [0, 2]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_made_from_a_message"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_lock_made_from_a_join"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_panic_before_a_wait"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_name_in_the_end_of_a_range"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_channel_made_again"
+answers = [1]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "an_exchange_that_the_code_unwraps"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_message_without_a_value"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_join_without_a_value"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "an_atomic_with_a_computed_argument"
+answers = [0]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "an_exchange_whose_new_value_panics"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_loop_that_counts_below_zero"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_map_that_counts_too_far"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_scope_in_a_scope"
+answers = [10, 11]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_task_that_drops_in_the_order_of_use"
+answers = [1]
+panics = true
+deadlocks = false

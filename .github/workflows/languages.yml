@@ -1,0 +1,58 @@
+name: Language releases
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: language-releases
+
+jobs:
+  releases:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      TITLE: "Languages with a release that formal does not know"
+    steps:
+      - uses: actions/checkout@v7
+      - id: releases
+        run: |
+          code=0
+          scripts/language-releases.py > report.md || code=$?
+          cat report.md
+          [ "$code" -le 1 ] || exit "$code"
+          echo "behind=$code" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        if: steps.releases.outputs.behind == '1'
+        with:
+          workspaces: rust
+      - name: Sort the words of the newest grammars
+        if: steps.releases.outputs.behind == '1'
+        working-directory: rust
+        run: |
+          sed -n 's/^name = "\(tree-sitter-.*\)"$/\1/p' Cargo.lock | sort -u | xargs cargo update
+          cargo test -p formal-code --lib --no-run
+          if ! cargo test -p formal-code --lib model::language > words.txt 2>&1; then
+            { echo; echo "With the newest grammars, these words and constructs have no place yet:"; echo
+              echo '```'; grep -E ': sort |^error|panicked' words.txt || tail -n 20 words.txt; echo '```'; } >> ../report.md
+          fi
+      - name: Open, update or close the issue
+        env:
+          BEHIND: ${{ steps.releases.outputs.behind }}
+        run: |
+          number=$(gh issue list --state open --author app/github-actions --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ "$BEHIND" = 1 ]; then
+            { echo; echo "Read what each release adds, sort it in \`rust/formal-code/languages/\`, and then raise \`checked\`."; } >> report.md
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --body-file report.md
+            else
+              gh issue create --title "$TITLE" --body-file report.md
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --comment "formal knows the newest release of each language again."
+          fi
