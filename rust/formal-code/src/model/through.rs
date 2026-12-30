@@ -188,13 +188,13 @@ impl<'t> Translator<'_, 't> {
             return self.call_named(receiver, &["entry"]).is_some();
         }
         match self.syntax.form(node) {
-            Some(form) if form.kind == "unwrap" => form
-                .part("value")
-                .is_some_and(|value| self.call_named(value, &POINTING).is_some()),
+            Some(form) if form.kind == "unwrap" => form.part("value").is_some_and(|value| {
+                self.is_given_place(value) || self.call_named(value, &POINTING).is_some()
+            }),
             Some(form) if form.kind == "attempt" => form.part("value").is_some_and(|value| {
                 let reasoned = self.call_named(value, &REASONS);
                 let option = reasoned.map_or(value, |(_, option)| option);
-                self.call_named(option, &POINTING).is_some()
+                self.is_given_place(option) || self.call_named(option, &POINTING).is_some()
             }),
             Some(form) if matches!(form.kind, "get" | "part" | "item") => {
                 form.part("value").is_some_and(|value| self.points(value))
@@ -280,6 +280,9 @@ impl<'t> Translator<'_, 't> {
             let place = self.place(inner)?;
             self.changeable(node, place.name)?;
             return Ok(self.held_place(place));
+        }
+        if let Some(found) = self.given_place(node)? {
+            return Ok(Some(found));
         }
         let Some((name, receiver)) = self.call_named(node, &POINTING) else {
             return Ok(None);
@@ -426,6 +429,7 @@ impl<'t> Translator<'_, 't> {
             Step::Item { held, .. }
             | Step::Entry { held, .. }
             | Step::Slice { held, .. }
+            | Step::Given { held, .. }
             | Step::Held(held),
         ) = place.path.last_mut()
         {
@@ -603,6 +607,10 @@ impl<'t> Translator<'_, 't> {
                 return Ok(self.named(&place.value));
             }
             return self.referred(node, place);
+        }
+        if let Some((value, place)) = self.given_place(plain)? {
+            self.refer(node, place)?;
+            return Ok(value);
         }
         if self.call_named(plain, &POINTING).is_some()
             && let Some((option, place)) = self.option_place(plain)?

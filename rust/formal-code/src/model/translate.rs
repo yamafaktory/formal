@@ -18,6 +18,10 @@ use super::{
         Call,
         Foreign,
     },
+    given::{
+        Given,
+        Puts,
+    },
     holes::Hole,
     labels::Slot,
     lean::{
@@ -31,6 +35,7 @@ use super::{
     modules::Module,
     outside::Reach,
     passed::Kept,
+    places::Place,
     syntax::{
         Form,
         Syntax,
@@ -109,6 +114,13 @@ pub(super) struct Translator<'s, 't> {
     pub(super) aims: HashMap<usize, Type>,
     pub(super) unsized_ones: Vec<String>,
     pub(super) blamed: Option<(usize, Refusal)>,
+    /// The call whose answer the code around it changes.
+    pub(super) giving: Option<usize>,
+    /// The functions that put a value where a call refers to, by that call.
+    pub(super) puts: HashMap<usize, Puts>,
+    pub(super) given_now: Option<Given<'t>>,
+    /// The places that calls gave when the code read their answers, by those calls.
+    pub(super) kept: HashMap<usize, Place<'t>>,
     pub(super) calling: Vec<usize>,
     pub(super) keeps: bool,
     pub(super) listed: Vec<usize>,
@@ -225,6 +237,10 @@ impl<'s, 't> Translator<'s, 't> {
             aims: HashMap::new(),
             unsized_ones: Vec::new(),
             blamed: None,
+            giving: None,
+            puts: HashMap::new(),
+            given_now: None,
+            kept: HashMap::new(),
             calling: Vec::new(),
             keeps: false,
             listed: Vec::new(),

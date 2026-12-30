@@ -46,6 +46,13 @@ pub(super) enum Step {
         at: usize,
         count: usize,
     },
+    /// The place that a function of the code gives. The text `puts` is a call that puts a value
+    /// there, up to that value, and `after` ends the call and takes the changed value from it.
+    Given {
+        puts: String,
+        after: String,
+        held: String,
+    },
     /// The field `field` of the outside value `from`, which the model read as `held`.
     Apart {
         from: String,
@@ -116,6 +123,9 @@ pub(super) fn changed(root: &str, path: &[Step], value: &str) -> String {
             let parts = replaced(&held, *at, *count, rest, value);
             format!("({owner}{case} {})", parts.join(" "))
         }
+        Some((Step::Given { puts, after, held }, rest)) => {
+            format!("{puts}{}{after}", changed(held, rest, value))
+        }
         Some((Step::Held(held), rest)) => format!("(some {})", changed(held, rest, value)),
         _ => value.to_string(),
     };
@@ -155,6 +165,9 @@ impl<'t> Translator<'_, 't> {
         }
         if form.kind == "slice" && self.checked() {
             return self.slice_place(node, form);
+        }
+        if let Some((value, place)) = self.given_place(node)? {
+            return Ok(Place { value, ..place });
         }
         if let Some(place) = self.reference_place(node)? {
             return Ok(place);
@@ -278,7 +291,10 @@ impl<'t> Translator<'_, 't> {
                     held.clone_from(&at_now);
                 }
                 Step::Part { at, count } => at_now = projection(&at_now, *at, *count),
-                Step::Entry { .. } | Step::Case { .. } | Step::Apart { .. } => {
+                Step::Entry { .. }
+                | Step::Case { .. }
+                | Step::Given { .. }
+                | Step::Apart { .. } => {
                     return Err(self.unknown(node));
                 }
             }

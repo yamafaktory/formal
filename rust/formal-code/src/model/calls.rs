@@ -313,7 +313,7 @@ impl<'t> Translator<'_, 't> {
             self.awaited.push(node.id());
         }
         if self.lends_answer(function) && !self.is_placed(node) {
-            return Err(self.unknown(node));
+            self.putting(node, function, instance.as_ref())?;
         }
         let lean = self.lean_name(name, function, instance.as_ref());
         self.settled_home(function, &format!("{lean} "))?;
@@ -410,8 +410,12 @@ impl<'t> Translator<'_, 't> {
             self.same(node, &value.ty, ty)?;
             texts.push(value.text);
         }
+        let puts = self.puts_with(node, done, &mut texts)?;
         let action = format!("{} ({})", defined(&done.name), texts.join(", "));
         let answer = self.bind(&action, done.gives());
+        if puts.is_some() {
+            self.given_now = puts;
+        }
         let answer = self.give_back(node, done, arguments, &answer)?;
         self.owns(node, &answer.ty);
         Ok(answer)

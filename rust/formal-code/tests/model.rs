@@ -1023,7 +1023,6 @@ fn a_change_that_the_caller_sees_is_given_back() {
         "fn f(p: &mut P, k: &mut P) { let mut n = &mut p.x; *n = 1; n = &mut k.x; *n = 2; }",
         "fn f(p: &mut P, c: bool) { let n = if c { &mut p.x } else { &mut p.l[0] }; *n = 1; }",
         "fn f(n: &mut i64, c: bool) { let mut m = if c { n } else { n }; *m = 1; }",
-        "fn f(p: &mut P) { set(id(&mut p.x)); }\nfn id(n: &mut i64) -> &mut i64 { n }",
     ]
     .into_iter()
     .filter(|source| model("a.rs", &format!("{head}{source}"), "f", None).is_ok())
@@ -2774,10 +2773,6 @@ fn a_part_that_formal_cannot_translate_gets_what_it_reads_and_changes_what_it_ca
             "v := v'1.2",
         ),
         (
-            "fn g(v: &mut Vec<u8>) -> &mut u8 { &mut v[0] }\nfn f(v: &mut Vec<u8>) -> usize { *g(v) = 3; v.len() }",
-            "v := v'1.2",
-        ),
-        (
             "fn f(v: Vec<u8>) -> Vec<u8> { let mut w = v; w.select_nth_unstable(1); let u = w; u }",
             "w := v'1.2",
         ),
@@ -3530,16 +3525,79 @@ fn an_answer_that_lends_a_place_gives_its_value_when_the_function_returns() {
 }
 
 #[test]
+fn a_write_through_the_answer_of_a_function_goes_to_the_value_that_holds_the_place() {
+    let cases = [
+        (
+            "fn f(s: &mut S) -> u8 { *s.n_mut() = 3; s.n }",
+            "(S_n_mut_puts_ (v'1, 3))",
+        ),
+        (
+            "fn f(s: &mut S) -> u8 { let r = s.n_mut(); *r = 3; s.n }",
+            "(S_n_mut_puts_ (v'1, r))",
+        ),
+        (
+            "fn f(s: &mut S) -> u8 { if let Some(r) = s.v_mut(0) { *r = 3; } s.n }",
+            "(S_v_mut_puts_ (v'4, v'5, r))",
+        ),
+        (
+            "fn f(s: &mut S) -> &mut u8 { *s.n_mut() = 3; s.n_mut() }",
+            "(S_n_mut_puts_ (v'1, 3))",
+        ),
+        (
+            "fn f(s: &mut S) -> &mut u8 { let r = s.n_mut(); *r = 3; r }",
+            "return (r, s)",
+        ),
+        (
+            "fn f(s: &mut S) -> (&mut u8, u8) { let r = s.n_mut(); *r = 3; (r, 1) }",
+            "return ((r, 1), s)",
+        ),
+        (
+            "fn f(s: &mut S) { add(s.n_mut(), 3); }\nfn add(n: &mut u8, k: u8) { *n = k; }",
+            "S_n_mut_puts_",
+        ),
+        (
+            "fn f(s: &mut S) { for x in all(s).iter_mut() { *x = 1; } }\nfn all(s: &mut S) -> &mut Vec<u8> { &mut s.v }",
+            "all_puts_",
+        ),
+        (
+            "fn f(s: &mut S, t: &mut S) { *left(s, t) = 1; }\nfn left<'a>(s: &'a mut S, t: &mut S) -> &'a mut u8 { t.n = 2; &mut s.n }",
+            "left_puts_",
+        ),
+        (
+            "fn g(v: &mut Vec<u8>) -> &mut u8 { &mut v[0] }\nfn f(v: &mut Vec<u8>) -> usize { *g(v) = 3; v.len() }",
+            "g_puts_",
+        ),
+        (
+            "fn f(s: &mut S) { set(id(&mut s.n)); }\nfn id(n: &mut u8) -> &mut u8 { n }\nfn set(n: &mut u8) { *n = 1; }",
+            "id_puts_",
+        ),
+    ];
+    for (function, held) in cases {
+        let source = format!("{HELD}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+    }
+    let refused = [
+        "fn f(s: &mut S) { *some(s) = 1; }\nfn some(s: &mut S) -> &mut u8 { hidden(s); &mut s.n }",
+        "fn f<'a>(s: &'a mut S, t: &'a mut S) { *one(s, t) = 1; }\nfn one<'a>(s: &'a mut S, t: &'a mut S) -> &'a mut u8 { if t.n > 3 { &mut s.n } else { &mut t.n } }",
+    ];
+    for function in refused {
+        let source = format!("{HELD}{function}");
+        assert!(strict(&source).is_err(), "{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(
+            model.contains("Nothing here says how"),
+            "{function}\n{model}"
+        );
+        assert!(!model.contains("_puts_ ("), "{function}\n{model}");
+    }
+}
+
+#[test]
 fn a_write_through_a_lent_answer_is_never_lost() {
     let functions = [
-        "fn f(s: &mut S) -> u8 { *s.n_mut() = 3; s.n }",
-        "fn f(s: &mut S) -> u8 { let r = s.n_mut(); *r = 3; s.n }",
-        "fn f(s: &mut S) -> u8 { if let Some(r) = s.v_mut(0) { *r = 3; } s.n }",
         "fn f(s: &mut S) -> u8 { s.v_mut(0).map(|r| *r = 3); s.n }",
-        "fn f(s: &mut S) -> &mut u8 { *s.n_mut() = 3; s.n_mut() }",
-        "fn f(s: &mut S) -> &mut u8 { let r = s.n_mut(); *r = 3; r }",
         "fn f(s: &mut S) -> &mut u8 { let r = hidden(s); *r = 3; r }",
-        "fn f(s: &mut S) -> (&mut u8, u8) { let r = s.n_mut(); *r = 3; (r, 1) }",
         "fn f(s: &mut S) -> Option<&mut u8> { s.v_mut(0).map(|r| { *r = 3; r }) }",
         "fn f(s: &mut S) -> Option<&mut u8> { s.v.iter_mut().map(|r| { *r = 3; r }).next() }",
         "fn f(s: &mut S) -> Option<&mut u8> { let g = S::v_mut; g(s, 0).map(|r| { *r = 3; r }) }",

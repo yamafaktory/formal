@@ -144,6 +144,12 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn value(&mut self, node: Node<'t>) -> Outcome<Value> {
+        if self.giving != Some(self.syntax.plain(node).id())
+            && let Some((value, place)) = self.given_place(node)?
+        {
+            self.kept.insert(self.syntax.plain(node).id(), place);
+            return Ok(value);
+        }
         let node = self.syntax.plain(node);
         if !self.reach.open {
             return self.own_value(node);

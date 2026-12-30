@@ -43,6 +43,10 @@ use super::{
         with_a_name,
         without_declarations,
     },
+    putting::{
+        named_list,
+        with_puts,
+    },
     quoted::quoted,
     waiting::{
         awaited_block,
@@ -890,6 +894,9 @@ fn expanded(
     expander: &Expander<'_>,
     found: &mut Vec<Call>,
 ) {
+    if let Some(text) = with_puts(node, source) {
+        found.push(Call::of(node.end_byte(), node.end_byte(), text));
+    }
     if let Some(text) = spelled(node, source) {
         found.push(Call::of(node.start_byte(), node.end_byte(), text));
         return;
@@ -936,6 +943,7 @@ fn expanded(
         .or_else(|| declaring(node, source))
         .or_else(|| with_a_name(node, source))
         .or_else(|| split_in_two(node, source))
+        .or_else(|| named_list(node, source))
         .or_else(|| over_places(node, source))
         .or_else(|| called_in_place(node, above, source))
         .or_else(|| called_on_first(node, source))

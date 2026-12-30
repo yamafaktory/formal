@@ -280,10 +280,16 @@ impl<'t> Translator<'_, 't> {
                 continue;
             }
             let argument = *arguments.get(*at).ok_or_else(|| self.unknown(node))?;
-            self.reads_twice(argument)?;
             self.stays_in_place(done, *at, arguments)?;
-            let place = self.place(argument)?;
+            let kept = self.kept.remove(&self.syntax.plain(argument).id());
+            let place = if let Some(place) = kept {
+                place
+            } else {
+                self.reads_twice(argument)?;
+                self.place(argument)?
+            };
             self.changeable(argument, place.name)?;
+            self.holds_given(node, order, &place);
             let ty = done.parameters[*at].clone();
             self.same(node, &place.value.ty, &ty)?;
             let root = self.variable(node, place.name)?.text;
