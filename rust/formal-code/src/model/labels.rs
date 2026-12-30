@@ -47,6 +47,46 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    /// Whether a jump inside the loop `node` ends it, to go on after it or after an outer one.
+    pub(super) fn is_left(&self, node: Node<'t>) -> bool {
+        let form = self.syntax.form(node);
+        let label = form.and_then(|form| form.part("label"));
+        let mut inner: Vec<&str> = label.map(|label| self.label(label)).into_iter().collect();
+        let own = inner.first().copied();
+        let mut children = Syntax::children(node).into_iter();
+        children.any(|child| self.jumps_out(child, own, true, &mut inner))
+    }
+
+    fn jumps_out(
+        &self,
+        node: Node<'t>,
+        label: Option<&'t str>,
+        own: bool,
+        inner: &mut Vec<&'t str>,
+    ) -> bool {
+        let form = self.syntax.form(node);
+        let kind = form.map_or("", |form| form.kind);
+        let to = form.and_then(|form| form.part("label"));
+        let to = to.map(|label| self.label(label));
+        if matches!(kind, "break" | "continue") {
+            let ends = kind == "break";
+            let left = match to {
+                Some(to) => !inner.contains(&to) || ends && Some(to) == label,
+                None => own && ends,
+            };
+            if left {
+                return true;
+            }
+        }
+        let holds = matches!(kind, "forever" | "each" | "closure" | "function");
+        let kept = inner.len();
+        inner.extend(to.filter(|_| !matches!(kind, "break" | "continue")));
+        let mut children = Syntax::children(node).into_iter();
+        let left = children.any(|child| self.jumps_out(child, label, own && !holds, inner));
+        inner.truncate(kept);
+        left
+    }
+
     pub(super) fn answers_of(&self, node: Node<'t>) -> Vec<Node<'t>> {
         let Some(form) = self.syntax.form(node) else {
             return Vec::new();

@@ -65,10 +65,7 @@ impl<'t> Translator<'_, 't> {
         self.frame.switched = switched;
         self.frame.depth -= 1;
         self.leave(body);
-        let mut ends = condition.is_some();
-        self.syntax.within(body, &mut |form| {
-            ends |= form.kind == "break" || form.part("label").is_some();
-        });
+        let ends = condition.is_some() || self.is_left(node);
         if slot.is_some() {
             return Ok(slot);
         }

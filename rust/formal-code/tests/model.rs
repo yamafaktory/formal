@@ -8485,3 +8485,20 @@ fn two_types_of_one_name_have_names_of_their_own_in_the_model() {
         assert!(model.contains("Error_2"), "{function}\n{model}");
     }
 }
+
+#[test]
+fn a_loop_ends_only_through_a_jump_that_leaves_it() {
+    for body in [
+        "loop { 'x: loop { if n > 5 { break 'x; } if v[n] == 3 { return Ok(4); } n += 1; } n += 1; }",
+        "loop { for x in v { if *x > 5 { break; } if v[n] == 3 { return Ok(4); } n += 1; } return Err(3); }",
+        "'t: loop { for x in v { if *x > 5 { continue 't; } n += 1; } return Err(3); }",
+        "'t: loop { loop { if n > 5 { break 't; } n += 1; } } Ok(3)",
+    ] {
+        let source = format!("fn f(v: &[u8]) -> Result<u8, u8> {{ let mut n = 0usize; {body} }}");
+        if let Err(why) = strict(&source) {
+            panic!("{body}\n{why}");
+        }
+    }
+    let ends = "fn f(v: &[u8]) -> u8 { let mut n = 0usize; loop { if n > 5 { break; } n += 1; } }";
+    assert!(strict(ends).is_err());
+}

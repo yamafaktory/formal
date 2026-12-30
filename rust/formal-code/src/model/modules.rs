@@ -154,30 +154,33 @@ impl<'t> Syntax<'t> {
 
     /// The names among `words` that an import of all of `path` can bring in.
     fn brought(&self, path: &[String], words: &HashSet<&str>) -> Vec<String> {
-        let mut uses = Vec::new();
-        self.uses(self.root, &mut uses);
-        let imported: HashSet<&str> = uses
-            .into_iter()
-            .flat_map(|held| words_of(self.text(held)))
-            .collect();
-        let known = words.iter().filter(|word| {
-            imported.contains(*word) || KINDS.iter().any(|kind| !self.named(kind, word).is_empty())
-        });
-        if path.get(1).is_some_and(|word| word == "arch") {
-            let of_arch = known.filter(|word| word.starts_with(['_', 'v']));
-            return of_arch.map(ToString::to_string).collect();
-        }
         let from = path.iter().rev().find(|word| *word != "*");
         let inline = from.map_or_else(Vec::new, |from| self.named("module", from));
-        let mut texts: Vec<&str> = inline.into_iter().map(|node| self.text(node)).collect();
         let files = self.modules.files.iter().enumerate();
         let files = files.filter(|(_, file)| file.last() == from);
-        texts.extend(files.filter_map(|(at, _)| self.file_text(at)));
-        if texts.is_empty() || texts.iter().any(|text| text.contains("::*")) {
-            return known.map(ToString::to_string).collect();
-        }
-        let held: HashSet<&str> = texts.into_iter().flat_map(words_of).collect();
-        let known = known.filter(|word| held.contains(*word));
+        let files: Vec<usize> = files.map(|(at, _)| at).collect();
+        let within = |node: Node<'t>| {
+            let inside = |held: &Node<'t>| held.byte_range().contains(&node.start_byte());
+            files.contains(&self.part(node)) || inline.iter().any(inside)
+        };
+        let mut uses = Vec::new();
+        self.uses(self.root, &mut uses);
+        let own = !files.is_empty() || !inline.is_empty();
+        let opaque = uses
+            .iter()
+            .any(|held| within(*held) && self.text(*held).contains("::*"));
+        let every = !own || opaque;
+        let imported = uses.into_iter().filter(|held| every || within(*held));
+        let imported: HashSet<&str> = imported
+            .flat_map(|held| words_of(self.text(held)))
+            .collect();
+        let arch = path.get(1).is_some_and(|word| word == "arch");
+        let known = words.iter().filter(|word| {
+            let declared = KINDS.iter().flat_map(|kind| self.named(kind, word));
+            let mut declared = declared.filter(|held| every || within(*held));
+            (imported.contains(*word) || declared.next().is_some())
+                && (!arch || word.starts_with(['_', 'v']))
+        });
         known.map(ToString::to_string).collect()
     }
 

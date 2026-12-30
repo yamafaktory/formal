@@ -243,15 +243,6 @@ impl<'t> Syntax<'t> {
             .partition_point(|start| *start <= node.start_byte())
     }
 
-    /// The text of the file that `part` numbers.
-    pub(super) fn file_text(&self, part: usize) -> Option<&'t str> {
-        let start = part
-            .checked_sub(1)
-            .map_or(Some(0), |at| self.starts.get(at).copied())?;
-        let end = self.starts.get(part).copied();
-        self.source.get(start..end.unwrap_or(self.source.len()))
-    }
-
     pub(super) fn attributes_around(&self, own: Node<'t>) -> impl Iterator<Item = Node<'t>> + '_ {
         let part = self.part(own);
         self.inner.iter().copied().filter(move |node| {
