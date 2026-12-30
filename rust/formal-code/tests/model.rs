@@ -426,6 +426,7 @@ fn a_drop_runs_under_each_name_of_its_type() {
         "type Id<X> = X; IMPL Id<K> BODY",
         "type Id<X, Y> = X; IMPL Id<K, u8> BODY",
         "IMPL (K) BODY",
+        "use std::ops::Drop as Dtor; impl Dtor for K BODY",
         "fn g() { use crate::K as Q; IMPL Q BODY }",
         "fn g() { type Q = K; IMPL Q BODY }",
         "type A = K; type B = A; type C = B; type D = C; type E = D; type G = E; type H = G; type I = H; type J = I; IMPL J BODY",
@@ -444,6 +445,14 @@ fn a_drop_runs_under_each_name_of_its_type() {
 }
 
 #[test]
+fn an_alias_inside_a_body_leaves_the_code_readable() {
+    let source = "trait T { fn g(&self) -> u8 { 1 } } pub fn f(z: u8) -> u8 { struct L(u8); type Q = L; impl T for L {} impl Q { fn g(&self) -> u8 { 2 } } L(z).g() }";
+    assert!(model("a.rs", source, "f", None).is_err());
+    let why = open(source, "f").expect_err("a method in a body");
+    assert!(why.what.contains("in an inner block"), "{why}");
+}
+
+#[test]
 fn a_macro_that_writes_a_drop_counts_in_a_large_project() {
     let mk = "macro_rules! mk { ($t:ident) => { impl Drop for $t { fn drop(&mut self) { panic!() } } } } macro_rules! all { ($($i:tt)*) => { $($i)* } }";
     let calls = [
@@ -452,6 +461,8 @@ fn a_macro_that_writes_a_drop_counts_in_a_large_project() {
         "all! { mk!(K); pub fn other() {} }",
         "all!( impl Drop for K { fn drop(&mut self) { panic!() } } );",
         "macro_rules! two { ($(struct $t:ident;)*) => { $(pub struct $t;)* impl Drop for K { fn drop(&mut self) { panic!() } } } } two! { struct Other; }",
+        "const _: () = { macro_rules! own { ($t:ident) => { impl Drop for $t { fn drop(&mut self) { panic!() } } } } own!(K); };",
+        "fn g() { macro_rules! own { ($t:ident) => { impl Drop for $t { fn drop(&mut self) { panic!() } } } } own!(K); }",
         "type Q = K; const _: () = { impl Drop for Q { fn drop(&mut self) { panic!() } } };",
         "type Q = K; all! { impl Drop for Q { fn drop(&mut self) { panic!() } } }",
     ];

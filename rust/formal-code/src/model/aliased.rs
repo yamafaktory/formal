@@ -7,7 +7,10 @@ use std::collections::HashSet;
 use tree_sitter::Node;
 
 use super::{
-    modules::words_of,
+    modules::{
+        BODY,
+        words_of,
+    },
     syntax::Syntax,
 };
 
@@ -22,13 +25,16 @@ fn head<'t>(syntax: &Syntax<'t>, ty: Node<'t>) -> Option<&'t str> {
     named.then(|| syntax.text(ty))
 }
 
-/// The path of a type of the code.
-fn whole<'t>(syntax: &Syntax<'t>, item: Node<'t>) -> String {
+/// The path of a type of the code. There is none for a type inside a body.
+fn whole<'t>(syntax: &Syntax<'t>, item: Node<'t>) -> Option<String> {
     let mut path = syntax.module_of(item);
+    if path.iter().any(|name| name.starts_with(BODY)) {
+        return None;
+    }
     path[0] = "crate".to_string();
     let name = item.child_by_field_name("name");
     path.extend(name.map(|name| syntax.text(name).to_string()));
-    path.join("::")
+    Some(path.join("::"))
 }
 
 /// The type behind the alias that `ty` names. It is an error when formal cannot write that type
@@ -73,13 +79,14 @@ fn behind<'t>(
                 let [only] = found.as_slice() else {
                     return renamed.then_some(Err(met));
                 };
-                return renamed
-                    .then(|| Ok(format!("{}{}", whole(syntax, *only), &text[path.len()..])));
+                let new = whole(syntax, *only);
+                let new = new.map(|new| format!("{new}{}", &text[path.len()..]));
+                return renamed.then(|| new.ok_or(met));
             }
             let bare = head(syntax, at).is_none() || at.kind() != "generic_type";
             return Some(match found.as_slice() {
                 _ if from == place && !renamed => Ok(text.to_string()),
-                [only] if bare => Ok(whole(syntax, *only)),
+                [only] if bare => whole(syntax, *only).ok_or(met),
                 [] if at.kind() == "primitive_type" => Ok(text.to_string()),
                 _ => Err(met),
             });

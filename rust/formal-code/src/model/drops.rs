@@ -68,10 +68,11 @@ impl<'t> Translator<'_, 't> {
             let body = function.child_by_field_name("body");
             body.is_some_and(|body| inner(body).is_some())
         });
+        let renamed = self.syntax.names_of("Drop");
         let types = own.filter_map(|function| {
             let holder = function.parent()?.parent()?;
             let from = holder.child_by_field_name("trait")?;
-            let is_drop = last(self.syntax.text(from)) == "Drop";
+            let is_drop = renamed.contains(&last(self.syntax.text(from)));
             holder.child_by_field_name("type").filter(|_| is_drop)
         });
         let names = types.flat_map(|ty| match ty.kind() {

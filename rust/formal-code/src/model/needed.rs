@@ -503,6 +503,12 @@ impl<'s> Reader<'s> {
         if !self.text(node).contains('!') {
             return;
         }
+        if node.kind() == "macro_definition" {
+            let name = self.named(node, "name");
+            let held = name.map(|name| (name, self.text(node)));
+            self.found.macros.extend(held);
+            return;
+        }
         if node.kind() != "macro_invocation" {
             for child in children(node) {
                 self.calls(child, at);

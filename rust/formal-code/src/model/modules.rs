@@ -27,7 +27,7 @@ const ORDER_CASES: [&str; 3] = ["Less", "Equal", "Greater"];
 
 pub(super) type Module = Vec<String>;
 
-const BODY: &str = "fn ";
+pub(super) const BODY: &str = "fn ";
 const KINDS: [&str; 6] = [
     "alias", "choice", "constant", "function", "global", "record",
 ];
@@ -373,6 +373,23 @@ impl<'t> Syntax<'t> {
         for child in Self::children(node) {
             self.uses(child, found);
         }
+    }
+
+    /// The names that the code gives the library's `name`, with that one.
+    pub(super) fn names_of<'n>(&'n self, name: &'n str) -> Vec<&'n str> {
+        let mut found = vec![name];
+        let mut at = 0;
+        while let Some(next) = found.get(at).copied() {
+            let held = self.modules.imports.values().flatten();
+            let held = held.filter(|import| import.path.last().is_some_and(|last| last == next));
+            for import in held {
+                if !found.contains(&import.name.as_str()) {
+                    found.push(&import.name);
+                }
+            }
+            at += 1;
+        }
+        found
     }
 
     pub(super) fn imports_from(&self, module: &str) -> bool {
