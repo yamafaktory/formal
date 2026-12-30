@@ -367,7 +367,14 @@ impl<'t> Translator<'_, 't> {
         if self.blank_text(ty).is_some() {
             return self.blank(node, ty);
         }
-        match self.types.head(ty) {
+        let head = self.types.head(ty);
+        let learnt = self.reach.defaults.borrow().contains(&node.id());
+        if self.reach.open && (matches!(head, Type::Outside(_)) || learnt) {
+            let owner = self.types.name(ty);
+            let whole = format!("{}::default", owner.as_deref().unwrap_or("Default"));
+            return self.asked(node, whole, &[], Some(ty.clone()), true);
+        }
+        match head {
             Type::Tuple(parts) => {
                 let mut texts = Vec::new();
                 for part in &parts {

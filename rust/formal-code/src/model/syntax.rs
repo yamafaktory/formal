@@ -61,11 +61,12 @@ pub(super) type Binder<'t> = (Node<'t>, &'t str, bool);
 
 type Names<'t> = HashMap<&'t str, Vec<(&'static str, Node<'t>)>>;
 
-const NAMED: [&str; 11] = [
+const NAMED: [&str; 12] = [
     "alias",
     "choice",
     "constant",
     "function",
+    "global",
     "imports",
     "module",
     "owner",

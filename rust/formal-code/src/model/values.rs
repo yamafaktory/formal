@@ -619,6 +619,13 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    pub(super) fn is_global(&self, name: &str) -> bool {
+        self.reach.open
+            && self.find(name).is_none()
+            && !self.frame.locals.contains(&name)
+            && self.look(&["global"], name).len() == 1
+    }
+
     pub(super) fn of_name(&mut self, node: Node<'t>, name: &str) -> Outcome<Value> {
         if let Some(held) = self.find(name) {
             if matches!(held.ty, Type::Function(_)) {
@@ -634,6 +641,11 @@ impl<'t> Translator<'_, 't> {
         }
         if let Some((owner, case)) = self.lone_case(node, name)? {
             return self.build(node, &owner, Some(&case), &[]);
+        }
+        if self.is_global(name) {
+            let ty = self.look(&["global"], name)[0].child_by_field_name("type");
+            let ty = ty.map(|ty| self.ty(ty)).transpose()?;
+            return self.asked(node, self.whole_path(name), &[], ty, false);
         }
         let found = self.look(&["constant"], name);
         if found.is_empty()

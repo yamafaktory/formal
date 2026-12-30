@@ -135,7 +135,7 @@ impl<'s, 't> Translator<'s, 't> {
         };
         match form.kind {
             "skip" | "constant" | "function" | "uses" | "record" | "choice" | "alias"
-            | "unlike" | "owner" => Ok(None),
+            | "global" | "unlike" | "owner" => Ok(None),
             "block" => self.block(node, wanted),
             "let" => self.declare(node, form).map(|()| None),
             "assign" => self.assign(node, form).map(|()| None),
@@ -338,7 +338,31 @@ impl<'s, 't> Translator<'s, 't> {
         }
     }
 
+    /// Whether `form` writes a variable of the whole program. Any code can read or write it, so the
+    /// write is a step of unknown code, and so is each read.
+    fn writes_global(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<bool> {
+        let Some(name) = form.part("name").map(|name| self.syntax.text(name)) else {
+            return Ok(false);
+        };
+        if !self.is_global(name) {
+            return Ok(false);
+        }
+        let value = form.part("value").ok_or_else(|| self.unknown(node))?;
+        let value = self.value(value)?;
+        let operator = form.part("operator");
+        let operator = operator.map_or("=", |operator| self.syntax.text(operator));
+        let whole = match operator {
+            "=" => format!("set {}", self.whole_path(name)),
+            _ => format!("update {} {operator}", self.whole_path(name)),
+        };
+        self.asked(node, whole, &[value], Some(Type::Unit), operator != "=")?;
+        Ok(true)
+    }
+
     fn assign(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
+        if self.writes_global(node, form)? {
+            return Ok(());
+        }
         let value = self.value(form.part("value").ok_or_else(|| self.unknown(node))?)?;
         if let Some(ty) = form.part("type") {
             let ty = self.ty(ty)?;
@@ -434,6 +458,9 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     fn update(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<()> {
+        if self.writes_global(node, form)? {
+            return Ok(());
+        }
         let place = form.part("name").or(form.part("place"));
         let place = place.ok_or_else(|| self.unknown(node))?;
         let early = match form.part("value") {

@@ -172,6 +172,8 @@ pub(super) struct Reach {
     pub(super) keyed: Rc<RefCell<BTreeSet<String>>>,
     /// The numbers in the code whose type only code outside the file decides.
     pub(super) unsized_numbers: Rc<RefCell<HashSet<usize>>>,
+    /// The places that need a default value of a type from outside the file.
+    pub(super) defaults: Rc<RefCell<HashSet<usize>>>,
     /// The calls such as `get_mut` on a value that no file here holds.
     pub(super) apart: Rc<RefCell<HashSet<usize>>>,
     /// The names of the functions that hold `unsafe` code.
@@ -198,6 +200,7 @@ impl Reach {
             + self.unsized_numbers.borrow().len()
             + self.learnt.borrow().len()
             + self.apart.borrow().len()
+            + self.defaults.borrow().len()
             + self.loose.borrow().len()
             + self.returned.borrow().len()
     }

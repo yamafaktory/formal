@@ -47,6 +47,7 @@ impl<'t> Translator<'_, 't> {
             "unlike",
             "function",
             "constant",
+            "global",
         ];
         !known
             && !matches!(first, "Self" | "")
@@ -83,6 +84,7 @@ impl<'t> Translator<'_, 't> {
             "unlike",
             "function",
             "constant",
+            "global",
         ];
         let own = !self.look(&kinds, base).is_empty() || !self.look(&kinds, first).is_empty();
         if own || self.syntax.is_own_module(&self.from, first) {

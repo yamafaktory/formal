@@ -144,7 +144,9 @@ impl<'t> Syntax<'t> {
     /// Whether only the block that declares `item` names it in `function`. Then the declaration means
     /// the same at the top of the function.
     fn is_alone(&self, item: Node<'t>, function: Node<'t>) -> bool {
-        const KINDS: [&str; 5] = ["alias", "choice", "constant", "function", "record"];
+        const KINDS: [&str; 6] = [
+            "alias", "choice", "constant", "function", "global", "record",
+        ];
         let Some((form, block)) = self.form(item).zip(item.parent()) else {
             return false;
         };

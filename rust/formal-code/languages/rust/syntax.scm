@@ -59,6 +59,7 @@
 ((type_identifier) @type (#eq? @type "String") (#set! is "text"))
 (type_identifier) @name
 (static_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
+(static_item (visibility_modifier)? @_seen (mutable_specifier) @_seen name: (_) @global.name type: (_) @global.type value: (_) @global.value) @global
 (const_item (visibility_modifier)? @_seen name: (_) @constant.name type: (_) @constant.type value: (_) @constant.value) @constant
 
 ((primitive_type) @type (#any-of? @type "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "bool"))

@@ -5306,7 +5306,7 @@ fn an_unknown_call_can_depend_on_what_the_calls_before_it_got() {
     let source = "static mut P: u8 = 0;\nfn f(n: u8) -> u8 { unsafe { P = n; } unsafe { P } }";
     let model = open(source, "f").unwrap();
     assert!(
-        model.contains("(Lang.afterCall outside' \"f_line_2\" n)"),
+        model.contains("(Lang.afterCall outside' \"set_P\" n)"),
         "{model}"
     );
 }
@@ -7057,10 +7057,8 @@ fn a_type_that_no_line_tells_makes_a_question_of_the_call() {
     }
     let taken = "fn f(x: &mut other::X, k: u8) -> u8 { let z = std::mem::take(&mut x.n); let w = z; w.go() + k }";
     let model = open(taken, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(
-        model.contains("gap: std::mem::take(&mut x.n) -/"),
-        "{model}"
-    );
+    assert!(!model.contains("with the code at"), "{model}");
+    assert!(model.contains("← (Default_default outside')"), "{model}");
 }
 
 #[test]
@@ -7882,4 +7880,48 @@ fn a_macro_can_wrap_whole_declarations() {
     );
     let model = open(&gap, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("line 8` with the code at 8:"), "{model}");
+}
+
+#[test]
+fn a_variable_of_the_whole_program_is_read_and_written_by_unknown_steps() {
+    let head = "static mut P: u8 = 0;\n";
+    let source = format!("{head}fn f(k: u8) -> u8 {{ unsafe {{ P = k; P += 1; P }} }}");
+    let model = open(&source, "f").unwrap_or_else(|why| panic!("{why}"));
+    let steps = [
+        "(set_P outside' k)",
+        "← (update_P outside' 1)",
+        "(P outside')",
+    ];
+    let places: Vec<usize> = steps
+        .iter()
+        .map(|step| {
+            model
+                .find(step)
+                .unwrap_or_else(|| panic!("{step}\n{model}"))
+        })
+        .collect();
+    assert!(places.is_sorted(), "{model}");
+    assert_eq!(
+        model.matches("outside' := (Lang.afterCall").count(),
+        3,
+        "{model}"
+    );
+    let inside = "fn f(k: u8) -> u8 { static mut H: u8 = 0; unsafe { H -= k; H } }";
+    let model = open(inside, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("with the code at"), "{model}");
+    let own = format!("{head}fn f(k: u8) -> u8 {{ let mut P = 1; P += k; P }}");
+    strict(&own).unwrap_or_else(|why| panic!("{why}"));
+}
+
+#[test]
+fn a_default_value_of_an_outside_type_is_a_question() {
+    for source in [
+        "fn f() -> other::T { Default::default() }",
+        "fn f(m: &mut other::M) { m.set(Default::default()); }",
+        "fn f(x: other::T) -> other::T { let y: other::T = x.a().unwrap_or(Default::default()); y }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!model.contains("with the code at"), "{source}\n{model}");
+        assert!(model.contains("default outside')"), "{source}\n{model}");
+    }
 }

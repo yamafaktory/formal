@@ -506,7 +506,8 @@ impl<'t> Translator<'_, 't> {
 
     fn buries(&self, node: Node<'t>) -> bool {
         let kinds = [
-            "function", "uses", "record", "choice", "alias", "constant", "module", "unlike",
+            "function", "uses", "record", "choice", "alias", "constant", "global", "module",
+            "unlike",
         ];
         let own = self
             .syntax
@@ -727,6 +728,11 @@ impl<'t> Translator<'_, 't> {
                 ty if start => self.blank_text(ty).unwrap_or("default".to_string()),
                 ty if blank => self.blank_text(ty).ok_or_else(|| {
                     let why = refusal(node, NO_DEFAULT);
+                    if let (Type::Outside(_), Some(node)) = (ty, needing)
+                        && self.reach.defaults.borrow_mut().insert(*node)
+                    {
+                        return why;
+                    }
                     let mut blanks = self.reach.blanks.borrow_mut();
                     blanks.extend(needing.map(|node| (*node, why.clone())));
                     why
