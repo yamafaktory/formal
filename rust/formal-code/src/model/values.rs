@@ -788,7 +788,11 @@ impl<'t> Translator<'_, 't> {
         self.frame.covered.extend(texts);
         self.open.push(name.to_string());
         let position = self.position.replace(at);
-        let value = self.value(form.part("value").ok_or_else(|| self.unknown(node))?);
+        let changed = self.frame.changed.len();
+        let held = form.part("value").ok_or_else(|| self.unknown(node))?;
+        self.frame.changed.extend(self.changes_in(held));
+        let value = self.value(held);
+        self.frame.changed.truncate(changed);
         self.position = position;
         self.open.pop();
         self.frame.scope = scope;

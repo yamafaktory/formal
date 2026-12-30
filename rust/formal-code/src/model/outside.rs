@@ -333,7 +333,10 @@ impl<'t> Translator<'_, 't> {
         Ok(Some(Called {
             gives: match self.promised_by(&whole, text) {
                 Some(gives) => Some(gives),
-                None => self.standard_answer(&whole, text),
+                None => match self.taken_lock(&whole, text) {
+                    Some(gives) => Some(gives),
+                    None => self.standard_answer(&whole, text),
+                },
             },
             stops: own || !QUIET.contains(&text) && !FLOATS.contains(&whole.as_str()),
             reads: {

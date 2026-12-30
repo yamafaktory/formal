@@ -149,6 +149,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) answers: Together<Vec<Call<'t>>>,
     pub(super) foreigners: Together<Vec<Foreign>>,
     pub(super) holes: Together<Vec<Hole>>,
+    /// The locks of the code, each with the type of what it holds and the module that says so.
+    pub(super) locks: Together<Vec<(String, Node<'t>, Module)>>,
     pub(super) outer_types: Together<Vec<(String, String)>>,
     pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) recursive: Together<Vec<String>>,
@@ -283,6 +285,7 @@ impl<'s, 't> Translator<'s, 't> {
             answers: Together::default(),
             foreigners: Together::default(),
             holes: Together::default(),
+            locks: Together::default(),
             outer_types: Together::default(),
             generics: Vec::new(),
             recursive: Together::default(),

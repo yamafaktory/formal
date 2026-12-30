@@ -204,6 +204,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     /// Runs the `drop` of each type that the function lets go, as code that nothing is known about.
+    /// One unknown step stands for all of them, because several would say no more than one.
     /// The code can stop. It changes no value of the function, because the value reaches none.
     pub(super) fn ends_values(&mut self, node: Node<'t>) -> Outcome<()> {
         let function = self.frame.function;
@@ -211,10 +212,15 @@ impl<'t> Translator<'_, 't> {
         let own = endings.iter().filter(|(held, _)| *held == function);
         let own: Vec<String> = own.map(|(_, name)| name.clone()).collect();
         drop(endings);
-        for name in own {
-            let whole = format!("{name}::drop{WITH}the code that runs when it goes away");
-            self.asked(node, whole, &[], Some(Type::Unit), true)?;
-        }
+        let whole = match own.as_slice() {
+            [] => return Ok(()),
+            [name] => format!("{name}::drop{WITH}the code that runs when it goes away"),
+            names => format!(
+                "drops{WITH}the code that runs when a value of these types goes away: {}",
+                names.join(", ")
+            ),
+        };
+        self.asked(node, whole, &[], Some(Type::Unit), true)?;
         Ok(())
     }
 

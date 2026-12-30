@@ -10,6 +10,7 @@ use super::{
         marked_apart,
         typed,
     },
+    locks::guarded,
     modules::ORDERS,
     outside::WITH,
     shared::is_plain_type,
@@ -155,6 +156,10 @@ impl<'t> Translator<'_, 't> {
                 _ => self.foreign_type(&format!("{}Error", head.strip_suffix("Result")?)),
             };
             return Some(Type::Result(Box::new(good), Box::new(bad)));
+        }
+        self.note_lock(&whole, node);
+        if let Some(inner) = guarded(&whole, node) {
+            return self.ty(inner).ok();
         }
         Some(self.foreign_type(&whole))
     }

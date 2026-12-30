@@ -33,6 +33,7 @@ use super::{
         projection,
         width_of,
     },
+    unread::Closed,
 };
 
 #[derive(Clone)]
@@ -757,6 +758,34 @@ pub(super) fn spec(
     numbers: &[i128],
     texts: &[String],
 ) -> Option<String> {
+    let mut closed = Closed::new((tables, definitions), types, unknown.keyed);
+    let Some(closed) = &mut closed else {
+        let parts = (tables, definitions);
+        return written(namespace, code, parts, unknown, types, None, numbers, texts);
+    };
+    let definitions = closed.definitions(definitions);
+    let unknown = Unknown {
+        calls: &closed.calls(unknown.calls),
+        holes: &closed.holes(unknown.holes),
+        ..*unknown
+    };
+    let parts = (tables, definitions.as_slice());
+    let closed = Some(closed);
+    written(
+        namespace, code, parts, &unknown, types, closed, numbers, texts,
+    )
+}
+
+fn written(
+    namespace: &str,
+    code: &str,
+    (tables, definitions): (&[Table], &[Definition]),
+    unknown: &Unknown<'_>,
+    types: &[(String, Type)],
+    closed: Option<&mut Closed>,
+    numbers: &[i128],
+    texts: &[String],
+) -> Option<String> {
     let (entry, others) = definitions.split_last()?;
     let mut body = String::new();
     for table in tables {
@@ -829,11 +858,17 @@ pub(super) fn spec(
     if unknown.is_fillable(entry) {
         body += &counted(entry, code, fits.is_some());
     }
-    let body = declarations(unknown.types)
-        + &shapes(&body, types, unknown.keyed)
-        + &functions(unknown.calls, unknown.sources)
-        + &holes(unknown.holes)
-        + &body;
+    let above = functions(unknown.calls, unknown.sources) + &holes(unknown.holes);
+    let types = match closed {
+        None => declarations(unknown.types) + &shapes(&body, types, unknown.keyed),
+        Some(closed) => {
+            let types = closed.types(types, &format!("{above}{body}"));
+            declarations(&closed.outside(unknown.types))
+                + &closed.declarations()
+                + &shapes(&body, &types, unknown.keyed)
+        }
+    };
+    let body = types + &above + &body;
     let helpers = needed(&body);
     let lemmas = if body.contains("\npartial_fixpoint\n") {
         lemmas(&helpers)

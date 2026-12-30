@@ -7842,8 +7842,8 @@ fn a_pattern_and_a_parameter_tell_the_type_of_an_answer() {
             "E.A",
         ),
         (
-            "use std::cell::RefMut; struct S { n: u8 } fn f(s: &std::cell::RefCell<S>) { let mut g = s.borrow_mut(); g.up(3); h(g); } fn h(mut g: RefMut<'_, S>) { g.up(4); }",
-            "let g : std_cell_RefMut_S",
+            "use other::Held; struct S { n: u8 } fn f(s: &other::Place<S>) { let mut g = s.hold(); g.up(3); h(g); } fn h(mut g: Held<'_, S>) { g.up(4); }",
+            "let g : other_Held_S",
         ),
         (
             "use other::Point; fn f(p: Point<f32>, m: other::M) -> Point<f32> { if m.shift { Point { x: p.y, y: 0.0 } } else { p } }",
@@ -7854,6 +7854,112 @@ fn a_pattern_and_a_parameter_tell_the_type_of_an_answer() {
         assert!(!model.contains("with the code at"), "{model}");
         assert!(model.contains(wanted), "{wanted}\n{model}");
     }
+}
+
+#[test]
+fn a_constant_can_change_its_own_variables() {
+    let source = "const T: [u8; 4] = { let mut t = [0u8; 4]; let mut i = 0; while i < 4 { t[i] = 2 * i as u8; i += 1; } t }; fn f(k: usize) -> u8 { T[k % 4] }";
+    let model = model("a.rs", source, "f", None).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("let mut t : ") && model.contains("let mut i : "),
+        "{model}"
+    );
+}
+
+#[test]
+fn a_lock_gives_a_value_of_the_type_that_it_holds() {
+    let held = "struct S { n: u8, m: BTreeMap<u64, u64> }";
+    for (uses, ty, take, gives) in [
+        (
+            "std::sync::Mutex",
+            "Mutex",
+            "lock().unwrap()",
+            "Lang.Result S",
+        ),
+        (
+            "std::sync::RwLock",
+            "RwLock",
+            "write().unwrap()",
+            "Lang.Result S",
+        ),
+        ("std::cell::RefCell", "RefCell", "borrow_mut()", "Option S"),
+        ("parking_lot::RwLock", "RwLock", "write()", "Option S"),
+        (
+            "parking_lot::Mutex",
+            "Mutex",
+            "try_lock().unwrap()",
+            "Option (Option S)",
+        ),
+    ] {
+        let source = format!(
+            "use std::collections::BTreeMap; use {uses}; {held} fn f(s: &{ty}<S>, k: u64) -> u8 {{ let mut g = s.{take}; g.m.remove(&k); g.n }}"
+        );
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(gives), "{gives}\n{model}");
+        assert!(model.contains("S.fits"), "{model}");
+        assert!(model.contains("return (g.n, outside')"), "{model}");
+        assert_eq!(model.matches("gap: ").count(), 1, "{model}");
+    }
+}
+
+#[test]
+fn a_lock_that_is_taken_twice_can_hold_another_value() {
+    let source = "use std::cell::RefCell; fn f(s: &RefCell<u8>) -> bool { let a = *s.borrow(); let b = *s.borrow(); a == b }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(
+        model.matches("RefCell_u8_borrow outside'").count(),
+        2,
+        "{model}"
+    );
+    let after = "outside' := (Lang.afterCall outside' \"std_cell_RefCell_u8_borrow\"";
+    assert_eq!(model.matches(after).count(), 2, "{model}");
+}
+
+#[test]
+fn a_type_named_like_a_lock_is_no_lock() {
+    let source =
+        "use other::Mutex; struct S { n: u8 } fn f(s: &Mutex<S>) -> u8 { let g = s.lock(); g.n }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        !model.contains("Option S\n") && !model.contains("S.fits"),
+        "{model}"
+    );
+}
+
+/// The types of a large structure, and a function that reads one field of it.
+fn large(reads: &str) -> String {
+    let types =
+        (0..50).map(|at| format!("#[derive(PartialEq, Clone)] struct P{at} {{ a{at}: u8 }}\n"));
+    let fields = (0..50).map(|at| format!("p{at}: P{at}, "));
+    let (types, fields): (String, String) = (types.collect(), fields.collect());
+    format!("{types}#[derive(Clone)] struct Big {{ {fields} n: u8 }}\n{reads}")
+}
+
+#[test]
+fn a_large_model_leaves_out_what_nothing_reads() {
+    let read = |body: &str| {
+        let source = large(&format!("fn f(b: &mut Big, c: P3) -> bool {{ {body} }}"));
+        open(&source, "f").unwrap_or_else(|why| panic!("{why}"))
+    };
+    let closed =
+        |model: &str, at: usize| model.contains(&format!("structure P{at} where\n  id : Nat"));
+    let model = read("b.p7.a7 > b.n");
+    assert!(model.contains("p8 : P8") && closed(&model, 8), "{model}");
+    assert!(!closed(&model, 7) && !closed(&model, 3), "{model}");
+    let model = read("b.p7 = P7 { a7: 3 }; true");
+    assert!(!closed(&model, 7) && closed(&model, 8), "{model}");
+    let model = read("let P7 { a7: x } = b.p7.clone(); x > 3");
+    assert!(!closed(&model, 7) && closed(&model, 8), "{model}");
+    let model = read("let d = b.clone(); d.p7 == b.p7");
+    assert!(closed(&model, 7), "{model}");
+    let source = "#[derive(Default)] struct In { a7: u8 } #[derive(Default)] struct Out { i: In, k: u8 } struct Empty {} fn e(_: Empty) -> u8 { 1 } fn f(b: &mut Big, c: Out) -> Out { let mut o = Out::default(); o.k = b.n + e(Empty {}); o }";
+    let model = open(&large(source), "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        model.contains("⟨⟨") && model.contains("{  } : Empty)"),
+        "{model}"
+    );
+    assert!(!model.contains("structure In where\n  id"), "{model}");
+    assert!(!model.contains("structure Empty where\n  id"), "{model}");
 }
 
 #[test]

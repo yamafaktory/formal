@@ -68,6 +68,14 @@ pub(super) struct Foreign {
 }
 
 impl Foreign {
+    pub(super) fn with_types(&self, change: &mut dyn FnMut(&Type) -> Type) -> Foreign {
+        Foreign {
+            takes: self.takes.iter().map(&mut *change).collect(),
+            gives: change(&self.gives),
+            ..self.clone()
+        }
+    }
+
     fn render(&self, sources: &HashMap<String, String>) -> String {
         let name = &self.name;
         let mut heads = "(n : Int)".to_string();
@@ -149,7 +157,7 @@ pub(super) fn fitted(ty: &Type, value: &str, depth: usize) -> Option<String> {
             let texts: Vec<String> = texts.into_iter().map(|(_, text)| text).collect();
             format!("({})", texts.join(", "))
         }
-        _ => return None,
+        _ => format!("(if {} then {value} else default)", ty.fits(value, depth)?),
     })
 }
 

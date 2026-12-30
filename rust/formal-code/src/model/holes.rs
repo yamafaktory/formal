@@ -44,6 +44,14 @@ pub(super) struct Hole {
 }
 
 impl Hole {
+    pub(super) fn with_types(&self, change: &mut dyn FnMut(&Type) -> Type) -> Hole {
+        Hole {
+            takes: self.takes.iter().map(&mut *change).collect(),
+            gives: self.gives.iter().map(&mut *change).collect(),
+            ..self.clone()
+        }
+    }
+
     fn render(&self) -> String {
         let name = &self.name;
         let mut heads = "(n : Int)".to_string();
