@@ -613,6 +613,18 @@ impl<'t> Translator<'_, 't> {
         self.value(node)
     }
 
+    /// Whether `node` names a `&mut` to a list, so that a loop over it can change the items.
+    fn is_lent_list(&self, node: Node<'t>) -> bool {
+        let name = self.syntax.text(node);
+        let pointer = self.is_pointer(name);
+        let held = self.find(name);
+        let held = held.filter(|_| pointer || self.is_lent_whole(node));
+        held.is_some_and(|held| {
+            matches!(self.types.head(&held.ty), Type::List(_) | Type::Array(..))
+                && (pointer || self.held_by(node).turns == Some(false))
+        })
+    }
+
     pub(super) fn walked(&mut self, form: &Form<'t>) -> Outcome<Option<Walked<'t>>> {
         let Some(value) = form.part("value").filter(|_| self.checked()) else {
             return Ok(None);
@@ -633,6 +645,7 @@ impl<'t> Translator<'_, 't> {
         let list_kind = self.syntax.form(value).map(|form| form.kind);
         let list = match self.syntax.form(value) {
             Some(form) if form.kind == "lent" && steps.is_empty() => form.part("value"),
+            Some(form) if form.kind == "name" && self.is_lent_list(value) => Some(value),
             _ => self
                 .call_named(value, &["iter_mut"])
                 .map(|(_, receiver)| receiver),

@@ -2375,7 +2375,6 @@ fn a_part_of_a_list_and_a_moving_closure_change_only_what_they_own() {
         "fn f(x: &[u8]) -> Vec<u8> { let x = x.to_vec(); let y = &mut x[1..]; y[0] = 1; x }",
         "fn f(x: &mut [u8]) { let mut y = &mut x[1..]; y = &mut x[2..]; y[0] = 1; }",
         "fn f(s: String) -> String { let mut s = s; s[1..].make_ascii_uppercase(); s }",
-        "fn f(x: &[u8]) -> Vec<u8> { let mut x = x.to_vec(); let (a, b) = x.split_at_mut(1); a[0] = b[0]; x }",
     ] {
         let refused = refusal("a.rs", source, "f");
         assert!(!refused.is_empty(), "{source}");
@@ -7950,6 +7949,45 @@ fn the_place_of_an_answer_tells_which_function_of_a_trait_runs() {
     ] {
         let source = format!("{head}{source}");
         let model = strict_of(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for wanted in wanted {
+            assert!(model.contains(wanted), "{wanted}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_list_split_in_two_gives_a_slice_for_each_part() {
+    for (source, wanted) in [
+        (
+            "fn f(v: &mut [u8], n: usize) { let (a, b) = v.split_at_mut(n); a[0] = b[1]; b[0] = a[1]; }",
+            vec!["(Lang.putBack v 0 a)", "(Lang.putBack v a_cut b)"],
+        ),
+        (
+            "struct S { v: Vec<u8> }\nfn f(s: &mut S) { let (_, b) = s.v.split_at_mut(2); b.fill(1); }",
+            vec!["(Lang.putBack s.v b_cut b)"],
+        ),
+        (
+            "fn f(v: &mut [u8]) { for c in v.chunks_exact_mut(4) { let (a, b) = c.split_at_mut(2); a.copy_from_slice(b); } }",
+            vec!["(Lang.putBack "],
+        ),
+        (
+            "fn f(v: &mut [u8]) { let (a, b) = v.split_at_mut(2); for (x, y) in a.iter_mut().zip(b.iter()) { *x = *y; } }",
+            vec!["(Lang.putBack v 0 a)"],
+        ),
+        (
+            "fn f(x: &[u8]) -> Vec<u8> { let mut x = x.to_vec(); let (a, b) = x.split_at_mut(1); a[0] = b[0]; x }",
+            vec!["x'1 := (Lang.putBack x'1 0 a)"],
+        ),
+        (
+            "fn f(v: &mut Vec<u8>) { for (i, c) in v[1..].chunks_mut(3).enumerate() { c[0] = i as u8; } }",
+            vec!["(Lang.putBack v 1 c_list)"],
+        ),
+        (
+            "fn f(v: &mut [u8]) { let k = &mut v[1..]; for x in k { *x = 1; } }",
+            vec!["(Lang.putBack v 1 k)"],
+        ),
+    ] {
+        let model = strict_of(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
         for wanted in wanted {
             assert!(model.contains(wanted), "{wanted}\n{model}");
         }

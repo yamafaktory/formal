@@ -56,6 +56,7 @@ mod numbers;
 mod order;
 mod outside;
 mod package;
+mod parted;
 mod passed;
 mod patterns;
 mod pinned;

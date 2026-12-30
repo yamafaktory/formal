@@ -32,6 +32,10 @@ use super::{
     macros::Expander,
     modules::imports,
     moving::standing,
+    parted::{
+        over_places,
+        split_in_two,
+    },
     pinned::unpinned,
     plainer::{
         called_in_place,
@@ -469,7 +473,7 @@ fn is_imported(name: &str, source: &str) -> bool {
 /// A call of `for_each` on the items of a list that the code can change, written as a loop.
 fn for_items(node: Node<'_>, source: &str) -> Option<String> {
     let text = |node: Node<'_>| &source[node.byte_range()];
-    if node.kind() != "call_expression" || !text(node).contains(".iter_mut()") {
+    if node.kind() != "call_expression" || !text(node).contains(".for_each(") {
         return None;
     }
     let above = node.parent()?;
@@ -485,7 +489,9 @@ fn for_items(node: Node<'_>, source: &str) -> Option<String> {
     let closure = given
         .named_child(0)
         .filter(|_| given.named_child_count() == 1)?;
-    let changes = text(list).contains(".iter_mut()") && text(name) == "for_each";
+    let changing = [".iter_mut()", ".chunks_mut(", ".chunks_exact_mut("];
+    let changes = changing.iter().any(|call| text(list).contains(call));
+    let changes = changes && text(name) == "for_each";
     if !changes || closure.kind() != "closure_expression" || text(closure).starts_with("move") {
         return None;
     }
@@ -929,6 +935,8 @@ fn expanded(
         .or_else(|| assigning(node, above, source))
         .or_else(|| declaring(node, source))
         .or_else(|| with_a_name(node, source))
+        .or_else(|| split_in_two(node, source))
+        .or_else(|| over_places(node, source))
         .or_else(|| called_in_place(node, above, source))
         .or_else(|| called_on_first(node, source))
         .or_else(|| without_declarations(node, source))
