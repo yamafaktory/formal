@@ -9,6 +9,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    ops::Range,
 };
 
 use streaming_iterator::StreamingIterator;
@@ -27,6 +28,7 @@ use super::{
         Module,
         Modules,
     },
+    shares::shared,
 };
 
 pub(super) struct Form<'t> {
@@ -62,6 +64,7 @@ impl<'t> Form<'t> {
 
 pub(super) type Binder<'t> = (Node<'t>, &'t str, bool);
 
+type Forms<'t> = HashMap<usize, Form<'t>>;
 type Names<'t> = HashMap<&'t str, Vec<(&'static str, Node<'t>)>>;
 
 const NAMED: [&str; 12] = [
@@ -119,19 +122,20 @@ fn inner_attributes(root: Node<'_>) -> Vec<Node<'_>> {
 }
 
 impl<'t> Syntax<'t> {
-    pub(super) fn read(
+    /// What the query says about the code in `share`.
+    fn forms_in(
         tree: &'t Tree,
         query: &'static Query,
         language: &'t Language,
         age: usize,
         source: &'t str,
-        starts: Vec<usize>,
-        modules: Vec<Module>,
-    ) -> Self {
+        share: Range<usize>,
+    ) -> (Forms<'t>, Forms<'t>) {
         let names = query.capture_names();
-        let mut forms: HashMap<usize, Form<'t>> = HashMap::new();
-        let mut calls: HashMap<usize, Form<'t>> = HashMap::new();
+        let mut forms: Forms<'t> = HashMap::new();
+        let mut calls: Forms<'t> = HashMap::new();
         let mut cursor = QueryCursor::new();
+        cursor.set_byte_range(share);
         let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
         while let Some(found) = matches.next() {
             let mut whole = None;
@@ -189,6 +193,26 @@ impl<'t> Syntax<'t> {
             if let Some(before) = before.filter(|form| form.kind == "call") {
                 calls.insert(node.id(), before);
             }
+        }
+        (forms, calls)
+    }
+
+    pub(super) fn read(
+        tree: &'t Tree,
+        query: &'static Query,
+        language: &'t Language,
+        age: usize,
+        source: &'t str,
+        starts: Vec<usize>,
+        modules: Vec<Module>,
+    ) -> Self {
+        let mut forms: Forms<'t> = HashMap::new();
+        let mut calls: Forms<'t> = HashMap::new();
+        for (own, own_calls) in shared(tree.root_node(), |share| {
+            Self::forms_in(tree, query, language, age, source, share)
+        }) {
+            forms.extend(own);
+            calls.extend(own_calls);
         }
         let mut syntax = Self {
             forms,

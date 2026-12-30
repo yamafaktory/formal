@@ -55,6 +55,7 @@ use super::{
         with_puts,
     },
     quoted::quoted,
+    shares::shared,
     waiting::{
         awaited_block,
         joined,
@@ -148,14 +149,17 @@ pub(super) fn is_near(near: Option<&Near>, node: Node<'_>) -> bool {
     near.is_none_or(|near| near.holds(node))
 }
 
-pub(super) fn erased<'b>(
+type Ranges = Vec<(usize, usize)>;
+
+/// What goes away in the code of `near`, and what another text replaces there.
+fn passed<'b>(
     (tree, near): (&Tree, Option<&Near>),
     language: &Language,
     source: &str,
     macros: &[(&str, &str)],
-    build: &dyn Fn(usize) -> Build<'b>,
+    build: &(dyn Fn(usize) -> Build<'b> + Sync),
     expander: &Expander<'_>,
-) -> Option<Rewritten> {
+) -> (Ranges, Vec<Call>) {
     let mut found = Vec::new();
     gather(tree.root_node(), near, language, source, &mut found);
     let mut calls = Vec::new();
@@ -176,6 +180,32 @@ pub(super) fn erased<'b>(
             &mut calls,
         );
     }
+    (found, calls)
+}
+
+pub(super) fn erased<'b>(
+    (tree, near): (&Tree, Option<&Near>),
+    language: &Language,
+    source: &str,
+    macros: &[(&str, &str)],
+    build: &(dyn Fn(usize) -> Build<'b> + Sync),
+    expander: &Expander<'_>,
+) -> Option<Rewritten> {
+    let pass =
+        |near: Option<&Near>| passed((tree, near), language, source, macros, build, expander);
+    let (found, mut calls) = if near.is_some() {
+        pass(near)
+    } else {
+        let mut whole = (Vec::new(), Vec::new());
+        for (found, calls) in shared(tree.root_node(), |share| {
+            let all = share == tree.root_node().byte_range();
+            pass((!all).then(|| Near::only(&share)).as_ref())
+        }) {
+            whole.0.extend(found);
+            whole.1.extend(calls);
+        }
+        whole
+    };
     calls.sort_by_key(|call: &Call| (call.start, call.end));
     let mut widest: Vec<(usize, usize)> = Vec::new();
     let mut ordered = found.clone();

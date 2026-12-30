@@ -3,6 +3,10 @@
 use std::{
     collections::HashSet,
     rc::Rc,
+    sync::{
+        Mutex,
+        PoisonError,
+    },
 };
 
 use tree_sitter::{
@@ -94,7 +98,7 @@ fn rewritten<'b>(
     language: &Language,
     whole: &str,
     (known, rows, round): (&[(&str, &str)], &[usize], usize),
-    build: &dyn Fn(usize) -> Build<'b>,
+    build: &(dyn Fn(usize) -> Build<'b> + Sync),
 ) -> Option<Rewritten> {
     let own = match language.modules {
         Some(_) if round < ROUNDS => macros::macros(tree, whole),
@@ -134,7 +138,76 @@ pub(super) struct Prepared<'p> {
     risky: Rc<HashSet<String>>,
 }
 
+/// The last project that formal prepared for an open model. A function that formal refuses gets a
+/// model with a gap instead, and then the same project comes again.
+static LAST: Mutex<Option<Opened>> = Mutex::new(None);
+
+struct Opened {
+    parts: Vec<Part>,
+    version: Option<String>,
+    loaded: &'static Loaded,
+    age: usize,
+    whole: String,
+    tree: Tree,
+    rows: Vec<usize>,
+    macros: Vec<(&'static str, &'static str)>,
+    round: usize,
+    conditioned: bool,
+    risky: HashSet<String>,
+}
+
 impl<'p> Prepared<'p> {
+    /// The same as [`Prepared::of`] and then [`Prepared::open`].
+    pub(super) fn opened(parts: &'p [Part], version: Option<&str>) -> Result<Self, Refusal> {
+        if let Some(prepared) = Self::remembered(parts, version) {
+            return Ok(prepared);
+        }
+        let mut prepared = Self::of(parts, version)?;
+        prepared.open()?;
+        Ok(prepared)
+    }
+
+    fn remembered(parts: &'p [Part], version: Option<&str>) -> Option<Self> {
+        let last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = last.as_ref()?;
+        if last.version.as_deref() != version || last.parts != parts {
+            return None;
+        }
+        let mut parser = Parser::new();
+        parser.set_language(&last.tree.language()).ok()?;
+        Some(Self {
+            parts,
+            loaded: last.loaded,
+            age: last.age,
+            parser,
+            whole: last.whole.clone(),
+            tree: last.tree.clone(),
+            rows: last.rows.clone(),
+            macros: last.macros.clone(),
+            round: last.round,
+            conditioned: last.conditioned,
+            risky: Rc::new(last.risky.clone()),
+        })
+    }
+
+    /// Keeps the project for [`Prepared::opened`].
+    pub(super) fn remember(&self, version: Option<&str>) {
+        let opened = Opened {
+            parts: self.parts.to_vec(),
+            version: version.map(str::to_string),
+            loaded: self.loaded,
+            age: self.age,
+            whole: self.whole.clone(),
+            tree: self.tree.clone(),
+            rows: self.rows.clone(),
+            macros: self.macros.clone(),
+            round: self.round,
+            conditioned: self.conditioned,
+            risky: (*self.risky).clone(),
+        };
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(opened);
+    }
+
     pub(super) fn of(parts: &'p [Part], version: Option<&str>) -> Result<Self, Refusal> {
         let Some((Part { file, text, .. }, package)) = parts.split_first() else {
             return Err(refuse("formal needs a file".to_string()));

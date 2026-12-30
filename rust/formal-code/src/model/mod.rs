@@ -80,6 +80,7 @@ mod results;
 mod shadowed;
 mod shapes;
 mod shared;
+mod shares;
 mod shown;
 mod sides;
 mod standard;
@@ -504,6 +505,7 @@ fn from(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Ref
             return Err(why);
         }
         prepared.open()?;
+        prepared.remember(version);
         prepared.read(name, true)
     })
 }
@@ -542,8 +544,7 @@ fn gap_of(
     version: Option<&str>,
     why: &Refusal,
 ) -> Result<String, Refusal> {
-    let mut prepared = Prepared::of(parts, version)?;
-    prepared.open()?;
+    let mut prepared = Prepared::opened(parts, version)?;
     let rest = Reach {
         open: true,
         cuts: true,

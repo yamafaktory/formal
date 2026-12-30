@@ -2,16 +2,16 @@
 //! call, so formal reads the text for them once.
 
 use std::{
-    cell::OnceCell,
     collections::HashSet,
+    sync::OnceLock,
 };
 
 const KINDS: [&str; 7] = ["fn", "struct", "enum", "union", "trait", "mod", "type"];
 
 pub(super) struct Named<'s> {
     source: &'s str,
-    declared: OnceCell<HashSet<(&'static str, &'s str)>>,
-    imported: OnceCell<HashSet<&'s str>>,
+    declared: OnceLock<HashSet<(&'static str, &'s str)>>,
+    imported: OnceLock<HashSet<&'s str>>,
 }
 
 fn is_word(letter: char) -> bool {
@@ -22,8 +22,8 @@ impl<'s> Named<'s> {
     pub(super) fn of(source: &'s str) -> Self {
         Self {
             source,
-            declared: OnceCell::new(),
-            imported: OnceCell::new(),
+            declared: OnceLock::new(),
+            imported: OnceLock::new(),
         }
     }
 
