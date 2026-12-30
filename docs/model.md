@@ -44,6 +44,7 @@ Two rules keep a model right:
 - An item never goes away when code can mean it without a word for it. An `impl` of a library type and an `impl` for each type `T` are
   examples. So is a `drop`.
 - An `impl` can stand in a macro call, in a `const _` or in the body of a function. `needed.rs` keeps that item as soon as it keeps the type.
+- A macro of the project can write an `impl` too. Its call then counts with each type in the call and in the text of that macro.
 - A name that `needed.rs` cannot follow keeps the signature of each item of that name. Then the missing body shows in the answer.
 
 `shares.rs` gives each thread some of the items of the text. `Prepared::opened` remembers the last project, because a function that
