@@ -178,7 +178,13 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn place_of(constant: Node<'t>) -> i128 {
-        std::iter::successors(constant.prev_named_sibling(), Node::prev_named_sibling)
+        let Some(above) = constant.parent() else {
+            return 0;
+        };
+        let mut cursor = above.walk();
+        let before = above.named_children(&mut cursor);
+        before
+            .take_while(|held| held.end_byte() <= constant.start_byte())
             .filter(|held| held.kind() == constant.kind())
             .map(|_| 1)
             .sum()

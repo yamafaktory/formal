@@ -1,5 +1,7 @@
 //! The values that run code of their own when they go away.
 
+use std::collections::HashSet;
+
 use tree_sitter::Node;
 
 use super::{
@@ -155,13 +157,12 @@ impl<'t> Translator<'_, 't> {
         if !kept || self.dropping.is_empty() || self.is_handed_back(node) {
             return;
         }
-        let mut seen: Vec<&'t str> = Vec::new();
+        let mut seen: HashSet<&'t str> = HashSet::new();
         let mut waiting = self.words_of(node);
         while let Some(word) = waiting.pop() {
-            if seen.contains(&word) {
+            if !seen.insert(word) {
                 continue;
             }
-            seen.push(word);
             let kinds = ["record", "choice"].iter();
             let types = kinds.flat_map(|kind| self.syntax.named(kind, word));
             waiting.extend(types.flat_map(|own| self.words_of(own)));
@@ -174,7 +175,7 @@ impl<'t> Translator<'_, 't> {
                 waiting.extend(answer);
             }
         }
-        let own = self.dropping.iter().filter(|name| seen.contains(name));
+        let own = self.dropping.iter().filter(|name| seen.contains(*name));
         let mut endings = self.reach.endings.borrow_mut();
         endings.extend(own.map(|name| (self.frame.function, (*name).to_string())));
     }

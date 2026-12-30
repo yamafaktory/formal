@@ -33,6 +33,7 @@ use super::{
         Expander,
     },
     modelled,
+    named::Named,
     outside::Reach,
     placed,
     settled,
@@ -104,6 +105,7 @@ fn rewritten<'b>(
         library: &language.expands,
         starts: &line_starts(whole, rows),
         round,
+        named: Named::of(whole),
     };
     erased((tree, near), language, whole, known, build, &expander)
 }

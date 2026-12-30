@@ -135,28 +135,11 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn field_by(&self, name: &str) -> Option<Held> {
-        let mut found = Vec::new();
-        self.fields_named(self.syntax.root, name, &mut found);
+        let found = self.syntax.fields(name);
         let mut held = found.iter().map(|ty| self.typed_by(*ty));
         let first = held.next()?;
         held.all(|other| other.turns == first.turns && other.lent == first.lent)
             .then_some(first)
-    }
-
-    fn fields_named(&self, node: Node<'t>, name: &str, found: &mut Vec<Node<'t>>) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            if child.kind() == "field_declaration"
-                && let (Some(held), Some(ty)) = (
-                    child.child_by_field_name("name"),
-                    child.child_by_field_name("type"),
-                )
-                && self.syntax.text(held) == name
-            {
-                found.push(ty);
-            }
-            self.fields_named(child, name, found);
-        }
     }
 
     fn typed_by(&self, ty: Node<'t>) -> Held {

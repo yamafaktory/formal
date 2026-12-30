@@ -706,7 +706,7 @@ impl<'t> Translator<'_, 't> {
         self.with_captured(node, &mut settled, &functions)?;
         let result = self.settled_type(node, "the result", &result)?;
         let frame = std::mem::replace(&mut self.frame, saved);
-        for (_, line) in &mut lines {
+        for (_, line) in lines.iter_mut() {
             *line = self.rendered(line, node)?;
         }
         self.settle_tables(node)?;
@@ -726,7 +726,7 @@ impl<'t> Translator<'_, 't> {
             name: defined(&lean),
             parameters: settled,
             result: done.gives(),
-            lines,
+            lines: lines.taken(),
             changed,
             recursive,
         });
@@ -735,7 +735,7 @@ impl<'t> Translator<'_, 't> {
 
     fn settle_tables(&mut self, node: Node<'t>) -> Outcome<()> {
         let mut tables = std::mem::take(&mut self.tables);
-        for table in &mut tables {
+        for table in tables.iter_mut() {
             table.ty = self.rendered(&table.ty, node)?;
             table.text = self.rendered(&table.text, node)?;
         }

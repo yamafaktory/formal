@@ -383,7 +383,7 @@ impl<'t> Translator<'_, 't> {
             names.join(" ")
         ));
         let depth = self.frame.depth + 1;
-        let lines = starts.into_iter().chain(inner.lines);
+        let lines = starts.into_iter().chain(inner.lines.taken());
         let lines = lines.map(|(at, line)| (depth + at, line));
         self.frame.lines.extend(lines);
         Ok(Callback {

@@ -33,6 +33,7 @@ use super::{
     macros::Expander,
     modules::imports,
     moving::standing,
+    named::Named,
     parted::{
         each_lent,
         ended_range,
@@ -78,7 +79,7 @@ pub(super) fn usable<'l>(tree: &Tree, language: &'l Language, source: &str) -> M
     redefined(
         tree.root_node(),
         source,
-        &language.standard,
+        (&language.standard, &crates(&language.standard, source)),
         &mut own,
         &mut renamed,
     );
@@ -255,7 +256,7 @@ const EACH: &str = "#";
 fn redefined<'s>(
     node: Node<'_>,
     source: &'s str,
-    standard: &[String],
+    (standard, open): (&[String], &[Crate<'_>]),
     found: &mut HashSet<&'s str>,
     renamed: &mut Vec<(&'s str, &'s str)>,
 ) {
@@ -288,7 +289,7 @@ fn redefined<'s>(
             let path = path.map_or("", |path| &source[path.byte_range()]);
             let own = ["crate", "self", "super"];
             let home = path.split("::").next().unwrap_or_default().trim();
-            let library = is_standard(path, source, standard);
+            let library = is_standard(path, open);
             let word = |wanted: &str| {
                 let all = wanted == ANY;
                 let found = words(path).find(|word| *word == wanted);
@@ -308,23 +309,40 @@ fn redefined<'s>(
         }
         _ => {
             for child in node.named_children(&mut cursor) {
-                redefined(child, source, standard, found, renamed);
+                redefined(child, source, (standard, open), found, renamed);
             }
         }
     }
 }
 
+/// A crate of the standard library that no module of the files hides. `named` says that the files
+/// name it with `extern crate`.
+struct Crate<'l> {
+    name: &'l str,
+    named: bool,
+}
+
+fn crates<'l>(standard: &'l [String], source: &str) -> Vec<Crate<'l>> {
+    let open = standard
+        .iter()
+        .filter(|name| !source.contains(&format!("mod {name}")));
+    open.map(|name| Crate {
+        name,
+        named: source.contains(&format!("extern crate {name};")),
+    })
+    .collect()
+}
+
 /// Whether an import takes its names from the standard library, perhaps through the name that
 /// `extern crate` gives it at the top of the crate.
-fn is_standard(path: &str, source: &str, standard: &[String]) -> bool {
+fn is_standard(path: &str, open: &[Crate<'_>]) -> bool {
     let mut roots = path.split("::").map(str::trim);
     let first = roots.next().unwrap_or_default();
     let through = first == "crate";
     let root = if through { roots.next() } else { Some(first) };
     root.is_some_and(|root| {
-        standard.iter().any(|name| name == root)
-            && !source.contains(&format!("mod {root}"))
-            && (!through || source.contains(&format!("extern crate {root};")))
+        let known = open.iter().find(|held| held.name == root);
+        known.is_some_and(|held| !through || held.named)
     })
 }
 
@@ -423,14 +441,19 @@ fn is_taken(above: Option<Node<'_>>, source: &str, methods: &[&str]) -> bool {
 
 /// Whether `node` is the path of a function that the file does not declare, given to a method that
 /// calls it.
-fn is_passed_outside(node: Node<'_>, above: Option<Node<'_>>, source: &str) -> bool {
+fn is_passed_outside(
+    node: Node<'_>,
+    above: Option<Node<'_>>,
+    source: &str,
+    named: &Named<'_>,
+) -> bool {
     let path = matches!(node.kind(), "identifier" | "scoped_identifier");
     if !path || !is_taken(above, source, &TAKERS) && !is_taken(above, source, &MAKERS) {
         return false;
     }
     let path = &source[node.byte_range()];
     if node.kind() == "identifier" {
-        return is_imported(path, source) && !declares(&["fn", "struct"], path, source);
+        return named.imports(path) && !named.declares(&["fn", "struct"], path);
     }
     let mut words = path.rsplit("::");
     let (Some(_), Some(owner)) = (words.next(), words.next()) else {
@@ -452,32 +475,7 @@ fn is_passed_outside(node: Node<'_>, above: Option<Node<'_>>, source: &str) -> b
         && path
             .chars()
             .all(|letter| letter.is_alphanumeric() || "_:".contains(letter))
-        && !declares(
-            &["struct", "enum", "union", "trait", "mod", "type"],
-            owner,
-            source,
-        )
-}
-
-/// Whether `source` declares `name` with one of the words `kinds`.
-fn declares(kinds: &[&str], name: &str, source: &str) -> bool {
-    let letter = |letter: char| letter.is_alphanumeric() || letter == '_';
-    kinds.iter().any(|kind| {
-        let declared = format!("{kind} {name}");
-        source
-            .match_indices(&declared)
-            .any(|(at, _)| !source[at + declared.len()..].starts_with(letter))
-    })
-}
-
-/// Whether a `use` of `source` brings `name` in.
-fn is_imported(name: &str, source: &str) -> bool {
-    let mut uses = source.split("use ").skip(1);
-    uses.any(|rest| {
-        let path = rest.split(';').next().unwrap_or(rest);
-        let mut words = path.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
-        words.any(|word| word == name)
-    })
+        && !named.declares(&["struct", "enum", "union", "trait", "mod", "type"], owner)
 }
 
 /// A call of `for_each` on the items of a list that the code can change, written as a loop.
@@ -676,8 +674,13 @@ fn unmixed(node: Node<'_>, source: &str) -> Option<String> {
 }
 
 /// A function of a trait of the library that is given by its path, written as a closure.
-fn closed(node: Node<'_>, above: Option<Node<'_>>, source: &str) -> Option<String> {
-    if is_passed_outside(node, above, source) {
+fn closed(
+    node: Node<'_>,
+    above: Option<Node<'_>>,
+    source: &str,
+    named: &Named<'_>,
+) -> Option<String> {
+    if is_passed_outside(node, above, source, named) {
         let path = &source[node.byte_range()];
         return Some(if is_taken(above, source, &MAKERS) {
             format!("|| {path}()")
@@ -948,7 +951,7 @@ fn expanded(
         return;
     }
     if let Some(text) = unbracketed(node, source)
-        .or_else(|| closed(node, above, source))
+        .or_else(|| closed(node, above, source, &expander.named))
         .or_else(|| assigning(node, above, source))
         .or_else(|| declaring(node, source))
         .or_else(|| with_a_name(node, source))

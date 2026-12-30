@@ -8,6 +8,7 @@ use super::{
         Form,
         Syntax,
     },
+    together::Together,
     translate::{
         Outcome,
         Translator,
@@ -202,7 +203,8 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.hopeless.get(&place) {
             return Err(why.clone());
         }
-        let saved = self.clone();
+        let mut saved = self.clone();
+        saved.hopeless = Together::default();
         self.own_value(node).or_else(|why| {
             self.back_to(saved);
             let found = self.outside_value(node).ok().flatten().ok_or(why);

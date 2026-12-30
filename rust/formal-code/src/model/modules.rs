@@ -1,7 +1,10 @@
 //! What a name refers to, in a language where each file is a module and imports its names.
 
 use std::{
-    cell::RefCell,
+    cell::{
+        OnceCell,
+        RefCell,
+    },
     collections::{
         HashMap,
         HashSet,
@@ -67,6 +70,17 @@ pub(super) struct Found<'t> {
     homes: RefCell<HashMap<usize, Module>>,
     items: RefCell<HashMap<(String, Asked), Vec<Node<'t>>>>,
     cases: RefCell<HashMap<(Module, String, usize), Vec<Case>>>,
+    /// Each `impl` of a trait that is for one type: the trait, and the name of the type.
+    owners: OnceCell<Vec<(&'t str, Node<'t>)>>,
+    /// The types that the fields of one name have.
+    fields: OnceCell<HashMap<&'t str, Vec<Node<'t>>>>,
+    uses: OnceCell<Vec<Node<'t>>>,
+    /// Whether a name starts the path of a module of the project, by the module that names it.
+    own_modules: RefCell<HashMap<(Module, String), bool>>,
+    /// The type that each function belongs to.
+    pub(super) held_by: RefCell<HashMap<usize, Option<Node<'t>>>>,
+    /// Whether an `impl` that formal cannot read holds a function, by its type and its name.
+    pub(super) unread: RefCell<HashMap<(Option<String>, String), bool>>,
 }
 
 pub(super) fn imports(text: &str) -> Vec<Import> {
@@ -163,16 +177,19 @@ impl<'t> Syntax<'t> {
             let inside = |held: &Node<'t>| held.byte_range().contains(&node.start_byte());
             files.contains(&self.part(node)) || inline.iter().any(inside)
         };
-        let mut uses = Vec::new();
-        self.uses(self.root, &mut uses);
+        let uses = self.found.uses.get_or_init(|| {
+            let mut uses = Vec::new();
+            self.uses(self.root, &mut uses);
+            uses
+        });
         let own = !files.is_empty() || !inline.is_empty();
         let opaque = uses
             .iter()
             .any(|held| within(*held) && self.text(*held).contains("::*"));
         let every = !own || opaque;
-        let imported = uses.into_iter().filter(|held| every || within(*held));
+        let imported = uses.iter().filter(|held| every || within(**held));
         let imported: HashSet<&str> = imported
-            .flat_map(|held| words_of(self.text(held)))
+            .flat_map(|held| words_of(self.text(*held)))
             .collect();
         let arch = path.get(1).is_some_and(|word| word == "arch");
         let known = words.iter().filter(|word| {
@@ -302,6 +319,62 @@ impl<'t> Syntax<'t> {
         None
     }
 
+    pub(super) fn owners(&self) -> &[(&'t str, Node<'t>)] {
+        self.found.owners.get_or_init(|| {
+            let mut found = Vec::new();
+            self.gather_owners(self.root, &mut found);
+            found
+        })
+    }
+
+    fn gather_owners(&self, node: Node<'t>, found: &mut Vec<(&'t str, Node<'t>)>) {
+        if let Some(form) = self.form(node)
+            && form.kind == "owner"
+            && form.setting("is") != Some("blanket")
+            && let (Some(held), Some(name)) = (form.part("trait"), form.part("name"))
+        {
+            let held = self.text(held);
+            found.push((held.rsplit("::").next().unwrap_or(held), name));
+        }
+        for child in Self::children(node) {
+            self.gather_owners(child, found);
+        }
+    }
+
+    /// The names in each `use` that another module can see.
+    pub(super) fn passed_on(&self) -> HashSet<&'t str> {
+        let mut uses = Vec::new();
+        self.uses(self.root, &mut uses);
+        let seen = uses.into_iter().map(|held| self.text(held));
+        let seen = seen.filter(|text| text.starts_with("pub"));
+        seen.flat_map(words_of).collect()
+    }
+
+    /// The types of the fields named `name`.
+    pub(super) fn fields(&self, name: &str) -> &[Node<'t>] {
+        let fields = self.found.fields.get_or_init(|| {
+            let mut found = HashMap::new();
+            self.gather_fields(self.root, &mut found);
+            found
+        });
+        fields.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    fn gather_fields(&self, node: Node<'t>, found: &mut HashMap<&'t str, Vec<Node<'t>>>) {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "field_declaration"
+                && let (Some(held), Some(ty)) = (
+                    child.child_by_field_name("name"),
+                    child.child_by_field_name("type"),
+                )
+            {
+                found.entry(self.text(held)).or_default().push(ty);
+            }
+            self.gather_fields(child, found);
+        }
+    }
+
     fn uses(&self, node: Node<'t>, found: &mut Vec<Node<'t>>) {
         if self.form(node).is_some_and(|form| form.kind == "uses") {
             found.push(node);
@@ -384,16 +457,25 @@ impl<'t> Syntax<'t> {
 
     pub(super) fn is_own_module(&self, from: &Module, path: &str) -> bool {
         let first = path.split("::").next().unwrap_or(path).trim().to_string();
-        let mut from = from.clone();
+        let asked = (from.clone(), first);
+        if let Some(known) = self.found.own_modules.borrow().get(&asked) {
+            return *known;
+        }
+        let found = self.starts_module(from.clone(), &asked.1);
+        self.found.own_modules.borrow_mut().insert(asked, found);
+        found
+    }
+
+    fn starts_module(&self, mut from: Module, first: &String) -> bool {
         loop {
             if self
-                .module(&from, std::slice::from_ref(&first), None, STEPS)
+                .module(&from, std::slice::from_ref(first), None, STEPS)
                 .is_some()
             {
                 return true;
             }
             if from.last().is_none_or(|last| !last.starts_with(BODY)) {
-                return !self.named("module", &first).is_empty();
+                return !self.named("module", first).is_empty();
             }
             from.pop();
         }

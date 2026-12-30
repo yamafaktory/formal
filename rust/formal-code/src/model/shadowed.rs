@@ -2,7 +2,10 @@
 //! `for dst in rows` in `fn f(dst: &mut [u8])`. The inner one gets a name of its own here, because
 //! formal follows the changes of a variable by its name.
 
-use std::ops::Range;
+use std::{
+    collections::HashSet,
+    ops::Range,
+};
 
 use tree_sitter::{
     Node,
@@ -114,8 +117,17 @@ fn scope(node: Node<'_>) -> Option<(Vec<Node<'_>>, Node<'_>)> {
     }
 }
 
+/// The changes so far, and each word of the text that looks like a name formal gives.
+struct Names<'s> {
+    source: &'s str,
+    taken: Vec<&'s str>,
+    found: Changes,
+    changed: HashSet<Range<usize>>,
+}
+
 /// Gives the variables that `node` makes names of their own.
-fn own_names(node: Node<'_>, source: &str, around: &[Bound<'_>], found: &mut Changes) {
+fn own_names(node: Node<'_>, around: &[Bound<'_>], kept: &mut Names<'_>) {
+    let source = kept.source;
     let Some((patterns, body)) = scope(node) else {
         return;
     };
@@ -134,7 +146,7 @@ fn own_names(node: Node<'_>, source: &str, around: &[Bound<'_>], found: &mut Cha
             continue;
         }
         let mut new = format!("{name}_in_{}", node.start_position().row + 1);
-        while source.contains(&new) {
+        while kept.taken.iter().any(|word| word.contains(&new)) {
             new.push('_');
         }
         let mut changes = Vec::new();
@@ -142,37 +154,51 @@ fn own_names(node: Node<'_>, source: &str, around: &[Bound<'_>], found: &mut Cha
             .iter()
             .chain([&body])
             .try_for_each(|part| rename(*part, source, (name, &new), &mut changes).ok_or(()));
-        let known = |range: &Range<usize>| found.iter().any(|(held, _)| held == range);
+        let known = |range: &Range<usize>| kept.changed.contains(range);
         if done.is_ok() && !changes.iter().any(|(range, _)| known(range)) {
-            found.extend(changes);
+            let ranges = changes.iter().map(|(range, _)| range.clone());
+            kept.changed.extend(ranges);
+            kept.found.extend(changes);
         }
     }
 }
 
-fn gather<'s>(node: Node<'_>, source: &'s str, around: &[Bound<'s>], found: &mut Changes) {
+fn gather<'s>(node: Node<'_>, around: &[Bound<'s>], names: &mut Names<'s>) {
+    let source = names.source;
     let own = (node.kind() == "function_item").then(|| {
-        let mut names = Vec::new();
+        let mut held = Vec::new();
         let text = &source[node.byte_range()];
         if text.contains("&mut ") || text.contains("_mut(") || text.contains("&'") {
-            bound(node, source, &mut names);
+            bound(node, source, &mut held);
         }
-        names
+        held
     });
     let around = own.as_deref().unwrap_or(around);
-    own_names(node, source, around, found);
+    own_names(node, around, names);
     for child in children(node) {
-        gather(child, source, around, found);
+        gather(child, around, names);
     }
 }
 
 /// The text where no inner variable hides another one.
 pub(super) fn apart(tree: &Tree, source: &str) -> Option<String> {
-    let mut found = Vec::new();
-    gather(tree.root_node(), source, &[], &mut found);
+    let words = source.split(|letter: char| !(letter.is_alphanumeric() || letter == '_'));
+    let mut names = Names {
+        source,
+        taken: words.filter(|word| word.contains("_in_")).collect(),
+        found: Vec::new(),
+        changed: HashSet::new(),
+    };
+    gather(tree.root_node(), &[], &mut names);
+    let mut found = names.found;
     found.sort_by_key(|(range, _)| range.start);
-    let mut text = source.to_string();
-    for (range, new) in found.iter().rev() {
-        text.replace_range(range.clone(), new);
+    let mut text = String::with_capacity(source.len());
+    let mut at = 0;
+    for (range, new) in &found {
+        text += &source[at..range.start];
+        text += new;
+        at = range.end;
     }
+    text += &source[at..];
     (!found.is_empty()).then_some(text)
 }

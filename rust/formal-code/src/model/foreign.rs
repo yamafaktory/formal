@@ -493,7 +493,7 @@ impl<'t> Translator<'_, 't> {
         self.types.unknowns(gives, &mut left);
         let mut asked = self.reach.unsized_numbers.borrow_mut();
         let known = asked.len();
-        for (literal, ty) in &self.literals {
+        for (literal, ty) in self.literals.iter() {
             if left.contains(&self.types.head(ty)) {
                 asked.insert(literal.id());
             }

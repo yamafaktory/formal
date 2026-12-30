@@ -1,7 +1,10 @@
 //! Two types of one name in different modules. Lean holds the types of a model side by side, so the
 //! later one gets a name of its own, and so does each use that means it.
 
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use tree_sitter::Node;
 
@@ -121,6 +124,37 @@ fn gather<'t>(
     }
 }
 
+/// The other types that share a name with one of another module, unless a `pub use` passes that name
+/// on. Each one but the first of its name
+/// gets a name of its own at once, so that formal does not start again for each pair.
+fn others<'t>(syntax: &Syntax<'t>, twins: &BTreeSet<(String, usize)>) -> Vec<(String, Node<'t>)> {
+    let known: BTreeSet<&str> = twins.iter().map(|(name, _)| name.as_str()).collect();
+    let mut held: BTreeMap<&str, Vec<Node<'t>>> = BTreeMap::new();
+    for kind in ["record", "choice"] {
+        for node in syntax.every(kind) {
+            if let Some(name) = node.child_by_field_name("name") {
+                held.entry(syntax.text(name)).or_default().push(node);
+            }
+        }
+    }
+    let passed = syntax.passed_on();
+    held.retain(|name, nodes| {
+        let modules = nodes.iter().map(|node| syntax.module_of(*node));
+        let apart: BTreeSet<_> = modules.collect();
+        nodes.len() > 1
+            && apart.len() == nodes.len()
+            && !known.contains(name)
+            && !passed.contains(name)
+    });
+    let mut found = Vec::new();
+    for (name, mut nodes) in held {
+        nodes.sort_by_key(Node::start_byte);
+        let later = nodes.into_iter().skip(1);
+        found.extend(later.map(|node| (name.to_string(), node)));
+    }
+    found
+}
+
 /// `source` where each of `twins` has a name of its own: a name, and the place that declares it.
 pub(super) fn told_apart<'t>(
     syntax: &Syntax<'t>,
@@ -129,8 +163,12 @@ pub(super) fn told_apart<'t>(
 ) -> Option<String> {
     let words: BTreeSet<&str> = words_of(source).collect();
     let mut held: Vec<Twin<'t>> = Vec::new();
+    let mut wanted = Vec::new();
     for (name, at) in twins {
-        let declared = declared(syntax, name, *at)?;
+        wanted.push((name.clone(), declared(syntax, name, *at)?));
+    }
+    wanted.extend(others(syntax, twins));
+    for (name, declared) in wanted {
         let mut names = (2..).map(|number| format!("{name}_{number}"));
         let own = names.find(|own| {
             !words.contains(own.as_str()) && !held.iter().any(|twin| twin.own == *own)
