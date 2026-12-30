@@ -61,8 +61,12 @@ that stands for all the calls before it and for what they got. So two calls of t
 `other::get()` can depend on what `other::set(n)` got. These assumptions are not checked:
 
 - A call of outside code returns or panics. It does not run forever.
-- Outside code changes only what it can reach through a `&mut`. A type with `Cell`, `RefCell` or a lock can change behind a `&`. The
-  model does not follow such a change inside an outside value.
+- Outside code changes only what it can reach through a `&mut`. A type with `Cell` can change behind a `&`. The model does not follow
+  such a change inside an outside value.
+- The value behind a lock or a `RefCell` can change while the lock is free. So each time the code takes the lock, it gets an unknown value
+  of the type that the lock declares (`locks.rs`). While the code holds the guard, the model follows each change of that value. The model
+  does not say what the lock holds after the guard goes away, nor that a thread can wait for a lock forever.
+- In a model with many types, a type whose content nothing reads holds only an `id` (`unread.rs`). Two values with one `id` are the same.
 - A value of an outside type is only an identity. Two equal ones can hold different things at different times.
 - Code in `unsafe` keeps the rules of Rust. The model reads `get_unchecked` as an index with a check, so it stops where the index is out of
   range.
@@ -193,7 +197,7 @@ Hao Chen, "Diffo: Differential Auditing of Formalizations of Code", [arXiv 2612.
   that a name it declares again keeps its type.
 - Threads and tasks outside the forms above, `select!`, and a future that nothing awaits. Write a state machine for these:
   `docs/machines.md`.
-- The content of a `Cell`, a `RefCell` or a lock.
+- The content of a `Cell`, and what a lock or a `RefCell` keeps from one use to the next.
 - A function where a value with a `drop` of its own goes away, when its type holds a pointer or the function has `unsafe` code.
 - An iterator that an unknown call moves.
 - A trait of the code on a type of the library, when the library has a method of the same name.
@@ -211,6 +215,9 @@ crates that nobody looked at, that share was 75.0% on 2026-12-30.
 
 The engine draws on these papers:
 
+- Federico Poli, Xavier Denis, Peter Müller, Alexander J. Summers, "Reasoning about Interior Mutability in Rust using Library-Defined
+  Capabilities", PACMPL (OOPSLA) 2024, https://arxiv.org/abs/2405.08372. What stands behind a shared reference can change at each call that
+  is not pure. So **formal** knows nothing of the content when the code takes a lock.
 - Son Ho, Cédric Fournet, Jonathan Protzenko, Michael Naehrig, Joshua Clune, Patrick Longa, Guillaume Boisseau, Fernando Leal Sánchez,
   Aymeric Fromherz, Antoine Delignat-Lavaud, "Scaling Verification of Cryptographic Software with Aeneas, Rust, and Lean", 2026,
   https://arxiv.org/abs/2609.15648. A model without a memory, and unknown functions beside the known ones. Their unknown functions rest on

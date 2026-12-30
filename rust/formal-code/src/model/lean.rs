@@ -761,7 +761,15 @@ pub(super) fn spec(
     let mut closed = Closed::new((tables, definitions), types, unknown.keyed);
     let Some(closed) = &mut closed else {
         let parts = (tables, definitions);
-        return written(namespace, code, parts, unknown, types, None, numbers, texts);
+        return written(
+            namespace,
+            code,
+            parts,
+            unknown,
+            types,
+            None,
+            (numbers, texts),
+        );
     };
     let definitions = closed.definitions(definitions);
     let unknown = Unknown {
@@ -772,7 +780,13 @@ pub(super) fn spec(
     let parts = (tables, definitions.as_slice());
     let closed = Some(closed);
     written(
-        namespace, code, parts, &unknown, types, closed, numbers, texts,
+        namespace,
+        code,
+        parts,
+        &unknown,
+        types,
+        closed,
+        (numbers, texts),
     )
 }
 
@@ -783,8 +797,7 @@ fn written(
     unknown: &Unknown<'_>,
     types: &[(String, Type)],
     closed: Option<&mut Closed>,
-    numbers: &[i128],
-    texts: &[String],
+    (numbers, texts): (&[i128], &[String]),
 ) -> Option<String> {
     let (entry, others) = definitions.split_last()?;
     let mut body = String::new();

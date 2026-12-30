@@ -2,6 +2,22 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.37.0
+
+### Added
+
+- `formal model` follows the value behind a `Mutex`, a `RwLock` or a `RefCell` while Rust code holds it. Before, each use of that value was unknown. The locks of `std`, `parking_lot` and Tokio count, and a lock inside a `LazyLock`.
+- `formal model` knows `str::from_utf8` and `String::from_utf8`.
+
+### Changed
+
+- In a model with 40 types or more, a type whose content nothing reads holds only an `id`. A model of a large project gets much shorter. For one function it goes from 4541 to 1173 lines.
+
+### Fixed
+
+- `formal model` expands a macro that several files define in the same way.
+- `formal model` wrote a spec that Lean refuses when the value of a constant changes a variable inside its block.
+
 ## 3.36.1
 
 ### Fixed
