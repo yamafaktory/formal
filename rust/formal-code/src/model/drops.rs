@@ -119,7 +119,14 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn runs_drop(&self, node: Node<'t>, ty: &Type, function: usize) {
-        let apart = || !self.is_risky(node) && self.reaches_nothing(ty);
+        let mut around = std::iter::successors(Some(node), Node::parent);
+        let constant = around.all(|node| node.kind() != "function_item");
+        let function = if function == 0 {
+            self.calling.last().copied().unwrap_or(0)
+        } else {
+            function
+        };
+        let apart = || constant || !self.is_risky(node) && self.reaches_nothing(ty);
         if self.reach.open
             && function != 0
             && (apart() || self.lends_nothing(node) || self.loosens(node, function))
@@ -181,9 +188,8 @@ impl<'t> Translator<'_, 't> {
     /// Whether the model can follow what the `drop` of the value that `node` makes changes. Each
     /// value that the function lends gets an unknown one before each later use.
     fn loosens(&self, node: Node<'t>, function: usize) -> bool {
-        let names = self.lent_by_name(node);
-        let names = names.filter(|(_, caller)| !caller || self.calling.len() == 1);
-        names.is_some_and(|(names, _)| self.loosen_all(node, function, &names))
+        self.lent_by_name(node)
+            .is_some_and(|names| self.loosen_all(node, function, &names))
     }
 
     /// Runs the `drop` of each type that the function lets go, as code that nothing is known about.

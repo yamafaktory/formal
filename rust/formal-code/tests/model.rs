@@ -7840,3 +7840,28 @@ fn constants_and_functions_of_outside_types_are_questions() {
         assert!(!model.contains("with the code at"), "{source}\n{model}");
     }
 }
+
+#[test]
+fn the_drop_of_a_value_with_a_pointer_is_an_unknown_step() {
+    let types = "struct G { p: *mut u8 }\nimpl Drop for G { fn drop(&mut self) { unsafe { *self.p = 0; } } }\nimpl G { fn new(n: &mut u8) -> G { G { p: n as *mut u8 } } const fn none() -> G { G { p: std::ptr::null_mut() } } fn clear(&mut self) { *self = EMPTY; } }\nconst EMPTY: G = G::none();\nfn hold(a: &mut u8) { let g = G::new(a); }\nfn end(g: G) {}\n";
+    for (function, held) in [
+        (
+            "fn f(n: u8) -> u8 { let mut a = n; { let g = G::new(&mut a); } a }",
+            "f::a with each change",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut a = n; hold(&mut a); a }",
+            "hold::a with each change",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut a = n; let g = G::new(&mut a); end(g); a }",
+            "f::a with each change",
+        ),
+        ("fn f(g: &mut G) { g.clear(); }", "G::drop with the code"),
+    ] {
+        let source = format!("{types}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+        assert!(strict(&source).is_err(), "{function}");
+    }
+}

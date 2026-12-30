@@ -256,16 +256,17 @@ impl<'t> Translator<'_, 't> {
             .is_some_and(|(lends, body)| !lends.found(body))
     }
 
-    /// The names of the values that the function around `node` lends as a `&mut`, with those that
-    /// are a `&mut` of the caller. There is no answer when one of the values has no name.
-    pub(super) fn lent_by_name(&self, node: Node<'t>) -> Option<(Vec<&'t str>, bool)> {
+    /// The names of the values that the function around `node` lends as a `&mut`. When one of them has
+    /// no name, these are all the names that the function can change.
+    pub(super) fn lent_by_name(&self, node: Node<'t>) -> Option<Vec<&'t str>> {
         let (lends, body) = self.lends_of(node)?;
         let mut names = Vec::new();
-        let whole = lends.lending(body, &mut names);
+        if !lends.lending(body, &mut names) {
+            names.extend(lends.changed.iter().chain(&lends.lent));
+        }
         names.sort_unstable();
         names.dedup();
-        let caller = names.iter().any(|name| lends.lent.contains(name));
-        whole.then_some((names, caller))
+        Some(names)
     }
 
     fn lends_of(&self, node: Node<'t>) -> Option<(Lends<'_, 't>, Node<'t>)> {
