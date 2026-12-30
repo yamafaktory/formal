@@ -387,6 +387,55 @@ struct Case {
     function: String,
 }
 
+#[test]
+fn an_impl_for_another_name_of_a_type_is_one_for_the_type() {
+    let base = "trait T { fn g(&self) -> u8 { 1 } }\nstruct P(u8);\nfn f(p: &P) -> u8 { p.g() }";
+    let filler = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let part = |module: &[&str], text: &str| Part {
+        file: format!("{}.rs", module.join("/")),
+        text: text.to_string(),
+        module: module.iter().map(ToString::to_string).collect(),
+        features: None,
+    };
+    let exact = [
+        "type Q = P; impl T for Q { fn g(&self) -> u8 { 2 } }",
+        "type R = P; type Q = R; impl T for Q { fn g(&self) -> u8 { 2 } }",
+        "type Q = P; impl T for P {} impl Q { fn g(&self) -> u8 { 2 } }",
+        "mod m { pub type Q = super::P; } impl T for m::Q { fn g(&self) -> u8 { 2 } }",
+        "mod m { use super::P; pub type Q = P; } use m::Q; impl T for Q { fn g(&self) -> u8 { 2 } }",
+        "mod m { pub type Q = super::P; pub mod n { use super::*; impl crate::T for Q { fn g(&self) -> u8 { 2 } } } }",
+    ];
+    let open_ones = ["type Q<X> = P; impl T for Q<u8> { fn g(&self) -> u8 { 2 } }"];
+    for held in exact.iter().chain(&open_ones) {
+        let own = part(&["a"], &format!("{base}\n{held}"));
+        let other = part(&["a", "large"], &filler);
+        for parts in [vec![own.clone()], vec![own.clone(), other]] {
+            let text = any_model(&parts, "f", None).unwrap_or_else(|why| panic!("{held}\n{why}"));
+            let is_open = text.contains("gap: ");
+            assert_eq!(is_open, open_ones.contains(held), "{held}\n{text}");
+            assert!(is_open || text.contains("return 2"), "{held}\n{text}");
+        }
+    }
+}
+
+#[test]
+fn a_type_with_a_new_name_keeps_the_old_one_where_a_use_gives_it() {
+    let types = "mod a { pub struct Q(pub u8); pub struct P(pub u8); impl P { pub fn v(&self) -> u8 { 1 } } }\nmod b { pub struct Q(pub u8); pub struct P(pub u8); impl P { pub fn v(&self) -> u8 { 2 } } }\nfn q(x: &a::Q, y: &b::Q) -> u8 { x.0 & y.0 }\nfn f(x: &a::Q, y: &b::Q, p: &b::P) -> u8 { q(x, y) & c::d::w(p) }";
+    for held in [
+        "mod c { use crate::b::P; pub mod d { pub fn w(p: &super::P) -> u8 { p.v() } } pub fn z(p: &P) -> u8 { p.v() } }",
+        "mod c { use crate::b::P; pub mod d { use super::P; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { use crate::b::P; pub mod d { use super::*; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { use crate::b::*; pub mod d { use super::*; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { pub use crate::b::P; pub mod d { use crate::c::P; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { use crate::b::*; pub mod d { pub fn w(p: &super::P) -> u8 { p.v() } } }",
+    ] {
+        let source = format!("{types}\n{held}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{held}\n{why}"));
+        assert!(!model.contains("gap: "), "{held}\n{model}");
+        assert!(model.contains("return 2"), "{held}\n{model}");
+    }
+}
+
 /// Runs `holds` for each of `cases`, on several threads.
 fn for_each_case(cases: &[Case], holds: impl Fn(&Case) + Sync) {
     let next = AtomicUsize::new(0);
@@ -453,6 +502,59 @@ fn a_large_project_around_the_code_changes_no_model() {
             .collect();
         assert!(missed.is_empty(), "{file} {function}: {missed:?}");
     });
+}
+
+#[test]
+fn a_constant_that_formal_left_out_starts_the_reading_again() {
+    let filler = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let part = |module: &[&str], text: &str| Part {
+        file: format!("{}.rs", module.join("/")),
+        text: text.to_string(),
+        module: module.iter().map(ToString::to_string).collect(),
+        features: None,
+    };
+    let parts = [
+        part(
+            &["a"],
+            "mod consts;\nmod large;\nuse crate::consts::*;\npub fn f(n: u8) -> u8 { n / LIMIT }",
+        ),
+        part(&["a", "consts"], "pub const LIMIT: u8 = 5;"),
+        part(&["a", "large"], &filler),
+    ];
+    let text = any_model(&parts, "f", None).expect("a model");
+    assert!(
+        !text.contains("gap: ") && text.contains("Int.tdiv n 5"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_drop_that_a_macro_or_a_constant_holds_runs_in_a_large_project() {
+    let filler = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let given = "impl Drop for K { fn drop(&mut self) { panic!(\"no\"); } }";
+    for held in [
+        given.to_string(),
+        format!("const _: () = {{ {given} }};"),
+        format!("macro_rules! cfg_rt {{ ($($i:item)*) => {{ $($i)* }} }} cfg_rt! {{ {given} }}"),
+        format!("mod other {{ pub trait Drop {{ fn look(&self); }} }} {given}"),
+    ] {
+        let source = format!("struct K;\n{held}\nfn f(n: u8) -> u8 {{ let _k = K; n }}");
+        let part = |module: &[&str], text: &str| Part {
+            file: format!("{}.rs", module.join("/")),
+            text: text.to_string(),
+            module: module.iter().map(ToString::to_string).collect(),
+            features: None,
+        };
+        let own = part(&["a"], &source);
+        let alone = any_model(std::slice::from_ref(&own), "f", None).map_err(|why| why.what);
+        let parts = [own, part(&["a", "large"], &filler)];
+        let beside = any_model(&parts, "f", None).map_err(|why| why.what);
+        assert_eq!(alone, beside, "{held}");
+        assert!(
+            beside.is_err() || beside.is_ok_and(|text| text.contains("drop")),
+            "{held}"
+        );
+    }
 }
 
 #[test]

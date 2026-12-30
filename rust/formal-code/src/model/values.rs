@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::{
     lean::Table,
+    needed::LEFT_OUT,
     syntax::{
         Form,
         Syntax,
@@ -735,7 +736,8 @@ impl<'t> Translator<'_, 't> {
             (Err(why), Some((before, known))) => (why, before, known),
             (value, _) => return value,
         };
-        if self.reach.size() != known || !self.checked() {
+        let is_left_out = why.what.contains(LEFT_OUT);
+        if is_left_out || self.reach.size() != known || !self.checked() {
             return Err(why);
         }
         self.back_to(before);

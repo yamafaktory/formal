@@ -341,15 +341,6 @@ impl<'t> Syntax<'t> {
         }
     }
 
-    /// The names in each `use` that another module can see.
-    pub(super) fn passed_on(&self) -> HashSet<&'t str> {
-        let mut uses = Vec::new();
-        self.uses(self.root, &mut uses);
-        let seen = uses.into_iter().map(|held| self.text(held));
-        let seen = seen.filter(|text| text.starts_with("pub"));
-        seen.flat_map(words_of).collect()
-    }
-
     /// The types of the fields named `name`.
     pub(super) fn fields(&self, name: &str) -> &[Node<'t>] {
         let fields = self.found.fields.get_or_init(|| {
@@ -495,6 +486,55 @@ impl<'t> Syntax<'t> {
             }
             from.pop();
         }
+    }
+
+    /// Whether `path` finds its type through a `use` that names the type. Such a `use` can give the
+    /// type its old name when the type gets a new one, so `path` stays as it is.
+    pub(super) fn keeps_name(&self, kinds: &[&str], from: &Module, path: &str) -> bool {
+        let words = path.split("::").map(|word| word.trim().to_string());
+        let path: Vec<String> = words.collect();
+        let mut from = from.clone();
+        while self.reached(kinds, &from, &path, None, STEPS).is_empty() {
+            if from.last().is_none_or(|last| !last.starts_with(BODY)) {
+                return false;
+            }
+            from.pop();
+        }
+        self.is_passed(kinds, &from, &path, None, STEPS)
+    }
+
+    fn is_passed(
+        &self,
+        kinds: &[&str],
+        from: &Module,
+        path: &[String],
+        skip: Option<&Import>,
+        steps: usize,
+    ) -> bool {
+        let Some((name, above)) = path.split_last() else {
+            return false;
+        };
+        let (Some(module), Some(steps)) =
+            (self.module(from, above, skip, steps), steps.checked_sub(1))
+        else {
+            return false;
+        };
+        let mut named = kinds.iter().flat_map(|kind| self.named(kind, name));
+        if named.any(|node| self.module_of(node) == module && !self.is_method(node)) {
+            return false;
+        }
+        if self.import(&module, name, skip).is_some() {
+            return true;
+        }
+        let mut held = self.modules.imports.get(&module).into_iter().flatten();
+        held.any(|import| {
+            let mut path = import.path.clone();
+            path.pop();
+            path.push(name.clone());
+            import.name == "*"
+                && Some(import) != skip
+                && self.is_passed(kinds, &module, &path, Some(import), steps)
+        })
     }
 
     fn is_method(&self, node: Node<'t>) -> bool {

@@ -17,6 +17,7 @@ use tree_sitter::{
 use super::{
     Part,
     Refusal,
+    aliased::aliased,
     build::Build,
     edits::{
         Near,
@@ -366,6 +367,12 @@ impl<'p> Prepared<'p> {
             starts.clone(),
             modules,
         );
+        if language.modules.is_some()
+            && let Some(text) = aliased(&syntax, &self.whole)
+        {
+            let why = "formal does not follow each alias of this code";
+            return (Err(refuse(why.to_string())), Some(text));
+        }
         let reach = Reach {
             open: reach.open && language.modules.is_some(),
             risky: Rc::clone(&self.risky),

@@ -4,6 +4,7 @@
 //! exist. So when a translation reaches one after all, formal starts again with the whole project.
 
 use std::{
+    cell::RefCell,
     collections::{
         HashMap,
         HashSet,
@@ -20,16 +21,82 @@ use tree_sitter::{
 use super::{
     Part,
     shadowed::children,
+    shares::each,
 };
 
 /// Stands in the place of the code that formal leaves out.
 pub(super) const LEFT_OUT: &str = "formal_left_out";
 
 /// A project below this many bytes is read whole.
-const SMALL: usize = 200_000;
+pub(super) const SMALL: usize = 200_000;
 
 /// How many `use` formal follows for one name.
 const DEEPEST: usize = 8;
+
+/// The traits of the library whose methods run without a word for them.
+const IMPLIED: [&str; 58] = [
+    "Add",
+    "AddAssign",
+    "AsMut",
+    "AsRef",
+    "Binary",
+    "BitAnd",
+    "BitAndAssign",
+    "BitOr",
+    "BitOrAssign",
+    "BitXor",
+    "BitXorAssign",
+    "Borrow",
+    "Clone",
+    "Debug",
+    "Default",
+    "Deref",
+    "DerefMut",
+    "Display",
+    "Div",
+    "DivAssign",
+    "DoubleEndedIterator",
+    "Drop",
+    "Eq",
+    "ExactSizeIterator",
+    "Extend",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "From",
+    "FromIterator",
+    "FromStr",
+    "Future",
+    "Hash",
+    "Hasher",
+    "Index",
+    "IndexMut",
+    "Into",
+    "IntoFuture",
+    "IntoIterator",
+    "Iterator",
+    "Mul",
+    "MulAssign",
+    "Neg",
+    "Not",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+    "Product",
+    "Rem",
+    "RemAssign",
+    "Shl",
+    "ShlAssign",
+    "Shr",
+    "ShrAssign",
+    "Sub",
+    "SubAssign",
+    "Sum",
+    "TryFrom",
+];
+
+/// The types that every module can use without a `use`.
+const PRELUDE: [&str; 5] = ["Box", "Option", "Result", "String", "Vec"];
 
 const DECLARES: [&str; 7] = ["const", "enum", "fn", "static", "struct", "trait", "type"];
 
@@ -87,6 +154,14 @@ struct Found<'s> {
     uses: HashMap<&'s str, &'s str>,
     /// The units of an `impl` of a trait, with the trait and whether they are its methods.
     given: Vec<(usize, &'s str, bool)>,
+    /// The other names of a type, with the names in the type.
+    aliases: Vec<(&'s str, Vec<&'s str>)>,
+    /// The units that hold an `impl` inside a macro, a body or a value, with the type that it is for.
+    buried: Vec<(usize, &'s str)>,
+    /// The units that call a macro, with its name and the types in the call.
+    calls: Vec<(usize, &'s str, Vec<&'s str>)>,
+    /// The macros of the project, with their text.
+    macros: Vec<(&'s str, &'s str)>,
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -96,14 +171,70 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 
 /// The names that the text of a macro declares.
 fn declared(text: &str) -> Vec<&str> {
-    let mut words = words(text).filter(|word| *word != "mut");
+    let marks = ["async", "extern", "mut", "ref", "unsafe"];
+    let mut words = words(text).filter(|word| !marks.contains(word)).peekable();
     let mut found = Vec::new();
     while let Some(word) = words.next() {
         if DECLARES.contains(&word) {
-            found.extend(words.next());
+            found.extend(words.next_if(|name| !DECLARES.contains(name)));
         }
     }
     found
+}
+
+/// The words and the marks of `text`.
+fn tokens(text: &str) -> Vec<&str> {
+    let letter = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let mut found = Vec::new();
+    let mut rest = text.trim_start();
+    while let Some(first) = rest.chars().next() {
+        let end = if letter(first) {
+            rest.find(|held| !letter(held)).unwrap_or(rest.len())
+        } else {
+            first.len_utf8()
+        };
+        found.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    found
+}
+
+/// The types that each `impl` in the text of a macro is for. A type that the text does not tell is
+/// `ALWAYS`. The `impl` of a type as `impl Fn()` is none of them.
+fn implemented<'s>(pieces: &[&'s str]) -> Vec<&'s str> {
+    let tokens: Vec<&str> = pieces.iter().flat_map(|piece| tokens(piece)).collect();
+    let mut found = Vec::new();
+    for at in (0..tokens.len()).filter(|at| tokens[*at] == "impl") {
+        let mut before = tokens[..at].iter().rev();
+        let before = before.find(|word| !["unsafe", "default"].contains(word));
+        if before.is_some_and(|before| [",", "(", "<", "&", ":", "=", ">", "+"].contains(before)) {
+            continue;
+        }
+        let head = tokens[at + 1..]
+            .iter()
+            .take_while(|word| !["{", "where"].contains(word));
+        let head: Vec<&str> = head.copied().collect();
+        let mut depth = 0;
+        let mut ty = Vec::new();
+        for (at, word) in head.iter().enumerate() {
+            let is_arrow = *word == ">" && at > 0 && head[at - 1] == "-";
+            match *word {
+                "<" => depth += 1,
+                ">" if !is_arrow => depth -= 1,
+                "for" if depth == 0 => ty.clear(),
+                word if depth == 0 => ty.push(word),
+                _ => {}
+            }
+        }
+        let is_name = |word: &str| word == ":" || words(word).next().is_some();
+        let is_path = ty.iter().all(|word| is_name(word));
+        found.push(ty.last().copied().filter(|_| is_path).unwrap_or(ALWAYS));
+    }
+    found
+}
+
+fn is_type_name(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
 }
 
 /// The names between braces, as a format string holds them.
@@ -121,21 +252,40 @@ fn head(text: &str) -> Option<&str> {
     words(text.split('<').next().unwrap_or(text)).last()
 }
 
-/// Where an item starts, with the attributes before it.
-fn start_of(item: Node<'_>) -> usize {
+/// The attributes and the comments before an item.
+fn before(item: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     let before = std::iter::successors(item.prev_named_sibling(), Node::prev_named_sibling);
-    let before = before.take_while(|node| {
+    before.take_while(|node| {
         matches!(
             node.kind(),
             "attribute_item" | "line_comment" | "block_comment"
         )
-    });
-    before
+    })
+}
+
+/// Where an item starts, with the attributes before it.
+fn start_of(item: Node<'_>) -> usize {
+    before(item)
         .last()
         .map_or(item.start_byte(), |node| node.start_byte())
 }
 
+/// Whether `text` holds the declaration `wanted`, and not only a longer one.
+fn declares(text: &str, wanted: &str) -> bool {
+    let mut found = text.split(wanted).skip(1);
+    found.any(|rest| !rest.starts_with(|letter: char| letter.is_alphanumeric() || letter == '_'))
+}
+
+/// Whether the function `wanted` of `part` can be the one of a test, which needs the test modules.
+fn is_tested(part: &Part, wanted: &str) -> bool {
+    let marked = part.text.split_once("#[cfg(test)]");
+    part.module.iter().any(|name| name.starts_with("test"))
+        || marked.is_some_and(|(_, after)| declares(after, wanted))
+}
+
 struct Reader<'s> {
+    /// Whether the modules of tests stay.
+    keeps_tests: bool,
     /// The declaration of the function that the model is for.
     wanted: &'s str,
     at: usize,
@@ -163,7 +313,7 @@ impl<'s> Reader<'s> {
             }
             let kind = node.kind();
             let text = self.text(node);
-            if kind == "string_literal" {
+            if matches!(kind, "string_literal" | "raw_string_literal") {
                 found.extend(formatted(text).map(Word::Name));
             } else if kind == "field_identifier" {
                 found.insert(Word::Dotted(text));
@@ -247,15 +397,82 @@ impl<'s> Reader<'s> {
     }
 
     fn declares_wanted(&self, item: Node<'_>) -> bool {
-        let mut found = self.text(item).split(self.wanted).skip(1);
-        found
-            .any(|rest| !rest.starts_with(|letter: char| letter.is_alphanumeric() || letter == '_'))
+        declares(self.text(item), self.wanted)
     }
 
     /// Whether `item` is a module of tests, which no build that formal reads holds.
     fn is_test(&self, item: Node<'_>) -> bool {
-        let around = &self.source[start_of(item)..item.start_byte()];
-        around.contains("#[cfg(test)]") && !self.declares_wanted(item)
+        if self.keeps_tests {
+            return false;
+        }
+        before(item).any(|node| self.text(node) == "#[cfg(test)]") && !self.declares_wanted(item)
+    }
+
+    /// Whether a body around the `impl` `node` declares its type `owner`. No other code can name that
+    /// type then.
+    fn is_declared_around(&self, node: Node<'_>, owner: &str) -> bool {
+        let around = std::iter::successors(node.parent(), Node::parent);
+        let mut around = around.take_while(|held| held.kind() != "source_file");
+        around.any(|held| {
+            let is_body = held.kind() == "block";
+            let mut items = children(held).into_iter().filter(|_| is_body);
+            items.any(|item| {
+                matches!(item.kind(), "struct_item" | "enum_item" | "union_item")
+                    && self.named(item, "name") == Some(owner)
+            })
+        })
+    }
+
+    /// The pieces of the text of `node`, without its comments and its strings.
+    fn code(&self, node: Node<'_>) -> Vec<&'s str> {
+        let skips = |node: Node<'_>| {
+            node.kind().ends_with("_comment") || node.kind().ends_with("string_literal")
+        };
+        let mut found = Vec::new();
+        let mut from = node.start_byte();
+        let mut left = vec![node];
+        while let Some(node) = left.pop() {
+            if skips(node) {
+                found.push(&self.source[from..node.start_byte()]);
+                from = node.end_byte();
+            } else {
+                left.extend(children(node).into_iter().rev());
+            }
+        }
+        found.push(&self.source[from..node.end_byte()]);
+        found
+    }
+
+    /// The types of each `impl` inside the body or the value `node`.
+    fn buried(&self, node: Node<'_>) -> Vec<&'s str> {
+        if !self.text(node).contains("impl") {
+            return Vec::new();
+        }
+        match node.kind() {
+            "impl_item" => {
+                let owner = self.owner(node).unwrap_or(ALWAYS);
+                let is_inside = self.is_declared_around(node, owner);
+                (!is_inside).then_some(owner).into_iter().collect()
+            }
+            "token_tree" => implemented(&self.code(node)),
+            _ => {
+                let inner = children(node).into_iter();
+                inner.flat_map(|child| self.buried(child)).collect()
+            }
+        }
+    }
+
+    /// Notes what the call of a macro in the place of an item declares.
+    fn called(&mut self, item: Node<'_>, at: usize) {
+        let text = self.text(item);
+        let buried = implemented(&self.code(item)).into_iter();
+        let buried = buried.map(|ty| (at, ty));
+        self.found.buried.extend(buried);
+        let own = declared(text).into_iter().filter(|name| is_type_name(name));
+        self.found.types.extend(own);
+        let name = text.split('!').next().and_then(|name| words(name).last());
+        let types: Vec<&str> = words(text).filter(|name| is_type_name(name)).collect();
+        self.found.calls.extend(name.map(|name| (at, name, types)));
     }
 
     /// Reads the items of `node`, which stand in an `impl` or a trait for the type `owner`, and
@@ -274,7 +491,16 @@ impl<'s> Reader<'s> {
             "function_item" | "const_item" | "static_item" => {
                 let is_function = item.kind() == "function_item";
                 let part = if is_function { "body" } else { "value" };
-                self.unit(names, item, item.child_by_field_name(part));
+                let body = item.child_by_field_name(part);
+                let buried = body.map_or_else(Vec::new, |body| self.buried(body));
+                if !buried.is_empty() {
+                    self.unit(names.into_iter().chain(owner).collect(), item, None);
+                    self.found
+                        .buried
+                        .extend(buried.into_iter().map(|ty| (at, ty)));
+                    return;
+                }
+                self.unit(names, item, body);
                 self.found.units[at].owner = owner;
                 self.found.given.extend(from.map(|from| (at, from, true)));
             }
@@ -321,13 +547,28 @@ impl<'s> Reader<'s> {
                     self.uses(argument, None);
                 }
             }
-            "function_signature_item" | "associated_type" | "type_item" if owner.is_some() => {
+            "attribute_item"
+            | "extern_crate_declaration"
+            | "inner_attribute_item"
+            | "line_comment"
+            | "block_comment" => {}
+            _ if owner.is_some() => {
                 self.unit(owner.into_iter().collect(), item, None);
                 self.found.units[at].is_by_type = true;
             }
-            "attribute_item" | "inner_attribute_item" | "line_comment" | "block_comment" => {}
             _ => {
                 self.found.types.extend(name);
+                if item.kind() == "type_item" {
+                    let held = self.named(item, "type").unwrap_or_default();
+                    let held = words(held).filter(|name| is_type_name(name)).collect();
+                    self.found.aliases.extend(name.map(|name| (name, held)));
+                }
+                if item.kind() == "macro_definition" {
+                    let held = name.map(|name| (name, self.text(item)));
+                    self.found.macros.extend(held);
+                } else if name.is_none() {
+                    self.called(item, at);
+                }
                 let names = match name {
                     Some(_) => names,
                     None => declared(self.text(item)),
@@ -343,7 +584,7 @@ impl<'s> Reader<'s> {
     }
 }
 
-fn read<'s>(at: usize, source: &'s str, wanted: &'s str) -> Option<Found<'s>> {
+fn read<'s>(at: usize, source: &'s str, wanted: &'s str, keeps_tests: bool) -> Option<Found<'s>> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_rust::LANGUAGE.into())
@@ -353,6 +594,7 @@ fn read<'s>(at: usize, source: &'s str, wanted: &'s str) -> Option<Found<'s>> {
         return None;
     }
     let mut reader = Reader {
+        keeps_tests,
         wanted,
         at,
         source,
@@ -362,24 +604,43 @@ fn read<'s>(at: usize, source: &'s str, wanted: &'s str) -> Option<Found<'s>> {
     Some(reader.found)
 }
 
-/// What each of `parts` holds, read on several threads. A part with an error gives no answer.
-fn every<'s>(parts: &'s [Part], wanted: &'s str) -> Option<Vec<Found<'s>>> {
-    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
-    std::thread::scope(|scope| {
-        let work = move |first: usize| {
-            let own = parts.iter().enumerate().skip(first).step_by(threads);
-            own.map(|(at, part)| read(at, &part.text, wanted))
-                .collect::<Option<Vec<_>>>()
-        };
-        let running: Vec<_> = (0..threads)
-            .map(|first| scope.spawn(move || work(first)))
-            .collect();
-        let mut found = Vec::new();
-        for thread in running {
-            found.extend(thread.join().ok()??);
+/// The names of the types behind each alias, through the aliases in between.
+fn aliases<'s>(found: &[Found<'s>]) -> HashMap<&'s str, Vec<&'s str>> {
+    let mut all: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (name, held) in found.iter().flat_map(|found| &found.aliases) {
+        all.entry(name).or_default().extend(held);
+    }
+    let names: Vec<&str> = all.keys().copied().collect();
+    for name in names {
+        let mut held = all[name].clone();
+        let mut at = 0;
+        while let Some(next) = held.get(at).copied() {
+            let more = all.get(next).into_iter().flatten();
+            let more: Vec<&str> = more.filter(|name| !held.contains(name)).copied().collect();
+            held.extend(more);
+            at += 1;
         }
-        Some(found)
-    })
+        all.insert(name, held);
+    }
+    all
+}
+
+/// The macros of the project that write an `impl`, or that call such a macro.
+fn writers<'s>(found: &[Found<'s>]) -> HashSet<&'s str> {
+    let macros: Vec<_> = found.iter().flat_map(|found| &found.macros).collect();
+    let mut known: HashSet<&str> = HashSet::from(["impl"]);
+    loop {
+        let writes = |text: &str| words(text).skip(2).any(|word| known.contains(word));
+        let new = macros.iter().filter(|(name, _)| !known.contains(name));
+        let new: Vec<&str> = new
+            .filter(|(_, text)| writes(text))
+            .map(|(name, _)| *name)
+            .collect();
+        if new.is_empty() {
+            return known;
+        }
+        known.extend(new);
+    }
 }
 
 /// An `impl` of a trait of the project counts once code names the trait. The method of a trait of
@@ -391,8 +652,30 @@ fn implied(found: &mut [Found<'_>]) {
         .flat_map(|found| found.traits.clone())
         .collect();
     let types = found.iter().flat_map(|found| found.types.clone());
-    let types: HashSet<&str> = types.chain(traits.iter().copied()).collect();
+    let types: HashSet<&str> = types
+        .chain(traits.iter().copied())
+        .filter(|name| !PRELUDE.contains(name))
+        .collect();
+    let writers = writers(found);
+    let aliases = aliases(found);
     for found in found {
+        for (at, ty) in &found.buried {
+            let is_own = types.contains(ty);
+            found.units[*at]
+                .names
+                .push(if is_own { ty } else { ALWAYS });
+        }
+        for (at, name, own) in &found.calls {
+            if writers.contains(name) {
+                let unit = &mut found.units[*at];
+                let is_known = |ty: &&&str| types.contains(**ty);
+                let before = unit.names.len();
+                unit.names.extend(own.iter().filter(is_known));
+                if unit.names.len() == before {
+                    unit.names.push(ALWAYS);
+                }
+            }
+        }
         for unit in &mut found.units {
             if unit.owner.is_some_and(|owner| !types.contains(owner)) {
                 unit.owner = Some(ALWAYS);
@@ -400,12 +683,24 @@ fn implied(found: &mut [Found<'_>]) {
             if unit.is_by_type && !types.contains(unit.names[0]) {
                 unit.names = vec![ALWAYS];
             }
+            if unit.is_by_type
+                && let Some(held) = aliases.get(unit.names[0])
+            {
+                let is_own = !held.is_empty() && held.iter().all(|name| types.contains(name));
+                unit.names.extend(held.iter().filter(|_| is_own));
+                if !is_own {
+                    unit.names.push(ALWAYS);
+                }
+            }
         }
         for (at, from, is_method) in &found.given {
             let unit = &mut found.units[*at];
+            let is_implied = IMPLIED.contains(from);
             match (traits.contains(from), is_method) {
                 (true, false) => unit.names.push(from),
-                (false, true) => unit.names = vec![unit.owner.take().unwrap_or(ALWAYS)],
+                (own, true) if is_implied || !own => {
+                    unit.names = vec![unit.owner.take().unwrap_or(ALWAYS)];
+                }
                 _ => {}
             }
         }
@@ -436,6 +731,8 @@ struct Places<'s> {
     uses: Vec<&'s HashMap<&'s str, &'s str>>,
     /// The parts of each module, by the last name of its path.
     modules: HashMap<&'s str, Vec<usize>>,
+    /// What a name means in a part, with the number of `use` that were left for it.
+    known: RefCell<HashMap<(usize, &'s str, usize), Meaning>>,
 }
 
 impl<'s> Places<'s> {
@@ -444,6 +741,7 @@ impl<'s> Places<'s> {
             declared: HashSet::new(),
             uses: found.iter().map(|found| &found.uses).collect(),
             modules: HashMap::new(),
+            known: RefCell::default(),
         };
         for (at, part) in parts.iter().enumerate() {
             let name = part.module.last().map_or("crate", String::as_str);
@@ -475,11 +773,16 @@ impl<'s> Places<'s> {
         if self.declared.contains(&(at, name)) {
             return Meaning::Of(at);
         }
-        match self.uses[at].get(name) {
+        if let Some(known) = self.known.borrow().get(&(at, name, left)) {
+            return *known;
+        }
+        let found = match self.uses[at].get(name) {
             Some(&("super" | "crate" | "self")) => Meaning::Each,
             Some(before) if left > 0 => self.within(before, name, left - 1),
             _ => Meaning::Unknown,
-        }
+        };
+        self.known.borrow_mut().insert((at, name, left), found);
+        found
     }
 
     /// What `name` means after the module `before`.
@@ -578,7 +881,11 @@ pub(super) fn needed(parts: &[Part], name: &str, calls: usize) -> Option<Vec<Par
     }
     let last = words(name).last().unwrap_or(name);
     let wanted = format!("fn {last}");
-    let mut found = every(parts, &wanted)?;
+    let keeps_tests = is_tested(&parts[0], &wanted);
+    let found = each(parts.len(), |at| {
+        read(at, &parts[at].text, &wanted, keeps_tests)
+    });
+    let mut found = found.into_iter().collect::<Option<Vec<_>>>()?;
     implied(&mut found);
     let units: Vec<&Unit<'_>> = found.iter().flat_map(|found| &found.units).collect();
     let places = Places::of(parts, &found);
@@ -746,6 +1053,149 @@ mod tests {
         assert_eq!(kept(method, &[], "f", 4)[0], method);
         let inside = "fn g() { fn f() {} }";
         assert_eq!(kept(inside, &[], "f", 4)[0], inside);
+    }
+
+    #[test]
+    fn an_impl_that_a_macro_a_constant_or_a_body_holds_stays_with_its_type() {
+        let given = "impl P { fn g(&self) -> u8 { 2 } }";
+        for held in [
+            format!("const _: () = {{ {given} }};"),
+            format!("fn setup() {{ {given} }}"),
+            format!("cfg_rt! {{ {given} }}"),
+            format!("cfg_if! {{ if #[cfg(unix)] {{ {given} }} }}"),
+            format!("fn setup() {{ cfg_rt! {{ {given} }} }}"),
+            "impl P { mk! { fn g => 2; } }".to_string(),
+            "impl T for P { mk! { fn g => 2; } }".to_string(),
+            "macro_rules! make { ($t:ty, $n:ident) => { impl $t { fn $n(&self) -> u8 { 2 } } } }\nmake! { P, g }".to_string(),
+            "macro_rules! outer { ($($t:tt)*) => { make! { $($t)* } } }\nmacro_rules! make { ($t:ty; fn $n:ident) => { impl $t { fn $n(&self) -> u8 { 2 } } } }\nouter! { P; fn g }".to_string(),
+        ] {
+            let code = format!("fn f(p: &P) -> u8 {{ p.g() }}\nstruct P;\n{held}");
+            assert_eq!(kept(&code, &[], "f", 4)[0], code);
+            if held.contains("macro_rules") {
+                continue;
+            }
+            let code = format!("fn f() -> u8 {{ 1 }}\nstruct P;\n{held}");
+            let found = kept(&code, &[], "f", 4);
+            assert!(!found[0].contains("struct P"), "{}", found[0]);
+        }
+    }
+
+    #[test]
+    fn a_macro_call_declares_what_follows_the_marks_of_an_item() {
+        let text = "x! { const fn g() {} static ref A: u8 = 1; pub unsafe extern fn h() {} static mut B: u8 = 1; const C: u8 = 1; }";
+        assert_eq!(declared(text), ["g", "A", "h", "B", "C"]);
+    }
+
+    #[test]
+    fn a_crate_that_code_names_stays() {
+        let code = "extern crate alloc;\nfn f() { crate::alloc::go() }";
+        assert_eq!(kept(code, &[], "f", 4)[0], code);
+    }
+
+    #[test]
+    fn a_function_of_a_test_module_keeps_the_other_ones() {
+        let code = "#[cfg(test)]\nmod tests { fn f() { crate::b::tests::g() } }";
+        let other = "#[cfg(test)]\nmod tests { pub fn g() {} }";
+        let found = kept(code, &[("b", other)], "f", 4);
+        assert!(found[1].contains("pub fn g()"), "{}", found[1]);
+    }
+
+    #[test]
+    fn the_text_of_a_macro_tells_the_type_of_each_impl() {
+        for (text, types) in [
+            ("impl P { }", vec!["P"]),
+            (
+                "impl<T: Fn() -> u8> a::T<u8> for b::P<T> where T: Copy { }",
+                vec!["P"],
+            ),
+            (
+                "unsafe impl Send for P {} impl Q { fn a() -> impl Fn(u8) { } }",
+                vec!["P", "Q"],
+            ),
+            ("impl T for $t { }", vec![ALWAYS]),
+            ("impl T for &P { }", vec![ALWAYS]),
+            ("impl T for (P, Q) { }", vec![ALWAYS]),
+            ("impl T for [u8] { }", vec![ALWAYS]),
+            ("fn g(a: impl Fn(u8), b: &impl T) -> impl T { }", vec![]),
+        ] {
+            assert_eq!(implemented(&[text]), types, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_type_that_a_body_declares_for_itself_keeps_no_other_code() {
+        let code = "fn f() -> u8 { 1 }\nfn g() { struct P; { impl Drop for P { fn drop(&mut self) {} } } }";
+        assert_eq!(kept(code, &[], "f", 4)[0], "fn f() -> u8 { 1 }");
+        let code = "fn f(p: P) -> u8 { 1 }\nstruct P;\nfn g() { { struct P; } impl Drop for P { fn drop(&mut self) {} } }";
+        assert_eq!(kept(code, &[], "f", 4)[0], code);
+    }
+
+    #[test]
+    fn modules_of_one_name_that_import_each_other_take_no_time() {
+        let mut parts = vec![part(&["a"], "fn f() { m::g() }")];
+        for at in 0..30 {
+            let above = format!("n{at}");
+            parts.push(part(&["a", &above, "m"], "pub use super::m::g;"));
+        }
+        parts.push(part(
+            &["a", "large"],
+            &"const LARGE: u8 = 1;\n".repeat(SMALL / 20),
+        ));
+        assert!(needed(&parts, "f", 4).is_some());
+    }
+
+    #[test]
+    fn a_comment_in_a_macro_call_holds_no_impl() {
+        let code = "fn f() -> u8 { 1 }\nfn g() { x! { // the impl of it\n a, \"impl P\" } }";
+        assert_eq!(kept(code, &[], "f", 4)[0], "fn f() -> u8 { 1 }");
+    }
+
+    #[test]
+    fn the_impl_of_a_type_in_a_signature_holds_nothing() {
+        let code = "fn f() -> u8 { 1 }\ncfg_rt! { fn g(a: impl Fn(u8)) -> impl Iterator<Item = u8> { a } }";
+        assert_eq!(kept(code, &[], "f", 4)[0], "fn f() -> u8 { 1 }");
+    }
+
+    #[test]
+    fn a_trait_named_like_one_of_the_library_still_runs_by_itself() {
+        let code = "fn f(p: P) {}\nstruct P;\nimpl std::ops::Drop for P { fn drop(&mut self) { g() } }\nfn g() {}";
+        let found = kept(code, &[("b", "trait Drop { fn drop(&mut self); }")], "f", 4);
+        assert_eq!(found[0], code);
+    }
+
+    #[test]
+    fn an_impl_for_a_type_of_the_prelude_stays_beside_another_type_of_that_name() {
+        let code = "trait T { fn g(&self); }\nimpl T for Option<u8> { fn g(&self) {} }";
+        let others = [("b", code), ("c", "struct Option;")];
+        assert_eq!(kept("fn f() { Some(3).g() }", &others, "f", 4)[1], code);
+    }
+
+    #[test]
+    fn a_comment_about_tests_and_a_raw_format_string_change_nothing() {
+        let code = "fn f() { m::g(); format!(r\"{A}\") }\nconst A: u8 = 1;\n// not #[cfg(test)] any more\nmod m { fn g() {} }";
+        let found = kept(code, &[], "f", 4);
+        assert!(found[0].contains("const A: u8 = 1;"), "{}", found[0]);
+        assert!(found[0].contains("mod m { fn g()"), "{}", found[0]);
+    }
+
+    #[test]
+    fn each_file_of_many_keeps_its_own_imports() {
+        let names: Vec<String> = (0..40).map(|at| format!("m{at}")).collect();
+        let texts: Vec<String> = (0..40)
+            .map(|at| match at {
+                0 | 1 => format!("pub fn g() {{ {at}; }}"),
+                _ => format!("use crate::m{}::g;\npub fn h{at}() {{ g() }}", at % 2),
+            })
+            .collect();
+        let others: Vec<(&str, &str)> = names
+            .iter()
+            .map(String::as_str)
+            .zip(texts.iter().map(String::as_str))
+            .collect();
+        let found = kept("fn f() { crate::m17::h17() }", &others, "f", 4);
+        assert!(found[1].contains(LEFT_OUT), "{}", found[1]);
+        assert_eq!(found[2], texts[1]);
+        assert_eq!(found[18], texts[17]);
     }
 
     #[test]
