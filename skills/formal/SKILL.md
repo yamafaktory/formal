@@ -17,7 +17,7 @@ It looks for counterexamples, proves what it can, and prints what is left. It ne
 
 ## 1. Write the spec
 
-Read the code first. For Go, Python or Rust, `formal model <file> <function>` writes a first model of a function. Compare it with the code as you would your own. Model what the code does, not what it should do. Keep the spec to core Lean: no import. Save the spec and its `proofs/` next to the code it models, or in a folder the project keeps, from the first run. A folder the system deletes takes them with it.
+Read the code first. For Go, Python or Rust, `formal model <file> <function>` writes a first model of a function. Rust threads and Tokio tasks become a state machine when formal knows their form. Compare it with the code as you would your own. Model what the code does, not what it should do. Keep the spec to core Lean: no import. Save the spec and its `proofs/` next to the code it models, or in a folder the project keeps, from the first run. A folder the system deletes takes them with it.
 
 `Ring.lean`, for `wrap` in `ring.py`, which returns `index % size`:
 

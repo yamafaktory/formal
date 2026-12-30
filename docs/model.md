@@ -58,6 +58,38 @@ that stands for all the calls before it and for what they got. So two calls of t
 - A lent iterator is the list of what is left of it. **formal** refuses a call that uses it up, except a loop and the calls that take the
   next items.
 - An `async` function runs to its end where the code awaits it. A cancelled future has no model.
+- An error value of unknown code holds no way to change a local variable, when a closure of `map_err` only reads that value.
+
+## Threads and async tasks
+
+A Rust function that starts threads or tasks becomes a state machine (`tasks.rs` and `tasks/`). **formal** writes the function again as one
+Rust function, `turn`, that runs one task up to its next lock, channel, atomic or join. The same engine translates `turn`, in exact mode only.
+The spec then holds one action for each task, so `formal check` tries every order.
+
+The spec comes with two properties. `no_task_panics` says that no task panics. `no_deadlock` says that the function ends or some task can
+go on. Add a property of `answer`, the value that the function returns.
+
+| Read | Refused |
+|---|---|
+| `thread::spawn`, `thread::scope`, `tokio::spawn`, with the code of the task in the call | a task that the code starts by name |
+| `Mutex` of `std` and of Tokio, atomics, `mpsc` channels, `join`, `.await` on a task | `RwLock`, `Condvar`, `Barrier`, `try_lock`, `select!`, `join!`, `abort` |
+| up to 8 tasks, and a loop with a fixed count that starts them | a count that only a run tells |
+| shared values in local variables | a lock in a field, or a shared value that a call receives |
+
+When a function does not fit, **formal** writes the open model that it wrote before, and the comment of the model says why.
+
+These rules keep the machine right:
+
+- A step does at most one operation on a shared value, at its start. The end of a lock and the start of a task stay in the step before,
+  because they can only help other tasks. That is the reduction of Lipton.
+- A statement with two operations is refused, because another task can run between them.
+- An ordering other than `SeqCst` is refused, except when the tasks share one atomic and nothing else.
+- After a panic no task goes on. Real threads can go on, so a property says nothing about what they do then.
+- No task has to run at some time. So the machine proves no promise that something happens in the end.
+- A cancelled task has no model. The machine starts from sample inputs, which stand as a `def` in the spec.
+
+`tests/fixtures/tasks/cases.toml` lists every way that each sample can end. `formal-cli/tests/tasks.rs` checks each set with
+`formal check`, and it checks that real runs stay inside it. Add a case there for each new operation.
 
 ## References
 
@@ -78,7 +110,12 @@ Rust lets one name at a time change a value, so a model needs no memory:
 - An answer of unknown code can be a `&mut` itself. **formal** follows a write through it (`hidden.rs`) only when every value of that
   variable comes from unknown code. When it can also be a second name for a variable of the function, the use is a gap that changes both.
 - An unknown macro can hold a `break`, a `continue` or a `return` for the code around it. Its answer says which one ran.
-- A value that the function only compares with whole numbers holds no reference.
+- A value that the function only compares with whole numbers holds no reference. The same goes for an answer that ends as a count.
+- A change through a local variable reaches every value that can stand behind it (`shared.rs`).
+- An index of unknown type on a list, and an operator, a call or a pattern of unknown meaning, is a question to unknown code.
+- When a statement has a part that **formal** does not know, only that part becomes the gap where possible. For an `if`, a `match` or a
+  loop, that is the head first (`blanks.rs`).
+- Unknown code that runs a closure of the function makes no further call after that closure stopped the program (`callbacks.rs`).
 - A write into an outside value, such as `o.n = n`, gives the model no new value of `o`. The counter of the calls takes the written value
   instead (`tells` in `asked.rs`). Without this, Lean could prove that `o.sum()` never depends on `n`.
 
@@ -118,8 +155,8 @@ When **formal** refuses a function, `formal model` writes a spec that holds the 
 the function. It writes nothing when the answer can refer to a value that the function changes. Never count such a spec as a model
 when you measure the coverage: `model_in` still refuses the function.
 
-An unpaired definition fails without a sign, so each one that is left out needs a reason. That comes from *Diffo: Differential Auditing
-of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219).
+An unpaired definition fails without a sign, so each one that is left out needs a reason. That comes from Yifeng He, Yinzhe Zhao,
+Hao Chen, "Diffo: Differential Auditing of Formalizations of Code", [arXiv 2612.15219](https://arxiv.org/abs/2612.15219).
 
 ## What formal does not translate in Rust
 
@@ -128,7 +165,8 @@ of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219)
 - Inline assembly, procedural macros, and a macro that the files at hand do not define. Such a macro is a gap that can return from the
   function, end the loop around it, and change each name it receives. The model assumes that it changes no name that it does not receive, and
   that a name it declares again keeps its type.
-- Threads, `spawn`, `select!`, and a future that nothing awaits. Write a state machine for these: `docs/machines.md`.
+- Threads and tasks outside the forms above, `select!`, and a future that nothing awaits. Write a state machine for these:
+  `docs/machines.md`.
 - The content of a `Cell`, a `RefCell` or a lock.
 - A function where a value with a `drop` of its own goes away, when its type holds a pointer or the function has `unsafe` code.
 - An iterator that an unknown call moves.
@@ -140,6 +178,9 @@ of Formalizations of Code*, [arXiv 2612.15219](https://arxiv.org/abs/2612.15219)
 Count a function only when Lean accepts its model. Give three numbers together: the exact models, the open ones, and those that know
 nothing about the whole body. Measure on crates that nobody looked at before.
 
+Also count the share of the tokens that the models translate, over all functions with a body. A refused function counts as nothing. On
+crates that nobody looked at, that share was 75.0% on 2026-12-30.
+
 ## Sources
 
 The engine draws on these papers:
@@ -149,7 +190,13 @@ The engine draws on these papers:
   https://arxiv.org/abs/2609.15648. A model without a memory, and unknown functions beside the known ones. Their unknown functions rest on
   axioms that people review. **formal** allows no axiom, so an unknown answer is an `opaque` function here.
 - Daniel Drodt, "A Complete, Formal Semantics for Rust Source Code", 2026, https://arxiv.org/abs/2610.06003. An awaited future runs like a
-  call.
+  call, and any task can run next. Its fairness of the Tokio scheduler is no part of the machine.
+- Kaiwen Zhang, Guanjun Liu, "Petri Nets-based Methods on Automatically Detecting for Concurrency Bugs in Rust Programs", 2025,
+  https://arxiv.org/abs/2212.02754. A lock is free or held, a drop frees it, and a join waits for the end of a task.
+- Richard Lipton, "Reduction: A Method of Proving Properties of Parallel Programs", CACM 1975, https://doi.org/10.1145/361227.361234. No
+  arXiv version exists.
+- Son Ho, Jonathan Protzenko, "Aeneas: Rust Verification by Functional Translation", ICFP 2022, https://arxiv.org/abs/2206.07185. A
+  function that gives back a `&mut` gets a second function that puts the changed value back.
 - Stephen Ellis, Shuofei Zhu, Nobuko Yoshida, Linhai Song, "Generic Go to Go: Dictionary-Passing, Monomorphisation, and Hybrid", OOPSLA
   2022, https://arxiv.org/abs/2208.06810. One copy of a generic function for each list of types.
 
