@@ -201,7 +201,7 @@ impl<'t> Translator<'_, 't> {
             .map(Some)
     }
 
-    fn in_a_loop(
+    pub(super) fn in_a_loop(
         &mut self,
         node: Node<'t>,
         name: &str,

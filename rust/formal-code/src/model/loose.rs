@@ -335,7 +335,8 @@ impl<'t> Translator<'_, 't> {
                     "code that formal cannot translate can keep a reference to what it changes",
                 ));
             }
-            if held.from <= node.start_byte() && !fresh.contains(name) {
+            let first = held.from == held.call.0 && node.start_byte() == held.call.0;
+            if held.from <= node.start_byte() && !first && !fresh.contains(name) {
                 fresh.push(name);
             }
         }
@@ -446,6 +447,9 @@ impl<'t> Translator<'_, 't> {
         let closed = uses
             .closures
             .iter()
+            .filter(|closure| {
+                !(loose.call.0 <= closure.start_byte() && closure.end_byte() <= loose.call.1)
+            })
             .any(|closure| own.iter().any(|at| holds(closure, *at)));
         if called || closed {
             return true;

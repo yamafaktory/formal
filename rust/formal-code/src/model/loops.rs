@@ -285,6 +285,19 @@ impl<'t> Translator<'_, 't> {
         };
         let place = self.place(receiver)?;
         self.replaces(node, &place.value.ty);
+        if let ("list.retain", [step], Type::List(item)) =
+            (key, arguments, self.types.head(&place.value.ty))
+            && self.checked()
+            && self.changes_around(*step)
+            && self.follows(node, receiver, &[("filter", *step)])
+        {
+            self.changeable(node, place.name)?;
+            let held = self.fixed(&place.value);
+            let kept = self.in_a_loop(node, "filter", &held.text, *item, &[("filter", *step)])?;
+            let root = self.variable(node, place.name)?.text;
+            self.store_in(&place, &root, &kept.text);
+            return Ok(unit());
+        }
         let mut arguments = arguments.to_vec();
         let emptied = if key == "list.append" {
             let lent = self.lent_arguments(node, &mut arguments)?;

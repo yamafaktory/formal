@@ -2082,10 +2082,6 @@ fn a_change_through_a_kept_reference_is_refused() {
             "",
         ),
         (
-            "fn f(x: &[u8]) -> usize { let mut x = x.to_vec(); let mut n = 0; x.retain(|m| { n += 1; *m > n }); x.len() }",
-            "",
-        ),
-        (
             "enum E { A, B }\nfn f(x: Option<u8>) -> E { x.map_or_default(|n| E::A) }",
             "default value",
         ),
@@ -6384,7 +6380,6 @@ fn a_closure_that_changes_values_runs_each_time_that_unknown_code_calls_it() {
         }
     }
     for function in [
-        "fn f(t: &Attr) -> u8 { let mut n = 0u8; let r = t.lazy(|k: u8| { n += k; }); r.run(); n }",
         "fn f(t: &Attr) -> u8 { let mut n = 0u8; let r = std::panic::catch_unwind(|| { n += 1; other::go(); }); n }",
         "fn f(t: &Attr) -> u8 { let mut n = 0u8; std::thread::scope(|s| { s.spawn(|| { n += 1; other::go(); }).join().is_err(); }); n }",
         "fn f(t: &Attr) -> u8 { let mut n = 0u8; t.each(move |k: u8| { n += k; }); n }",
@@ -6392,8 +6387,7 @@ fn a_closure_that_changes_values_runs_each_time_that_unknown_code_calls_it() {
     ] {
         let source = format!("{head}{function}");
         if let Ok(model) = open(&source, "f") {
-            let loops =
-                ["lazy", "catch_unwind", "spawn", "each"].map(|name| format!("{name}_calls_back"));
+            let loops = ["catch_unwind", "spawn", "each"].map(|name| format!("{name}_calls_back"));
             assert!(
                 loops.iter().all(|name| !model.contains(name)),
                 "{source}\n{model}"
@@ -7419,7 +7413,7 @@ fn a_reference_that_each_branch_got_from_unknown_code_can_change() {
     assert!(renewed(&model, "v") > 1, "{model}");
     let own = "fn f(v: &mut Vec<u8>, k: &mut u8, n: u8) -> u8 { let w: &mut u8 = if n == 0 { other::first(v) } else { &mut *k }; *w = 3; *k }";
     let model = open(own, "f").unwrap_or_else(|why| panic!("{why}"));
-    assert!(renewed(&model, "k") > 2, "{model}");
+    assert!(renewed(&model, "k") > 1, "{model}");
 }
 
 #[test]
@@ -7723,4 +7717,41 @@ fn an_order_that_the_code_writes_itself_is_not_the_derived_one() {
     ] {
         assert!(strict(&format!("{own}{code}")).is_err(), "{code}");
     }
+}
+
+#[test]
+fn a_closure_that_outside_code_can_keep_changes_its_values_later_too() {
+    for (function, times) in [
+        (
+            "fn f(t: &other::A) -> u8 { let mut n = 0u8; let r = t.lazy(|k: u8| { n += k; }); r.run(); n }",
+            1,
+        ),
+        (
+            "fn f(mut t: other::A) -> u8 { let mut n = 0u8; t.on(|k: u8| { n = k; }); t.run(); let m = n; t.run(); m / 2 + n / 2 }",
+            2,
+        ),
+        (
+            "fn f(mut t: other::A, v: &[u8]) -> u8 { let mut n = 0u8; for x in v { t.on(|a| { n = *x; }); n = n / 2; } n }",
+            3,
+        ),
+        (
+            "fn f(mut t: other::A, n: &mut u8) { t.on(|a| { *n = 3; }); }",
+            1,
+        ),
+    ] {
+        let model = open(function, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains("_calls_back outside' t"), "{model}");
+        assert!(!model.contains("with the code at"), "{model}");
+        assert_eq!(renewed(&model, "n"), times, "{function}\n{model}");
+    }
+}
+
+#[test]
+fn a_test_that_changes_a_value_around_it_runs_for_each_item_that_a_list_keeps() {
+    let source = "fn f(x: &[u8]) -> usize { let mut x = x.to_vec(); let mut n = 0; x.retain(|m| { n += 1; *m > n }); x.len() }";
+    let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("← (u8 (n + 1))"), "{model}");
+    assert!(model.contains("continue"), "{model}");
+    let early = "fn f(mut v: Vec<u8>) -> bool { let mut g = 0u8; v.retain(|&a| { if a == 7 { return true; } g += 1; a > g }); g > 3 }";
+    assert!(strict(early).is_err());
 }

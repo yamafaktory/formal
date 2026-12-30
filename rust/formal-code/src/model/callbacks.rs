@@ -11,6 +11,7 @@ use super::{
     Refusal,
     asked::is_built,
     loops::FOREVER,
+    loose::Loose,
     outside::{
         COUNT,
         WITH,
@@ -104,7 +105,8 @@ impl<'t> Translator<'_, 't> {
             return Err(why.clone());
         }
         let lent = self.lent_to(closure, body, why)?;
-        let gives = self.keeps_no_closure(node, &lent, why)?.or(gives);
+        let (standard, loose) = self.keeps_no_closure(node, &lent, why)?;
+        let gives = standard.or(gives);
         self.declared_mutable(lent.iter().copied(), why)?;
         let mut roots = Vec::new();
         for name in &lent {
@@ -127,6 +129,7 @@ impl<'t> Translator<'_, 't> {
         let call = Type::Option(Box::new(joined(callback.takes.clone())));
         let next = self.asked(node, next, &values, Some(call), true)?;
         let told = self.answers.len() - 1;
+        self.answers[told].loose.clone_from(&loose);
         let taken = self.fresh();
         self.line(format!("if let some {taken} := {} then", next.text));
         self.frame.depth += 1;
@@ -158,7 +161,10 @@ impl<'t> Translator<'_, 't> {
         self.frame.depth += 1;
         self.line("break".to_string());
         self.frame.depth -= 2;
-        self.asked(node, whole, &values, gives, true)
+        let at = self.answers.len();
+        let answer = self.asked(node, whole, &values, gives, true)?;
+        self.answers[at].loose = loose;
+        Ok(answer)
     }
 
     /// The names in `body` that formal learnt to write.
@@ -185,14 +191,15 @@ impl<'t> Translator<'_, 't> {
         Ok(inside)
     }
 
-    /// The type that the library declares for the answer of `node`. It fails when the answer can
-    /// keep the closure, and when the unknown code can change a value in another way.
+    /// The type that the library declares for the answer of `node`. When the unknown code can keep the
+    /// closure, each value that the closure changes is unknown at each later use. It fails when formal
+    /// cannot find each such use, and when the unknown code can change a value in another way.
     fn keeps_no_closure(
         &mut self,
         node: Node<'t>,
         lent: &[&'t str],
         why: &Refusal,
-    ) -> Outcome<Option<Type>> {
+    ) -> Outcome<(Option<Type>, Option<Vec<Loose>>)> {
         let mut around = std::iter::successors(Some(node), Node::parent);
         let function = around.find(|node| node.kind() == "function_item");
         let function = function.ok_or_else(|| why.clone())?;
@@ -202,23 +209,30 @@ impl<'t> Translator<'_, 't> {
         changed.sort_unstable();
         changed.dedup();
         let fixed = self.fixed_among(function, &changed);
+        let mut keeper = false;
         for (at, name) in changed.iter().enumerate() {
-            let ty = self.variable(node, name)?.ty;
-            let outside = matches!(self.types.head(&ty), Type::Outside(_));
-            if !(lent.contains(name) || outside && fixed.contains(&at)) {
+            if lent.contains(name) {
+                continue;
+            }
+            if !self.shows_no_change(function, name) {
                 return Err(why.clone());
             }
+            keeper |= !fixed.contains(&at);
         }
         let standard = self.standard_call(node);
-        if standard.is_none()
-            && !self.keeps_none(node, lent)
+        let answers = !self.keeps_none(node, lent)
             && !self.is_thrown_away(node)
             && !self.is_counted(node)
-            && !Writers::is_read(self.syntax, node, function)
-        {
-            return Err(why.clone());
+            && !Writers::is_read(self.syntax, node, function);
+        if standard.is_none() && (keeper || answers) {
+            let loose = self.loose_after(node, lent);
+            if !self.is_loose(loose.as_deref(), why)? {
+                return Err(why.clone());
+            }
+            self.keeps |= lent.iter().any(|name| self.frame.lent.contains(name));
+            return Ok((standard, loose));
         }
-        Ok(standard)
+        Ok((standard, None))
     }
 
     /// The values that the unknown code gives the closure, and in `found` the names for them.
