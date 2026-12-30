@@ -140,6 +140,16 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
             "formal needs one type for each value of a function that starts tasks",
         ));
     }
+    let mut around = function.parent();
+    while let Some(node) = around {
+        if !["source_file", "mod_item", "declaration_list"].contains(&node.kind()) {
+            return Err(refused(
+                function,
+                "formal needs a function that starts tasks outside of an `impl` and of another function",
+            ));
+        }
+        around = node.parent();
+    }
     let mut writer = Writer {
         text,
         root,
@@ -203,10 +213,12 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
     let extra = inputs.iter().fold(String::new(), |text, (name, _, ty)| {
         format!("{text}, {name}: {ty}")
     });
-    let last = text.lines().count();
-    let text = format!("{text}\n{}\n", writer.turn(&extra));
+    let own = format!("\n{}\n", writer.turn(&extra));
+    let (before, after) = text.split_at(function.end_byte());
+    let last = function.end_position().row + 1;
+    let text = format!("{before}{own}{after}");
     Ok(Machine {
-        lines: (function.start_position().row + 1, last),
+        lines: (function.start_position().row + 1, last, own.lines().count()),
         text,
         tasks: writer.tasks.len(),
         inputs: inputs

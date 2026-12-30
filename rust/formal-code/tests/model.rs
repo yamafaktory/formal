@@ -8770,3 +8770,24 @@ fn a_removal_from_a_queue_is_not_read_as_one_from_a_list() {
         strict("fn f(n: usize) -> usize { let mut q = vec![4u32]; q.remove(n); q.len() }").is_ok()
     );
 }
+
+#[test]
+fn the_tasks_of_a_function_in_a_module_use_the_names_of_that_module() {
+    let source = format!(
+        "{IMPORTS}\nconst N: u8 = 1;\nfn helper() -> u8 {{ 10 }}\nmod a {{\n use super::*;\n const N: u8 = 5;\n fn helper() -> u8 {{ 20 }}\n \
+         fn f() -> u8 {{ let h = thread::spawn(|| 1u8); let r = h.join().unwrap(); r + helper() }}\n}}\nstruct K;\n\
+         impl K {{ fn h() -> u8 {{ let h = thread::spawn(|| 1u8); h.join().unwrap() }} }}"
+    );
+    let file = std::path::Path::new("a.rs");
+    let text = model_in(file, &source, "f", None).unwrap();
+    assert!(text.contains("inductive Action where"), "{text}");
+    assert!(
+        text.contains("return 20") && !text.contains("return 10"),
+        "{text}"
+    );
+    let text = model_in(file, &source, "h", None).unwrap();
+    assert!(
+        text.contains("outside of an `impl` and of another function"),
+        "{text}"
+    );
+}

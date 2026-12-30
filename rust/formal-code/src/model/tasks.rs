@@ -26,8 +26,8 @@ const WHOLE_TYPES: [&str; 5] = ["i32", "usize", "u64", "u32", "u8"];
 /// A file whose function `turn` stands for the tasks of one function.
 pub(super) struct Machine {
     text: String,
-    /// The line of the function, and the last line of its file.
-    lines: (usize, usize),
+    /// The first and the last line of the function, and how many lines `turn` adds after it.
+    lines: (usize, usize, usize),
     tasks: usize,
     inputs: Vec<(String, String)>,
     answers: bool,
@@ -127,8 +127,12 @@ impl Machine {
                     return Ok(self.wrapped(name, &model));
                 }
                 Err(mut why) => {
-                    let (own, last) = self.lines;
-                    why.line = why.line.map(|line| if line > last { own } else { line });
+                    let (own, last, added) = self.lines;
+                    why.line = why.line.map(|line| match line {
+                        _ if line <= last => line,
+                        _ if line <= last + added => own,
+                        _ => line - added,
+                    });
                     first = first.or(Some(why));
                 }
             }
