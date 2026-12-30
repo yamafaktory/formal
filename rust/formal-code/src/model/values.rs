@@ -57,14 +57,19 @@ impl<'t> Translator<'_, 't> {
         if !self.checked() {
             return self.integer(node, at);
         }
-        let open = matches!(self.types.head(&at.ty), Type::Open(_));
-        if open && !self.types.is_number(&at.ty) && !Self::has_size(node) {
+        if self.can_be_range(node, at) {
             return Err(refusal(
                 node,
                 "formal cannot tell whether this index is a range",
             ));
         }
         self.same(node, &at.ty, &Type::Int("usize"))
+    }
+
+    /// Whether nothing tells that the index `at` of `node` is a number.
+    fn can_be_range(&self, node: Node<'t>, at: &Value) -> bool {
+        let open = matches!(self.types.head(&at.ty), Type::Open(_));
+        open && !self.types.is_number(&at.ty) && !Self::has_size(node)
     }
 
     /// Whether the code needs the size of the value of `node`, which a slice does not have.
@@ -568,6 +573,12 @@ impl<'t> Translator<'_, 't> {
                 }
                 let item = self.types.open();
                 let head = self.types.head(&values[0].ty);
+                let listed = matches!(head, Type::List(_));
+                if self.reach.open && listed && self.can_be_range(node, &values[1]) {
+                    let list = form.part("value").map_or("", |list| self.syntax.text(list));
+                    let whole = format!("{list}::index");
+                    return self.asked(node, whole, &values, None, true);
+                }
                 if let Type::Map(key, held, _) = head {
                     self.same(node, &values[1].ty, &key)?;
                     let found = format!("(Lang.lookup {} {})", values[0].text, values[1].text);

@@ -2,7 +2,10 @@
 //! The answer gets each value that the part reads, and each variable that the part can change gets
 //! an unknown value.
 
-use std::collections::HashSet;
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 
 use tree_sitter::Node;
 
@@ -195,19 +198,32 @@ pub(super) fn is_read_after<'t>(
     node: Node<'t>,
     function: Node<'t>,
 ) -> bool {
-    let mut after = HashSet::new();
+    let mut known = syntax.last_named.borrow_mut();
+    let last = known
+        .entry(function.id())
+        .or_insert_with(|| last_named(syntax, function));
+    let mut outer = std::iter::successors(node.parent(), Node::parent);
+    last.get(name).is_some_and(|at| *at >= node.end_byte())
+        || outer.any(|held| LOOPS.contains(&held.kind()) || held.kind() == "closure_expression")
+}
+
+fn last_named<'t>(syntax: &Syntax<'t>, function: Node<'t>) -> HashMap<&'t str, usize> {
+    let mut last = HashMap::new();
     let mut left = vec![function];
     while let Some(held) = left.pop() {
-        if held.start_byte() >= node.end_byte() {
-            mentioned(syntax, held, &mut after);
-        } else if held.end_byte() > node.end_byte() {
-            let mut cursor = held.walk();
-            left.extend(held.named_children(&mut cursor));
+        let inner = Syntax::children(held);
+        if inner.is_empty() || held.kind().contains("string_literal") {
+            let mut names = HashSet::new();
+            mentioned(syntax, held, &mut names);
+            for name in names {
+                let at = last.entry(name).or_insert(0);
+                *at = held.start_byte().max(*at);
+            }
+        } else if held.kind() != "scoped_identifier" {
+            left.extend(inner);
         }
     }
-    let mut outer = std::iter::successors(node.parent(), Node::parent);
-    after.contains(name)
-        || outer.any(|held| LOOPS.contains(&held.kind()) || held.kind() == "closure_expression")
+    last
 }
 
 /// The code of a macro of `tracing`, where `?name` and `%name` say how to print a value.
@@ -257,8 +273,30 @@ impl<'t> Translator<'_, 't> {
             .as_ref()
             .is_some_and(|(at, held)| held == why && !self.reach.hopeless.borrow().contains(at));
         if !inner {
-            self.blamed = Some((node.id(), why.clone()));
+            self.blamed = Some((self.first_part(node), why.clone()));
         }
+    }
+
+    /// What formal leaves out first when it cannot translate `node`: the value that an `if`, a
+    /// `match` or a loop starts with, so that the code in its blocks stays. It is `node` itself when
+    /// that was not enough.
+    pub(super) fn first_part(&self, node: Node<'t>) -> usize {
+        let field = match node.kind() {
+            "if_expression" | "while_expression" => "condition",
+            "for_expression" | "match_expression" => "value",
+            _ => return node.id(),
+        };
+        let mut head = node.child_by_field_name(field);
+        while let Some(test) = head.filter(|head| head.kind() == "let_condition") {
+            head = test.child_by_field_name("value");
+        }
+        let known = |id: &usize| {
+            self.reach.blanks.borrow().contains_key(id) || self.reach.hopeless.borrow().contains(id)
+        };
+        let head = head.map(|head| self.syntax.plain(head));
+        let head = head.filter(|head| !matches!(head.kind(), "identifier" | "let_chain"));
+        let head = head.map(|head| head.id()).filter(|head| !known(head));
+        head.filter(|_| !known(&node.id())).unwrap_or(node.id())
     }
 
     pub(super) fn left_blank(
@@ -530,7 +568,7 @@ impl<'t> Translator<'_, 't> {
         let mut writes = Vec::new();
         for held in self.frame.scope.iter().rev() {
             if held.name == super::outside::COUNT
-                || !words.contains(held.name)
+                || !words.contains(held.name) && !changed.contains(&held.name)
                 || !seen.insert(held.name)
             {
                 continue;

@@ -412,7 +412,13 @@ impl<'t> Translator<'_, 't> {
     }
 
     fn uses(&self, node: Node<'t>, parted: bool, found: &mut Uses<'t>) {
-        let parted = parted && !self.is_blank(node);
+        if self.is_blank(node) {
+            let mut names = std::collections::HashSet::new();
+            mentioned(self.syntax, node, &mut names);
+            let at = node.start_byte();
+            found.names.extend(names.into_iter().map(|name| (at, name)));
+            return;
+        }
         match node.kind() {
             "identifier"
             | "self"

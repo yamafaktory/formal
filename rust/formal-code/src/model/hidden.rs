@@ -1,6 +1,8 @@
 //! The references that unknown code gives. The model holds what such a reference points at as a value
 //! of its own, and code that receives the reference again can change that value.
 
+use std::collections::HashSet;
+
 use tree_sitter::Node;
 
 use super::{
@@ -247,16 +249,11 @@ impl<'t> Translator<'_, 't> {
             .collect()
     }
 
-    fn is_declared_plain(&self, node: Node<'t>, name: &str) -> bool {
-        let part = |field: &str| {
-            let part = node.child_by_field_name(field);
-            part.map(|part| self.syntax.text(part))
-        };
-        let own = node.kind() == "let_declaration" && part("pattern") == Some(name);
-        own && part("type").is_some_and(is_plain_type)
-            || Syntax::children(node)
-                .into_iter()
-                .any(|child| self.is_declared_plain(child, name))
+    fn is_declared_plain(&self, function: Node<'t>, name: &str) -> bool {
+        let mut known = self.syntax.plain_locals.borrow_mut();
+        let known = known.entry(function.id());
+        let names = known.or_insert_with(|| declared_plain(self.syntax, function));
+        names.contains(name)
     }
 
     /// Fails when `call` receives a reference to a value that the model tracks, and does not answer
@@ -312,4 +309,21 @@ impl<'t> Translator<'_, 't> {
         names.dedup();
         names
     }
+}
+
+/// The names that a `let` in `node` declares with a type that holds no reference.
+fn declared_plain<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> HashSet<&'t str> {
+    let mut found = HashSet::new();
+    let mut left = vec![node];
+    while let Some(held) = left.pop() {
+        left.extend(Syntax::children(held));
+        let part = |field: &str| held.child_by_field_name(field);
+        if held.kind() == "let_declaration"
+            && let (Some(pattern), Some(ty)) = (part("pattern"), part("type"))
+            && is_plain_type(syntax.text(ty))
+        {
+            found.insert(syntax.text(pattern));
+        }
+    }
+    found
 }

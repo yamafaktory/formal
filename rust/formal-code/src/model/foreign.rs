@@ -239,7 +239,7 @@ impl<'t> Translator<'_, 't> {
                 return;
             }
             if !known && (held.kind().contains("expression") || held.kind() == "let_declaration") {
-                self.blamed = Some((held.id(), why.clone()));
+                self.blamed = Some((self.first_part(held), why.clone()));
                 return;
             }
             above = held.parent();

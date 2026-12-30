@@ -11,7 +11,10 @@ use super::{
     blanks::is_known,
     passed::is_function,
     referenced::for_reference,
-    syntax::Syntax,
+    syntax::{
+        Known,
+        Syntax,
+    },
 };
 
 const READS: [&str; 23] = [
@@ -218,14 +221,23 @@ impl<'t> Writers<'t> {
         plain: &HashSet<usize>,
         skipped: &[&str],
     ) -> Self {
+        let mut known = syntax.writers.borrow_mut();
+        let known = known.entry(function.id()).or_default();
+        let same = |held: &&Known<'t>| held.1 == *plain && held.2 == skipped;
+        if let Some((names, ..)) = known.iter().find(same) {
+            return Self(names.clone(), plain.clone());
+        }
         let mut held = Self(HashSet::new(), plain.clone());
         loop {
             let known = held.0.len();
             held.gather(syntax, function, skipped);
             if held.0.len() == known {
-                return held;
+                break;
             }
         }
+        let skipped = skipped.iter().map(|name| (*name).to_string()).collect();
+        known.push((held.0.clone(), plain.clone(), skipped));
+        held
     }
 
     fn gather(&mut self, syntax: &Syntax<'t>, node: Node<'t>, skipped: &[&str]) {
@@ -306,6 +318,41 @@ impl<'t> Writers<'t> {
         }
     }
 
+    /// Every variable that the local `name` can hold a reference to, with the locals between them.
+    /// There is no answer when a value reaches one of these locals from no variable of the function.
+    fn behind(
+        &self,
+        syntax: &Syntax<'t>,
+        function: Node<'t>,
+        name: &'t str,
+        (open, lent): (&HashSet<&'t str>, &[&'t str]),
+    ) -> Option<Vec<&'t str>> {
+        let mut found = vec![name];
+        let mut at = 0;
+        while let Some(name) = found.get(at).copied() {
+            at += 1;
+            if lent.contains(&name) || !self.0.contains(name) {
+                continue;
+            }
+            let mut from = HashSet::new();
+            bound_from(syntax, function, name, &mut from);
+            let mut from: Vec<&str> = from
+                .into_iter()
+                .filter(|word| open.contains(word) || self.0.contains(word) || lent.contains(word))
+                .collect();
+            if from.iter().all(|word| *word == name) {
+                return None;
+            }
+            from.sort_unstable();
+            for word in from {
+                if !found.contains(&word) {
+                    found.push(word);
+                }
+            }
+        }
+        Some(found)
+    }
+
     pub(super) fn changed(
         &self,
         syntax: &Syntax<'t>,
@@ -334,7 +381,7 @@ impl<'t> Writers<'t> {
             }
             if can_change(syntax, held, node, carrier) {
                 if carrier && !lent.contains(&name) {
-                    return None;
+                    changed.extend(self.behind(syntax, function, name, (&open, lent))?);
                 }
                 changed.push(name);
             }
@@ -344,6 +391,9 @@ impl<'t> Writers<'t> {
 
     /// The names that `node` can change if each of them is a reference.
     pub(super) fn passed(syntax: &Syntax<'t>, node: Node<'t>) -> Vec<&'t str> {
+        if let Some(names) = syntax.passed.borrow().get(&node.id()) {
+            return names.clone();
+        }
         let mut names = Vec::new();
         let mut rest = vec![node];
         while let Some(held) = rest.pop() {
@@ -358,6 +408,8 @@ impl<'t> Writers<'t> {
                 names.push(name);
             }
         }
+        let mut known = syntax.passed.borrow_mut();
+        known.insert(node.id(), names.clone());
         names
     }
 
@@ -716,6 +768,32 @@ pub(super) fn is_label<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> bool {
     let name = call.and_then(|call| call.child_by_field_name("function"));
     node.kind() == "assignment_expression"
         && name.is_some_and(|name| LABELLED.contains(&syntax.text(name)))
+}
+
+/// The words in each value that `name` gets a part of, anywhere in `node`.
+fn bound_from<'t>(syntax: &Syntax<'t>, node: Node<'t>, name: &str, found: &mut HashSet<&'t str>) {
+    let part = |field: &str| node.child_by_field_name(field);
+    let source = match node.kind() {
+        "match_arm" => {
+            let whole = node.parent().and_then(|arms| arms.parent());
+            whole.and_then(|whole| whole.child_by_field_name("value"))
+        }
+        "closure_expression" => {
+            let call = node.parent().and_then(|arguments| arguments.parent());
+            call.and_then(|call| call.child_by_field_name("function"))
+        }
+        "assignment_expression" => part("right"),
+        _ => part("value"),
+    };
+    let target = part("pattern").or(part("parameters")).or(part("left"));
+    if let (Some(target), Some(source)) = (target, source)
+        && Writers::names(syntax, target).contains(&name)
+    {
+        mentioned(syntax, source, found);
+    }
+    for child in children(node) {
+        bound_from(syntax, child, name, found);
+    }
 }
 
 /// Whether a part of a pattern is what an assignment in `whole` writes to.

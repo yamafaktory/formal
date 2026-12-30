@@ -1,7 +1,10 @@
 //! The forms of a file, as the query of its language names them.
 
 use std::{
-    cell::Cell,
+    cell::{
+        Cell,
+        RefCell,
+    },
     collections::{
         HashMap,
         HashSet,
@@ -76,10 +79,21 @@ const NAMED: [&str; 12] = [
     "unlike",
 ];
 
+/// The names that `Writers` holds, for one set of plain calls and one list of skipped names.
+pub(super) type Known<'t> = (HashSet<&'t str>, HashSet<usize>, Vec<String>);
+
 pub(super) struct Syntax<'t> {
     forms: HashMap<usize, Form<'t>>,
     calls: HashMap<usize, Form<'t>>,
     pub(super) own_copies: Cell<bool>,
+    /// What `Writers` found for each function.
+    pub(super) writers: RefCell<HashMap<usize, Vec<Known<'t>>>>,
+    /// The locals that each function declares with a type that holds no reference.
+    pub(super) plain_locals: RefCell<HashMap<usize, HashSet<&'t str>>>,
+    /// The names that each part of the code can change when their values hold references.
+    pub(super) passed: RefCell<HashMap<usize, Vec<&'t str>>>,
+    /// Where each function names a local for the last time.
+    pub(super) last_named: RefCell<HashMap<usize, HashMap<&'t str, usize>>>,
     pub(super) language: &'t Language,
     source: &'t str,
     pub(super) root: Node<'t>,
@@ -180,6 +194,10 @@ impl<'t> Syntax<'t> {
             forms,
             calls,
             own_copies: Cell::new(false),
+            writers: RefCell::default(),
+            plain_locals: RefCell::default(),
+            passed: RefCell::default(),
+            last_named: RefCell::default(),
             language,
             source,
             root: tree.root_node(),

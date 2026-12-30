@@ -5333,10 +5333,27 @@ fn the_rest_of_a_function_gets_each_value_that_can_reach_it() {
 }
 
 #[test]
-fn the_rest_of_a_function_starts_before_a_pointer_that_it_uses() {
-    let source = "fn f(c: bool) -> u8 { let mut n = 1u8; let mut m = 2u8; let mut p = &mut n; if c { p = &mut m; } other::set(p); n }";
-    let model = gapped(source).unwrap();
-    assert!(model.contains("gap: other::set(p); n -/"), "{model}");
+fn a_pointer_that_changes_its_target_can_change_both() {
+    let head = "fn f(c: bool) -> u8 { let mut n = 1u8; let mut m = 2u8; let mut p = &mut n; if c { p = &mut m; }";
+    for rest in ["other::set(p); n + m }", "*p = 7; n + m }"] {
+        let model = open(&format!("{head} {rest}"), "f").unwrap_or_else(|why| panic!("{why}"));
+        let sum = model.rfind("(n + m)").expect("the sum");
+        for name in ["n", "m"] {
+            let asked = model.rfind(&format!("(f_{name} outside' {name})"));
+            assert!(asked.is_some_and(|at| at < sum), "{rest}\n{model}");
+        }
+    }
+}
+
+#[test]
+fn a_change_through_a_local_reaches_each_value_behind_it() {
+    let source = "fn f(p: &mut Vec<u8>, q: &mut Vec<u8>, n: u8) -> usize { let w = if n > 3 { p } else { q }; w.set(1); 1 }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        renewed(&model, "p") > 0 || model.contains("  p := v'"),
+        "{model}"
+    );
+    assert!(model.contains("  q := v'"), "{model}");
 }
 
 #[test]
