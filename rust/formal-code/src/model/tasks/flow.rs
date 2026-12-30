@@ -88,9 +88,10 @@ impl<'t> Writer<'t> {
             node.kind(),
             "assignment_expression" | "compound_assignment_expr"
         );
-        if ty.is_none() && !ends {
-            self.untyped.push(self.task);
-        }
+        let stops = ["panic!", "unreachable!", "todo!", "unimplemented!"];
+        let stops = stops.iter().any(|name| self.of(node).starts_with(name));
+        self.lost |=
+            ty.is_none() && !ends && !stops && into.is_some_and(|into| !into.contains(".answer"));
         let ty = ty.filter(|ty| ty != "()");
         let Some(into) = into.filter(|into| ty.is_some() || into.contains(".answer")) else {
             self.step(node)?;
@@ -302,6 +303,9 @@ impl<'t> Writer<'t> {
         if !matches!(self.scope[at].1, Held::Handles(_)) {
             return Ok(false);
         }
+        if self.may_stay(at) {
+            return Err(self.unread(node));
+        }
         let task = given
             .first()
             .map(|given| self.handle(*given))
@@ -342,24 +346,51 @@ impl<'t> Writer<'t> {
         Ok(Some(task))
     }
 
-    /// What each name of `body` means in the new task `task`, which copies or takes the values.
+    /// What each name of `body` means in the new task `task`, which copies or takes the values. The
+    /// last name comes first, because a closure drops what it holds in the order of the first uses.
     fn captured(&mut self, node: Node<'t>, body: Node<'t>, task: usize) -> Outcome<Scope<'t>> {
         let moves = self.of(body).starts_with("move") || self.of(body).starts_with("async move");
-        let mut names: Vec<&'t str> = Vec::new();
+        let mut found: Vec<Node<'t>> = Vec::new();
+        let mut bound: Vec<&'t str> = Vec::new();
         let mut left = vec![body];
         while let Some(node) = left.pop() {
-            if node.kind() == "identifier" && !names.contains(&self.of(node)) {
-                names.push(self.of(node));
+            if node.kind() == "identifier" {
+                found.push(node);
+            }
+            for part in ["pattern", "parameters"] {
+                if let Some(pattern) = node.child_by_field_name(part) {
+                    let mut inner = vec![pattern];
+                    while let Some(node) = inner.pop() {
+                        bound.push(self.of(node));
+                        inner.extend(children(node));
+                    }
+                }
             }
             left.extend(children(node));
         }
-        names.sort_unstable();
+        found.sort_by_key(Node::start_byte);
+        let mut names: Vec<&'t str> = Vec::new();
+        for node in found {
+            if !names.contains(&self.of(node)) {
+                names.push(self.of(node));
+            }
+        }
         let mut scope = Vec::new();
         for name in names {
             let Some(at) = self.scope.iter().rposition(|(held, _)| *held == name) else {
                 continue;
             };
             let held = self.scope[at].1.clone();
+            let is_end = matches!(
+                held,
+                Held::Sender(..) | Held::Receiver(..) | Held::Handle(_) | Held::Handles(_)
+            );
+            if is_end && bound.contains(&name) {
+                return Err(refused(
+                    node,
+                    format!("formal needs another name for the inner `{name}` of this task"),
+                ));
+            }
             let given = match held {
                 Held::Guard(_) => {
                     return Err(refused(
@@ -394,6 +425,7 @@ impl<'t> Writer<'t> {
             };
             scope.push((name, given));
         }
+        scope.reverse();
         Ok(scope)
     }
 
@@ -405,8 +437,16 @@ impl<'t> Writer<'t> {
                 "formal does not follow a task that only one branch starts",
             ));
         }
-        if method(plain(node), self.text).is_some() {
-            self.scoped.push(self.tasks.len());
+        if let Some((owner, ..)) = method(plain(node), self.text)
+            && let Some(Held::Scope(scope)) = self.find(self.of(owner))
+        {
+            self.scoped.push((*scope, self.tasks.len()));
+        }
+        if body.child_by_field_name("return_type").is_some() {
+            return Err(refused(
+                body,
+                "formal needs the type in the code of the task, not in the head of its closure",
+            ));
         }
         let own = matches!(body.kind(), "closure_expression" | "async_block");
         let looped = self.tasks[self.task]
@@ -443,7 +483,17 @@ impl<'t> Writer<'t> {
                 .find(|part| part.kind() == "block")
         };
         let inner = inner.ok_or_else(|| self.unread(body))?;
+        let outer_lost = std::mem::take(&mut self.lost);
         let gives = self.block(inner, Some(&format!("{S}.out_{task} = Some({VALUE});")))?;
+        if std::mem::replace(&mut self.lost, outer_lost) {
+            if gives.is_some() {
+                return Err(refused(
+                    inner,
+                    "formal needs the type of what this task answers",
+                ));
+            }
+            self.untyped.push(task);
+        }
         if let Some(ty) = gives {
             self.fields
                 .push((format!("out_{task}"), format!("Option<{ty}>")));
@@ -488,18 +538,21 @@ impl<'t> Writer<'t> {
         let (Some(names), Some(body)) = (part("parameters"), part("body")) else {
             return Err(self.unread(node));
         };
+        if self.of(*closure).starts_with("move") {
+            return Err(refused(
+                *closure,
+                "formal does not follow a `thread::scope` whose closure takes its values",
+            ));
+        }
         let names = children(names);
         let name = names.first().ok_or_else(|| self.unread(node))?;
-        let first = self.tasks.len();
-        self.scope.push((self.of(*name), Held::Scope));
+        self.scopes += 1;
+        let number = self.scopes;
+        self.scope.push((self.of(*name), Held::Scope(number)));
         let found = self.block(body, into)?;
         self.scope.pop();
-        let waited: Vec<usize> = self
-            .scoped
-            .iter()
-            .copied()
-            .filter(|task| *task >= first)
-            .collect();
+        let scoped = self.scoped.iter().filter(|(scope, _)| *scope == number);
+        let waited: Vec<usize> = scoped.map(|(_, task)| *task).collect();
         for task in waited {
             self.begin();
             self.wait(&format!("{S}.at_{task} != {ENDED} && {S}.at_{task} != 0"));
@@ -546,6 +599,12 @@ impl<'t> Writer<'t> {
         let body = part("body").ok_or_else(|| self.unread(node))?;
         if children(node).iter().any(|child| child.kind() == "label") {
             return Err(self.unread(node));
+        }
+        if self.asynchronous && !any(node, &|node| node.kind() == "await_expression") {
+            return Err(refused(
+                node,
+                "formal needs an `.await` in this loop of an async task",
+            ));
         }
         let test = part("condition");
         if let Some(test) = test.filter(|test| test.kind() == "let_condition") {
@@ -775,9 +834,8 @@ impl<'t> Writer<'t> {
             ));
         }
         let ty = self.range_type(from, to);
-        let end = if is_open(&ty) { "" } else { &ty };
         Ok((first..last)
-            .map(|at| Held::Number(format!("{at}{end}"), ty.clone()))
+            .map(|at| Held::Number(format!("{at}{ty}"), ty.clone()))
             .collect())
     }
 
@@ -902,7 +960,14 @@ impl<'t> Writer<'t> {
         if flows {
             let field = self.field(name, "");
             let into = format!("{S}.{field} = {VALUE};");
+            let outer = std::mem::take(&mut self.lost);
             let found = self.tail(value, Some(&into))?;
+            if std::mem::replace(&mut self.lost, outer) {
+                return Err(refused(
+                    value,
+                    format!("formal needs the type of each value that `{name}` can get"),
+                ));
+            }
             let ty = told.or(found).ok_or_else(untold)?;
             for (held, held_type) in &mut self.fields {
                 if *held == field {
@@ -942,6 +1007,12 @@ impl<'t> Writer<'t> {
         let Some(at) = self.lock_of(node) else {
             return Ok(None);
         };
+        if self.asynchronous && matches!(self.shared[at].kind, Kind::Lock { waits: false }) {
+            return Err(refused(
+                node,
+                "formal does not follow a lock of `std` that an async task keeps",
+            ));
+        }
         let used = self.use_of(node)?;
         self.begin();
         if let Some(wait) = used.wait {

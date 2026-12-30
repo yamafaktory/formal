@@ -40,6 +40,7 @@ fn core<'t>(node: Node<'t>, text: &str) -> Core<'t> {
     loop {
         let node = found.node;
         if node.kind() == "await_expression"
+            && !found.awaited
             && let Some(inner) = node.named_child(0)
         {
             found.node = plain(inner);
@@ -50,6 +51,7 @@ fn core<'t>(node: Node<'t>, text: &str) -> Core<'t> {
         let function = function.filter(|function| function.kind() == "field_expression");
         if let Some(function) = function
             && let Some(method) = function.child_by_field_name("field")
+            && !(found.unwrapped || found.awaited)
             && ["unwrap", "expect"].contains(&&text[method.byte_range()])
             && let Some(inner) = function.child_by_field_name("value")
         {
@@ -84,7 +86,20 @@ impl<'t> Writer<'t> {
             Held::Handle(_) => true,
             _ => false,
         };
-        known.then_some((core, held, method))
+        (known && self.is_whole_use(&core, &held)).then_some((core, held, method))
+    }
+
+    /// Whether `core` unwraps no more than the answer of the call itself. The value behind a lock, or in
+    /// a message, can be an `Option` that the code unwraps next.
+    fn is_whole_use(&self, core: &Core<'t>, held: &Held) -> bool {
+        match held {
+            Held::Shared(at) => match self.shared[*at].kind {
+                Kind::Lock { waits: true } => !core.unwrapped,
+                Kind::Lock { waits: false } | Kind::Atomic => !core.awaited,
+                Kind::Channel { .. } => false,
+            },
+            _ => true,
+        }
     }
 
     /// The largest expressions in `node` that use a shared value once.
@@ -116,7 +131,10 @@ impl<'t> Writer<'t> {
                     && matches!(
                         self.find(self.of(node)),
                         Some(
-                            Held::Handles(_) | Held::Sender(..) | Held::Receiver(..) | Held::Scope
+                            Held::Handles(_)
+                                | Held::Sender(..)
+                                | Held::Receiver(..)
+                                | Held::Scope(_)
                         )
                     );
                 scope || end || self.started(node).is_some()
@@ -252,7 +270,7 @@ impl<'t> Writer<'t> {
         let (core, Held::Shared(at), "lock") = self.used(node)? else {
             return None;
         };
-        let is_lock = matches!(self.shared[at].kind, Kind::Lock);
+        let is_lock = matches!(self.shared[at].kind, Kind::Lock { .. });
         (is_lock && (core.unwrapped || core.awaited)).then_some(at)
     }
 
@@ -273,22 +291,33 @@ impl<'t> Writer<'t> {
 
     pub(super) fn use_of(&mut self, node: Node<'t>) -> Outcome<Use> {
         let (core, held, method) = self.used(node).ok_or_else(|| self.unread(node))?;
+        let blocks = matches!(held, Held::Handle(_) | Held::Receiver(..)) || self.is_bounded(&held);
+        if self.asynchronous && blocks && !core.awaited {
+            return Err(refused(
+                node,
+                "formal does not follow a wait that stops the thread of an async task",
+            ));
+        }
         let arguments = core.node.child_by_field_name("arguments");
         let given = arguments.map_or_else(Vec::new, children);
         match held {
-            Held::Shared(at) => match self.shared[at].kind {
-                Kind::Lock => {
-                    if method != "lock" || !(core.unwrapped || core.awaited) {
-                        return Err(self.unread(node));
-                    }
-                    let field = &self.shared[at].field;
-                    Ok(Use {
-                        wait: Some(format!("{S}.{field}_held != 0")),
-                        value: format!("{S}.{field}"),
-                    })
+            Held::Shared(at) if matches!(self.shared[at].kind, Kind::Lock { .. }) => {
+                if method != "lock" || !(core.unwrapped || core.awaited) {
+                    return Err(self.unread(node));
                 }
-                _ => self.atomic(node, at, method, &given),
-            },
+                let field = &self.shared[at].field;
+                Ok(Use {
+                    wait: Some(format!("{S}.{field}_held != 0")),
+                    value: format!("{S}.{field}"),
+                })
+            }
+            Held::Shared(at) => {
+                let mut used = self.atomic(node, at, method, &given)?;
+                if core.unwrapped {
+                    used.value.push_str(".unwrap()");
+                }
+                Ok(used)
+            }
             Held::Sender(at, _) => self.sent(node, at, &core, (method, &given)),
             Held::Receiver(at, _) => {
                 if method != "recv" || !(core.unwrapped || core.awaited) {
@@ -316,6 +345,13 @@ impl<'t> Writer<'t> {
             }
             _ => Err(self.unread(node)),
         }
+    }
+
+    fn is_bounded(&self, held: &Held) -> bool {
+        let Held::Sender(at, _) = held else {
+            return false;
+        };
+        matches!(&self.shared[*at].kind, Kind::Channel { most: Some(_) })
     }
 
     /// The test that keeps a receiver waiting, and the next message, or `None` when the channel is
@@ -388,20 +424,23 @@ impl<'t> Writer<'t> {
             .iter()
             .map(|node| self.rewrite(*node))
             .collect::<Outcome<_>>()?;
-        let changed = |new: &str| format!("{{ let old_ = {field}; {field} = {new}; old_ }}");
+        let first = texts.first().map_or("", String::as_str);
+        let changed = |new: &str| {
+            format!("{{ let by_ = ({first}); let old_ = {field}; {field} = {new}; old_ }}")
+        };
         let value = match (method, texts.as_slice()) {
             ("load", []) => field,
-            ("store", [new]) => format!("{{ {field} = {new}; }}"),
-            ("swap", [new]) => changed(new),
-            ("fetch_add", [by]) => changed(&format!("old_.wrapping_add({by})")),
-            ("fetch_sub", [by]) => changed(&format!("old_.wrapping_sub({by})")),
-            ("fetch_max", [by]) => changed(&format!("old_.max({by})")),
-            ("fetch_min", [by]) => changed(&format!("old_.min({by})")),
-            ("fetch_and", [by]) => changed(&format!("old_ & {by}")),
-            ("fetch_or", [by]) => changed(&format!("old_ | {by}")),
-            ("fetch_xor", [by]) => changed(&format!("old_ ^ {by}")),
+            ("store", [new]) => format!("{{ {field} = ({new}); }}"),
+            ("swap", [_]) => changed("by_"),
+            ("fetch_add", [_]) => changed("old_.wrapping_add(by_)"),
+            ("fetch_sub", [_]) => changed("old_.wrapping_sub(by_)"),
+            ("fetch_max", [_]) => changed("old_.max(by_)"),
+            ("fetch_min", [_]) => changed("old_.min(by_)"),
+            ("fetch_and", [_]) => changed("old_ & by_"),
+            ("fetch_or", [_]) => changed("old_ | by_"),
+            ("fetch_xor", [_]) => changed("old_ ^ by_"),
             ("compare_exchange", [from, to]) => format!(
-                "{{ let old_ = {field}; if old_ == {from} {{ {field} = {to}; Ok(old_) }} else {{ Err(old_) }} }}"
+                "{{ let from_ = ({from}); let to_ = ({to}); let old_ = {field}; if old_ == from_ {{ {field} = to_; Ok(old_) }} else {{ Err(old_) }} }}"
             ),
             _ => return Err(self.unread(node)),
         };
@@ -423,7 +462,7 @@ impl<'t> Writer<'t> {
                 let ty = format!("__carried_{at}");
                 match method {
                     "store" => Some("()".to_string()),
-                    "compare_exchange" => Some(format!("Result<{ty}, {ty}>")),
+                    "compare_exchange" if !core.unwrapped => Some(format!("Result<{ty}, {ty}>")),
                     _ => Some(ty),
                 }
             }

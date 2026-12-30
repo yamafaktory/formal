@@ -19,7 +19,8 @@ pub(super) enum Held {
     Local(String, String),
     Handle(usize),
     Handles(Vec<usize>),
-    Scope,
+    /// A `thread::scope`, by its number.
+    Scope(usize),
     /// The text of an input or of the count of a loop, with its type.
     Number(String, String),
     /// A name whose value another task owns now.
@@ -95,6 +96,9 @@ pub(super) fn plain_checks(text: &str) -> String {
         let whole = &text[node.byte_range()];
         if node.kind() == "macro_invocation"
             && let Some(plain) = plain_check(whole)
+            && !whole
+                .split_once('!')
+                .is_some_and(|(name, _)| text.contains(&format!("macro_rules! {}", name.trim())))
         {
             let lost = whole.matches('\n').count() - plain.matches('\n').count();
             found.push((node.byte_range(), plain + &"\n".repeat(lost)));

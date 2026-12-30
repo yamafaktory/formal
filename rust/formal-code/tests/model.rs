@@ -8632,7 +8632,35 @@ fn a_function_that_starts_a_task_is_a_state_machine() {
 
 #[test]
 fn formal_says_why_a_function_that_starts_tasks_is_no_state_machine() {
-    let cases = [
+    each_is_no_machine(&[
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); let h = thread::spawn(move || {}); h.join().unwrap(); let x = if g(1) > 0 { let g = m.lock().unwrap(); g.rotate_left(1) } else { 3 }; x }",
+            "formal needs the type of each value that `x` can get",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); let h = thread::spawn(move || { if g(1) > 1 { let g = k.lock().unwrap(); g.rotate_left(1) } else { 3 } }); let r = h.join().unwrap(); r }",
+            "formal needs the type of what this task answers",
+        ),
+        (
+            "fn f() -> u8 { let mut x = 1u8; thread::scope(move |s| { x += 1; s.spawn(|| {}); }); x }",
+            "formal does not follow a `thread::scope` whose closure takes its values",
+        ),
+        (
+            "fn f() -> u8 { let h = thread::spawn(|| -> u8 { 200 }); let r = h.join().unwrap(); r }",
+            "formal needs the type in the code of the task",
+        ),
+        (
+            "fn f() -> u8 { let mut hs = Vec::new(); let h = thread::spawn(|| {}); if g(1) > 5 { hs.push(h); } for h in hs { h.join().unwrap(); } 1 }",
+            "formal cannot follow `hs.push(h)`",
+        ),
+        (
+            "fn f() -> u8 { let (tx, rx) = mpsc::channel::<u8>(); let h = thread::spawn(move || { let (tx, back) = mpsc::channel::<u8>(); tx.send(4).unwrap(); let v = back.recv().unwrap(); v }); let r = h.join().unwrap(); r }",
+            "formal needs another name for the inner `tx`",
+        ),
+        (
+            "fn f() -> u8 { let (tx, rx) = mpsc::channel::<u8>(); tokio::spawn(async move { tx.send(1).unwrap(); }); let v = rx.recv().unwrap(); v }",
+            "formal does not follow a wait that stops the thread of an async task",
+        ),
         (
             "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let h = thread::spawn(|| { return; }); h.join().unwrap(); 1 }",
             "formal cannot follow `return` in a task",
@@ -8659,6 +8687,12 @@ fn formal_says_why_a_function_that_starts_tasks_is_no_state_machine() {
             "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let g = m.lock().unwrap(); thread::spawn(|| {}); if *g > 0 { drop(g); } 1 }",
             "formal cannot follow `g` in a task",
         ),
+    ]);
+}
+
+#[test]
+fn formal_says_what_it_cannot_follow_in_a_task() {
+    each_is_no_machine(&[
         (
             "fn f() -> u8 { let s: Arc<S> = Arc::new(S { m: Mutex::new(1) }); let t: Arc<S> = s.clone(); \
              thread::spawn(move || { *t.m.lock().unwrap() += 1; }); 1 }",
@@ -8708,7 +8742,10 @@ fn formal_says_why_a_function_that_starts_tasks_is_no_state_machine() {
             "fn f() -> u8 { let h: thread::JoinHandle<u8> = thread::spawn(|| 200); let x = h.join().unwrap(); x }",
             "formal needs the type of the answer",
         ),
-    ];
+    ]);
+}
+
+fn each_is_no_machine(cases: &[(&str, &str)]) {
     for (source, wanted) in cases {
         let why = machine_of(source).expect_err(source);
         assert!(why.contains(wanted), "{source}\n{why}");

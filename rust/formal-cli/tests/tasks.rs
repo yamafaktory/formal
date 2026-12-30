@@ -196,6 +196,17 @@ fn run(function: &str) -> i64 {
         "a_panic_before_a_wait" => code::a_panic_before_a_wait(2).into(),
         "a_name_in_the_end_of_a_range" => code::a_name_in_the_end_of_a_range(2).into(),
         "a_channel_made_again" => code::a_channel_made_again().into(),
+        "an_exchange_that_the_code_unwraps" => code::an_exchange_that_the_code_unwraps().into(),
+        "a_message_without_a_value" => code::a_message_without_a_value().into(),
+        "a_join_without_a_value" => code::a_join_without_a_value().into(),
+        "an_atomic_with_a_computed_argument" => code::an_atomic_with_a_computed_argument(2).into(),
+        "an_exchange_whose_new_value_panics" => code::an_exchange_whose_new_value_panics(2).into(),
+        "a_loop_that_counts_below_zero" => code::a_loop_that_counts_below_zero().into(),
+        "a_map_that_counts_too_far" => code::a_map_that_counts_too_far().into(),
+        "a_scope_in_a_scope" => code::a_scope_in_a_scope().into(),
+        "a_task_that_drops_in_the_order_of_use" => {
+            code::a_task_that_drops_in_the_order_of_use().into()
+        }
         "async.rs three_senders" => waited(asynchronous::three_senders()).into(),
         "async.rs lost_update" => waited(asynchronous::lost_update()).into(),
         _ => panic!("no such function"),

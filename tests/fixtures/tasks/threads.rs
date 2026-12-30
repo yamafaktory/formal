@@ -4,6 +4,7 @@ use std::{
         Mutex,
         atomic::{
             AtomicBool,
+            AtomicU8,
             AtomicU32,
             AtomicUsize,
             Ordering,
@@ -454,4 +455,133 @@ pub fn a_channel_made_again() -> u32 {
     }
     h.join().unwrap();
     last
+}
+
+pub fn an_exchange_that_the_code_unwraps() -> u32 {
+    let n = Arc::new(AtomicU32::new(0));
+    let k = n.clone();
+    let h = thread::spawn(move || {
+        k.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .unwrap();
+    });
+    n.compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst)
+        .unwrap();
+    h.join().unwrap();
+    n.load(Ordering::SeqCst)
+}
+
+pub fn a_message_without_a_value() -> u32 {
+    let (tx, rx) = mpsc::channel::<Option<u32>>();
+    let h = thread::spawn(move || {
+        tx.send(None).unwrap();
+    });
+    rx.recv().unwrap().unwrap();
+    h.join().unwrap();
+    1
+}
+
+pub fn a_join_without_a_value() -> u32 {
+    let h = thread::spawn(move || {
+        let x: Option<u32> = None;
+        x
+    });
+    h.join().unwrap().unwrap();
+    1
+}
+
+pub fn an_atomic_with_a_computed_argument(n: u32) -> u32 {
+    let a = Arc::new(AtomicU32::new(4));
+    let k = a.clone();
+    let h = thread::spawn(move || {
+        k.fetch_and(n | 1, Ordering::SeqCst);
+    });
+    h.join().unwrap();
+    a.load(Ordering::SeqCst)
+}
+
+pub fn an_exchange_whose_new_value_panics(n: u32) -> u32 {
+    let a = Arc::new(AtomicU32::new(0));
+    let k = a.clone();
+    let h = thread::spawn(move || {
+        k.store(5, Ordering::SeqCst);
+    });
+    let ok: bool = a
+        .compare_exchange(5, n - 3, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok();
+    h.join().unwrap();
+    if ok { 1 } else { 0 }
+}
+
+pub fn a_loop_that_counts_below_zero() -> u32 {
+    let (tx, rx) = mpsc::channel::<u32>();
+    let mut hs = Vec::new();
+    for i in 0..2 {
+        let tx = tx.clone();
+        hs.push(thread::spawn(move || {
+            if i - 1 < 5 {
+                tx.send(i).unwrap();
+            }
+        }));
+    }
+    drop(tx);
+    let mut s = 0u32;
+    for x in rx {
+        s += x;
+    }
+    for h in hs {
+        h.join().unwrap();
+    }
+    s
+}
+
+pub fn a_map_that_counts_too_far() -> u32 {
+    let a = Arc::new(AtomicU8::new(0));
+    let hs: Vec<_> = (0..2)
+        .map(|i| {
+            let a = a.clone();
+            thread::spawn(move || {
+                if i + 255 > 3 {
+                    a.fetch_add(i, Ordering::SeqCst);
+                }
+            })
+        })
+        .collect();
+    for h in hs {
+        h.join().unwrap();
+    }
+    a.load(Ordering::SeqCst) as u32
+}
+
+pub fn a_scope_in_a_scope() -> u32 {
+    let n = AtomicU32::new(0);
+    let mut r = 0u32;
+    thread::scope(|a| {
+        thread::scope(|b| {
+            a.spawn(|| {
+                n.fetch_add(1, Ordering::SeqCst);
+            });
+            b.spawn(|| {
+                n.fetch_add(10, Ordering::SeqCst);
+            });
+        });
+        r = n.load(Ordering::SeqCst);
+    });
+    r
+}
+
+pub fn a_task_that_drops_in_the_order_of_use() -> u32 {
+    let (a_tx, a_rx) = mpsc::channel::<u32>();
+    let (b_tx, b_rx) = mpsc::channel::<u32>();
+    thread::spawn(move || {
+        a_tx.send(1).unwrap();
+        let v = b_rx.recv().unwrap();
+        assert!(v == 1);
+    });
+    b_tx.send(1).unwrap();
+    let mut s = 0u32;
+    for x in a_rx {
+        s += x;
+    }
+    b_tx.send(1).unwrap();
+    s
 }

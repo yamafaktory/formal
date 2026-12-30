@@ -224,3 +224,66 @@ function = "a_channel_made_again"
 answers = [1]
 panics = false
 deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "an_exchange_that_the_code_unwraps"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_message_without_a_value"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_join_without_a_value"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "an_atomic_with_a_computed_argument"
+answers = [0]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "an_exchange_whose_new_value_panics"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_loop_that_counts_below_zero"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_map_that_counts_too_far"
+answers = []
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_scope_in_a_scope"
+answers = [10, 11]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_task_that_drops_in_the_order_of_use"
+answers = [1]
+panics = true
+deadlocks = false

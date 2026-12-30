@@ -35,9 +35,14 @@ pub(super) type Scope<'t> = Vec<(&'t str, Held)>;
 
 #[derive(Clone)]
 pub(super) enum Kind {
-    Lock,
+    /// `waits` tells the lock of Tokio, which the code awaits, from the one of `std`.
+    Lock {
+        waits: bool,
+    },
     Atomic,
-    Channel { most: Option<String> },
+    Channel {
+        most: Option<String>,
+    },
 }
 
 #[derive(Clone)]
@@ -74,8 +79,13 @@ pub(super) struct Writer<'t> {
     pub(super) task: usize,
     pub(super) scope: Scope<'t>,
     pub(super) paths: Paths,
-    /// The tasks that a `thread::scope` waits for.
-    pub(super) scoped: Vec<usize>,
+    /// Each task that a `thread::scope` waits for, after the number of that scope.
+    pub(super) scoped: Vec<(usize, usize)>,
+    pub(super) scopes: usize,
+    /// Whether the function or one of its tasks is async.
+    pub(super) asynchronous: bool,
+    /// Whether the last block ended in a value whose type no line tells.
+    pub(super) lost: bool,
     pub(super) weak: Option<Node<'t>>,
     /// The tasks with an answer whose type no line tells.
     pub(super) untyped: Vec<usize>,
@@ -131,15 +141,8 @@ fn conditional<'t>(function: Node<'t>, text: &str) -> Option<Node<'t>> {
     None
 }
 
-/// The file of `root` with `function` written as the function `turn` of its tasks.
-pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -> Outcome<Machine> {
-    let part = |name: &str| function.child_by_field_name(name);
-    if part("type_parameters").is_some() {
-        return Err(refused(
-            function,
-            "formal needs one type for each value of a function that starts tasks",
-        ));
-    }
+/// Refuses a function in an `impl` or in another function, where the steps have no place.
+fn outside(function: Node<'_>) -> Outcome<()> {
     let mut around = function.parent();
     while let Some(node) = around {
         if !["source_file", "mod_item", "declaration_list"].contains(&node.kind()) {
@@ -150,6 +153,19 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
         }
         around = node.parent();
     }
+    Ok(())
+}
+
+/// The file of `root` with `function` written as the function `turn` of its tasks.
+pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -> Outcome<Machine> {
+    let part = |name: &str| function.child_by_field_name(name);
+    if part("type_parameters").is_some() {
+        return Err(refused(
+            function,
+            "formal needs one type for each value of a function that starts tasks",
+        ));
+    }
+    outside(function)?;
     let mut writer = Writer {
         text,
         root,
@@ -160,6 +176,13 @@ pub(super) fn rewritten<'t>(root: Node<'t>, function: Node<'t>, text: &'t str) -
         scope: Vec::new(),
         paths: Paths::of(root, text),
         scoped: Vec::new(),
+        scopes: 0,
+        asynchronous: any(function, &|node| {
+            let mut cursor = node.walk();
+            let mut words = node.children(&mut cursor);
+            node.kind() == "async_block" || words.any(|word| word.kind() == "async")
+        }),
+        lost: false,
         weak: None,
         untyped: Vec::new(),
         items: Vec::new(),
@@ -385,7 +408,7 @@ impl<'t> Writer<'t> {
         let mut add = |name: String, ty: String| self.fields.push((name, ty));
         match kind {
             Kind::Atomic => add(field, format!("__carried_{at}")),
-            Kind::Lock => {
+            Kind::Lock { .. } => {
                 add(format!("{field}_held"), "u8".to_string());
                 add(field, format!("__carried_{at}"));
             }
@@ -405,7 +428,7 @@ impl<'t> Writer<'t> {
         let given = children(node.child_by_field_name("arguments")?);
         let starts = match method(node, self.text) {
             Some((owner, name, _)) => {
-                name == "spawn" && matches!(self.find(self.of(owner)), Some(Held::Scope))
+                name == "spawn" && matches!(self.find(self.of(owner)), Some(Held::Scope(_)))
             }
             None => self.library(function).is_some_and(|path| {
                 ["std::thread::spawn", "tokio::spawn", "tokio::task::spawn"].contains(&&*path)
@@ -482,7 +505,12 @@ impl<'t> Writer<'t> {
                 .map(|told| self.inner_type(told, "Mutex"))
                 .transpose()?;
             let told = told.flatten().map(|told| self.of(told).to_string());
-            (told.or_else(|| self.type_of(first)), Kind::Lock)
+            (
+                told.or_else(|| self.type_of(first)),
+                Kind::Lock {
+                    waits: path.starts_with("tokio"),
+                },
+            )
         } else {
             return Ok(None);
         };
