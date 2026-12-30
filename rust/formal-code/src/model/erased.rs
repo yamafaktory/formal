@@ -56,6 +56,7 @@ use super::{
     },
     quoted::quoted,
     shares::shared,
+    temporary::named_guard,
     waiting::{
         awaited_block,
         joined,
@@ -940,7 +941,7 @@ fn expanded(
     if let Some(text) = with_puts(node, source) {
         found.push(Call::of(node.end_byte(), node.end_byte(), text));
     }
-    if let Some(text) = spelled(node, source) {
+    if let Some(text) = spelled(node, source).or_else(|| named_guard(node, source)) {
         found.push(Call::of(node.start_byte(), node.end_byte(), text));
         return;
     }

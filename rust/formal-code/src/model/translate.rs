@@ -32,7 +32,10 @@ use super::{
     },
     lent::Done,
     lists::Owed,
-    locks::Lock,
+    locks::{
+        Guard,
+        Lock,
+    },
     modules::Module,
     outside::Reach,
     passed::Kept,
@@ -92,6 +95,7 @@ pub(super) struct Frame<'t> {
     pub(super) running: Option<Rc<Done>>,
     pub(super) references: Vec<Reference<'t>>,
     pub(super) pointers: Vec<(String, Reference<'t>)>,
+    pub(super) guards: Vec<Guard>,
 }
 
 /// A generic function, with the types that its parameters stand for.
@@ -152,6 +156,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) holes: Together<Vec<Hole>>,
     /// The locks that the code names so far.
     pub(super) locks: Together<Vec<Lock<'t>>>,
+    /// The types of the locks that the code takes to write, each with the type of what it holds.
+    pub(super) taken: Together<Vec<(Type, Type)>>,
     pub(super) outer_types: Together<Vec<(String, String)>>,
     pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) recursive: Together<Vec<String>>,
@@ -208,6 +214,7 @@ impl<'t> Frame<'t> {
             running: None,
             references: Vec::new(),
             pointers: Vec::new(),
+            guards: Vec::new(),
         }
     }
 
@@ -287,6 +294,7 @@ impl<'s, 't> Translator<'s, 't> {
             foreigners: Together::default(),
             holes: Together::default(),
             locks: Together::default(),
+            taken: Together::default(),
             outer_types: Together::default(),
             generics: Vec::new(),
             recursive: Together::default(),
@@ -393,6 +401,11 @@ impl<'s, 't> Translator<'s, 't> {
         self.no_own_meaning()?;
         let chosen = self.chosen.iter().map(|held| format!(", with {held}"));
         let chosen: String = chosen.collect();
+        let kept = |ty: &Type| self.types.kept(ty, self.integer);
+        let taken = self.taken.iter();
+        let taken: Vec<_> = taken
+            .filter_map(|(lock, held)| Some((kept(lock)?.lean(), kept(held)?.lean())))
+            .collect();
         spec(
             &namespace(&whole),
             &format!("{file} {whole}{chosen}"),
@@ -404,6 +417,7 @@ impl<'s, 't> Translator<'s, 't> {
                 keeps: self.keeps,
                 sources: &self.reach.sources.borrow(),
                 keyed: &self.reach.keyed.borrow(),
+                taken: &taken,
             },
             &self.shapes,
             &self.read,
@@ -673,7 +687,11 @@ impl<'s, 't> Translator<'s, 't> {
     }
 
     pub(super) fn line(&mut self, text: String) {
+        let left = self.left_after(&text);
         self.frame.lines.push((self.frame.depth, text));
+        let depth = self.frame.depth;
+        let left = left.into_iter().map(|line| (depth, line));
+        self.frame.lines.extend(left);
     }
 
     fn mark(&mut self, ty: &Type, open: char, close: char) -> String {

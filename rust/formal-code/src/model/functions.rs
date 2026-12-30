@@ -20,7 +20,10 @@ use super::{
         BURIED,
         body_of,
     },
-    outside::COUNT,
+    outside::{
+        COUNT,
+        STATE,
+    },
     shared::is_label,
     syntax::{
         Form,
@@ -611,7 +614,7 @@ impl<'t> Translator<'_, 't> {
     ) -> Vec<(&'t str, Type)> {
         let counter = lent
             .contains(&COUNT)
-            .then_some((COUNT, Some(Type::Int("int"))));
+            .then_some((COUNT, Some(Type::Int(STATE))));
         let parameters = parameters.into_iter().chain(counter);
         parameters
             .map(|(name, ty)| (name, ty.unwrap_or_else(|| self.types.open())))

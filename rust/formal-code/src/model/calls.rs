@@ -184,6 +184,12 @@ impl<'t> Translator<'_, 't> {
         {
             return self.part_of(*range, value).map(Some);
         }
+        if let ("map" | "set", "range", [range]) = (kind, name, arguments)
+            && let Some(form) = self.syntax.form(*range)
+            && form.kind == "range"
+        {
+            return self.entries_within(node, form, &value).map(Some);
+        }
         if let Some(value) = self.reckoned(node, &value, name, arguments)? {
             return Ok(Some(value));
         }

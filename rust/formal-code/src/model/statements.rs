@@ -307,6 +307,7 @@ impl<'s, 't> Translator<'s, 't> {
                     }
                     self.loosen(self.syntax.text(name));
                 }
+                self.guards_from(node);
                 Ok(())
             }
             (None, Some(pattern)) => {

@@ -15,6 +15,7 @@ use super::{
         Module,
         words_of,
     },
+    outside::STATE,
     passed::is_function,
     shared::is_plain_type,
     syntax::{
@@ -403,7 +404,7 @@ impl<'t> Translator<'_, 't> {
         let counts = self.needs_count(function);
         if counts {
             lent.push(parameters.len());
-            parameters.push(Type::Int("int"));
+            parameters.push(Type::Int(STATE));
         }
         self.copies.push(copy);
         Ok(Rc::new(Done {

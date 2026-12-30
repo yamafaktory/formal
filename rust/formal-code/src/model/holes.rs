@@ -21,7 +21,10 @@ use super::{
         defined,
     },
     lent::Done,
-    outside::COUNT,
+    outside::{
+        COUNT,
+        STATE,
+    },
     translate::{
         Outcome,
         Translator,
@@ -54,7 +57,7 @@ impl Hole {
 
     fn render(&self) -> String {
         let name = &self.name;
-        let mut heads = "(n : Int)".to_string();
+        let mut heads = format!("(n : {STATE})");
         let mut names: Vec<String> = Vec::new();
         for (at, ty) in self.takes.iter().enumerate() {
             let _ = write!(heads, " (x{at} : {})", ty.lean());
@@ -68,7 +71,7 @@ impl Hole {
         let own: Vec<String> = self.takes.iter().map(Type::lean).collect();
         let given: Vec<String> = self.gives.iter().map(Type::lean).collect();
         let whole = |parts: &[String]| {
-            let parts = parts.iter().cloned().chain(["Int".to_string()]);
+            let parts = parts.iter().cloned().chain([STATE.to_string()]);
             parts.collect::<Vec<_>>().join(" × ")
         };
         let answers: Vec<String> = (0..self.gives.len()).map(|at| format!("y{at}")).collect();
@@ -218,7 +221,7 @@ impl<'t> Translator<'_, 't> {
         }
         let takes = parameters.clone();
         names.push(COUNT);
-        parameters.push(Type::Int("int"));
+        parameters.push(Type::Int(STATE));
         let result = signature.result.unwrap_or(Type::Unit);
         let result = self.types.kept(&result, self.integer);
         let result = result

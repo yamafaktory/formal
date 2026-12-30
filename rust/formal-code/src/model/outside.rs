@@ -55,6 +55,8 @@ use super::{
 };
 
 pub(super) const COUNT: &str = "outside'";
+/// The type of `COUNT`. It is `Int` in a model that takes no lock to write.
+pub(super) const STATE: &str = "Outside'";
 
 /// The calls that no type of the library stops on.
 const QUIET: [&str; 12] = [
@@ -490,6 +492,9 @@ impl<'t> Translator<'_, 't> {
         let Ok(Some(called)) = self.outside_whole(node, form) else {
             return Ok(None);
         };
+        if let Some(value) = self.let_go(node, form, &called.whole)? {
+            return Ok(Some(value));
+        }
         let last = called.whole.rsplit("::").next().unwrap_or_default();
         if LEAVES.contains(&last) {
             return Ok(None);
@@ -559,6 +564,7 @@ impl<'t> Translator<'_, 't> {
             }
             values.push(value);
         }
+        let mut is_guard = false;
         let answer = match (changing, back) {
             (Some(_), Some((_, why))) => return Err(why),
             (None, Some((closure, why))) => {
@@ -568,9 +574,15 @@ impl<'t> Translator<'_, 't> {
             (Some(why), None) => {
                 self.asked_lending(node, whole, &values, called.gives, &places, &why)?
             }
-            (None, None) => self.asked(node, whole, &values, called.gives, stops)?,
+            (None, None) => {
+                let answer = self.asked(node, whole.clone(), &values, called.gives, stops)?;
+                is_guard = self.records_lock(node, &whole, &values, &answer);
+                answer
+            }
         };
-        self.owns(node, &answer.ty);
+        if !is_guard {
+            self.owns(node, &answer.ty);
+        }
         if self.syntax.is_awaited(node) {
             self.awaited.push(node.id());
         }

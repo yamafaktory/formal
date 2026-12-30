@@ -26,6 +26,7 @@ use super::{
         holes,
     },
     leaving::returns_after_loops,
+    locks::recorded,
     outside::COUNT,
     shapes::Shape,
     types::{
@@ -649,6 +650,8 @@ pub(super) struct Unknown<'a> {
     pub(super) sources: &'a HashMap<String, String>,
     /// The types that need an order.
     pub(super) keyed: &'a BTreeSet<String>,
+    /// The types of the locks that the code takes to write, each with the type of what it holds.
+    pub(super) taken: &'a [(String, String)],
 }
 
 impl Unknown<'_> {
@@ -872,6 +875,7 @@ fn written(
         body += &counted(entry, code, fits.is_some());
     }
     let above = functions(unknown.calls, unknown.sources) + &holes(unknown.holes);
+    let (above, body) = recorded(unknown.taken, &above, &body);
     let types = match closed {
         None => declarations(unknown.types) + &shapes(&body, types, unknown.keyed),
         Some(closed) => {

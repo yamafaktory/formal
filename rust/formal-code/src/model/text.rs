@@ -370,6 +370,38 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// The entries of the map or the set `whole` whose keys are in a range. It stops, as Rust does, when
+    /// the range ends before it starts.
+    pub(super) fn entries_within(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+        whole: &Value,
+    ) -> Outcome<Value> {
+        let (key, item, of) = match self.types.head(&whole.ty) {
+            Type::Map(key, held, true) => {
+                let item = Type::Tuple(vec![(*key).clone(), *held]);
+                (*key, item, "(·.1)")
+            }
+            Type::Set(item, true) => ((*item).clone(), *item, "id"),
+            _ => return Err(self.unknown(node)),
+        };
+        let nodes: Vec<Node<'t>> = form.all("from").chain(form.all("to")).collect();
+        let values = self.values(&nodes)?;
+        for value in &values {
+            self.same(node, &value.ty, &key)?;
+        }
+        let mut ends = values.iter().map(|value| format!("(some {})", value.text));
+        let mut end = |part: &str| {
+            let end = form.part(part).and_then(|_| ends.next());
+            end.unwrap_or_else(|| "none".to_string())
+        };
+        let (low, high) = (end("from"), end("to"));
+        let last = form.setting("last") == Some("in");
+        let action = format!("(Lang.within {of} {} {low} {high} {last})", whole.text);
+        Ok(self.bind(&action, Type::List(Box::new(item))))
+    }
+
     /// The end of a slice, past its last item.
     pub(super) fn ended(form: &Form<'t>, high: String) -> String {
         if form.setting("last") == Some("in") {

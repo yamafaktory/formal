@@ -9,6 +9,7 @@ use super::{
     },
     outside::{
         COUNT,
+        STATE,
         WITH,
     },
     passed::is_function,
@@ -88,7 +89,7 @@ impl<'t> Translator<'_, 't> {
         }
         Ok(Value {
             text: COUNT.to_string(),
-            ty: Type::Int("int"),
+            ty: Type::Int(STATE),
         })
     }
 

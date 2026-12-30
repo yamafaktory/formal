@@ -18,7 +18,10 @@ use super::{
         typed,
     },
     loose::Loose,
-    outside::WITH,
+    outside::{
+        STATE,
+        WITH,
+    },
     shared::mentioned,
     syntax::Syntax,
     translate::{
@@ -78,7 +81,7 @@ impl Foreign {
 
     fn render(&self, sources: &HashMap<String, String>) -> String {
         let name = &self.name;
-        let mut heads = "(n : Int)".to_string();
+        let mut heads = format!("(n : {STATE})");
         let mut names = "n".to_string();
         for (at, ty) in self.takes.iter().enumerate() {
             let _ = write!(heads, " (x{at} : {})", ty.lean());

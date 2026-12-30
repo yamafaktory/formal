@@ -12,6 +12,7 @@ use super::{
         escaped,
         typed,
     },
+    outside::STATE,
     shapes::Shape,
     together::Together,
 };
@@ -455,6 +456,7 @@ impl Type {
     pub(super) fn lean(&self) -> String {
         match self {
             Self::Itself(name) => typed(name),
+            Self::Int(STATE) => STATE.to_string(),
             Self::Int(_) => "Int".to_string(),
             Self::Bool => "Bool".to_string(),
             Self::Char => "Char".to_string(),

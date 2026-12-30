@@ -90,6 +90,7 @@ mod statements;
 mod strangers;
 mod syntax;
 mod tasks;
+mod temporary;
 mod text;
 mod through;
 mod together;

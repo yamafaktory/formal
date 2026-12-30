@@ -14,6 +14,7 @@ use super::{
     loose::Loose,
     outside::{
         COUNT,
+        STATE,
         WITH,
     },
     patterns::Found,
@@ -327,9 +328,9 @@ impl<'t> Translator<'_, 't> {
             });
         }
         let count = self.fresh();
-        starts.push((0, format!("let mut {COUNT} : Int := {count}")));
-        heads.push((count, "Int".to_string()));
-        gives.push(Type::Int("int"));
+        starts.push((0, format!("let mut {COUNT} : {STATE} := {count}")));
+        heads.push((count, STATE.to_string()));
+        gives.push(Type::Int(STATE));
         let mut scope = self.frame.scope.clone();
         scope.retain(|held| !lent.contains(&held.name) && held.name != COUNT);
         for held in &mut scope {
@@ -339,7 +340,7 @@ impl<'t> Translator<'_, 't> {
         scope.extend(own);
         scope.push(Held {
             name: COUNT,
-            ty: Type::Int("int"),
+            ty: Type::Int(STATE),
             text: COUNT.to_string(),
             fixed: false,
         });
