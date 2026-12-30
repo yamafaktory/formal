@@ -44,6 +44,8 @@
 (impl_item body: (declaration_list (type_item !type_parameters name: (_) @linked.name type: (_) @linked.type) @linked))
 (type_item (visibility_modifier)? @_seen !type_parameters name: (_) @alias.name type: (_) @alias.type) @alias
 ((type_identifier) @type (#eq? @type "ParseIntError") (#set! is "unread"))
+((type_identifier) @type (#eq? @type "Utf8Error") (#set! is "Utf8Error"))
+((type_identifier) @type (#eq? @type "FromUtf8Error") (#set! is "FromUtf8Error"))
 ((type_identifier) @type (#eq? @type "Formatter") (#set! is "formatter"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?fmt::Formatter$") (#set! is "formatter"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?fmt::Arguments$") (#set! is "arguments"))
@@ -54,6 +56,8 @@
 ((generic_type type: (scoped_type_identifier) @_name type_arguments: (type_arguments "<" @_seen . (_) @list_type.item . ">" @_seen)) @list_type (#match? @_name "^(::)?((std|core|alloc)::)?vec::Vec$"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?string::String$") (#set! is "text"))
 ((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?cmp::Ordering$") (#set! is "order"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?str::Utf8Error$") (#set! is "Utf8Error"))
+((scoped_type_identifier path: (_) @_seen name: (_) @_seen) @type (#match? @type "^(::)?((std|core|alloc)::)?string::FromUtf8Error$") (#set! is "FromUtf8Error"))
 ((type_identifier) @type (#eq? @type "Ordering") (#set! is "order"))
 ((generic_type type: (_) @group.value type_arguments: (type_arguments "<" @_seen . ">" @_seen)) @group)
 ((type_identifier) @type (#eq? @type "String") (#set! is "text"))

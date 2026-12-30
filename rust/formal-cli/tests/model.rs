@@ -918,6 +918,10 @@ fn letters_run(function: &str, x: &Value) -> Option<Run> {
                 _ => json!(letters::slug(&text)),
             })
         }
+        "decoded" => {
+            let (text, at, byte) = (words(&x[0]).to_string(), size(&x[1][0]), fitted(&x[1][1]));
+            Box::new(move || result(letters::decoded(&text, at, byte), |size| json!(size)))
+        }
         "same_name" => {
             let (first, second) = (words(&x[0]).to_string(), words(&x[1]).to_string());
             Box::new(move || json!(letters::same_name(&first, &second)))

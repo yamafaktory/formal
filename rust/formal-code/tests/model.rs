@@ -7923,6 +7923,26 @@ fn two_equal_definitions_of_a_macro_mean_the_same() {
 }
 
 #[test]
+fn bytes_that_are_read_as_text_give_a_text_or_an_error() {
+    for (body, gives, error) in [
+        ("std::str::from_utf8(b)", "&str", "std::str::Utf8Error"),
+        ("core::str::from_utf8(b)", "&str", "Utf8Error"),
+        ("str::from_utf8(b)", "&str", "Utf8Error"),
+        ("String::from_utf8(b.to_vec())", "String", "FromUtf8Error"),
+    ] {
+        let source = format!(
+            "use std::str::Utf8Error; use std::string::FromUtf8Error; fn f(b: &[u8]) -> Result<{gives}, {error}> {{ {body} }}"
+        );
+        let text = model("a.rs", &source, "f", None).unwrap_or_else(|why| panic!("{body}: {why}"));
+        assert!(text.contains("(Lang.fromUtf8 b)"), "{text}");
+    }
+    let places = "fn f(b: &[u8]) -> usize { match std::str::from_utf8(b) { Ok(t) => t.len(), Err(e) => e.valid_up_to() } }";
+    assert!(model("a.rs", places, "f", None).is_err());
+    let text = open(places, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(text.matches("gap: ").count(), 1, "{text}");
+}
+
+#[test]
 fn a_lock_that_is_taken_twice_can_hold_another_value() {
     let source = "use std::cell::RefCell; fn f(s: &RefCell<u8>) -> bool { let a = *s.borrow(); let b = *s.borrow(); a == b }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));

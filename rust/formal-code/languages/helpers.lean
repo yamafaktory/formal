@@ -168,6 +168,29 @@ def Lang.hexDigit (n : Int) : Bool := digit n || (65 ≤ n && n ≤ 70) || (97 �
 
 def Lang.code (c : Char) : Int := Int.ofNat c.toNat
 
+def Lang.glyph (n : Int) (bytes : List Int) : Option Char :=
+  let c := Char.ofNat n.toNat
+  if utf8 [c] = bytes then some c else none
+
+def Lang.glyphs : List Int → Option (List Char)
+  | [] => some []
+  | a :: rest =>
+    if a < 128 then do return (← glyph a [a]) :: (← glyphs rest)
+    else match rest with
+    | [] => none
+    | b :: rest =>
+      if a < 224 then do return (← glyph ((a - 192) * 64 + (b - 128)) [a, b]) :: (← glyphs rest)
+      else match rest with
+      | [] => none
+      | c :: rest =>
+        let three := ((a - 224) * 64 + (b - 128)) * 64 + (c - 128)
+        if a < 240 then do return (← glyph three [a, b, c]) :: (← glyphs rest)
+        else match rest with
+        | [] => none
+        | d :: rest => do
+          let four := (((a - 240) * 64 + (b - 128)) * 64 + (c - 128)) * 64 + (d - 128)
+          return (← glyph four [a, b, c, d]) :: (← glyphs rest)
+
 def Lang.width (c : Char) : Int := Int.ofNat c.utf8Size
 
 def Lang.toLower (c : Char) : Char := if upper (code c) then Char.ofNat (c.toNat + 32) else c
@@ -506,6 +529,11 @@ def Lang.parsed (low high : Int) (s : List Char) : Lang.Result Int Unit :=
     | _ => digitsOf s
   match read with
   | some n => if low ≤ n ∧ n ≤ high then .ok n else .error ()
+  | none => .error ()
+
+def Lang.fromUtf8 (bytes : List Int) : Lang.Result (List Char) Unit :=
+  match glyphs bytes with
+  | some text => .ok text
   | none => .error ()
 
 def Lang.sized {α : Type} (size : Nat) (xs : List α) : Lang.Result (List α) Unit :=

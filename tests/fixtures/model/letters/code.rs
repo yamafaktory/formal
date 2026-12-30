@@ -57,3 +57,14 @@ pub fn greek(kind: u8) -> (String, String) {
     };
     (text.to_lowercase(), text.to_uppercase())
 }
+
+pub fn decoded(text: &str, at: usize, byte: u8) -> Result<String, usize> {
+    let mut bytes = text.as_bytes().to_vec();
+    if at < bytes.len() {
+        bytes[at] = byte;
+    }
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => Ok(text.to_uppercase()),
+        Err(_) => Err(bytes.len()),
+    }
+}

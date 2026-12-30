@@ -893,6 +893,8 @@ impl<'t> Translator<'_, 't> {
             "bool" => Type::Bool,
             "fault" => self.fault(),
             "wrote" => wrote(),
+            "Utf8Error" => Type::Opaque("Utf8Error"),
+            "FromUtf8Error" => Type::Opaque("FromUtf8Error"),
             "item" => item[0].clone(),
             "other" => item[1].clone(),
             "third" => item[2].clone(),

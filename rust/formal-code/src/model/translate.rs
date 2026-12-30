@@ -570,6 +570,8 @@ impl<'s, 't> Translator<'s, 't> {
                 "fault" => self.fault(),
                 "unit" => Type::Unit,
                 "unread" => Type::Opaque(UNREAD),
+                "Utf8Error" => Type::Opaque("Utf8Error"),
+                "FromUtf8Error" => Type::Opaque("FromUtf8Error"),
                 "unwritten" => Type::Opaque(UNWRITTEN),
                 "wrote" => wrote(),
                 "order" => return self.order(node),

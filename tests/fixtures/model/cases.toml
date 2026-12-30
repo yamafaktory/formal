@@ -750,6 +750,10 @@ function = "folded"
 
 [[case]]
 file = "letters/code.rs"
+function = "decoded"
+
+[[case]]
+file = "letters/code.rs"
 function = "same_name"
 
 [[case]]
