@@ -41,7 +41,7 @@ enum Kind {
     Group,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Token {
     kind: Kind,
     text: String,
@@ -683,6 +683,7 @@ fn introduced(body: &[Token], found: &mut HashSet<String>) {
     }
 }
 
+#[derive(Eq, PartialEq)]
 struct Rule {
     pattern: Vec<Token>,
     body: Vec<Token>,
@@ -787,7 +788,10 @@ impl Expander<'_> {
         let mut before = before.filter(|held| held.at < at && file(held.at) == file(at));
         match (before.next(), named.as_slice()) {
             (Some(near), _) => Some(*near),
-            (None, [only]) => Some(*only),
+            (None, [first, rest @ ..]) => {
+                let is_same = |held: &&Macro| held.rules == first.rules;
+                rest.iter().all(is_same).then_some(*first)
+            }
             _ => None,
         }
     }

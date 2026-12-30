@@ -7903,6 +7903,26 @@ fn a_lock_gives_a_value_of_the_type_that_it_holds() {
 }
 
 #[test]
+fn a_lock_that_a_static_makes_at_its_first_use_is_a_lock_too() {
+    let source = "use std::sync::{LazyLock, Mutex}; static T: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new())); fn f(k: u8) -> usize { let mut t = T.lock().unwrap(); t.push(k); t.len() }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("Lang.Result (List Int)"), "{model}");
+    assert_eq!(model.matches("gap: ").count(), 2, "{model}");
+}
+
+#[test]
+fn two_equal_definitions_of_a_macro_mean_the_same() {
+    let twice = |second: &str| {
+        let source = format!(
+            "fn f(k: u8) -> u8 {{ up!(k) }} mod a {{ macro_rules! up {{ ($n:expr) => {{ $n + 1 }}; }} }} mod b {{ macro_rules! up {{\n  // the same\n  ($n:expr) => {{ {second} }}; }} }}"
+        );
+        model("a.rs", &source, "f", None)
+    };
+    assert!(twice("$n + 1").is_ok_and(|text| text.contains("(u8 (k + 1))")));
+    assert!(twice("$n + 2").is_err());
+}
+
+#[test]
 fn a_lock_that_is_taken_twice_can_hold_another_value() {
     let source = "use std::cell::RefCell; fn f(s: &RefCell<u8>) -> bool { let a = *s.borrow(); let b = *s.borrow(); a == b }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));

@@ -11,6 +11,20 @@ use super::{
     types::Type,
 };
 
+/// The types of the library that make their value at its first use, and stand for it.
+const LAZY: [&str; 2] = ["std::sync::LazyLock", "once_cell::sync::Lazy"];
+
+/// A lock that the code names.
+#[derive(Clone)]
+pub(super) struct Lock<'t> {
+    whole: String,
+    /// The type of the lock itself, when `whole` makes it at its first use.
+    kind: String,
+    inner: Node<'t>,
+    /// The module whose names `inner` uses.
+    from: Module,
+}
+
 /// What the call that takes a lock answers.
 enum Gives {
     Value,
@@ -86,22 +100,36 @@ fn gives(whole: &str, name: &str) -> Option<Gives> {
 impl<'t> Translator<'_, 't> {
     /// Remembers what the lock `whole` holds, as `node` writes its type.
     pub(super) fn note_lock(&mut self, whole: &str, node: Node<'t>) {
-        if !is_lock(whole) || self.locks.iter().any(|(held, _, _)| held == whole) {
+        let mut kind = whole.to_string();
+        let mut node = node;
+        if LAZY.contains(&head(whole)) {
+            let arguments = node.child_by_field_name("type_arguments");
+            let arguments = arguments.map_or_else(Vec::new, super::syntax::Syntax::children);
+            let [lock] = arguments[..] else { return };
+            kind = self.whole_path(self.syntax.text(lock));
+            node = lock;
+        }
+        if !is_lock(&kind) || self.locks.iter().any(|held| held.whole == whole) {
             return;
         }
         let arguments = node.child_by_field_name("type_arguments");
         let arguments = arguments.map_or_else(Vec::new, super::syntax::Syntax::children);
         if let [inner] = arguments[..] {
             let from: Module = self.from.clone();
-            self.locks.push((whole.to_string(), inner, from));
+            self.locks.push(Lock {
+                whole: whole.to_string(),
+                kind,
+                inner,
+                from,
+            });
         }
     }
 
     /// The type of what `name` answers when it takes the lock `whole`.
     pub(super) fn taken_lock(&mut self, whole: &str, name: &str) -> Option<Type> {
-        let gives = gives(whole, name)?;
-        let held = self.locks.iter().find(|(held, _, _)| held == whole);
-        let (_, inner, from) = held?.clone();
+        let held = self.locks.iter().find(|held| held.whole == whole)?;
+        let gives = gives(&held.kind, name)?;
+        let (inner, from) = (held.inner, held.from.clone());
         let before = std::mem::replace(&mut self.from, from);
         let ty = self.ty(inner);
         self.from = before;

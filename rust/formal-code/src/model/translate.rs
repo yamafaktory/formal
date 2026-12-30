@@ -32,6 +32,7 @@ use super::{
     },
     lent::Done,
     lists::Owed,
+    locks::Lock,
     modules::Module,
     outside::Reach,
     passed::Kept,
@@ -149,8 +150,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) answers: Together<Vec<Call<'t>>>,
     pub(super) foreigners: Together<Vec<Foreign>>,
     pub(super) holes: Together<Vec<Hole>>,
-    /// The locks of the code, each with the type of what it holds and the module that says so.
-    pub(super) locks: Together<Vec<(String, Node<'t>, Module)>>,
+    /// The locks that the code names so far.
+    pub(super) locks: Together<Vec<Lock<'t>>>,
     pub(super) outer_types: Together<Vec<(String, String)>>,
     pub(super) generics: Vec<(&'t str, Type)>,
     pub(super) recursive: Together<Vec<String>>,
