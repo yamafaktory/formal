@@ -7616,3 +7616,40 @@ fn a_macro_of_the_file_wins_over_a_known_one() {
     let model = strict(source).unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("p + 1"), "{model}");
 }
+
+#[test]
+fn what_outside_code_hands_to_a_callback_has_a_type_of_its_own() {
+    for body in [
+        "if m.on() { n = 1; }",
+        "if m.path.on() { n = 1; }",
+        "let r = m; r.go(&mut n);",
+        "m.k = 3; if m.k == 3 { n = 1; }",
+        "x.each(|q| { if q.on() && m.z.on() { n = 1; } });",
+    ] {
+        let source =
+            format!("fn f(x: &other::A) -> u8 {{ let mut n = 0; x.each(|m| {{ {body} }}); n }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{body}\n{why}"));
+        assert!(!model.contains("with the code at"), "{body}\n{model}");
+        assert!(
+            model.contains("other_A_each_calls_back_answer → "),
+            "{model}"
+        );
+    }
+}
+
+#[test]
+fn two_values_that_a_callback_gets_have_two_types() {
+    let source = "fn f(x: &other::A) -> u8 { let mut n = 0; x.each(|m, k| { if m.on() && k.on() { n = 1; } }); n }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    let wanted = "other_A_each_calls_back_answer → other_A_each_calls_back_answer' → ";
+    assert!(model.contains(wanted), "{model}");
+}
+
+#[test]
+fn a_write_to_what_a_callback_gets_moves_the_count_of_the_outside() {
+    let source = "fn f(x: &other::A) -> u8 { let mut n = 0; x.each(|m| { m.k = 3; if m.k == 3 { n = 1; } }); n }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    let write = model.find("\"k changes\"").expect("the write counts");
+    let read = model.find("_answer_answer := ").expect("the read asks");
+    assert!(write < read, "{model}");
+}

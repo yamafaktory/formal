@@ -128,6 +128,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) numbered: Vec<(Node<'t>, Type)>,
     /// The numbers in the code that do not say their type.
     pub(super) literals: Vec<(Node<'t>, Type)>,
+    /// The parameters of the callbacks around the code, each with the call that gives it and its place.
+    pub(super) handed: Vec<(String, usize, Type)>,
     pub(super) instances: Vec<(usize, Vec<(&'t str, Type)>)>,
     pub(super) chosen: Vec<String>,
     pub(super) copies: Vec<super::generic::Copy<'t>>,
@@ -238,6 +240,7 @@ impl<'s, 't> Translator<'s, 't> {
             recursive: Vec::new(),
             numbered: Vec::new(),
             literals: Vec::new(),
+            handed: Vec::new(),
             instances: Vec::new(),
             chosen: Vec::new(),
             copies: Vec::new(),

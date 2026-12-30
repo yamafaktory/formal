@@ -92,6 +92,22 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// The call that gives a value of the unknown type `ty`, and which of its values that is.
+    fn giver(&self, ty: &Type) -> Option<(String, usize)> {
+        let mut wanted = Vec::new();
+        self.types.unknowns(ty, &mut wanted);
+        let wanted = wanted.first()?;
+        let given = self.handed.iter().rev().find(|(_, _, held)| {
+            let mut inside = Vec::new();
+            self.types.unknowns(held, &mut inside);
+            inside.contains(wanted)
+        });
+        if let Some((caller, order, _)) = given {
+            return Some((caller.clone(), *order));
+        }
+        self.answered(ty).map(|whole| (whole, 0))
+    }
+
     pub(super) fn answered(&self, ty: &Type) -> Option<String> {
         let mut wanted = Vec::new();
         self.types.unknowns(ty, &mut wanted);
@@ -247,10 +263,10 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn outer_owner(&mut self, node: Node<'t>, value: &Value) -> Outcome<Option<String>> {
         if matches!(self.types.head(&value.ty), Type::Open(_)) {
-            let Some(whole) = self.answered(&value.ty) else {
+            let Some((whole, order)) = self.giver(&value.ty) else {
                 return Ok(None);
             };
-            let ty = self.unnamed_answer(&whole, 0);
+            let ty = self.unnamed_answer(&whole, order);
             self.same(node, &value.ty, &ty)?;
         }
         let Type::Outside(owner) = self.types.head(&value.ty) else {

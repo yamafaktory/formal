@@ -120,10 +120,10 @@ impl<'t> Translator<'_, 't> {
             });
         }
         let values = read;
-        let callback = self.callback(closure, body, &lent)?;
+        let next = self.here(closure, &format!("{} calls back", plainly(&whole)));
+        let callback = self.callback(closure, body, &lent, &next)?;
         self.line(format!("for _ in {FOREVER} do"));
         self.frame.depth += 1;
-        let next = self.here(closure, &format!("{} calls back", plainly(&whole)));
         let call = Type::Option(Box::new(joined(callback.takes.clone())));
         let next = self.asked(node, next, &values, Some(call), true)?;
         let told = self.answers.len() - 1;
@@ -256,11 +256,31 @@ impl<'t> Translator<'_, 't> {
         Ok(taken)
     }
 
+    /// The lines of the body of a callback, whose values `takes` come from the call `caller`.
+    fn ran_with(
+        &mut self,
+        frame: Frame<'t>,
+        (closure, body): (Node<'t>, Node<'t>),
+        (caller, takes): (&str, &[Type]),
+        answer: &Type,
+    ) -> Outcome<Frame<'t>> {
+        let around = std::mem::replace(&mut self.frame, frame);
+        let known = self.handed.len();
+        let handed = takes.iter().enumerate();
+        self.handed
+            .extend(handed.map(|(order, ty)| (caller.to_string(), order, ty.clone())));
+        let done = self.whole_body(closure, body, answer);
+        self.handed.truncate(known);
+        let inner = std::mem::replace(&mut self.frame, around);
+        done.map(|()| inner)
+    }
+
     fn callback(
         &mut self,
         closure: Node<'t>,
         body: Node<'t>,
         lent: &[&'t str],
+        caller: &str,
     ) -> Outcome<Callback> {
         let form = self.syntax.form(closure);
         let form = form.ok_or_else(|| self.unknown(closure))?;
@@ -270,7 +290,7 @@ impl<'t> Translator<'_, 't> {
         for value in &inputs {
             heads.push((value.text.clone(), self.lean_type(&value.ty)));
         }
-        let takes = inputs.into_iter().map(|value| value.ty).collect();
+        let takes: Vec<Type> = inputs.into_iter().map(|value| value.ty).collect();
         let answer = match form.part("result") {
             Some(ty) => self.ty(ty)?,
             None if ends_in_step(body) => Type::Unit,
@@ -324,10 +344,7 @@ impl<'t> Translator<'_, 't> {
         frame.closure = body.id();
         frame.running.clone_from(&self.frame.running);
         frame.lent = lent.iter().copied().chain([COUNT]).collect();
-        let around = std::mem::replace(&mut self.frame, frame);
-        let done = self.whole_body(closure, body, &answer);
-        let inner = std::mem::replace(&mut self.frame, around);
-        done?;
+        let inner = self.ran_with(frame, (closure, body), (caller, &takes), &answer)?;
         let writes = |line: &str| {
             let (name, _) = line.split_once(" := ")?;
             Some(outer.iter().any(|held| held == name))
