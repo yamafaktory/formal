@@ -2327,7 +2327,6 @@ fn a_function_that_a_call_receives_is_followed_or_refused() {
         "fn f<F: Fn(u8) -> u8>(n: u8, h: F) -> u8 { g(n, h) }",
         "fn f(n: u8) -> u8 { g(n, |i| f(i)) }",
         "fn h(n: u8, f: impl Fn(u8) -> u8) -> u8 { if n > 3 { f(n) } else { h(n + 1, f) } }\nfn f(n: u8) -> u8 { h(n, |i| i / 2) }",
-        "fn h(f: impl Fn(&mut u8), n: &mut u8) { f(n); }\nfn f(n: u8) -> u8 { let mut k = n; h(|i| { if *i > 3 { return; } *i += 1; }, &mut k); k }",
         "struct S;\nimpl std::fmt::Display for S { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.pad(\"a\") } }\nfn f() -> String { S.to_string() }",
         "struct S;\nimpl std::fmt::Debug for S { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, \"a\") } }\nfn f() -> String { S.to_string() }",
         "struct S;\nimpl std::fmt::Display for S { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, \"a\") } }\nfn f() -> String { format!(\"{S:>4}\", S = S) }",
@@ -2409,7 +2408,6 @@ fn a_place_found_by_a_changing_call_is_read_once_or_refused() {
 fn a_named_closure_reads_and_changes_the_right_variables() {
     for source in [
         "fn f(n: u8) -> u8 { let mut n = n; let mut g = move || { n += 1; n }; g(); g() }",
-        "fn f(n: u8) -> u8 { let mut s = 0; let mut g = |x: u8| { if x > 3 { return 1; } s += x; 2 }; g(n) + g(2) }",
         "fn f(n: &str) -> Option<char> { n.parse().ok() }",
         "struct P { n: u8 }\nimpl std::str::FromStr for P { type Err = u8; fn from_str(s: &str) -> Result<P, u8> { Err(3) } }\nfn f(n: &str) -> Option<P> { n.parse().ok() }",
         "fn f(x: &[u8]) -> Option<[u16; 2]> { x.try_into().ok() }",
@@ -8210,5 +8208,34 @@ fn a_range_can_end_in_a_reference_and_a_tuple_can_lend_each_part() {
     for (source, held) in cases {
         let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
         assert!(model.contains(held), "{source}\n{model}");
+    }
+}
+
+#[test]
+fn a_closure_that_changes_a_value_can_answer_early() {
+    let own = "struct J { q: Vec<u8>, s: u8 }\nfn h<F>(d: &mut J, c: u8, f: F) -> Result<u8, u8> where F: FnOnce(&mut J, u8) -> Result<u8, u8> { let r = f(d, c); d.s = 1; r }\n";
+    let cases = [
+        (
+            "fn h(f: impl Fn(&mut u8), n: &mut u8) { f(n); }\nfn f(n: u8) -> u8 { let mut k = n; h(|i| { if *i > 3 { return; } *i += 1; }, &mut k); k }".to_string(),
+            vec![":= some (())\n      break", "return n"],
+        ),
+        (
+            "fn f(n: u8) -> u8 { let mut s = 0; let mut g = |x: u8| { if x > 3 { return 1; } s += x; 2 }; g(n) + g(2) }".to_string(),
+            vec![":= some (1)\n      break", ":= some (2)\n    break"],
+        ),
+        (
+            format!("{own}fn f(j: &mut J, o: Option<u8>) -> Result<u8, u8> {{ h(j, 3, |k, c| {{ let x = o.ok_or(2u8)?; k.q.push(x); Ok(c) }}) }}"),
+            vec!["(Lang.isBad ", ":= some ((Lang.Result.error "],
+        ),
+        (
+            format!("{own}fn f(j: &mut J, v: &[u8]) -> Result<u8, u8> {{ h(j, 3, |k, c| {{ for x in v {{ if *x > 7 {{ return Err(*x); }} k.q.push(c); }} Ok(c) }}) }}"),
+            vec!["if (Option.isSome v'"],
+        ),
+    ];
+    for (source, held) in cases {
+        let model = strict(&source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        for held in held {
+            assert!(model.contains(held), "{source}\n{held}\n{model}");
+        }
     }
 }

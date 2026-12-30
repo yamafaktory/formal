@@ -4,10 +4,12 @@
 use tree_sitter::Node;
 
 use super::{
+    leaving::stopping,
     makers::Maker,
     modules::Module,
     syntax::Syntax,
     translate::{
+        Frame,
         Held,
         Outcome,
         Translator,
@@ -321,13 +323,13 @@ impl<'t> Translator<'_, 't> {
         let body = form.part("body").ok_or_else(|| self.unknown(node))?;
         let parameters = Syntax::taken(form);
         let result = form.part("result");
-        let mut leaves = parameters.len() != arguments.len();
+        if parameters.len() != arguments.len() {
+            return Err(self.unknown(closure));
+        }
+        let mut leaves = false;
         self.syntax.within(body, &mut |form| {
             leaves |= matches!(form.kind, "return" | "attempt");
         });
-        if leaves {
-            return Err(self.unknown(closure));
-        }
         let mut given = Vec::new();
         for (parameter, argument) in parameters.into_iter().zip(arguments) {
             let mut pattern = parameter;
@@ -362,7 +364,11 @@ impl<'t> Translator<'_, 't> {
         }
         self.at_home(kept, |own| {
             let result = result.map(|ty| own.ty(ty)).transpose()?;
-            let value = own.inlined(closure, body, given)?;
+            let value = if leaves {
+                own.inlined_once(closure, body, given, result.clone())?
+            } else {
+                own.inlined(closure, body, given)?
+            };
             let Some(result) = result.filter(|_| value.ty != Type::Never) else {
                 return Ok(value);
             };
@@ -370,6 +376,54 @@ impl<'t> Translator<'_, 't> {
             own.same(closure, &value.ty, &result)?;
             Ok(value)
         })
+    }
+
+    /// The body of a closure that can answer before its end. It runs as a loop of one round, and
+    /// each answer ends that round.
+    fn inlined_once(
+        &mut self,
+        node: Node<'t>,
+        body: Node<'t>,
+        given: Vec<(Node<'t>, Option<&'t str>, Value)>,
+        result: Option<Type>,
+    ) -> Outcome<Value> {
+        let ty = result.unwrap_or_else(|| self.types.open());
+        self.marked.push(ty.clone());
+        let left = self.fresh();
+        let shown = self.lean_type(&ty);
+        self.line(format!("let mut {left} : Option ({shown}) := none"));
+        let start = self.frame.lines.len();
+        self.line("for _ in [()] do".to_string());
+        self.frame.depth += 1;
+        let mut exits = Frame::new(Vec::new(), ty.clone());
+        exits.inlined = true;
+        self.frame.swap_exits(&mut exits);
+        let done = self.inlined_whole(node, body, given, &ty);
+        self.frame.swap_exits(&mut exits);
+        self.frame.depth -= 1;
+        done?;
+        let lines = self.frame.lines.split_off(start);
+        stopping(&lines, &left, &mut self.frame.lines);
+        Ok(self.held(Value {
+            text: format!("(Option.getD {left} default)"),
+            ty,
+        }))
+    }
+
+    fn inlined_whole(
+        &mut self,
+        node: Node<'t>,
+        body: Node<'t>,
+        given: Vec<(Node<'t>, Option<&'t str>, Value)>,
+        ty: &Type,
+    ) -> Outcome<()> {
+        let value = self.inlined(node, body, given)?;
+        if value.ty == Type::Never {
+            return Ok(());
+        }
+        let value = self.coerced(value, ty);
+        self.same(node, &value.ty, ty)?;
+        self.answer(node, &value.text)
     }
 
     fn inlined(
@@ -408,7 +462,10 @@ impl<'t> Translator<'_, 't> {
         match value {
             Some(value) if value.ty == Type::Never => {
                 let last = self.frame.lines.last();
-                let stops = last.is_some_and(|(at, line)| *at == depth && line == "none");
+                let ends = |line: &str| {
+                    line == "none" || self.frame.inlined && line.starts_with("return ")
+                };
+                let stops = last.is_some_and(|(at, line)| *at == depth && ends(line));
                 stops.then_some(value).ok_or_else(|| self.unknown(node))
             }
             Some(value) => Ok(self.held(value)),

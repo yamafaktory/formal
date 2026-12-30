@@ -54,6 +54,10 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn answer(&mut self, node: Node<'t>, value: &str) -> Outcome<()> {
+        if self.frame.inlined {
+            self.line(format!("return {value}"));
+            return Ok(());
+        }
         self.ends_values(node)?;
         let value = self.before_refresh(node, value)?;
         let mut parts = Vec::new();

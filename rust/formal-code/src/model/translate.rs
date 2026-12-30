@@ -72,6 +72,8 @@ pub(super) struct Frame<'t> {
     pub(super) closure: usize,
     pub(super) result: Type,
     pub(super) loops: usize,
+    /// Whether the code here is the body of a closure that a call holds in its place.
+    pub(super) inlined: bool,
     pub(super) labels: Vec<Option<(&'t str, String)>>,
     pub(super) slots: Vec<Slot>,
     pub(super) switched: bool,
@@ -178,6 +180,7 @@ impl<'t> Frame<'t> {
             closure: 0,
             result,
             loops: 0,
+            inlined: false,
             labels: Vec::new(),
             slots: Vec::new(),
             switched: false,
@@ -191,6 +194,16 @@ impl<'t> Frame<'t> {
             references: Vec::new(),
             pointers: Vec::new(),
         }
+    }
+
+    /// Exchanges what tells where a `return`, a `break` or a `continue` goes.
+    pub(super) fn swap_exits(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.result, &mut other.result);
+        std::mem::swap(&mut self.results, &mut other.results);
+        std::mem::swap(&mut self.inlined, &mut other.inlined);
+        std::mem::swap(&mut self.loops, &mut other.loops);
+        std::mem::swap(&mut self.labels, &mut other.labels);
+        std::mem::swap(&mut self.slots, &mut other.slots);
     }
 }
 

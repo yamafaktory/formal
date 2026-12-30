@@ -16,7 +16,7 @@ fn end_of(lines: &[Line], at: usize) -> usize {
 }
 
 /// The lines of the loop, which puts each answer in `left` and stops.
-fn stopping(lines: &[Line], left: &str, found: &mut Vec<Line>) {
+pub(super) fn stopping(lines: &[Line], left: &str, found: &mut Vec<Line>) {
     let mut at = 0;
     while let Some((depth, line)) = lines.get(at) {
         if at > 0 && is_loop(line) {
@@ -27,6 +27,12 @@ fn stopping(lines: &[Line], left: &str, found: &mut Vec<Line>) {
                 found.push((*depth, format!("if (Option.isSome {left}) then")));
                 found.push((depth + 1, "break".to_string()));
             }
+            at = end;
+            continue;
+        }
+        if line.contains(":= fun ") && line.ends_with(" do") {
+            let end = end_of(lines, at);
+            found.extend(lines[at..end].iter().cloned());
             at = end;
             continue;
         }
