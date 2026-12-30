@@ -158,8 +158,9 @@ impl<'t> Translator<'_, 't> {
         node: Node<'t>,
         name: &'t str,
         value: Node<'t>,
+        typed: bool,
     ) -> Outcome<()> {
-        if self.frame.changed.contains(&name) {
+        if typed && self.frame.changed.contains(&name) {
             return Err(self.unknown(node));
         }
         let mut kept = self.kept_here(value);
@@ -192,7 +193,11 @@ impl<'t> Translator<'_, 't> {
             return Ok(value);
         }
         let kept = self.closures[at].clone();
-        if self.changes_around(kept.node) && !self.changes_copies(kept.node) {
+        let is_closure = |form: &Form<'t>| form.kind == "closure";
+        let lends = arguments.iter().any(|argument| self.is_lent(*argument))
+            && self.syntax.form(kept.node).is_some_and(is_closure);
+        let changes = lends || kept.changes_captured() || self.changes_around(kept.node);
+        if changes && !self.changes_copies(kept.node) {
             return self.in_place(node, kept, arguments);
         }
         let values = self.values(arguments)?;

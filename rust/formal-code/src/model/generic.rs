@@ -346,6 +346,7 @@ impl<'t> Translator<'_, 't> {
             self.plain.borrow_mut().insert(node.id());
         }
         let extra = self.captured_by(&functions);
+        let carried = self.carried_by(&functions);
         let given = self.given_types(node, function)?;
         let mut functions = functions;
         functions.extend(given.iter().cloned());
@@ -367,10 +368,15 @@ impl<'t> Translator<'_, 't> {
         let Some((copy, signature)) = copy else {
             return self.translated(node, name, function, None);
         };
-        if copy.generics.iter().all(|(_, ty)| self.is_settled(ty)) {
+        let told = extra.iter().all(|(_, ty)| self.is_settled(ty));
+        if told && copy.generics.iter().all(|(_, ty)| self.is_settled(ty)) {
             let instance = self.settled_copy(&copy)?;
             return self.translated(node, name, function, Some(instance));
         }
+        let own = signature.parameters.len();
+        let changed = extra.iter().enumerate();
+        let changed = changed.filter(|(_, (name, _))| carried.contains(name));
+        let changed: Vec<usize> = changed.map(|(at, _)| own + at).collect();
         let parameters: Option<Vec<Type>> = signature
             .parameters
             .iter()
@@ -384,6 +390,7 @@ impl<'t> Translator<'_, 't> {
             .filter(|(_, (name, _))| lent.contains(name))
             .map(|(at, _)| at)
             .collect();
+        lent.extend(changed);
         let mut parameters = parameters.ok_or_else(|| self.unknown(node))?;
         let counts = self.needs_count(function);
         if counts {

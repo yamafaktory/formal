@@ -2,7 +2,7 @@
 
 use tree_sitter::Node;
 
-fn is_name(text: &str) -> bool {
+pub(super) fn is_name(text: &str) -> bool {
     !text.is_empty()
         && text
             .chars()
@@ -42,7 +42,7 @@ fn own_methods(source: &str, names: &[&str]) -> bool {
             .any(|name| source.contains(&format!("fn {name}")))
 }
 
-fn lines(text: &str) -> usize {
+pub(super) fn lines(text: &str) -> usize {
     text.matches('\n').count()
 }
 

@@ -22,6 +22,7 @@ use super::{
         Kept,
         subject,
     },
+    chosen::chosen_function,
     edits::{
         Call,
         Near,
@@ -790,7 +791,11 @@ fn named_first(node: Node<'_>, source: &str) -> Option<String> {
     let more = "\n".repeat(more);
     match held.kind() {
         "identifier" => Some(format!("{text}{more}{arguments}")),
-        "field_expression" => {
+        "if_expression" | "match_expression" | "closure_expression" | "field_expression" => {
+            let early = text.contains("return") || text.contains('?');
+            if held.kind() == "closure_expression" && (!early || text.starts_with("async")) {
+                return None;
+            }
             let at = held.start_position();
             let name = format!("called_{}_{}", at.row, at.column);
             Some(format!(
@@ -946,6 +951,7 @@ fn expanded(
         .or_else(|| with_a_name(node, source))
         .or_else(|| split_in_two(node, source))
         .or_else(|| each_lent(node, source))
+        .or_else(|| chosen_function(node, source))
         .or_else(|| ended_range(node, above, source))
         .or_else(|| named_list(node, source))
         .or_else(|| over_places(node, source))

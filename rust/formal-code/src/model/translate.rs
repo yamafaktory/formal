@@ -83,6 +83,8 @@ pub(super) struct Frame<'t> {
     pub(super) results: Vec<&'t str>,
     pub(super) owed: Vec<Owed<'t>>,
     pub(super) lent: Vec<&'t str>,
+    /// The captured values that the functions given to this one change.
+    pub(super) carried: Vec<String>,
     pub(super) running: Option<Rc<Done>>,
     pub(super) references: Vec<Reference<'t>>,
     pub(super) pointers: Vec<(String, Reference<'t>)>,
@@ -118,6 +120,8 @@ pub(super) struct Translator<'s, 't> {
     pub(super) blamed: Option<(usize, Refusal)>,
     /// The call whose answer the code around it changes.
     pub(super) giving: Option<usize>,
+    /// Where the next call puts the captured values that it changes, by their places.
+    pub(super) carrying: Vec<(usize, String)>,
     /// The functions that put a value where a call refers to, by that call.
     pub(super) puts: HashMap<usize, Puts>,
     pub(super) given_now: Option<Given<'t>>,
@@ -190,6 +194,7 @@ impl<'t> Frame<'t> {
             results: Vec::new(),
             owed: Vec::new(),
             lent: Vec::new(),
+            carried: Vec::new(),
             running: None,
             references: Vec::new(),
             pointers: Vec::new(),
@@ -255,6 +260,7 @@ impl<'s, 't> Translator<'s, 't> {
             unsized_ones: Vec::new(),
             blamed: None,
             giving: None,
+            carrying: Vec::new(),
             puts: HashMap::new(),
             given_now: None,
             kept: HashMap::new(),

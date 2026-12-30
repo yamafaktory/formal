@@ -49,6 +49,26 @@ const PLACES: [&str; 8] = [
     "first'", "second'", "third'", "fourth'", "fifth'", "sixth'", "seventh'", "eighth'",
 ];
 
+fn held_function<'t>((name, ty): &(&'t str, Type)) -> Held<'t> {
+    Held {
+        name,
+        ty: ty.clone(),
+        text: "()".to_string(),
+        fixed: true,
+    }
+}
+
+/// The places of the parameters that a function gives back, in the order of its answer. The counter
+/// is the last one.
+fn given_back(settled: &[(String, Type)], lent: &[&str], carried: Vec<String>) -> Vec<usize> {
+    let own = lent.iter().filter(|name| **name != COUNT);
+    let own = own.map(|name| escaped(name)).chain(carried);
+    let count = lent.contains(&COUNT).then(|| COUNT.to_string());
+    own.chain(count)
+        .filter_map(|name| settled.iter().position(|(held, _)| *held == name))
+        .collect()
+}
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn whole(&self, function: Node<'t>, name: &str) -> String {
         match self.owner(function) {
@@ -563,10 +583,21 @@ impl<'t> Translator<'_, 't> {
     }
 
     /// Puts the values that `functions` capture after the parameters, and before the counter.
-    fn with_captured(&self, settled: &mut Vec<(String, Type)>, functions: &[(&'t str, Type)]) {
+    fn with_captured(
+        &self,
+        node: Node<'t>,
+        settled: &mut Vec<(String, Type)>,
+        functions: &[(&'t str, Type)],
+    ) -> Outcome<()> {
         let counts = settled.last().is_some_and(|(name, _)| name == COUNT);
         let last = settled.len() - usize::from(counts);
-        settled.splice(last..last, self.captured_by(functions));
+        let captured = self.captured_by(functions).into_iter().map(|(name, ty)| {
+            let ty = self.settled_type(node, "a captured value", &ty)?;
+            Ok((name, ty))
+        });
+        let captured = captured.collect::<Outcome<Vec<_>>>()?;
+        settled.splice(last..last, captured);
+        Ok(())
     }
 
     fn known_parameters(
@@ -639,12 +670,8 @@ impl<'t> Translator<'_, 't> {
             fixed: self.checked() && !free.contains(name),
         });
         let functions = self.functions_passed();
-        let scope = scope.chain(functions.iter().map(|(name, ty)| Held {
-            name,
-            ty: ty.clone(),
-            text: "()".to_string(),
-            fixed: true,
-        }));
+        let carried = self.carried_by(&functions);
+        let scope = scope.chain(functions.iter().map(held_function));
         let frame = Frame {
             function: node.id(),
             owner,
@@ -652,6 +679,7 @@ impl<'t> Translator<'_, 't> {
             changed,
             results: named.clone(),
             lent: lent.clone(),
+            carried: carried.clone(),
             ..Frame::new(scope.collect(), result.clone())
         };
         let saved = std::mem::replace(&mut self.frame, frame);
@@ -671,7 +699,7 @@ impl<'t> Translator<'_, 't> {
         self.settle_rest(&lean, (answers, types, marked), &mut lines)?;
         self.open.pop();
         let mut settled = self.settled_types(node, &parameters)?;
-        self.with_captured(&mut settled, &functions);
+        self.with_captured(node, &mut settled, &functions)?;
         let result = self.settled_type(node, "the result", &result)?;
         let frame = std::mem::replace(&mut self.frame, saved);
         for (_, line) in &mut lines {
@@ -679,14 +707,14 @@ impl<'t> Translator<'_, 't> {
         }
         self.settle_tables(node)?;
         let recursive = self.repeats(node, &lean, &lines)?;
-        let changed = frame.changed.iter().map(|name| escaped(name)).collect();
-        let at = |name: &&str| settled.iter().position(|(held, _)| *held == escaped(name));
+        let changed = frame.changed.iter().map(|name| escaped(name));
+        let changed = changed.chain(carried.iter().cloned()).collect();
         let done = Rc::new(Done {
             name: lean.clone(),
             parameters: settled.iter().map(|(_, ty)| ty.clone()).collect(),
             result,
             longer,
-            lent: lent.iter().filter_map(at).collect(),
+            lent: given_back(&settled, &lent, carried),
             counts: lent.contains(&COUNT),
         });
         self.done.push(Rc::clone(&done));

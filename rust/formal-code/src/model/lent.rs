@@ -61,13 +61,19 @@ impl<'t> Translator<'_, 't> {
         self.ends_values(node)?;
         let value = self.before_refresh(node, value)?;
         let mut parts = Vec::new();
-        if self.frame.lent.is_empty() || self.types.head(&self.frame.result) != Type::Unit {
+        let gives_back = !self.frame.lent.is_empty() || !self.frame.carried.is_empty();
+        if !gives_back || self.types.head(&self.frame.result) != Type::Unit {
             parts.push(value);
         }
+        let mut carried = self.frame.carried.clone();
         for name in self.frame.lent.clone() {
+            if name == COUNT {
+                parts.append(&mut carried);
+            }
             let held = self.frame.scope.iter().find(|held| held.name == name);
             parts.push(held.ok_or_else(|| self.unknown(node))?.text.clone());
         }
+        parts.append(&mut carried);
         let text = match parts.as_slice() {
             [only] => only.clone(),
             _ => format!("({})", parts.join(", ")),
@@ -271,6 +277,7 @@ impl<'t> Translator<'_, 't> {
         done: &Done,
         arguments: &[Node<'t>],
         answer: &Value,
+        carried: &[(usize, String)],
     ) -> Outcome<Value> {
         if done.lent.is_empty() {
             return Ok(answer.clone());
@@ -281,6 +288,11 @@ impl<'t> Translator<'_, 't> {
             if done.counts && order + 1 == done.lent.len() {
                 let value = projection(&answer.text, first + order, count);
                 self.line(format!("{COUNT} := {value}"));
+                continue;
+            }
+            if let Some((_, to)) = carried.iter().find(|(held, _)| held == at) {
+                let value = projection(&answer.text, first + order, count);
+                self.store(to, &value);
                 continue;
             }
             let argument = *arguments.get(*at).ok_or_else(|| self.unknown(node))?;

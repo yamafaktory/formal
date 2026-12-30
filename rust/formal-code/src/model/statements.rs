@@ -257,7 +257,8 @@ impl<'s, 't> Translator<'s, 't> {
                 .form(value)
                 .is_some_and(|form| form.kind == "closure")
         {
-            return self.name_closure(node, self.syntax.text(name), value);
+            let typed = form.part("type").is_some();
+            return self.name_closure(node, self.syntax.text(name), value, typed);
         }
         if form.setting("is") == Some("later") {
             let name = form.part("name").ok_or_else(|| self.unknown(node))?;
@@ -539,6 +540,10 @@ impl<'s, 't> Translator<'s, 't> {
             return Err(self.unknown(node));
         };
         let others: Vec<Node<'t>> = form.all("else").collect();
+        if wanted && others.is_empty() && self.checked() {
+            self.branch(node, form, false)?;
+            return Ok(Some(unit()));
+        }
         if !wanted && self.hoists() {
             self.hoist(then, &others);
         }

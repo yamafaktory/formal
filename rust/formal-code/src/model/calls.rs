@@ -401,6 +401,7 @@ impl<'t> Translator<'_, 't> {
             return Err(self.unknown(*extra));
         }
         let mut values = values;
+        let carried = std::mem::take(&mut self.carrying);
         if done.counts {
             values.push(self.counted(node)?);
         }
@@ -427,7 +428,7 @@ impl<'t> Translator<'_, 't> {
         if puts.is_some() {
             self.given_now = puts;
         }
-        let answer = self.give_back(node, done, arguments, &answer)?;
+        let answer = self.give_back(node, done, arguments, &answer, &carried)?;
         self.owns(node, &answer.ty);
         Ok(answer)
     }
@@ -637,7 +638,7 @@ impl<'t> Translator<'_, 't> {
             self.same(node, &value.ty, &ty)?;
             return Ok(value);
         }
-        let lent = self.inner_arguments(node, &mut arguments)?;
+        let mut lent = self.inner_arguments(node, &mut arguments)?;
         let mut own = None;
         let module = self.in_module(form, name);
         let owner = if module.is_some() {
@@ -687,16 +688,24 @@ impl<'t> Translator<'_, 't> {
         };
         let skipped = usize::from(own.is_some());
         let passed = self.passed_to(node, *function, &mut arguments, skipped)?;
+        lent.retain(|held| arguments.contains(held));
         let mut values = self.values(&arguments)?;
         if let Some(own) = own {
             values.insert(0, own);
         }
         let done = self.copied_for(node, name, *function, &values, passed.functions)?;
-        values.extend(passed.extras);
+        let mut carried = Vec::new();
+        for extra in passed.extras {
+            if extra.changed.is_some() {
+                carried.push((values.len(), extra.value.text.clone()));
+            }
+            values.push(extra.value);
+        }
         if form.part("receiver").is_some() && self.pointers() {
             let own = values.remove(0);
             values.insert(0, self.as_receiver(own, &done.parameters[0]));
         }
+        self.carrying = carried;
         self.run(node, &done, &arguments, values, &lent, skipped)
     }
 }

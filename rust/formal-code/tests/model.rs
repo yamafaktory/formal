@@ -2321,7 +2321,6 @@ fn a_lazy_chain_that_formal_cannot_follow_is_refused() {
 fn a_function_that_a_call_receives_is_followed_or_refused() {
     let head = "fn g(n: u8, f: impl Fn(u8) -> u8) -> u8 { f(n) }\n";
     for source in [
-        "fn f(n: u8) -> u8 { let mut k = 0; g(n, |i| { k += 1; i }); k }",
         "struct S { h: fn(u8) -> u8 }\nfn f(n: u8, s: S) -> u8 { g(n, s.h) }",
         "fn f(n: u8, h: impl Fn(u8) -> u8) -> u8 { h(n) }",
         "fn f<F: Fn(u8) -> u8>(n: u8, h: F) -> u8 { g(n, h) }",
@@ -8237,5 +8236,80 @@ fn a_closure_that_changes_a_value_can_answer_early() {
         for held in held {
             assert!(model.contains(held), "{source}\n{held}\n{model}");
         }
+    }
+}
+
+#[test]
+fn a_function_gives_back_what_the_closure_of_its_caller_changes() {
+    let own = "struct J { q: Vec<u8>, s: u8 }\nfn each<F>(v: &[u8], mut f: F) -> usize where F: FnMut(u8) { for r in v { f(*r); } v.len() }\nfn outer<F: FnMut(u8)>(v: &[u8], f: F) -> usize { each(v, f) + 1 }\nfn rows<F>(v: &mut [u8], mut f: F) where F: FnMut(&mut [u8]) { for r in v.chunks_mut(2) { f(r); } }\n";
+    for (function, held) in [
+        (
+            "fn f(v: &[u8]) -> Vec<u8> { let mut o = vec![]; each(v, |k| o.push(k)); o }",
+            "o := v'",
+        ),
+        (
+            "fn f(v: &[u8]) -> u8 { let mut n = 0; outer(v, |k| { if k > 3 { return; } n ^= k; }); n }",
+            "n := v'",
+        ),
+        (
+            "fn f(v: &mut [u8]) -> u8 { let mut n = 0; rows(v, |k| { n ^= 1; k[0] = n; }); n }",
+            "n := v'",
+        ),
+        (
+            "fn f(j: &mut J, v: &[u8]) { each(v, |k| { if k > 2 { j.q.push(k); } j.s = 1; }); }",
+            "j := v'",
+        ),
+        (
+            "fn f(v: &[u8]) -> u8 { let mut n = 0; let mut g = |k: u8| n ^= k; each(v, &mut g); g(1); n }",
+            "n := v'",
+        ),
+        (
+            "fn f(j: &mut J) { let g = |k: &mut Vec<u8>, n: u8| k.push(n); g(&mut j.q, 1); }",
+            "j := { j with q := v'",
+        ),
+        (
+            "fn f(v: &mut [u8]) { let g = |k: &mut [u8]| { k[0] = 1; }; g(&mut v[1..]); }",
+            "v := (Lang.putBack v 1 ",
+        ),
+    ] {
+        let source = format!("{own}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+    }
+    let refused = refusal(
+        "a.rs",
+        &format!("{own}fn f(v: &[u8]) -> u8 {{ let mut n = 0u8; each(v, move |k| n ^= k); n }}"),
+        "f",
+    );
+    assert!(
+        refused.contains("changes a variable of the function around it"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_function_that_a_condition_chooses_runs_after_the_condition() {
+    let own = "fn x(a: u8) -> u8 { a / 2 }\nfn y(a: u8) -> u8 { a / 3 }\n";
+    for (function, held) in [
+        (
+            "fn f(a: bool, n: u8) -> u8 { let g = if a { x } else { y }; g(n) }",
+            "let g_chosen : Int := v'",
+        ),
+        (
+            "fn f(a: u8, n: u8) -> u8 { let g: fn(u8) -> u8 = match a { 1 => x, 2 => return 3, _ => y }; g(n) / 2 + g(1) }",
+            "return 3",
+        ),
+        (
+            "fn f(a: u8, n: u8) -> u8 { (if a > 1 { x } else { y })(n) }",
+            "_chosen : Int := v'",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>) -> Result<u8, u8> { let r = (|| { if v.len() > 3 { return Err(1); } v.push(1); Ok(2) })(); r }",
+            ":= some ((Lang.Result.error 1))",
+        ),
+    ] {
+        let source = format!("{own}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
     }
 }

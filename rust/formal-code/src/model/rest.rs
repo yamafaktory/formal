@@ -94,6 +94,7 @@ impl<'t> Translator<'_, 't> {
         let result = self.frame.result.clone();
         let known = |word: &str| self.frame.scope.iter().any(|held| held.name == word);
         if self.types.head(&result) == Type::Never
+            || !self.frame.carried.is_empty()
             || self.hands_out(function)
             || Writers::strangers(self.syntax, nodes, known)
         {
