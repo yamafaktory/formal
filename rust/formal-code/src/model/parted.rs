@@ -85,6 +85,70 @@ pub(super) fn split_in_two(node: Node<'_>, source: &str) -> Option<String> {
     Some(made + &"\n".repeat(more))
 }
 
+/// `0..*n / 2`, which the grammar reads as a product of the range `0..`, with its end in brackets.
+pub(super) fn ended_range(node: Node<'_>, above: Option<Node<'_>>, source: &str) -> Option<String> {
+    let outer = above.filter(|above| above.kind() == "binary_expression");
+    let inner = outer.is_some_and(|outer| outer.child_by_field_name("left") == Some(node));
+    if node.kind() != "binary_expression" || inner {
+        return None;
+    }
+    let mut range = node;
+    while range.kind() == "binary_expression" {
+        range = range.child_by_field_name("left")?;
+    }
+    let from = &source[range.byte_range()];
+    let open = range.kind() == "range_expression" && from.ends_with("..");
+    let rest = &source[range.end_byte()..node.end_byte()];
+    let signs = rest.starts_with(['*', '-', '&']);
+    (open && signs).then(|| format!("{from}({rest})"))
+}
+
+/// `let (a, b) = (&mut x, &mut y);` as a line for each part.
+pub(super) fn each_lent(node: Node<'_>, source: &str) -> Option<String> {
+    let part = |name: &str| node.child_by_field_name(name);
+    if node.kind() != "let_declaration" || part("type").is_some() || part("alternative").is_some() {
+        return None;
+    }
+    let parts = |node: Node<'_>, kind: &str| {
+        let mut cursor = node.walk();
+        let held: Vec<&str> = node
+            .named_children(&mut cursor)
+            .map(|held| &source[held.byte_range()])
+            .collect();
+        (node.kind() == kind).then_some(held)
+    };
+    let names = parts(part("pattern")?, "tuple_pattern")?;
+    let values = parts(part("value")?, "tuple_expression")?;
+    let bare = |name: &str| name.strip_prefix("mut ").unwrap_or(name).trim().to_string();
+    let lends = |value: &&str| value.starts_with("&mut ") || value.contains("_mut(");
+    let plain = names
+        .iter()
+        .all(|name| is_name(&bare(name)) && *name != "_");
+    let mut around = std::iter::successors(node.parent(), Node::parent);
+    let mut function = || around.find(|held| held.kind() == "function_item");
+    let moved = values.iter().all(|value| is_name(value))
+        && function().is_some_and(|function| {
+            let text = &source[function.start_byte()..node.start_byte()];
+            let lent = |value: &&str| text.contains(&format!("{value}: &mut "));
+            values.iter().any(lent)
+        });
+    if names.len() != values.len() || !plain || !(moved || values.iter().any(lends)) {
+        return None;
+    }
+    let mut made = String::new();
+    for (at, (name, value)) in names.iter().zip(&values).enumerate() {
+        let is_part = |letter: char| letter.is_alphanumeric() || letter == '_';
+        let mut words = value.split(|letter: char| !is_part(letter));
+        if words.any(|word| names[..at].iter().any(|before| bare(before) == word)) {
+            return None;
+        }
+        made.extend(["let ", name, " = ", value, "; "]);
+    }
+    let made = made.trim_end().to_string();
+    let more = lines(&source[node.byte_range()]).saturating_sub(lines(&made));
+    Some(made + &"\n".repeat(more))
+}
+
 /// Where the pattern of a loop holds the item that the innermost call of `value` gives, and that
 /// call.
 fn innermost<'t>(value: Node<'t>, pattern: Node<'t>, source: &str) -> Option<(Node<'t>, Node<'t>)> {

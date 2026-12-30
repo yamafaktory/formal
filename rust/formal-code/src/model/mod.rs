@@ -74,6 +74,7 @@ mod redefined;
 mod referenced;
 mod rest;
 mod results;
+mod shadowed;
 mod shapes;
 mod shared;
 mod shown;

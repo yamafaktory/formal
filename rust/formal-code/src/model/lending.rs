@@ -137,7 +137,10 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn lent_place(&mut self, node: Node<'t>, why: &Refusal) -> Outcome<Place<'t>> {
         let place = self.place(node).map_err(|_| why.clone())?;
-        self.changeable(node, place.name)?;
+        if self.changeable(node, place.name).is_err() {
+            self.declared_mutable(std::iter::once(place.name), why)?;
+            return Err(why.clone());
+        }
         Ok(place)
     }
 

@@ -33,6 +33,8 @@ use super::{
     modules::imports,
     moving::standing,
     parted::{
+        each_lent,
+        ended_range,
         over_places,
         split_in_two,
     },
@@ -943,6 +945,8 @@ fn expanded(
         .or_else(|| declaring(node, source))
         .or_else(|| with_a_name(node, source))
         .or_else(|| split_in_two(node, source))
+        .or_else(|| each_lent(node, source))
+        .or_else(|| ended_range(node, above, source))
         .or_else(|| named_list(node, source))
         .or_else(|| over_places(node, source))
         .or_else(|| called_in_place(node, above, source))

@@ -6950,7 +6950,7 @@ fn a_part_of_an_outside_value_can_be_lent() {
         ),
         (
             "let (a, b) = (&mut x.n, &mut x.m); *a = k; *b = 3; x.sum()",
-            "\"value changes\" (a, ",
+            "\"a changes\" a",
         ),
         ("for i in &mut x.l { *i = k; } x.sum()", "\"i changes\" i"),
         (
@@ -8165,4 +8165,50 @@ fn a_change_through_the_own_index_or_the_own_deref_of_a_type_goes_into_the_value
     let source = format!("{head}fn f(s: &S) -> Vec<u8> {{ (**s).clone() }}");
     let model = open(&source, "f").unwrap_or_else(|why| panic!("{why}"));
     assert!(model.contains("outside'"), "{model}");
+}
+
+#[test]
+fn an_inner_variable_with_the_name_of_a_changed_one_hides_no_change() {
+    let head = "use other::halves;\nstruct P { d: u8, e: u8 }\n";
+    for function in [
+        "fn f(d: &mut [u8], n: usize) { let y = halves(d, n); for d in y.chunks_exact_mut(n) { d[0] = 1; } }",
+        "fn f(d: &mut Vec<u8>) { let c = d.clone(); for d in c.iter() { let p = P { d: *d, e: 1 }; hid(p.d); } d.push(1); }",
+        "fn f(d: &mut [u8], n: usize) { let y = halves(d, n); if let Some(d) = y.first_mut() { *d = 1; } }",
+        "fn f(d: &mut [u8], d_in_3: usize) { let y = halves(d, d_in_3); for d in y { hid(d); } }",
+    ] {
+        let source = format!("{head}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(!model.contains("with the code at"), "{function}\n{model}");
+        assert!(model.contains("  d := "), "{function}\n{model}");
+    }
+}
+
+#[test]
+fn a_range_can_end_in_a_reference_and_a_tuple_can_lend_each_part() {
+    let cases = [
+        (
+            "fn f(n: &u8) -> u8 { let mut t = 0u8; for i in 0..*n { t ^= i; } t }",
+            "Lang.range 0 n",
+        ),
+        (
+            "fn f(v: &[u8], n: &usize) -> u8 { let mut t = 0u8; for i in 1..*n - 1 { t ^= v[i]; } t }",
+            "Lang.range 1 v'",
+        ),
+        (
+            "fn f(v: &[u8], n: &usize) -> usize { v[..*n].len() }",
+            "Lang.cut v 0 n",
+        ),
+        (
+            "fn f(p: &mut (u8, u8)) { let (a, b) = (&mut p.0, &mut p.1); *a = 1; *b = 2; }",
+            "p := (p.1, (b))",
+        ),
+        (
+            "fn f(a: &mut u8, b: &mut u8) { let (x, y) = (b, a); *x = 1; *y = 2; }",
+            "b := x",
+        ),
+    ];
+    for (source, held) in cases {
+        let model = strict(source).unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(held), "{source}\n{model}");
+    }
 }

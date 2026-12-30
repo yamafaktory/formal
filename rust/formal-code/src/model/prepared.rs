@@ -36,6 +36,7 @@ use super::{
     outside::Reach,
     placed,
     settled,
+    shadowed::apart,
     shared::{
         risky,
         trusted,
@@ -186,6 +187,10 @@ impl<'p> Prepared<'p> {
             conditioned,
             risky: Rc::default(),
         };
+        if let Some(text) = apart(&prepared.tree, &prepared.whole) {
+            prepared.whole = text;
+            prepared.tree = prepared.parsed(None)?;
+        }
         prepared.rewrite()?;
         Ok(prepared)
     }
