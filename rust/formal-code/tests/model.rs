@@ -4,7 +4,10 @@ use std::{
     collections::HashSet,
     env,
     fs,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::atomic::{
         AtomicUsize,
         Ordering,
@@ -15,6 +18,7 @@ use std::{
 use formal_code::model::{
     Part,
     Refusal,
+    any_model,
     declared,
     gap_in,
     model as model_of,
@@ -384,10 +388,253 @@ struct Case {
 }
 
 #[test]
-fn each_recorded_model_is_what_formal_writes() {
+fn an_impl_for_another_name_of_a_type_is_one_for_the_type() {
+    let base = "trait T { fn g(&self) -> u8 { 1 } }\nstruct P(u8);\nfn f(p: &P) -> u8 { p.g() }";
+    let filler = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let part = |module: &[&str], text: &str| Part {
+        file: format!("{}.rs", module.join("/")),
+        text: text.to_string(),
+        module: module.iter().map(ToString::to_string).collect(),
+        features: None,
+    };
+    let exact = [
+        "type Q = P; impl T for Q { fn g(&self) -> u8 { 2 } }",
+        "type R = P; type Q = R; impl T for Q { fn g(&self) -> u8 { 2 } }",
+        "type Q = P; impl T for P {} impl Q { fn g(&self) -> u8 { 2 } }",
+        "mod m { pub type Q = super::P; } impl T for m::Q { fn g(&self) -> u8 { 2 } }",
+        "mod m { use super::P; pub type Q = P; } use m::Q; impl T for Q { fn g(&self) -> u8 { 2 } }",
+        "mod m { pub type Q = super::P; pub mod n { use super::*; impl crate::T for Q { fn g(&self) -> u8 { 2 } } } }",
+    ];
+    let open_ones = ["type Q<X> = P; impl T for Q<u8> { fn g(&self) -> u8 { 2 } }"];
+    for held in exact.iter().chain(&open_ones) {
+        let own = part(&["a"], &format!("{base}\n{held}"));
+        let other = part(&["a", "large"], &filler);
+        for parts in [vec![own.clone()], vec![own.clone(), other]] {
+            let text = any_model(&parts, "f", None).unwrap_or_else(|why| panic!("{held}\n{why}"));
+            let is_open = text.contains("gap: ");
+            assert_eq!(is_open, open_ones.contains(held), "{held}\n{text}");
+            assert!(is_open || text.contains("return 2"), "{held}\n{text}");
+        }
+    }
+}
+
+#[test]
+fn a_drop_runs_under_each_name_of_its_type() {
+    let names = [
+        "mod z { use super::K as Q; IMPL Q BODY }",
+        "mod z { pub use crate::K as Q; } mod y { use crate::z::Q as R; IMPL R BODY }",
+        "type Id<X> = X; IMPL Id<K> BODY",
+        "type Id<X, Y> = X; IMPL Id<K, u8> BODY",
+        "IMPL (K) BODY",
+        "use std::ops::Drop as Dtor; impl Dtor for K BODY",
+        "fn g() { use crate::K as Q; IMPL Q BODY }",
+        "fn g() { type Q = K; IMPL Q BODY }",
+        "type A = K; type B = A; type C = B; type D = C; type E = D; type G = E; type H = G; type I = H; type J = I; IMPL J BODY",
+    ];
+    for name in names {
+        let held = name
+            .replace("IMPL", "impl Drop for")
+            .replace("BODY", "{ fn drop(&mut self) { panic!() } }");
+        let source = format!(
+            "struct K {{ n: u32 }} fn f(n: u32) -> u32 {{ let k = K {{ n }}; k.n }} {held}"
+        );
+        assert!(model("a.rs", &source, "f", None).is_err(), "{name}");
+        let text = open(&source, "f").unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert!(text.contains("gap: K::drop"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn an_alias_inside_a_body_leaves_the_code_readable() {
+    let source = "trait T { fn g(&self) -> u8 { 1 } } pub fn f(z: u8) -> u8 { struct L(u8); type Q = L; impl T for L {} impl Q { fn g(&self) -> u8 { 2 } } L(z).g() }";
+    assert!(model("a.rs", source, "f", None).is_err());
+    let why = open(source, "f").expect_err("a method in a body");
+    assert!(why.what.contains("in an inner block"), "{why}");
+}
+
+#[test]
+fn a_macro_that_writes_a_drop_counts_in_a_large_project() {
+    let mk = "macro_rules! mk { ($t:ident) => { impl Drop for $t { fn drop(&mut self) { panic!() } } } } macro_rules! all { ($($i:tt)*) => { $($i)* } }";
+    let calls = [
+        "const _: () = { mk!(K); };",
+        "pub fn setup() { mk!(K); }",
+        "all! { mk!(K); pub fn other() {} }",
+        "all!( impl Drop for K { fn drop(&mut self) { panic!() } } );",
+        "macro_rules! two { ($(struct $t:ident;)*) => { $(pub struct $t;)* impl Drop for K { fn drop(&mut self) { panic!() } } } } two! { struct Other; }",
+        "const _: () = { macro_rules! own { ($t:ident) => { impl Drop for $t { fn drop(&mut self) { panic!() } } } } own!(K); };",
+        "fn g() { macro_rules! own { ($t:ident) => { impl Drop for $t { fn drop(&mut self) { panic!() } } } } own!(K); }",
+        "type Q = K; const _: () = { impl Drop for Q { fn drop(&mut self) { panic!() } } };",
+        "type Q = K; all! { impl Drop for Q { fn drop(&mut self) { panic!() } } }",
+    ];
+    for call in calls {
+        let large = format!("\nconst LARGE: &str = \"{}\";", "a".repeat(200_000));
+        let source = format!(
+            "struct K {{ n: u32 }} fn f(n: u32) -> u32 {{ let k = K {{ n }}; k.n }} {mk} {call}{large}"
+        );
+        assert!(model("a.rs", &source, "f", None).is_err(), "{call}");
+    }
+}
+
+#[test]
+fn a_type_with_a_new_name_keeps_the_old_one_where_a_use_gives_it() {
+    let types = "mod a { pub struct Q(pub u8); pub struct P(pub u8); impl P { pub fn v(&self) -> u8 { 1 } } }\nmod b { pub struct Q(pub u8); pub struct P(pub u8); impl P { pub fn v(&self) -> u8 { 2 } } }\nfn q(x: &a::Q, y: &b::Q) -> u8 { x.0 & y.0 }\nfn f(x: &a::Q, y: &b::Q, p: &b::P) -> u8 { q(x, y) & c::d::w(p) }";
+    for held in [
+        "mod c { use crate::b::P; pub mod d { pub fn w(p: &super::P) -> u8 { p.v() } } pub fn z(p: &P) -> u8 { p.v() } }",
+        "mod c { use crate::b::P; pub mod d { use super::P; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { use crate::b::P; pub mod d { use super::*; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { use crate::b::*; pub mod d { use super::*; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { pub use crate::b::P; pub mod d { use crate::c::P; pub fn w(p: &P) -> u8 { p.v() } } }",
+        "mod c { use crate::b::*; pub mod d { pub fn w(p: &super::P) -> u8 { p.v() } } }",
+    ] {
+        let source = format!("{types}\n{held}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{held}\n{why}"));
+        assert!(!model.contains("gap: "), "{held}\n{model}");
+        assert!(model.contains("return 2"), "{held}\n{model}");
+    }
+}
+
+/// Runs `holds` for each of `cases`, on several threads.
+fn for_each_case(cases: &[Case], holds: impl Fn(&Case) + Sync) {
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, |count| count.get().min(8)) {
+            scope.spawn(|| {
+                while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    holds(case);
+                }
+            });
+        }
+    });
+}
+
+fn recorded_cases() -> (PathBuf, Cases) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/model");
     let cases = fs::read_to_string(root.join("cases.toml")).expect("the cases");
-    let cases: Cases = toml::from_str(&cases).expect("a list of cases");
+    let cases = toml::from_str(&cases).expect("a list of cases");
+    (root, cases)
+}
+
+/// The definitions of `alone` that `text` leaves out, by their names. The others must be the same.
+fn left_out<'a>(alone: &'a str, text: &str) -> Vec<&'a str> {
+    let kept: HashSet<&str> = text.split("\n\n").collect();
+    let whole: HashSet<&str> = alone.split("\n\n").collect();
+    let new: Vec<&&str> = kept.difference(&whole).collect();
+    assert!(new.is_empty(), "{new:#?}");
+    let out = alone.split("\n\n").filter(|block| !kept.contains(block));
+    out.map(|block| {
+        let line = block.lines().find(|line| !line.starts_with(['/', '@']));
+        let mut words = line.unwrap_or_default().split([' ', '.']);
+        words.nth(1).expect("a name")
+    })
+    .collect()
+}
+
+/// In a large project, formal reads only what a function reaches. The model holds the same
+/// definitions then, without those that nothing uses.
+#[test]
+fn a_large_project_around_the_code_changes_no_model() {
+    let (root, mut cases) = recorded_cases();
+    cases.case.retain(|case| case.file.ends_with("code.rs"));
+    assert!(cases.case.len() > 100);
+    let part = |file: &str, text: String, module: &[&str]| Part {
+        file: file.to_string(),
+        text,
+        module: module.iter().map(ToString::to_string).collect(),
+        features: None,
+    };
+    let large = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    for_each_case(&cases.case, |Case { file, function }| {
+        let source = fs::read_to_string(root.join(file)).expect("the code");
+        let own = part("code.rs", source, &[]);
+        let alone = any_model(std::slice::from_ref(&own), function, None).expect("a model");
+        let beside = part("large.rs", large.clone(), &["large"]);
+        let text = any_model(&[own, beside], function, None).expect("a model");
+        let words: HashSet<&str> = text
+            .split(|letter: char| !(letter.is_alphanumeric() || "_'".contains(letter)))
+            .collect();
+        let missed = left_out(&alone, &text);
+        let missed: Vec<&&str> = missed
+            .iter()
+            .filter(|name| words.contains(**name))
+            .collect();
+        assert!(missed.is_empty(), "{file} {function}: {missed:?}");
+    });
+}
+
+#[test]
+fn a_constant_that_formal_left_out_starts_the_reading_again() {
+    let filler = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let part = |module: &[&str], text: &str| Part {
+        file: format!("{}.rs", module.join("/")),
+        text: text.to_string(),
+        module: module.iter().map(ToString::to_string).collect(),
+        features: None,
+    };
+    let parts = [
+        part(
+            &["a"],
+            "mod consts;\nmod large;\nuse crate::consts::*;\npub fn f(n: u8) -> u8 { n / LIMIT }",
+        ),
+        part(&["a", "consts"], "pub const LIMIT: u8 = 5;"),
+        part(&["a", "large"], &filler),
+    ];
+    let text = any_model(&parts, "f", None).expect("a model");
+    assert!(
+        !text.contains("gap: ") && text.contains("Int.tdiv n 5"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_drop_that_a_macro_or_a_constant_holds_runs_in_a_large_project() {
+    let filler = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let given = "impl Drop for K { fn drop(&mut self) { panic!(\"no\"); } }";
+    for held in [
+        given.to_string(),
+        format!("const _: () = {{ {given} }};"),
+        format!("macro_rules! cfg_rt {{ ($($i:item)*) => {{ $($i)* }} }} cfg_rt! {{ {given} }}"),
+        format!("mod other {{ pub trait Drop {{ fn look(&self); }} }} {given}"),
+    ] {
+        let source = format!("struct K;\n{held}\nfn f(n: u8) -> u8 {{ let _k = K; n }}");
+        let part = |module: &[&str], text: &str| Part {
+            file: format!("{}.rs", module.join("/")),
+            text: text.to_string(),
+            module: module.iter().map(ToString::to_string).collect(),
+            features: None,
+        };
+        let own = part(&["a"], &source);
+        let alone = any_model(std::slice::from_ref(&own), "f", None).map_err(|why| why.what);
+        let parts = [own, part(&["a", "large"], &filler)];
+        let beside = any_model(&parts, "f", None).map_err(|why| why.what);
+        assert_eq!(alone, beside, "{held}");
+        assert!(
+            beside.is_err() || beside.is_ok_and(|text| text.contains("drop")),
+            "{held}"
+        );
+    }
+}
+
+#[test]
+fn a_function_that_is_many_calls_away_is_still_in_the_model() {
+    let calls = (0..30).map(|at| format!("fn f{at}(n: u32) -> u32 {{ f{}(n) }}\n", at + 1));
+    let mut own: String = calls.collect();
+    own += "fn f30(n: u32) -> u32 { n / 7 }\n";
+    let large = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let parts = [("a", own.as_str()), ("a::large", large.as_str())];
+    let parts = parts.map(|(module, text)| Part {
+        file: format!("{module}.rs"),
+        text: text.to_string(),
+        module: module.split("::").map(str::to_string).collect(),
+        features: None,
+    });
+    let text = any_model(&parts, "f0", None).expect("a model");
+    assert!(text.contains("Int.tdiv n 7"), "{text}");
+    assert!(!text.contains("gap: "), "{text}");
+}
+
+#[test]
+fn each_recorded_model_is_what_formal_writes() {
+    let (root, cases) = recorded_cases();
     let mut names = HashSet::new();
     for Case { file, function } in &cases.case {
         let alone = !file.ends_with("code.rs") || names.insert(function);
@@ -409,16 +656,7 @@ fn each_recorded_model_is_what_formal_writes() {
         let held = fs::read_to_string(&recorded).unwrap_or_default();
         assert_eq!(held, text, "{file} {function}");
     };
-    let next = AtomicUsize::new(0);
-    thread::scope(|scope| {
-        for _ in 0..thread::available_parallelism().map_or(1, |count| count.get().min(8)) {
-            scope.spawn(|| {
-                while let Some(case) = cases.case.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    holds(case);
-                }
-            });
-        }
-    });
+    for_each_case(&cases.case, holds);
 }
 
 #[test]
@@ -3212,6 +3450,19 @@ fn a_function_of_a_feature_that_is_off_is_read_with_all_features() {
     }
     let why = model_in(&file, source, "k", None).expect_err("no function");
     assert_eq!(why.to_string(), "there is no function `k`");
+}
+
+#[test]
+fn a_file_whose_only_function_needs_a_feature_is_read_with_it() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let source = "#[cfg(feature = \"more\")]\npub fn g(n: u8) -> u8 { n }\n";
+    let manifest = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[features]\nmore = []\n";
+    std::fs::create_dir(folder.path().join("src")).expect("a folder");
+    std::fs::write(folder.path().join("Cargo.toml"), manifest).expect("a file");
+    let file = folder.path().join("src/lib.rs");
+    std::fs::write(&file, source).expect("a file");
+    let model = model_in(&file, source, "g", None).unwrap_or_else(|why| panic!("{why}"));
+    assert!(model.contains("with all features on Linux"), "{model}");
 }
 
 #[test]

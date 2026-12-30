@@ -1,5 +1,7 @@
 //! The changes of one round, applied to the text and told to the tree of the round before.
 
+use std::ops::Range;
+
 use tree_sitter::{
     InputEdit,
     Node,
@@ -32,6 +34,11 @@ pub(super) struct Near(Vec<(usize, usize)>);
 impl Near {
     fn of(changed: Vec<(usize, usize)>) -> Self {
         Self(merged(changed))
+    }
+
+    /// The items of `share`, without those that only touch it.
+    pub(super) fn only(share: &Range<usize>) -> Self {
+        Self(vec![(share.start + 1, share.end - 1)])
     }
 
     pub(super) fn holds(&self, node: Node<'_>) -> bool {

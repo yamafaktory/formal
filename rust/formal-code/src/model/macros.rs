@@ -14,7 +14,10 @@ use tree_sitter::{
     Tree,
 };
 
-use super::language::Expands;
+use super::{
+    language::Expands,
+    named::Named,
+};
 
 const PUNCTUATION: [&str; 25] = [
     "<<=", ">>=", "...", "..=", "::", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=",
@@ -769,6 +772,7 @@ pub(super) struct Expander<'m> {
     pub(super) library: &'m BTreeMap<String, Expands>,
     pub(super) starts: &'m [usize],
     pub(super) round: usize,
+    pub(super) named: Named<'m>,
 }
 
 impl Expander<'_> {

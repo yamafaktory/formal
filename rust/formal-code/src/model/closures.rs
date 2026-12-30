@@ -437,7 +437,7 @@ impl<'t> Translator<'_, 't> {
         inner.scope.truncate(kept);
         self.frame.scope = inner.scope;
         done?;
-        Ok(self.written_closure(&names, gives, inner.lines))
+        Ok(self.written_closure(&names, gives, inner.lines.taken()))
     }
 
     fn written_closure(

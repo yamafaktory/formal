@@ -221,7 +221,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn no_own_meaning(&self) -> Outcome<()> {
-        for (ty, name, word) in &self.unlike {
+        for (ty, name, word) in self.unlike.iter() {
             let hidden = match word.as_str() {
                 "clone" => CLONING.as_slice(),
                 "deref" | "deref_mut" => POINTING.as_slice(),

@@ -111,11 +111,14 @@ pub(super) fn chosen_function(node: Node<'_>, source: &str) -> Option<String> {
     }
     let name = &source[part("pattern")?.byte_range()];
     let held = format!("{name}_chosen");
-    if !is_name(name) || source.contains(&held) {
+    if !is_name(name) {
         return None;
     }
     let mut after = std::iter::successors(node.next_named_sibling(), Node::next_named_sibling);
     let count = after.find_map(|node| given_to(name, node, source))?;
+    if source.contains(&held) {
+        return None;
+    }
     let mut choice = Choice {
         source,
         text: String::new(),

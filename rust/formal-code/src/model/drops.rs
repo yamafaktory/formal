@@ -1,8 +1,11 @@
 //! The values that run code of their own when they go away.
 
+use std::collections::HashSet;
+
 use tree_sitter::Node;
 
 use super::{
+    modules::words_of,
     outside::WITH,
     syntax::Syntax,
     translate::{
@@ -63,11 +66,20 @@ impl<'t> Translator<'_, 't> {
         let functions = self.syntax.named("function", DROP);
         let own = functions.into_iter().filter(|function| {
             let body = function.child_by_field_name("body");
-            self.trait_of(*function).as_deref() == Some("Drop")
-                && body.is_some_and(|body| inner(body).is_some())
+            body.is_some_and(|body| inner(body).is_some())
         });
-        own.filter_map(|function| Some(last(self.syntax.text(self.owner(function)?))))
-            .collect()
+        let renamed = self.syntax.names_of("Drop");
+        let types = own.filter_map(|function| {
+            let holder = function.parent()?.parent()?;
+            let from = holder.child_by_field_name("trait")?;
+            let is_drop = renamed.contains(&last(self.syntax.text(from)));
+            holder.child_by_field_name("type").filter(|_| is_drop)
+        });
+        let names = types.flat_map(|ty| match ty.kind() {
+            "function_type" => words_of(self.syntax.text(ty)).collect(),
+            _ => vec![last(self.syntax.text(ty))],
+        });
+        names.collect()
     }
 
     pub(super) fn drops(&self, ty: &Type) -> bool {
@@ -155,13 +167,12 @@ impl<'t> Translator<'_, 't> {
         if !kept || self.dropping.is_empty() || self.is_handed_back(node) {
             return;
         }
-        let mut seen: Vec<&'t str> = Vec::new();
+        let mut seen: HashSet<&'t str> = HashSet::new();
         let mut waiting = self.words_of(node);
         while let Some(word) = waiting.pop() {
-            if seen.contains(&word) {
+            if !seen.insert(word) {
                 continue;
             }
-            seen.push(word);
             let kinds = ["record", "choice"].iter();
             let types = kinds.flat_map(|kind| self.syntax.named(kind, word));
             waiting.extend(types.flat_map(|own| self.words_of(own)));
@@ -174,7 +185,7 @@ impl<'t> Translator<'_, 't> {
                 waiting.extend(answer);
             }
         }
-        let own = self.dropping.iter().filter(|name| seen.contains(name));
+        let own = self.dropping.iter().filter(|name| seen.contains(*name));
         let mut endings = self.reach.endings.borrow_mut();
         endings.extend(own.map(|name| (self.frame.function, (*name).to_string())));
     }

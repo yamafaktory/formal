@@ -2,6 +2,16 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.36.1
+
+### Fixed
+
+- `formal model` gave a wrong model when Rust code writes an `impl` for another name of a type. In `type Q = P; impl T for Q`, it did not see that the methods belong to `P`. Write such a model again.
+- `formal model` also overlooked a `drop` when its `impl` names the type through `use K as Q`, or through an alias with two type parameters.
+- `formal model` finds a function that needs a feature when nothing else stands in its file.
+- `formal model` answers in seconds for a function of a large Rust project. In a project with 13 MB of code, one function took 499 seconds and takes 13 seconds now. **formal** reads only the code that the function can reach, and it uses several cores.
+- In a Rust project above 200 KB, a type gets a number in the model when another module has a type of the same name. `Padding` can become `Padding_2`.
+
 ## 3.36.0
 
 ### Added

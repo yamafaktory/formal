@@ -429,6 +429,16 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn owner(&self, function: Node<'t>) -> Option<Node<'t>> {
+        let known = &self.syntax.found.held_by;
+        if let Some(known) = known.borrow().get(&function.id()) {
+            return *known;
+        }
+        let found = self.owner_of(function);
+        known.borrow_mut().insert(function.id(), found);
+        found
+    }
+
+    fn owner_of(&self, function: Node<'t>) -> Option<Node<'t>> {
         let receiver = self
             .syntax
             .form(function)
@@ -483,6 +493,17 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn unread_impl(&self, owner: Option<&str>, name: &str) -> bool {
+        let known = &self.syntax.found.unread;
+        let asked = (owner.map(str::to_string), name.to_string());
+        if let Some(known) = known.borrow().get(&asked) {
+            return *known;
+        }
+        let found = self.is_unread(owner, name);
+        known.borrow_mut().insert(asked, found);
+        found
+    }
+
+    fn is_unread(&self, owner: Option<&str>, name: &str) -> bool {
         self.syntax.named("function", name).iter().any(|function| {
             let mut around = std::iter::successors(function.parent(), Node::parent);
             let written = around.find(|node| matches!(node.kind(), "impl_item" | "function_item"));

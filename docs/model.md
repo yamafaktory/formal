@@ -34,6 +34,26 @@ that let Lean follow a function that calls itself through a helper.
 Two modules on Lean's path help the models. `Formal.Unicode` holds the tables of letters, recorded from Rust. `Formal.Recursion` holds
 the tactic for a function that calls itself.
 
+## A large project
+
+`needed.rs` makes a large Rust project small before the engine reads it. It follows the names from the function. An item that no name
+reaches goes away. The body of a function more than six calls away becomes a call of `formal_left_out!`, a macro that does not exist.
+When the translation reaches one, the answer holds that name, and **formal** starts again with sixteen calls, then with the whole project.
+Two rules keep a model right:
+
+- An item never goes away when code can mean it without a word for it. An `impl` of a library type and an `impl` for each type `T` are
+  examples. So is a `drop`.
+- An `impl` can stand in a macro call, in a `const _` or in the body of a function. `needed.rs` keeps that item as soon as it keeps the type.
+- A macro of the project can write an `impl` too. Its call then counts with each type in the call and in the text of that macro.
+- A name that `needed.rs` cannot follow keeps the signature of each item of that name. Then the missing body shows in the answer.
+
+`shares.rs` gives each thread some of the items of the text. `Prepared::opened` remembers the last project, because a function that
+**formal** refuses comes again for its gap. `Together` holds the state of the translator, so that a copy of it costs nothing until it
+changes.
+
+An `impl` can name its type through an alias. `aliased.rs` writes the type itself in its place. When it cannot, the methods of that
+type become unknown.
+
 ## What an open model assumes
 
 An unknown part becomes an `opaque` function in Lean. Lean knows its type and nothing else. Each call gets a number

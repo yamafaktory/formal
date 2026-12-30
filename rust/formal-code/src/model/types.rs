@@ -13,6 +13,7 @@ use super::{
         typed,
     },
     shapes::Shape,
+    together::Together,
 };
 
 const ITSELF: &str = "⟪itself⟫";
@@ -98,9 +99,9 @@ impl Width {
 
 #[derive(Clone, Default)]
 pub(super) struct Types {
-    known: Vec<Option<Type>>,
-    numbers: Vec<bool>,
-    circles: Vec<(Rc<str>, Type)>,
+    known: Together<Vec<Option<Type>>>,
+    numbers: Together<Vec<bool>>,
+    circles: Together<Vec<(Rc<str>, Type)>>,
 }
 
 impl Types {

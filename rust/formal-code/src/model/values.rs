@@ -4,10 +4,12 @@ use tree_sitter::Node;
 
 use super::{
     lean::Table,
+    needed::LEFT_OUT,
     syntax::{
         Form,
         Syntax,
     },
+    together::Together,
     translate::{
         Outcome,
         Translator,
@@ -202,7 +204,8 @@ impl<'t> Translator<'_, 't> {
         if let Some(why) = self.hopeless.get(&place) {
             return Err(why.clone());
         }
-        let saved = self.clone();
+        let mut saved = self.clone();
+        saved.hopeless = Together::default();
         self.own_value(node).or_else(|why| {
             self.back_to(saved);
             let found = self.outside_value(node).ok().flatten().ok_or(why);
@@ -733,7 +736,8 @@ impl<'t> Translator<'_, 't> {
             (Err(why), Some((before, known))) => (why, before, known),
             (value, _) => return value,
         };
-        if self.reach.size() != known || !self.checked() {
+        let is_left_out = why.what.contains(LEFT_OUT);
+        if is_left_out || self.reach.size() != known || !self.checked() {
             return Err(why);
         }
         self.back_to(before);

@@ -110,28 +110,14 @@ impl<'t> Translator<'_, 't> {
         around.is_some_and(|form| form.setting("is") == Some("blanket"))
     }
 
-    fn owners(&self, node: Node<'t>, found: &mut Vec<(&'t str, Node<'t>)>) {
-        if let Some(form) = self.syntax.form(node)
-            && form.kind == "owner"
-            && form.setting("is") != Some("blanket")
-            && let (Some(held), Some(name)) = (form.part("trait"), form.part("name"))
-        {
-            let held = self.syntax.text(held);
-            found.push((held.rsplit("::").next().unwrap_or(held), name));
-        }
-        for child in Syntax::children(node) {
-            self.owners(child, found);
-        }
-    }
-
     fn types_of(&mut self, wanted: &str) -> Vec<(Node<'t>, Outcome<Type>)> {
-        let mut found = Vec::new();
-        self.owners(self.syntax.root, &mut found);
+        let owners = self.syntax.owners().iter();
+        let found: Vec<Node<'t>> = owners
+            .filter(|(held, _)| *held == wanted)
+            .map(|(_, name)| *name)
+            .collect();
         let mut types = Vec::new();
-        for (held, name) in found {
-            if held != wanted {
-                continue;
-            }
+        for name in found {
             let from = std::mem::replace(&mut self.from, self.syntax.module_of(name));
             let whole = match name.parent() {
                 Some(whole)

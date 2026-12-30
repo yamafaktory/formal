@@ -9,6 +9,7 @@ use std::{
 };
 
 mod aims;
+mod aliased;
 mod apart;
 mod asked;
 mod bits;
@@ -54,7 +55,9 @@ mod maps;
 mod memory;
 mod modules;
 mod moving;
+mod named;
 mod names;
+mod needed;
 mod numbers;
 mod order;
 mod outside;
@@ -78,6 +81,7 @@ mod results;
 mod shadowed;
 mod shapes;
 mod shared;
+mod shares;
 mod shown;
 mod sides;
 mod standard;
@@ -87,6 +91,7 @@ mod syntax;
 mod tasks;
 mod text;
 mod through;
+mod together;
 mod traits;
 mod translate;
 mod turned;
@@ -226,6 +231,7 @@ pub fn project_with(file: &Path, text: &str, features: &Features) -> Vec<Part> {
 
 const ROOM: usize = 400;
 const DEEPEST: usize = 4;
+const CALLS: [usize; 2] = [6, 16];
 const ABSENT: &str = "there is no function";
 
 fn placed(
@@ -468,12 +474,39 @@ pub fn any_model(parts: &[Part], name: &str, version: Option<&str>) -> Result<St
 }
 
 fn exact_or_open(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
+    within(parts, name, &|parts| from(parts, name, version))
+}
+
+/// What `work` gives on the parts that `name` needs, or on all of them when it reaches code that
+/// these leave out.
+fn within(
+    parts: &[Part],
+    name: &str,
+    work: &dyn Fn(&[Part]) -> Result<String, Refusal>,
+) -> Result<String, Refusal> {
+    for calls in CALLS {
+        let Some(needed) = needed::needed(parts, name, calls) else {
+            break;
+        };
+        let found = work(&needed);
+        let text = found
+            .as_ref()
+            .map_or_else(|why| &why.what, |written| written);
+        if !text.contains(needed::LEFT_OUT) {
+            return found;
+        }
+    }
+    work(parts)
+}
+
+fn from(parts: &[Part], name: &str, version: Option<&str>) -> Result<String, Refusal> {
     let mut prepared = Prepared::of(parts, version)?;
     prepared.read(name, false).or_else(|why| {
         if why.what.starts_with(ABSENT) {
             return Err(why);
         }
         prepared.open()?;
+        prepared.remember(version);
         prepared.read(name, true)
     })
 }
@@ -503,8 +536,16 @@ fn gap_here(
     why: &Refusal,
 ) -> Result<String, Refusal> {
     let parts = project(file, text);
-    let mut prepared = Prepared::of(&parts, version)?;
-    prepared.open()?;
+    within(&parts, name, &|parts| gap_of(parts, name, version, why))
+}
+
+fn gap_of(
+    parts: &[Part],
+    name: &str,
+    version: Option<&str>,
+    why: &Refusal,
+) -> Result<String, Refusal> {
+    let mut prepared = Prepared::opened(parts, version)?;
     let rest = Reach {
         open: true,
         cuts: true,

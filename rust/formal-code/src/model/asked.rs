@@ -146,6 +146,7 @@ impl<'t> Translator<'_, 't> {
                 self.types.unify(&answer, &unknown);
             }
         }
+        let passes = self.passes(node);
         self.answers.push(Call {
             node,
             name: plain(&whole),
@@ -158,7 +159,7 @@ impl<'t> Translator<'_, 't> {
             leaves: false,
             free: false,
             loose: None,
-            passes: self.passes(node),
+            passes,
         });
         let at = self.answers.len() - 1;
         let texts: Vec<String> = values

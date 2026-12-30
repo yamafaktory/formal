@@ -1,5 +1,7 @@
 //! The Lean functions that a model uses for what its language does, each written only when the model needs it.
 
+use std::collections::HashSet;
+
 const HELPERS: &str = include_str!("../../languages/helpers.lean");
 const MONOTONE: &str = include_str!("../../languages/monotone.lean");
 
@@ -63,12 +65,13 @@ pub(super) fn needed(body: &str) -> String {
             Some((name, block.trim_end()))
         })
         .collect();
+    let named: HashSet<&str> = words(body)
+        .filter_map(|word| word.strip_prefix("Lang."))
+        .filter_map(|word| word.split('.').next())
+        .collect();
     let mut wanted: Vec<bool> = blocks
         .iter()
-        .map(|(name, _)| {
-            let mut words = words(body).filter_map(|word| word.strip_prefix("Lang."));
-            words.any(|word| word.split('.').next() == Some(name))
-        })
+        .map(|(name, _)| named.contains(name))
         .collect();
     for at in (0..blocks.len()).rev() {
         if wanted[at] {

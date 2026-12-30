@@ -167,10 +167,10 @@ cargo test -p formal-cli --test run_code           # formal runs the command tha
 cargo test -p formal-cli --test tasks              # a machine of threads ends in each way that the code can
 ```
 
-CI runs all of them sandboxed, in the five parallel jobs of `lean-suite`: the six `formal-lean`
-suites, `spec_sessions`, `budget` with `run_code`, `model` and `tasks`, the guards, and the GitHub Action. Each job fails before its tests if Lean
+CI runs all of them sandboxed, in the six parallel jobs of `lean-suite`: the six `formal-lean`
+suites, `spec_sessions`, `budget` with `run_code`, `model` with `tasks`, the guards, and the GitHub Action. Each job fails before its tests if Lean
 or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
-requires, passes only when all five passed.
+requires, passes only when all six passed.
 
 `tests/guards.toml` lists each check that can refuse a proof: the screen, the audit, the second Lean, con-ron
 and the cache. Each entry holds an edit that turns one check off, and a test that must fail then.
