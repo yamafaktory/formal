@@ -137,6 +137,9 @@ and keep it up to date in the same pull request.
 | `docs/invariants.md` | induction, the tactics (`FormalGround.lean`), the learner (`FormalLearn*.lean`) or the memory of the tactics |
 | `docs/search.md` | the search (`FormalSearch.lean`), or the generators and the decisions it adds |
 
+The README stays short: what formal is, how to start, one example and the main results. The reference for users is in
+`docs/guide/`, one page for each topic. Put a new detail there, and not in the README.
+
 These rules hold for each Lean module that formal ships:
 
 - A module on Lean's path never holds an axiom. The audit trusts each imported module, so a proof could reach it.

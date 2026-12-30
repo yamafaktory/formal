@@ -75,6 +75,8 @@ go on. Add a property of `answer`, the value that the function returns.
 | `Mutex` of `std` and of Tokio, atomics, `mpsc` channels, `join`, `.await` on a task | `RwLock`, `Condvar`, `Barrier`, `try_lock`, `select!`, `join!`, `abort` |
 | up to 8 tasks, and a loop with a fixed count that starts them | a count that only a run tells, and `#[cfg]` in the function |
 | shared values in local variables | a lock in a field, or a shared value that a call receives |
+| a function in a file or in a `mod` | a function in an `impl` or in another function |
+| `thread::scope(\|s\| ..)` | `thread::scope(move \|s\| ..)`, and a wait of `std` in an async task |
 
 When a function does not fit, **formal** writes the open model that it wrote before, and the comment of the model says why.
 

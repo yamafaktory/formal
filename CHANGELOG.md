@@ -15,6 +15,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 ### Changed
 
 - `formal check` proves a machine with few states from the table of its states before it starts the learner. A machine that keeps many fields and changes them step by step no longer waits minutes for the learner to start.
+- The README is short now. The reference text moved to `docs/guide/`, with one page for each topic, and the website is shorter too.
 
 ## 3.35.4
 
