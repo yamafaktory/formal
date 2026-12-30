@@ -9,6 +9,7 @@ use super::{
     helpers::{
         compares,
         defined,
+        key_of,
     },
     lean::holds_refused,
     order::ORDER,
@@ -651,7 +652,11 @@ impl<'t> Translator<'_, 't> {
 
     fn compared(&mut self, node: Node<'t>, helper: &str, item: &[Type]) -> Outcome<()> {
         let held = if compares(helper) { item } else { &[] };
-        held.iter().try_for_each(|ty| self.equal(node, ty))
+        held.iter().try_for_each(|ty| self.equal(node, ty))?;
+        match key_of(helper) {
+            Some(at) => self.key(node, &item[at], true),
+            None => Ok(()),
+        }
     }
 
     fn copied_by(&self, node: Node<'t>, key: &str, values: &[Value]) -> Outcome<()> {
@@ -677,100 +682,123 @@ impl<'t> Translator<'_, 't> {
             .map(|at| Some(arguments[at.checked_sub(skipped)?]))
             .map(|node| node.filter(|node| self.is_closure(*node)))
             .collect();
-        for entry in entries {
-            let (call, gives, stops) = match entry.split_once(" -> ") {
-                Some((call, gives)) => (call, gives, false),
-                None => match entry.split_once(" <- ") {
-                    Some((call, gives)) => (call, gives, true),
-                    None => return Err(self.unknown(node)),
-                },
-            };
-            let open = call.ends_with(" ...");
-            let mut words = call.trim_end_matches(" ...").split(' ');
-            let helper = words.next().unwrap_or_default();
-            let item = std::array::from_fn(|_| self.types.open());
-            let words: Vec<&str> = words.collect();
-            if entry.contains("signed")
-                && let Some(own) = values.first()
-            {
-                self.same(node, &own.ty, &item[0])?;
-            }
-            let mut takes = Vec::new();
-            for word in &words {
-                takes.push(self.taken(word, &item).ok_or_else(|| self.unknown(node))?);
-            }
-            if takes.len() > values.len()
-                || (takes.len() < values.len() && !open)
-                || !takes
-                    .iter()
-                    .zip(values)
-                    .zip(&closures)
-                    .all(|((ty, value), closure)| match ty {
-                        Taken::Value(ty) => closure.is_none() && self.alike(ty, &value.ty),
-                        Taken::Closure(..) => closure.is_some() || self.is_test(key, ty, value),
-                    })
-            {
-                continue;
-            }
-            for (ty, value) in takes.iter().zip(values) {
-                if let Taken::Value(ty) = ty {
-                    self.same(node, &value.ty, ty)?;
+        let mut first = None;
+        for (at, entry) in entries.iter().enumerate() {
+            let before = (at + 1 < entries.len()).then(|| self.clone());
+            match (self.by_entry((node, key), entry, values, &closures), before) {
+                (Ok(Some(value)), _) => return Ok(value),
+                (Ok(None), _) => {}
+                (Err(why), Some(before)) => {
+                    self.back_to(before);
+                    first.get_or_insert(why);
                 }
+                (Err(why), None) => return Err(first.unwrap_or(why)),
             }
-            for value in values {
-                if let Type::Set(key, _) | Type::Map(key, ..) = self.types.head(&value.ty) {
-                    self.key(node, &key)?;
-                }
-            }
-            let values = self.tests_in(values, &takes, &closures);
-            let (values, stopping) = self.filled_in(node, key, &values, &takes, &closures)?;
-            self.compared(node, helper, &item)?;
-            let ty = self.word(gives, &item).ok_or_else(|| self.unknown(node))?;
-            let texts: Vec<String> = call
-                .split(' ')
-                .skip(1)
-                .zip(&values)
-                .map(|(word, value)| match word {
-                    "code" => format!("(Lang.code {})", value.text),
-                    _ if word.ends_with(">order") => {
-                        format!(
-                            "(fun o => ({ORDER}.isLess o)) (fun o => ({ORDER}.isGreater o)) {}",
-                            value.text
-                        )
-                    }
-                    _ => value.text.clone(),
-                })
-                .collect();
-            let limited = self.limited(node, helper, values.first())?;
-            let helper = limited.as_str();
-            let text = match helper {
-                "raised" => {
-                    self.texts.retain(|text| !texts.contains(text));
-                    return Ok(self.raised());
-                }
-                "same" => texts.join(" "),
-                "wrote" => WRITTEN.to_string(),
-                "empty" => "[]".to_string(),
-                _ if stopping && !defined(&format!("{helper}OrStop")) => {
-                    return Err(refusal(
-                        node,
-                        "formal cannot tell when this function in place would stop the program",
-                    ));
-                }
-                _ if stopping => format!("(Lang.{helper}OrStop {})", texts.join(" ")),
-                _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
-                _ => format!("(Lang.{helper} {})", texts.join(" ")),
-            };
-            return Ok(if stops || stopping {
-                self.bind(&text, ty)
-            } else {
-                Value { text, ty }
-            });
         }
-        Err(refusal(
-            node,
-            &format!("formal does not know `{key}` with these arguments"),
-        ))
+        Err(first.unwrap_or_else(|| {
+            refusal(
+                node,
+                &format!("formal does not know `{key}` with these arguments"),
+            )
+        }))
+    }
+
+    /// What one entry of the table gives, or nothing when it takes other values.
+    fn by_entry(
+        &mut self,
+        (node, key): (Node<'t>, &str),
+        entry: &str,
+        values: &[Value],
+        closures: &[Option<Node<'t>>],
+    ) -> Outcome<Option<Value>> {
+        let (call, gives, stops) = match entry.split_once(" -> ") {
+            Some((call, gives)) => (call, gives, false),
+            None => match entry.split_once(" <- ") {
+                Some((call, gives)) => (call, gives, true),
+                None => return Err(self.unknown(node)),
+            },
+        };
+        let open = call.ends_with(" ...");
+        let mut words = call.trim_end_matches(" ...").split(' ');
+        let helper = words.next().unwrap_or_default();
+        let item = std::array::from_fn(|_| self.types.open());
+        let words: Vec<&str> = words.collect();
+        if entry.contains("signed")
+            && let Some(own) = values.first()
+        {
+            self.same(node, &own.ty, &item[0])?;
+        }
+        let mut takes = Vec::new();
+        for word in &words {
+            takes.push(self.taken(word, &item).ok_or_else(|| self.unknown(node))?);
+        }
+        if takes.len() > values.len()
+            || (takes.len() < values.len() && !open)
+            || !takes
+                .iter()
+                .zip(values)
+                .zip(closures)
+                .all(|((ty, value), closure)| match ty {
+                    Taken::Value(ty) => closure.is_none() && self.alike(ty, &value.ty),
+                    Taken::Closure(..) => closure.is_some() || self.is_test(key, ty, value),
+                })
+        {
+            return Ok(None);
+        }
+        for (ty, value) in takes.iter().zip(values) {
+            if let Taken::Value(ty) = ty {
+                self.same(node, &value.ty, ty)?;
+            }
+        }
+        for value in values {
+            if let Type::Set(key, order) | Type::Map(key, _, order) = self.types.head(&value.ty) {
+                self.key(node, &key, order)?;
+            }
+        }
+        let values = self.tests_in(values, &takes, closures);
+        let (values, stopping) = self.filled_in(node, key, &values, &takes, closures)?;
+        self.compared(node, helper, &item)?;
+        let ty = self.word(gives, &item).ok_or_else(|| self.unknown(node))?;
+        let texts: Vec<String> = call
+            .split(' ')
+            .skip(1)
+            .zip(&values)
+            .map(|(word, value)| match word {
+                "code" => format!("(Lang.code {})", value.text),
+                _ if word.ends_with(">order") => {
+                    format!(
+                        "(fun o => ({ORDER}.isLess o)) (fun o => ({ORDER}.isGreater o)) {}",
+                        value.text
+                    )
+                }
+                _ => value.text.clone(),
+            })
+            .collect();
+        let limited = self.limited(node, helper, values.first())?;
+        let helper = limited.as_str();
+        let text = match helper {
+            "raised" => {
+                self.texts.retain(|text| !texts.contains(text));
+                return Ok(Some(self.raised()));
+            }
+            "same" => texts.join(" "),
+            "wrote" => WRITTEN.to_string(),
+            "empty" => "[]".to_string(),
+            _ if stopping && !defined(&format!("{helper}OrStop")) => {
+                return Err(refusal(
+                    node,
+                    "formal cannot tell when this function in place would stop the program",
+                ));
+            }
+            _ if stopping => format!("(Lang.{helper}OrStop {})", texts.join(" ")),
+            _ if helper.contains('.') => format!("({helper} {})", texts.join(" ")),
+            _ => format!("(Lang.{helper} {})", texts.join(" ")),
+        };
+        Ok(Some(if stops || stopping {
+            self.bind(&text, ty)
+        } else {
+            Value { text, ty }
+        }))
     }
 
     fn limited(&self, node: Node<'t>, helper: &str, own: Option<&Value>) -> Outcome<String> {

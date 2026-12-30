@@ -19,6 +19,15 @@ pub(super) fn compares(name: &str) -> bool {
     name == "List.contains" || line.is_some_and(compared)
 }
 
+/// Which type of its entry a helper puts in order: the one of the items, or the one of their keys.
+pub(super) fn key_of(name: &str) -> Option<usize> {
+    match name {
+        "sortedUp" | "highestUp" | "lowestUp" => Some(0),
+        "sortedUpBy" | "highestUpBy" | "lowestUpBy" => Some(1),
+        _ => None,
+    }
+}
+
 fn lemma_of(name: &str) -> String {
     format!("theorem Lang.{name}_monotone ")
 }

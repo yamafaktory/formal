@@ -2,6 +2,7 @@
 
 use std::{
     collections::{
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -407,8 +408,14 @@ fn renamed(text: &str, old: &str, new: &str) -> String {
     found + &text[at..]
 }
 
-fn shapes(body: &str, types: &[(String, Type)]) -> String {
+/// The order of a pair, which Lean does not choose by itself.
+pub(super) const PAIR: &str = "instance {α β : Type} [Ord α] [Ord β] : Ord (α × β) := lexOrd\n\n";
+
+fn shapes(body: &str, types: &[(String, Type)], keyed: &BTreeSet<String>) -> String {
     let mut text = String::new();
+    if keyed.contains(PAIR) {
+        text.push_str(PAIR);
+    }
     let mut seen = HashSet::new();
     for (_, ty) in types {
         let Type::Shape(shape) = ty else { continue };
@@ -454,6 +461,8 @@ fn shapes(body: &str, types: &[(String, Type)]) -> String {
         let nested = circles::is_nested(shape);
         text.push_str(if nested {
             "  deriving Repr, Inhabited\n\n"
+        } else if keyed.contains(&shape.name) {
+            "  deriving DecidableEq, Repr, Inhabited, Ord\n\n"
         } else {
             "  deriving DecidableEq, Repr, Inhabited\n\n"
         });
@@ -629,6 +638,8 @@ pub(super) struct Unknown<'a> {
     pub(super) holes: &'a [Hole],
     pub(super) keeps: bool,
     pub(super) sources: &'a HashMap<String, String>,
+    /// The types that need an order.
+    pub(super) keyed: &'a BTreeSet<String>,
 }
 
 impl Unknown<'_> {
@@ -811,7 +822,7 @@ pub(super) fn spec(
         body += &counted(entry, code, fits.is_some());
     }
     let body = declarations(unknown.types)
-        + &shapes(&body, types)
+        + &shapes(&body, types, unknown.keyed)
         + &functions(unknown.calls, unknown.sources)
         + &holes(unknown.holes)
         + &body;

@@ -1,12 +1,14 @@
 //! The types of a function that formal can model, and what it infers of them.
 
 use std::{
+    collections::BTreeSet,
     fmt::Write,
     rc::Rc,
 };
 
 use super::{
     lean::{
+        PAIR,
         escaped,
         typed,
     },
@@ -605,6 +607,32 @@ impl Type {
             Self::Int(_) | Self::Bool | Self::Char | Self::Text(Units::Characters) => true,
             Self::List(inner) => inner.ordered(),
             _ => false,
+        }
+    }
+
+    /// Whether Lean can derive an order of the values, with the types that need one in `found`. It is
+    /// the order of the language when `same` holds. Otherwise it only tells two values apart.
+    pub(super) fn derives_order(&self, same: bool, found: &mut BTreeSet<String>) -> bool {
+        match self {
+            Self::Option(inner) | Self::List(inner) | Self::Array(inner, _) => {
+                inner.derives_order(same, found)
+            }
+            Self::Tuple(parts) => {
+                found.insert(PAIR.to_string());
+                parts.len() > 1 && parts.iter().all(|part| part.derives_order(same, found))
+            }
+            Self::Shape(shape) => {
+                found.insert(shape.name.clone());
+                let derived = if same { shape.ordered } else { shape.equal };
+                let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+                derived
+                    && shape.hidden.is_empty()
+                    && shape.lends.is_empty()
+                    && !shape.is_circular()
+                    && shape.parameters.is_empty()
+                    && fields.all(|(_, ty)| ty.derives_order(same, found))
+            }
+            _ => self.ordered(),
         }
     }
 

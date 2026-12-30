@@ -351,6 +351,7 @@ impl<'s, 't> Translator<'s, 't> {
                 holes: &self.holes,
                 keeps: self.keeps,
                 sources: &self.reach.sources.borrow(),
+                keyed: &self.reach.keyed.borrow(),
             },
             &self.shapes,
             &self.read,

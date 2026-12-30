@@ -326,3 +326,11 @@ theorem Lang.sortedByOrStop_monotone {α γ : Type} [PartialOrder γ]
     monotone fun c => Lang.sortedByOrStop xs (f c) := by
   unfold Lang.sortedByOrStop
   formal_monotone
+
+open Formal.Recursion in
+@[partial_fixpoint_monotone]
+theorem Lang.sortedUpByOrStop_monotone {α κ γ : Type} [Ord κ] [PartialOrder γ]
+    (xs : List α) (f : γ → α → Option κ) (hf : monotone f) :
+    monotone fun c => Lang.sortedUpByOrStop xs (f c) := by
+  unfold Lang.sortedUpByOrStop
+  formal_monotone

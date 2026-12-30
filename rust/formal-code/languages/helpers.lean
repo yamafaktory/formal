@@ -740,6 +740,38 @@ def Lang.everyNth {α : Type} (xs : List α) (n : Int) : Option (List α) :=
 def Lang.sortedBy {α : Type} (xs : List α) (f : α → Int) : List α :=
   xs.mergeSort fun a b => decide (f a ≤ f b)
 
+def Lang.sortedUp {α : Type} [Ord α] (xs : List α) : List α :=
+  xs.mergeSort fun a b => (compare a b).isLE
+
+def Lang.sortedUpBy {α κ : Type} [Ord κ] (xs : List α) (f : α → κ) : List α :=
+  xs.mergeSort fun a b => (compare (f a) (f b)).isLE
+
+def Lang.sortedUpByOrStop {α κ : Type} [Ord κ] (xs : List α) (f : α → Option κ) :
+    Option (List α) :=
+  if xs.length < 2 then some xs
+  else (xs.mapM f).map fun keys =>
+    ((keys.zip xs).mergeSort fun a b => (compare a.1 b.1).isLE).map (·.2)
+
+def Lang.highestUp {α : Type} [Ord α] (xs : List α) : Option α :=
+  xs.foldl (fun held x => match held with
+    | some y => some (if (compare y x).isGT then y else x)
+    | none => some x) none
+
+def Lang.lowestUp {α : Type} [Ord α] (xs : List α) : Option α :=
+  xs.foldl (fun held x => match held with
+    | some y => some (if (compare y x).isGT then x else y)
+    | none => some x) none
+
+def Lang.highestUpBy {α κ : Type} [Ord κ] (xs : List α) (f : α → κ) : Option α :=
+  xs.foldl (fun held x => match held with
+    | some y => some (if (compare (f y) (f x)).isGT then y else x)
+    | none => some x) none
+
+def Lang.lowestUpBy {α κ : Type} [Ord κ] (xs : List α) (f : α → κ) : Option α :=
+  xs.foldl (fun held x => match held with
+    | some y => some (if (compare (f y) (f x)).isGT then x else y)
+    | none => some x) none
+
 def Lang.filledOr {α : Type} (x : Option α) (y : α) : Option α := some (x.getD y)
 
 def Lang.emptyFor {α : Type} (_ : Int) : List α := []

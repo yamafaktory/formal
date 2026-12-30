@@ -1,8 +1,11 @@
 //! Sets and maps, each held as a list in order without a repeated key.
 
+use std::collections::BTreeSet;
+
 use tree_sitter::Node;
 
 use super::{
+    lean::PAIR,
     syntax::Form,
     translate::{
         Outcome,
@@ -14,10 +17,11 @@ use super::{
 };
 
 impl<'t> Translator<'_, 't> {
-    pub(super) fn key(&self, node: Node<'t>, ty: &Type) -> Outcome<()> {
+    /// Whether the model can hold keys of the type `ty`. The code sees their order when `same` holds.
+    pub(super) fn key(&self, node: Node<'t>, ty: &Type, same: bool) -> Outcome<()> {
         let settled = self.types.settled(ty, self.integer);
         let outside = self.answered(ty).is_some();
-        if !outside && settled.is_none_or(|ty| ty.ordered()) {
+        if !outside && settled.is_none_or(|ty| ty.ordered() || self.derives_order(&ty, same)) {
             Ok(())
         } else {
             Err(refusal(
@@ -27,11 +31,28 @@ impl<'t> Translator<'_, 't> {
         }
     }
 
+    fn derives_order(&self, ty: &Type, same: bool) -> bool {
+        let own = if same {
+            [("Ord", "cmp"), ("PartialOrd", "partial_cmp")]
+        } else {
+            [("PartialEq", "eq"), ("Hash", "hash")]
+        };
+        let mut found = BTreeSet::new();
+        let derives = self.checked()
+            && ty.derives_order(same, &mut found)
+            && (found.iter().all(|name| name == PAIR)
+                || !own.iter().any(|(held, name)| self.redefines(held, name)));
+        if derives {
+            self.reach.keyed.borrow_mut().extend(found);
+        }
+        derives
+    }
+
     pub(super) fn keyed_type(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Type> {
         let item = form.part("item").ok_or_else(|| self.unknown(node))?;
         let item = Box::new(self.ty(item)?);
-        self.key(node, &item)?;
         let order = form.setting("order").is_some();
+        self.key(node, &item, order)?;
         Ok(match form.part("value") {
             Some(held) => Type::Map(item, Box::new(self.ty(held)?), order),
             None => Type::Set(item, order),
@@ -104,14 +125,14 @@ impl<'t> Translator<'_, 't> {
         wanted: &Type,
     ) -> Outcome<Value> {
         let made = match (self.types.head(&value.ty), self.types.head(wanted)) {
-            (Type::List(held), Type::Set(item, _)) => {
+            (Type::List(held), Type::Set(item, order)) => {
                 self.same(node, &held, &item)?;
-                self.key(node, &item)?;
+                self.key(node, &item, order)?;
                 "setOf"
             }
-            (Type::List(held), Type::Map(key, item, _)) => {
+            (Type::List(held), Type::Map(key, item, order)) => {
                 self.same(node, &held, &Type::Tuple(vec![(*key).clone(), *item]))?;
-                self.key(node, &key)?;
+                self.key(node, &key, order)?;
                 "mapOf"
             }
             _ => return Ok(value),

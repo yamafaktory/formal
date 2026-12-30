@@ -1538,7 +1538,7 @@ fn a_set_or_a_map_is_read_only_in_an_order_that_the_code_fixes() {
             order,
         ),
         (
-            "#[derive(PartialEq, Eq, PartialOrd, Ord)]\nstruct S { n: i64 }\nfn f(s: &BTreeSet<S>) -> usize { s.len() }",
+            "#[derive(PartialEq, Eq)]\nstruct S { n: i64 }\nimpl PartialOrd for S { fn partial_cmp(&self, o: &S) -> Option<std::cmp::Ordering> { Some(self.cmp(o)) } }\nimpl Ord for S { fn cmp(&self, o: &S) -> std::cmp::Ordering { o.n.cmp(&self.n) } }\nfn f(s: &BTreeSet<S>) -> usize { s.len() }",
             "order of the keys",
         ),
         (
@@ -7652,4 +7652,75 @@ fn a_write_to_what_a_callback_gets_moves_the_count_of_the_outside() {
     let write = model.find("\"k changes\"").expect("the write counts");
     let read = model.find("_answer_answer := ").expect("the read asks");
     assert!(write < read, "{model}");
+}
+
+const ORDERED: &str = "use std::collections::*; #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] struct J { a: u8, b: u8 } ";
+
+#[test]
+fn a_list_of_any_type_with_a_derived_order_can_be_sorted() {
+    for (code, wanted) in [
+        (
+            "fn f(mut v: Vec<J>) -> Vec<J> { v.sort(); v }",
+            "(Lang.sortedUp ",
+        ),
+        (
+            "fn f(mut v: Vec<(u8, u8)>) -> Vec<(u8, u8)> { v.sort_unstable(); v }",
+            "(Lang.sortedUp ",
+        ),
+        (
+            "fn f(mut v: Vec<String>) -> Vec<String> { v.sort(); v }",
+            "(Lang.sortedUp ",
+        ),
+        (
+            "fn f(mut v: Vec<J>) -> Vec<J> { v.sort_by_key(|j| (j.b, j.a)); v }",
+            "(Lang.sortedUpBy ",
+        ),
+        (
+            "fn f(v: Vec<J>) -> Option<J> { v.into_iter().max() }",
+            "(Lang.highestUp ",
+        ),
+        (
+            "fn f(v: Vec<J>) -> Option<J> { v.into_iter().min_by_key(|j| (j.b, j.a)) }",
+            "(Lang.lowestUpBy ",
+        ),
+        (
+            "fn f(mut v: Vec<u8>) -> Vec<u8> { v.sort(); v }",
+            "(Lang.sorted ",
+        ),
+    ] {
+        let model =
+            strict(&format!("{ORDERED}{code}")).unwrap_or_else(|why| panic!("{code}\n{why}"));
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+    }
+}
+
+#[test]
+fn an_own_type_can_be_a_key() {
+    for code in [
+        "fn f(v: Vec<J>, k: J) -> bool { let mut s = HashSet::new(); for x in v { s.insert(x); } s.contains(&k) }",
+        "fn f(v: Vec<J>) -> usize { let mut m = BTreeMap::new(); for x in v { *m.entry((x, 1u8)).or_insert(0u8) = 1; } m.len() }",
+    ] {
+        let model =
+            strict(&format!("{ORDERED}{code}")).unwrap_or_else(|why| panic!("{code}\n{why}"));
+        assert!(model.contains("structure J where\n  a : Int\n  b : Int\n  deriving DecidableEq, Repr, Inhabited, Ord"), "{model}");
+    }
+}
+
+#[test]
+fn only_a_type_that_needs_an_order_gets_one() {
+    let source = format!("{ORDERED}fn f(j: J) -> u8 {{ j.a }}");
+    let model = strict(&source).unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("Ord"), "{model}");
+}
+
+#[test]
+fn an_order_that_the_code_writes_itself_is_not_the_derived_one() {
+    let own = "#[derive(PartialEq, Eq, Clone)] struct S { n: u8 } impl PartialOrd for S { fn partial_cmp(&self, o: &S) -> Option<std::cmp::Ordering> { Some(self.cmp(o)) } } impl Ord for S { fn cmp(&self, o: &S) -> std::cmp::Ordering { o.n.cmp(&self.n) } } ";
+    for code in [
+        "fn f(mut v: Vec<S>) -> Vec<S> { v.sort(); v }",
+        "fn f(v: Vec<S>) -> Option<S> { v.into_iter().max() }",
+        "fn f(mut v: Vec<(S, u8)>) -> Vec<(S, u8)> { v.sort(); v }",
+    ] {
+        assert!(strict(&format!("{own}{code}")).is_err(), "{code}");
+    }
 }

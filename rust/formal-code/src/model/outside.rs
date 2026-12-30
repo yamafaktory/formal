@@ -85,7 +85,7 @@ const QUOTES: [&str; 4] = [
     "quote",
     "quote_spanned",
 ];
-pub(super) const MACROS: [(&[&str], &str); 9] = [
+pub(super) const MACROS: [(&[&str], &str); 8] = [
     (
         &[
             "concat",
@@ -109,9 +109,15 @@ pub(super) const MACROS: [(&[&str], &str); 9] = [
         "nothing",
     ),
     (&["json"], "value"),
-    (&["format_ident"], "identifier"),
     (
-        &["Token", "anyhow", "eyre", "ns_string", "option_env"],
+        &[
+            "Token",
+            "anyhow",
+            "eyre",
+            "format_ident",
+            "ns_string",
+            "option_env",
+        ],
         "unknown",
     ),
     (&QUOTES, "unknown"),
@@ -159,6 +165,8 @@ pub(super) struct Reach {
     pub(super) unnumbered: Rc<RefCell<HashSet<usize>>>,
     /// The outside types that later code gives to unknown answers, by the text that names each answer.
     pub(super) learnt: Rc<RefCell<HashMap<String, String>>>,
+    /// The types whose values a model puts in order, or holds as keys.
+    pub(super) keyed: Rc<RefCell<BTreeSet<String>>>,
     /// The numbers in the code whose type only code outside the file decides.
     pub(super) unsized_numbers: Rc<RefCell<HashSet<usize>>>,
     /// The calls such as `get_mut` on a value that no file here holds.
@@ -950,7 +958,6 @@ impl<'t> Translator<'_, 't> {
             "truth" => Some(Type::Bool),
             "number" => Some(Type::Int("u32")),
             "nothing" => Some(Type::Unit),
-            "identifier" => Some(self.foreign_type("proc_macro2::Ident")),
             "value" => Some(self.foreign_type("serde_json::Value")),
             _ => None,
         };
