@@ -132,8 +132,11 @@
 (boolean_literal "true") @true
 (boolean_literal "false") @false
 ((call_expression function: (identifier) @good.builtin arguments: (arguments . (_) @good.value .)) @good (#eq? @good.builtin "Ok"))
+((call_expression function: (generic_function function: (identifier) @good.builtin type_arguments: (type_arguments . (_) @good.type . (_) @good.type .)) @_seen arguments: (arguments . (_) @good.value .)) @good (#eq? @good.builtin "Ok"))
 ((call_expression function: (identifier) @bad.builtin arguments: (arguments . (_) @bad.value .)) @bad (#eq? @bad.builtin "Err"))
+((call_expression function: (generic_function function: (identifier) @bad.builtin type_arguments: (type_arguments . (_) @bad.type . (_) @bad.type .)) @_seen arguments: (arguments . (_) @bad.value .)) @bad (#eq? @bad.builtin "Err"))
 ((call_expression function: (identifier) @_name arguments: (arguments . (_) @some.value .)) @some (#eq? @_name "Some"))
+((call_expression function: (generic_function function: (identifier) @_name type_arguments: (type_arguments . (_) @some.type .)) @_seen arguments: (arguments . (_) @some.value .)) @some (#eq? @_name "Some"))
 ((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))
 ((call_expression function: (field_expression value: (identifier) @update.name field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push") (#set! operator "append"))
 ((call_expression function: (field_expression value: [(field_expression) (index_expression) (call_expression)] @update.place field: (_) @_name) arguments: (arguments . (_) @update.value .)) @update (#eq? @_name "push_str") (#set! operator "add"))

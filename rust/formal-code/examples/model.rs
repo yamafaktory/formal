@@ -25,8 +25,9 @@ fn main() {
         Ok(text) => print!("{text}"),
         Err(refusal) => {
             println!("refused: {refusal}");
-            if let Ok(text) = gap_in(file, &source, &words[2], version, &refusal) {
-                print!("{text}");
+            match gap_in(file, &source, &words[2], version, &refusal) {
+                Ok(text) => print!("{text}"),
+                Err(why) => println!("no spec: {why}"),
             }
         }
     }

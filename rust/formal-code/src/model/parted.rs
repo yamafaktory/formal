@@ -1,5 +1,7 @@
 //! Parts of a list that the code changes, written as slices of that list.
 
+use std::fmt::Write;
+
 use tree_sitter::Node;
 
 pub(super) fn is_name(text: &str) -> bool {
@@ -208,4 +210,61 @@ pub(super) fn over_places(node: Node<'_>, source: &str) -> Option<String> {
         "{{ {named}let {wide}: usize = {}; {before}{at}{between}(0..{count}){after}{{ let {name} = &mut {list}[{at} * {wide}..{end}];{inner} }}",
         text(*size),
     ))
+}
+
+/// A function or a changing closure `node` where a parameter that is a pattern gets a name. The body
+/// then starts with a `let` that takes it apart: `f((mut a, b): T)` becomes `f(given_0_: T)`.
+pub(super) fn named_patterns(node: Node<'_>, source: &str) -> Option<String> {
+    let text = |node: Node<'_>| &source[node.byte_range()];
+    let closure = node.kind() == "closure_expression";
+    let changing = |holder: Node<'_>| {
+        let mut cursor = holder.walk();
+        let mut children = holder.children(&mut cursor);
+        holder.kind() == "let_declaration"
+            && children.any(|child| child.kind() == "mutable_specifier")
+    };
+    let asked = if closure {
+        node.parent().is_some_and(changing)
+    } else {
+        node.kind() == "function_item"
+    };
+    let body = node.child_by_field_name("body").filter(|_| asked)?;
+    let list = node.child_by_field_name("parameters")?;
+    let mut cursor = list.walk();
+    let mut parts = source[node.start_byte()..list.start_byte()].to_string();
+    let (mut at, mut lets) = (list.start_byte(), String::new());
+    for (place, child) in list.named_children(&mut cursor).enumerate() {
+        let pattern = child.child_by_field_name("pattern").unwrap_or(child);
+        let split = matches!(
+            pattern.kind(),
+            "tuple_pattern" | "struct_pattern" | "tuple_struct_pattern" | "slice_pattern"
+        );
+        let words = text(pattern);
+        if !split || !closure && !words.contains("mut ") || words.contains('\n') {
+            continue;
+        }
+        let name = format!("given_{place}_");
+        let _ = write!(lets, "let {words} = {name}; ");
+        parts.push_str(&source[at..pattern.start_byte()]);
+        parts.push_str(&name);
+        at = pattern.end_byte();
+    }
+    if lets.is_empty() {
+        return None;
+    }
+    parts.push_str(&source[at..body.start_byte()]);
+    let whole = text(body);
+    let _ = match whole.strip_prefix('{').filter(|_| body.kind() == "block") {
+        Some(rest) => write!(parts, "{{ {lets}{rest}"),
+        None => write!(parts, "{{ {lets}{whole} }}"),
+    };
+    Some(parts)
+}
+
+/// `S { mut a, b }` as a pattern, written `S { a: mut a, b }`.
+pub(super) fn named_fields(node: Node<'_>, source: &str) -> Option<String> {
+    let text = &source[node.byte_range()];
+    let name = text.strip_prefix("mut ").map(str::trim)?;
+    let short = node.child_by_field_name("pattern").is_none();
+    (node.kind() == "field_pattern" && short).then(|| format!("{name}: mut {name}"))
 }

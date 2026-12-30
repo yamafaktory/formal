@@ -22,7 +22,17 @@ impl<'t> Translator<'_, 't> {
             .form(node)
             .is_some_and(|form| form.kind == "skip");
         let inner = if empty { unit() } else { self.value(node)? };
-        let (other, own) = (Box::new(self.types.open()), Box::new(inner.ty));
+        let mut types = Vec::new();
+        for ty in form.all("type").collect::<Vec<_>>() {
+            types.push(self.told(Some(ty))?);
+        }
+        let (own, other) = match (form.kind, types.as_slice()) {
+            ("good", [own, other]) | (_, [other, own]) => (own.clone(), other.clone()),
+            _ => (inner.ty.clone(), self.types.open()),
+        };
+        let inner = self.coerced(inner, &own);
+        self.same(node, &inner.ty, &own)?;
+        let (other, own) = (Box::new(other), Box::new(inner.ty));
         let (side, ty) = match form.kind {
             "good" => ("ok", Type::Result(own, other)),
             _ => ("error", Type::Result(other, own)),
@@ -31,6 +41,14 @@ impl<'t> Translator<'_, 't> {
             text: format!("(Lang.Result.{side} {})", inner.text),
             ty,
         })
+    }
+
+    /// The type that the code names in `node`, or an open one where it leaves the type out.
+    pub(super) fn told(&mut self, node: Option<Node<'t>>) -> Outcome<Type> {
+        match node.filter(|node| self.syntax.text(*node) != "_") {
+            Some(node) => self.ty(node),
+            None => Ok(self.types.open()),
+        }
     }
 
     pub(super) fn side(

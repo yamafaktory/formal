@@ -195,7 +195,9 @@ impl<'t> Translator<'_, 't> {
         self.from = from;
         let signature = signature?;
         let mut lent = self.lent_names(node);
-        if passed || self.hands_out(node) || self.open.contains(&lean) || node.has_error() {
+        let asked = self.reach.gap.is_some();
+        let linked = !asked && (passed || self.hands_out(node));
+        if linked || self.open.contains(&lean) || node.has_error() {
             return Err(why);
         }
         lent.push(COUNT);

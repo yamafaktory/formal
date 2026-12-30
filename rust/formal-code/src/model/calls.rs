@@ -678,7 +678,7 @@ impl<'t> Translator<'_, 't> {
         };
         let functions = match module {
             Some(functions) => functions,
-            None => self.owned(owner.as_deref(), name),
+            None => self.without_traits(node, name, self.owned(owner.as_deref(), name)),
         };
         let [function] = functions.as_slice() else {
             return Err(refusal(

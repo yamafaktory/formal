@@ -5,9 +5,16 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use super::{
+    borrows::{
+        any_in,
+        binds,
+    },
     lean::defined,
     lent::Done,
-    modules::Module,
+    modules::{
+        Module,
+        words_of,
+    },
     passed::is_function,
     shared::is_plain_type,
     syntax::{
@@ -327,7 +334,8 @@ impl<'t> Translator<'_, 't> {
             self.generics.push((name, ty));
         }
         self.generics.truncate(kept);
-        if root && let Some(body) = self.syntax.form(node).and_then(|form| form.part("body")) {
+        let read = root && self.reach.gap.is_none();
+        if read && let Some(body) = self.syntax.form(node).and_then(|form| form.part("body")) {
             self.no_clash(node, node, body, &generics)?;
         }
         Ok(generics)
@@ -579,24 +587,72 @@ impl<'t> Translator<'_, 't> {
         for (_, ty) in generics {
             ty.shape_names(&mut shapes);
         }
+        match self.clash(function, body, &traits, &shapes) {
+            Some(name) => Err(refusal(
+                node,
+                &format!("the type of this call has a function `{name}` of its own"),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// A method that `body` calls on a value whose type can be one of `shapes`, when that type has a
+    /// function of the name outside `traits`. The code means the one of the trait.
+    pub(super) fn clash(
+        &self,
+        function: Node<'t>,
+        body: Node<'t>,
+        traits: &[String],
+        shapes: &[String],
+    ) -> Option<&'t str> {
         let mut called = Vec::new();
         self.syntax.within(body, &mut |form| {
-            if form.part("receiver").is_some() {
+            if let Some(receiver) = form.part("receiver")
+                && !self.is_never_generic(function, receiver)
+            {
                 called.extend(form.part("name").map(|name| self.syntax.text(name)));
             }
         });
-        for name in called {
+        called.into_iter().find(|name| {
             let mut held = shapes
                 .iter()
                 .flat_map(|shape| self.owned(Some(shape), name));
-            if held.any(|own| !self.trait_of(own).is_some_and(|own| traits.contains(&own))) {
-                return Err(refusal(
-                    node,
-                    &format!("the type of this call has a function `{name}` of its own"),
-                ));
+            held.any(|own| !self.trait_of(own).is_some_and(|own| traits.contains(&own)))
+        })
+    }
+
+    /// Whether `receiver` is `self` of a plain type, or a parameter of `function` whose type names no
+    /// type parameter.
+    fn is_never_generic(&self, function: Node<'t>, receiver: Node<'t>) -> bool {
+        let Ok(declared) = self.declared(function) else {
+            return false;
+        };
+        let generic = |ty: &str| {
+            ty.contains("impl ")
+                || words_of(ty)
+                    .any(|word| word == "Self" || declared.iter().any(|(own, _)| *own == word))
+        };
+        match receiver.kind() {
+            "self" => self.owner(function).is_some_and(|owner| {
+                let name = words_of(self.syntax.text(owner)).next();
+                name.is_some_and(|name| !generic(name))
+            }),
+            "identifier" => {
+                let name = self.syntax.text(receiver);
+                let parameters = function.child_by_field_name("parameters");
+                let parameters = parameters.map_or_else(Vec::new, Syntax::children);
+                let own = parameters.into_iter().find(|parameter| {
+                    let pattern = parameter.child_by_field_name("pattern");
+                    pattern.is_some_and(|pattern| self.syntax.text(pattern) == name)
+                });
+                let ty = own.and_then(|own| own.child_by_field_name("type"));
+                let body = function.child_by_field_name("body");
+                let again = |held| binds(self.syntax, held, name);
+                ty.is_some_and(|ty| !generic(self.syntax.text(ty)))
+                    && body.is_some_and(|body| !any_in(body, &again))
             }
+            _ => false,
         }
-        Ok(())
     }
 
     pub(super) fn trait_of(&self, function: Node<'t>) -> Option<String> {

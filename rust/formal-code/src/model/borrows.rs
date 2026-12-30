@@ -8,7 +8,7 @@ use super::{
     translate::Translator,
 };
 
-fn any_in<'t>(node: Node<'t>, test: &dyn Fn(Node<'t>) -> bool) -> bool {
+pub(super) fn any_in<'t>(node: Node<'t>, test: &dyn Fn(Node<'t>) -> bool) -> bool {
     test(node) || {
         let mut cursor = node.walk();
         let mut below = node.children(&mut cursor);
@@ -28,7 +28,7 @@ fn on_the_way<'t>(node: Node<'t>, test: &dyn Fn(Node<'t>) -> bool) -> bool {
         }
 }
 
-fn binds<'t>(syntax: &Syntax<'t>, node: Node<'t>, name: &str) -> bool {
+pub(super) fn binds<'t>(syntax: &Syntax<'t>, node: Node<'t>, name: &str) -> bool {
     let part = node.child_by_field_name("pattern");
     let part = part.or_else(|| node.child_by_field_name("parameters"));
     part.is_some_and(|part| {

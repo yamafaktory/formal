@@ -387,6 +387,9 @@ impl<'t> Translator<'_, 't> {
             }
             "some" => {
                 let inner = self.value(part("value")?)?;
+                let own = self.told(form.part("type"))?;
+                let inner = self.coerced(inner, &own);
+                self.same(node, &inner.ty, &own)?;
                 Ok(Value {
                     text: format!("(some {})", inner.text),
                     ty: Type::Option(Box::new(inner.ty)),

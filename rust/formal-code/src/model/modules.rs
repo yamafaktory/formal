@@ -34,7 +34,7 @@ pub(super) fn body_of(function: Node<'_>) -> String {
     format!("{BODY}{}", function.start_byte())
 }
 
-fn split(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn words_of(text: &str) -> impl Iterator<Item = &str> {
     let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
     words.filter(|word| !word.is_empty())
 }
@@ -158,7 +158,7 @@ impl<'t> Syntax<'t> {
         self.uses(self.root, &mut uses);
         let imported: HashSet<&str> = uses
             .into_iter()
-            .flat_map(|held| split(self.text(held)))
+            .flat_map(|held| words_of(self.text(held)))
             .collect();
         let known = words.iter().filter(|word| {
             imported.contains(*word) || KINDS.iter().any(|kind| !self.named(kind, word).is_empty())
@@ -176,7 +176,7 @@ impl<'t> Syntax<'t> {
         if texts.is_empty() || texts.iter().any(|text| text.contains("::*")) {
             return known.map(ToString::to_string).collect();
         }
-        let held: HashSet<&str> = texts.into_iter().flat_map(split).collect();
+        let held: HashSet<&str> = texts.into_iter().flat_map(words_of).collect();
         let known = known.filter(|word| held.contains(*word));
         known.map(ToString::to_string).collect()
     }
@@ -196,7 +196,7 @@ impl<'t> Syntax<'t> {
             &text[..block.start_byte() - start],
             &text[block.end_byte() - start..],
         ];
-        let around: HashSet<&str> = around.into_iter().flat_map(split).collect();
+        let around: HashSet<&str> = around.into_iter().flat_map(words_of).collect();
         let names: Vec<String> = match (form.kind, form.part("name"), form.part("path")) {
             ("uses", _, Some(path)) => {
                 let mut names = Vec::new();

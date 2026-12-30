@@ -2281,7 +2281,6 @@ fn a_parameter_that_is_a_pattern_is_taken_apart_first() {
         "{written}"
     );
     for source in [
-        "fn f((mut a, b): (u8, u8)) -> u8 { a /= 2; a }",
         "fn f((a, b): &mut (u8, u8)) -> u8 { *a = 3; *b }",
         "fn f(&mut (ref mut a, b): &mut (u8, u8)) -> u8 { *a = 3; b }",
     ] {
@@ -4129,7 +4128,8 @@ fn a_function_that_formal_refuses_becomes_one_gap_when_its_types_can_be_read() {
     assert!(!written.contains("/-- code: "), "{written}");
     let held =
         "fn f(s: &mut u8, n: u8) -> other::Guard { if n > 3 { return f(s, n - 1); } hidden(s) }";
-    assert!(gap(held).is_err());
+    let written = gap(held).expect("a spec");
+    assert!(written.contains("\nopaque f.any "), "{written}");
 }
 
 #[test]
@@ -8392,4 +8392,76 @@ fn an_import_in_an_inner_block_names_what_it_names_there() {
         refused.to_string().contains("in an inner block"),
         "{refused}"
     );
+}
+
+#[test]
+fn a_parameter_can_be_a_pattern_that_changes() {
+    let own = "struct P { x: u8, y: u8 }\ntype C = (u8, u8);\n";
+    for function in [
+        "fn f((mut x, y): C) -> u8 { x /= 2; x + y }",
+        "fn f(P { mut x, y }: P) -> u8 { x /= 2; x + y }",
+        "fn f(p: P) -> u8 { let P { mut x, y } = p; x /= 2; x + y }",
+        "fn f(n: u8) -> u8 { let mut t = 0; let mut h = |(a, b): C| { t += a / 4 + b; }; h((n, 3)); h((n, 9)); t }",
+    ] {
+        if let Err(why) = strict(&format!("{own}{function}")) {
+            panic!("{function}\n{why}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_can_name_its_types() {
+    for (function, held) in [
+        (
+            "fn f(n: u8) -> Result<u8, u8> { let r = Ok::<u8, u8>(n); r }",
+            "Lang.Result.ok n",
+        ),
+        (
+            "fn f(n: u8) -> u8 { let r = Err::<u8, _>(n); match r { Ok(a) => a, Err(b) => b / 2 } }",
+            "Lang.Result.error n",
+        ),
+        (
+            "fn f(n: u8) -> bool { let r = Some::<u8>(n); r.is_some() }",
+            "some n",
+        ),
+    ] {
+        let model = strict(function).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+    }
+}
+
+#[test]
+fn a_type_with_an_own_function_of_the_same_name_does_not_stand_in() {
+    let own = "struct A(u8);\nimpl A { fn mix(&self, k: u8) -> u8 { self.0 / 9 + k } }\nstruct B(u8);\ntrait M { fn mix(&self, k: u8) -> u8; }\nimpl M for A { fn mix(&self, k: u8) -> u8 { self.0 / 2 + k } }\nimpl M for B { fn mix(&self, k: u8) -> u8 { self.0 / 3 + k } }\n";
+    for (function, held) in [
+        ("fn f<T: M>(t: T) -> u8 { t.mix(1) }", "T = B"),
+        (
+            "impl A { fn f<T: M>(&self, t: T) -> u8 { self.mix(1) } }",
+            "T = A",
+        ),
+        ("fn f<T: M>(a: &A, t: T) -> u8 { a.mix(1) }", "T = A"),
+    ] {
+        let model = in_crate(&[("k", &format!("{own}{function}"))], "f");
+        let model = model.unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+        assert!(!model.contains("with the code at"), "{function}\n{model}");
+    }
+}
+
+#[test]
+fn a_call_means_the_function_of_a_trait_where_rust_takes_that_one() {
+    let own = "struct A(u8);\nimpl A { fn mix(&self, k: u8) -> u8 { self.0 / 9 + k } fn by(&mut self) -> u8 { 1 } }\ntrait M { fn mix(&self, k: u8) -> u8; fn by(&self) -> u8 { 2 } fn go(&self) -> u8 { self.mix(3) } }\nimpl M for A { fn mix(&self, k: u8) -> u8 { self.0 / 2 + k } }\n";
+    let of = |function: &str| in_crate(&[("k", &format!("{own}{function}"))], "f");
+    let model = of("fn f(a: A) -> u8 { a.mix(1) }").expect("a model");
+    assert!(model.contains("Int.tdiv self.x0 9"), "{model}");
+    for function in [
+        "fn f(a: A) -> u8 { a.go() }",
+        "fn f(mut a: A) -> u8 { a.by() }",
+    ] {
+        let refused = of(function).expect_err(function);
+        assert!(
+            refused.to_string().contains("one plain function"),
+            "{refused}"
+        );
+    }
 }

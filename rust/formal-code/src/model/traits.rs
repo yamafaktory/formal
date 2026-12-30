@@ -17,6 +17,11 @@ use super::{
     },
 };
 
+fn in_a_trait(node: Node<'_>) -> bool {
+    let mut around = std::iter::successors(Some(node), Node::parent);
+    around.any(|above| above.kind() == "trait_item")
+}
+
 impl<'t> Translator<'_, 't> {
     pub(super) fn default_of(&self, function: Node<'t>) -> Option<&'t str> {
         let mut above = function.parent();
@@ -157,6 +162,17 @@ impl<'t> Translator<'_, 't> {
             let around = self.owner(node).map(|owner| self.syntax.text(owner));
             types.retain(|(at, _)| Some(self.syntax.text(*at)) != around);
         }
+        if let Some(body) = node.child_by_field_name("body") {
+            let traits = [held.rsplit("::").next().unwrap_or(held).to_string()];
+            let clashes = |ty: &Type| {
+                let mut shapes = Vec::new();
+                ty.shape_names(&mut shapes);
+                self.clash(node, body, &traits, &shapes).is_some()
+            };
+            if self.reach.open || types.iter().any(|(_, ty)| !clashes(ty)) {
+                types.retain(|(_, ty)| !clashes(ty));
+            }
+        }
         let Some((at, ty)) = types.first() else {
             if let Some(ty) = self.stands_outside(held) {
                 return Ok(ty);
@@ -169,6 +185,45 @@ impl<'t> Translator<'_, 't> {
         let text = self.syntax.text(*at);
         self.chosen.push(format!("{name} = {text}"));
         Ok(ty.clone())
+    }
+
+    /// The one of `functions` that no trait gives, when the call at `node` can mean only that one. The
+    /// language takes it first when each of them receives the value in the same way. A default
+    /// function of a trait counts too, because the type can have it.
+    pub(super) fn without_traits(
+        &self,
+        node: Node<'t>,
+        name: &str,
+        mut functions: Vec<Node<'t>>,
+    ) -> Vec<Node<'t>> {
+        let taken = |function: &Node<'t>| {
+            let list = function.child_by_field_name("parameters");
+            let first = list.and_then(|list| list.named_child(0));
+            first.map(|first| self.syntax.text(first))
+        };
+        let of_trait = |held: &Node<'t>| held.parent().is_some_and(|body| in_a_trait(body));
+        if let [only] = functions.as_slice()
+            && taken(only).is_some_and(|taken| taken.starts_with('&') && taken.contains("mut "))
+        {
+            let only = *only;
+            let every = self.syntax.named("function", name).into_iter();
+            functions.extend(every.filter(|held| {
+                of_trait(held) && taken(held).is_some_and(|held| Some(held) != taken(&only))
+            }));
+        }
+        if functions.len() < 2 || in_a_trait(node) {
+            return functions;
+        }
+        let mut own = functions
+            .iter()
+            .filter(|held| self.trait_of(**held).is_none() && !of_trait(held));
+        let same = functions
+            .windows(2)
+            .all(|two| taken(&two[0]) == taken(&two[1]));
+        match (own.next(), own.next()) {
+            (Some(only), None) if same => vec![*only],
+            _ => functions,
+        }
     }
 
     pub(super) fn of_trait(

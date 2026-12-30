@@ -36,6 +36,8 @@ use super::{
     parted::{
         each_lent,
         ended_range,
+        named_fields,
+        named_patterns,
         over_places,
         split_in_two,
     },
@@ -951,6 +953,8 @@ fn expanded(
         .or_else(|| with_a_name(node, source))
         .or_else(|| split_in_two(node, source))
         .or_else(|| each_lent(node, source))
+        .or_else(|| named_patterns(node, source))
+        .or_else(|| named_fields(node, source))
         .or_else(|| chosen_function(node, source))
         .or_else(|| ended_range(node, above, source))
         .or_else(|| named_list(node, source))
