@@ -524,6 +524,7 @@ impl<'t> Translator<'_, 't> {
             .iter()
             .any(|argument| self.is_closure(*argument) && self.callable(*argument).is_none());
         let text = self.syntax.text(node);
+        let plain = whole.clone();
         if closures || text.contains("::<") || !self.generics.is_empty() {
             whole = self.here(node, &whole);
         }
@@ -572,7 +573,7 @@ impl<'t> Translator<'_, 't> {
             }
             values.push(value);
         }
-        let mut is_guard = false;
+        let lone = changing.is_none() && back.is_none();
         let answer = match (changing, back) {
             (Some(_), Some((_, why))) => return Err(why),
             (None, Some((closure, why))) => {
@@ -582,13 +583,10 @@ impl<'t> Translator<'_, 't> {
             (Some(why), None) => {
                 self.asked_lending(node, whole, &values, called.gives, &places, &why)?
             }
-            (None, None) => {
-                let answer = self.asked(node, whole.clone(), &values, called.gives, stops)?;
-                is_guard = self.records_lock(node, &whole, &values, &answer);
-                answer
-            }
+            (None, None) => self.asked(node, whole, &values, called.gives, stops)?,
         };
-        if !is_guard {
+        let taken = if lone { values.as_slice() } else { &[] };
+        if !self.records_lock(node, &plain, taken, &answer) {
             self.owns(node, &answer.ty);
         }
         if self.syntax.is_awaited(node) {

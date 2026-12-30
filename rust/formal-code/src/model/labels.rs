@@ -136,7 +136,7 @@ impl<'t> Translator<'_, 't> {
         let switched = std::mem::take(&mut self.frame.switched);
         let kept = self.frame.scope.len();
         let value = self.statements(node, given)?;
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         match (&slot, &value) {
             (_, Some(value)) if value.ty == Type::Never => {}
             (Some(slot), value) => {

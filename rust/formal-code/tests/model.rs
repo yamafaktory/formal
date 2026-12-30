@@ -8030,19 +8030,195 @@ fn the_state_says_nothing_of_a_lock_that_unknown_code_can_still_change() {
         "g.push(2);",
         "std::mem::swap(&mut *g, &mut vec![1]);",
         "let r = &mut *g; other::set(r);",
-        "other::set(&mut g);",
+        "other::set(&mut *g);",
     ] {
         assert_eq!(last(body), "Outside'.leaves_", "{body}");
     }
     for body in [
-        "let mut w = other::wrap(&mut g); w.go();",
+        "let mut w = other::wrap(&mut *g); w.go();",
         "let mut w = g.iter_mut(); other::step(&mut w);",
-        "other::keep(a, &mut g); a.go();",
+        "other::keep(a, &mut *g); a.go();",
     ] {
         assert_eq!(last(body), "Outside'.loses_", "{body}");
     }
-    for body in ["eat(g);", "let mut h = g; h.push(2);", "other::go!(g);"] {
+    for body in [
+        "eat(g);",
+        "let mut h = g; h.push(2);",
+        "other::go!(g);",
+        "other::set(&mut g);",
+        "other::keep(a, &mut g); a.go();",
+    ] {
         assert_eq!(last(body), "held none", "{body}");
+    }
+}
+
+/// The model of `f`, whose locks `a` and `b` hold a number and `v` a list.
+fn locked(body: &str) -> String {
+    let source = format!(
+        "use std::sync::{{Mutex, MutexGuard}}; fn swaps<'a>(g: &mut MutexGuard<'a, u8>, h: MutexGuard<'a, u8>) {{ *g = h; }} fn adds(v: &mut Vec<u8>) {{ v.push(1); }} fn f(a: &Mutex<u8>, b: &Mutex<u8>, v: &Mutex<Vec<u8>>, c: &std::cell::RefCell<u8>, p: &parking_lot::Mutex<Option<u8>>) {{ {body} }}"
+    );
+    open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"))
+}
+
+/// The part of `model` that formal writes for the asked function.
+fn asked_part(model: &str) -> &str {
+    let at = model.find("\ndef f (").unwrap_or_else(|| panic!("{model}"));
+    &model[at..]
+}
+
+#[test]
+fn a_guard_that_another_guard_can_replace_says_nothing_of_its_lock() {
+    for body in [
+        "let mut x = a.lock().unwrap(); let mut y = b.lock().unwrap(); std::mem::swap(&mut x, &mut y);",
+        "let mut x = a.lock().unwrap(); let y = b.lock().unwrap(); swaps(&mut x, y); *x = 5;",
+        "let mut x = a.lock().unwrap(); let r = &mut x; *r = b.lock().unwrap(); **r = 5;",
+        "let mut x = p.lock().unwrap(); x = 5;",
+        "let mut x = a.lock(); x = b.lock();",
+    ] {
+        let model = locked(body);
+        assert!(
+            !asked_part(&model).contains("(some held)"),
+            "{body}\n{model}"
+        );
+    }
+    let model = locked("let mut g = v.lock().unwrap(); adds(&mut g);");
+    assert!(asked_part(&model).contains("Outside'.leaves_"), "{model}");
+}
+
+#[test]
+fn a_function_of_the_code_named_drop_can_write_a_guard() {
+    let source = "use std::sync::{Mutex, MutexGuard}; fn drop(mut g: MutexGuard<'_, u8>) { *g = 9; } fn f(a: &Mutex<u8>) { let mut x = a.lock().unwrap(); *x = 3; drop(x); }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("(some held)"), "{model}");
+}
+
+#[test]
+fn a_lock_that_formal_cannot_follow_has_an_entry_of_its_own() {
+    for body in [
+        "c.replace(5); *a.lock().unwrap() = 1;",
+        "let mut g = c.try_borrow_mut().unwrap(); *g = 4; *a.lock().unwrap() = 1;",
+        "if let Ok(mut g) = b.try_lock() { *g = 5; } *a.lock().unwrap() = 1;",
+        "*Mutex::lock(b).unwrap() = 1; *a.lock().unwrap() = 1;",
+    ] {
+        let model = locked(body);
+        assert!(
+            asked_part(&model).contains("(Outside'.missed outside')"),
+            "{body}\n{model}"
+        );
+    }
+    let model = locked("c.replace(5);");
+    assert!(!model.contains("Left'"), "{model}");
+    let model = locked("let mut g = a.lock().unwrap_or_else(|e| e.into_inner()); *g = 2;");
+    assert!(
+        asked_part(&model).contains(".getD Left'.unknown"),
+        "{model}"
+    );
+}
+
+#[test]
+fn a_lock_in_generic_code_or_on_several_lines_has_an_entry() {
+    let first = "use std::sync::Mutex; struct W<T> { m: Mutex<T> } impl<T> W<T> { fn set(&self, t: T) { *self.m.lock().unwrap() = t; } } fn f(x: &W<u8>, b: &Mutex<u8>) { x.set(4); *b.lock().unwrap() = 1; }";
+    let second = "use std::sync::Mutex; fn f<T: Clone>(m: &Mutex<Vec<u8>>, t: T) { let mut g = m.lock().unwrap(); g.push(1); }";
+    let third = "use std::sync::Mutex; use std::collections::BTreeMap; struct Q { s: Mutex<\n  BTreeMap<u8, u8>,\n> }\nfn f(q: &Q) { q.s.lock().unwrap().insert(1, 2); }";
+    let fourth = "use std::sync::Mutex; fn f(a: &Mutex<&'static str>, b: &Mutex<u8>) { *a.lock().unwrap() = \"x\"; *b.lock().unwrap() = 1; }";
+    for (source, count) in [(first, 2), (second, 1), (third, 1), (fourth, 2)] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let entries = ["(Outside'.took outside'", "(Outside'.missed outside')"];
+        let entries: usize = entries
+            .iter()
+            .map(|entry| model.matches(entry).count())
+            .sum();
+        assert_eq!(entries, count, "{model}");
+    }
+}
+
+#[test]
+fn a_write_of_a_callback_through_a_guard_reaches_the_state() {
+    let model = locked("let mut g = v.lock().unwrap(); other::each(|x: u8| g.push(x));");
+    let part = asked_part(&model);
+    let (gets, leaves) = (part.find(" gets\""), part.find("(Outside'.leaves_"));
+    assert!(gets.is_some() && gets < leaves, "{model}");
+    let model = locked(
+        "let mut g = v.lock().unwrap(); let mut w = other::wrap(|x: u8| g.push(x)); w.go();",
+    );
+    assert!(asked_part(&model).contains("(Outside'.loses_"), "{model}");
+}
+
+#[test]
+fn the_right_side_of_an_update_through_a_lock_runs_in_the_order_of_rust() {
+    let source = |body: &str| {
+        let source = format!(
+            "use std::sync::Mutex; fn f(a: &Mutex<String>, b: &Mutex<String>, n: &Mutex<usize>, v: &[u8]) {{ {body} }}"
+        );
+        open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"))
+    };
+    let model = source("*a.lock().unwrap() += b.lock().unwrap().as_str();");
+    let first = asked_part(&model)
+        .lines()
+        .find(|line| line.contains("_lock outside' "));
+    assert!(first.is_none_or(|line| line.ends_with(" a)")), "{model}");
+    let model = source("*n.lock().unwrap() += v.len();");
+    assert!(model.contains("(Outside'.leaves_"), "{model}");
+}
+
+#[test]
+fn two_blocks_that_declare_one_name_give_it_two() {
+    let model = locked("v.lock().unwrap().push(1); v.lock().unwrap().push(2);");
+    assert_eq!(
+        model.matches("let mut formal_guard :").count(),
+        1,
+        "{model}"
+    );
+    assert_eq!(model.matches("let mut formal_guard'").count(), 1, "{model}");
+    let model =
+        locked("{ let mut g = a.lock().unwrap(); *g = 1; } let (mut g, h) = (1u8, 2u8); g = h;");
+    let part = asked_part(&model);
+    assert_eq!(part.matches("(Outside'.leaves_").count(), 1, "{model}");
+}
+
+#[test]
+fn a_type_of_the_code_named_like_an_error_of_the_library_is_its_own() {
+    for name in ["Utf8Error", "FromUtf8Error", "ParseIntError"] {
+        let source = format!(
+            "enum {name} {{ Short, Bad(usize) }} fn f(n: usize) -> Result<usize, {name}> {{ if n == 0 {{ Err({name}::Short) }} else {{ Ok(n) }} }}"
+        );
+        let text = model("a.rs", &source, "f", None).unwrap_or_else(|why| panic!("{why}"));
+        assert!(text.contains(&format!("inductive {name}")), "{text}");
+    }
+}
+
+#[test]
+fn a_loop_over_a_closure_that_leaves_or_owns_its_values_is_not_rewritten() {
+    for source in [
+        "fn f(v: &[Option<u8>]) -> Option<u32> { let mut n = 0u32; for r in v.iter().map(|x| Some(vec![(*x)?])) { if r.is_none() { n = 7; } } Some(n) }",
+        "macro_rules! z { ($x:expr) => { if $x == 0 { return 9 } } } fn f(v: &[u8]) -> u8 { let mut n = 0; for r in v.iter().map(|x| { z!(*x); 10 / *x }) { n = r; } n }",
+        "fn f(v: &[i64], k0: i64) -> i64 { let mut k = k0; let mut t = 0; for y in v.iter().map(move |x| *x / k) { k = 7; t = y; } t + k }",
+        "struct S { n: u8 } impl S { fn keys(&self) -> [u8; 2] { [1, self.n] } } fn f(s: &S) -> u8 { let mut t = 0; for y in s.keys().map(|k| 10 / k) { t = y; break; } t }",
+        "type K = [u8; 2]; struct S { n: u8 } impl S { fn keys(&self) -> K { [1, self.n] } } fn f(s: &S) -> u8 { let mut t = 0; for y in s.keys().map(|k| 10 / k) { t = y; break; } t }",
+        "struct L { v: Vec<u8> } impl L { fn iter(&self) -> L { L { v: self.v.clone() } } fn map(self, g: impl Fn(u8) -> u8) -> Vec<u8> { self.v.into_iter().map(g).collect() } } fn f(s: &L) -> u8 { let mut t = 0; for y in s.iter().map(|k| 10 / k) { t = y; break; } t }",
+    ] {
+        let text = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(!text.contains("formal_item"), "{text}");
+    }
+    let source = "struct S { v: Vec<u8> } impl S { fn map(n: u8) -> u8 { n } fn iter(&self) -> std::slice::Iter<'_, u8> { self.v.iter() } } fn f(s: &S) -> u8 { let mut t = 0; for y in s.v.iter().map(|k| 10 / k) { t = y; } t }";
+    let text = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(text.contains("formal_item"), "{text}");
+}
+
+#[test]
+fn a_large_model_closes_no_type_that_code_can_compare_or_run() {
+    let source = large("fn f(b: &Big, c: &Big) -> bool { b.p7 == c.p7 }");
+    let text = model("a.rs", &source, "f", None).unwrap_or_else(|why| panic!("{why}"));
+    assert!(!text.contains("id : Nat"), "{text}");
+    let source = large(
+        "#[derive(PartialEq)] struct Un; #[derive(PartialEq)] enum One { Only } #[derive(PartialEq)] struct Two { o: One, t: bool } struct W { u: Un, o: One, t: Two } fn f(b: &Big, c: &W, d: &W) -> bool { other::go(b.p7.clone()); c.u == d.u && c.o == d.o && c.t == d.t }",
+    );
+    let text = open(&source, "f").unwrap_or_else(|why| panic!("{why}"));
+    for name in ["Un", "One", "Two"] {
+        assert!(
+            !text.contains(&format!("structure {name} where\n  id")),
+            "{text}"
+        );
     }
 }
 
@@ -8111,7 +8287,9 @@ fn a_large_model_keeps_an_enum_whose_case_the_code_reads() {
 #[test]
 fn a_large_model_leaves_out_what_nothing_reads() {
     let read = |body: &str| {
-        let source = large(&format!("fn f(b: &mut Big, c: P3) -> bool {{ {body} }}"));
+        let source = large(&format!(
+            "fn f(b: &mut Big, c: P3) -> bool {{ other::go(); {body} }}"
+        ));
         open(&source, "f").unwrap_or_else(|why| panic!("{why}"))
     };
     let closed =

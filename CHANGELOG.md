@@ -7,7 +7,7 @@ What each version of **formal** changes for the people who use it. Versions befo
 ### Added
 
 - `formal model` follows the value behind a `Mutex`, a `RwLock` or a `RefCell` while Rust code holds it. Before, each use of that value was unknown. The locks of `std`, `parking_lot` and Tokio count, and a lock inside a `LazyLock`.
-- A model says what the code leaves in each lock that it takes to write: `outside'.left` holds the value before and after. So a spec can state a rule about shared data, such as "the command removes the entry from the index too".
+- A model says what the code leaves in each lock that it takes to write: `outside'.left` holds the value before and after. So a spec can state a rule about shared data, such as "the command removes the entry from the index too". An entry `unknown` stands for code that may take a lock and that the model does not follow.
 - `formal model` reads a lock that the code takes for one statement, as `m.lock().unwrap().push(1)` or `*m.lock().unwrap() += 1`.
 - `formal model` knows `str::from_utf8`, `String::from_utf8`, `drop`, and `range` of a `BTreeMap` or a `BTreeSet`.
 - `formal model` follows a loop over `.map(f)` when `f` can stop the program.
@@ -19,7 +19,8 @@ What each version of **formal** changes for the people who use it. Versions befo
 ### Fixed
 
 - `formal model` expands a macro that several files define in the same way.
-- `formal model` wrote a spec that Lean refuses when the value of a constant changes a variable inside its block.
+- `formal model` wrote a spec that Lean refuses when the value of a constant changes a variable inside its block, or when two blocks in a row declare a `mut` variable of one name.
+- `formal model` reads a type of the project named `ParseIntError` as that type, and not as the one of the library.
 
 ## 3.36.1
 

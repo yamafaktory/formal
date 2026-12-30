@@ -60,7 +60,7 @@ impl<'t> Translator<'_, 't> {
         } else {
             self.inside(body, false)?
         };
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         self.close(value.as_ref(), false);
         self.frame.switched = switched;
         self.frame.depth -= 1;
@@ -162,7 +162,7 @@ impl<'t> Translator<'_, 't> {
             self.bring(node, name, &item)?;
         }
         let value = self.inside(body, false)?;
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         self.close(value.as_ref(), false);
         self.frame.switched = switched;
         self.frame.depth -= 1;

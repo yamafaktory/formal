@@ -144,9 +144,6 @@ impl<'t> Translator<'_, 't> {
             callback.answer,
         );
         let count = lent.len() + first + 1;
-        for (at, root) in roots.iter().enumerate() {
-            self.store(root, &projection(&answer.text, at + first, count));
-        }
         let got = if first == 0 {
             "()".to_string()
         } else {
@@ -157,6 +154,9 @@ impl<'t> Translator<'_, 't> {
             projection(&answer.text, count - 1, count),
             got
         ));
+        for (at, root) in roots.iter().enumerate() {
+            self.store(root, &projection(&answer.text, at + first, count));
+        }
         self.frame.depth -= 1;
         self.line("else".to_string());
         self.frame.depth += 1;
@@ -164,6 +164,9 @@ impl<'t> Translator<'_, 't> {
         self.frame.depth -= 2;
         let at = self.answers.len();
         let answer = self.asked(node, whole, &values, gives, true)?;
+        if loose.is_some() {
+            self.loses(&lent);
+        }
         self.answers[at].loose = loose;
         Ok(answer)
     }

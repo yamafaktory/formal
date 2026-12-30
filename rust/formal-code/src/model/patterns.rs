@@ -105,7 +105,7 @@ impl<'t> Translator<'_, 't> {
             _ => format!("({})", parts.join(", ")),
         };
         self.line(format!("pure {}", whole(&parts)));
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         self.frame.depth -= 1;
         self.line("else".to_string());
         parts.fill("default".to_string());
@@ -155,7 +155,7 @@ impl<'t> Translator<'_, 't> {
             Some(then) => self.inside(then, wanted)?,
             None => None,
         };
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         Ok(value)
     }
 
@@ -204,7 +204,7 @@ impl<'t> Translator<'_, 't> {
         }
         let value = self.arms(node, subject.as_ref(), &ways, last.first().copied(), wanted)?;
         self.frame.switched = before;
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         Ok(value)
     }
 

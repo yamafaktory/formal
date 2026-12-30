@@ -75,6 +75,27 @@ fn inside(ty: &Type, found: &mut Vec<String>) {
     });
 }
 
+/// Whether `ty` has so few values that three of them always hold two equal ones. An `id` would tell
+/// them all apart.
+fn is_few(ty: &Type, known: &mut HashMap<String, bool>) -> bool {
+    match ty {
+        Type::Unit | Type::Bool => true,
+        Type::Option(inner) => is_few(inner, known),
+        Type::Tuple(parts) => parts.iter().all(|ty| is_few(ty, known)),
+        Type::Shape(shape) => {
+            if let Some(few) = known.get(&shape.name) {
+                return *few;
+            }
+            known.insert(shape.name.clone(), false);
+            let mut fields = shape.variants.iter().flat_map(|variant| &variant.fields);
+            let few = fields.all(|(_, ty)| is_few(ty, known));
+            known.insert(shape.name.clone(), few);
+            few
+        }
+        _ => false,
+    }
+}
+
 impl Closed {
     /// The types in `types` whose content no line of `definitions` reads or makes.
     pub(super) fn new(
@@ -110,6 +131,8 @@ impl Closed {
                 }
             }
         }
+        let mut few = HashMap::new();
+        let mut has_few = |ty: &Type| is_few(ty, &mut few);
         let reads = |shape: &Shape| {
             let own = typed(&shape.name);
             let mut variants = shape.variants.iter();
@@ -130,7 +153,8 @@ impl Closed {
                     && !shown.contains(&shape.name)
                     && !made.contains(&shape.name)
                     && !keyed.contains(&shape.name)
-                    && !reads(shape) =>
+                    && !reads(shape)
+                    && !has_few(ty) =>
             {
                 Some(shape.name.clone())
             }

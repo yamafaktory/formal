@@ -624,6 +624,10 @@ impl<'s, 't> Translator<'s, 't> {
         {
             return Err(self.unknown(node));
         }
+        let faults = ["unread", "Utf8Error", "FromUtf8Error"];
+        if form.setting("is").is_some_and(|is| faults.contains(&is)) && self.is_own_name(own) {
+            return self.known(node, own);
+        }
         if !matches!(form.kind, "name" | "case" | "applied")
             && form.setting("is").is_none_or(|is| is != "named")
             && self.declares(first)
@@ -679,6 +683,18 @@ impl<'s, 't> Translator<'s, 't> {
             }
             _ => return Err(self.unknown(node)),
         })
+    }
+
+    /// Whether the plain name `name` stands for a type of the code or of another library.
+    fn is_own_name(&self, name: &str) -> bool {
+        let whole = self.whole_path(name);
+        let library = ["std::", "core::", "alloc::"];
+        let kinds = ["record", "choice", "alias"];
+        !name.contains("::")
+            && (whole != name && !library.iter().any(|from| whole.starts_with(from))
+                || kinds
+                    .iter()
+                    .any(|kind| !self.syntax.named(kind, name).is_empty()))
     }
 
     pub(super) fn line(&mut self, text: String) {

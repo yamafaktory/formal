@@ -69,11 +69,15 @@ that stands for all the calls before it and for what they got. So two calls of t
   say that a thread can wait for a lock forever.
 - When the code takes a lock to write, `outside'` is a structure, and `outside'.left` has one entry for each time. The entry names the
   lock and gives the value `before` and the value `after`. So a property can say what the function leaves in a lock. `after` is `none` when
-  the code moves the guard, when no name holds it, or when unknown code can keep a reference to what it holds. Two locks with one identity are one lock.
+  the code moves the guard, when another guard can replace it, when no name holds it, or when unknown code can keep a reference to what it
+  holds. The entry `unknown` stands for code here that may take a lock and that the model does not follow: a part of the code that is a gap,
+  a poisoned lock, or a call such as `RefCell::replace`. Two locks with one identity are one lock. `formal-cli/tests/locks.rs` compares
+  `left` with what the code leaves in real locks.
 - `drop(x)` does nothing to a guard, nor to a value that no code of its own ends.
 - `BTreeMap::range` stops when the range ends before it starts, as its documentation says. Rust does not stop on a map that never held an
   entry, and the model does.
-- In a model with many types, a type whose content nothing reads holds only an `id` (`unread.rs`). Two values with one `id` are the same.
+- In a model with many types, a type whose content nothing reads holds only an `id` (`unread.rs`). Two values with one `id` are the same. A type with few values,
+  such as an enum without data, keeps its cases, and a model without gaps keeps every type.
 - A value of an outside type is only an identity. Two equal ones can hold different things at different times.
 - Code in `unsafe` keeps the rules of Rust. The model reads `get_unchecked` as an index with a check, so it stops where the index is out of
   range.

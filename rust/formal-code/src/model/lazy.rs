@@ -370,7 +370,7 @@ impl<'t> Translator<'_, 't> {
             None => answer,
         };
         let answer = if wanted { self.fixed(&answer) } else { answer };
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         self.passed(node, name, item, answer)
     }
 

@@ -140,7 +140,7 @@ jobs:
           - suite: budget
             run: cargo +stable test --locked -p formal-cli --test budget --test run_code -- --test-threads=1
           - suite: models
-            run: cargo +stable test --locked -p formal-cli --test model --test tasks -- --test-threads=1
+            run: cargo +stable test --locked -p formal-cli --test model --test tasks --test locks -- --test-threads=1
           - suite: guards
             run: RUSTUP_TOOLCHAIN=stable python3 ../scripts/check-guards.py
           - suite: action

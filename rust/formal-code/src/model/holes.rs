@@ -21,6 +21,7 @@ use super::{
         defined,
     },
     lent::Done,
+    locks::AFTER_OWN,
     outside::{
         COUNT,
         STATE,
@@ -84,7 +85,7 @@ impl Hole {
             [only] => only.clone(),
             parts => format!("({})", parts.join(", ")),
         };
-        let after = format!("Lang.afterCall n \"{name}\" {given_here}");
+        let after = format!("{AFTER_OWN} n \"{name}\" {given_here}");
         let kept = self.gives.iter().zip(&answers);
         let kept: Vec<String> = kept
             .map(|(ty, name)| fitted(ty, name, 9).unwrap_or_else(|| name.clone()))

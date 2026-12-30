@@ -165,10 +165,11 @@ cargo test -p formal-service --test spec_sessions  # every proof of the spec hol
 cargo test -p formal-cli --test budget             # formal check prints what was recorded
 cargo test -p formal-cli --test run_code           # formal runs the command that answers for the code
 cargo test -p formal-cli --test tasks              # a machine of threads ends in each way that the code can
+cargo test -p formal-cli --test locks              # a model says what the code leaves in its locks
 ```
 
 CI runs all of them sandboxed, in the six parallel jobs of `lean-suite`: the six `formal-lean`
-suites, `spec_sessions`, `budget` with `run_code`, `model` with `tasks`, the guards, and the GitHub Action. Each job fails before its tests if Lean
+suites, `spec_sessions`, `budget` with `run_code`, `model` with `tasks` and `locks`, the guards, and the GitHub Action. Each job fails before its tests if Lean
 or the REPL is missing, so none of them can pass by skipping. The `lean` job, which the ruleset
 requires, passes only when all six passed.
 

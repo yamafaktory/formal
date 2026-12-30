@@ -199,7 +199,7 @@ impl<'t> Translator<'_, 't> {
             }
             let kept = self.frame.scope.len();
             let value = self.body_answer(body)?;
-            self.frame.scope.truncate(kept);
+            self.end_scope(kept);
             let value = value.filter(|value| value.ty != Type::Never);
             let value = value.ok_or_else(|| self.unknown(step))?;
             return Ok(self.fixed(&value));

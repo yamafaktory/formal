@@ -499,6 +499,7 @@ impl<'t> Translator<'_, 't> {
         self.reach.stands_for(&whole, self.syntax.text(node));
         let at = self.answers.len();
         let found = self.asked_with(node, whole, &reads, gives, writes.len())?;
+        self.misses_lock();
         self.answers[at].leaves = leaving;
         self.answers[at].loose = loose;
         let changed: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();

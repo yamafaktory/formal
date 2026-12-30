@@ -30,7 +30,7 @@ impl<'s, 't> Translator<'s, 't> {
     fn block(&mut self, node: Node<'t>, wanted: bool) -> Outcome<Option<Value>> {
         let kept = self.frame.scope.len();
         let value = self.inside(node, wanted)?;
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         Ok(value)
     }
 
@@ -336,6 +336,7 @@ impl<'s, 't> Translator<'s, 't> {
             "let"
         };
         let hides = self.frame.covered.contains(&escaped(name));
+        let hides = hides || self.hides_variable(&escaped(name));
         let text = if hides || self.frame.scope.iter().any(|held| held.name == name) {
             self.fresh += 1;
             let plain = escaped(if name == "v" { "v_" } else { name });
@@ -355,6 +356,17 @@ impl<'s, 't> Translator<'s, 't> {
             text,
             fixed,
         });
+    }
+
+    /// Whether a block that ended before this line left a variable `text` that can change. Lean allows
+    /// no second one of that name.
+    fn hides_variable(&self, text: &str) -> bool {
+        let start = format!("let mut {text} ");
+        let mut least = self.frame.depth;
+        self.frame.lines.iter().rev().any(|(depth, line)| {
+            least = least.min(*depth);
+            *depth == least && line.starts_with(&start)
+        })
     }
 
     pub(super) fn loosen(&mut self, name: &str) {
@@ -553,7 +565,7 @@ impl<'s, 't> Translator<'s, 't> {
             self.last(first, false)?;
         }
         let value = self.choose(node, condition, then, &others, wanted)?;
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         Ok(value)
     }
 
@@ -791,7 +803,7 @@ impl<'s, 't> Translator<'s, 't> {
             self.bring(node, name, &Value { text: held, ty })?;
         }
         let value = self.inside(body, false)?;
-        self.frame.scope.truncate(kept);
+        self.end_scope(kept);
         self.close(value.as_ref(), false);
         self.frame.switched = switched;
         self.frame.depth -= 1;

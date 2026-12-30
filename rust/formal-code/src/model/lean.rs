@@ -761,18 +761,12 @@ pub(super) fn spec(
     numbers: &[i128],
     texts: &[String],
 ) -> Option<String> {
-    let mut closed = Closed::new((tables, definitions), types, unknown.keyed);
-    let Some(closed) = &mut closed else {
+    let is_open = !unknown.calls.is_empty() || !unknown.holes.is_empty();
+    let closed = is_open.then(|| Closed::new((tables, definitions), types, unknown.keyed));
+    let Some(closed) = &mut closed.flatten() else {
         let parts = (tables, definitions);
-        return written(
-            namespace,
-            code,
-            parts,
-            unknown,
-            types,
-            None,
-            (numbers, texts),
-        );
+        let rest = (numbers, texts);
+        return written(namespace, code, parts, unknown, types, None, rest);
     };
     let definitions = closed.definitions(definitions);
     let unknown = Unknown {

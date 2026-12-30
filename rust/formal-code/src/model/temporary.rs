@@ -4,14 +4,16 @@
 
 use tree_sitter::Node;
 
-use super::syntax::Syntax;
+use super::{
+    locks::UNWRAPS,
+    syntax::Syntax,
+};
 
 /// The name of the guard, which no code uses.
 const GUARD: &str = "formal_guard";
 const VALUE: &str = "formal_value";
 
 const TAKES: [&str; 3] = ["borrow_mut", "lock", "write"];
-const UNWRAPS: [&str; 3] = ["expect", "unwrap", "unwrap_or_else"];
 
 /// The methods of the library that give a reference to change what they are called on.
 const LENDS: [&str; 10] = [
@@ -128,7 +130,12 @@ fn guard<'t, 's>(node: Node<'t>, source: &'s str) -> Option<(Node<'t>, Vec<&'s s
     }
 }
 
-/// Whether nothing in `node` runs code.
+/// The methods of the library that only read a value.
+const READS: [&str; 8] = [
+    "abs", "as_bytes", "as_str", "is_empty", "is_some", "len", "max", "min",
+];
+
+/// Whether nothing in `node` runs code that can take a lock or change a value.
 fn is_plain(node: Node<'_>, source: &str) -> bool {
     let runs = match node.kind() {
         "macro_invocation" | "await_expression" | "try_expression" | "index_expression" => true,
@@ -136,7 +143,10 @@ fn is_plain(node: Node<'_>, source: &str) -> bool {
             let name = node.child_by_field_name("function");
             let name = name.map_or("", |name| &source[name.byte_range()]);
             let last = name.rsplit("::").next().unwrap_or(name);
-            !last.starts_with(char::is_uppercase)
+            let reads = method(node, source).is_some_and(|(_, name)| {
+                READS.contains(&name) && !source.contains(&format!("fn {name}"))
+            });
+            !reads && !last.starts_with(char::is_uppercase)
         }
         _ => false,
     };
@@ -170,7 +180,11 @@ pub(super) fn named_guard(node: Node<'_>, source: &str) -> Option<String> {
             let [before, guard, after] = around(left, guard, source);
             let operator = &source[left.end_byte()..right.start_byte()];
             let right_text = &source[right.byte_range()];
-            Some(if is_plain(right, source) {
+            let plain = is_plain(right, source);
+            if !plain && node.kind() == "compound_assignment_expr" {
+                return None;
+            }
+            Some(if plain {
                 format!(
                     "{{ let mut {GUARD} = {guard}; {before}{GUARD}{after}{operator}{right_text}; }}"
                 )

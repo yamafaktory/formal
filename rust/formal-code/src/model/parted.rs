@@ -174,8 +174,48 @@ const LAZY: [&str; 16] = [
     "zip",
 ];
 
+/// The text of each function `name` of the code, from its parameters to its body.
+fn heads_of<'s>(source: &'s str, name: &str) -> impl Iterator<Item = &'s str> {
+    let start = format!("fn {name}");
+    let starts: Vec<usize> = source.match_indices(&start).map(|(at, _)| at).collect();
+    starts.into_iter().filter_map(move |at| {
+        let head = &source[at + start.len()..];
+        let head = &head[..head.find('{').unwrap_or(head.len())];
+        head.starts_with(['(', '<']).then_some(head)
+    })
+}
+
+fn takes_itself(head: &str) -> bool {
+    let part = |letter: char| !letter.is_alphanumeric() && letter != '_';
+    head.split(part).any(|word| word == "self")
+}
+
+/// Whether a function gives an array. Its `map` runs the closure on every item at once.
+fn gives_array(head: &str, source: &str) -> bool {
+    let Some((_, given)) = head.rsplit_once("->") else {
+        return false;
+    };
+    let given = given.trim_start();
+    let part = |letter: char| !letter.is_alphanumeric() && letter != '_';
+    let name = given.split(part).next().unwrap_or_default();
+    let alias = format!("type {name}");
+    let mut aliases = source.match_indices(&alias).map(|(at, _)| &source[at..]);
+    given.starts_with('[')
+        || !name.is_empty()
+            && aliases.any(|text| {
+                let text = text.split(';').next().unwrap_or_default();
+                text.split_once('=')
+                    .is_some_and(|(_, held)| held.trim_start().starts_with('['))
+            })
+}
+
 fn leaves(node: Node<'_>) -> bool {
-    let kinds = ["return_expression", "try_expression", "await_expression"];
+    let kinds = [
+        "await_expression",
+        "macro_invocation",
+        "return_expression",
+        "try_expression",
+    ];
     let mut cursor = node.walk();
     kinds.contains(&node.kind()) || node.named_children(&mut cursor).any(leaves)
 }
@@ -192,11 +232,15 @@ pub(super) fn over_mapped(node: Node<'_>, source: &str) -> Option<String> {
     let (items, "map", given) = method(value, source)? else {
         return None;
     };
-    let is_lazy = method(items, source).is_some_and(|(_, name, _)| LAZY.contains(&name));
+    let is_lazy = method(items, source).is_some_and(|(_, name, _)| {
+        LAZY.contains(&name)
+            && !heads_of(source, name).any(|head| gives_array(head, source))
+            && !heads_of(source, "map").any(takes_itself)
+    });
     let [closure] = given.as_slice() else {
         return None;
     };
-    if !is_lazy || closure.kind() != "closure_expression" {
+    if !is_lazy || closure.kind() != "closure_expression" || text(*closure).starts_with("move") {
         return None;
     }
     let (taken, made) = (
