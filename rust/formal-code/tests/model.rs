@@ -419,6 +419,52 @@ fn an_impl_for_another_name_of_a_type_is_one_for_the_type() {
 }
 
 #[test]
+fn a_drop_runs_under_each_name_of_its_type() {
+    let names = [
+        "mod z { use super::K as Q; IMPL Q BODY }",
+        "mod z { pub use crate::K as Q; } mod y { use crate::z::Q as R; IMPL R BODY }",
+        "type Id<X> = X; IMPL Id<K> BODY",
+        "type Id<X, Y> = X; IMPL Id<K, u8> BODY",
+        "IMPL (K) BODY",
+        "fn g() { use crate::K as Q; IMPL Q BODY }",
+        "fn g() { type Q = K; IMPL Q BODY }",
+        "type A = K; type B = A; type C = B; type D = C; type E = D; type G = E; type H = G; type I = H; type J = I; IMPL J BODY",
+    ];
+    for name in names {
+        let held = name
+            .replace("IMPL", "impl Drop for")
+            .replace("BODY", "{ fn drop(&mut self) { panic!() } }");
+        let source = format!(
+            "struct K {{ n: u32 }} fn f(n: u32) -> u32 {{ let k = K {{ n }}; k.n }} {held}"
+        );
+        assert!(model("a.rs", &source, "f", None).is_err(), "{name}");
+        let text = open(&source, "f").unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert!(text.contains("gap: K::drop"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_macro_that_writes_a_drop_counts_in_a_large_project() {
+    let mk = "macro_rules! mk { ($t:ident) => { impl Drop for $t { fn drop(&mut self) { panic!() } } } } macro_rules! all { ($($i:tt)*) => { $($i)* } }";
+    let calls = [
+        "const _: () = { mk!(K); };",
+        "pub fn setup() { mk!(K); }",
+        "all! { mk!(K); pub fn other() {} }",
+        "all!( impl Drop for K { fn drop(&mut self) { panic!() } } );",
+        "macro_rules! two { ($(struct $t:ident;)*) => { $(pub struct $t;)* impl Drop for K { fn drop(&mut self) { panic!() } } } } two! { struct Other; }",
+        "type Q = K; const _: () = { impl Drop for Q { fn drop(&mut self) { panic!() } } };",
+        "type Q = K; all! { impl Drop for Q { fn drop(&mut self) { panic!() } } }",
+    ];
+    for call in calls {
+        let large = format!("\nconst LARGE: &str = \"{}\";", "a".repeat(200_000));
+        let source = format!(
+            "struct K {{ n: u32 }} fn f(n: u32) -> u32 {{ let k = K {{ n }}; k.n }} {mk} {call}{large}"
+        );
+        assert!(model("a.rs", &source, "f", None).is_err(), "{call}");
+    }
+}
+
+#[test]
 fn a_type_with_a_new_name_keeps_the_old_one_where_a_use_gives_it() {
     let types = "mod a { pub struct Q(pub u8); pub struct P(pub u8); impl P { pub fn v(&self) -> u8 { 1 } } }\nmod b { pub struct Q(pub u8); pub struct P(pub u8); impl P { pub fn v(&self) -> u8 { 2 } } }\nfn q(x: &a::Q, y: &b::Q) -> u8 { x.0 & y.0 }\nfn f(x: &a::Q, y: &b::Q, p: &b::P) -> u8 { q(x, y) & c::d::w(p) }";
     for held in [

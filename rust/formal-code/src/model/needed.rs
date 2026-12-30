@@ -98,6 +98,12 @@ const IMPLIED: [&str; 58] = [
 /// The types that every module can use without a `use`.
 const PRELUDE: [&str; 5] = ["Box", "Option", "Result", "String", "Vec"];
 
+/// The types that code can have without a word for them.
+const PRIMITIVE: [&str; 17] = [
+    "bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str", "u8", "u16",
+    "u32", "u64", "u128", "usize",
+];
+
 const DECLARES: [&str; 7] = ["const", "enum", "fn", "static", "struct", "trait", "type"];
 
 /// A name that code uses.
@@ -110,6 +116,16 @@ enum Word<'s> {
     Path(&'s str, &'s str),
     /// A name that a pattern of the same item binds.
     Local(&'s str),
+}
+
+impl<'s> Unit<'s> {
+    /// Counts with each of `types` too, together with its body.
+    fn counts_with(&mut self, types: impl IntoIterator<Item = &'s str>) {
+        self.names.extend(types);
+        self.names.extend(self.owner.take());
+        self.head.extend(std::mem::take(&mut self.inner));
+        self.body = None;
+    }
 }
 
 impl<'s> Word<'s> {
@@ -143,6 +159,15 @@ struct Unit<'s> {
     at: usize,
 }
 
+/// The call of a macro in the place of an item, or in a body or a value.
+struct Call<'s> {
+    at: usize,
+    /// The macros in its text, with `impl` when the text holds that word.
+    macros: Vec<&'s str>,
+    /// The pieces of its text, without the comments and the strings.
+    code: Vec<&'s str>,
+}
+
 #[derive(Default)]
 struct Found<'s> {
     units: Vec<Unit<'s>>,
@@ -158,8 +183,8 @@ struct Found<'s> {
     aliases: Vec<(&'s str, Vec<&'s str>)>,
     /// The units that hold an `impl` inside a macro, a body or a value, with the type that it is for.
     buried: Vec<(usize, &'s str)>,
-    /// The units that call a macro, with its name and the types in the call.
-    calls: Vec<(usize, &'s str, Vec<&'s str>)>,
+    /// The units that call a macro.
+    calls: Vec<Call<'s>>,
     /// The macros of the project, with their text.
     macros: Vec<(&'s str, &'s str)>,
 }
@@ -207,13 +232,15 @@ fn implemented<'s>(pieces: &[&'s str]) -> Vec<&'s str> {
     for at in (0..tokens.len()).filter(|at| tokens[*at] == "impl") {
         let mut before = tokens[..at].iter().rev();
         let before = before.find(|word| !["unsafe", "default"].contains(word));
-        if before.is_some_and(|before| [",", "(", "<", "&", ":", "=", ">", "+"].contains(before)) {
-            continue;
-        }
         let head = tokens[at + 1..]
             .iter()
             .take_while(|word| !["{", "where"].contains(word));
         let head: Vec<&str> = head.copied().collect();
+        let is_for = |pair: &[&str]| pair[0] == "for" && pair[1] != "<";
+        let is_inside = [",", "(", "<", "&", ":", "=", ">", "+"];
+        if before.is_some_and(|before| is_inside.contains(before)) && !head.windows(2).any(is_for) {
+            continue;
+        }
         let mut depth = 0;
         let mut ty = Vec::new();
         for (at, word) in head.iter().enumerate() {
@@ -360,6 +387,12 @@ impl<'s> Reader<'s> {
                     self.uses(list, path.or(before));
                 }
             }
+            "use_as_clause" => {
+                let path = self.named(node, "path").and_then(|path| words(path).last());
+                let alias = self.named(node, "alias").zip(path);
+                let alias = alias.map(|(alias, path)| (alias, vec![path]));
+                self.found.aliases.extend(alias);
+            }
             "use_list" => {
                 for child in children(node) {
                     self.uses(child, before);
@@ -454,7 +487,6 @@ impl<'s> Reader<'s> {
                 let is_inside = self.is_declared_around(node, owner);
                 (!is_inside).then_some(owner).into_iter().collect()
             }
-            "token_tree" => implemented(&self.code(node)),
             _ => {
                 let inner = children(node).into_iter();
                 inner.flat_map(|child| self.buried(child)).collect()
@@ -464,15 +496,29 @@ impl<'s> Reader<'s> {
 
     /// Notes what the call of a macro in the place of an item declares.
     fn called(&mut self, item: Node<'_>, at: usize) {
-        let text = self.text(item);
-        let buried = implemented(&self.code(item)).into_iter();
-        let buried = buried.map(|ty| (at, ty));
-        self.found.buried.extend(buried);
-        let own = declared(text).into_iter().filter(|name| is_type_name(name));
+        let own = declared(self.text(item)).into_iter();
+        let own = own.filter(|name| is_type_name(name));
         self.found.types.extend(own);
-        let name = text.split('!').next().and_then(|name| words(name).last());
-        let types: Vec<&str> = words(text).filter(|name| is_type_name(name)).collect();
-        self.found.calls.extend(name.map(|name| (at, name, types)));
+        self.calls(item, at);
+    }
+
+    /// Notes the calls of macros in `node`.
+    fn calls(&mut self, node: Node<'_>, at: usize) {
+        if !self.text(node).contains('!') {
+            return;
+        }
+        if node.kind() != "macro_invocation" {
+            for child in children(node) {
+                self.calls(child, at);
+            }
+            return;
+        }
+        let code = self.code(node);
+        let tokens: Vec<&str> = code.iter().flat_map(|piece| tokens(piece)).collect();
+        let pairs = tokens.windows(2);
+        let macros = pairs.filter(|pair| pair[0] == "impl" || pair[1] == "!");
+        let macros = macros.map(|pair| pair[0]).collect();
+        self.found.calls.push(Call { at, macros, code });
     }
 
     /// Reads the items of `node`, which stand in an `impl` or a trait for the type `owner`, and
@@ -493,12 +539,10 @@ impl<'s> Reader<'s> {
                 let part = if is_function { "body" } else { "value" };
                 let body = item.child_by_field_name(part);
                 let buried = body.map_or_else(Vec::new, |body| self.buried(body));
-                if !buried.is_empty() {
-                    self.unit(names.into_iter().chain(owner).collect(), item, None);
-                    self.found
-                        .buried
-                        .extend(buried.into_iter().map(|ty| (at, ty)));
-                    return;
+                let buried = buried.into_iter().map(|ty| (at, ty));
+                self.found.buried.extend(buried);
+                if let Some(body) = body {
+                    self.calls(body, at);
                 }
                 self.unit(names, item, body);
                 self.found.units[at].owner = owner;
@@ -625,28 +669,33 @@ fn aliases<'s>(found: &[Found<'s>]) -> HashMap<&'s str, Vec<&'s str>> {
     all
 }
 
-/// The macros of the project that write an `impl`, or that call such a macro.
-fn writers<'s>(found: &[Found<'s>]) -> HashSet<&'s str> {
-    let macros: Vec<_> = found.iter().flat_map(|found| &found.macros).collect();
-    let mut known: HashSet<&str> = HashSet::from(["impl"]);
+/// The macros of the project that write an `impl` or call such a macro, with the names in their text.
+fn writers<'s>(found: &[Found<'s>]) -> HashMap<&'s str, HashSet<&'s str>> {
+    let mut left: Vec<(&str, HashSet<&str>)> = found
+        .iter()
+        .flat_map(|found| &found.macros)
+        .map(|(name, text)| (*name, words(text).skip(2).collect()))
+        .collect();
+    let mut known: HashMap<&str, HashSet<&str>> = HashMap::from([("impl", HashSet::new())]);
     loop {
-        let writes = |text: &str| words(text).skip(2).any(|word| known.contains(word));
-        let new = macros.iter().filter(|(name, _)| !known.contains(name));
-        let new: Vec<&str> = new
-            .filter(|(_, text)| writes(text))
-            .map(|(name, _)| *name)
-            .collect();
+        let writes = |held: &HashSet<&str>| held.iter().any(|word| known.contains_key(word));
+        let (new, others): (Vec<_>, Vec<_>) = left.into_iter().partition(|(_, held)| writes(held));
         if new.is_empty() {
             return known;
         }
-        known.extend(new);
+        for (name, held) in new {
+            let inner = held.iter().filter_map(|word| known.get(word)).flatten();
+            let held: HashSet<&str> = inner.chain(&held).copied().collect();
+            known.entry(name).or_default().extend(held);
+        }
+        left = others;
     }
 }
 
 /// An `impl` of a trait of the project counts once code names the trait. The method of a trait of
 /// the library can run without a word for it, as `Drop` and `Add` do. So it counts as soon as its
 /// type does. Code can have a type of the library without a word for it, so its `impl` always counts.
-fn implied(found: &mut [Found<'_>]) {
+fn implied<'s>(found: &mut [Found<'s>]) {
     let traits: HashSet<&str> = found
         .iter()
         .flat_map(|found| found.traits.clone())
@@ -658,24 +707,16 @@ fn implied(found: &mut [Found<'_>]) {
         .collect();
     let writers = writers(found);
     let aliases = aliases(found);
+    let meant = |name: &'s str| -> Vec<&'s str> {
+        let held = aliases.get(name).into_iter().flatten().copied();
+        let names = [name].into_iter().chain(held);
+        let own = |name| if types.contains(name) { name } else { ALWAYS };
+        match aliases.contains_key(name) && !types.contains(name) {
+            true => names.skip(1).map(own).collect(),
+            false => names.map(own).collect(),
+        }
+    };
     for found in found {
-        for (at, ty) in &found.buried {
-            let is_own = types.contains(ty);
-            found.units[*at]
-                .names
-                .push(if is_own { ty } else { ALWAYS });
-        }
-        for (at, name, own) in &found.calls {
-            if writers.contains(name) {
-                let unit = &mut found.units[*at];
-                let is_known = |ty: &&&str| types.contains(**ty);
-                let before = unit.names.len();
-                unit.names.extend(own.iter().filter(is_known));
-                if unit.names.len() == before {
-                    unit.names.push(ALWAYS);
-                }
-            }
-        }
         for unit in &mut found.units {
             if unit.owner.is_some_and(|owner| !types.contains(owner)) {
                 unit.owner = Some(ALWAYS);
@@ -703,6 +744,29 @@ fn implied(found: &mut [Found<'_>]) {
                 }
                 _ => {}
             }
+        }
+        for (at, ty) in &found.buried {
+            found.units[*at].counts_with(meant(ty));
+        }
+        for call in &found.calls {
+            let written = call.macros.iter().filter_map(|name| writers.get(name));
+            let written: Vec<&HashSet<&str>> = written.collect();
+            if written.is_empty() {
+                continue;
+            }
+            let is_own = |name: &&str| types.contains(name) || aliases.contains_key(name);
+            let mut names: HashSet<&str> =
+                call.code.iter().flat_map(|piece| words(piece)).collect();
+            let calls_writer = written.iter().any(|held| !held.is_empty());
+            let is_plain = calls_writer && PRIMITIVE.iter().any(|name| names.contains(name));
+            names.retain(|name| is_own(name));
+            let is_plain = is_plain || calls_writer && names.is_empty();
+            names.extend(written.into_iter().flatten().copied().filter(is_own));
+            let always = implemented(&call.code).into_iter();
+            let always = always.filter(|ty| !is_own(ty)).map(|_| ALWAYS);
+            let always = always.chain(is_plain.then_some(ALWAYS));
+            let names = names.into_iter().flat_map(&meant).chain(always);
+            found.units[call.at].counts_with(names);
         }
     }
 }
