@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "formal-cli"
-version = "3.37.0"
+version = "3.37.1"
 dependencies = [
  "clap",
  "formal-code",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "formal-code"
-version = "3.37.0"
+version = "3.37.1"
 dependencies = [
  "regex",
  "serde",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "formal-core"
-version = "3.37.0"
+version = "3.37.1"
 dependencies = [
  "formal-code",
  "regex",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "formal-lean"
-version = "3.37.0"
+version = "3.37.1"
 dependencies = [
  "formal-core",
  "libc",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "formal-server"
-version = "3.37.0"
+version = "3.37.1"
 dependencies = [
  "axum",
  "formal-core",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "formal-service"
-version = "3.37.0"
+version = "3.37.1"
 dependencies = [
  "formal-core",
  "formal-lean",
