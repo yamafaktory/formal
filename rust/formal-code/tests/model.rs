@@ -8539,3 +8539,23 @@ fn a_name_carries_only_what_a_value_can_give_it() {
         assert!(!model.contains("with the code at"), "{function}\n{model}");
     }
 }
+
+#[test]
+fn an_answer_that_ends_as_a_count_keeps_no_reference() {
+    for body in [
+        "let n = other::dec(b, &mut d).map_err(|e| 3u8)?.len(); d.push(1); Ok(n + d.len())",
+        "let n = match b.len() { 3 => other::a(b, &mut d), _ => other::b(b, &mut d) }?.len(); d.truncate(n); Ok(d.len())",
+        "let r = other::dec(b, &mut d); let n: usize = r.map_err(|e| 3u8)?; Ok(n)",
+    ] {
+        let source =
+            format!("fn f(b: &[u8]) -> Result<usize, u8> {{ let mut d = vec![1u8]; {body} }}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{body}\n{why}"));
+        assert!(!model.contains("with the code at"), "{body}\n{model}");
+    }
+    let writes = "fn f(b: &[u8]) -> Result<usize, u8> { let mut d = 1u8; let n = other::dec(b, &mut d).map_err(|e| { *e = 4; 3u8 })?.len(); Ok(n + d as usize) }";
+    let model = open(writes, "f").expect("a model");
+    assert!(
+        renewed(&model, "d") > 0 || model.contains("with the code at"),
+        "{model}"
+    );
+}

@@ -737,7 +737,8 @@ impl<'t> Translator<'_, 't> {
             held.all(|held| matches!(self.types.head(&held.ty), Type::Outside(_)))
         });
         let plain = self.plain.borrow();
-        Writers::without(self.syntax, function, &plain, &names).carries(self.syntax, node)
+        let writers = Writers::without(self.syntax, function, &plain, &names);
+        writers.can_reach(self.syntax, node)
     }
 
     pub(super) fn outside_value(&mut self, node: Node<'t>) -> Outcome<Option<Value>> {

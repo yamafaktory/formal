@@ -540,6 +540,21 @@ impl<'t> Writers<'t> {
                 .any(|child| self.writes_in(syntax, child))
     }
 
+    /// Whether `node` holds one of these names, or a value that comes from one. What a closure gets as
+    /// a parameter comes from its caller, so the names of its parameters do not count.
+    pub(super) fn can_reach(mut self, syntax: &Syntax<'t>, node: Node<'t>) -> bool {
+        if node.kind() == "closure_expression"
+            && let Some(parameters) = node.child_by_field_name("parameters")
+        {
+            for name in Self::names(syntax, parameters) {
+                self.0.remove(name);
+            }
+            let body = node.child_by_field_name("body");
+            return body.is_none_or(|body| self.carries(syntax, body));
+        }
+        self.carries(syntax, node)
+    }
+
     pub(super) fn carries(&self, syntax: &Syntax<'t>, node: Node<'t>) -> bool {
         match node.kind() {
             "identifier" | "self" | "shorthand_field_identifier" => {

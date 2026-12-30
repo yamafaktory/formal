@@ -1,7 +1,10 @@
 //! The parts of a model that stand for what no file here holds.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fmt::Write as _,
 };
 
@@ -9,12 +12,15 @@ use tree_sitter::Node;
 
 use super::{
     Refusal,
+    borrows::any_in,
     lean::{
         marked_apart,
         typed,
     },
     loose::Loose,
     outside::WITH,
+    shared::mentioned,
+    syntax::Syntax,
     translate::{
         Outcome,
         Translator,
@@ -28,8 +34,8 @@ use super::{
     },
 };
 
-/// The methods that only say which case a value is, so that nothing keeps the value itself.
-const TESTS: [&str; 4] = ["is_err", "is_none", "is_ok", "is_some"];
+/// The methods whose answer holds no reference to the value that they read.
+const COUNTS: [&str; 6] = ["is_empty", "is_err", "is_none", "is_ok", "is_some", "len"];
 
 #[derive(Clone)]
 pub(super) struct Call<'t> {
@@ -261,18 +267,28 @@ impl<'t> Translator<'_, 't> {
         while let Some(above) = below.parent() {
             let part = |name: &str| above.child_by_field_name(name);
             match above.kind() {
-                "try_expression" | "await_expression" | "parenthesized_expression" => {}
-                "field_expression" if part("value") == Some(below) => {}
+                "try_expression"
+                | "await_expression"
+                | "parenthesized_expression"
+                | "match_block"
+                | "else_clause" => {}
+                "field_expression" | "match_arm" if part("value") == Some(below) => {}
                 "call_expression" if part("function") == Some(below) => {
                     let name = below.child_by_field_name("field");
-                    if name.is_some_and(|name| TESTS.contains(&self.syntax.text(name))) {
+                    if name.is_some_and(|name| COUNTS.contains(&self.syntax.text(name))) {
                         return true;
                     }
-                    let given = part("arguments").map_or(1, |given| given.named_child_count());
-                    if given > 0 {
+                    let given = part("arguments").map_or_else(Vec::new, Syntax::children);
+                    if !given
+                        .into_iter()
+                        .all(|given| self.is_apart_from_locals(given))
+                    {
                         return false;
                     }
                 }
+                "match_expression" if part("value") != Some(below) => {}
+                "if_expression" if part("condition") != Some(below) => {}
+                "block" if Syntax::children(above).last() == Some(&below) => {}
                 "expression_statement" => return self.syntax.text(above).ends_with(';'),
                 "let_declaration" => {
                     return part("pattern").is_some_and(|held| self.syntax.text(held) == "_");
@@ -282,6 +298,23 @@ impl<'t> Translator<'_, 't> {
             below = above;
         }
         false
+    }
+
+    /// Whether `node`, which a call receives, is a closure or a value that names no local and writes
+    /// nothing.
+    fn is_apart_from_locals(&self, node: Node<'t>) -> bool {
+        let writes = |node: Node<'t>| {
+            matches!(
+                node.kind(),
+                "assignment_expression" | "compound_assignment_expr" | "mutable_specifier"
+            )
+        };
+        if any_in(node, &writes) {
+            return false;
+        }
+        let mut words = HashSet::new();
+        mentioned(self.syntax, node, &mut words);
+        words.into_iter().all(|word| self.find(word).is_none())
     }
 
     /// Whether a value of the type `ty` gives no way to change another value.
