@@ -61,10 +61,15 @@ impl<'t> Translator<'_, 't> {
 
     pub(super) fn at_home<R>(&mut self, kept: Kept<'t>, run: impl FnOnce(&mut Self) -> R) -> R {
         let scope = std::mem::replace(&mut self.frame.scope, kept.scope);
+        let before = self.frame.covered.len();
+        let hidden = scope.iter().map(|held| held.text.clone());
+        self.frame.covered.extend(hidden);
+        let until = self.frame.covered.len();
         let from = std::mem::replace(&mut self.from, kept.from);
         let owner = std::mem::replace(&mut self.frame.owner, kept.owner);
         let generics = std::mem::replace(&mut self.generics, kept.generics);
         let done = run(self);
+        self.frame.covered.drain(before..until);
         self.frame.scope = scope;
         self.from = from;
         self.frame.owner = owner;

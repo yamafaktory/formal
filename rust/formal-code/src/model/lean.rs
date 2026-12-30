@@ -25,6 +25,7 @@ use super::{
         Hole,
         holes,
     },
+    leaving::returns_after_loops,
     outside::COUNT,
     shapes::Shape,
     types::{
@@ -611,7 +612,12 @@ impl Definition {
             };
             let _ = writeln!(text, "  {word} {name} : {} := {value}", bare(&ty.lean()));
         }
-        for (depth, line) in &self.lines {
+        let kept = if self.recursive {
+            returns_after_loops(&self.lines, &self.name, &self.result.lean())
+        } else {
+            self.lines.clone()
+        };
+        for (depth, line) in &kept {
             let line = renamed(
                 line,
                 &format!("{} (", self.name),

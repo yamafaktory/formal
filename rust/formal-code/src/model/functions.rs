@@ -562,6 +562,13 @@ impl<'t> Translator<'_, 't> {
         settled.collect()
     }
 
+    /// Puts the values that `functions` capture after the parameters, and before the counter.
+    fn with_captured(&self, settled: &mut Vec<(String, Type)>, functions: &[(&'t str, Type)]) {
+        let counts = settled.last().is_some_and(|(name, _)| name == COUNT);
+        let last = settled.len() - usize::from(counts);
+        settled.splice(last..last, self.captured_by(functions));
+    }
+
     fn known_parameters(
         &mut self,
         parameters: Vec<(&'t str, Option<Type>)>,
@@ -664,7 +671,7 @@ impl<'t> Translator<'_, 't> {
         self.settle_rest(&lean, (answers, types, marked), &mut lines)?;
         self.open.pop();
         let mut settled = self.settled_types(node, &parameters)?;
-        settled.extend(self.captured_by(&functions));
+        self.with_captured(&mut settled, &functions);
         let result = self.settled_type(node, "the result", &result)?;
         let frame = std::mem::replace(&mut self.frame, saved);
         for (_, line) in &mut lines {
@@ -673,7 +680,7 @@ impl<'t> Translator<'_, 't> {
         self.settle_tables(node)?;
         let recursive = self.repeats(node, &lean, &lines)?;
         let changed = frame.changed.iter().map(|name| escaped(name)).collect();
-        let at = |name: &&str| parameters.iter().position(|(held, _)| held == name);
+        let at = |name: &&str| settled.iter().position(|(held, _)| *held == escaped(name));
         let done = Rc::new(Done {
             name: lean.clone(),
             parameters: settled.iter().map(|(_, ty)| ty.clone()).collect(),

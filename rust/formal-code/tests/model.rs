@@ -7993,3 +7993,29 @@ fn a_list_split_in_two_gives_a_slice_for_each_part() {
         }
     }
 }
+
+#[test]
+fn a_closure_that_runs_in_place_hides_no_name_of_the_function_around() {
+    for source in [
+        "fn h<F: Fn(u8) -> u8>(d: F, c: u8) -> u8 { let k = d(c / 2); k / 2 + c / 7 }\nfn f(c: u8) -> u8 { h(|c| other::q(c), c) }",
+        "fn h(d: fn(a: u8, c: u8) -> u8, c: u8) -> u8 { let k = c / 2; d(k, k) / 2 + c / 7 }\nfn f(c: u8) -> u8 { h(|a, c| other::q(a, c), c) }",
+        "fn h<F: Fn(u8) -> u8>(d: F, c: u8) -> u8 { let k = d(c / 2); k / 2 + c / 7 }\nfn f(c: u8) -> u8 { h(|x| { let c = x / 3; other::q(c) }, c) }",
+    ] {
+        let model = open(source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let body = model.split("\ndef h").nth(1).expect("the function h");
+        let body = body.split("\n\n").next().unwrap_or(body);
+        let made = body.matches("let c : Int :=").count();
+        assert_eq!(made, 1, "{source}\n{body}");
+        assert!(body.contains("(Int.tdiv c 7)"), "{source}\n{body}");
+    }
+}
+
+#[test]
+fn a_closure_with_values_around_it_and_an_unknown_call_goes_to_an_own_function() {
+    let source = "fn two<F: Fn(u8) -> u8, G: Fn(u8) -> bool>(d: F, v: &mut Vec<u8>, g: G) { for k in v.iter_mut() { if g(*k) { *k = d(*k); } } }\nfn f(v: &mut Vec<u8>, e: u8, w: u8, s: &other::S) { two(|x| s.at(x) + e, v, |y| y > w && s.is(y)) }";
+    let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
+    assert!(!model.contains("with the code at"), "{model}");
+    let call = model.lines().find(|line| line.contains("← two"));
+    let call = call.unwrap_or_else(|| panic!("{model}"));
+    assert!(call.ends_with("(v, s, e, s, w, outside')"), "{call}");
+}
