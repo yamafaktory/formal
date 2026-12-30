@@ -139,7 +139,7 @@ end Ring</code></pre>
   <div class="part" id="models">
     <div class="text">
       <h3>Models from code</h3>
-      <p><code>formal model</code> writes the model from Go, Python or Rust code. When it cannot translate a part, the model holds that part as unknown and shows its code. <b>formal</b> refuses a function that it cannot model faithfully.</p>
+      <p><code>formal model</code> writes the model from Rust code. Go and Python are at an early stage, and most of their functions do not translate yet. When it cannot translate a part, the model holds that part as unknown and shows its code. <b>formal</b> refuses a function that it cannot model faithfully.</p>
       <p>A Rust function that starts threads or Tokio tasks becomes a state machine, when its locks, channels and atomics are local variables. <code>formal check</code> then tries every order of its tasks. Below, two threads read a counter and write it back. The agent adds one property, and <b>formal</b> prints the order that loses an update. With <code>+= 1</code> under one lock, it proves the property.</p>
       <p class="note">One step runs a task up to its next lock, which is the reduction of Richard J. Lipton, “Reduction: A Method of Proving Properties of Parallel Programs”, CACM 18(12), 1975, <a href="https://doi.org/10.1145/361227.361234">doi:10.1145/361227.361234</a>. It has no arXiv version. In most real projects the tasks share a struct, and the model then keeps unknown parts. <a href="https://github.com/yamafaktory/formal/blob/main/docs/model.md">Models from code</a> lists what <b>formal</b> reads.</p>
     </div>

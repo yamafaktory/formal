@@ -148,7 +148,8 @@ Skip it for I/O, wiring, configuration and tests.
 
 ### Models from code
 
-`formal model <file> <function>` writes the model from Go, Python or Rust code. When it cannot translate a part, the model
+`formal model <file> <function>` writes the model from Rust code. Go and Python are at an early stage: **formal** translates
+about 5% of the functions of Go's standard library, and almost none of Python's. When it cannot translate a part, the model
 holds that part as unknown and shows its code after `gap:`. **formal** refuses a function that it cannot model faithfully.
 
 A Rust function that starts threads or Tokio tasks becomes a state machine, when its locks, channels and atomics are local
