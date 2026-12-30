@@ -747,6 +747,16 @@ rules = """macro_rules! ready {
     ($e:expr $(,)?) => { match $e { std::task::Poll::Ready(t) => t, std::task::Poll::Pending => return std::task::Poll::Pending } };
 }"""
 
+[expands.pin]
+crates = ["std", "core", "futures", "futures_util", "futures_lite", "tokio", "pin_utils"]
+rules = """macro_rules! pin {
+    ($x:ident) => { let mut $x = $x; };
+    ($x:ident $(,)?) => { let mut $x = $x; };
+    ($($x:ident),+ $(,)?) => { $( let mut $x = $x; )+ };
+    ($(let $x:ident = $e:expr;)+) => { $( let mut $x = $e; )+ };
+    ($e:expr $(,)?) => { (&mut $e) };
+}"""
+
 [stands]
 "AsRef<str>" = "text"
 "Into<String>" = "text"

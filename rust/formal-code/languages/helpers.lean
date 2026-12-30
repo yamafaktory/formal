@@ -1034,6 +1034,17 @@ def Lang.digitIn (c base : Int) : Option (Option Int) :=
       else if 65 ≤ c ∧ c ≤ 90 then c - 55 else 99
     some (if n < base then some n else none)
 
+def Lang.parsedIn (low high base : Int) (s : List Char) : Lang.Result Int Unit :=
+  let (sign, rest) := match s with
+    | '+' :: rest => (1, rest)
+    | '-' :: rest => if low < 0 then (-1, rest) else (1, s)
+    | _ => ((1 : Int), s)
+  match rest.mapM (fun c => (digitIn (code c) base).join) with
+  | some (d :: ds) =>
+    let n := sign * (d :: ds).foldl (fun n d => n * base + d) 0
+    if low ≤ n ∧ n ≤ high then .ok n else .error ()
+  | _ => .error ()
+
 def Lang.isDigitIn (c base : Int) : Option Bool := (digitIn c base).map Option.isSome
 
 def Lang.sameLetter (a b : Char) : Bool := toLower a == toLower b

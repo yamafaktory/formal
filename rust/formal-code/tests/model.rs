@@ -8502,3 +8502,40 @@ fn a_loop_ends_only_through_a_jump_that_leaves_it() {
     let ends = "fn f(v: &[u8]) -> u8 { let mut n = 0usize; loop { if n > 5 { break; } n += 1; } }";
     assert!(strict(ends).is_err());
 }
+
+#[test]
+fn a_new_value_can_be_lent_where_it_is_made() {
+    let own = "fn mk(n: u8) -> Vec<u8> { vec![n; 3] }\nfn go(v: &mut Vec<u8>) { v.push(3); }\n";
+    for function in [
+        "fn f(n: u8) -> usize { let v = &mut Vec::new(); v.push(n); v.len() }",
+        "fn f(n: u8) -> usize { let v: &mut Vec<u8> = &mut mk(n); go(v); v.len() }",
+        "fn f(n: u8) -> usize { let mut v = &mut vec![n]; v.push(n); v.len() }",
+    ] {
+        if let Err(why) = strict(&format!("{own}{function}")) {
+            panic!("{function}\n{why}");
+        }
+    }
+    let pinned = "use std::pin::pin;\nfn f() -> usize { let g = pin!(other::go()); g.len() }";
+    let model = open(pinned, "f").expect("a model");
+    assert!(!model.contains("with the code at"), "{model}");
+}
+
+#[test]
+fn a_number_is_read_in_the_base_that_the_code_names() {
+    let model = strict("fn f(s: &str) -> Option<i8> { i8::from_str_radix(s, 16).ok() }");
+    let model = model.expect("a model");
+    assert!(model.contains("(Lang.parsedIn (-128) 127 16 s)"), "{model}");
+    let base = "fn f(s: &str, b: u32) -> Option<i8> { i8::from_str_radix(s, b).ok() }";
+    assert!(strict(base).is_err());
+}
+
+#[test]
+fn a_name_carries_only_what_a_value_can_give_it() {
+    for function in [
+        "fn f(s: &str) -> usize { let mut state = s; fn g<'a>(state: &mut &'a str) -> &'a str { *state } other::go(state); state.len() }",
+        "fn f(s: &mut Option<u8>, n: Option<u8>) -> Result<u8, u8> { let line = if let Some(line) = n { line } else { return match s.take() { Some(_) => Err(1), None => Ok(2) }; }; if let Some(l) = s.as_ref() { if other::ends(l, line) { return Ok(3); } } Ok(4) }",
+    ] {
+        let model = open(function, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(!model.contains("with the code at"), "{function}\n{model}");
+    }
+}

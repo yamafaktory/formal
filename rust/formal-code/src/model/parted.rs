@@ -268,3 +268,46 @@ pub(super) fn named_fields(node: Node<'_>, source: &str) -> Option<String> {
     let short = node.child_by_field_name("pattern").is_none();
     (node.kind() == "field_pattern" && short).then(|| format!("{name}: mut {name}"))
 }
+
+/// `let v = &mut made();` where the new value gets a name first.
+pub(super) fn held_first(node: Node<'_>, source: &str) -> Option<String> {
+    let part = |name: &str| node.child_by_field_name(name);
+    let text = |node: Node<'_>| &source[node.byte_range()];
+    let mut lent = part("value").filter(|_| node.kind() == "let_declaration")?;
+    let inner = |node: Node<'_>| node.kind() == "parenthesized_expression";
+    while inner(lent) {
+        lent = lent.named_child(0)?;
+    }
+    let mut cursor = lent.walk();
+    let mutable = lent
+        .children(&mut cursor)
+        .any(|child| child.kind() == "mutable_specifier");
+    let made = lent.child_by_field_name("value").filter(|_| mutable)?;
+    let mut value = made;
+    while inner(value) {
+        value = value.named_child(0)?;
+    }
+    let new = matches!(
+        value.kind(),
+        "call_expression" | "macro_invocation" | "array_expression" | "struct_expression"
+    );
+    let name = text(part("pattern")?);
+    if lent.kind() != "reference_expression" || !new || !is_name(name) || name == "_" {
+        return None;
+    }
+    let ty = match part("type") {
+        Some(ty) => format!(": {}", text(ty).strip_prefix("&mut ")?),
+        None => String::new(),
+    };
+    let own = format!("{name}_own_");
+    let after = node
+        .parent()
+        .map_or("", |block| &source[node.end_byte()..block.end_byte()]);
+    let marks = [format!("{name} = "), format!("mut {name}")];
+    let again = marks.iter().any(|mark| after.contains(mark.as_str()));
+    let start = if again { "let mut " } else { "let " };
+    Some(format!(
+        "let mut {own}{ty} = {}; {start}{name} = &mut {own};",
+        text(made)
+    ))
+}

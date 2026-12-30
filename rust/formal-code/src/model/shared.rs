@@ -14,8 +14,10 @@ use super::{
     syntax::Syntax,
 };
 
-const READS: [&str; 21] = [
+const READS: [&str; 23] = [
     "as_bytes",
+    "as_deref",
+    "as_ref",
     "as_slice",
     "as_str",
     "chars",
@@ -281,7 +283,7 @@ impl<'t> Writers<'t> {
             }
             _ => {}
         }
-        for child in children(node) {
+        for child in within(node) {
             self.gather(syntax, child, skipped);
         }
     }
@@ -564,10 +566,31 @@ impl<'t> Writers<'t> {
                     || receiver.is_some_and(|value| self.carries(syntax, value))
                     || arguments.is_some_and(|held| self.carries(syntax, held))
             }
-            _ => children(node)
+            _ => given_on_by(syntax, node)
                 .into_iter()
                 .any(|child| self.carries(syntax, child)),
         }
+    }
+}
+
+/// The parts of `node` that can hold its value, or a part of it.
+fn given_on_by<'t>(syntax: &Syntax<'t>, node: Node<'t>) -> Vec<Node<'t>> {
+    let part = |name: &str| node.child_by_field_name(name);
+    match node.kind() {
+        "return_expression" | "continue_expression" | "for_expression" | "while_expression" => {
+            Vec::new()
+        }
+        "expression_statement" if syntax.text(node).ends_with(';') => Vec::new(),
+        "block" if !syntax.text(node).contains("break") => {
+            children(node).last().copied().into_iter().collect()
+        }
+        "if_expression" => {
+            let sides = [part("consequence"), part("alternative")];
+            sides.into_iter().flatten().collect()
+        }
+        "match_expression" => part("body").into_iter().collect(),
+        "match_arm" => part("value").into_iter().collect(),
+        _ => children(node),
     }
 }
 
@@ -602,13 +625,20 @@ fn is_marked(node: Node<'_>) -> bool {
         .any(|child| child.kind() == "mutable_specifier")
 }
 
+/// The parts of `node`, without the functions that it declares. Those have names of their own.
+fn within(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut parts = children(node);
+    parts.retain(|child| child.kind() != "function_item");
+    parts
+}
+
 pub(super) fn mutable<'t>(syntax: &Syntax<'t>, node: Node<'t>, found: &mut HashSet<&'t str>) {
     if is_marked(node) && node.kind() != "reference_expression" && node.kind() != "reference_type" {
         let mut names = Writers(HashSet::new(), HashSet::new());
         names.name(syntax, node.child_by_field_name("pattern").unwrap_or(node));
         found.extend(names.0);
     }
-    for child in children(node) {
+    for child in within(node) {
         mutable(syntax, child, found);
     }
 }

@@ -346,13 +346,15 @@ impl<'t> Translator<'_, 't> {
         };
         let width = width_of(name).ok_or_else(|| self.unknown(node))?;
         self.reads_numbers();
+        let helper = match form.part("base").map(|base| self.syntax.text(base)) {
+            Some(base) if base.parse().is_ok_and(|base: u8| (2..=36).contains(&base)) => {
+                format!("Lang.parsedIn {} {} {base}", width.low(), width.high())
+            }
+            Some(_) => return Err(self.unknown(node)),
+            None => format!("Lang.parsed {} {}", width.low(), width.high()),
+        };
         Ok(Value {
-            text: format!(
-                "(Lang.parsed {} {} {})",
-                width.low(),
-                width.high(),
-                value.text
-            ),
+            text: format!("({helper} {})", value.text),
             ty: Type::Result(Box::new(ty), Box::new(Type::Opaque(UNREAD))),
         })
     }
