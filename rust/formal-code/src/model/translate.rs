@@ -401,11 +401,6 @@ impl<'s, 't> Translator<'s, 't> {
         self.no_own_meaning()?;
         let chosen = self.chosen.iter().map(|held| format!(", with {held}"));
         let chosen: String = chosen.collect();
-        let kept = |ty: &Type| self.types.kept(ty, self.integer);
-        let taken = self.taken.iter();
-        let taken: Vec<_> = taken
-            .filter_map(|(lock, held)| Some((kept(lock)?.lean(), kept(held)?.lean())))
-            .collect();
         spec(
             &namespace(&whole),
             &format!("{file} {whole}{chosen}"),
@@ -417,7 +412,7 @@ impl<'s, 't> Translator<'s, 't> {
                 keeps: self.keeps,
                 sources: &self.reach.sources.borrow(),
                 keyed: &self.reach.keyed.borrow(),
-                taken: &taken,
+                taken: &self.locks_taken(),
             },
             &self.shapes,
             &self.read,

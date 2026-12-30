@@ -83,13 +83,12 @@ fn inner(node: Node<'_>) -> Option<Node<'_>> {
             let is_method = function.kind() == "field_expression";
             function.child_by_field_name("value").filter(|_| is_method)
         }
-        "field_expression" => node.child_by_field_name("value"),
+        "field_expression" | "reference_expression" => node.child_by_field_name("value"),
         "index_expression"
         | "unary_expression"
         | "parenthesized_expression"
         | "try_expression"
         | "await_expression" => node.named_child(0),
-        "reference_expression" => node.child_by_field_name("value"),
         _ => None,
     }
 }

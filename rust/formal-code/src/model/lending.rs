@@ -223,6 +223,9 @@ impl<'t> Translator<'_, 't> {
             let part = projection(&found.text, at + 1, count);
             self.store_in(place, &root, &part);
         }
+        if !free && !self.is_thrown_away(node) || changed.len() > 1 {
+            self.loses(&changed);
+        }
         Ok(Value {
             text: projection(&found.text, 0, count),
             ty: answer,

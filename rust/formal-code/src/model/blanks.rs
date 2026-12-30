@@ -393,20 +393,37 @@ impl<'t> Translator<'_, 't> {
         (!stuck && (!leaves.returns || body.is_some())).then_some(leaves)
     }
 
-    /// Whether later code or the caller can see the value of `name`, or one that it leads to.
+    /// Whether later code, the caller or the state can see the value of `name`, or one that it leads
+    /// to.
     fn matters_after(&self, node: Node<'t>, function: Node<'t>, name: &'t str) -> bool {
         let mut names = self.led_to(name);
         names.push(name);
         names.iter().any(|name| {
-            self.frame.lent.contains(name) || is_read_after(self.syntax, name, node, function)
+            self.frame.lent.contains(name)
+                || self.is_guard(name)
+                || is_read_after(self.syntax, name, node, function)
         })
     }
 
-    fn gives_back(&mut self, name: &str, root: &str, value: &str) {
-        if self.is_pointer(name) {
-            self.store(root, value);
-        } else {
-            self.line(format!("{root} := {value}"));
+    /// Writes what unknown code gives back in each variable of `writes`. The code can keep a
+    /// reference to one of them in its answer when `can_keep`, or in another one.
+    fn write_back(
+        &mut self,
+        writes: &[(&'t str, Value)],
+        part: impl Fn(usize) -> String,
+        can_keep: bool,
+    ) {
+        for (at, (name, value)) in writes.iter().enumerate() {
+            let (root, given) = (&value.text, part(at));
+            if self.is_pointer(name) {
+                self.store(root, &given);
+            } else {
+                self.line(format!("{root} := {given}"));
+            }
+        }
+        if can_keep || writes.len() > 1 {
+            let changed: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
+            self.loses(&changed);
         }
     }
 
@@ -486,10 +503,9 @@ impl<'t> Translator<'_, 't> {
         self.answers[at].loose = loose;
         let changed: Vec<&str> = writes.iter().map(|(name, _)| *name).collect();
         self.answers[at].fixed = self.fixed_among(function, &changed);
-        for (at, (name, value)) in writes.iter().enumerate() {
-            let part = projection(&found.text, at + first, count);
-            self.gives_back(name, &value.text, &part);
-        }
+        let part = |at: usize| projection(&found.text, at + first, count);
+        let can_keep = wanted || !names.is_empty() || raw;
+        self.write_back(&writes, part, can_keep);
         for (at, name) in names.iter().enumerate() {
             let value = Value {
                 text: projection(&found.text, at + 1, count),

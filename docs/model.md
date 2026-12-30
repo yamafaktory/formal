@@ -64,8 +64,15 @@ that stands for all the calls before it and for what they got. So two calls of t
 - Outside code changes only what it can reach through a `&mut`. A type with `Cell` can change behind a `&`. The model does not follow
   such a change inside an outside value.
 - The value behind a lock or a `RefCell` can change while the lock is free. So each time the code takes the lock, it gets an unknown value
-  of the type that the lock declares (`locks.rs`). While the code holds the guard, the model follows each change of that value. The model
-  does not say what the lock holds after the guard goes away, nor that a thread can wait for a lock forever.
+  of the type that the lock declares (`locks.rs`). While the code holds the guard, the model follows each change of that value. A lock
+  that the code takes for one statement, as `m.lock().unwrap().push(1)` does, gets a guard with a name (`temporary.rs`). The model does not
+  say that a thread can wait for a lock forever.
+- When the code takes a lock to write, `outside'` is a structure, and `outside'.left` has one entry for each time. The entry names the
+  lock and gives the value `before` and the value `after`. So a property can say what the function leaves in a lock. `after` is `none` when
+  the code moves the guard, when no name holds it, or when unknown code can keep a reference to what it holds. Two locks with one identity are one lock.
+- `drop(x)` does nothing to a guard, nor to a value that no code of its own ends.
+- `BTreeMap::range` stops when the range ends before it starts, as its documentation says. Rust does not stop on a map that never held an
+  entry, and the model does.
 - In a model with many types, a type whose content nothing reads holds only an `id` (`unread.rs`). Two values with one `id` are the same.
 - A value of an outside type is only an identity. Two equal ones can hold different things at different times.
 - Code in `unsafe` keeps the rules of Rust. The model reads `get_unchecked` as an index with a check, so it stops where the index is out of

@@ -273,7 +273,10 @@ impl<'t> Translator<'_, 't> {
             _ => return true,
         };
         let kind = self.lean_type(&lock.ty);
-        let one = |held: &str| format!("Left'.{kind} {} {held} none", lock.text);
+        let one = |held: &str| {
+            let after = guard.map_or_else(|| "none".to_string(), |_| format!("(some {held})"));
+            format!("Left'.{kind} {} {held} {after}", lock.text)
+        };
         let new = match held_as(&self.types.head(&answer.ty), &ty) {
             Gives::Value => format!("(some ({}))", one(&answer.text)),
             Gives::Perhaps => format!("({}.map (fun held => {}))", answer.text, one("held")),
@@ -351,10 +354,50 @@ impl<'t> Translator<'_, 't> {
             return;
         };
         guard.name.clone_from(&held);
-        if !guard.at.is_empty() {
-            let line = guard.leaves();
+    }
+
+    /// The types of the locks that the code takes to write, each with the type that it holds.
+    pub(super) fn locks_taken(&self) -> Vec<(String, String)> {
+        let kept = |ty: &Type| Some(self.types.kept(ty, self.integer)?.lean());
+        let taken = self.taken.iter();
+        taken
+            .filter_map(|(lock, held)| Some((kept(lock)?, kept(held)?)))
+            .collect()
+    }
+
+    /// Says in the state that the model does not know what the code leaves in a lock, when `names` lead
+    /// to it. Unknown code can keep a reference to them and change them later.
+    pub(super) fn loses(&mut self, names: &[&'t str]) {
+        let mut held: Vec<&str> = names.iter().flat_map(|name| self.led_to(name)).collect();
+        held.extend(names);
+        let held: Vec<String> = held
+            .iter()
+            .filter_map(|name| Some(self.find(name)?.text.clone()))
+            .collect();
+        self.lost(&|name| held.iter().any(|held| held == name));
+    }
+
+    /// Says the same of each lock that the code holds.
+    pub(super) fn loses_all(&mut self) {
+        self.lost(&|name| !name.is_empty());
+    }
+
+    fn lost(&mut self, is_lost: &dyn Fn(&str) -> bool) {
+        let guards = self.frame.guards.iter();
+        let guards = guards.filter(|guard| !guard.at.is_empty() && is_lost(&guard.name));
+        let lines: Vec<String> = guards
+            .map(|Guard { at, lock, .. }| format!("{COUNT} := ({STATE}.loses_{lock} {COUNT} {at})"))
+            .collect();
+        for line in lines {
             self.line(line);
         }
+    }
+
+    /// Whether the variable `name` holds what a lock guards.
+    pub(super) fn is_guard(&self, name: &str) -> bool {
+        let held = self.find(name);
+        let mut guards = self.frame.guards.iter();
+        held.is_some_and(|held| guards.any(|guard| guard.name == held.text))
     }
 
     /// The lines that tell the state what the code leaves in each lock, after the line `text`.
@@ -432,8 +475,11 @@ pub(super) fn recorded(taken: &[(String, String)], above: &str, body: &str) -> (
         let _ = write!(
             text,
             "def {STATE}.leaves_{lock} (state : {STATE}) (at' : Nat) (now : {held}) : {STATE} :=\n  \
+             {{ state with left := state.left.modify at' fun\n    | .{lock} lock before after => \
+             .{lock} lock before (after.map fun _ => now){others} }}\n\n\
+             def {STATE}.loses_{lock} (state : {STATE}) (at' : Nat) : {STATE} :=\n  \
              {{ state with left := state.left.modify at' fun\n    | .{lock} lock before _ => \
-             .{lock} lock before (some now){others} }}\n\n"
+             .{lock} lock before none{others} }}\n\n"
         );
     }
     (text + &new(above), new(body))

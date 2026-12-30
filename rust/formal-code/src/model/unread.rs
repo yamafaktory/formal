@@ -114,7 +114,7 @@ impl Closed {
             let own = typed(&shape.name);
             let mut variants = shape.variants.iter();
             let read = |name: &str| words.contains(format!(".{}", escaped(name)).as_str());
-            text.contains(&format!("{own}."))
+            text.contains(&shape.prefix())
                 || text.contains(&format!("}} : {own})"))
                 || variants.any(|variant| {
                     !shape.record && read(&variant.name)

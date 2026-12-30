@@ -119,6 +119,7 @@ impl<'t> Translator<'_, 't> {
         let whole = self.named_after(*first, why);
         self.reach.stands_for(&whole, text);
         let found = self.asked_with(*last, whole, &reads, gives, changes)?;
+        self.loses_all();
         let mut answers: Vec<String> = match count {
             1 => vec![found.text],
             _ => (0..count)

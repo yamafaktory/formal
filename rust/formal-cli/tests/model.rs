@@ -417,6 +417,13 @@ fn keyed_run(function: &str, x: &Value) -> Option<Run> {
             let text = words(x).to_string();
             Box::new(move || json!(keyed::letters_held(&text)))
         }
+        "spanned" => {
+            let (xs, low, high) = (numbers(&x[0]), whole(&x[1][0]), whole(&x[1][1]));
+            Box::new(move || {
+                let (places, (last, size)) = keyed::spanned(&xs, low, high);
+                json!([places, [last, size]])
+            })
+        }
         _ => return None,
     })
 }

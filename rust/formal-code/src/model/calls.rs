@@ -176,19 +176,10 @@ impl<'t> Translator<'_, 't> {
                 key
             };
         self.only_shows(node, kind, name);
-        if let ("list" | "text", "get", [range]) = (kind, name, arguments)
-            && self
-                .syntax
-                .form(*range)
-                .is_some_and(|form| form.kind == "range")
+        if let [range] = arguments
+            && let Some(value) = self.in_range(*range, (kind, name), &value)?
         {
-            return self.part_of(*range, value).map(Some);
-        }
-        if let ("map" | "set", "range", [range]) = (kind, name, arguments)
-            && let Some(form) = self.syntax.form(*range)
-            && form.kind == "range"
-        {
-            return self.entries_within(node, form, &value).map(Some);
+            return Ok(Some(value));
         }
         if let Some(value) = self.reckoned(node, &value, name, arguments)? {
             return Ok(Some(value));

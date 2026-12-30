@@ -631,7 +631,7 @@ def Lang.withEntries {κ ν : Type} [Ord κ] (xs ys : List (κ × ν)) : List (�
 def Lang.mapOf {κ ν : Type} [Ord κ] (xs : List (κ × ν)) : List (κ × ν) :=
   xs.foldl (fun held (k, v) => withEntry held k v) []
 
-def Lang.within {κ α : Type} [Ord κ] (key : α → κ) (xs : List α) (low high : Option κ)
+def Lang.entriesWithin {κ α : Type} [Ord κ] (key : α → κ) (xs : List α) (low high : Option κ)
     (last : Bool) : Option (List α) :=
   let isAfter (a b : κ) : Bool := compare a b == .gt
   if low.any fun a => high.any (isAfter a) then none

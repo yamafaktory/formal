@@ -449,6 +449,10 @@ file = "keyed/code.rs"
 function = "letters_held"
 
 [[case]]
+file = "keyed/code.rs"
+function = "spanned"
+
+[[case]]
 file = "again/code.rs"
 function = "Stamp::fits"
 

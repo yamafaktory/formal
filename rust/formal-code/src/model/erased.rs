@@ -40,6 +40,7 @@ use super::{
         held_first,
         named_fields,
         named_patterns,
+        over_mapped,
         over_places,
         split_in_two,
     },
@@ -995,6 +996,7 @@ fn expanded(
         .or_else(|| ended_range(node, above, source))
         .or_else(|| named_list(node, source))
         .or_else(|| over_places(node, source))
+        .or_else(|| over_mapped(node, source))
         .or_else(|| called_in_place(node, above, source))
         .or_else(|| called_on_first(node, source))
         .or_else(|| without_declarations(node, source))

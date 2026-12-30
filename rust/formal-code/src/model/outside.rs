@@ -472,11 +472,8 @@ impl<'t> Translator<'_, 't> {
         held.is_some_and(|held| !held.fixed)
     }
 
-    pub(super) fn outside_call(
-        &mut self,
-        node: Node<'t>,
-        form: &Form<'t>,
-    ) -> Outcome<Option<Value>> {
+    /// The answer of a call that formal knows, or of a function that the code got as a value.
+    fn known_call(&mut self, node: Node<'t>, form: &Form<'t>) -> Outcome<Option<Value>> {
         if form.part("type").is_none()
             && form.part("receiver").is_none()
             && let Some(name) = form.part("name")
@@ -486,18 +483,29 @@ impl<'t> Translator<'_, 't> {
             let values = self.values(&values.map_or_else(Vec::new, Syntax::children))?;
             return self.call_unknown(node, function, values).map(Some);
         }
-        if let Some(value) = self.explained(node, form)? {
+        self.explained(node, form)
+    }
+
+    /// The outside function that the call `node` names, unless it leaves the program.
+    fn outside_target(&mut self, node: Node<'t>, form: &Form<'t>) -> Option<Called> {
+        let called = self.outside_whole(node, form).ok().flatten()?;
+        let last = called.whole.rsplit("::").next().unwrap_or_default();
+        (!LEAVES.contains(&last)).then_some(called)
+    }
+
+    pub(super) fn outside_call(
+        &mut self,
+        node: Node<'t>,
+        form: &Form<'t>,
+    ) -> Outcome<Option<Value>> {
+        if let Some(value) = self.known_call(node, form)? {
             return Ok(Some(value));
         }
-        let Ok(Some(called)) = self.outside_whole(node, form) else {
+        let Some(called) = self.outside_target(node, form) else {
             return Ok(None);
         };
         if let Some(value) = self.let_go(node, form, &called.whole)? {
             return Ok(Some(value));
-        }
-        let last = called.whole.rsplit("::").next().unwrap_or_default();
-        if LEAVES.contains(&last) {
-            return Ok(None);
         }
         let arguments = form.part("arguments");
         let mut arguments = arguments.map_or_else(Vec::new, Syntax::children);

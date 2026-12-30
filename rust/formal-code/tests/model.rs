@@ -1368,10 +1368,6 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
             late,
         ),
         (
-            "fn f(v: &[i64]) -> i64 { for n in v.iter().map(|n| n + 1) { return n; } 3 }",
-            late,
-        ),
-        (
             "fn f(v: &[i64]) -> usize { let w = v.iter().map(|n| n + 1); w.count() }",
             late,
         ),
@@ -1415,6 +1411,10 @@ fn a_function_in_place_runs_for_the_items_that_the_code_runs_it_for() {
         (
             "fn f(v: &[i64]) -> usize { v.iter().map(|mut n| { n = &3; n }).count() }",
             "let mut n'2 : Int := v'1\n    n'2 := 3\n    return n'2",
+        ),
+        (
+            "fn f(v: &[i64]) -> i64 { for n in v.iter().map(|n| n + 1) { return n; } 3 }",
+            "for v'1 in v do",
         ),
         (
             "fn f(v: &[i64]) -> Vec<i64> { v.iter().map(|n| n + 1).rev().collect() }",
@@ -1793,10 +1793,6 @@ fn a_set_or_a_map_is_read_only_in_an_order_that_the_code_fixes() {
             "fn f(s: &BTreeSet<usize>) -> Option<&usize> { s.get(&3) }",
             "set.get",
         ),
-        (
-            "fn f(s: &BTreeMap<i64, i64>) -> usize { s.range(1..3).count() }",
-            "map.range",
-        ),
     ] {
         let refused = refusal("a.rs", source, "f");
         assert!(refused.contains(why), "{source}\n{refused}");
@@ -1809,6 +1805,14 @@ fn a_set_or_a_map_is_read_only_in_an_order_that_the_code_fixes() {
         (
             "fn f(s: &BTreeSet<i64>) -> usize { s.len() }",
             "(Lang.inOrder input)",
+        ),
+        (
+            "fn f(s: &BTreeMap<i64, i64>) -> usize { s.range(1..=3).count() }",
+            "← (Lang.entriesWithin (·.1) s (some 1) (some 3) true)",
+        ),
+        (
+            "fn f(s: &BTreeSet<i64>) -> usize { s.range(..3).count() }",
+            "← (Lang.entriesWithin id s none (some 3) false)",
         ),
         (
             "fn f(s: &BTreeMap<i64, i64>) -> i64 { s[&3] }",
@@ -7943,6 +7947,123 @@ fn bytes_that_are_read_as_text_give_a_text_or_an_error() {
 }
 
 #[test]
+fn a_lock_that_the_code_takes_for_one_statement_keeps_what_the_statement_writes() {
+    let source = |body: &str| {
+        format!(
+            "use std::sync::Mutex; use std::collections::BTreeMap; struct S {{ p: Option<u8>, q: Vec<u8>, m: BTreeMap<u8, u8> }} fn f(s: &Mutex<S>, k: u8) {{ {body} }}"
+        )
+    };
+    for (body, wanted) in [
+        (
+            "s.lock().unwrap().q.push(k);",
+            "q := (formal_guard.q ++ [k])",
+        ),
+        ("s.lock().unwrap().p = Some(k);", "p := (some k)"),
+        ("s.lock().expect(\"free\").q.clear();", "q := (Lang.nothing"),
+        ("s.lock().unwrap().p.take();", "p := (Lang.nothing"),
+        (
+            "if let Some(n) = s.lock().unwrap().m.get_mut(&k) { *n = 1; }",
+            "m := (Lang.withEntry formal_guard.m",
+        ),
+        (
+            "*s.lock().unwrap().m.entry(k).or_insert(0) += 1;",
+            "m := (Lang.withEntry formal_guard.m",
+        ),
+    ] {
+        let source = source(body);
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+        assert!(model.contains("(Outside'.leaves_"), "{model}");
+        assert_eq!(model.matches("gap: ").count(), 1, "{model}");
+    }
+}
+
+#[test]
+fn the_state_holds_what_the_code_leaves_in_each_lock() {
+    let kept = |body: &str| {
+        let source =
+            format!("use std::sync::Mutex; fn f(a: &Mutex<u8>, b: &Mutex<u8>) {{ {body} }}");
+        open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"))
+    };
+    let model = kept("*a.lock().unwrap() = 1; *b.lock().unwrap() = 2;");
+    assert!(model.contains("structure Outside'"), "{model}");
+    assert_eq!(
+        model.matches("(Outside'.took outside'").count(),
+        2,
+        "{model}"
+    );
+    let places: Vec<&str> = model
+        .lines()
+        .filter(|line| line.contains("(Outside'.leaves_"))
+        .filter_map(|line| line.split_whitespace().rev().nth(1))
+        .collect();
+    assert_eq!(places.len(), 2, "{model}");
+    assert_ne!(places[0], places[1], "{model}");
+    let model = kept("let g = a.lock().unwrap(); drop(g); let _ = 1;");
+    assert!(!model.contains("gap: drop"), "{model}");
+}
+
+#[test]
+fn the_state_says_nothing_of_a_lock_that_unknown_code_can_still_change() {
+    let last = |body: &str| {
+        let source = format!(
+            "use std::sync::{{Mutex, MutexGuard}}; fn eat(mut g: MutexGuard<'_, Vec<u8>>) {{ g.push(2); }} fn f(m: &Mutex<Vec<u8>>, a: &mut other::T) {{ let mut g = m.lock().unwrap(); g.push(1); {body} }}"
+        );
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"));
+        let mut state = model.lines().filter_map(|line| {
+            let names = [
+                "Outside'.leaves_",
+                "Outside'.loses_",
+                "held none",
+                "(some held)",
+            ];
+            names
+                .into_iter()
+                .find(|name| line.contains(name) && line.contains(" := ("))
+        });
+        state
+            .next_back()
+            .unwrap_or_else(|| panic!("{model}"))
+            .to_string()
+    };
+    for body in [
+        "g.push(2);",
+        "std::mem::swap(&mut *g, &mut vec![1]);",
+        "let r = &mut *g; other::set(r);",
+        "other::set(&mut g);",
+    ] {
+        assert_eq!(last(body), "Outside'.leaves_", "{body}");
+    }
+    for body in [
+        "let mut w = other::wrap(&mut g); w.go();",
+        "let mut w = g.iter_mut(); other::step(&mut w);",
+        "other::keep(a, &mut g); a.go();",
+    ] {
+        assert_eq!(last(body), "Outside'.loses_", "{body}");
+    }
+    for body in ["eat(g);", "let mut h = g; h.push(2);", "other::go!(g);"] {
+        assert_eq!(last(body), "held none", "{body}");
+    }
+}
+
+#[test]
+fn the_end_of_a_value_does_nothing_without_code_of_its_own() {
+    let ends = |body: &str| {
+        let source = format!(
+            "struct D {{ n: u8 }} impl Drop for D {{ fn drop(&mut self) {{ println!(\"x\"); }} }} struct P {{ n: u8 }} fn f(d: D, p: P, v: Vec<u8>, o: other::T) -> u8 {{ {body} 1 }}"
+        );
+        open(&source, "f").unwrap_or_else(|why| panic!("{source}\n{why}"))
+    };
+    let (plain, twice) = (
+        ends("std::mem::forget(o);"),
+        ends("drop(p); std::mem::drop(v); std::mem::forget(o);"),
+    );
+    let gaps = |model: &str| model.matches("gap: ").count();
+    assert_eq!(gaps(&plain), gaps(&twice), "{twice}");
+    assert!(ends("drop(o);").contains("gap: drop"));
+}
+
+#[test]
 fn a_lock_that_is_taken_twice_can_hold_another_value() {
     let source = "use std::cell::RefCell; fn f(s: &RefCell<u8>) -> bool { let a = *s.borrow(); let b = *s.borrow(); a == b }";
     let model = open(source, "f").unwrap_or_else(|why| panic!("{why}"));
@@ -7973,6 +8094,18 @@ fn large(reads: &str) -> String {
     let fields = (0..50).map(|at| format!("p{at}: P{at}, "));
     let (types, fields): (String, String) = (types.collect(), fields.collect());
     format!("{types}#[derive(Clone)] struct Big {{ {fields} n: u8 }}\n{reads}")
+}
+
+#[test]
+fn a_large_model_keeps_an_enum_whose_case_the_code_reads() {
+    for (cases, reader) in [("A(u8), B", "def V.getA"), ("A(u8), List", "def V'getA")] {
+        let reads = format!(
+            "enum V {{ {cases} }} struct W {{ v: Vec<V> }}\nfn f(b: &mut Big, w: &W) -> u8 {{ if let Some(V::A(n)) = w.v.first() {{ return *n; }} b.n }}"
+        );
+        let model = open(&large(&reads), "f").unwrap_or_else(|why| panic!("{why}"));
+        assert!(model.contains(reader), "{model}");
+        assert!(model.contains("inductive V where"), "{model}");
+    }
 }
 
 #[test]

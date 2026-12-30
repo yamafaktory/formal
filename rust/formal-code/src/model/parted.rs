@@ -151,6 +151,77 @@ pub(super) fn each_lent(node: Node<'_>, source: &str) -> Option<String> {
     Some(made + &"\n".repeat(more))
 }
 
+/// The item of a loop before the code changes it, a name that no code uses.
+const ITEM: &str = "formal_item";
+
+/// The methods whose answer gives one item at a time.
+const LAZY: [&str; 16] = [
+    "bytes",
+    "chars",
+    "chunks",
+    "copied",
+    "cloned",
+    "drain",
+    "enumerate",
+    "into_iter",
+    "iter",
+    "keys",
+    "lines",
+    "range",
+    "rev",
+    "values",
+    "windows",
+    "zip",
+];
+
+fn leaves(node: Node<'_>) -> bool {
+    let kinds = ["return_expression", "try_expression", "await_expression"];
+    let mut cursor = node.walk();
+    kinds.contains(&node.kind()) || node.named_children(&mut cursor).any(leaves)
+}
+
+/// `for x in items.iter().map(|y| f(y)) { .. }` with the call of the closure at the start of the
+/// body. Rust runs the closure just before each turn, so nothing changes.
+pub(super) fn over_mapped(node: Node<'_>, source: &str) -> Option<String> {
+    if node.kind() != "for_expression" {
+        return None;
+    }
+    let part = |name: &str| node.child_by_field_name(name);
+    let text = |node: Node<'_>| &source[node.byte_range()];
+    let (pattern, value, body) = (part("pattern")?, part("value")?, part("body")?);
+    let (items, "map", given) = method(value, source)? else {
+        return None;
+    };
+    let is_lazy = method(items, source).is_some_and(|(_, name, _)| LAZY.contains(&name));
+    let [closure] = given.as_slice() else {
+        return None;
+    };
+    if !is_lazy || closure.kind() != "closure_expression" {
+        return None;
+    }
+    let (taken, made) = (
+        closure.child_by_field_name("parameters")?,
+        closure.child_by_field_name("body")?,
+    );
+    let taken = match (taken.named_child(0), taken.named_child_count()) {
+        (Some(taken), 1) => text(taken),
+        _ => return None,
+    };
+    if leaves(made) {
+        return None;
+    }
+    let before = &source[node.start_byte()..pattern.start_byte()];
+    let gap = "\n".repeat(lines(&source[items.end_byte()..made.start_byte()]));
+    let after = "\n".repeat(lines(&source[made.end_byte()..body.start_byte()]));
+    let inside = text(body).strip_prefix('{')?;
+    Some(format!(
+        "{before}{ITEM} in {} {gap}{{ let {} = {{ let {taken} = {ITEM}; {} }};{after}{inside}",
+        text(items),
+        text(pattern),
+        text(made),
+    ))
+}
+
 /// Where the pattern of a loop holds the item that the innermost call of `value` gives, and that
 /// call.
 fn innermost<'t>(value: Node<'t>, pattern: Node<'t>, source: &str) -> Option<(Node<'t>, Node<'t>)> {

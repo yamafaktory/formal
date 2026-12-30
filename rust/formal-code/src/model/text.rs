@@ -370,6 +370,24 @@ impl<'t> Translator<'_, 't> {
         })
     }
 
+    /// The answer of a method that takes the range `range`.
+    pub(super) fn in_range(
+        &mut self,
+        range: Node<'t>,
+        method: (&str, &str),
+        whole: &Value,
+    ) -> Outcome<Option<Value>> {
+        let form = self.syntax.form(range);
+        let Some(form) = form.filter(|form| form.kind == "range") else {
+            return Ok(None);
+        };
+        match method {
+            ("list" | "text", "get") => self.part_of(range, whole.clone()).map(Some),
+            ("map" | "set", "range") => self.entries_within(range, form, whole).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     /// The entries of the map or the set `whole` whose keys are in a range. It stops, as Rust does, when
     /// the range ends before it starts.
     pub(super) fn entries_within(
@@ -398,7 +416,10 @@ impl<'t> Translator<'_, 't> {
         };
         let (low, high) = (end("from"), end("to"));
         let last = form.setting("last") == Some("in");
-        let action = format!("(Lang.within {of} {} {low} {high} {last})", whole.text);
+        let action = format!(
+            "(Lang.entriesWithin {of} {} {low} {high} {last})",
+            whole.text
+        );
         Ok(self.bind(&action, Type::List(Box::new(item))))
     }
 

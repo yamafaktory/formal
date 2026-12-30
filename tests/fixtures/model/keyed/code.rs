@@ -69,3 +69,20 @@ pub fn letters_held(text: &str) -> String {
     }
     out
 }
+
+pub fn spanned(xs: &[i64], low: i64, high: i64) -> (Vec<i64>, (Option<i64>, usize)) {
+    let mut held = BTreeMap::from([(0, 0)]);
+    for (at, x) in xs.iter().enumerate() {
+        held.insert(*x, at as i64);
+    }
+    let keys: BTreeSet<i64> = held.keys().copied().collect();
+    let last = held.range(..high).next_back().map(|(&key, _)| key);
+    let mut places = Vec::new();
+    for place in held.range(low..=high).map(|(_, &at)| 6 / (at - 3)) {
+        if place == -6 {
+            break;
+        }
+        places.push(place);
+    }
+    (places, (last, keys.range(low..).count()))
+}
