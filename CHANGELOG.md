@@ -2,6 +2,12 @@
 
 What each version of **formal** changes for the people who use it. Versions before 3.18.0 are on the [release page](https://github.com/yamafaktory/formal/releases).
 
+## 3.36.1
+
+### Fixed
+
+- `formal model` answers in seconds for a function of a large Rust project. In a project with 13 MB of code, one function took 499 seconds and takes 13 seconds now. **formal** reads only the code that the function can reach, and it uses several cores.
+
 ## 3.36.0
 
 ### Added

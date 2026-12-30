@@ -4,7 +4,10 @@ use std::{
     collections::HashSet,
     env,
     fs,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::atomic::{
         AtomicUsize,
         Ordering,
@@ -15,6 +18,7 @@ use std::{
 use formal_code::model::{
     Part,
     Refusal,
+    any_model,
     declared,
     gap_in,
     model as model_of,
@@ -383,11 +387,95 @@ struct Case {
     function: String,
 }
 
-#[test]
-fn each_recorded_model_is_what_formal_writes() {
+/// Runs `holds` for each of `cases`, on several threads.
+fn for_each_case(cases: &[Case], holds: impl Fn(&Case) + Sync) {
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, |count| count.get().min(8)) {
+            scope.spawn(|| {
+                while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    holds(case);
+                }
+            });
+        }
+    });
+}
+
+fn recorded_cases() -> (PathBuf, Cases) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/model");
     let cases = fs::read_to_string(root.join("cases.toml")).expect("the cases");
-    let cases: Cases = toml::from_str(&cases).expect("a list of cases");
+    let cases = toml::from_str(&cases).expect("a list of cases");
+    (root, cases)
+}
+
+/// The definitions of `alone` that `text` leaves out, by their names. The others must be the same.
+fn left_out<'a>(alone: &'a str, text: &str) -> Vec<&'a str> {
+    let kept: HashSet<&str> = text.split("\n\n").collect();
+    let whole: HashSet<&str> = alone.split("\n\n").collect();
+    let new: Vec<&&str> = kept.difference(&whole).collect();
+    assert!(new.is_empty(), "{new:#?}");
+    let out = alone.split("\n\n").filter(|block| !kept.contains(block));
+    out.map(|block| {
+        let line = block.lines().find(|line| !line.starts_with(['/', '@']));
+        let mut words = line.unwrap_or_default().split([' ', '.']);
+        words.nth(1).expect("a name")
+    })
+    .collect()
+}
+
+/// In a large project, formal reads only what a function reaches. The model holds the same
+/// definitions then, without those that nothing uses.
+#[test]
+fn a_large_project_around_the_code_changes_no_model() {
+    let (root, mut cases) = recorded_cases();
+    cases.case.retain(|case| case.file.ends_with("code.rs"));
+    assert!(cases.case.len() > 100);
+    let part = |file: &str, text: String, module: &[&str]| Part {
+        file: file.to_string(),
+        text,
+        module: module.iter().map(ToString::to_string).collect(),
+        features: None,
+    };
+    let large = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    for_each_case(&cases.case, |Case { file, function }| {
+        let source = fs::read_to_string(root.join(file)).expect("the code");
+        let own = part("code.rs", source, &[]);
+        let alone = any_model(std::slice::from_ref(&own), function, None).expect("a model");
+        let beside = part("large.rs", large.clone(), &["large"]);
+        let text = any_model(&[own, beside], function, None).expect("a model");
+        let words: HashSet<&str> = text
+            .split(|letter: char| !(letter.is_alphanumeric() || "_'".contains(letter)))
+            .collect();
+        let missed = left_out(&alone, &text);
+        let missed: Vec<&&str> = missed
+            .iter()
+            .filter(|name| words.contains(**name))
+            .collect();
+        assert!(missed.is_empty(), "{file} {function}: {missed:?}");
+    });
+}
+
+#[test]
+fn a_function_that_is_many_calls_away_is_still_in_the_model() {
+    let calls = (0..30).map(|at| format!("fn f{at}(n: u32) -> u32 {{ f{}(n) }}\n", at + 1));
+    let mut own: String = calls.collect();
+    own += "fn f30(n: u32) -> u32 { n / 7 }\n";
+    let large = format!("// {}\npub fn alone() {{}}\n", "-".repeat(300_000));
+    let parts = [("a", own.as_str()), ("a::large", large.as_str())];
+    let parts = parts.map(|(module, text)| Part {
+        file: format!("{module}.rs"),
+        text: text.to_string(),
+        module: module.split("::").map(str::to_string).collect(),
+        features: None,
+    });
+    let text = any_model(&parts, "f0", None).expect("a model");
+    assert!(text.contains("Int.tdiv n 7"), "{text}");
+    assert!(!text.contains("gap: "), "{text}");
+}
+
+#[test]
+fn each_recorded_model_is_what_formal_writes() {
+    let (root, cases) = recorded_cases();
     let mut names = HashSet::new();
     for Case { file, function } in &cases.case {
         let alone = !file.ends_with("code.rs") || names.insert(function);
@@ -409,16 +497,7 @@ fn each_recorded_model_is_what_formal_writes() {
         let held = fs::read_to_string(&recorded).unwrap_or_default();
         assert_eq!(held, text, "{file} {function}");
     };
-    let next = AtomicUsize::new(0);
-    thread::scope(|scope| {
-        for _ in 0..thread::available_parallelism().map_or(1, |count| count.get().min(8)) {
-            scope.spawn(|| {
-                while let Some(case) = cases.case.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    holds(case);
-                }
-            });
-        }
-    });
+    for_each_case(&cases.case, holds);
 }
 
 #[test]
