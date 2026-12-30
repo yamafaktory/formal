@@ -8593,3 +8593,81 @@ fn a_closure_in_a_chain_can_answer_early() {
         assert!(model.contains("for _ in [()] do"), "{body}\n{model}");
     }
 }
+
+fn machine_of(body: &str) -> Result<String, String> {
+    let source = format!("fn g(x: u8) -> u8 {{ x }}\nstruct S {{ m: Mutex<u8> }}\n{body}");
+    let model = model_in(std::path::Path::new("a.rs"), &source, "f", None);
+    let model = model.map_err(|why| why.to_string())?;
+    if model.contains("inductive Action where") {
+        return Ok(model);
+    }
+    let (_, why) = model
+        .split_once("It is no state machine of its tasks: ")
+        .ok_or(model.clone())?;
+    Err(why.split(" -/").next().unwrap_or_default().to_string())
+}
+
+#[test]
+fn a_function_that_starts_a_task_is_a_state_machine() {
+    let source = "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); \
+        let h = thread::spawn(move || { *k.lock().unwrap() += 1; }); h.join().unwrap(); \
+        let r = *m.lock().unwrap(); r }";
+    let model = machine_of(source).unwrap();
+    for wanted in [
+        "namespace F\n",
+        "inductive Action where\n  | main\n  | task_1\n",
+        "structure State where\n  tasks : Option Tasks\n",
+        "def init : State := ⟨turn (none, 0)⟩",
+        "| .task_1 => ⟨s.tasks.bind fun s => turn (some s, 1)⟩",
+        "def no_task_panics (s : State) : Prop",
+        "def no_deadlock (s : State) : Prop",
+    ] {
+        assert!(model.contains(wanted), "{wanted}\n{model}");
+    }
+    assert!(!model.contains("/-- code: "), "{model}");
+}
+
+#[test]
+fn formal_says_why_a_function_that_starts_tasks_is_no_state_machine() {
+    let cases = [
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let h = thread::spawn(|| { return; }); h.join().unwrap(); 1 }",
+            "formal cannot follow `return` in a task",
+        ),
+        (
+            "fn f(n: u8) { for i in 0..n { thread::spawn(|| {}); } }",
+            "formal needs a fixed count of tasks",
+        ),
+        (
+            "fn f() { for i in 0..20 { thread::spawn(|| {}); } }",
+            "formal follows at most 8 tasks",
+        ),
+        (
+            "fn f() -> u8 { let a = Arc::new(AtomicU8::new(0)); let b = Arc::new(AtomicU8::new(0)); let c = a.clone(); let d = b.clone(); \
+             thread::spawn(move || { c.store(1, Ordering::Relaxed); d.store(1, Ordering::Relaxed); }); let x = b.load(Ordering::Relaxed); x }",
+            "formal follows an ordering other than `SeqCst` only where",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let k = m.clone(); thread::spawn(move || { *k.lock().unwrap() += 1; }); \
+             let r = *m.lock().unwrap() + *m.lock().unwrap(); r }",
+            "formal needs one lock, channel, atomic or join in a statement",
+        ),
+        (
+            "fn f() -> u8 { let m = Arc::new(Mutex::new(1u8)); let g = m.lock().unwrap(); thread::spawn(|| {}); if *g > 0 { drop(g); } 1 }",
+            "formal cannot follow `g` in a task",
+        ),
+        (
+            "fn f() -> u8 { let s: Arc<S> = Arc::new(S { m: Mutex::new(1) }); let t: Arc<S> = s.clone(); \
+             thread::spawn(move || { *t.m.lock().unwrap() += 1; }); 1 }",
+            "",
+        ),
+        (
+            "fn f() { thread::spawn(work); }",
+            "formal follows a task only where its code stands",
+        ),
+    ];
+    for (source, wanted) in cases {
+        let why = machine_of(source).expect_err(source);
+        assert!(why.contains(wanted), "{source}\n{why}");
+    }
+}

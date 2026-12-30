@@ -1,0 +1,128 @@
+# Every way that each function can end, over all orders of its tasks. A person works each set out
+# from the code.
+
+[[case]]
+file = "threads.rs"
+function = "lost_update"
+answers = [1, 2]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "one_step_each"
+answers = [3]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "two_locks_in_two_orders"
+answers = [3, 4]
+panics = false
+deadlocks = true
+
+[[case]]
+file = "threads.rs"
+function = "one_relaxed_counter"
+answers = [4]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_load_and_a_store"
+answers = [1, 5, 6]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "two_senders"
+answers = [3310, 3320]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_sender_that_stays"
+answers = []
+panics = false
+deadlocks = true
+
+[[case]]
+file = "threads.rs"
+function = "a_value_from_each"
+answers = [6]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_test_before_the_lock"
+answers = [3]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_guard_in_a_loop"
+answers = [3, 5, 7, 9, 15]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "compare_and_exchange"
+answers = [10, 13]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_flag_before_its_data"
+answers = [0, 1, 7]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_guard_during_a_join"
+answers = [1]
+panics = false
+deadlocks = true
+
+[[case]]
+file = "threads.rs"
+function = "a_value_from_a_scope"
+answers = [408, 707]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "a_receiver_that_is_gone"
+answers = [1]
+panics = true
+deadlocks = false
+
+[[case]]
+file = "threads.rs"
+function = "joined_at_once"
+answers = [1]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "async.rs"
+function = "three_senders"
+answers = [3]
+panics = false
+deadlocks = false
+
+[[case]]
+file = "async.rs"
+function = "lost_update"
+answers = [1, 2]
+panics = false
+deadlocks = false

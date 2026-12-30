@@ -84,6 +84,7 @@ mod standard;
 mod statements;
 mod strangers;
 mod syntax;
+mod tasks;
 mod text;
 mod through;
 mod traits;
@@ -322,6 +323,34 @@ pub fn model_in(
 }
 
 fn model_here(
+    file: &Path,
+    text: &str,
+    name: &str,
+    version: Option<&str>,
+) -> Result<String, Refusal> {
+    let is_rust = file.extension().is_some_and(|end| end == "rs");
+    let Some(machine) = is_rust.then(|| tasks::machine(text, name)).flatten() else {
+        return model_of_one(file, text, name, version);
+    };
+    let translate = |text: &str| Prepared::of(&project(file, text), version)?.read("turn", false);
+    let why = match machine.and_then(|machine| machine.spec(name, &translate)) {
+        Ok(spec) => return Ok(spec),
+        Err(why) => why,
+    };
+    let line = why
+        .line
+        .map_or(String::new(), |line| format!("line {line}: "));
+    let note = format!(" It is no state machine of its tasks: {line}{}.", why.what);
+    let model = model_of_one(file, text, name, version)?;
+    let end = model
+        .find("/-- A model of ")
+        .and_then(|at| Some(at + model[at..].find(" -/")?));
+    Ok(end.map_or(model.clone(), |end| {
+        format!("{}{note}{}", &model[..end], &model[end..])
+    }))
+}
+
+fn model_of_one(
     file: &Path,
     text: &str,
     name: &str,

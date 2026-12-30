@@ -1,0 +1,268 @@
+use std::{
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            AtomicU32,
+            AtomicUsize,
+            Ordering,
+        },
+        mpsc,
+    },
+    thread,
+};
+
+pub fn lost_update() -> u32 {
+    let c = Arc::new(Mutex::new(0u32));
+    let d = Arc::clone(&c);
+    let h = thread::spawn(move || {
+        let v = *d.lock().unwrap();
+        *d.lock().unwrap() = v + 1;
+    });
+    let v = *c.lock().unwrap();
+    *c.lock().unwrap() = v + 1;
+    h.join().unwrap();
+    let r = *c.lock().unwrap();
+    r
+}
+
+pub fn one_step_each() -> u32 {
+    let counter = Arc::new(Mutex::new(0));
+    let mut handles = vec![];
+    for _ in 0..3 {
+        let counter = Arc::clone(&counter);
+        let handle = thread::spawn(move || {
+            let mut num = counter.lock().unwrap();
+            *num += 1;
+        });
+        handles.push(handle);
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let r = *counter.lock().unwrap();
+    r
+}
+
+pub fn two_locks_in_two_orders() -> u32 {
+    let a = Arc::new(Mutex::new(1u32));
+    let b = Arc::new(Mutex::new(2u32));
+    let c = a.clone();
+    let d = b.clone();
+    let h = thread::spawn(move || {
+        let x = d.lock().unwrap();
+        let mut y = c.lock().unwrap();
+        *y += *x;
+    });
+    {
+        let x = a.lock().unwrap();
+        let mut y = b.lock().unwrap();
+        *y += *x;
+    }
+    h.join().unwrap();
+    let r = *a.lock().unwrap();
+    r
+}
+
+pub fn one_relaxed_counter() -> usize {
+    let n = AtomicUsize::new(0);
+    thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                for _ in 0..2 {
+                    n.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    n.load(Ordering::Relaxed)
+}
+
+pub fn a_load_and_a_store() -> u32 {
+    let n = Arc::new(AtomicU32::new(0));
+    let m = n.clone();
+    let h = thread::spawn(move || {
+        let v = m.load(Ordering::SeqCst);
+        m.store(v + 1, Ordering::SeqCst);
+    });
+    let v = n.load(Ordering::SeqCst);
+    n.store(v + 5, Ordering::SeqCst);
+    h.join().unwrap();
+    n.load(Ordering::SeqCst)
+}
+
+pub fn two_senders() -> u32 {
+    let (tx, rx) = mpsc::channel();
+    let mut handles = Vec::new();
+    for i in 1..3 {
+        let tx = tx.clone();
+        handles.push(thread::spawn(move || {
+            tx.send(i * 10u32).unwrap();
+            tx.send(i).unwrap();
+        }));
+    }
+    drop(tx);
+    let mut first = 0u32;
+    let mut sum = 0u32;
+    for x in rx {
+        if first == 0 {
+            first = x;
+        }
+        sum += x;
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    sum * 100 + first
+}
+
+pub fn a_sender_that_stays() -> u32 {
+    let (tx, rx) = mpsc::channel::<u32>();
+    let t = tx.clone();
+    let h = thread::spawn(move || {
+        t.send(3).unwrap();
+    });
+    let mut sum = 0u32;
+    while let Ok(x) = rx.recv() {
+        sum += x;
+    }
+    h.join().unwrap();
+    drop(tx);
+    sum
+}
+
+pub fn a_value_from_each(n: u32) -> u32 {
+    let hs: Vec<_> = (0..3).map(|i| thread::spawn(move || n * i)).collect();
+    let mut t = 0u32;
+    for h in hs {
+        t += h.join().unwrap();
+    }
+    t
+}
+
+pub fn a_test_before_the_lock() -> u32 {
+    let m = Arc::new(Mutex::new(10u32));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        if *k.lock().unwrap() >= 7 {
+            *k.lock().unwrap() -= 7;
+        }
+    });
+    if *m.lock().unwrap() >= 7 {
+        *m.lock().unwrap() -= 7;
+    }
+    h.join().unwrap();
+    let left = *m.lock().unwrap();
+    left
+}
+
+pub fn a_guard_in_a_loop() -> u32 {
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        for i in 0..3u32 {
+            let mut g = k.lock().unwrap();
+            if *g > 2 {
+                break;
+            }
+            *g += i;
+        }
+    });
+    for _ in 0..2 {
+        let mut g = m.lock().unwrap();
+        *g = *g * 2 + 1;
+        drop(g);
+    }
+    h.join().unwrap();
+    let r = *m.lock().unwrap();
+    r
+}
+
+pub fn compare_and_exchange() -> u32 {
+    let n = Arc::new(AtomicU32::new(0));
+    let k = n.clone();
+    let h = thread::spawn(move || {
+        loop {
+            let v = k.load(Ordering::SeqCst);
+            if k.compare_exchange(v, v + 3, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break;
+            }
+        }
+    });
+    n.store(10, Ordering::SeqCst);
+    h.join().unwrap();
+    n.load(Ordering::SeqCst)
+}
+
+pub fn a_flag_before_its_data() -> u32 {
+    let ready = Arc::new(AtomicBool::new(false));
+    let data = Arc::new(AtomicU32::new(0));
+    let ready2 = ready.clone();
+    let data2 = data.clone();
+    let h = thread::spawn(move || {
+        ready2.store(true, Ordering::SeqCst);
+        data2.store(7, Ordering::SeqCst);
+    });
+    let v = if ready.load(Ordering::SeqCst) {
+        data.load(Ordering::SeqCst)
+    } else {
+        1
+    };
+    h.join().unwrap();
+    v
+}
+
+pub fn a_guard_during_a_join() -> u32 {
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    let h = thread::spawn(move || {
+        *k.lock().unwrap() += 1;
+    });
+    let g = m.lock().unwrap();
+    h.join().unwrap();
+    *g
+}
+
+pub fn a_value_from_a_scope() -> u32 {
+    let m = Mutex::new(3u32);
+    let s = thread::scope(|s| {
+        let h = s.spawn(|| {
+            let mut g = m.lock().unwrap();
+            *g += 1;
+            *g
+        });
+        s.spawn(|| {
+            *m.lock().unwrap() *= 2;
+        });
+        h.join().unwrap()
+    });
+    let r = *m.lock().unwrap();
+    s * 100 + r
+}
+
+pub fn a_receiver_that_is_gone() -> u32 {
+    let (tx, rx) = mpsc::channel::<u32>();
+    let h = thread::spawn(move || {
+        let v = rx.recv().unwrap();
+        v
+    });
+    tx.send(1).unwrap();
+    tx.send(2).unwrap();
+    let r = h.join().unwrap();
+    r
+}
+
+pub fn joined_at_once() -> u32 {
+    let m = Arc::new(Mutex::new(0u32));
+    let k = m.clone();
+    thread::spawn(move || {
+        *k.lock().unwrap() += 1;
+    })
+    .join()
+    .unwrap();
+    let r = *m.lock().unwrap();
+    r
+}
