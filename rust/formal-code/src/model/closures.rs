@@ -502,7 +502,7 @@ impl<'t> Translator<'_, 't> {
     }
 
     pub(super) fn changed_inside(&self, node: Node<'t>, body: Node<'t>) -> Outcome<Vec<&'t str>> {
-        let changed = self.changes_in(body);
+        let changed = self.all_changes_in(body, &self.frame.scope);
         if changed.iter().any(|name| self.find(name).is_some()) {
             return Err(refusal(
                 node,

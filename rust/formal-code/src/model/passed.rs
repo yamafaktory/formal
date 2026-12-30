@@ -7,6 +7,7 @@ use super::{
     leaving::stopping,
     makers::Maker,
     modules::Module,
+    outside::COUNT,
     places::Place,
     syntax::Syntax,
     translate::{
@@ -29,6 +30,8 @@ pub(super) struct Kept<'t> {
     captured: Vec<(String, Type)>,
     /// The captured values that the function changes.
     carried: Vec<String>,
+    /// The names that the caller of the code around it lends.
+    lent: Vec<&'t str>,
     pub(super) is_passed: bool,
 }
 
@@ -75,6 +78,7 @@ impl<'t> Translator<'_, 't> {
             generics: self.generics.clone(),
             captured: Vec::new(),
             carried: Vec::new(),
+            lent: self.frame.lent.clone(),
             is_passed: false,
         }
     }
@@ -301,7 +305,7 @@ impl<'t> Translator<'_, 't> {
         let place = self.closures.len();
         let body = self.syntax.form(node).and_then(|form| form.part("body"));
         let body = body.filter(|_| !self.owns_copies(node));
-        let written = body.map_or_else(Vec::new, |body| self.changes_in(body));
+        let written = body.map_or_else(Vec::new, |body| self.all_changes_in(body, &source.scope));
         for (order, held) in self.read_by(&source).into_iter().enumerate() {
             if let Type::Function(inner) = held.ty {
                 let inner = self.closures[inner].clone();
@@ -525,7 +529,14 @@ impl<'t> Translator<'_, 't> {
         (result, leaves): (Option<Node<'t>>, bool),
     ) -> Outcome<Value> {
         let closure = kept.node;
-        self.at_home(kept, |own| {
+        let before = self.frame.lent.len();
+        let names = kept.scope.iter().map(|held| held.name);
+        let lent = names.filter(|name| *name != COUNT && kept.lent.contains(name));
+        let lent: Vec<&str> = lent
+            .filter(|name| !self.frame.lent.contains(name))
+            .collect();
+        self.frame.lent.extend(lent);
+        let done = self.at_home(kept, |own| {
             let result = result.map(|ty| own.ty(ty)).transpose()?;
             let value = if leaves {
                 own.inlined_once(closure, body, given, result.clone())?
@@ -538,7 +549,9 @@ impl<'t> Translator<'_, 't> {
             let value = own.coerced(value, &result);
             own.same(closure, &value.ty, &result)?;
             Ok(value)
-        })
+        });
+        self.frame.lent.truncate(before);
+        done
     }
 
     /// The body of a closure that can answer before its end. It runs as a loop of one round, and
@@ -589,9 +602,20 @@ impl<'t> Translator<'_, 't> {
         self.answer(node, &value.text)
     }
 
+    /// What the closure with `body` changes, with the values of `scope` that unknown code in it can
+    /// change.
+    pub(super) fn all_changes_in(&self, body: Node<'t>, scope: &[Held<'t>]) -> Vec<&'t str> {
+        let mut changed = self.changes_in(body);
+        let written = self.reach.written.borrow();
+        let names = scope.iter().map(|held| held.name);
+        changed.extend(names.filter(|name| written.contains(&(body.id(), (*name).to_string()))));
+        changed
+    }
+
     fn inlined(&mut self, node: Node<'t>, body: Node<'t>, given: Vec<Given<'t>>) -> Outcome<Value> {
-        let changed = self.changes_in(body);
+        let changed = self.all_changes_in(body, &self.frame.scope);
         let (before, lent) = (self.frame.changed.len(), self.frame.lent.len());
+        let outer = std::mem::replace(&mut self.frame.held_body, body.id());
         self.frame.changed.extend(changed);
         let start = self.frame.lines.len();
         for (pattern, place, value) in given {
@@ -608,6 +632,7 @@ impl<'t> Translator<'_, 't> {
             });
         }
         let value = self.inside(body, true)?;
+        self.frame.held_body = outer;
         self.frame.changed.truncate(before);
         self.frame.lent.truncate(lent);
         let depth = self.frame.depth;

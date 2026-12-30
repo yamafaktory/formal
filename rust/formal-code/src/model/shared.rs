@@ -9,6 +9,7 @@ use tree_sitter::{
 
 use super::{
     blanks::is_known,
+    passed::is_function,
     referenced::for_reference,
     syntax::Syntax,
 };
@@ -181,6 +182,27 @@ pub(super) fn is_plain_type(text: &str) -> bool {
 
 /// The names that can write, and the calls and loops whose answers cannot.
 pub(super) struct Writers<'t>(HashSet<&'t str>, HashSet<usize>);
+
+/// The call that gives `closure` to a function of the code, when that function can do nothing with
+/// an answer of the closure but give it back.
+fn given_on<'t>(syntax: &Syntax<'t>, closure: Node<'t>) -> Option<Node<'t>> {
+    let arguments = closure.parent().filter(|held| held.kind() == "arguments")?;
+    let call = arguments.parent()?;
+    let name = call.child_by_field_name("function")?;
+    let name = name.child_by_field_name("field").unwrap_or(name);
+    let functions = syntax.named("function", syntax.text(name));
+    let [function] = functions.as_slice() else {
+        return None;
+    };
+    let plain = |node: Node<'t>| {
+        let text = syntax.text(node);
+        text.split_once(':')
+            .is_none_or(|(_, bounds)| is_function(bounds))
+    };
+    let parts = children(*function).into_iter();
+    let parts = parts.filter(|part| matches!(part.kind(), "type_parameters" | "where_clause"));
+    parts.flat_map(children).all(plain).then_some(call)
+}
 
 impl<'t> Writers<'t> {
     pub(super) fn of(syntax: &Syntax<'t>, function: Node<'t>, plain: &HashSet<usize>) -> Self {
@@ -475,6 +497,10 @@ impl<'t> Writers<'t> {
                 | "block"
                 | "else_clause"
                 | "if_expression" => below = above,
+                "closure_expression" => match given_on(syntax, above) {
+                    Some(call) => below = call,
+                    None => return false,
+                },
                 _ if is_passed_up(syntax, above, below) => below = above,
                 "binary_expression"
                 | "type_cast_expression"

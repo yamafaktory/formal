@@ -279,6 +279,9 @@ impl Types {
     }
 }
 
+/// The errors of the library that hold nothing, so two of them are always equal.
+const ONE_VALUE: [&str; 2] = ["TryFromIntError", "fmt::Error"];
+
 impl Type {
     pub(super) fn with_parts(&self, change: &mut dyn FnMut(&Type) -> Option<Type>) -> Option<Type> {
         let mut inside = |ty: &Type| Some(Box::new(change(ty)?));
@@ -677,7 +680,8 @@ impl Type {
                         .flat_map(|variant| &variant.fields)
                         .all(|(_, ty)| ty.equal())
             }
-            Self::Opaque(_) | Self::Outside(_) | Self::Function(_) => false,
+            Self::Opaque(name) => ONE_VALUE.contains(name),
+            Self::Outside(_) | Self::Function(_) => false,
             _ => true,
         }
     }

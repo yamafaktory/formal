@@ -419,13 +419,18 @@ impl<'t> Translator<'_, 't> {
                 value.text.clone()
             }
             (None, _) => self.shown(node, value)?,
-            (Some(base), Type::Int(name)) if width_of(name).is_some_and(|width| !width.signed) => {
+            (Some(base), Type::Int(name)) if let Some(width) = width_of(name) => {
+                let bits = if width.signed {
+                    format!("({} % 2 ^ {})", value.text, width.bits)
+                } else {
+                    value.text.clone()
+                };
                 let (size, upper) = match base {
                     'b' => (2, false),
                     'o' => (8, false),
                     base => (16, base == 'X'),
                 };
-                format!("(Lang.inBase {size} {upper} {})", value.text)
+                format!("(Lang.inBase {size} {upper} {bits})")
             }
             _ => return Err(self.unknown(node)),
         };

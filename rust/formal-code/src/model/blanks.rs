@@ -610,7 +610,15 @@ impl<'t> Translator<'_, 't> {
         for name in names {
             if !self.frame.changed.contains(&name) {
                 let place = (self.frame.function, name.to_string());
-                missing |= self.reach.written.borrow_mut().insert(place);
+                let mut written = self.reach.written.borrow_mut();
+                missing |= written.insert(place);
+                let body = match self.frame.held_body {
+                    0 => self.frame.closure,
+                    body => body,
+                };
+                if body != 0 {
+                    missing |= written.insert((body, name.to_string()));
+                }
             }
         }
         if missing { Err(why.clone()) } else { Ok(()) }

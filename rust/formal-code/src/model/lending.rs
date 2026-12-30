@@ -158,6 +158,9 @@ impl<'t> Translator<'_, 't> {
         let mut around = std::iter::successors(Some(node), Node::parent);
         let function = around.find(|node| node.kind() == "function_item");
         let function = function.ok_or_else(|| why.clone())?;
+        if self.frame.closure != 0 {
+            self.declared_mutable(lent.iter().map(|(_, place)| place.name), why)?;
+        }
         let mut changed = self
             .changed_by(node, function, false)
             .ok_or_else(|| why.clone())?;

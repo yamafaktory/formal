@@ -70,6 +70,8 @@ pub(super) struct Frame<'t> {
     pub(super) covered: Vec<String>,
     pub(super) function: usize,
     pub(super) closure: usize,
+    /// The body of the closure that the code here holds in the place of a call.
+    pub(super) held_body: usize,
     pub(super) result: Type,
     pub(super) loops: usize,
     /// Whether the code here is the body of a closure that a call holds in its place.
@@ -182,6 +184,7 @@ impl<'t> Frame<'t> {
             covered: Vec::new(),
             function: 0,
             closure: 0,
+            held_body: 0,
             result,
             loops: 0,
             inlined: false,

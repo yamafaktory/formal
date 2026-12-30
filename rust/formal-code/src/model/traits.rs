@@ -180,6 +180,21 @@ impl<'t> Translator<'_, 't> {
         self.written_for(node, ty, name, None)
     }
 
+    /// The type parameters of the `impl` around `function`, each with a type that is still open.
+    fn open_types(&mut self, function: Node<'t>) -> Vec<(&'t str, Type)> {
+        let around = self.around(function);
+        let list = around.and_then(|held| held.child_by_field_name("type_parameters"));
+        let mut found = Vec::new();
+        for held in list.map_or_else(Vec::new, Syntax::children) {
+            if held.kind() == "type_parameter"
+                && let Some(name) = held.child_by_field_name("name")
+            {
+                found.push((self.syntax.text(name), self.types.open()));
+            }
+        }
+        found
+    }
+
     fn written_for(
         &mut self,
         node: Node<'t>,
@@ -231,9 +246,19 @@ impl<'t> Translator<'_, 't> {
                 let whole = self.around(function);
                 let whole = whole.and_then(|held| held.child_by_field_name("type"));
                 let named = self.declares(self.syntax.text(owner));
+                let own_types = self.open_types(function);
+                let generic = !own_types.is_empty();
+                let kept = self.generics.len();
+                self.generics.extend(own_types);
                 let owner = self.ty(whole.unwrap_or(owner));
+                self.generics.truncate(kept);
                 self.from = from;
                 match owner {
+                    Ok(owner) if generic => {
+                        if self.types.clone().unify(&owner, ty) {
+                            own.push((function, false));
+                        }
+                    }
                     Ok(owner) if self.types.head(&owner) == head => own.push((function, false)),
                     Ok(owner) if plain && self.can_meet(&owner, &head) => {
                         return Err(refusal(

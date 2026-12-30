@@ -1601,10 +1601,6 @@ fn a_function_that_calls_itself_is_followed_where_lean_can_define_it() {
             "`N`",
         ),
         (
-            "fn f(n: i8) -> String { format!(\"{n:x}\") }",
-            "cannot translate",
-        ),
-        (
             "fn f(n: &str) -> String { format!(\"{n:05}\") }",
             "cannot translate",
         ),
@@ -8310,6 +8306,61 @@ fn a_function_that_a_condition_chooses_runs_after_the_condition() {
     ] {
         let source = format!("{own}{function}");
         let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+    }
+}
+
+#[test]
+fn a_generic_trait_gives_methods_to_the_types_of_the_library() {
+    let own = "trait R<T> { fn read_all(self, m: &'static str) -> Result<T, u8>; }\nimpl<T> R<T> for Option<T> { fn read_all(self, m: &'static str) -> Result<T, u8> { self.ok_or(1) } }\nimpl<T> R<T> for Result<T, ()> { fn read_all(self, m: &'static str) -> Result<T, u8> { self.map_err(|_| 2) } }\n";
+    for (function, held) in [
+        (
+            "fn f(o: Option<u16>) -> Result<u16, u8> { let y = o.read_all(\"a\")?; Ok(y / 2) }",
+            "Lang.orBad self 1",
+        ),
+        (
+            "fn f(o: Result<u16, ()>) -> Result<u16, u8> { o.read_all(\"a\") }",
+            "Lang.mappedBad self",
+        ),
+        (
+            "fn f(n: i8) -> String { format!(\"{n:x}\") }",
+            "(Lang.inBase 16 false (n % 2 ^ 8))",
+        ),
+        (
+            "fn f(n: usize) -> bool { u8::try_from(n) == Ok(3) }",
+            "((Lang.fitting 0 255 n) == (Lang.Result.ok 3))",
+        ),
+    ] {
+        let source = format!("{own}{function}");
+        let model = strict(&source).unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(model.contains(held), "{function}\n{model}");
+    }
+}
+
+#[test]
+fn outside_code_in_a_passed_closure_changes_what_the_caller_lends() {
+    let own = "fn pool<R>(f: impl FnOnce(u8) -> R) -> R { let r = f(3); r }\n";
+    for (function, held) in [
+        (
+            "fn f(v: &mut Vec<u8>) -> u8 { pool(|p| { other::go(p, v) }) }",
+            "held'0'0 := v'3.2",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>) -> u8 { pool(|p| { other::go(p, v); v.push(p); 1 }) }",
+            "held'0'0 := v'3.2",
+        ),
+        (
+            "fn f() -> u8 { let mut v = vec![1u8]; pool(|p| { other::go(p, &mut v); 1 }); v[0] }",
+            "held'0'0 := v'",
+        ),
+        (
+            "fn f(v: &mut Vec<u8>) { let g = |p: u8| { other::go(p, v); }; g(1); g(2); }",
+            "v := v'",
+        ),
+    ] {
+        let source = format!("{own}{function}");
+        let model = open(&source, "f").unwrap_or_else(|why| panic!("{function}\n{why}"));
+        assert!(!model.contains("with the code at"), "{function}\n{model}");
         assert!(model.contains(held), "{function}\n{model}");
     }
 }
